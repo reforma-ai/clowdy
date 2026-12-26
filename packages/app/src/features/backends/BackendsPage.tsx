@@ -26,8 +26,6 @@ import { connectionName, connectionStatus, needsCredential } from './backendsVie
 import { CloudSignInHero, SignInButton } from './CloudSignInHero';
 import { ManageAdministration } from './ManageAdministration';
 import { SignInWaiting } from './SignInWaiting';
-import { spaceSyncStatus } from './SpaceBackendSection';
-import { openSyncSpacesDialog } from './SyncSpacesDialog';
 import { UserAvatar } from './UserAvatar';
 import { useSignInPending } from './useSignInPending';
 import { Waiting } from './Waiting';
@@ -313,11 +311,9 @@ function CloudAccountCard({ bridge, connection }: { bridge: BackendsBridge; conn
 
     const hasActions = canManage || needsSignIn || enterCredential || canRetry || canRemove || canSignOut;
     const root = useOptionalRootStore();
-    const unsyncedSpaces = (root?.projects ?? []).filter(project => spaceSyncStatus(backends, project.id).isLocal);
-    const showSyncRow = connection.status === 'connected' && unsyncedSpaces.length > 0;
 
     return (
-        <SettingsLayout.Card as="section" aria-label={name} divided={showSyncRow}>
+        <SettingsLayout.Card as="section" aria-label={name}>
             <SettingsLayout.Block className={styles.cloudAccountTop}>
                 <div className={styles.cloudAccountHeader}>
                     <div className={styles.cloudAccountUser}>
@@ -426,24 +422,6 @@ function CloudAccountCard({ bridge, connection }: { bridge: BackendsBridge; conn
                 </div>
                 {signingIn && verificationCode && !loopback && <SignInWaiting code={verificationCode} />}
             </SettingsLayout.Block>
-            {showSyncRow && (
-                <SettingsLayout.Row title={m.desktop_connections_some_spaces_not_synced({ v0: name })}>
-                    <Button
-                        variant="bordered"
-                        color="secondary"
-                        size="sm"
-                        onPress={() =>
-                            openSyncSpacesDialog({
-                                store: backends,
-                                targetConnection: connection,
-                                spaces: unsyncedSpaces,
-                            })
-                        }
-                    >
-                        {m.desktop_connections_select_spaces_to_sync()}
-                    </Button>
-                </SettingsLayout.Row>
-            )}
         </SettingsLayout.Card>
     );
 }
@@ -451,12 +429,10 @@ function CloudAccountCard({ bridge, connection }: { bridge: BackendsBridge; conn
 /** Unified Cloud section allowing either Clowdy Cloud or a single self-hosted server in its place. */
 export const CloudSection = observer(function CloudSection({ standalone = false }: { standalone?: boolean }) {
     const { bridge, loaded, readFailed, connections, activeRemote } = backends;
-    const custom = connections.find(
-        connection => connection.kind !== 'local' && connection.id !== CLOUD_BACKEND_CONNECTION_ID
-    );
-    const cloud = connections.find(
-        connection => connection.kind !== 'local' && connection.id === CLOUD_BACKEND_CONNECTION_ID
-    );
+    const custom =
+        (activeRemote && activeRemote.id !== CLOUD_BACKEND_CONNECTION_ID ? activeRemote : undefined) ??
+        [...connections].reverse().find(connection => connection.id !== CLOUD_BACKEND_CONNECTION_ID);
+    const cloud = connections.find(connection => connection.id === CLOUD_BACKEND_CONNECTION_ID);
     const [mode, setMode] = useState<'cloud' | 'custom'>(() => (cloud && !custom ? 'cloud' : 'custom'));
 
     useEffect(() => {

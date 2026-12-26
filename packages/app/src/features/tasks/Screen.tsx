@@ -9,6 +9,7 @@ import { undoStack } from '../../hotkeys/undo';
 import { useRunLabel } from '../../shared';
 import { PickerPopover, type PickerRequest } from '../../shared/PickerPopover';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { stableTaskKey } from '../backends/backendOutbox';
 import { openChat } from '../chats/archiveChat';
 import { ArchivedPanel } from './ArchivedPanel';
 import { ArchiveView } from './ArchiveView';
@@ -24,6 +25,7 @@ import styles from './Screen.module.css';
 import { TaskCrumbs } from './TaskCrumbs';
 import { TaskList, type TaskListHandle } from './TaskList';
 import { TasksHeader } from './TasksHeader';
+import { TasksSyncStatus } from './TasksSyncStatus';
 import { TasksUnavailable } from './TasksUnavailable';
 import { focusZoneOf, TASK_CONTROL, TASKS_SCOPE, taskCommands } from './taskCommands';
 import { DEPTH_LIMIT_HINT } from './taskTree';
@@ -340,7 +342,7 @@ export function Screen() {
                 source
                     ? null
                     : newestDocPath(
-                          (await root.transportFor({ projectId: project.id }).getTaskDetail(taskId)).artifacts
+                          (await root.transportFor({ projectId: project.id }).getTaskDetail?.(taskId))?.artifacts ?? []
                       ),
             copy: copyWithToast,
             notify: (message, tone = 'info') =>
@@ -428,11 +430,13 @@ export function Screen() {
     };
 
     // The sheet covers the header, so the path to the open task is drawn in the sheet's head; the header keeps the path of the scope.
-    const crumbsOf = (taskKey?: string) => (
+    const crumbsOf = (task?: Pick<Task, 'id' | 'key' | 'parentId'>) => (
         <TaskCrumbs
             path={scope && { ancestors, task: scope }}
             isArchive={isArchive}
-            taskKey={taskKey}
+            taskKey={task?.key}
+            taskAncestors={!isArchive && task ? tree.ancestorsOf(task) : undefined}
+            onOpenTask={id => nav.openTask(id)}
             onOpenScope={open}
             onArchiveChange={showArchive}
             onCloseTask={() => nav.openTask(null)}
@@ -476,6 +480,7 @@ export function Screen() {
                     onArchiveChange={showArchive}
                     canArchive={source?.supports('archive') ?? true}
                     canClose={!project.backendOnly}
+                    sync={source && <TasksSyncStatus source={source} />}
                 />
 
                 <div className={styles.canvas}>
@@ -577,9 +582,9 @@ export function Screen() {
             <div className={styles.detail} hidden={waiting || !!unavailable || !hasDetail}>
                 {!waiting && !unavailable && selected && (
                     <DetailPanel
-                        key={selected.id}
+                        key={stableTaskKey(selected.id)}
                         task={selected}
-                        crumbs={crumbsOf(selected.key)}
+                        crumbs={crumbsOf(selected)}
                         taskRuns={runsOfTask.get(selected.id) ?? []}
                         titleRef={titleField}
                         // Not for the task the screen is inside already: its sub-tasks are what is drawn.
@@ -593,7 +598,7 @@ export function Screen() {
                 )}
 
                 {!waiting && !unavailable && opened.status === 'ready' && opened.task.archivedAt !== undefined && (
-                    <ArchivedPanel key={opened.task.id} task={opened.task} crumbs={crumbsOf(opened.task.key)} />
+                    <ArchivedPanel key={opened.task.id} task={opened.task} crumbs={crumbsOf(opened.task)} />
                 )}
 
                 {!waiting && !unavailable && (opened.status === 'loading' || opened.status === 'failed') && (

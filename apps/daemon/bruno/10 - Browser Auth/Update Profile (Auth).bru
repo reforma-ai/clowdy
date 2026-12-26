@@ -1,0 +1,30 @@
+meta {
+  name: Update Profile (Auth)
+  type: http
+  seq: 31
+}
+
+post {
+  url: {{baseUrl}}/auth/profile
+  body: json
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Content-Type: application/json
+  Cookie: {{sessionCookie}}
+  x-clowdy-proof: {{browserProof}}
+  x-clowdy-csrf: {{browserCsrf}}
+}
+
+body:json {
+  {
+    "name": "Alice",
+    "preferredLocale": "en"
+  }
+}
+
+docs {
+Updates the user profile via the browser session boundary.
+}

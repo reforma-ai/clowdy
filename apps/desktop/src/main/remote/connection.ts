@@ -27,12 +27,10 @@ import {
 
 export { type HostTarget, NeedsTrust, resolveHost };
 
-/** Where the app reaches the daemon: the tunnel's local end, the daemon token, and any reverse relay to the local backend. */
+/** Where the app reaches the daemon: the tunnel's local end and the daemon token. */
 export interface DaemonAddress {
     url: string;
     token: string;
-    relayPort?: number;
-    reverseLocalPort?: number;
 }
 
 export interface ConnectionTimings {
@@ -78,8 +76,6 @@ export interface ConnectionDeps {
      * taken. Without it nothing is held.
      */
     hold?: (port: number) => Promise<PortHolder | undefined>;
-    /** Port of this computer's local backend to reverse-forward into the SSH tunnel, when running. */
-    reverseTarget?: () => number | undefined;
     now: () => number;
     /** Progress for the log. It never gets the token, a command line or the host's output. */
     log: (message: string) => void;
@@ -114,22 +110,7 @@ interface Adopted {
     info: DaemonInfo;
     health: Health;
     localPort: number;
-    relayPort?: number;
-    reverseLocalPort?: number;
     tunnel: ManagedSshTunnel;
-}
-
-const RELAY_PORT_BASE = 43_000;
-const RELAY_PORT_SPAN = 16_000;
-
-function relayPortFor(environmentId: string, preferred: number | undefined, attempt: number): number {
-    if (attempt === 0 && preferred !== undefined) return preferred;
-    let hash = 2_166_136_261;
-    for (let i = 0; i < environmentId.length; i++) {
-        hash ^= environmentId.charCodeAt(i);
-        hash = Math.imul(hash, 16_777_619);
-    }
-    return RELAY_PORT_BASE + (((hash >>> 0) + attempt * 7919) % RELAY_PORT_SPAN);
 }
 
 /**
@@ -198,7 +179,7 @@ export class RemoteConnection {
         this.deps.log(`Connecting to the environment ${this.environment.name}`);
 
         try {
-            const adopted = await this.#attempt(undefined, undefined);
+            const adopted = await this.#attempt(undefined);
 
             if (this.#stopped) return this.#status;
 
@@ -278,7 +259,7 @@ export class RemoteConnection {
     }
 
     /** One try: trust, discovery, tunnel, and the check that the right daemon answers through it. Throws `RemoteError` or `NeedsTrust`. */
-    async #attempt(preferredPort: number | undefined, preferredRelayPort: number | undefined): Promise<Adopted> {
+    async #attempt(preferredPort: number | undefined): Promise<Adopted> {
         const { runner, paths, known } = this.deps;
         const { signal } = this.#abort;
         const target = this.environment;
@@ -337,10 +318,6 @@ export class RemoteConnection {
 
         for (let attempt = 0; attempt < 4; attempt++) {
             const localPort = await this.deps.freePort(attempt === 0 ? preferredPort : undefined);
-            const reverseLocalPort = this.deps.reverseTarget?.();
-            const relayPort =
-                reverseLocalPort !== undefined ? relayPortFor(target.id, preferredRelayPort, attempt) : undefined;
-
             this.#running();
 
             const tunnel = new ManagedSshTunnel({
@@ -349,10 +326,6 @@ export class RemoteConnection {
                 target,
                 localPort,
                 remotePort: info.port,
-                ...(relayPort !== undefined &&
-                    reverseLocalPort !== undefined && {
-                        reverse: { remotePort: relayPort, localPort: reverseLocalPort },
-                    }),
             });
 
             this.#processes.add(tunnel.process);
@@ -366,8 +339,7 @@ export class RemoteConnection {
                 })
             );
 
-            if (outcome.kind === 'ready')
-                return { info, health: outcome.health, localPort, relayPort, reverseLocalPort, tunnel };
+            if (outcome.kind === 'ready') return { info, health: outcome.health, localPort, tunnel };
 
             await tunnel.teardown('cancel-forwards');
 
@@ -545,16 +517,10 @@ export class RemoteConnection {
         const address: DaemonAddress = {
             url: `http://127.0.0.1:${adopted.localPort}`,
             token: adopted.info.token,
-            ...(adopted.relayPort !== undefined && {
-                relayPort: adopted.relayPort,
-                reverseLocalPort: adopted.reverseLocalPort,
-            }),
         };
         const moved =
             this.#published !== undefined &&
-            (this.#published.url !== address.url ||
-                this.#published.token !== address.token ||
-                this.#published.relayPort !== address.relayPort);
+            (this.#published.url !== address.url || this.#published.token !== address.token);
         const restarted =
             previous !== undefined &&
             (previous.pid !== adopted.info.pid || previous.startedAt !== adopted.info.startedAt);
@@ -652,7 +618,6 @@ export class RemoteConnection {
 
         // The port the window knows stays the address to come back to, and no one else answers there meanwhile.
         const preferred = lost?.localPort;
-        const preferredRelay = lost?.relayPort;
         let reason = firstReason;
 
         await this.#portHold.hold(preferred);
@@ -664,7 +629,7 @@ export class RemoteConnection {
             if (this.#stopped) return;
 
             try {
-                const adopted = await this.#attempt(preferred, preferredRelay);
+                const adopted = await this.#attempt(preferred);
 
                 if (this.#stopped) {
                     adopted.tunnel.kill();

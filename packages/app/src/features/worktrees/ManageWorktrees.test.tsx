@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
+import * as m from '@clowdy/i18n/messages';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -210,16 +211,26 @@ afterEach(async () => {
 });
 
 describe('Manage worktrees', () => {
-    it('shows the cached list on reopening while refreshing it', async () => {
+    it('opens tidy up from the cached list and explains why removal waits for the refresh', async () => {
         await open();
         expect(row(CLOWDY_WORKTREE)).toBeTruthy();
         await act(async () => Modal.opened[0]!.close(false));
-        const read = vi.spyOn(store.transport, 'getProjectWorktrees').mockReturnValue(new Promise(() => undefined));
+        const cached = await store.transport.getProjectWorktrees(FIXTURE_PROJECT_ID);
+        const refresh = Promise.withResolvers<FolderWorktrees[]>();
+        const read = vi.spyOn(store.transport, 'getProjectWorktrees').mockReturnValue(refresh.promise);
         act(() => store.ui.openWorktreeSettings(FIXTURE_PROJECT_ID));
         await settle();
         expect(read).toHaveBeenCalled();
         expect(row(CLOWDY_WORKTREE)).toBeTruthy();
-        expect(textButton(dialog()!, 'Tidy up')?.disabled).toBe(true);
+        await click(textButton(dialog()!, m.desktop_workspace_tidy_up())!);
+        const remove = textButton(dialog()!, `${m.desktop_workspace_remove_worktree_count({ count: 0 })}…`)!;
+        expect(remove.disabled).toBe(true);
+        await focusByKeyboard(remove.closest<HTMLElement>('[aria-disabled="true"]')!);
+        expect((await openTooltip()).textContent).toBe(m.desktop_workspace_tidy_checking());
+        await act(async () => refresh.resolve(cached));
+        expect(document.activeElement).toBe(
+            textButton(dialog()!, `${m.desktop_workspace_remove_worktree_count({ count: 1 })}…`)
+        );
     });
 
     it('adds a named worktree to the selected repository and returns to the refreshed list', async () => {
@@ -829,12 +840,20 @@ describe('Manage worktrees', () => {
         await mountSettings(FIXTURE_PROJECT_ID);
         await settle();
         expect(row(FOUND_WORKTREE)).not.toBeNull();
-        expect(textButton(dialog()!, 'Tidy up')!.disabled).toBe(true);
-        expect(textButton(dialog()!, 'Try again')).toBeDefined();
+        await click(textButton(dialog()!, m.desktop_workspace_tidy_up())!);
+        const remove = textButton(dialog()!, `${m.desktop_workspace_remove_worktree_count({ count: 0 })}…`)!;
+        expect(remove.disabled).toBe(true);
+        await focusByKeyboard(remove.closest<HTMLElement>('[aria-disabled="true"]')!);
+        expect((await openTooltip()).textContent).toBe(m.desktop_workspace_tidy_check_failed());
         failSnapshot = false;
         await click(textButton(dialog()!, 'Try again')!);
         await settle();
-        expect(textButton(dialog()!, 'Tidy up')!.disabled).toBe(false);
+        const select = row(FOUND_WORKTREE).querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+        await click(select);
+        const selectedRemoval = [...dialog()!.querySelectorAll('button')].find(button =>
+            /^Remove [1-9]/.test(button.textContent ?? '')
+        );
+        expect(selectedRemoval?.disabled).toBe(false);
     });
 
     it('keeps the list it has and says so when a later read fails', async () => {

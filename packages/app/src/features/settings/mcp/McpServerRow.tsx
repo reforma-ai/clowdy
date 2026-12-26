@@ -72,7 +72,8 @@ export function McpServerRow({
             ? `${server.folderName}/.clowdy/.mcp.json`
             : '.clowdy/.mcp.json'
         : undefined;
-    const showRowActions = !server.sourceFile || (!hasBearerToken && server.auth?.status === 'authorized' && onSignOut);
+    const showSignIn = !hasBearerToken && server.auth?.status === 'unauthorized' && Boolean(onSignIn);
+    const showSignOut = !hasBearerToken && server.auth?.status === 'authorized' && Boolean(onSignOut);
 
     return (
         <SettingsLayout.Block as="li" className={styles.row} data-off={!server.enabled || undefined}>
@@ -116,9 +117,22 @@ export function McpServerRow({
             </div>
 
             <div className={styles.side}>
-                {showRowActions && (
-                    <SettingsLayout.RowActions>
-                        {!hasBearerToken && server.auth?.status === 'authorized' && onSignOut && (
+                {(!server.sourceFile || showSignIn || showSignOut) && (
+                    <SettingsLayout.RowActions alwaysVisible={showSignIn}>
+                        {showSignIn && (
+                            <Button
+                                variant="filled"
+                                color="contrast"
+                                size="sm"
+                                isPending={isAuthPending}
+                                isDisabled={isPending}
+                                onPress={onSignIn}
+                                aria-label={m.desktop_settings_mcp_sign_in_name({ name: server.name })}
+                            >
+                                {m.desktop_settings_mcp_sign_in()}
+                            </Button>
+                        )}
+                        {showSignOut && (
                             <Button
                                 variant="ghost"
                                 size="sm"
@@ -156,19 +170,6 @@ export function McpServerRow({
                             </>
                         )}
                     </SettingsLayout.RowActions>
-                )}
-                {!hasBearerToken && server.auth?.status === 'unauthorized' && onSignIn && (
-                    <Button
-                        variant="filled"
-                        color="contrast"
-                        size="sm"
-                        isPending={isAuthPending}
-                        isDisabled={isPending}
-                        onPress={onSignIn}
-                        aria-label={m.desktop_settings_mcp_sign_in_name({ name: server.name })}
-                    >
-                        {m.desktop_settings_mcp_sign_in()}
-                    </Button>
                 )}
                 {!hasBearerToken && server.auth?.status === 'error' && onProbe && (
                     <Button

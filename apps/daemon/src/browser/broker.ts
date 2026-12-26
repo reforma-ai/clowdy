@@ -6,6 +6,7 @@ import {
     browserContextSchema,
     browserResultSchema,
     isTerminalRunStatus,
+    safeBrowserError,
 } from '@clowdy/protocol';
 
 import { getRun } from '../db/runs';
@@ -606,36 +607,8 @@ export class BrowserBroker {
         this.#armIdleRelease(leaseId, lease);
         if (error) {
             // Desktop errors may contain page-controlled URLs or text.
-            const safeErrors: readonly string[] = [
-                BROWSER_ERROR.tabHidden,
-                BROWSER_ERROR.noSelectedPage,
-                BROWSER_ERROR.paused,
-                BROWSER_ERROR.userIntervened,
-                BROWSER_ERROR.updateRequired,
-                BROWSER_ERROR.remoteUnavailable,
-                BROWSER_ERROR.unsupported,
-                BROWSER_ERROR.invalidAction,
-                BROWSER_ERROR.revoked,
-            ];
-            const refs = [
-                'ref' in pending.action ? pending.action.ref : undefined,
-                'target' in pending.action && 'ref' in pending.action.target ? pending.action.target.ref : undefined,
-                'from' in pending.action && 'ref' in pending.action.from ? pending.action.from.ref : undefined,
-                'to' in pending.action && 'ref' in pending.action.to ? pending.action.to.ref : undefined,
-            ];
-            const safeRefErrors = refs.flatMap(ref =>
-                typeof ref === 'number'
-                    ? [
-                          BROWSER_ERROR.staleRef(ref),
-                          BROWSER_ERROR.missingRef(ref),
-                          BROWSER_ERROR.offscreenRef(ref),
-                          BROWSER_ERROR.disabledRef(ref),
-                          BROWSER_ERROR.hiddenRef(ref),
-                      ]
-                    : []
-            );
             pending.reject(
-                new Error([...safeErrors, ...safeRefErrors].includes(error) ? error : 'Browser action failed')
+                new Error(safeBrowserError(error, pending.action.type === 'context' ? undefined : pending.action))
             );
             return;
         }

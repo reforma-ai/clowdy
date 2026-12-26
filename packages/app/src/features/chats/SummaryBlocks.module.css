@@ -1,18 +1,58 @@
 @reference '@clowdy/styles/rulesets';
 
-.compact {
-    margin-inline-end: calc(-1 * var(--spacing-sm));
+.contextRow {
+    min-width: 0;
 }
 
-.note {
+.compact {
+    display: inline-flex;
+    align-items: center;
+}
+
+@media (hover: hover) {
+    .compact {
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity var(--transition-duration-fast);
+    }
+
+    .contextRow:is(:hover, :focus-within) .compact {
+        opacity: 1;
+        pointer-events: auto;
+    }
+}
+
+.timing {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-xs);
     color: var(--color-secondary-muted-text);
+    border-radius: calc(var(--radius-xs) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+}
+
+.timing[data-running] {
+    color: var(--color-text);
+}
+
+.timing:focus-visible {
+    outline: var(--spacing-2) solid var(--color-primary-muted-border);
+    outline-offset: var(--spacing-2);
+}
+
+.timingDot,
+.timingIcon {
+    flex-shrink: 0;
+}
+
+.timingText {
+    white-space: nowrap;
 }
 
 /* The context reading's bar, under its row: in the width of the row's text. */
 .context {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-xs);
     padding-block-end: var(--spacing-xs);
 }
 

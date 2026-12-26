@@ -38,7 +38,6 @@ export const SourceControl = observer(function SourceControl({
     className,
     fallback,
     pickerKey,
-    onProblemPress,
     onPullRequestOpen,
 }: {
     facts?: PlaceFacts;
@@ -49,7 +48,6 @@ export const SourceControl = observer(function SourceControl({
     className?: string;
     fallback?: ReactNode;
     pickerKey?: string;
-    onProblemPress?: () => void;
     onPullRequestOpen?: () => void;
 }) {
     const transport = usePlaceTransport();
@@ -66,9 +64,9 @@ export const SourceControl = observer(function SourceControl({
         historyBranch ? { projectId, folderId: folder.id, branch: historyBranch } : undefined
     );
     const pr = currentBranch && facts?.pr?.head === currentBranch ? facts.pr : undefined;
-    const repo = facts?.repo;
     const prStale = facts?.pullRequest.stale ?? false;
     const generation = facts?.generation;
+    const gone = Boolean(git?.gone);
 
     useEffect(() => {
         if (workspaceId && git && !git.gone) {
@@ -76,19 +74,17 @@ export const SourceControl = observer(function SourceControl({
         }
     }, [histories, projectId, workspaceId, git]);
 
-    // The current request can arrive before the branch history catches up.
-    useEffect(() => {
-        if (history && repo && pr && !prStale) history.noteCurrent(repo, pr);
-    }, [history, repo, pr, prStale]);
-
+    // Live branches share current PRs and generation refreshes through GitFacts; archived worktrees still refresh here.
     const priorRead = useRef({ history, generation });
     useEffect(() => {
         const before = priorRead.current;
         priorRead.current = { history, generation };
-        if (history && before.history === history && before.generation !== generation) void history.refresh(true);
-    }, [history, generation]);
+        if (gone && history && before.history === history && before.generation !== generation)
+            void history.refresh(true);
+    }, [gone, history, generation]);
 
     const rows = pullRequestRows(history?.pullRequests ?? [], history?.stale ?? false, pr, prStale);
+    const hasOpenPullRequest = rows.some(row => row.state === 'open' || row.state === 'draft');
     const { items: linked, unlink } = useChatPullRequests({ projectId, chatId, refreshKey: generation });
     const displayRows = mergeChatPullRequestRows(rows, linked, url => void unlink(url));
     const gitlab =
@@ -132,8 +128,8 @@ export const SourceControl = observer(function SourceControl({
                     controls={controls}
                     archivedBranch={historyBranch}
                     pickerKey={pickerKey}
-                    onProblemPress={onProblemPress}
-                    showPullRequestActions={!pr && !rows.some(row => row.state === 'open' || row.state === 'draft')}
+                    hasOpenPullRequest={hasOpenPullRequest}
+                    showPullRequestActions={!pr && !hasOpenPullRequest}
                 />
             ) : (
                 fallback

@@ -183,8 +183,8 @@ describe('the title of a chat', () => {
 
     test("is the name of a chat's task when it was started from one, and its agent is told to keep that name", async () => {
         const { h, engine, project } = await setup(naming("Agent's name"));
-        const { id: taskId } = h.ok('task.create', { projectId: project.id, title: 'Fix it' }).task;
-        const { chatId } = h.ok('task.start', { taskId, engine: 'claude' });
+        const { id: taskId } = h.fixtureTask({ projectId: project.id, title: 'Fix it' }).task;
+        const { chatId } = h.startFixture({ taskId, engine: 'claude' });
 
         await waitFor(() => engine.turns.length === 1, 'the orchestrator to start');
         await waitFor(() => engine.closed === 1, 'the turn to end');

@@ -6,12 +6,31 @@ import type {
     BackendTaskRetentionPreview,
     BackendTaskRetentionSettings,
 } from './backendSettings';
-import type { AiMember, Run, TaskAssignee, TaskEstimate, TaskPriority, TaskStatusCategory } from './domain';
+import type {
+    AiMember,
+    Run,
+    TaskAssignee,
+    TaskEstimate,
+    TaskEventField,
+    TaskEventKind,
+    TaskPriority,
+    TaskStatusCategory,
+} from './domain';
 
 /** Collaboration authority has an independent version from the execution daemon. */
 export const BACKEND_PROTOCOL_VERSION = 1;
 /** Hosted Clowdy Cloud origin used when no custom backend URL is given. */
 export const DEFAULT_CLOUD_BACKEND_URL = 'https://cloud.clowdy.app';
+/** HTTP header carrying an optional client-generated idempotency key for retried write requests. */
+export const BACKEND_IDEMPOTENCY_KEY_HEADER = 'idempotency-key';
+export const BACKEND_IDEMPOTENCY_KEY_MAX_LENGTH = 128;
+/** Safe bounded ASCII token (e.g. UUID or prefixed operation ID, 1..128 chars). */
+export const BACKEND_IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
+
+export interface BackendIdempotentWrite {
+    /** Optional client-generated key (1..128 chars matching `BACKEND_IDEMPOTENCY_KEY_PATTERN`) to deduplicate retried writes. */
+    idempotencyKey?: string;
+}
 export interface BackendClientTrustRequest {
     id: string;
     clientId: string;
@@ -359,11 +378,20 @@ export interface BackendTaskLabel {
     name: string;
     color: string;
 }
-/** A path relative to a logical Space folder; workers map the folder to a checkout. */
-export interface BackendTaskReference {
-    folderId: BackendFolderId;
-    path: string;
-}
+/** A task output on a Space: a path relative to a logical Space folder, or an HTTP(S) URL (PR/link). */
+export type BackendTaskReference =
+    | {
+          kind?: 'file';
+          folderId: BackendFolderId;
+          path: string;
+      }
+    | {
+          kind: 'url';
+          url: string;
+          title?: string;
+      };
+
+export type BackendTaskOutput = BackendTaskReference;
 /** A machine-qualified place where the task's work lives. */
 export interface BackendTaskLocation extends BackendExecutionRef {
     id: string;
@@ -439,11 +467,22 @@ export interface BackendTaskAttachment {
     createdAt: number;
     createdBy: BackendActor;
 }
+export interface BackendTaskEvent {
+    id: string;
+    taskId: string;
+    actor: BackendActor;
+    kind: TaskEventKind;
+    field?: TaskEventField;
+    from?: string;
+    to?: string;
+    createdAt: number;
+}
 export interface BackendTaskDetail {
     task: BackendTask;
     statusCategory?: TaskStatusCategory;
     comments: BackendTaskComment[];
     attachments?: BackendTaskAttachment[];
+    events?: BackendTaskEvent[];
     children: string[];
     dependents: string[];
 }
@@ -512,6 +551,9 @@ export interface BackendTaskInput {
 /**
  * Worker requests name the execution they act for in `x-clowdy-chat` and `x-clowdy-run` headers. Error bodies are
  * `{ error: 'unauthorized' | 'forbidden' | 'invalid' | 'not_found' | 'conflict', message? }`.
+ * Task, comment, label, and location write routes accept an optional `idempotencyKey` in the JSON body (on `POST`/`PATCH`)
+ * and/or via the `Idempotency-Key` header (including `DELETE`). Repeating a request with the same key, route, and payload
+ * returns the original response; reusing a key for a different route or payload returns `409 conflict`.
  */
 export interface BackendTaskRoutes {
     'GET /v1/spaces': { query?: { archived?: string }; response: BackendSpace[] };
@@ -537,13 +579,19 @@ export interface BackendTaskRoutes {
     };
     'GET /v1/spaces/:space/task-attachment-usage': { response: BackendTaskAttachmentUsage };
     'GET /v1/spaces/:space/tasks': { response: BackendTaskBoard };
-    'POST /v1/spaces/:space/tasks': { body: BackendTaskInput & { title: string }; response: BackendTask };
-    'GET /v1/spaces/:space/tasks/:task': { response: BackendTaskDetail };
-    'PATCH /v1/spaces/:space/tasks/:task': {
-        body: BackendTaskInput & { expectedRevision?: number };
+    'POST /v1/spaces/:space/tasks': {
+        body: BackendTaskInput & { title: string } & BackendIdempotentWrite;
         response: BackendTask;
     };
-    'POST /v1/spaces/:space/tasks/:task/comments': { body: { body: string }; response: BackendTaskComment };
+    'GET /v1/spaces/:space/tasks/:task': { response: BackendTaskDetail };
+    'PATCH /v1/spaces/:space/tasks/:task': {
+        body: BackendTaskInput & { expectedRevision?: number } & BackendIdempotentWrite;
+        response: BackendTask;
+    };
+    'POST /v1/spaces/:space/tasks/:task/comments': {
+        body: { body: string } & BackendIdempotentWrite;
+        response: BackendTaskComment;
+    };
     /** Worker only. Idempotent for the same execution; `conflict` while another execution holds a live claim. */
     'POST /v1/spaces/:space/tasks/:task/claims': { response: BackendTaskClaim };
     /** Worker of the claiming machine: pending → accepted | failed | released; accepted → failed | released. */
@@ -553,13 +601,13 @@ export interface BackendTaskRoutes {
     };
     /** Worker only: the machine and execution come from the credential and headers. */
     'POST /v1/spaces/:space/tasks/:task/locations': {
-        body: { path: string; prUrl?: string };
+        body: { path: string; prUrl?: string } & BackendIdempotentWrite;
         response: BackendTaskLocation;
     };
     'DELETE /v1/spaces/:space/tasks/:task/locations/:location': { response: { ok: true } };
     /** Worker of the location's machine; `prUrl: null` clears the pull request. */
     'PATCH /v1/spaces/:space/tasks/:task/locations/:location': {
-        body: { path?: string; prUrl?: string | null };
+        body: { path?: string; prUrl?: string | null } & BackendIdempotentWrite;
         response: BackendTaskLocation;
     };
     /** Member only. Deletes the task; dependents lose the dependency, children move to its parent. `conflict` while claimed. */
@@ -570,7 +618,7 @@ export interface BackendTaskRoutes {
      * moves the open ones to Canceled.
      */
     'POST /v1/spaces/:space/tasks/:task/archive': {
-        body: { cancel?: boolean };
+        body: { cancel?: boolean } & BackendIdempotentWrite;
         response: { task: BackendTask; archived: string[]; canceled: string[] };
     };
     /**
@@ -579,23 +627,35 @@ export interface BackendTaskRoutes {
      * any is open unless `cancel` moves the open ones to Canceled. Already-archived tasks are skipped.
      */
     'POST /v1/spaces/:space/tasks/archive': {
-        body: { taskIds: string[]; cancel?: boolean };
+        body: { taskIds: string[]; cancel?: boolean } & BackendIdempotentWrite;
         response: { archived: string[]; canceled: string[]; archivedAt: number };
     };
     /** Members and granted workers. Restores the task's archive batch; `invalid` while its parent is archived. */
-    'POST /v1/spaces/:space/tasks/:task/unarchive': { response: { task: BackendTask; restored: string[] } };
+    'POST /v1/spaces/:space/tasks/:task/unarchive': {
+        body?: BackendIdempotentWrite;
+        response: { task: BackendTask; restored: string[] };
+    };
     /** Archived tasks, latest batch first; pass `nextCursor` as `after`. `limit` 1 to 100, default 25. */
     'GET /v1/spaces/:space/archive': {
         query: { limit?: number; after?: string };
         response: { tasks: BackendTask[]; nextCursor: string | null };
     };
     /** The author edits (a member, or an agent on the same machine). */
-    'PATCH /v1/spaces/:space/tasks/:task/comments/:comment': { body: { body: string }; response: BackendTaskComment };
+    'PATCH /v1/spaces/:space/tasks/:task/comments/:comment': {
+        body: { body: string } & BackendIdempotentWrite;
+        response: BackendTaskComment;
+    };
     /** The author or a team admin deletes. */
     'DELETE /v1/spaces/:space/tasks/:task/comments/:comment': { response: { commentId: string } };
     /** Member only. `color` is one of `TASK_LABEL_COLORS`; without it the label takes the next one. Names are unique per Space. */
-    'POST /v1/spaces/:space/labels': { body: { name: string; color?: string }; response: BackendTaskLabel };
-    'PATCH /v1/spaces/:space/labels/:label': { body: { name?: string; color?: string }; response: BackendTaskLabel };
+    'POST /v1/spaces/:space/labels': {
+        body: { name: string; color?: string } & BackendIdempotentWrite;
+        response: BackendTaskLabel;
+    };
+    'PATCH /v1/spaces/:space/labels/:label': {
+        body: { name?: string; color?: string } & BackendIdempotentWrite;
+        response: BackendTaskLabel;
+    };
     /** Member only. Takes the label off every task. */
     'DELETE /v1/spaces/:space/labels/:label': { response: { labelId: string } };
     /** The tasks linked to a chat, archived ones included. */
@@ -680,13 +740,15 @@ export interface MemoryNoteInput {
  * archived Space refuses writes). Personal notes: a client is its own user; a worker acts for the chat owner it names in
  * `x-clowdy-chat-owner` when the backend accepts it, else for the machine's owner. Lists are sorted by type, then name. A taken name
  * or a stale `expectedRevision` is `conflict`; a scope at `MEMORY_LIMITS.notes` refuses a new note with `invalid`.
+ * Write routes accept an optional `idempotencyKey` in the JSON body (on `POST`/`PATCH`) and/or via the `Idempotency-Key`
+ * header (including `DELETE`). Reusing a key for a different route or payload returns `409 conflict`.
  */
 export interface BackendMemoryRoutes {
     'GET /v1/spaces/:space/memory': { response: { notes: MemoryNoteSummary[] } };
     'GET /v1/spaces/:space/memory/:note': { response: MemoryNote };
-    'POST /v1/spaces/:space/memory': { body: MemoryNoteInput; response: MemoryNote };
+    'POST /v1/spaces/:space/memory': { body: MemoryNoteInput & BackendIdempotentWrite; response: MemoryNote };
     'PATCH /v1/spaces/:space/memory/:note': {
-        body: Partial<MemoryNoteInput> & { expectedRevision?: number };
+        body: Partial<MemoryNoteInput> & { expectedRevision?: number } & BackendIdempotentWrite;
         response: MemoryNote;
     };
     'DELETE /v1/spaces/:space/memory/:note': { response: { noteId: string } };
@@ -697,8 +759,11 @@ export interface BackendMemoryRoutes {
     };
     'GET /v1/memory': { response: { notes: MemoryNoteSummary[] } };
     'GET /v1/memory/:note': { response: MemoryNote };
-    'POST /v1/memory': { body: MemoryNoteInput; response: MemoryNote };
-    'PATCH /v1/memory/:note': { body: Partial<MemoryNoteInput> & { expectedRevision?: number }; response: MemoryNote };
+    'POST /v1/memory': { body: MemoryNoteInput & BackendIdempotentWrite; response: MemoryNote };
+    'PATCH /v1/memory/:note': {
+        body: Partial<MemoryNoteInput> & { expectedRevision?: number } & BackendIdempotentWrite;
+        response: MemoryNote;
+    };
     'DELETE /v1/memory/:note': { response: { noteId: string } };
     /** Moves personal notes in (first sign-in); names already present are skipped. */
     'POST /v1/memory/import': { body: { notes: MemoryNoteInput[] }; response: { imported: number; skipped: string[] } };

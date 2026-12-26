@@ -3,21 +3,73 @@ import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Popover } from '@clowdy/components/Popover';
 import * as m from '@clowdy/i18n/messages';
-import { More } from '@clowdy/icons/14';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { More, User } from '@clowdy/icons/14';
+import { cn } from '@clowdy/lib';
+import { useEffect, useRef, useState } from 'react';
 
 import { formatFullTime, formatMessageTime } from '../../shared/time';
-import { AgentAvatar } from '../../stream/AgentAvatar';
 import { Markdown } from '../../stream/Markdown';
+import { AgentMark } from '../agents/AgentMark';
 import styles from './Comment.module.css';
 import { CommentEditor } from './CommentEditor';
 
 import type { TaskComment } from '@clowdy/protocol';
+import type { TimelineAuthor } from './taskTimeline';
+
+/** Uniform squircle icon/avatar for both human members (`User`) and agent/provider chats (`AgentMark`, never `Layers`). */
+export function AuthorAvatar({
+    author,
+    size = 'sm',
+    className,
+}: {
+    author: TimelineAuthor;
+    size?: 'sm' | 'xs';
+    className?: string;
+}) {
+    const iconSize = size === 'xs' ? 12 : 14;
+
+    return (
+        <span aria-hidden className={cn(styles.avatar, className)} data-kind={author.kind} data-size={size}>
+            {author.kind === 'user' ? (
+                <User width={iconSize} height={iconSize} />
+            ) : (
+                <AgentMark engine={author.engine} size={iconSize} />
+            )}
+        </span>
+    );
+}
+
+/** Clickable chat link when openable, or plain author name otherwise. */
+export function AuthorName({ author, className }: { author: TimelineAuthor; className?: string }) {
+    const label = author.title ?? author.name;
+
+    if (author.onOpen) {
+        return (
+            <Button
+                variant="inline"
+                size="unset"
+                className={cn(styles.authorLink, className)}
+                onPress={author.onOpen}
+                truncate
+            >
+                <span className={styles.authorLabel} title={label}>
+                    {author.name}
+                </span>
+            </Button>
+        );
+    }
+
+    return (
+        <span className={cn(styles.authorText, className)} title={label}>
+            {author.name}
+        </span>
+    );
+}
 
 export interface CommentProps {
     comment: TaskComment;
-    /** Who wrote it, as the line says it (`CommentsSection` decides what an agent is called and whether it is a link). */
-    author: ReactNode;
+    /** Resolved uniform author identity (icon, name, optional open-chat action). */
+    author: TimelineAuthor;
     /** The comment is the person's own: only then it has Edit and Delete. An agent's is read only here, though the commands would take it. */
     isOwn: boolean;
     /** Saves the new body; resolves to whether the daemon took it. */
@@ -27,8 +79,8 @@ export interface CommentProps {
 }
 
 /**
- * One comment: who wrote it, when, `edited` when its body was changed, and the Markdown. The person's own has Edit, which swaps the text for the editor
- * in place (the keyboard goes into it, and comes back to Edit when the edit ends), and Delete, which asks for a second press. The actions live in a menu reachable by pointer and keyboard.
+ * One comment in the task timeline: uniform author header (squircle avatar/provider icon, clickable chat link or name,
+ * timestamp, `edited` mark, actions menu) above a left-aligned speech-bubble card containing the Markdown body.
  */
 export function Comment({ comment, author, isOwn, onEdit, onDelete }: CommentProps) {
     const [isEditing, setIsEditing] = useState(false);
@@ -47,8 +99,10 @@ export function Comment({ comment, author, isOwn, onEdit, onDelete }: CommentPro
     return (
         <article className={styles.comment} data-comment-id={comment.id}>
             <header className={styles.head}>
-                <AgentAvatar role={comment.author.kind === 'user' ? 'executor' : 'orchestrator'} />
-                <span className={styles.author}>{author}</span>
+                <AuthorAvatar author={author} size="sm" />
+                <span className={styles.author}>
+                    <AuthorName author={author} />
+                </span>
                 <time
                     className={styles.time}
                     dateTime={new Date(comment.createdAt).toISOString()}
@@ -110,25 +164,29 @@ export function Comment({ comment, author, isOwn, onEdit, onDelete }: CommentPro
                 )}
             </header>
 
-            {isEditing ? (
-                <CommentEditor
-                    initial={comment.body}
-                    aria-label={m.desktop_workspace_edit_comment()}
-                    submitLabel={m.common_save()}
-                    autoFocus
-                    onCancel={() => setIsEditing(false)}
-                    onSubmit={async body => {
-                        // Nothing changed: the daemon would still mark the comment edited.
-                        const isTaken = body === comment.body.trim() || (await onEdit(body));
+            <div className={styles.body}>
+                {isEditing ? (
+                    <CommentEditor
+                        initial={comment.body}
+                        aria-label={m.desktop_workspace_edit_comment()}
+                        submitLabel={m.common_save()}
+                        autoFocus
+                        onCancel={() => setIsEditing(false)}
+                        onSubmit={async body => {
+                            // Nothing changed: the daemon would still mark the comment edited.
+                            const isTaken = body === comment.body.trim() || (await onEdit(body));
 
-                        if (isTaken) setIsEditing(false);
+                            if (isTaken) setIsEditing(false);
 
-                        return isTaken;
-                    }}
-                />
-            ) : (
-                <Markdown text={comment.body} fromPerson={comment.author.kind === 'user'} />
-            )}
+                            return isTaken;
+                        }}
+                    />
+                ) : (
+                    <div className={styles.bubble} data-comment-bubble>
+                        <Markdown text={comment.body} fromPerson={comment.author.kind === 'user'} />
+                    </div>
+                )}
+            </div>
         </article>
     );
 }

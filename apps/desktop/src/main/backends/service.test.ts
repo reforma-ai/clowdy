@@ -13,12 +13,11 @@ import { ConnectionStore } from './store';
 
 import type { Socket } from 'node:net';
 import type { BackendConnection } from '../../shared/backends';
+import type { DaemonCall } from '../localProcess';
 import type { SecureStorage } from '../remote/directSecrets';
-import type { DaemonCall, LocalBackendResult } from './localBackend';
 
 const CLIENT = `client_${'abcdefghij'.repeat(3)}`;
 const ADMIN = `admin_${'abcdefghij'.repeat(3)}`;
-const LOCAL = `local_${'abcdefghij'.repeat(3)}`;
 
 const storage: SecureStorage = {
     isAsyncEncryptionAvailable: async () => true,
@@ -194,8 +193,6 @@ function fakeDaemon(memberships: { backendId: string; machineId: string }[] = []
 }
 
 async function service(
-    local?: Fake,
-    result?: LocalBackendResult,
     daemon = fakeDaemon(),
     pool?: BackendPool,
     cloud?: { name?: string; url: string; ca?: string | null },
@@ -217,21 +214,6 @@ async function service(
         ...(cloud && { cloud }),
         ...(reconnectIntervalMs !== undefined && { reconnectIntervalMs }),
         wait: async () => undefined,
-        startLocal: async () =>
-            result ??
-            (local
-                ? {
-                      kind: 'running',
-                      launched: false,
-                      endpoint: {
-                          backendId: 'local-backend',
-                          port: Number(new URL(local.url).port),
-                          url: local.url,
-                          pid: 1,
-                      },
-                      credentials: { token: CLIENT, userId: 'u1', userName: 'Alice' },
-                  }
-                : { kind: 'unavailable', detail: 'This version has no local backend yet' }),
     });
 
     return { instance, store, opened };
@@ -345,54 +327,11 @@ describe('callBackend', () => {
 });
 
 describe('BackendService', () => {
-    test('lists the local connection first, with the member the credential names', async () => {
-        const local = await backend('local-backend');
-        const { instance } = await service(local, {
-            kind: 'running',
-            launched: false,
-            endpoint: {
-                backendId: 'local-backend',
-                port: Number(new URL(local.url).port),
-                url: local.url,
-                pid: 1,
-                networkUrl: 'https://studio.example:8443',
-            },
-            credentials: { token: CLIENT, userId: 'u1', userName: 'Alice' },
-        });
-
-        expect((await instance.list())[0]).toMatchObject({ id: 'local', status: 'starting' });
-
-        await instance.start();
-
-        expect(await instance.list()).toEqual([
-            {
-                id: 'local',
-                kind: 'local',
-                builtin: true,
-                name: 'This computer',
-                url: local.url,
-                networkUrl: 'https://studio.example:8443',
-                backendId: 'local-backend',
-                user: { id: 'u1', name: 'Alice' },
-                ca: null,
-                status: 'connected',
-            },
-        ]);
-    });
-
-    test('a build without a local backend reports it unavailable and forwards nothing', async () => {
+    test('starts without creating a local backend connection', async () => {
         const { instance } = await service();
-
         await instance.start();
-
-        const [local] = await instance.list();
-
-        expect(local).toMatchObject({ status: 'unavailable', detail: 'This version has no local backend yet' });
-        expect(await instance.request({ connectionId: 'local', method: 'GET', path: '/v1/identity' })).toMatchObject({
-            ok: false,
-            error: 'unavailable',
-        });
-        await expect(instance.remove('local')).rejects.toThrow('cannot be removed');
+        expect(await instance.list()).toEqual([]);
+        await expect(instance.retry('local')).rejects.toThrow('does not exist');
     });
 
     test('adds a remote with the member name, keeps the credential out of the list and the file', async () => {
@@ -432,7 +371,7 @@ describe('BackendService', () => {
             if (result.status === 200) remote.answer = { status: 200, body: trusted };
             return result;
         });
-        const { instance } = await service(undefined, undefined, daemon);
+        const { instance } = await service(daemon);
         const { id: connectionId } = await instance.addRemote({ name: 'Remote', url: remote.url, token: CLIENT });
         remote.answer = { status: 200, body: pending };
         const getStatus = () => instance.request({ connectionId, method: 'GET', path: '/v1/client-trust' });
@@ -476,20 +415,12 @@ describe('BackendService', () => {
         await expect(instance.addRemote({ name: 'x', url: remote.url, token: CLIENT, ca: 'junk' })).rejects.toThrow(
             'PEM'
         );
-        expect(await instance.list()).toHaveLength(1);
+        expect(await instance.list()).toHaveLength(0);
 
         await instance.addRemote({ name: 'x', url: remote.url, token: CLIENT });
         await expect(instance.addRemote({ name: 'y', url: remote.url, token: CLIENT })).rejects.toThrow(
             'already connected'
         );
-    });
-
-    test('refuses to add the backend of this computer as a remote', async () => {
-        const local = await backend('local-backend');
-        const { instance } = await service(local);
-
-        await instance.start();
-        await expect(instance.addRemote({ name: 'x', url: local.url, token: CLIENT })).rejects.toThrow('own backend');
     });
 
     test('forwards a request with the bearer, and the status follows the answers', async () => {
@@ -498,7 +429,7 @@ describe('BackendService', () => {
         const { id } = await instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
         const changes: BackendConnection['status'][] = [];
 
-        instance.onChange(connections => changes.push(connections[1]!.status));
+        instance.onChange(connections => changes.push(connections[0]!.status));
 
         const ok = await instance.request({ connectionId: id, method: 'GET', path: '/v1/spaces?x=1' });
 
@@ -509,11 +440,11 @@ describe('BackendService', () => {
         expect(await instance.request({ connectionId: id, method: 'GET', path: '/v1/spaces' })).toMatchObject({
             status: 401,
         });
-        expect((await instance.list())[1]).toMatchObject({ status: 'unauthorized' });
+        expect((await instance.list())[0]).toMatchObject({ status: 'unauthorized' });
 
         remote.answer = undefined;
         await instance.request({ connectionId: id, method: 'GET', path: '/v1/spaces' });
-        expect((await instance.list())[1]).toMatchObject({ status: 'connected' });
+        expect((await instance.list())[0]).toMatchObject({ status: 'connected' });
 
         await remote.stop();
         fakes.pop();
@@ -522,7 +453,7 @@ describe('BackendService', () => {
             status: 0,
             error: 'unreachable',
         });
-        expect((await instance.list())[1]).toMatchObject({ status: 'unreachable' });
+        expect((await instance.list())[0]).toMatchObject({ status: 'unreachable' });
         expect(changes).toEqual(['unauthorized', 'connected', 'unreachable']);
     });
 
@@ -563,12 +494,7 @@ describe('BackendService', () => {
 
     test('a request refused because its lane is full leaves the connection status as it was', async () => {
         const remote = await backend();
-        const { instance } = await service(
-            undefined,
-            undefined,
-            undefined,
-            new BackendPool({ lanes: { read: { sockets: 0, queue: 0 } } })
-        );
+        const { instance } = await service(undefined, new BackendPool({ lanes: { read: { sockets: 0, queue: 0 } } }));
         const { id } = await instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
         const sent = remote.seen.length;
 
@@ -577,7 +503,7 @@ describe('BackendService', () => {
             status: 0,
             error: 'busy',
         });
-        expect((await instance.list())[1]).toMatchObject({ status: 'connected' });
+        expect((await instance.list())[0]).toMatchObject({ status: 'connected' });
         expect(await instance.request({ connectionId: id, method: 'POST', path: '/v1/tasks' })).toMatchObject({
             ok: true,
         });
@@ -587,16 +513,16 @@ describe('BackendService', () => {
     test('a background check refused as busy keeps the status it had, at start and on retry', async () => {
         const remote = await backend();
         const lanes = { background: { sockets: 0, queue: 0 } };
-        const first = await service(undefined, undefined, undefined, new BackendPool({ lanes }));
+        const first = await service(undefined, new BackendPool({ lanes }));
         const { id } = await first.instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
         const sent = remote.seen.length;
 
         expect(await first.instance.retry(id)).toMatchObject({ status: 'connected' });
 
-        const second = await service(undefined, undefined, undefined, new BackendPool({ lanes }));
+        const second = await service(undefined, new BackendPool({ lanes }));
 
         await second.instance.start();
-        expect((await second.instance.list())[1]).toMatchObject({ status: 'starting' });
+        expect((await second.instance.list())[0]).toMatchObject({ status: 'starting' });
         expect(remote.seen.slice(sent)).toEqual([]);
     });
 
@@ -649,7 +575,7 @@ describe('BackendService', () => {
         await instance.remove(id);
         expect(store.list()).toEqual([]);
         await expect(readFile(path.join(dir, 'secrets', `${id}.secret`))).rejects.toThrow();
-        expect(await instance.list()).toHaveLength(1);
+        expect(await instance.list()).toHaveLength(0);
     });
 
     test('a saved connection is checked at start and an unreachable one says so', async () => {
@@ -658,22 +584,22 @@ describe('BackendService', () => {
         const { id } = await first.instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
         const second = await service();
 
-        expect((await second.instance.list())[1]).toMatchObject({ id, status: 'starting' });
+        expect((await second.instance.list())[0]).toMatchObject({ id, status: 'starting' });
 
         await remote.stop();
         fakes.pop();
         await second.instance.start();
 
-        expect((await second.instance.list())[1]).toMatchObject({ id, status: 'unreachable' });
+        expect((await second.instance.list())[0]).toMatchObject({ id, status: 'unreachable' });
     });
 
     describe('leaving a backend', () => {
         const enrolled = () => fakeDaemon([{ backendId: 'remote-backend', machineId: 'machine-1' }]);
 
-        test('revokes this computer with the member credential, drops the membership and refuses the local one', async () => {
+        test('revokes this computer with the member credential and drops the membership', async () => {
             const remote = await backend();
             const daemon = enrolled();
-            const { instance, store } = await service(undefined, undefined, daemon);
+            const { instance, store } = await service(daemon);
             const { id } = await instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
             const left = await instance.leave(id);
 
@@ -686,12 +612,11 @@ describe('BackendService', () => {
             expect(daemon.memberships).toEqual([]);
             expect(daemon.calls).toContain('DELETE /v1/backend-worker/memberships/remote-backend');
             expect(store.get(id)?.revocationPending).toBeUndefined();
-            await expect(instance.leave('local')).rejects.toThrow('always paired');
         });
 
         test('a backend that no longer knows the machine (404) counts as revoked', async () => {
             const remote = await backend();
-            const { instance } = await service(undefined, undefined, enrolled());
+            const { instance } = await service(enrolled());
             const { id } = await instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
 
             remote.answer = { status: 404, body: { error: 'not_found' } };
@@ -702,7 +627,7 @@ describe('BackendService', () => {
         test('an offline backend: the membership is dropped, the revocation stays pending without any credential', async () => {
             const remote = await backend();
             const daemon = enrolled();
-            const { instance, store } = await service(undefined, undefined, daemon);
+            const { instance, store } = await service(daemon);
             const { id } = await instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
 
             await remote.stop();
@@ -721,7 +646,7 @@ describe('BackendService', () => {
 
         test('a refusal other than 404 keeps the revocation pending', async () => {
             const remote = await backend();
-            const { instance } = await service(undefined, undefined, enrolled());
+            const { instance } = await service(enrolled());
             const { id } = await instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
 
             remote.answer = { status: 403, body: { error: 'forbidden' } };
@@ -732,7 +657,7 @@ describe('BackendService', () => {
         test('retry and the next start revoke a pending machine once the backend answers', async () => {
             const remote = await backend();
             const daemon = enrolled();
-            const first = await service(undefined, undefined, daemon);
+            const first = await service(daemon);
             const { id } = await first.instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
 
             remote.answer = { status: 500, body: { error: 'internal' } };
@@ -752,7 +677,7 @@ describe('BackendService', () => {
         test('a computer paired again is not revoked by the pending retry', async () => {
             const remote = await backend();
             const daemon = enrolled();
-            const first = await service(undefined, undefined, daemon);
+            const first = await service(daemon);
             const { id } = await first.instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
 
             remote.answer = { status: 500, body: { error: 'internal' } };
@@ -771,13 +696,13 @@ describe('BackendService', () => {
 
         test('remove keeps the connection while the revocation is pending, then forgets it once it succeeds', async () => {
             const remote = await backend();
-            const { instance, store } = await service(undefined, undefined, enrolled());
+            const { instance, store } = await service(enrolled());
             const { id } = await instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
 
             remote.answer = { status: 500, body: { error: 'internal' } };
             await expect(instance.remove(id)).rejects.toThrow('could not be removed');
             expect(store.get(id)?.revocationPending).toEqual({ machineId: 'machine-1' });
-            expect((await instance.list())[1]).toMatchObject({ id, revocationPending: { machineId: 'machine-1' } });
+            expect((await instance.list())[0]).toMatchObject({ id, revocationPending: { machineId: 'machine-1' } });
 
             remote.answer = undefined;
             await instance.remove(id);
@@ -786,7 +711,7 @@ describe('BackendService', () => {
 
         test('remove of a computer that is not enrolled only forgets the connection; an unknown daemon blocks it', async () => {
             const remote = await backend();
-            const { instance, store } = await service(undefined, undefined, fakeDaemon());
+            const { instance, store } = await service(fakeDaemon());
             const { id } = await instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
             const sent = remote.seen.length;
 
@@ -794,7 +719,7 @@ describe('BackendService', () => {
             expect(store.list()).toEqual([]);
             expect(remote.seen.slice(sent)).toEqual([]);
 
-            const down = await service(undefined, undefined, fakeDaemon([], { down: true }));
+            const down = await service(fakeDaemon([], { down: true }));
             const second = await down.instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
 
             await expect(down.instance.remove(second.id)).rejects.toThrow('Start the daemon');
@@ -846,20 +771,6 @@ describe('registered administration navigation', () => {
         ).rejects.toThrow();
         expect(opened).toEqual([]);
     });
-
-    test('local unavailable backend never opens administration', async () => {
-        const { instance, opened } = await service();
-        await expect(instance.openAdministration('local')).rejects.toThrow('unavailable');
-        expect(opened).toEqual([]);
-    });
-});
-
-test('connected local backend keeps administration in native settings', async () => {
-    const local = await backend('local-backend');
-    const { instance, opened } = await service(local);
-    await instance.start();
-    await expect(instance.openAdministration('local')).rejects.toThrow('native settings');
-    expect(opened).toEqual([]);
 });
 
 test.each([404, 403, 302, 503])(
@@ -951,12 +862,11 @@ test('built-in Clowdy Cloud preset stays non-removable, signs in and out, and su
         originalHandler(request, response);
     });
 
-    const { instance, opened } = await service(undefined, undefined, fakeDaemon(), undefined, { url: cloud.url });
+    const { instance, opened } = await service(fakeDaemon(), undefined, { url: cloud.url });
     await instance.start();
     // Signed-out Clowdy Cloud stays listed without contacting the remote backend on startup.
     expect(cloud.seen).toHaveLength(0);
     expect(await instance.list()).toMatchObject([
-        { id: 'local', kind: 'local', builtin: true },
         { id: 'cloud', kind: 'remote', builtin: true, name: 'Clowdy Cloud', url: cloud.url, status: 'signedOut' },
     ]);
 
@@ -976,10 +886,9 @@ test('built-in Clowdy Cloud preset stays non-removable, signs in and out, and su
     });
 
     // Reloading from disk keeps Clowdy Cloud signed in and connected.
-    const { instance: reloaded } = await service(undefined, undefined, fakeDaemon(), undefined, { url: cloud.url });
+    const { instance: reloaded } = await service(fakeDaemon(), undefined, { url: cloud.url });
     await reloaded.start();
     expect(await reloaded.list()).toMatchObject([
-        { id: 'local', builtin: true },
         { id: 'cloud', builtin: true, status: 'connected', user: { id: 'u1', name: 'Alice' } },
     ]);
 
@@ -992,60 +901,6 @@ test('built-in Clowdy Cloud preset stays non-removable, signs in and out, and su
         user: null,
         backendId: null,
     });
-});
-
-test('pairs an SSH daemon into the local backend through its reverse relay URL and revokes it on removal', async () => {
-    const local = await backend();
-    const seen: { method?: string; url?: string; body?: unknown }[] = [];
-    const originalListeners = local.server.listeners('request').slice();
-    local.server.removeAllListeners('request');
-    local.server.on('request', (request, response) => {
-        const chunks: Buffer[] = [];
-        request.on('data', chunk => chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk));
-        request.on('end', () => {
-            const raw = Buffer.concat(chunks).toString('utf8');
-            seen.push({ method: request.method, url: request.url, body: raw ? JSON.parse(raw) : undefined });
-            if (request.url === '/v1/pairings' && request.method === 'POST') {
-                response.writeHead(200, { 'content-type': 'application/json' });
-                response.end(JSON.stringify({ code: 'SSH_PAIR_CODE' }));
-                return;
-            }
-            if (request.url === '/v1/machines/m_ssh_1' && request.method === 'DELETE') {
-                response.writeHead(200, { 'content-type': 'application/json' });
-                response.end(JSON.stringify({ ok: true }));
-                return;
-            }
-            for (const listener of originalListeners) listener.call(local.server, request, response);
-        });
-    });
-
-    const { instance } = await service(local);
-    await instance.prepareLocalWorkspace();
-
-    const paired: { urlPath: string; body: unknown }[] = [];
-    const result = await instance.pairLocalDaemon({
-        name: 'Linux GPU',
-        relayPort: 45123,
-        daemon: async (method, urlPath, body) => {
-            paired.push({ urlPath, body });
-            if (method === 'GET' && urlPath === '/v1/backend-worker') {
-                return { status: 200, body: { memberships: [], links: [] } };
-            }
-            if (method === 'POST' && urlPath === '/v1/backend-worker/pair') {
-                return { status: 200, body: { backendId: 'local-backend', machine: { id: 'm_ssh_1' } } };
-            }
-            return { status: 404, body: {} };
-        },
-    });
-
-    expect(result).toEqual({ kind: 'paired', machineId: 'm_ssh_1' });
-    expect(paired).toContainEqual({
-        urlPath: '/v1/backend-worker/pair',
-        body: { url: 'http://127.0.0.1:45123', code: 'SSH_PAIR_CODE', name: 'Linux GPU' },
-    });
-
-    await instance.revokeLocalMachine('m_ssh_1');
-    expect(seen).toContainEqual({ method: 'DELETE', url: '/v1/machines/m_ssh_1', body: undefined });
 });
 
 test('refreshes user profile fields from /v1/identity and repairs a cached userId name', async () => {
@@ -1091,7 +946,7 @@ test('refreshes user profile fields from /v1/identity and repairs a cached userI
     const secrets = new BackendSecrets(path.join(dir, 'secrets'), storage);
     await secrets.save('cloud', CLIENT);
 
-    const { instance } = await service(undefined, undefined, fakeDaemon(), undefined, { url: cloud.url });
+    const { instance } = await service(fakeDaemon(), undefined, { url: cloud.url });
     await instance.start();
     const checked = await instance.retry('cloud');
     expect(checked.user).toEqual({
@@ -1132,7 +987,7 @@ test('automatically retries an unreachable cloud backend on the reconnect interv
     const secrets = new BackendSecrets(path.join(dir, 'secrets'), storage);
     await secrets.save('cloud', CLIENT);
 
-    const { instance } = await service(undefined, undefined, fakeDaemon(), undefined, { url: cloud.url }, 25);
+    const { instance } = await service(fakeDaemon(), undefined, { url: cloud.url }, 25);
     try {
         await instance.start();
         expect((await instance.list()).find(c => c.id === 'cloud')).toMatchObject({ status: 'unreachable' });
@@ -1217,7 +1072,6 @@ test('enrolls connected SSH machines into active remote and routes via direct tu
         onSshRemoteMachineIds: (_envId, ids) => {
             persistedIds.push(ids);
         },
-        startLocal: async () => ({ kind: 'unavailable', detail: 'no local' }),
     });
     try {
         await instance.start();
@@ -1226,8 +1080,7 @@ test('enrolls connected SSH machines into active remote and routes via direct tu
         const bindings = await instance.enrollSshDaemon({
             environmentId: 'env_gpu',
             name: 'GPU Box',
-            address: { url: `http://127.0.0.1:${directPort}`, token: 'direct-tok', relayPort: 9999 },
-            localMachineId: 'm_local',
+            address: { url: `http://127.0.0.1:${directPort}`, token: 'direct-tok' },
             daemon: async (method, urlPath, body) => {
                 sshDaemonCalls.push({ method, path: urlPath, body });
                 if (method === 'GET' && urlPath === '/v1/backend-worker') {
@@ -1353,7 +1206,6 @@ test('enables controllerRequired via PATCH when an older SSH daemon pairs withou
         daemon: async () => fakeDaemon().call,
         cloud: { url: remote.url },
         wait: async () => undefined,
-        startLocal: async () => ({ kind: 'unavailable', detail: 'no local' }),
     });
     try {
         await instance.start();
@@ -1413,7 +1265,6 @@ test('keeps an active remote connection connected when a single request fails wi
         secrets,
         daemon: async () => fakeDaemon().call,
         wait: async () => undefined,
-        startLocal: async () => ({ kind: 'unavailable', detail: 'no local' }),
         call: async (_target, request) => {
             if (request.path === '/v1/identity') {
                 return {
@@ -1465,7 +1316,6 @@ test('does not trust an in-flight liveness check started before a request fails 
         secrets,
         daemon: async () => fakeDaemon().call,
         wait: async () => undefined,
-        startLocal: async () => ({ kind: 'unavailable', detail: 'no local' }),
         call: async (_target, request) => {
             if (request.path === '/v1/identity') {
                 identityCalls++;
@@ -1525,7 +1375,6 @@ test('wake() retries an unreachable backend immediately without waiting for the 
         secrets,
         daemon: async () => fakeDaemon().call,
         wait: async () => undefined,
-        startLocal: async () => ({ kind: 'unavailable', detail: 'no local' }),
         reconnectIntervalMs: 60_000,
         call: async () =>
             offline

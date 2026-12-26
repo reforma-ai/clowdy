@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { MAX_ATTACHMENT_BYTES } from './api';
+import { workerSpaceFolderAttachSchema, workerSpaceFolderDiscoverySchema } from './backendWorker';
 import { isNewChatDraftKey } from './browserAnnotations';
 import {
     chatIdFromComposerDraftKey,
@@ -406,6 +407,20 @@ const OPERATION_SPECS = [
         ownerOnly: true,
     }),
     defineOp({
+        operation: 'space-folders-discover',
+        method: 'POST',
+        path: '/v1/backend-worker/space-folders/discover',
+        ownerOnly: true,
+        bodySchema: workerSpaceFolderDiscoverySchema,
+    }),
+    defineOp({
+        operation: 'space-folders-attach',
+        method: 'POST',
+        path: '/v1/backend-worker/space-folders/attach',
+        ownerOnly: true,
+        bodySchema: workerSpaceFolderAttachSchema,
+    }),
+    defineOp({
         operation: 'path-resolve',
         method: 'GET',
         path: `${P}/path/resolve`,
@@ -504,16 +519,6 @@ const OPERATION_SPECS = [
     }),
     defineOp({ operation: 'project-attachment-read', method: 'GET', path: `${P}/attachments/${ID_TEXT}` }),
     defineOp({ operation: 'project-attachment-delete', method: 'DELETE', path: `${P}/attachments/${ID_TEXT}` }),
-    defineOp({
-        operation: 'task-attachments-upload',
-        method: 'POST',
-        path: `/v1/tasks/${ID_TEXT}/attachments`,
-        query: { name: text(255) },
-        body: 'bytes',
-        maxBodyBytes: MAX_BACKEND_TUNNEL_UPLOAD_BYTES,
-        deadlineMs: SLOW_DEADLINE_MS,
-    }),
-    defineOp({ operation: 'task-attachment-read', method: 'GET', path: `/v1/tasks/${ID_TEXT}/attachments/${ID_TEXT}` }),
 
     annotationOp('annotation-draft-state-get', 'GET', 'annotation-draft-state'),
     annotationOp('annotation-draft-state-put', 'PUT', 'annotation-draft-state', { bodySchema: jsonRecord$ }),
@@ -573,25 +578,6 @@ const OPERATION_SPECS = [
         method: 'PUT',
         path: `${P}/ui-order`,
         bodySchema: projectUiOrderInputSchema,
-    }),
-
-    // --- Tasks ---
-    defineOp({
-        operation: 'task-detail',
-        method: 'GET',
-        path: [`/v1/tasks/${ID_TEXT}/detail`, `${P}/tasks/${ID_TEXT}/detail`],
-    }),
-    defineOp({
-        operation: 'task-comments',
-        method: 'GET',
-        path: `/v1/tasks/${ID_TEXT}/comments`,
-        query: { limit: digits(3), cursor: token },
-    }),
-    defineOp({
-        operation: 'archived-tasks',
-        method: 'GET',
-        path: `${P}/archived-tasks`,
-        query: { limit: digits(3), cursor: token },
     }),
 
     // --- Local Git operations (accessible to both machine owner and granted member) ---
@@ -663,7 +649,11 @@ const OPERATION_SPECS = [
         operation: 'git-pull-request',
         method: 'GET',
         path: `${P}/git/pull-request`,
-        query: place.checks,
+        query: {
+            ...place.checks,
+            destination: value => value.length >= 1 && text(250)(value),
+            destinationFresh: value => value === '1',
+        },
         required: place.required,
         deadlineMs: SLOW_DEADLINE_MS,
     }),
@@ -1257,6 +1247,10 @@ export function negotiateBackendWorkspaceOperations(offered: unknown): BackendWo
 
 export function backendWorkspaceBody(operation: BackendWorkspaceOperation): BackendWorkspaceBody {
     return getBackendWorkspaceOperation(operation).body;
+}
+
+export function isBackendWorkspaceSpaceFolderOperation(operation: BackendWorkspaceOperation): boolean {
+    return operation === 'space-folders-discover' || operation === 'space-folders-attach';
 }
 
 export function backendWorkspaceMaxBodyBytes(operation: BackendWorkspaceOperation): number {

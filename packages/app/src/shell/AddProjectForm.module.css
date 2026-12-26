@@ -24,13 +24,3 @@
     max-width: 220px;
     flex-shrink: 0;
 }
-
-.syncOption {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-xxs);
-}
-
-.syncHint {
-    padding-left: var(--spacing-24);
-}

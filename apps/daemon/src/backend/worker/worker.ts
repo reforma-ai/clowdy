@@ -2,6 +2,7 @@ import { arch } from 'node:os';
 import { BACKEND_PROTOCOL_VERSION, sanitizeLinuxDistro } from '@clowdy/protocol';
 
 import { detectLinuxDistro } from '../../osRelease';
+import { flushWorkerOutbox, workerBackendConnected } from '../client';
 import { EphemeralGitReceiver } from '../githubChannel';
 import { startSocketHeartbeat } from './heartbeat';
 import { defaultWorkerOps, refusal } from './ops';
@@ -194,6 +195,8 @@ class BackendConnection {
             this.connected = true;
             this.delay = this.worker.options.backoffMs;
             for (const result of this.store.outbox(backendId)) this.send(result);
+            workerBackendConnected(this.store, backendId);
+            void flushWorkerOutbox(this.store, backendId).catch(() => undefined);
             this.worker.onConnected?.(backendId);
             return;
         }
@@ -338,6 +341,8 @@ export class BackendWorker {
 
     /** Opens connections for new memberships, reopens changed ones and closes those that were removed. */
     sync(): void {
+        if (!this.active || this.store.isClosed) return;
+        void flushWorkerOutbox(this.store).catch(() => undefined);
         const memberships = new Map(this.store.memberships().map(membership => [membership.backendId, membership]));
         for (const [backendId, connection] of this.connections) {
             const current = memberships.get(backendId);

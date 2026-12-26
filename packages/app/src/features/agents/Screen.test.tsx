@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Modal } from '@clowdy/components/Modal';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { docMentions, emptyComposerDoc, plainTextToDoc } from '@clowdy/components/RichInput';
@@ -37,12 +39,14 @@ import { watchUpdates } from '../../updateOffer';
 import { Backends } from '../backends/backendsStore';
 import { BrowserWelcome } from '../browser/BrowserWelcome';
 import { branchPullRequestsOf } from '../changes/branchPullRequests';
+import { gitFactsOf } from '../changes/gitFacts';
 import { dropDraft, messageOf, newChatDraftKey, saveDraft } from '../chats/composerDrafts';
 import { setFiles } from '../chats/composerFiles';
 import { newChatDefaults } from '../chats/newChatDefaults';
 import { refreshFolderGit } from '../openWith/useFolderGit';
 import { currentPlace } from '../sidePanel/currentPlace';
 import { terminalsStoreOf } from '../terminal/useTerminalsStore';
+import agentListStyles from './AgentList.module.css';
 import { chatListPreferences } from './chatListPreferences';
 import { openNewChat } from './openNewChat';
 import { Screen } from './Screen';
@@ -2803,6 +2807,9 @@ describe('a chat that works in a worktree', () => {
                         );
                     });
                 }
+                unobserve(target: Element) {
+                    observers.delete(target);
+                }
                 disconnect() {
                     if (this.target) observers.delete(this.target);
                 }
@@ -3018,6 +3025,237 @@ describe('a chat that works in a worktree', () => {
         expect(reads.mock.calls.filter(([, , name]) => name === 'feature/current')).toHaveLength(1);
     });
 
+    it('opens a lazy Push, GitHub, and Merge into branch menu from the worktree ahead badge', async () => {
+        const data = withFixtureWorktrees(createFixtureData());
+        const workspace = data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
+        const folderId = workspace.folderId;
+        const folderPath = data.projects
+            .find(project => project.id === FIXTURE_PROJECT_ID)!
+            .folders.find(folder => folder.id === folderId)!.path;
+        const branch = workspace.branch!;
+        data.branchPullRequests = { [folderPath]: { [branch]: [] } };
+        data.pullRequests = { [folderPath]: { worktree: 'none' } };
+
+        const transport = new FixtureTransport({
+            data,
+            gitWrites: { remote: 'ahead' },
+        });
+        const readWorktrees = transport.getProjectWorktrees.bind(transport);
+        vi.spyOn(transport, 'getProjectWorktrees').mockImplementation(async (...args) =>
+            (await readWorktrees(...args)).map(folder => ({
+                ...folder,
+                worktrees: folder.worktrees.map(tree =>
+                    tree.path === workspace.path
+                        ? { ...tree, comparisonAhead: { base: 'origin/main', count: 2 } }
+                        : tree
+                ),
+            }))
+        );
+        const statusReads = vi.spyOn(transport, 'getGitStatus');
+        const originalPr = transport.getGitPullRequest.bind(transport);
+        const prReads = vi.spyOn(transport, 'getGitPullRequest').mockImplementation(async (...args) => {
+            const info = await originalPr(...args);
+            return info.isRepository ? { ...info, gitHubCreate: true } : info;
+        });
+        const pushSpy = vi.spyOn(transport, 'pushGit');
+        const createPrSpy = vi.spyOn(transport, 'createGitPullRequest');
+
+        act(() => reactRoot.unmount());
+        store.dispose();
+        reactRoot = createRoot(container);
+        store = new RootStore(transport, { storage: memoryStorage() });
+        await store.load();
+        await draw(() => {
+            ui().setChatListLayout('folder');
+            ui().setGroupByWorktree(true);
+        });
+
+        const cardKey = chatWorktreeKey(project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!)!;
+        const aheadButton = () => rowOf(cardKey).querySelector<HTMLButtonElement>('button[data-comparison-ahead]');
+        await vi.waitFor(() => expect(aheadButton()).not.toBeNull());
+
+        // Sidebar rows do not fetch full git status or PR creation metadata while closed.
+        expect(statusReads.mock.calls.filter(([, place]) => place?.workspaceId === workspace.id)).toHaveLength(0);
+        expect(prReads.mock.calls.filter(([, place]) => place?.workspaceId === workspace.id)).toHaveLength(0);
+
+        await press(aheadButton()!);
+        await vi.waitFor(() => expect(menuItem('Push origin').getAttribute('aria-disabled')).toBeNull());
+        // Opening the pill does not collapse the worktree card.
+        expect(rowOf(FIXTURE_WORKSPACE_CHAT_ID)).not.toBeNull();
+        expect(
+            statusReads.mock.calls.filter(([, place]) => place?.workspaceId === workspace.id).length
+        ).toBeGreaterThan(0);
+        expect(prReads.mock.calls.filter(([, place]) => place?.workspaceId === workspace.id).length).toBeGreaterThan(0);
+
+        expect(menuItem('Push origin').textContent).toContain('2 commits');
+        await vi.waitFor(() => expect(menuItem('GitHub')).toBeDefined());
+        expect(menuItem(m.desktop_git_merge_into_branch())).toBeDefined();
+        expect(document.body.querySelector('[role="menuitem"][data-key="fetch"]')).toBeNull();
+        expect(document.body.querySelector('[role="menuitem"][data-key="pull"]')).toBeNull();
+        expect(document.body.querySelector('[role="menuitem"][data-key="merge-from"]')).toBeNull();
+
+        await press(menuItem('Push origin'));
+        await vi.waitFor(() => expect(pushSpy).toHaveBeenCalledOnce());
+        expect(document.body.querySelector('[role="menu"]')).toBeNull();
+
+        // Re-opening after pushing shows Push origin disabled, and Merge into branch opens the branch merge dialog.
+        await press(aheadButton()!);
+        await vi.waitFor(() => expect(menuItem('Push origin').getAttribute('aria-disabled')).toBe('true'));
+        await vi.waitFor(() =>
+            expect(menuItem(m.desktop_git_merge_into_branch()).getAttribute('aria-disabled')).toBeNull()
+        );
+        await press(menuItem(m.desktop_git_merge_into_branch()));
+        await vi.waitFor(() =>
+            expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain(`Merge ${branch} into`)
+        );
+        await press(document.body.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="Close"]')!);
+        await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')).toBeNull());
+
+        // Re-opening and choosing Generate PR immediately replaces the ahead badge with the PR badge,
+        // even if branch PR history has not caught up yet.
+        vi.spyOn(transport, 'getGitBranchPullRequests').mockResolvedValue({
+            branch,
+            access: 'ready',
+            repo: { host: 'github.com', owner: 'acme', name: 'car-rental' },
+            pullRequests: [],
+        });
+        await press(aheadButton()!);
+        await act(async () => {
+            menuItem('GitHub').dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
+            );
+        });
+        await vi.waitFor(() => expect(menuItem('Generate PR')).toBeDefined());
+        expect(menuItem('Create PR on GitHub')).toBeDefined();
+        await press(menuItem('Generate PR'));
+        await vi.waitFor(() => expect(createPrSpy).toHaveBeenCalledOnce());
+        await vi.waitFor(() => {
+            expect(aheadButton()).toBeNull();
+            expect(rowOf(cardKey).querySelector('[data-pr-state="open"]')).not.toBeNull();
+        });
+    });
+
+    it('supports keyboard navigation and resets menu state when the ahead badge disappears', async () => {
+        const data = withFixtureWorktrees(createFixtureData());
+        const workspace = data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
+        const folderId = workspace.folderId;
+        const folderPath = data.projects
+            .find(project => project.id === FIXTURE_PROJECT_ID)!
+            .folders.find(folder => folder.id === folderId)!.path;
+        const branch = workspace.branch!;
+        data.branchPullRequests = { [folderPath]: { [branch]: [] } };
+        data.pullRequests = { [folderPath]: { worktree: 'none' } };
+
+        const transport = new FixtureTransport({
+            data,
+            gitWrites: { remote: 'ahead' },
+        });
+        let comparisonAhead: { base: string; count: number } | undefined = { base: 'origin/main', count: 2 };
+        const readWorktrees = transport.getProjectWorktrees.bind(transport);
+        vi.spyOn(transport, 'getProjectWorktrees').mockImplementation(async (...args) =>
+            (await readWorktrees(...args)).map(folder => ({
+                ...folder,
+                worktrees: folder.worktrees.map(tree =>
+                    tree.path === workspace.path ? { ...tree, comparisonAhead } : tree
+                ),
+            }))
+        );
+
+        act(() => reactRoot.unmount());
+        store.dispose();
+        reactRoot = createRoot(container);
+        store = new RootStore(transport, { storage: memoryStorage() });
+        await store.load();
+        await draw(() => {
+            ui().setChatListLayout('folder');
+            ui().setGroupByWorktree(true);
+        });
+
+        const cardKey = chatWorktreeKey(project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!)!;
+        const aheadButton = () => rowOf(cardKey).querySelector<HTMLButtonElement>('button[data-comparison-ahead]');
+        await vi.waitFor(() => expect(aheadButton()).not.toBeNull());
+
+        await act(async () => {
+            aheadButton()!.focus();
+            aheadButton()!.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+            );
+            aheadButton()!.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true, cancelable: true }));
+            aheadButton()!.click();
+        });
+        await vi.waitFor(() => expect(menuItem('Push origin').getAttribute('aria-disabled')).toBeNull());
+        await act(async () => {
+            document.activeElement?.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })
+            );
+        });
+        expect(document.activeElement?.getAttribute('role')).toBe('menuitem');
+        expect(rowOf(cardKey).getAttribute('data-open')).toBe('true');
+
+        // Removing the ahead count while open closes the menu and clears data-open so it stays closed if count returns.
+        comparisonAhead = undefined;
+        await act(async () => refreshFolderGit(FIXTURE_PROJECT_ID, folderId));
+        await vi.waitFor(() => expect(aheadButton()).toBeNull());
+        expect(document.body.querySelector('[role="menu"]')).toBeNull();
+        expect(rowOf(cardKey).getAttribute('data-open')).toBeNull();
+
+        comparisonAhead = { base: 'origin/main', count: 2 };
+        await act(async () => refreshFolderGit(FIXTURE_PROJECT_ID, folderId));
+        await vi.waitFor(() => expect(aheadButton()).not.toBeNull());
+        expect(document.body.querySelector('[role="menu"]')).toBeNull();
+    });
+
+    it('opens the lazy branch menu from the main checkout ahead badge', async () => {
+        const data = withFixtureWorktrees(createFixtureData());
+        const folder = data.projects.find(project => project.id === FIXTURE_PROJECT_ID)!.folders[0];
+        const branch = data.git[folder.path].branch!;
+        data.branchPullRequests = { [folder.path]: { [branch]: [] } };
+        data.pullRequests = { [folder.path]: { checkout: 'none', worktree: 'open' } };
+
+        const transport = new FixtureTransport({
+            data,
+            gitWrites: { remote: 'ahead' },
+        });
+        const originalStatus = transport.getGitStatus.bind(transport);
+        const statusReads = vi.spyOn(transport, 'getGitStatus').mockImplementation(async (projectId, place) => {
+            const status = await originalStatus(projectId, place);
+            if (!place?.workspaceId && status.isRepository && status.base.state === 'ready') {
+                return { ...status, base: { ...status.base, ahead: 3 } };
+            }
+            return status;
+        });
+        const originalPr = transport.getGitPullRequest.bind(transport);
+        vi.spyOn(transport, 'getGitPullRequest').mockImplementation(async (...args) => {
+            const info = await originalPr(...args);
+            return info.isRepository ? { ...info, gitHubCreate: true } : info;
+        });
+
+        act(() => reactRoot.unmount());
+        store.dispose();
+        reactRoot = createRoot(container);
+        store = new RootStore(transport, { storage: memoryStorage() });
+        await store.load();
+        await draw(() => {
+            ui().setChatListLayout('folder');
+            ui().setGroupByWorktree(true);
+        });
+
+        const aheadButton = () =>
+            rowOf(worktreeKey(folder.id, folder.path))?.querySelector<HTMLButtonElement>(
+                'button[data-comparison-ahead]'
+            );
+        await vi.waitFor(() => expect(aheadButton()).not.toBeNull());
+        const readsForMain = () =>
+            statusReads.mock.calls.filter(([, place]) => place?.folderId === folder.id && !place?.workspaceId).length;
+        const before = readsForMain();
+
+        await press(aheadButton()!);
+        await vi.waitFor(() => expect(menuItem('Push origin').getAttribute('aria-disabled')).toBeNull());
+        expect(readsForMain()).toBeGreaterThan(before);
+        await vi.waitFor(() => expect(menuItem('GitHub')).toBeDefined());
+        expect(menuItem(m.desktop_git_merge_into_branch())).toBeDefined();
+    });
+
     it('hides finished cross-worktree thread placeholders when completed threads are hidden unless open', async () => {
         await restart();
         const workspace = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
@@ -3174,6 +3412,163 @@ describe('worktree cards', () => {
         act(async () => {
             rowOf(key).dispatchEvent(new KeyboardEvent('keydown', { key: direction, bubbles: true, cancelable: true }));
         });
+
+    it('shows the main checkout comparison in both grouped layouts when the worktree list omits it', async () => {
+        const data = withFixtureWorktrees(createFixtureData());
+        data.branchPullRequests = { '/Users/dev/car-rental': { 'feature/local': [] } };
+        await restart(data);
+        const readStatus = store.transport.getGitStatus.bind(store.transport);
+        const firstStatus = Promise.withResolvers<void>();
+        let matchingReads = 0;
+        vi.spyOn(store.transport, 'getGitStatus').mockImplementation(async (projectId, place) => {
+            const status = await readStatus(projectId, place);
+            if (
+                projectId === FIXTURE_PROJECT_ID &&
+                place.folderId === 'fld_car_rental' &&
+                !place.workspaceId &&
+                status.isRepository &&
+                status.head.kind === 'branch' &&
+                status.base.state === 'ready'
+            ) {
+                const first = ++matchingReads === 1;
+                if (first) await firstStatus.promise;
+                return {
+                    ...status,
+                    head: { ...status.head, name: 'feature/local' },
+                    base: { ...status.base, name: 'origin/main', ahead: first ? 4 : 5 },
+                };
+            }
+            return status;
+        });
+        try {
+            await act(async () => refreshFolderGit(FIXTURE_PROJECT_ID, 'fld_car_rental'));
+            await vi.waitFor(() => expect(matchingReads).toBe(1));
+            await act(async () => {
+                await store.command({
+                    type: 'project.updateFolder',
+                    projectId: FIXTURE_PROJECT_ID,
+                    folderId: 'fld_car_rental',
+                    settings: { baseBranch: 'dev' },
+                });
+                refreshFolderGit(FIXTURE_PROJECT_ID, 'fld_car_rental');
+            });
+            expect(matchingReads).toBe(1);
+        } finally {
+            await act(async () => firstStatus.resolve());
+        }
+        await vi.waitFor(() =>
+            expect(rowOf('@folder:fld_car_rental').querySelector('[data-commit-count="up"]')?.textContent).toBe('5')
+        );
+
+        await draw(() => ui().setChatListLayout('worktree'));
+        await vi.waitFor(() =>
+            expect(rowOf(mainKey()).querySelector('[data-commit-count="up"]')?.textContent).toBe('5')
+        );
+    });
+
+    it('updates sidebar worktree and main checkout ahead badges and branch immediately when GitFacts refreshes status, while a newer WorktreeCache read takes precedence', async () => {
+        const data = withFixtureWorktrees(createFixtureData());
+        const folder = data.projects.find(project => project.id === FIXTURE_PROJECT_ID)!.folders[0]!;
+        const workspace = data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
+        const initialBranch = workspace.branch!;
+        data.branchPullRequests = {
+            [folder.path]: {
+                [initialBranch]: [],
+                'feature/live-branch': [],
+                'feature/main-live': [],
+            },
+        };
+        data.pullRequests = { [folder.path]: { checkout: 'none', worktree: 'none' } };
+        await restart(data);
+
+        let listedWorktreeAhead: { base: string; count: number } | undefined = { base: 'origin/main', count: 2 };
+        let listedWorktreeBranch = initialBranch;
+        let listedMainAhead: { base: string; count: number } | undefined = { base: 'origin/main', count: 1 };
+        const readWorktrees = store.transport.getProjectWorktrees.bind(store.transport);
+        const worktreesSpy = vi.spyOn(store.transport, 'getProjectWorktrees').mockImplementation(async (...args) =>
+            (await readWorktrees(...args)).map(group => ({
+                ...group,
+                worktrees: group.worktrees.map(tree =>
+                    tree.path === workspace.path
+                        ? { ...tree, branch: listedWorktreeBranch, comparisonAhead: listedWorktreeAhead }
+                        : tree.main && group.folderId === folder.id
+                          ? { ...tree, branch: 'feature/main-live', comparisonAhead: listedMainAhead }
+                          : tree
+                ),
+            }))
+        );
+
+        let liveWorktreeAhead = 4;
+        let liveWorktreeBranch = 'feature/live-branch';
+        let liveMainAhead = 3;
+        const readStatus = store.transport.getGitStatus.bind(store.transport);
+        vi.spyOn(store.transport, 'getGitStatus').mockImplementation(async (projectId, place) => {
+            const status = await readStatus(projectId, place);
+            if (!status.isRepository || status.head.kind !== 'branch' || status.base.state !== 'ready') return status;
+            if (place.workspaceId === workspace.id) {
+                return {
+                    ...status,
+                    head: { ...status.head, name: liveWorktreeBranch },
+                    base: { ...status.base, name: 'origin/main', ahead: liveWorktreeAhead },
+                };
+            }
+            if (place.folderId === folder.id && !place.workspaceId) {
+                return {
+                    ...status,
+                    head: { ...status.head, name: 'feature/main-live' },
+                    base: { ...status.base, name: 'origin/main', ahead: liveMainAhead },
+                };
+            }
+            return status;
+        });
+
+        await draw(() => ui().setChatListLayout('worktree'));
+        await act(async () => refreshFolderGit(FIXTURE_PROJECT_ID, folder.id));
+
+        const wtRow = () => rowOf(workspaceKey());
+        const mainRow = () => rowOf(mainKey());
+        await vi.waitFor(() => expect(wtRow().querySelector('[data-commit-count="up"]')?.textContent).toBe('2'));
+        await vi.waitFor(() => expect(mainRow().querySelector('[data-commit-count="up"]')?.textContent).toBe('1'));
+        expect(wtRow().textContent).toContain(initialBranch);
+
+        const worktreeCallsBefore = worktreesSpy.mock.calls.length;
+        const facts = gitFactsOf(store.transport);
+
+        // Refreshing GitFacts status updates both the worktree card (count + branch) and the main checkout badge without calling getProjectWorktrees.
+        await act(async () => {
+            await facts.refreshStatus({
+                projectId: FIXTURE_PROJECT_ID,
+                folderId: folder.id,
+                workspaceId: workspace.id,
+            });
+            await facts.refreshStatus({ projectId: FIXTURE_PROJECT_ID, folderId: folder.id });
+        });
+        expect(worktreesSpy).toHaveBeenCalledTimes(worktreeCallsBefore);
+        await vi.waitFor(() => expect(wtRow().querySelector('[data-commit-count="up"]')?.textContent).toBe('4'));
+        expect(wtRow().textContent).toContain('feature/live-branch');
+        await vi.waitFor(() => expect(mainRow().querySelector('[data-commit-count="up"]')?.textContent).toBe('3'));
+
+        // A subsequent GitFacts refresh with 0 ahead clears the worktree ahead badge without touching WorktreeCache.
+        liveWorktreeAhead = 0;
+        await act(async () => {
+            await facts.refreshStatus({
+                projectId: FIXTURE_PROJECT_ID,
+                folderId: folder.id,
+                workspaceId: workspace.id,
+            });
+        });
+        expect(worktreesSpy).toHaveBeenCalledTimes(worktreeCallsBefore);
+        await vi.waitFor(() => expect(wtRow().querySelector('[data-comparison-ahead]')).toBeNull());
+
+        // A newer WorktreeCache read takes precedence over the older GitFacts status read, even if folders did not change from before.
+        listedWorktreeAhead = { base: 'origin/main', count: 2 };
+        listedWorktreeBranch = initialBranch;
+        listedMainAhead = { base: 'origin/main', count: 1 };
+        await act(async () => refreshFolderGit(FIXTURE_PROJECT_ID, folder.id));
+        await vi.waitFor(() => expect(wtRow().querySelector('[data-commit-count="up"]')?.textContent).toBe('2'));
+        expect(wtRow().textContent).toContain(initialBranch);
+        await vi.waitFor(() => expect(mainRow().querySelector('[data-commit-count="up"]')?.textContent).toBe('1'));
+    });
 
     it.each(['car-rental/feature', 'custom/team/very-long-feature-branch-name'])(
         'keeps the full branch %s distinct from its folder in the header and actions',
@@ -4637,6 +5032,71 @@ describe('worktree cards', () => {
         const cards = cardRows();
         await drag(cards[1]!, cards[2]!);
         expect(cardRows().slice(0, 3)).toEqual([cards[0], cards[2], cards[1]]);
+    });
+
+    it('previews a worktree card drag on the card property without shifting child chat rows', async () => {
+        await restart();
+        await draw(() => ui().setGroupByWorktree(true));
+        await draw(() => chatListPreferences.setShowUnusedWorktrees(true));
+        const cards = cardRows();
+        const cardElements = cards.map(key => container.querySelector<HTMLElement>(`[data-worktree-card="${key}"]`)!);
+        const displacedCard = cardElements[1]!;
+        const childChat = rowOf(FIXTURE_WORKSPACE_CHAT_ID);
+        expect(displacedCard.contains(childChat)).toBe(true);
+
+        const style = document.createElement('style');
+        style.textContent = readFileSync(join(import.meta.dirname, 'AgentList.module.css'), 'utf8').replace(
+            /\.([a-zA-Z_][\w-]*)/g,
+            (match, name: string) => (agentListStyles[name] ? `.${agentListStyles[name]}` : match)
+        );
+        document.head.append(style);
+
+        const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+            this: HTMLElement
+        ) {
+            const index = cardElements.indexOf(this);
+            return index < 0 ? new DOMRect(0, 0, 200, 1000) : new DOMRect(0, index * 80, 200, 78);
+        });
+        try {
+            const transfer = new DataTransfer();
+            transfer.setDragImage = vi.fn();
+            const source = rowOf(cards[2]!).querySelector<HTMLElement>('[draggable="true"]')!;
+            const event = (type: string, y: number) => {
+                const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 50, clientY: y });
+                Object.defineProperty(e, 'dataTransfer', { value: transfer });
+                return e;
+            };
+            await act(async () => {
+                source.dispatchEvent(event('dragstart', 165));
+                displacedCard.dispatchEvent(event('dragover', 90));
+            });
+            const cardTransform = getComputedStyle(displacedCard).transform;
+            const childTransform = getComputedStyle(childChat).transform;
+            expect(cardTransform).toBe('translateY(80px)');
+            expect(childTransform).not.toBe(cardTransform);
+            expect(['none', 'translateY()', 'translateY(0px)']).toContain(childTransform);
+            expect({
+                cardOffset: displacedCard.style.getPropertyValue('--card-reorder-offset'),
+                cardRowOffset: displacedCard.style.getPropertyValue('--reorder-offset'),
+                childRowOffset: childChat.style.getPropertyValue('--reorder-offset'),
+                childCardOffset: childChat.style.getPropertyValue('--card-reorder-offset'),
+                sourceMarked: cardElements[2]!.hasAttribute('data-reorder-source'),
+            }).toEqual({
+                cardOffset: '80px',
+                cardRowOffset: '',
+                childRowOffset: '',
+                childCardOffset: '',
+                sourceMarked: true,
+            });
+            await act(async () => source.dispatchEvent(event('dragend', 90)));
+            expect({
+                cardOffset: displacedCard.style.getPropertyValue('--card-reorder-offset'),
+                sourceMarked: cardElements[2]!.hasAttribute('data-reorder-source'),
+            }).toEqual({ cardOffset: '', sourceMarked: false });
+        } finally {
+            style.remove();
+            rect.mockRestore();
+        }
     });
 
     it('places a pending creation first after dragging two other worktrees', async () => {

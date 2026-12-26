@@ -1,16 +1,9 @@
 @reference '@clowdy/styles/rulesets';
 
-/* CSS unitless dasharray is px — keep a fraction of the rendered circumference. */
 @property --spinner-arc {
     syntax: '<number>';
     inherits: false;
     initial-value: 0.28;
-}
-
-@property --spinner-travel {
-    syntax: '<number>';
-    inherits: false;
-    initial-value: 0;
 }
 
 @layer components {
@@ -25,6 +18,15 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
+    }
+
+    /* Rotate the glyph's HTML layer, preserving positioning transforms on the caller's root (Switch, for example). */
+    .rotation {
+        display: flex;
+        width: var(--spinner-size);
+        height: var(--spinner-size);
+        flex-shrink: 0;
+        animation: spinner-travel 2s linear infinite;
     }
 
     .spinner {
@@ -51,17 +53,13 @@
     .arc {
         /* r=14 in 32×32 viewBox → 2πr from the SVG’s used width (not --spinner-size: 100%). */
         --spinner-circ: calc(2 * 3.141592653589793 * 14 / 32 * 100cqi);
+        /* Length and travel share the sampled clock; travel uses its own transform layer. */
         --spinner-arc: 0.28;
-        --spinner-travel: 0;
-
         stroke: var(--spinner-color);
         stroke-linecap: round;
         stroke-dasharray: calc(var(--spinner-arc) * var(--spinner-circ))
             calc((1 - var(--spinner-arc)) * var(--spinner-circ));
-        stroke-dashoffset: calc(var(--spinner-travel) * var(--spinner-circ));
-        animation:
-            spinner-length 2s linear infinite,
-            spinner-travel 2s linear infinite;
+        animation: spinner-length 2s linear infinite;
     }
 
     .root[data-size='xxs'] {
@@ -95,13 +93,18 @@
     @media (prefers-reduced-motion: reduce) {
         .arc {
             animation: none;
-            --spinner-arc: 0.25;
-            --spinner-travel: 0;
+            stroke-dasharray: calc(0.25 * var(--spinner-circ)) calc(0.75 * var(--spinner-circ));
         }
 
-        .spinner {
-            transform: rotate(-90deg);
+        .rotation {
+            animation: none;
         }
+    }
+}
+
+@keyframes spinner-travel {
+    to {
+        transform: rotate(360deg);
     }
 }
 
@@ -110,14 +113,7 @@
     100% {
         --spinner-arc: 0.28;
     }
-
     50% {
         --spinner-arc: 0.56;
-    }
-}
-
-@keyframes spinner-travel {
-    to {
-        --spinner-travel: -1;
     }
 }

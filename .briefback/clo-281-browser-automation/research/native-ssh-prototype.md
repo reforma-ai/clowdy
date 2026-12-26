@@ -1,0 +1,55 @@
+# Native Desktop browsing over SSH
+
+CLO-932 feasibility check for CLO-544, 2026-12-25. An isolated Electron process ran the current Clowdy BrowserViews and BrowserAgent with separate sessions for Desktop and two SSH peers. The fixture constructed the sessions and supplied actions directly to BrowserAgent. The Clowdy daemon, saved environment selection, authorization and remote action socket were outside this path.
+
+## Reproduce
+
+On macOS, use the repository's pinned Electron, Bun, OpenSSH and Docker with the cached `clowdy-test-host:latest` and `oven/bun:1.4.4` arm64 images. Run from the repository root.
+
+```sh
+clowdy with-lock tests -- bash .briefback/clo-281-browser-automation/research/native-ssh-fixture/run.sh
+```
+
+The [runner](native-ssh-fixture/run.sh) creates a throwaway Docker bridge, two Ubuntu peers and a separate egress listener. It generates a client key, an independent host key per peer and a fixture certificate. OpenSSH checks the expected host key, binds a loopback SOCKS5 listener and limits forwarding to the fixture's destinations. Each remote Electron partition uses one fixed route with Chromium's `<-loopback>` override. The fixture holds the Electron-facing relay ports for the duration of the process. The HTTPS check trusts only the fixture leaf fingerprint and hostname in one session. The runner removes the containers, bridge, identities and temporary Electron profile on exit.
+
+## Test environment
+
+- Source at `0abf5f75c06444797a3b2e11045360139d06745f` with the three added fixture files. Production source came from that revision.
+- Desktop on macOS 27.3 (26C60) arm64, Electron 45.2.1, Chromium 156.0.8078.75, OpenSSH 10.6p1 and Docker Engine 29.8.2.
+- Peers on Ubuntu 24.04.5 LTS arm64, OpenSSH 9.6p1 Ubuntu-3ubuntu13.20 and Bun 1.4.4. SSH image ID `sha256:d621efe4e68cd8606e4ab57d08423fa8ac41e8b4b9d24f28f27f4325f52aa5d8`. Egress image ID `sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d`.
+
+## Results
+
+The run exited 0.
+
+| Check | Observable result |
+| --- | --- |
+| Same localhost URL and port | The Desktop partition read `desktop`. The native tab on peer A read `remote-a` from both `localhost` and `127.0.0.1`. |
+| Hidden panel | On that same native tab, BrowserAgent observed the fixture button by accessibility reference and clicked it. The page recorded the click while the views reported the panel hidden. |
+| Browser requests | The page script, fetch, DedicatedWorker, SharedWorker, Service Worker and WebSocket received the A marker. HTTPS and secure WebSocket also received A through the scoped fixture certificate check. |
+| Host resolution and egress | A name from the A container's hosts file and an alias from Docker's embedded DNS failed Desktop lookup and loaded in A's session. The separate DNS-named endpoint recorded A's Docker bridge source address. |
+| SSH identity and storage | OpenSSH rejected a deliberately wrong pinned host key. With the correct keys, A and B each returned their own marker. Cookies for the same origin were isolated between Desktop and A and between A and B. |
+| Lost connection | After starting B and killing A's container, A's open WebSocket closed abnormally. New A navigation reported `ERR_SOCKS_CONNECTION_FAILED` and A's fetch, worker requests and new WebSocket failed. B still reached its peer. The Desktop listener recorded zero new HTTP requests or upgrade attempts during the remote checks. |
+
+An early run returned `DIRECT` immediately after awaiting Electron's `setProxy`. The fixture now calls `forceReloadProxyConfig` and asserts the exact SOCKS route before constructing a remote view or navigating. Later runs checked behavior at the actual listeners. Keep a readiness gate when implementing session setup. [Electron session API](https://www.electronjs.org/docs/latest/api/session), [Chromium proxy rules](https://chromium.googlesource.com/chromium/src/+/HEAD/net/docs/proxy.md#overriding-the-implicit-bypass-rules).
+
+## Remaining production checks
+
+- Check Clowdy's actual environment switch and reconnect against peer and connection identity, including old tabs and workers, daemon restart and revocation. The second fixture session was constructed independently while A was live. The browser-facing relay port remained bound, but still dialed the upstream SSH port. That port became vacant and was never reassigned during the check. The fixture's OpenSSH SOCKS listener had no per-client authentication.
+- A Docker bridge confirms source attribution on the peer's route for the controlled request. Public egress through a deployed remote machine, Windows, and other Clowdy transports still need coverage. HTTPS and WSS were exercised while connected.
+- WebRTC, QUIC, WebTransport, speculative DNS, and other traffic outside the measured HTTP(S) and WebSocket flows still need containment checks. Chromium's SOCKS5 path carries TCP and provides no SOCKS authentication. [Chromium SOCKS5 documentation](https://chromium.googlesource.com/chromium/src/+/HEAD/net/docs/proxy.md#socks-v5), [Earlier network isolation investigation](../remote-next/index.md).
+- Check persistent login across process restarts, visible UI, real remote command admission, and takeover with outstanding input. Remote agent actions remain disabled in the product.
+
+## Follow-up on the devices worktree
+
+For CLO-934, the current fixture runs one foreground SSH process for each peer. Each process owns a fixed port forward, which stands in for the daemon connection, and a SOCKS listener on a Unix socket in a private directory. The fixture changes A's working alias to point to B after both connections start. Both forwards still reach A and B respectively. After killing A, its fixed forward and browser navigation fail, existing WebSocket traffic stops, and both of B's forwards still answer. The browser-facing relay stays bound to the same port. Authorization on that local relay and the actual Clowdy daemon and device binding remain production work. [OpenSSH forwarding options](https://man.openbsd.org/ssh#D).
+
+On OpenSSH 10.6p1, an exploratory attempt to attach the Unix SOCKS forward to an existing master using `-O forward` exited 255 with `Invalid forwarding request`. Passing both forwards when starting the foreground process worked. Keep both forwards on the same authenticated carrier when integrating the product path.
+
+The current fixture also has an opt-in DNS containment check for CLO-935. Run it with the following command.
+
+```sh
+clowdy with-lock tests -- env CLOWDY_CHECK_BROWSER_DNS_PREFETCH=1 bash .briefback/clo-281-browser-automation/research/native-ssh-fixture/run.sh
+```
+
+The macOS arm64 run on Electron 45.2.1 exited 1 because Chromium attempted a Desktop DNS transaction for the proxied tab's speculative DNS hint. The local control attempted a DNS transaction too. Ordinary navigation to the remote-only name through SOCKS passes. An exploratory response-header override with `X-DNS-Prefetch-Control: off` on the remote session still logged transaction attempts in the page and an inline frame. This checks Chromium's network log during a 2.5-second window. It does not capture packets or verify receipt by a DNS server. The names use the reserved `.invalid` suffix and the fixture deletes Chromium's diagnostic log with the temporary profile.

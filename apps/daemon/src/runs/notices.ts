@@ -215,7 +215,10 @@ export class ThreadNotices {
             ON CONFLICT(parent_chat_id, thread_id) DO UPDATE SET notice = excluded.notice
         `)
             .run(parentChatId, notice.chatId, JSON.stringify(notice), Date.now());
-        store.afterCommit(() => this.schedule(parentChatId));
+        store.afterCommit(() => {
+            this.schedule(parentChatId);
+            store.activitySettled();
+        });
     }
 
     private read(parentChatId: string): ThreadNotice[] {

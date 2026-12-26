@@ -38,6 +38,7 @@ import {
     samePlace,
 } from '../domain/workspaces';
 import { COMPACT_TOOL } from '../engine/acp/mapper-core';
+import { hasOpenWorkPlanSteps } from '../engine/acp/work-plan';
 import { conflict, EngineFailure, errorMessage } from '../errors';
 import { isBelow } from '../fs/paths';
 import { TurnSnapshots, type TurnTrees } from '../git/snapshot';
@@ -55,9 +56,11 @@ import {
     FORKED_THREAD_ASSIGNMENT,
     lostBackgroundMessage,
     memoryPrompt,
+    openWorkPlanMessage,
     PULL_REQUEST_ATTRIBUTION_TURN,
     skillAvailable,
     skillPrompt,
+    stripOpenWorkPlanMessage,
     systemPrompt,
     withoutEntryLine,
 } from './prompts';
@@ -80,6 +83,7 @@ import type {
     Project,
     Run,
     RunContext,
+    WorkPlan,
 } from '@clowdy/protocol';
 import type { AttachmentsService } from '../attachments/service';
 import type { Config } from '../config';
@@ -860,7 +864,8 @@ export class RunDriver {
                     config.systemSkillsDir,
                     policy,
                     readGitAutoSync(this.deps.store.db),
-                    nativeSubagents
+                    nativeSubagents,
+                    this.deps.agents.planChannel(run.engine)
                 ),
                 memory,
                 !readClowdyWorkflowsEnabled(this.deps.store.db) &&
@@ -1061,7 +1066,7 @@ export class RunDriver {
         const delegated =
             ownChat?.workflowRunId !== undefined || (ownChat?.parentChatId !== undefined && work.strictModel);
         const surroundings = this.surroundings(run, work, ownChat, promptChat(store, ownChat), gitDir, memory);
-        const composed = this.compose(work, run.engine);
+        const composed = this.composeTurn(run, work, ownChat);
         const pendingAnswers = listPendingQuestionAnswers(store.db, runId).flatMap(item =>
             item.body.kind === 'question' && item.body.answer !== undefined ? [item.body] : []
         );
@@ -1164,6 +1169,14 @@ export class RunDriver {
             strictModel: work.strictModel,
             effort: run.effort,
             fast: run.fast,
+            initialWorkPlan: run.workPlan,
+            getWorkPlan: () => {
+                try {
+                    return runs.require(runId).workPlan;
+                } catch {
+                    return undefined;
+                }
+            },
             title: sessionTitle(store, run, prompt, () => this.deps.chatTitles.settled(run)),
             ...(policy.level !== 'off' && { permissionOverride: autopilotPermissionTier(policy) }),
             ...(policy.permissions && { permissionPreset: policy.permissions }),
@@ -1435,15 +1448,29 @@ export class RunDriver {
      * neither is a continuation. Nothing is written: the caller does that once the agent has the message, and clears the record of lost work only when
      * `lost` says it was told.
      */
-    private compose(work: RunWork, engine: EngineId) {
-        // A retry stores the prompt already sent. Strip a trailing copy so the instruction is not added again.
+    private composeTurn(run: Run, work: RunWork, ownChat?: Chat) {
+        const chat = ownChat ?? (run.chatId ? getChat(this.deps.store.db, run.chatId) : undefined);
+        const planChannel = this.deps.agents.planChannel(run.engine);
+        const openPlan = !chat?.workflowRunId && hasOpenWorkPlanSteps(run.workPlan) ? run.workPlan : undefined;
+        return this.compose(work, run.engine, openPlan, planChannel);
+    }
+
+    private compose(work: RunWork, engine: EngineId, openPlan?: WorkPlan, planChannel: 'cli' | 'mcp' = 'mcp') {
+        // A retry stores the prompt already sent. Strip trailing runtime suffixes so they are not added again.
         const suffix = `\n\n${PULL_REQUEST_ATTRIBUTION_TURN}`;
-        const source = work.nextPrompt?.endsWith(suffix) ? work.nextPrompt.slice(0, -suffix.length) : work.nextPrompt;
+        const withoutAttribution = work.nextPrompt?.endsWith(suffix)
+            ? work.nextPrompt.slice(0, -suffix.length)
+            : work.nextPrompt;
+        const source = withoutAttribution !== undefined ? stripOpenWorkPlanMessage(withoutAttribution) : undefined;
         // A compact turn is the command alone: work its session lost is told in the turn after it.
         const compact = this.isCompactCommand(engine, source);
         const lostItems = compact || !work.lostBackground?.length ? undefined : work.lostBackground;
-        const prompt =
+        const body =
             [source, lostItems && lostBackgroundMessage(lostItems)].filter(Boolean).join('\n\n') || CONTINUE_MESSAGE;
+        const prompt =
+            !compact && openPlan && hasOpenWorkPlanSteps(openPlan)
+                ? `${body}\n\n${openWorkPlanMessage(openPlan, planChannel)}`
+                : body;
 
         const delivered = skillAvailable(this.deps.config.systemSkillsDir, 'orchestrate')
             ? prompt
@@ -1542,7 +1569,7 @@ export class RunDriver {
         }
 
         const work = getRunWork(store.db, runId);
-        const { prompt, lost } = this.compose(work, runs.require(runId).engine);
+        const { prompt, lost } = this.composeTurn(runs.require(runId), work);
 
         // The session takes a turn: it counts toward `maxProcesses` again (it is running already, so the cap cannot refuse it).
         this.sessions++;
@@ -1746,6 +1773,9 @@ export class RunDriver {
                     case 'context':
                         context = { used: event.used, size: event.size };
                         runs.setContext(run.id, context);
+                        break;
+                    case 'work_plan':
+                        runs.setWorkPlan(run.id, event.plan);
                         break;
                     case 'background':
                         this.onBackground(run, live, writer, native, event.items, event.calls);

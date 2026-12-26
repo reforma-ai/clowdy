@@ -1,0 +1,26 @@
+meta {
+  name: Update Space
+  type: http
+  seq: 5
+}
+
+patch {
+  url: {{baseUrl}}/v1/spaces/:id
+  body: json
+  auth: inherit
+}
+
+params:path {
+  id: {{spaceId}}
+}
+
+body:json {
+  {
+    "name": "Renamed Space",
+    "archived": false
+  }
+}
+
+docs {
+Organization admin. Renames a Space, archives/restores it (`archived`), or moves it to another Organization (`teamId`).
+}

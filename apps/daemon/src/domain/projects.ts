@@ -1,7 +1,7 @@
 import { createHmac, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { chatsForRemovedFolders, isTerminalRunStatus, mainFolder, normalizeAutopilotProfiles } from '@clowdy/protocol';
 
 import {
@@ -19,9 +19,7 @@ import {
     getProject,
     getProjectByFolders,
     hasUnfinishedRuns,
-    insertStatus,
     listProjects,
-    listStatuses,
     nextPosition,
     projectCounts,
     upsertProject,
@@ -40,7 +38,6 @@ import { archiveStoppedChats } from './chats';
 import { mergeFolderSettings } from './folderSettings';
 import { git, gitLine } from './git';
 import { folderIdForPath } from './places';
-import { addBlockedLabel } from './taskLabels';
 import { assertNoPendingChatChange, placeOf } from './workspaces';
 
 import type {
@@ -53,8 +50,6 @@ import type {
     ProjectInfo,
     ProjectSettings,
     ProjectWorkspaceInfo,
-    TaskStatus,
-    TaskStatusCategory,
 } from '@clowdy/protocol';
 import type { AttachmentsService } from '../attachments/service';
 import type { Config } from '../config';
@@ -66,14 +61,6 @@ import type { FolderSettingsPatch } from './folderSettings';
 
 /** The folder of the personal space inside the daemon's data folder. */
 const PERSONAL_NAME = 'Personal';
-
-const DEFAULT_STATUSES: { name: string; category: TaskStatusCategory }[] = [
-    { name: 'To do', category: 'todo' },
-    { name: 'In progress', category: 'active' },
-    { name: 'Review', category: 'review' },
-    { name: 'Done', category: 'done' },
-    { name: 'Canceled', category: 'canceled' },
-];
 
 export function requireProject(store: Store, projectId: string): Project {
     const project = getProject(store.db, projectId);
@@ -117,7 +104,7 @@ function cleanName(name: string): string {
 }
 
 function publishProject(store: Store, project: Project): void {
-    store.emit(project.id, { type: 'project.upserted', project, statuses: listStatuses(store.db, project.id) });
+    store.emit(project.id, { type: 'project.upserted', project, statuses: [] });
 }
 
 function insertProject(store: Store, input: { name: string; folders: readonly string[]; personal?: boolean }): Project {
@@ -135,10 +122,6 @@ function insertProject(store: Store, input: { name: string; folders: readonly st
         };
 
         upsertProject(store.db, project);
-        DEFAULT_STATUSES.forEach((status, position) =>
-            insertStatus(store.db, project.id, { id: newId('sts'), ...status }, position)
-        );
-        addBlockedLabel(store, project.id);
         publishProject(store, project);
 
         return project;
@@ -276,14 +259,30 @@ function prepareFolder(folder: string): boolean {
     return true;
 }
 
-function canonicalMissingAware(target: string): string {
-    try {
-        return realpathSync.native(target);
-    } catch {
-        const parent = dirname(target);
-        if (parent === target) return target;
-        return join(canonicalMissingAware(parent), basename(target));
+/** Canonicalizes a saved path even if its checkout has gone, including aliases to the missing checkout. */
+export function canonicalMissingAware(target: string): string {
+    const links = new Set<string>();
+    function canonical(path: string): string {
+        try {
+            return realpathSync.native(path);
+        } catch {
+            const parent = dirname(path);
+            if (parent === path) return path;
+            const fallback = join(canonical(parent), basename(path));
+            if (links.has(fallback)) return fallback;
+            let link: string;
+            try {
+                link = readlinkSync(fallback);
+            } catch {
+                return fallback;
+            }
+            links.add(fallback);
+            const resolved = canonical(resolve(dirname(fallback), link));
+            links.delete(fallback);
+            return resolved;
+        }
     }
+    return canonical(target);
 }
 
 /**
@@ -837,25 +836,4 @@ export async function projectsInfo(
     }
 
     return info;
-}
-
-export function requireStatus(store: Store, projectId: string, statusId: string): TaskStatus {
-    const status = listStatuses(store.db, projectId).find(candidate => candidate.id === statusId);
-
-    if (!status) {
-        throw invalid(`Status ${statusId} does not belong to space ${projectId}`);
-    }
-
-    return status;
-}
-
-/** The project's first status of a category: where tasks land when logic, not a person, moves them. */
-export function statusOfCategory(store: Store, projectId: string, category: TaskStatusCategory): TaskStatus {
-    const status = listStatuses(store.db, projectId).find(candidate => candidate.category === category);
-
-    if (!status) {
-        throw invalid(`Space ${projectId} has no status in the ${category} category`);
-    }
-
-    return status;
 }

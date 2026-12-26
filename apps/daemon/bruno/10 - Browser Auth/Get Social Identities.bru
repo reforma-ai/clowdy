@@ -1,0 +1,21 @@
+meta {
+  name: Get Social Identities
+  type: http
+  seq: 34
+}
+
+get {
+  url: {{baseUrl}}/auth/social/identities
+  body: none
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Cookie: {{sessionCookie}}
+  x-clowdy-proof: {{browserProof}}
+}
+
+docs {
+Lists password presence and linked Google/GitHub identities for the signed-in account.
+}

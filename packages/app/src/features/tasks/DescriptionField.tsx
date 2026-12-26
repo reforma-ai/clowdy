@@ -24,7 +24,7 @@ function saveUnsaved({ draft, value }: { draft: string; value: string }, saver: 
 }
 
 /**
- * The description of a task, as a Markdown editor: a checklist line (`- [ ]`, `- [x]`) is a checkbox that is ticked in place.
+ * The description of a task, as a borderless Markdown canvas: formatting appears over a selection, and a checklist line (`- [ ]`, `- [x]`) is a checkbox that is ticked in place.
  *
  * Typing is saved when the editor loses focus, and on the way out when the panel closes under it. A tick is saved at once, with whatever else was typed and not saved yet,
  * so a person who ticks several boxes loses none of them to a text that was waiting for a blur. Saves go one at a time and the newest text wins (`LatestSaver`), so
@@ -80,8 +80,16 @@ export function DescriptionField({ value, onSave }: DescriptionFieldProps) {
     };
 
     const leave = (event: FocusEvent<HTMLElement>) => {
-        // The toolbar is inside: moving to it is not leaving.
-        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+        const target = event.relatedTarget as Node | null;
+
+        // The floating toolbar and its overlays live on document.body: moving to them is not leaving.
+        if (
+            event.currentTarget.contains(target) ||
+            (target instanceof Element &&
+                target.closest('[data-markdown-floating-toolbar], [data-markdown-toolbar-overlay]') !== null)
+        ) {
+            return;
+        }
 
         saveUnsaved(latest.current, saver);
     };
@@ -112,6 +120,8 @@ export function DescriptionField({ value, onSave }: DescriptionFieldProps) {
     return (
         <div onBlur={leave}>
             <MarkdownPlate
+                variant="inline"
+                toolbar="floating"
                 value={draft}
                 aria-label={m.desktop_workspace_description()}
                 placeholder={m.desktop_workspace_add_a_description()}

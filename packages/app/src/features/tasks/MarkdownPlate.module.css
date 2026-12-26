@@ -15,12 +15,26 @@
     border-color: var(--color-primary);
 }
 
+.plate[data-variant='inline'] {
+    overflow: visible;
+    background: transparent;
+    border: none;
+    border-radius: 0;
+}
+
 /* The editor fills a page by default: here the text decides the height and the column is as wide as the plate. */
 .editor {
     flex: 1 1 auto;
     --clowdy-markdown-height: auto;
     --clowdy-markdown-page-padding: var(--spacing-md) var(--spacing-lg);
     --clowdy-markdown-page-width: none;
+}
+
+/* Match 4px inner padding with -4px outer margin so text sits at 0 while focus rings inside Scrollable's clip aren't cut off. */
+.plate[data-variant='inline'] .editor {
+    margin: calc(-1 * var(--spacing-4));
+    --clowdy-markdown-page-padding: var(--spacing-4);
+    --clowdy-markdown-notice-padding-inline: var(--spacing-4);
 }
 
 .editor [role='toolbar'] {

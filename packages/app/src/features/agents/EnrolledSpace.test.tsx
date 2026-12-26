@@ -19,7 +19,10 @@ import { PlaceTransportProvider, useOptionalPlaceTransport } from '../../daemon/
 import { ProjectProvider, ProjectUiProvider, RootStore, RootStoreProvider } from '../../stores';
 import { Backends } from '../backends/backendsStore';
 import { fixtureBackends } from '../backends/fixtureBackends';
-import { press } from '../remote/testing';
+import { newChatDraftKey } from '../chats/composerDrafts';
+import { setFiles } from '../chats/composerFiles';
+import { projectsInfoOf, refreshFolderGit, useFolderGit } from '../openWith';
+import { buttonNamed, press, type as typeText } from '../remote/testing';
 import { named } from '../settings/accessibleName';
 import { addFolders } from '../settings/projects/projectActions';
 import { useProjectsInfo } from '../settings/projects/useProjectsInfo';
@@ -29,9 +32,11 @@ import { DraftChat } from './DraftChat';
 import { DraftFolderSelect } from './DraftFolderSelect';
 import { DraftMachineSelect } from './DraftMachineSelect';
 import { Screen } from './Screen';
+import { type EnrolledBindingsData, useEnrolledBindingsData } from './useSpaceBindingsData';
 import { WorktreeCardHeader } from './WorktreeCardHeader';
+import { worktreeKey } from './worktreeCards';
 
-import type { BackendMachineView, Project, RootSnapshot } from '@clowdy/protocol';
+import type { BackendMachineView, Project, RootSnapshot, WorkerSpaceFolderAttachRequest } from '@clowdy/protocol';
 import type { BackendConnection, BackendsBridge, BackendWorkspaceBinding } from '../../bridge/backends';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -121,6 +126,20 @@ describe('Enrolled machines in one Space', () => {
                 if (method === 'GET' && path === '/v1/machines') {
                     return { ok: true, status: 200, body: [remoteMachine] };
                 }
+                if (method === 'GET' && path === '/v1/spaces/space_site/folders') {
+                    return {
+                        ok: true,
+                        status: 200,
+                        body: [
+                            {
+                                id: 'bf_1',
+                                spaceId: 'space_site',
+                                name: 'car-rental',
+                                git: { url: 'git@github.com:acme/car-rental.git' },
+                            },
+                        ],
+                    };
+                }
                 if (method === 'GET' && path === '/v1/teams') {
                     return { ok: true, status: 200, body: [{ id: 'team_design', name: 'Design team' }] };
                 }
@@ -179,6 +198,67 @@ describe('Enrolled machines in one Space', () => {
         }
         return { root, backends, bridge, remoteWrapped };
     }
+
+    it('opens a desktop cloud Space with an online unprepared device without approving any clone', async () => {
+        const { backends, bridge, remoteWrapped } = createMultiMachineSetup();
+        const snapshot = await remoteWrapped.getRootSnapshot();
+        const root = new RootStore(localTransport, {
+            backends,
+            ensureWorkspace: async ({ connectionId, machineId }) => ({
+                daemonId: `enrolled:${connectionId}:${machineId}`,
+                url: 'http://127.0.0.1:49999',
+                token: 'tok',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () =>
+                overrideTransport(remoteWrapped, {
+                    getRootSnapshot: async () => ({ ...snapshot, projects: [], spaceLinks: [] }),
+                }),
+        });
+        const request = vi.spyOn(bridge, 'request');
+        const ObservedScreen = observer(Screen);
+        const started = backends.start(bridge);
+        try {
+            await started.loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            await root.load();
+            runInAction(() => {
+                root.sharedSpaces = [
+                    {
+                        connection: backends.connectionOf('team')!,
+                        space: {
+                            id: 'space_site',
+                            name: 'Remote Site',
+                            teamId: 'team_design',
+                        },
+                    },
+                ];
+            });
+            const project = root.navigationProjects.find(
+                project => root.spaceForUiProject(project.id)?.spaceId === 'space_site'
+            )!;
+            root.selectProject(project.id, { instant: true });
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ObservedScreen />
+                    </RootStoreProvider>
+                )
+            );
+            await vi.waitFor(() =>
+                expect(root.spaceMachineChoices(project.id).some(choice => choice.online)).toBe(true)
+            );
+            expect({
+                backendOnly: root.selectedProject?.backendOnly,
+                cloneApprovals: request.mock.calls.filter(
+                    ([input]) => input.method === 'POST' && input.path.endsWith('/ensure')
+                ),
+            }).toEqual({ backendOnly: true, cloneApprovals: [] });
+        } finally {
+            root.dispose();
+            started.stop();
+        }
+    });
 
     it('lists local and granted remote machines, ensures Space on selection, and routes active/panel bindings', async () => {
         const { root, backends, bridge } = createMultiMachineSetup();
@@ -364,6 +444,102 @@ describe('Enrolled machines in one Space', () => {
         expect(container.querySelector('[aria-label="Machine: Build box"]')).not.toBeNull();
 
         root.dispose();
+    });
+
+    it('renames one device’s worktree in the sidebar and shows its current branch again when cleared', async () => {
+        const root = new RootStore(localTransport, { storage: { getItem: () => null, setItem: () => {} } });
+        await root.load();
+        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+        const project = root.selectedProject!;
+        const folder = project.project.folders[0];
+        const path = `${folder.path}-dev`;
+        vi.spyOn(root, 'spaceForUiProject').mockReturnValue({ backendId: 'backend_team', spaceId: 'space_site' });
+        const card = {
+            key: worktreeKey(folder.id, path),
+            folder,
+            folderName: 'car-rental',
+            path,
+            missing: false,
+            pending: false,
+            used: true,
+            roots: [],
+            linkedChats: [],
+        };
+        const draw = (branch: string, canonicalPath?: string) =>
+            act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ProjectUiProvider value={root.ui.forProject(canonicalPath ? FIXTURE_PROJECT_ID : 'shared-ui')}>
+                            <ProjectProvider value={project}>
+                                <GridList aria-label="Worktrees">
+                                    <WorktreeCardHeader
+                                        id="local-worktree"
+                                        card={{ ...card, branch: 'dev', daemonId: 'local', isLocal: true }}
+                                        collapsed={false}
+                                        onToggle={() => {}}
+                                        archivedChats={[]}
+                                    />
+                                    <WorktreeCardHeader
+                                        id="remote-worktree"
+                                        card={{
+                                            ...card,
+                                            branch,
+                                            daemonId: canonicalPath
+                                                ? 'enrolled:team_readded:machine_build'
+                                                : 'enrolled:team:machine_build',
+                                            isLocal: false,
+                                            ...(canonicalPath && {
+                                                key: worktreeKey(folder.id, canonicalPath),
+                                                path: canonicalPath,
+                                                orderAliases: [card.key],
+                                            }),
+                                        }}
+                                        collapsed={false}
+                                        onToggle={() => {}}
+                                        archivedChats={[]}
+                                    />
+                                </GridList>
+                            </ProjectProvider>
+                        </ProjectUiProvider>
+                    </RootStoreProvider>
+                )
+            );
+        const local = () => container.querySelector('[data-key="local-worktree"]')!;
+        const remote = () => container.querySelector('[data-key="remote-worktree"]')!;
+        const rename = async (name: string) => {
+            await act(async () => {
+                remote().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+            });
+            await press(
+                [...document.body.querySelectorAll('[role="menuitem"]')].find(
+                    item => item.textContent === m.common_rename()
+                )
+            );
+            const dialog = await vi.waitFor(() => {
+                const dialog = named(document.body, '[role="dialog"]', m.desktop_worktree_rename());
+                expect(dialog).not.toBeNull();
+                return dialog!;
+            });
+            await typeText(named<HTMLInputElement>(dialog, 'input', m.desktop_workspace_worktree_name())!, name);
+            await press(buttonNamed(dialog, m.common_save()));
+            await vi.waitFor(() => expect(dialog.isConnected).toBe(false));
+        };
+
+        try {
+            await draw('dev');
+            expect(remote().textContent).toContain('dev');
+            await rename('Remote devices');
+            expect(remote().textContent).toContain('Remote devices');
+            expect(local().textContent).toContain('dev');
+
+            await draw('dev-next', `/private${path}`);
+            expect(remote().textContent).toContain('Remote devices');
+            await rename('');
+            expect(remote().textContent).toContain('dev-next');
+        } finally {
+            for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
+            root.dispose();
+        }
     });
 
     it('waits until an enrolled remote card daemonStatus is connected before observing terminals', async () => {
@@ -878,6 +1054,86 @@ describe('Enrolled machines in one Space', () => {
         root.dispose();
     });
 
+    it('useEnrolledBindingsData shares ProjectsInfoStore with useFolderGit and refreshes infoByDaemon on onFolderGitRefresh', async () => {
+        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
+        try {
+            await backends.start(bridge).loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await vi.waitFor(() => expect(root.enrolled.get('enrolled:team:machine_build')?.phase).toBe('ready'));
+
+            let remoteBranch = 'main';
+            vi.spyOn(remoteWrapped, 'getGitHead').mockImplementation(async () => ({ branch: remoteBranch }));
+            const remoteInfoSpy = vi.spyOn(remoteWrapped, 'getProjectsInfo').mockImplementation(async () => [
+                {
+                    projectId: 'prj_remote',
+                    chats: 0,
+                    tasks: 0,
+                    activeRuns: 0,
+                    folders: [{ folderId: 'fld_remote', exists: true, git: true, branch: remoteBranch, chats: 0 }],
+                    workspaces: [],
+                },
+            ]);
+
+            let latestData: EnrolledBindingsData | undefined;
+            function Probe() {
+                const bindings = root.projectBindings(FIXTURE_PROJECT_ID);
+                latestData = useEnrolledBindingsData(root, bindings, false, true);
+                const git = useFolderGit('prj_remote', 'fld_remote');
+                return (
+                    <div>
+                        <span data-daemon-branch>
+                            {latestData.infoByDaemon.get('enrolled:team:machine_build')?.folders[0]?.branch ?? 'none'}
+                        </span>
+                        <span data-folder-branch>{git?.branch ?? 'none'}</span>
+                    </div>
+                );
+            }
+
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <PlaceTransportProvider value={remoteWrapped}>
+                            <Probe />
+                        </PlaceTransportProvider>
+                    </RootStoreProvider>
+                )
+            );
+            await vi.waitFor(() => expect(container.querySelector('[data-daemon-branch]')?.textContent).toBe('main'));
+            expect(container.querySelector('[data-folder-branch]')?.textContent).toBe('main');
+
+            // Refreshing via refreshFolderGit updates both infoByDaemon and useFolderGit via a single coalesced RPC.
+            remoteInfoSpy.mockClear();
+            remoteBranch = 'feat/remote-branch';
+            await act(async () => {
+                refreshFolderGit('prj_remote', 'fld_remote');
+            });
+            await vi.waitFor(() =>
+                expect(container.querySelector('[data-daemon-branch]')?.textContent).toBe('feat/remote-branch')
+            );
+            expect(container.querySelector('[data-folder-branch]')?.textContent).toBe('feat/remote-branch');
+            expect(remoteInfoSpy).toHaveBeenCalledTimes(1);
+            expect(remoteInfoSpy).toHaveBeenCalledWith('prj_remote');
+            expect(latestData?.infoByDaemon.get('enrolled:team:machine_build')).toBe(
+                projectsInfoOf(remoteWrapped).get('prj_remote')
+            );
+
+            // Identical answer on focus preserves infoByDaemon Map identity.
+            const infoMapBeforeFocus = latestData?.infoByDaemon;
+            await act(async () => void window.dispatchEvent(new Event('focus')));
+            expect(latestData?.infoByDaemon).toBe(infoMapBeforeFocus);
+        } finally {
+            root.dispose();
+        }
+    });
+
     it('creates a Space directly on an online remote machine and adds remote folders via projectById', async () => {
         const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
         await backends.start(bridge).loaded;
@@ -1067,14 +1323,14 @@ describe('Enrolled machines in one Space', () => {
         root.dispose();
     });
 
-    it('lists remote machines in a local Space and keeps them disabled with a sync explanation', async () => {
-        const localConn: BackendConnection = {
-            id: 'local',
-            kind: 'local',
-            name: 'This computer',
-            url: 'http://127.0.0.1:45555',
-            backendId: 'backend_local',
-            user: { id: 'user_local', name: 'Local' },
+    it('lists remote machines in a Space no backend knows and keeps them disabled with a sync explanation', async () => {
+        const homeConn: BackendConnection = {
+            id: 'home',
+            kind: 'remote',
+            name: 'Home server',
+            url: 'https://home.example',
+            backendId: 'backend_home',
+            user: { id: 'user_home', name: 'Home' },
             ca: null,
             status: 'connected',
         };
@@ -1110,10 +1366,10 @@ describe('Enrolled machines in one Space', () => {
             lastSeenAt: Date.now(),
             workspace: { access: 'owner' },
         };
-        const sshOnLocal: BackendMachineView = {
-            id: 'machine_ssh_local',
+        const sshOnHome: BackendMachineView = {
+            id: 'machine_ssh_home',
             name: 'Docker 1',
-            ownerUserId: 'user_local',
+            ownerUserId: 'user_home',
             platform: 'linux',
             arch: 'x64',
             capabilities: null,
@@ -1121,10 +1377,10 @@ describe('Enrolled machines in one Space', () => {
             lastSeenAt: Date.now(),
             workspace: { access: 'owner' },
         };
-        const sshOnlyLocal: BackendMachineView = {
+        const sshOnlyHome: BackendMachineView = {
             id: 'machine_ssh_only',
             name: 'Homelab SSH',
-            ownerUserId: 'user_local',
+            ownerUserId: 'user_home',
             platform: 'linux',
             arch: 'x64',
             capabilities: null,
@@ -1132,10 +1388,10 @@ describe('Enrolled machines in one Space', () => {
             lastSeenAt: Date.now(),
             workspace: { access: 'owner' },
         };
-        const ownLocalMachine: BackendMachineView = {
+        const ownMachine: BackendMachineView = {
             id: 'm_me',
             name: 'kachurun-macbook-pro',
-            ownerUserId: 'user_local',
+            ownerUserId: 'user_home',
             platform: 'darwin',
             arch: 'arm64',
             capabilities: null,
@@ -1145,16 +1401,13 @@ describe('Enrolled machines in one Space', () => {
         };
         const bridge: BackendsBridge = {
             ...fixtureBackends(),
-            list: async () => [localConn, cloudConn],
+            list: async () => [cloudConn, homeConn],
             request: (async ({ connectionId, method, path }) => {
                 if (method === 'GET' && path === '/v1/machines') {
                     return {
                         ok: true,
                         status: 200,
-                        body:
-                            connectionId === 'cloud'
-                                ? [cloudBox, sshOnCloud]
-                                : [ownLocalMachine, sshOnLocal, sshOnlyLocal],
+                        body: connectionId === 'cloud' ? [cloudBox, sshOnCloud] : [ownMachine, sshOnHome, sshOnlyHome],
                     };
                 }
                 if (method === 'GET' && path === '/v1/teams') {
@@ -1167,12 +1420,12 @@ describe('Enrolled machines in one Space', () => {
         const backends = new Backends();
         const root = new RootStore(localTransport, { backends });
         await backends.start(bridge).loaded;
-        await backends.refreshDirectory(backends.connectionOf('local')!);
+        await backends.refreshDirectory(backends.connectionOf('home')!);
         await backends.refreshDirectory(backends.connectionOf('cloud')!);
         runInAction(() => {
             backends.worker = {
-                memberships: [{ backendId: 'backend_local', url: localConn.url, machineId: 'm_me', pinnedCa: false }],
-                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_local', spaceId: 's_local' }],
+                memberships: [{ backendId: 'backend_home', url: homeConn.url, machineId: 'm_me', pinnedCa: false }],
+                links: [],
             };
         });
         await root.load();
@@ -1180,7 +1433,7 @@ describe('Enrolled machines in one Space', () => {
         const choices = root.spaceMachineChoices(FIXTURE_PROJECT_ID);
         expect(choices.map(c => c.name)).toEqual(['This Mac', 'Mac Mini', 'Docker 1', 'Docker 1', 'Homelab SSH']);
         expect(choices.map(c => c.machineId)).toEqual(
-            expect.arrayContaining(['machine_ssh_cloud', 'machine_ssh_local'])
+            expect.arrayContaining(['machine_ssh_cloud', 'machine_ssh_home'])
         );
 
         const host = document.createElement('div');
@@ -1635,4 +1888,1107 @@ describe('Enrolled machines in one Space', () => {
             }
         }
     );
+
+    it.each([false, true])('retries the same device after a setup failure on desktop: %s', async desktop => {
+        const { backends, bridge, remoteWrapped } = createMultiMachineSetup();
+        let rejectEnsure!: (error: Error) => void;
+        let attempts = 0;
+        let provisioned = false;
+        let relayReachable = !desktop;
+        const baseSnapshot = await remoteWrapped.getRootSnapshot();
+        const remotePath = '/home/build/frontend-checkout';
+        const listDirectories = vi.fn(async () => ({
+            home: '/home/build',
+            path: remotePath,
+            parent: '/home/build',
+            entries: [],
+        }));
+        const attach = vi.fn(async (_input: WorkerSpaceFolderAttachRequest) => {
+            baseSnapshot.projects[0]!.folders[0]!.path = '/home/build/car-rental';
+            baseSnapshot.projects[0]!.folders.push({ id: 'fld_attached', path: remotePath });
+            provisioned = true;
+            return { projectId: 'prj_remote' };
+        });
+        const remoteTransportForTest = overrideTransport(remoteWrapped, {
+            getRootSnapshot: async () =>
+                provisioned ? baseSnapshot : { home: '/home/build', projects: [], spaceLinks: [], cursor: 1 },
+            getProjectSnapshot: async projectId => ({
+                ...(await remoteWrapped.getProjectSnapshot(projectId)),
+                project: baseSnapshot.projects[0]!,
+            }),
+            discoverSpaceFolders: async () => {
+                if (!relayReachable) throw new TransportError('The workspace is currently unavailable', 503);
+                return { folders: [{ folderId: 'bf_1', candidates: [] }] };
+            },
+            getGitCloneTarget: async () => ({
+                folder: '/home/build/Clowdy/projects',
+                path: '/home/build/Clowdy/projects/car-rental',
+            }),
+            attachSpaceFolders: attach,
+            listDirectories,
+        });
+        const localPicker = vi.fn(async () => ['/unexpected/local/path']);
+        if (desktop) {
+            vi.stubGlobal('desktop', { platform: 'darwin', chooseDirectories: localPicker });
+            const bounds = new DOMRect(0, 0, 520, 400);
+            vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(bounds);
+            vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([bounds] as unknown as DOMRectList);
+            const create = Modal.create.bind(Modal);
+            vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
+        }
+        const root = new RootStore(localTransport, {
+            backends,
+            ensureWorkspace: async ({ connectionId, machineId }): Promise<BackendWorkspaceBinding> => ({
+                daemonId: `enrolled:${connectionId}:${machineId}`,
+                url: 'http://127.0.0.1:49999',
+                token: 'tok',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => remoteTransportForTest,
+        });
+        const baseRequest = bridge.request;
+        bridge.request = (async args => {
+            if (args.method === 'POST' && args.path === '/v1/machines/machine_build/spaces/space_site/ensure') {
+                attempts++;
+                if (attempts === 1) {
+                    return await new Promise((_, reject) => {
+                        rejectEnsure = reject;
+                    });
+                }
+                provisioned = true;
+                if (desktop) {
+                    return {
+                        ok: true,
+                        status: 200,
+                        body: {
+                            projectId: 'prj_remote',
+                            folders: [{ id: 'fld_attached', backendFolderId: 'bf_1', name: 'car-rental' }],
+                        },
+                    };
+                }
+            }
+            return baseRequest(args);
+        }) as BackendsBridge['request'];
+
+        const ObservedScreen = observer(Screen);
+        try {
+            await backends.start(bridge).loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await vi.waitFor(() => expect(root.enrolled.get('enrolled:team:machine_build')?.phase).toBe('ready'));
+            const draft = root.ui.forProject(FIXTURE_PROJECT_ID);
+            draft.openDraft([]);
+            const originalDraft = draft.draftId;
+            await act(async () => {
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ObservedScreen />
+                    </RootStoreProvider>
+                );
+            });
+
+            const machineTrigger = container.querySelector('[aria-label="Machine: This Mac"]') as HTMLButtonElement;
+            expect(machineTrigger).not.toBeNull();
+            await press(machineTrigger);
+            const dockerRow = [...document.querySelectorAll('[role="menuitemradio"]')].find(el =>
+                el.textContent?.includes('Build box')
+            ) as HTMLElement;
+            expect(dockerRow.getAttribute('aria-disabled')).toBeNull();
+            await press(dockerRow);
+            await vi.waitFor(() => expect(attempts).toBe(1));
+
+            const connectingTrigger = container.querySelector(
+                `[aria-label="${m.desktop_connecting_name({ name: 'Build box' })}"]`
+            ) as HTMLButtonElement;
+            expect(connectingTrigger).not.toBeNull();
+            expect(connectingTrigger.textContent).toBe('Build box');
+            expect(connectingTrigger.querySelector('[role="status"]')).not.toBeNull();
+            expect(connectingTrigger.textContent).not.toContain('This Mac');
+
+            await act(async () => {
+                rejectEnsure(
+                    new Error(
+                        'SSH could not verify the Git server on this machine. Verify its host key for the account running Clowdy and try again.'
+                    )
+                );
+            });
+
+            expect(container.textContent).toContain(
+                m.desktop_conversation_couldn_t_prepare_folder_on_machine({
+                    folder: 'car-rental',
+                    name: 'Build box',
+                })
+            );
+            expect(container.textContent).toContain('SSH could not verify the Git server on this machine');
+            if (desktop) {
+                await press(buttonNamed(container, m.desktop_settings_edit_space_folders_action()));
+                const editor = Modal.opened.at(-1)!.windowEl!;
+                const row = () => editor.querySelector('[data-space-folder-id="bf_1"]');
+                const choosePath = m.desktop_space_folders_pick_path({ name: 'car-rental' });
+                await vi.waitFor(() =>
+                    expect(editor.querySelector('[role="alert"]')?.textContent).toBe(
+                        m.desktop_space_folders_relay_unavailable({ device: 'Build box' })
+                    )
+                );
+                expect({
+                    choose: buttonNamed(row()!, choosePath)?.disabled,
+                    clone: buttonNamed(row()!, m.desktop_settings_clone_submit())?.disabled,
+                    reads: listDirectories.mock.calls.length,
+                }).toEqual({ choose: true, clone: true, reads: 0 });
+                relayReachable = true;
+                await press(buttonNamed(editor, m.common_retry()));
+                await vi.waitFor(() => expect(row()?.textContent).toContain('SSH could not verify the Git server'));
+                expect(editor.textContent).toContain('Build box');
+                const locate = buttonNamed(row()!, choosePath)!;
+                await vi.waitFor(() => expect(locate.disabled).toBe(false));
+                await press(locate);
+                await vi.waitFor(() => expect(Modal.opened.at(-1)?.windowEl?.textContent).toContain(remotePath));
+                const browser = Modal.opened.at(-1)!.windowEl!;
+                await press(buttonNamed(browser, 'Choose this folder'));
+                expect(attach).not.toHaveBeenCalled();
+                await press(buttonNamed(row()!, m.desktop_connections_connect()));
+                await vi.waitFor(() =>
+                    expect(
+                        root
+                            .spaceFolderDeviceProject(
+                                { backendId: 'backend_team', spaceId: 'space_site' },
+                                'enrolled:team:machine_build'
+                            )
+                            ?.folders.at(-1)?.path
+                    ).toBe(remotePath)
+                );
+                expect({
+                    folders: attach.mock.calls.map(([input]) => input.folders),
+                    localPicker: localPicker.mock.calls,
+                    browsing: listDirectories.mock.calls.length > 0,
+                }).toEqual({
+                    folders: [
+                        [
+                            {
+                                id: 'bf_1',
+                                name: 'car-rental',
+                                git: { url: 'git@github.com:acme/car-rental.git' },
+                                path: remotePath,
+                            },
+                        ],
+                    ],
+                    localPicker: [],
+                    browsing: true,
+                });
+                await press(buttonNamed(editor, m.common_retry()));
+            } else {
+                await press(buttonNamed(container, m.desktop_conversation_set_up_git()));
+                expect(root.ui.settingsOpen).toBe(true);
+                expect(root.ui.settingsPage).toBe('source-control');
+                expect(root.ui.settingsDaemonId).toBe('enrolled:team:machine_build');
+                await press(buttonNamed(container, m.web_try_again()));
+                await vi.waitFor(() => expect(attempts).toBe(2));
+            }
+            await vi.waitFor(() =>
+                expect({ id: draft.draftId, device: draft.draftDaemonId, folder: draft.draftFolderId }).toEqual({
+                    id: originalDraft,
+                    device: 'enrolled:team:machine_build',
+                    folder: desktop ? 'fld_attached' : null,
+                })
+            );
+        } finally {
+            for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
+            if (desktop) vi.unstubAllGlobals();
+            root.dispose();
+        }
+    });
+
+    it('keeps machine selector enabled with files, transfers them on device switch, and drops failed ones', async () => {
+        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
+        const remoteUpload = vi.spyOn(remoteWrapped, 'uploadAttachment').mockImplementation(async (_prj, file) => {
+            if (file.name === 'drop.png') throw new Error('Too big for remote');
+            return { id: 'att_remote_kept', name: file.name, mediaType: file.type, size: file.size };
+        });
+        const localDelete = vi.spyOn(localTransport, 'deleteAttachment').mockResolvedValue(undefined);
+        const ObservedScreen = observer(Screen);
+
+        try {
+            await backends.start(bridge).loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+            ui.openDraft([]);
+            const draftKey = `${newChatDraftKey(FIXTURE_PROJECT_ID)}:${ui.draftId!}`;
+            const keptFile = new File(['hello'], 'kept.txt', { type: 'text/plain' });
+            const droppedFile = new File(['img'], 'drop.png', { type: 'image/png' });
+            setFiles(draftKey, [
+                {
+                    key: 'f_kept',
+                    name: 'kept.txt',
+                    mediaType: 'text/plain',
+                    size: 5,
+                    status: 'ready',
+                    source: keptFile,
+                    attachment: { id: 'att_local_1', name: 'kept.txt', mediaType: 'text/plain', size: 5 },
+                },
+                {
+                    key: 'f_drop',
+                    name: 'drop.png',
+                    mediaType: 'image/png',
+                    size: 3,
+                    status: 'ready',
+                    source: droppedFile,
+                    attachment: { id: 'att_local_2', name: 'drop.png', mediaType: 'image/png', size: 3 },
+                },
+            ]);
+            ui.newChatDrafts.updateFiles(ui.draftId!, [
+                {
+                    key: 'f_kept',
+                    name: 'kept.txt',
+                    mediaType: 'text/plain',
+                    size: 5,
+                    status: 'ready',
+                    attachment: { id: 'att_local_1', name: 'kept.txt', mediaType: 'text/plain', size: 5 },
+                },
+                {
+                    key: 'f_drop',
+                    name: 'drop.png',
+                    mediaType: 'image/png',
+                    size: 3,
+                    status: 'ready',
+                    attachment: { id: 'att_local_2', name: 'drop.png', mediaType: 'image/png', size: 3 },
+                },
+            ]);
+
+            await act(async () => {
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ObservedScreen />
+                    </RootStoreProvider>
+                );
+            });
+
+            const machineTrigger = container.querySelector('[aria-label="Machine: This Mac"]') as HTMLButtonElement;
+            expect(machineTrigger.disabled).toBe(false);
+            await press(machineTrigger);
+            const dockerRow = [...document.querySelectorAll('[role="menuitemradio"]')].find(el =>
+                el.textContent?.includes('Build box')
+            ) as HTMLElement;
+            await press(dockerRow);
+
+            await vi.waitFor(() => expect(ui.draftDaemonId).toBe('enrolled:team:machine_build'));
+            await vi.waitFor(() => expect(remoteUpload).toHaveBeenCalledTimes(2));
+            await vi.waitFor(() => {
+                const transferred = ui.newChatDrafts.get(ui.draftId!)?.files ?? [];
+                expect(transferred.map(f => f.name)).toEqual(['kept.txt']);
+                expect(transferred[0]?.attachment?.id).toBe('att_remote_kept');
+            });
+            expect(localDelete).toHaveBeenCalledWith(FIXTURE_PROJECT_ID, 'att_local_1');
+            expect(localDelete).toHaveBeenCalledWith(FIXTURE_PROJECT_ID, 'att_local_2');
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('settles transferred draft files after navigating away and preserves restored attachments across rapid device switches', async () => {
+        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
+        let resolveFetch!: (blob: Blob) => void;
+        let transferFetchCount = 0;
+        vi.spyOn(localTransport as import('../../daemon/transport').Transport, 'getAttachment').mockImplementation(
+            (_pid, _id, signal) => {
+                if (signal) return Promise.resolve(new Blob(['data'], { type: 'text/plain' }));
+                transferFetchCount++;
+                return new Promise(resolve => {
+                    resolveFetch = resolve;
+                });
+            }
+        );
+        const deleteLocal = vi.spyOn(localTransport, 'deleteAttachment').mockResolvedValue(undefined);
+        const uploadLocal = vi.spyOn(localTransport, 'uploadAttachment').mockResolvedValue({
+            id: 'att_local_back',
+            name: 'restored.txt',
+            mediaType: 'text/plain',
+            size: 4,
+        });
+        const uploadRemote = vi.spyOn(remoteWrapped, 'uploadAttachment').mockResolvedValue({
+            id: 'att_remote_unused',
+            name: 'restored.txt',
+            mediaType: 'text/plain',
+            size: 4,
+        });
+        const ObservedScreen = observer(Screen);
+
+        try {
+            await backends.start(bridge).loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await vi.waitFor(() =>
+                expect(
+                    root.projectBindings(FIXTURE_PROJECT_ID).some(b => b.daemonId === 'enrolled:team:machine_build')
+                ).toBe(true)
+            );
+            const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+            ui.openDraft([]);
+            const draftId = ui.draftId!;
+            const draftKey = `${newChatDraftKey(FIXTURE_PROJECT_ID)}:${draftId}`;
+            const restoredAttachment = {
+                id: 'att_restored',
+                name: 'restored.txt',
+                mediaType: 'text/plain',
+                size: 4,
+            };
+            setFiles(draftKey, [
+                {
+                    key: 'f_restored',
+                    name: 'restored.txt',
+                    mediaType: 'text/plain',
+                    size: 4,
+                    status: 'ready',
+                    attachment: restoredAttachment,
+                },
+            ]);
+            ui.newChatDrafts.updateFiles(draftId, [
+                {
+                    key: 'f_restored',
+                    name: 'restored.txt',
+                    mediaType: 'text/plain',
+                    size: 4,
+                    status: 'ready',
+                    attachment: restoredAttachment,
+                },
+            ]);
+
+            await act(async () => {
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ObservedScreen />
+                    </RootStoreProvider>
+                );
+            });
+
+            // Switch Local -> Build box (starts fetching restored attachment from Local)
+            await press(container.querySelector('[aria-label="Machine: This Mac"]') as HTMLButtonElement);
+            await press(
+                [...document.querySelectorAll('[role="menuitemradio"]')].find(el =>
+                    el.textContent?.includes('Build box')
+                ) as HTMLElement
+            );
+            await vi.waitFor(() => expect(ui.draftDaemonId).toBe('enrolled:team:machine_build'));
+            expect(transferFetchCount).toBe(1);
+
+            // Immediately switch Build box -> Local before fetch resolves, then navigate away to a chat
+            await press(container.querySelector('[aria-label="Machine: Build box"]') as HTMLButtonElement);
+            await press(
+                [...document.querySelectorAll('[role="menuitemradio"]')].find(el =>
+                    el.textContent?.includes('This Mac')
+                ) as HTMLElement
+            );
+            await vi.waitFor(() => expect(ui.draftDaemonId).toBeNull());
+            await act(async () => {
+                ui.openChat('cht_remote_1');
+            });
+
+            // Now resolve the original fetch: only the winning draft target (Local) uploads and settles the draft
+            await act(async () => {
+                resolveFetch(new Blob(['data'], { type: 'text/plain' }));
+            });
+
+            await vi.waitFor(() => {
+                const settled = ui.newChatDrafts.get(draftId)?.files ?? [];
+                expect(settled).toHaveLength(1);
+                expect(settled[0]?.attachment?.id).toBe('att_local_back');
+            });
+            expect(uploadRemote).not.toHaveBeenCalled();
+            expect(uploadLocal).toHaveBeenCalledTimes(1);
+            expect(deleteLocal).toHaveBeenCalledWith(FIXTURE_PROJECT_ID, 'att_restored');
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('keeps machine select unlocked while ensuring and ignores stale failure after switching back', async () => {
+        const { backends, bridge, remoteWrapped } = createMultiMachineSetup();
+        let rejectEnsure!: (error: Error) => void;
+        const baseSnapshot = await remoteWrapped.getRootSnapshot();
+        const remoteTransportForTest = overrideTransport(remoteWrapped, {
+            getRootSnapshot: async () => ({ ...baseSnapshot, projects: [], spaceLinks: [] }),
+        });
+        const root = new RootStore(localTransport, {
+            backends,
+            ensureWorkspace: async ({ connectionId, machineId }): Promise<BackendWorkspaceBinding> => ({
+                daemonId: `enrolled:${connectionId}:${machineId}`,
+                url: 'http://127.0.0.1:49999',
+                token: 'tok',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => remoteTransportForTest,
+        });
+        const baseRequest = bridge.request;
+        bridge.request = (async args => {
+            if (args.method === 'POST' && args.path === '/v1/machines/machine_build/spaces/space_site/ensure') {
+                return await new Promise((_, reject) => {
+                    rejectEnsure = reject;
+                });
+            }
+            return baseRequest(args);
+        }) as BackendsBridge['request'];
+
+        const ObservedScreen = observer(Screen);
+        try {
+            await backends.start(bridge).loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await vi.waitFor(() => expect(root.enrolled.get('enrolled:team:machine_build')?.phase).toBe('ready'));
+            root.ui.forProject(FIXTURE_PROJECT_ID).openDraft([]);
+            await act(async () => {
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ObservedScreen />
+                    </RootStoreProvider>
+                );
+            });
+
+            await press(container.querySelector('[aria-label="Machine: This Mac"]') as HTMLButtonElement);
+            await press(
+                [...document.querySelectorAll('[role="menuitemradio"]')].find(el =>
+                    el.textContent?.includes('Build box')
+                ) as HTMLElement
+            );
+
+            const connectingTrigger = (await vi.waitFor(() => {
+                const el = container.querySelector(
+                    `[aria-label="${m.desktop_connecting_name({ name: 'Build box' })}"]`
+                ) as HTMLButtonElement | null;
+                expect(el).not.toBeNull();
+                return el!;
+            }))!;
+            expect(connectingTrigger.disabled).toBe(false);
+
+            // Switch back to This Mac while Build box is still ensuring in the background
+            await press(connectingTrigger);
+            const localItem = [...document.querySelectorAll('[role="menuitemradio"]')].find(el =>
+                el.textContent?.includes('This Mac')
+            ) as HTMLElement;
+            expect(localItem.getAttribute('aria-disabled')).toBeNull();
+            await press(localItem);
+
+            await vi.waitFor(() => {
+                expect(container.querySelector('[aria-label="Machine: This Mac"]')).not.toBeNull();
+            });
+            expect(root.ui.forProject(FIXTURE_PROJECT_ID).draftDaemonId).toBeNull();
+
+            // A late failure from the abandoned background ensure must not surface an error banner
+            await act(async () => {
+                rejectEnsure(new Error('SSH could not verify the Git server on this machine.'));
+            });
+            expect(container.textContent).not.toContain('SSH could not verify the Git server');
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('loads deferred Space folders before remote ensure and only provisions the selected folder', async () => {
+        const ensureBodies: unknown[] = [];
+        const localData = createFixtureData();
+        const project = localData.projects.find(p => p.id === FIXTURE_PROJECT_ID)!;
+        project.folders = [
+            { id: 'fld_app', path: '/Users/max/work/app' },
+            { id: 'fld_docs', path: '/Users/max/work/docs' },
+        ];
+        localData.git['/Users/max/work/app'] = { remoteUrl: 'git@github.com:org/app.git', branch: 'main' };
+        localData.git['/Users/max/work/docs'] = { remoteUrl: 'git@github.com:org/docs.git', branch: 'main' };
+        localTransport = new FixtureTransport({ data: localData });
+        const { backends, bridge, remoteWrapped } = createMultiMachineSetup();
+        const baseSnapshot = await remoteWrapped.getRootSnapshot();
+        const remoteTransportForTest = overrideTransport(remoteWrapped, {
+            getRootSnapshot: async () => ({ ...baseSnapshot, projects: [], spaceLinks: [] }),
+        });
+        const root = new RootStore(localTransport, {
+            backends,
+            ensureWorkspace: async ({ connectionId, machineId }): Promise<BackendWorkspaceBinding> => ({
+                daemonId: `enrolled:${connectionId}:${machineId}`,
+                url: 'http://127.0.0.1:49999',
+                token: 'tok',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => remoteTransportForTest,
+        });
+        const baseRequest = bridge.request;
+        bridge.request = (async args => {
+            if (args.method === 'GET' && args.path === '/v1/spaces/space_site/folders') {
+                return {
+                    ok: true,
+                    status: 200,
+                    body: [
+                        { id: 'bf_app', name: 'app', git: { url: 'git@github.com:org/app.git' } },
+                        { id: 'bf_docs', name: 'docs', git: { url: 'git@github.com:org/docs.git' } },
+                    ],
+                };
+            }
+            if (args.method === 'POST' && args.path === '/v1/machines/machine_build/spaces/space_site/ensure') {
+                ensureBodies.push(args.body);
+                return {
+                    ok: true,
+                    status: 200,
+                    body: {
+                        projectId: 'prj_remote',
+                        folders: [{ id: 'fld_remote_docs', backendFolderId: 'bf_docs', name: 'docs' }],
+                    },
+                };
+            }
+            return baseRequest(args);
+        }) as BackendsBridge['request'];
+
+        const ObservedScreen = observer(Screen);
+        try {
+            await backends.start(bridge).loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await vi.waitFor(() => expect(root.enrolled.get('enrolled:team:machine_build')?.phase).toBe('ready'));
+            const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+            ui.openDraft([], 'fld_docs');
+            await act(async () => {
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ObservedScreen />
+                    </RootStoreProvider>
+                );
+            });
+
+            // source.folders is still empty because BackendTaskSource uses deferInitialRefresh
+            expect(root.projectState(FIXTURE_PROJECT_ID)?.source?.folders.size).toBe(0);
+
+            await press(container.querySelector('[aria-label="Machine: This Mac"]') as HTMLButtonElement);
+            await press(
+                [...document.querySelectorAll('[role="menuitemradio"]')].find(el =>
+                    el.textContent?.includes('Build box')
+                ) as HTMLElement
+            );
+
+            await vi.waitFor(() => expect(ensureBodies).toEqual([{ folderIds: ['bf_docs'] }]));
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('shows uncloned folders in DraftFolderSelect, retries the failed folder, and dismisses the error', async () => {
+        const ensureBodies: unknown[] = [];
+        const localData = createFixtureData();
+        const project = localData.projects.find(p => p.id === FIXTURE_PROJECT_ID)!;
+        project.folders = [
+            { id: 'fld_app', path: '/Users/max/work/app' },
+            { id: 'fld_docs', path: '/Users/max/work/docs' },
+        ];
+        localData.git['/Users/max/work/app'] = { remoteUrl: 'git@github.com:org/app.git', branch: 'main' };
+        localData.git['/Users/max/work/docs'] = { remoteUrl: 'git@github.com:org/docs.git', branch: 'main' };
+        localTransport = new FixtureTransport({ data: localData });
+        const { backends, bridge } = createMultiMachineSetup();
+        const remoteData = createFixtureData();
+        remoteData.projects = [
+            {
+                id: 'prj_remote',
+                name: 'Remote Site',
+                folders: [{ id: 'fld_remote_app', path: '/home/build/app' }],
+                taskPrefix: 'REM',
+                settings: {},
+                createdAt: 100,
+                position: 0,
+            },
+        ];
+        remoteData.chats = [];
+        remoteData.runs = [];
+        remoteData.tasks = [];
+        const remoteBase = Object.assign(new FixtureTransport({ data: remoteData }), { isLocal: false });
+        let docsCloned = false;
+        const remoteWrapped = overrideTransport(remoteBase, {
+            isLocal: false,
+            getRootSnapshot: async () =>
+                makeRemoteSnapshot({
+                    id: 'prj_remote',
+                    name: 'Remote Site',
+                    folders: docsCloned
+                        ? [
+                              { id: 'fld_remote_app', path: '/home/build/app' },
+                              { id: 'fld_remote_docs', path: '/home/build/docs' },
+                          ]
+                        : [{ id: 'fld_remote_app', path: '/home/build/app' }],
+                    taskPrefix: 'REM',
+                    settings: {},
+                    createdAt: 100,
+                    position: 0,
+                }),
+        });
+        const root = new RootStore(localTransport, {
+            backends,
+            ensureWorkspace: async ({ connectionId, machineId }): Promise<BackendWorkspaceBinding> => ({
+                daemonId: `enrolled:${connectionId}:${machineId}`,
+                url: 'http://127.0.0.1:49999',
+                token: 'tok',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => remoteWrapped,
+        });
+        let attempt = 0;
+        const baseRequest = bridge.request;
+        bridge.request = (async args => {
+            if (args.method === 'GET' && args.path === '/v1/spaces/space_site/folders') {
+                return {
+                    ok: true,
+                    status: 200,
+                    body: [
+                        { id: 'bf_app', name: 'app', git: { url: 'git@github.com:org/app.git' } },
+                        { id: 'bf_docs', name: 'docs', git: { url: 'git@github.com:org/docs.git' } },
+                    ],
+                };
+            }
+            if (args.method === 'POST' && args.path === '/v1/machines/machine_build/spaces/space_site/ensure') {
+                ensureBodies.push(args.body);
+                attempt++;
+                if (attempt === 1) {
+                    return { ok: false, status: 409, error: 'conflict', message: 'Git failed to clone' };
+                }
+                docsCloned = true;
+                return {
+                    ok: true,
+                    status: 200,
+                    body: {
+                        projectId: 'prj_remote',
+                        folders: [{ id: 'fld_remote_docs', backendFolderId: 'bf_docs', name: 'docs' }],
+                    },
+                };
+            }
+            return baseRequest(args);
+        }) as BackendsBridge['request'];
+
+        const ObservedScreen = observer(Screen);
+        try {
+            await backends.start(bridge).loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await vi.waitFor(() => expect(root.enrolled.get('enrolled:team:machine_build')?.phase).toBe('ready'));
+            const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+            ui.openDraft([], null, null, null, 'enrolled:team:machine_build');
+            await act(async () => {
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ObservedScreen />
+                    </RootStoreProvider>
+                );
+            });
+
+            await press(container.querySelector('[aria-label="Folder: app"]') as HTMLButtonElement);
+            expect(document.body.textContent).toContain(m.desktop_conversation_folder_not_on_machine());
+
+            const docsOption = [...document.querySelectorAll('[role="menuitemradio"]')].find(el =>
+                el.textContent?.includes('docs')
+            ) as HTMLElement;
+            await press(docsOption);
+
+            await vi.waitFor(() =>
+                expect(container.textContent).toContain(
+                    m.desktop_conversation_couldn_t_prepare_folder_on_machine({ folder: 'docs', name: 'Build box' })
+                )
+            );
+            expect(ensureBodies).toEqual([{ folderIds: ['bf_docs'] }]);
+
+            // Retry must retry `docs` specifically, not skip because `app` is already cloned
+            const tryAgainBtn = [...container.querySelectorAll('button')].find(
+                b => b.textContent === m.web_try_again()
+            )!;
+            await press(tryAgainBtn);
+            await vi.waitFor(() =>
+                expect(ensureBodies).toEqual([{ folderIds: ['bf_docs'] }, { folderIds: ['bf_docs'] }])
+            );
+            await vi.waitFor(() => expect(ui.draftFolderId).toBe('fld_remote_docs'));
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('dismisses the machine preparation error banner via Dismiss', async () => {
+        const { backends, bridge, remoteWrapped } = createMultiMachineSetup();
+        const baseSnapshot = await remoteWrapped.getRootSnapshot();
+        const remoteTransportForTest = overrideTransport(remoteWrapped, {
+            getRootSnapshot: async () => ({ ...baseSnapshot, projects: [], spaceLinks: [] }),
+        });
+        const root = new RootStore(localTransport, {
+            backends,
+            ensureWorkspace: async ({ connectionId, machineId }): Promise<BackendWorkspaceBinding> => ({
+                daemonId: `enrolled:${connectionId}:${machineId}`,
+                url: 'http://127.0.0.1:49999',
+                token: 'tok',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => remoteTransportForTest,
+        });
+        const baseRequest = bridge.request;
+        bridge.request = (async args => {
+            if (args.method === 'POST' && args.path === '/v1/machines/machine_build/spaces/space_site/ensure') {
+                return { ok: false, status: 409, error: 'conflict', message: 'Git failed to clone' };
+            }
+            return baseRequest(args);
+        }) as BackendsBridge['request'];
+
+        const ObservedScreen = observer(Screen);
+        try {
+            await backends.start(bridge).loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await vi.waitFor(() => expect(root.enrolled.get('enrolled:team:machine_build')?.phase).toBe('ready'));
+            root.ui.forProject(FIXTURE_PROJECT_ID).openDraft([]);
+            await act(async () => {
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ObservedScreen />
+                    </RootStoreProvider>
+                );
+            });
+
+            await press(container.querySelector('[aria-label="Machine: This Mac"]') as HTMLButtonElement);
+            await press(
+                [...document.querySelectorAll('[role="menuitemradio"]')].find(el =>
+                    el.textContent?.includes('Build box')
+                ) as HTMLElement
+            );
+
+            await vi.waitFor(() => expect(container.textContent).toContain('Git failed to clone'));
+            const dismissBtn = [...container.querySelectorAll('button')].find(
+                b => b.textContent === m.desktop_conversation_dismiss()
+            )!;
+            await press(dismissBtn);
+            expect(container.textContent).not.toContain('Git failed to clone');
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('loads deferred Space folders when switching via DraftMachineSelect to an already-bound machine for an uncloned folder', async () => {
+        const ensureBodies: unknown[] = [];
+        const localData = createFixtureData();
+        const project = localData.projects.find(p => p.id === FIXTURE_PROJECT_ID)!;
+        project.folders = [
+            { id: 'fld_app', path: '/Users/max/work/app' },
+            { id: 'fld_docs', path: '/Users/max/work/docs' },
+        ];
+        localData.git['/Users/max/work/app'] = { remoteUrl: 'git@github.com:org/app.git', branch: 'main' };
+        localData.git['/Users/max/work/docs'] = { remoteUrl: 'git@github.com:org/docs.git', branch: 'main' };
+        localTransport = new FixtureTransport({ data: localData });
+        const { backends, bridge } = createMultiMachineSetup();
+        const remoteData = createFixtureData();
+        remoteData.projects = [
+            {
+                id: 'prj_remote',
+                name: 'Remote Site',
+                folders: [{ id: 'fld_remote_app', path: '/home/build/app' }],
+                taskPrefix: 'REM',
+                settings: {},
+                createdAt: 100,
+                position: 0,
+            },
+        ];
+        remoteData.chats = [];
+        remoteData.runs = [];
+        remoteData.tasks = [];
+        const remoteBase = Object.assign(new FixtureTransport({ data: remoteData }), { isLocal: false });
+        let docsCloned = false;
+        const remoteWrapped = overrideTransport(remoteBase, {
+            isLocal: false,
+            getRootSnapshot: async () =>
+                makeRemoteSnapshot({
+                    id: 'prj_remote',
+                    name: 'Remote Site',
+                    folders: docsCloned
+                        ? [
+                              { id: 'fld_remote_app', path: '/home/build/app' },
+                              { id: 'fld_remote_docs', path: '/home/build/docs' },
+                          ]
+                        : [{ id: 'fld_remote_app', path: '/home/build/app' }],
+                    taskPrefix: 'REM',
+                    settings: {},
+                    createdAt: 100,
+                    position: 0,
+                }),
+        });
+        const root = new RootStore(localTransport, {
+            backends,
+            ensureWorkspace: async ({ connectionId, machineId }): Promise<BackendWorkspaceBinding> => ({
+                daemonId: `enrolled:${connectionId}:${machineId}`,
+                url: 'http://127.0.0.1:49999',
+                token: 'tok',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => remoteWrapped,
+        });
+        const baseRequest = bridge.request;
+        bridge.request = (async args => {
+            if (args.method === 'GET' && args.path === '/v1/spaces/space_site/folders') {
+                return {
+                    ok: true,
+                    status: 200,
+                    body: [
+                        { id: 'bf_app', name: 'app', git: { url: 'git@github.com:org/app.git' } },
+                        { id: 'bf_docs', name: 'docs', git: { url: 'git@github.com:org/docs.git' } },
+                    ],
+                };
+            }
+            if (args.method === 'POST' && args.path === '/v1/machines/machine_build/spaces/space_site/ensure') {
+                ensureBodies.push(args.body);
+                docsCloned = true;
+                return {
+                    ok: true,
+                    status: 200,
+                    body: {
+                        projectId: 'prj_remote',
+                        folders: [{ id: 'fld_remote_docs', backendFolderId: 'bf_docs', name: 'docs' }],
+                    },
+                };
+            }
+            return baseRequest(args);
+        }) as BackendsBridge['request'];
+
+        const ObservedScreen = observer(Screen);
+        try {
+            await backends.start(bridge).loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await vi.waitFor(() => expect(root.enrolled.get('enrolled:team:machine_build')?.phase).toBe('ready'));
+            const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+            ui.openDraft([], 'fld_docs');
+            await act(async () => {
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ObservedScreen />
+                    </RootStoreProvider>
+                );
+            });
+
+            expect(root.projectState(FIXTURE_PROJECT_ID)?.source?.folders.size).toBe(0);
+            expect(root.projectBindings(FIXTURE_PROJECT_ID).some(b => !b.isLocal && Boolean(b.state))).toBe(true);
+
+            await press(container.querySelector('[aria-label="Machine: This Mac"]') as HTMLButtonElement);
+            await press(
+                [...document.querySelectorAll('[role="menuitemradio"]')].find(el =>
+                    el.textContent?.includes('Build box')
+                ) as HTMLElement
+            );
+
+            await vi.waitFor(() => expect(ensureBodies).toEqual([{ folderIds: ['bf_docs'] }]));
+            await vi.waitFor(() => expect(ui.draftDaemonId).toBe('enrolled:team:machine_build'));
+            expect(ui.draftFolderId).toBe('fld_remote_docs');
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('reorders worktree cards on a secondary device when both devices share the same card key', async () => {
+        const localData = createFixtureData();
+        const remoteData = createFixtureData();
+        const sharedPath = '/Users/dev/shared-wt';
+        const remoteOnlyPath = '/Users/dev/remote-only-wt';
+        const mainKey = worktreeKey('fld_car_rental', '/Users/dev/car-rental');
+        const sharedKey = worktreeKey('fld_car_rental', sharedPath);
+        const remoteOnlyKey = worktreeKey('fld_car_rental', remoteOnlyPath);
+        const localChat = {
+            ...localData.chats[0]!,
+            id: 'cht_local_shared',
+            projectId: FIXTURE_PROJECT_ID,
+            folderId: 'fld_car_rental',
+            workspace: {
+                id: 'ws_local_shared',
+                folderId: 'fld_car_rental',
+                path: sharedPath,
+                branch: 'feature/shared',
+                managed: true,
+                ready: true,
+            },
+        };
+        const remoteSharedChat = {
+            ...remoteData.chats[0]!,
+            id: 'cht_remote_shared',
+            projectId: FIXTURE_PROJECT_ID,
+            folderId: 'fld_car_rental',
+            workspace: {
+                id: 'ws_remote_shared',
+                folderId: 'fld_car_rental',
+                path: sharedPath,
+                branch: 'feature/shared',
+                managed: true,
+                ready: true,
+            },
+        };
+        const remoteOnlyChat = {
+            ...remoteData.chats[0]!,
+            id: 'cht_remote_only',
+            projectId: FIXTURE_PROJECT_ID,
+            folderId: 'fld_car_rental',
+            workspace: {
+                id: 'ws_remote_only',
+                folderId: 'fld_car_rental',
+                path: remoteOnlyPath,
+                branch: 'feature/remote-only',
+                managed: true,
+                ready: true,
+            },
+        };
+        localData.chats = [localChat];
+        localData.runs = [];
+        remoteData.chats = [remoteSharedChat, remoteOnlyChat];
+        remoteData.runs = [];
+
+        const localBase = new FixtureTransport({ data: localData });
+        const remoteBase = new FixtureTransport({ data: remoteData });
+        const remoteWrapped = overrideTransport(remoteBase, {
+            isLocal: false,
+            getRootSnapshot: async () => makeRemoteSnapshot(remoteData.projects[0]!),
+        });
+        const setup = createMultiMachineSetup();
+        setup.root.dispose();
+        const { backends, bridge } = setup;
+        const root = new RootStore(localBase, {
+            backends,
+            ensureWorkspace: async ({ connectionId, machineId }): Promise<BackendWorkspaceBinding> => ({
+                daemonId: `enrolled:${connectionId}:${machineId}`,
+                url: 'http://127.0.0.1:49999',
+                token: 'tok',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => remoteWrapped,
+        });
+
+        try {
+            await backends.start(bridge).loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [
+                        {
+                            backendId: 'backend_team',
+                            machineId: 'machine_mac',
+                            url: 'https://backend.example:8443',
+                            pinnedCa: false,
+                        },
+                    ],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await vi.waitFor(() => expect(root.enrolled.has('enrolled:team:machine_build')).toBe(true));
+
+            const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+            const spaceProject = root.selectedProject!;
+            const remoteState = root
+                .projectBindings(FIXTURE_PROJECT_ID)
+                .find(binding => binding.daemonId === 'enrolled:team:machine_build')!.state!;
+            await remoteState.load();
+
+            const renderList = async () => {
+                await act(async () =>
+                    reactRoot.render(
+                        <RootStoreProvider value={root}>
+                            <ProjectUiProvider value={ui}>
+                                <ProjectProvider value={spaceProject}>
+                                    <PlaceTransportProvider value={localBase}>
+                                        <AgentList
+                                            selection={{ chat: undefined, run: undefined, draft: false }}
+                                            chats={[...spaceProject.chats.values()]}
+                                            missing={new Set()}
+                                            isCovered={false}
+                                            bindings={root.projectBindings(FIXTURE_PROJECT_ID)}
+                                        />
+                                    </PlaceTransportProvider>
+                                </ProjectProvider>
+                            </ProjectUiProvider>
+                        </RootStoreProvider>
+                    )
+                );
+            };
+
+            act(() => ui.setChatListLayout('worktree'));
+            await renderList();
+
+            const remoteSection = container.querySelector<HTMLElement>(
+                '[data-device-section="enrolled:team:machine_build"]'
+            )!;
+            const remoteCards = () =>
+                [...remoteSection.querySelectorAll<HTMLElement>('[data-worktree-card]')].map(
+                    el => el.dataset.worktreeCard
+                );
+            expect(remoteCards()).toEqual([mainKey, sharedKey, remoteOnlyKey]);
+
+            const sourceCard = remoteSection.querySelector<HTMLElement>(`[data-worktree-card="${sharedKey}"]`)!;
+            const targetCard = remoteSection.querySelector<HTMLElement>(`[data-worktree-card="${remoteOnlyKey}"]`)!;
+            const draggable = sourceCard.querySelector<HTMLElement>('[draggable="true"]')!;
+            const transfer = new DataTransfer();
+            transfer.setDragImage = vi.fn();
+            const dragEvent = (type: string) => {
+                const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientY: 100 });
+                Object.defineProperty(event, 'dataTransfer', { value: transfer });
+                return event;
+            };
+
+            await act(async () => {
+                draggable.dispatchEvent(dragEvent('dragstart'));
+                targetCard.dispatchEvent(dragEvent('dragover'));
+                targetCard.dispatchEvent(dragEvent('drop'));
+                draggable.dispatchEvent(dragEvent('dragend'));
+            });
+            await renderList();
+
+            expect(remoteCards()).toEqual([mainKey, remoteOnlyKey, sharedKey]);
+        } finally {
+            root.dispose();
+        }
+    });
 });

@@ -77,7 +77,6 @@ export async function fixture(daemon: DaemonOptions = {}, backend: BackendServeO
     await waitReady();
     return {
         store,
-        networkPort: server.network?.port,
         machines,
         machine,
         client,

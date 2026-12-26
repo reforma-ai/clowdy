@@ -1,9 +1,10 @@
 import * as m from '@clowdy/i18n/messages';
 import { makeAutoObservable, observable, runInAction } from 'mobx';
 
+import { isTransientFailure } from '../../backends/backendOutbox';
+import { accountOf, isAway } from '../../backends/backendsStore';
 import { connectionName, isConnected } from '../../backends/backendsView';
 import { isConflict, isMissing, listNotes, type MemoryPlace, memoryPath } from '../../memory/memoryApi';
-import { personalHomeOf } from '../../memory/memoryDelivery';
 import { reasonOf } from '../../remote/remoteActions';
 import { formatAgo } from '../../tasks/taskView';
 
@@ -44,7 +45,8 @@ export function memoryScopes(root: RootStore): MemoryScope[] {
     if (!backends) return [];
 
     const scopes: MemoryScope[] = [];
-    const home = personalHomeOf(backends);
+    const remote = backends.activeRemote;
+    const home = remote && (isAway(remote) || (isConnected(remote) && remote.user)) ? remote : undefined;
 
     if (home) scopes.push({ key: PERSONAL_SCOPE, label: m.desktop_memory_about_you(), connection: home });
 
@@ -83,6 +85,30 @@ export function memoryScopes(root: RootStore): MemoryScope[] {
     return scopes;
 }
 
+/** Reads from the backend and keeps the answer; while the backend is away the answer kept last stands in. */
+async function readKept<T>(
+    backends: Backends,
+    connection: BackendConnection,
+    part: string,
+    read: () => Promise<T>
+): Promise<T> {
+    const account = accountOf(connection);
+
+    try {
+        const value = await read();
+
+        if (account && value !== undefined) backends.cache.save(account, part, value);
+
+        return value;
+    } catch (error) {
+        const kept = account && isTransientFailure(error) ? await backends.cache.read<T>(account, part) : undefined;
+
+        if (kept === undefined) throw error;
+
+        return kept;
+    }
+}
+
 interface MemorySummary {
     personal: number;
     spaces: Array<{ spaceId: string; count: number }>;
@@ -103,10 +129,10 @@ export class MemoryCounts {
         const connections = new Map(scopes.map(scope => [scope.connection.id, scope.connection]));
 
         await Promise.all(
-            [...connections.values()].filter(isConnected).map(async connection => {
-                const summary = await this.#backends
-                    .request<MemorySummary>(connection.id, 'GET', '/v1/memory/summary')
-                    .catch(() => null);
+            [...connections.values()].map(async connection => {
+                const summary = await readKept(this.#backends, connection, 'memory:summary', () =>
+                    this.#backends.request<MemorySummary>(connection.id, 'GET', '/v1/memory/summary')
+                ).catch(() => null);
 
                 runInAction(() => this.#summaries.set(connection.id, summary));
             })
@@ -157,7 +183,12 @@ export class MemoryNotes {
         const read = ++this.#reads;
 
         try {
-            const notes = await listNotes(this.#backends, this.place);
+            const notes = await readKept(
+                this.#backends,
+                this.scope.connection,
+                `memory:${this.scope.spaceId ?? PERSONAL_SCOPE}`,
+                () => listNotes(this.#backends, this.place)
+            );
 
             runInAction(() => {
                 if (read !== this.#reads) return;

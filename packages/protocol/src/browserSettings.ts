@@ -8,7 +8,7 @@ export const BROWSER_DISABLED_MESSAGE = 'The built-in browser is turned off in S
 
 /**
  * The browser's settings. `enabled` is the switch of Settings → Browser: off hides the Browser tab and every way to it, and the daemon stops
- * offering the `browser` tool. Every read rotates `revision`; a write must carry the one its caller read last.
+ * offering the embedded browser through `computer_js`. Every read rotates `revision`; a write must carry the one its caller read last.
  */
 export interface BrowserSettings {
     siteAccess: BrowserSiteAccess;

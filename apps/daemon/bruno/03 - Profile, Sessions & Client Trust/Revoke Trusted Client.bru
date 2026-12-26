@@ -1,0 +1,19 @@
+meta {
+  name: Revoke Trusted Client
+  type: http
+  seq: 18
+}
+
+delete {
+  url: {{baseUrl}}/v1/client-trust/:id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  id: trusted-client-id
+}
+
+docs {
+Client principal only. Revokes a trusted client entry and bumps its revocation epoch.
+}

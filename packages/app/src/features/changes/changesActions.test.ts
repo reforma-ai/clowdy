@@ -203,12 +203,11 @@ describe('syncButton', () => {
             action: 'publish_repository',
             title: 'Create a repository on GitHub and publish this branch',
         });
-        // Nothing to push when the branch has no commit, HEAD is on no branch, or a merge or a rebase is half done: the old words stay.
+        // Nothing to push when the branch has no commit, HEAD is on no branch, or a merge or a rebase is half done: the old words stay, while merge conflicts surface Resolve conflicts first.
         for (const fields of [
             { head: { kind: 'detached', commit: 'a'.repeat(40) } },
             { head: { kind: 'unborn', name: 'main' } },
             { merging: { conflicts: 0 } },
-            { merging: { conflicts: 2 } },
             { rebasing: true },
         ] satisfies Partial<RepositoryStatus>[]) {
             expect(sync(status({ origin: false, ...fields }, null))).toMatchObject({
@@ -218,6 +217,12 @@ describe('syncButton', () => {
                 title: 'Add an origin remote to sync this repository',
             });
         }
+        expect(sync(status({ origin: false, merging: { conflicts: 2 } }, null))).toMatchObject({
+            kind: 'no_origin',
+            label: 'No origin',
+            line: 'Resolve conflicts first',
+            title: 'Resolve conflicts first',
+        });
         // A repository that has an origin never offers it, and Publish branch is a different state.
         expect(sync(status())?.kind).not.toBe('publish_repository');
         expect(sync(status({}, null))).toMatchObject({ kind: 'publish', label: 'Publish branch' });
@@ -240,6 +245,11 @@ describe('syncButton', () => {
             kind: 'blocked',
             line: 'Merge in progress',
             title: 'Complete or abort the merge first',
+        });
+        expect(sync(status({ merging: { conflicts: 2 } }))).toMatchObject({
+            kind: 'blocked',
+            line: 'Resolve conflicts first',
+            title: 'Resolve conflicts first',
         });
         expect(sync(status({ rebasing: true }))).toMatchObject({
             kind: 'blocked',
@@ -279,7 +289,7 @@ describe('syncButton', () => {
         });
         expect(sync(status({ lastFetchedAt: FETCHED }, { ahead: 1, behind: 2 }))).toMatchObject({
             kind: 'sync',
-            label: 'Sync',
+            label: 'Pull & Push 1 commit',
             action: 'sync',
             line: 'Pull 2, push 1',
             ahead: 1,

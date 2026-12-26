@@ -1,0 +1,19 @@
+meta {
+  name: Get Space Icon
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/v1/spaces/:id/icon
+  body: none
+  auth: inherit
+}
+
+params:path {
+  id: {{spaceId}}
+}
+
+docs {
+Returns the raw image bytes for the Space's custom icon.
+}

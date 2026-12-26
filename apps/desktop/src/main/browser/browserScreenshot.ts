@@ -2,6 +2,7 @@ import { MAX_BROWSER_IMAGE_CHARS } from '@clowdy/protocol';
 import { nativeImage, screen } from 'electron';
 
 import type { BrowserActionRequest, BrowserImage, BrowserResult } from '@clowdy/protocol';
+import type { WebContents } from 'electron';
 import type { BrowserAgentLease } from './browserAgentLease';
 
 async function captureImages(
@@ -42,6 +43,57 @@ async function captureImages(
     checkCapture();
     return { image, uiImage };
 }
+async function captureCompositorScreenshot(
+    contents: WebContents,
+    clip: Extract<BrowserActionRequest['action'], { type: 'screenshot' }>['clip'],
+    checkCapture: () => void
+): Promise<BrowserImage> {
+    let params: Record<string, unknown> = {
+        format: 'png',
+        captureBeyondViewport: false,
+    };
+    if (clip) {
+        const metrics = await contents.debugger.sendCommand('Page.getLayoutMetrics');
+        checkCapture();
+        const viewport = metrics.cssVisualViewport ?? metrics.visualViewport;
+        const rawZoom =
+            typeof viewport?.zoom === 'number' && Number.isFinite(viewport.zoom) && viewport.zoom > 0
+                ? viewport.zoom
+                : typeof contents.getZoomFactor === 'function'
+                  ? contents.getZoomFactor()
+                  : 1;
+        const zoom = Number.isFinite(rawZoom) && rawZoom > 0 ? rawZoom : 1;
+        const pageX = typeof viewport?.pageX === 'number' && Number.isFinite(viewport.pageX) ? viewport.pageX : 0;
+        const pageY = typeof viewport?.pageY === 'number' && Number.isFinite(viewport.pageY) ? viewport.pageY : 0;
+        params = {
+            ...params,
+            clip: {
+                x: (clip.x + pageX) * zoom,
+                y: (clip.y + pageY) * zoom,
+                width: clip.width * zoom,
+                height: clip.height * zoom,
+                scale: 1,
+            },
+        };
+    }
+    let mimeType: BrowserImage['mimeType'] = 'image/png';
+    let capture = await contents.debugger.sendCommand('Page.captureScreenshot', params);
+    if (typeof capture.data === 'string' && capture.data.length > MAX_BROWSER_IMAGE_CHARS) {
+        checkCapture();
+        mimeType = 'image/jpeg';
+        capture = await contents.debugger.sendCommand('Page.captureScreenshot', {
+            ...params,
+            format: 'jpeg',
+            quality: 85,
+        });
+    }
+    if (typeof capture.data !== 'string' || !capture.data || capture.data.length > MAX_BROWSER_IMAGE_CHARS)
+        throw new Error('The page capture is too large or invalid');
+    const image = nativeImage.createFromBuffer(Buffer.from(capture.data, 'base64'));
+    if (image.isEmpty()) throw new Error('The page capture is too large or invalid');
+    return { mimeType, data: capture.data };
+}
+
 export async function captureBrowserScreenshot(
     lease: BrowserAgentLease,
     action: Extract<BrowserActionRequest['action'], { type: 'screenshot' }>,
@@ -114,13 +166,18 @@ export async function captureBrowserScreenshot(
     const images = await captureImages(lease, check, async checkCapture => {
         // The view may have moved into the preview while its cursor was being hidden.
         const scale = lease.view.agentInputScale?.(lease.tab) ?? 1;
+        // Electron's capturePage() captures scaled-down emulated or preview views at the view's shrunk
+        // resolution or paints the scaled page into the top-left corner of a blank full-size frame.
+        if (scale !== 1) return captureCompositorScreenshot(contents, action.clip, checkCapture);
+        const rawZoom = typeof contents.getZoomFactor === 'function' ? contents.getZoomFactor() : 1;
+        const zoom = Number.isFinite(rawZoom) && rawZoom > 0 ? rawZoom : 1;
         const clip =
-            action.clip && scale !== 1
+            action.clip && zoom !== 1
                 ? {
-                      x: Math.round(action.clip.x * scale),
-                      y: Math.round(action.clip.y * scale),
-                      width: Math.max(1, Math.round(action.clip.width * scale)),
-                      height: Math.max(1, Math.round(action.clip.height * scale)),
+                      x: Math.round(action.clip.x * zoom),
+                      y: Math.round(action.clip.y * zoom),
+                      width: Math.max(1, Math.round(action.clip.width * zoom)),
+                      height: Math.max(1, Math.round(action.clip.height * zoom)),
                   }
                 : action.clip;
         try {
@@ -134,15 +191,7 @@ export async function captureBrowserScreenshot(
         }
         // A compositor frame can recover a native surface that is not ready yet.
         // This does not establish readiness for asynchronous application content.
-        const capture = await contents.debugger.sendCommand('Page.captureScreenshot', {
-            format: 'png',
-            captureBeyondViewport: false,
-        });
-        if (typeof capture.data !== 'string' || !capture.data || capture.data.length > MAX_BROWSER_IMAGE_CHARS)
-            throw new Error('The page capture is too large or invalid');
-        const image = nativeImage.createFromBuffer(Buffer.from(capture.data, 'base64'));
-        if (image.isEmpty()) throw new Error('The page capture is too large or invalid');
-        return { mimeType: 'image/png', data: capture.data };
+        return captureCompositorScreenshot(contents, undefined, checkCapture);
     });
     check();
     return {

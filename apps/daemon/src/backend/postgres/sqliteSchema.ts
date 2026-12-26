@@ -1,4 +1,4 @@
-/** Schema 36 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
+/** Schema 39 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
 export const SQLITE_SCHEMA = [
     {
         type: 'table',
@@ -59,6 +59,12 @@ export const SQLITE_SCHEMA = [
         name: 'email_links_expiry',
         tbl_name: 'email_links',
         sql: 'CREATE INDEX email_links_expiry ON email_links(expiresAt)',
+    },
+    {
+        type: 'index',
+        name: 'idempotency_keys_expiry',
+        tbl_name: 'idempotency_keys',
+        sql: 'CREATE INDEX idempotency_keys_expiry ON idempotency_keys("expiresAt")',
     },
     {
         type: 'index',
@@ -176,6 +182,12 @@ export const SQLITE_SCHEMA = [
     },
     {
         type: 'index',
+        name: 'task_events_task',
+        tbl_name: 'task_events',
+        sql: 'CREATE INDEX task_events_task ON task_events(taskId, createdAt)',
+    },
+    {
+        type: 'index',
         name: 'task_local_chats_chat',
         tbl_name: 'task_local_chats',
         sql: 'CREATE INDEX task_local_chats_chat ON task_local_chats(machineId, localChatId)',
@@ -269,6 +281,12 @@ export const SQLITE_SCHEMA = [
         name: 'github_installations',
         tbl_name: 'github_installations',
         sql: 'CREATE TABLE github_installations (\n            installationId INTEGER PRIMARY KEY, teamId TEXT NOT NULL REFERENCES teams(id))',
+    },
+    {
+        type: 'table',
+        name: 'idempotency_keys',
+        tbl_name: 'idempotency_keys',
+        sql: 'CREATE TABLE idempotency_keys (\n    scope TEXT NOT NULL,\n    "principalKey" TEXT NOT NULL,\n    key TEXT NOT NULL,\n    route TEXT NOT NULL,\n    "requestHash" TEXT NOT NULL,\n    response TEXT NOT NULL,\n    "createdAt" INTEGER NOT NULL,\n    "expiresAt" INTEGER NOT NULL,\n    PRIMARY KEY(scope, "principalKey", key)\n)',
     },
     {
         type: 'table',
@@ -488,6 +506,12 @@ export const SQLITE_SCHEMA = [
     },
     {
         type: 'table',
+        name: 'task_events',
+        tbl_name: 'task_events',
+        sql: "CREATE TABLE task_events (id TEXT PRIMARY KEY, taskId TEXT NOT NULL REFERENCES tasks(id), actor TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('created','edited','archived','restored')), field TEXT, fromValue TEXT, toValue TEXT, createdAt INTEGER NOT NULL)",
+    },
+    {
+        type: 'table',
         name: 'task_label_links',
         tbl_name: 'task_label_links',
         sql: 'CREATE TABLE task_label_links (taskId TEXT NOT NULL REFERENCES tasks(id), labelId TEXT NOT NULL REFERENCES task_labels(id), position INTEGER NOT NULL, PRIMARY KEY(taskId, labelId))',
@@ -514,7 +538,7 @@ export const SQLITE_SCHEMA = [
         type: 'table',
         name: 'task_references',
         tbl_name: 'task_references',
-        sql: 'CREATE TABLE task_references (taskId TEXT NOT NULL REFERENCES tasks(id), position INTEGER NOT NULL, folderId TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY(taskId, position))',
+        sql: "CREATE TABLE task_references (taskId TEXT NOT NULL REFERENCES tasks(id), position INTEGER NOT NULL, folderId TEXT, path TEXT, kind TEXT NOT NULL DEFAULT 'file' CHECK(kind IN ('file','url')), url TEXT, title TEXT, PRIMARY KEY(taskId, position), CHECK((kind='file' AND folderId IS NOT NULL AND path IS NOT NULL AND url IS NULL AND title IS NULL) OR (kind='url' AND folderId IS NULL AND path IS NULL AND url IS NOT NULL)))",
     },
     {
         type: 'table',
@@ -2113,6 +2137,51 @@ export const TABLES: {
         ],
     },
     {
+        name: 'task_events',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'taskId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'actor',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'kind',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'field',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'fromValue',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'toValue',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'createdAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
         name: 'task_label_links',
         columns: [
             {
@@ -2265,6 +2334,9 @@ export const TABLES: {
                 type: 'TEXT',
                 pk: 0,
             },
+            { name: 'kind', type: 'TEXT', pk: 0 },
+            { name: 'url', type: 'TEXT', pk: 0 },
+            { name: 'title', type: 'TEXT', pk: 0 },
         ],
     },
     {
@@ -2628,6 +2700,51 @@ export const TABLES: {
             },
             {
                 name: 'updatedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'idempotency_keys',
+        columns: [
+            {
+                name: 'scope',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'principalKey',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'key',
+                type: 'TEXT',
+                pk: 3,
+            },
+            {
+                name: 'route',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'requestHash',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'response',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'createdAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'expiresAt',
                 type: 'INTEGER',
                 pk: 0,
             },

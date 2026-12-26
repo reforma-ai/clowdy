@@ -1,0 +1,27 @@
+meta {
+  name: Put Task Retention
+  type: http
+  seq: 31
+}
+
+put {
+  url: {{baseUrl}}/v1/spaces/:space/task-retention
+  body: json
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+}
+
+body:json {
+  {
+    "archiveAfterDays": 14,
+    "deleteAfterDays": 30,
+    "revision": 0
+  }
+}
+
+docs {
+Organization admin only. Updates task retention periods (allowed values: `"never"` or 7, 14, 30, 60, 90, 180) with compare-and-set `revision`.
+}

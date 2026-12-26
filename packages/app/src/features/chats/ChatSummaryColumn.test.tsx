@@ -404,7 +404,7 @@ describe('following the active chat', () => {
         const errorSpy = vi.spyOn(console, 'error');
         await chatPage('c-1');
         await vi.waitFor(() =>
-            expect(column()?.querySelector('button[aria-label^="Comparison base:"]')).not.toBeNull()
+            expect(column()?.querySelector('button[aria-label="Current branch: main"]')).not.toBeNull()
         );
         expect(column()?.querySelectorAll('[aria-label="Chat tasks"]').length).toBe(1);
         expect(

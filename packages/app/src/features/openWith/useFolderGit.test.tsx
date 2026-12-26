@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type RootStore, RootStoreProvider } from '../../stores';
+import { useProjectsInfo } from '../settings/projects/useProjectsInfo';
+import { projectsInfoOf } from './projectsInfoStore';
 import { refreshFolderGit, useFolderGit } from './useFolderGit';
 
 import type { ProjectInfo } from '@clowdy/protocol';
@@ -222,13 +224,25 @@ describe('useFolderGit', () => {
         const store = { transport: daemon } as unknown as RootStore;
 
         draw(store, 'f-a');
-        await daemon.answer(0, info({ 'f-a': 'main', 'f-b': 'next' }));
+        await daemon.answer(0, info({ 'f-a': 'main' }));
         expect(shown()).toBe('main');
 
         draw(store, 'f-b');
         expect(shown()).toBe('none');
 
         await daemon.answer(1, info({ 'f-a': 'main', 'f-b': 'next' }));
+        expect(shown()).toBe('next');
+    });
+
+    it('reuses cached folder info from the shared project store when switching folders', async () => {
+        const daemon = transport();
+        const store = { transport: daemon } as unknown as RootStore;
+
+        draw(store, 'f-a');
+        await daemon.answer(0, info({ 'f-a': 'main', 'f-b': 'next' }));
+        expect(shown()).toBe('main');
+
+        draw(store, 'f-b');
         expect(shown()).toBe('next');
     });
 
@@ -445,19 +459,32 @@ describe('useFolderGit', () => {
     it('keeps an active answer when other idle places fill the cache', async () => {
         const daemon = transport();
         const store = { transport: daemon } as unknown as RootStore;
-        const render = (folderId?: string) =>
+        const ProjectBranch = ({ projectId, folderId }: { projectId: string; folderId: string }) => (
+            <span>{useFolderGit(projectId, folderId)?.branch ?? 'none'}</span>
+        );
+        const render = (idleIndex?: number) =>
             act(() =>
                 root.render(
                     <RootStoreProvider value={store}>
                         <Branch folderId="active" />
-                        {folderId && <Branch folderId={folderId} />}
+                        {idleIndex !== undefined && (
+                            <ProjectBranch projectId={`p-idle-${idleIndex}`} folderId={`idle-${idleIndex}`} />
+                        )}
                     </RootStoreProvider>
                 )
             );
         const visitIdlePlaces = async () => {
             for (let i = 0; i < 8; i++) {
-                render(`idle-${i}`);
-                await daemon.answer(i + 1, info({ [`idle-${i}`]: 'idle' }));
+                render(i);
+                await daemon.answer(i + 1, [
+                    {
+                        projectId: `p-idle-${i}`,
+                        folders: [{ folderId: `idle-${i}`, exists: true, branch: 'idle', chats: 0 }],
+                        chats: 0,
+                        tasks: 0,
+                        activeRuns: 0,
+                    },
+                ]);
             }
             render();
         };
@@ -465,5 +492,76 @@ describe('useFolderGit', () => {
         await visitIdlePlaces();
         await daemon.answer(0, info({ active: 'main' }));
         expect(shown()).toBe('main');
+    });
+
+    it('shares ProjectInfo updates with useProjectsInfo, coalesces same-turn refreshes, and skips no-op re-renders', async () => {
+        let currentBranch = 'main';
+        const daemon = {
+            getGitHead: vi.fn(async () => ({ branch: currentBranch })),
+            getProjectsInfo: vi.fn(async () => info({ 'f-a': currentBranch })),
+        };
+        const store = {
+            transport: daemon,
+            transportFor: () => daemon,
+            projects: [{ id: 'p-1', folders: [{ id: 'f-a', path: '/a' }] }],
+        } as unknown as RootStore;
+
+        const folderRenders = vi.fn();
+        const projectsInfoRenders = vi.fn();
+        let observedInfo: ReadonlyMap<string, ProjectInfo> = new Map();
+
+        const FolderProbe = () => {
+            folderRenders();
+            return <span data-folder-branch>{useFolderGit('p-1', 'f-a')?.branch ?? 'none'}</span>;
+        };
+        const ProjectsProbe = () => {
+            projectsInfoRenders();
+            const { info: map } = useProjectsInfo({
+                poll: false,
+                refreshOnFocus: true,
+                refreshProjectId: 'p-1',
+            });
+            observedInfo = map;
+            return <span data-info-branch>{map.get('p-1')?.folders[0]?.branch ?? 'none'}</span>;
+        };
+
+        await act(async () =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <FolderProbe />
+                    <ProjectsProbe />
+                </RootStoreProvider>
+            )
+        );
+        expect(container.querySelector('[data-folder-branch]')?.textContent).toBe('main');
+        expect(container.querySelector('[data-info-branch]')?.textContent).toBe('main');
+
+        // Both useFolderGit and useProjectsInfo react to refreshFolderGit in the same turn -> coalesced into 1 RPC.
+        daemon.getProjectsInfo.mockClear();
+        currentBranch = 'feature/shared';
+        await act(async () => {
+            refreshFolderGit('p-1', 'f-a');
+        });
+        expect(daemon.getProjectsInfo).toHaveBeenCalledTimes(1);
+        expect(daemon.getProjectsInfo).toHaveBeenCalledWith('p-1');
+        expect(container.querySelector('[data-folder-branch]')?.textContent).toBe('feature/shared');
+        expect(container.querySelector('[data-info-branch]')?.textContent).toBe('feature/shared');
+
+        // External refreshAll via the shared store updates useFolderGit even when a previous getGitHead overlay existed.
+        currentBranch = 'release';
+        await act(async () => {
+            await projectsInfoOf(daemon as never).refreshAll();
+        });
+        expect(container.querySelector('[data-folder-branch]')?.textContent).toBe('release');
+        expect(container.querySelector('[data-info-branch]')?.textContent).toBe('release');
+
+        // Focus returning identical data in new objects keeps identity and triggers zero re-renders.
+        const mapBeforeFocus = observedInfo;
+        folderRenders.mockClear();
+        projectsInfoRenders.mockClear();
+        await act(async () => void window.dispatchEvent(new Event('focus')));
+        expect(observedInfo).toBe(mapBeforeFocus);
+        expect(folderRenders).not.toHaveBeenCalled();
+        expect(projectsInfoRenders).not.toHaveBeenCalled();
     });
 });

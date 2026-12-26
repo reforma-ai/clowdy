@@ -1,4 +1,10 @@
-import { MAX_TASK_REFERENCE_PATH, MAX_TASK_REFERENCES } from '@clowdy/protocol';
+import {
+    isSafeTaskOutputUrl,
+    MAX_TASK_OUTPUT_TITLE,
+    MAX_TASK_OUTPUT_URL,
+    MAX_TASK_REFERENCE_PATH,
+    MAX_TASK_REFERENCES,
+} from '@clowdy/protocol';
 
 import { listWorkspacesOfProject } from '../db/workspaces';
 import { invalid } from '../errors';
@@ -65,13 +71,48 @@ export function settleReferencePath(path: string): string {
     return settled;
 }
 
-const sameReference = (left: TaskReference, right: TaskReference) =>
-    left.folderId === right.folderId && left.path === right.path;
+/** A URL as the URL standard writes it, so two spellings of one address are one reference. One that is not http(s), holds credentials or is too long is refused. */
+function settleReferenceUrl(url: string): string {
+    if (!isSafeTaskOutputUrl(url)) {
+        throw invalid('A reference URL must use http or https without credentials');
+    }
+
+    const settled = new URL(url).href;
+
+    if (settled.length > MAX_TASK_OUTPUT_URL) {
+        throw invalid(`A reference URL is at most ${MAX_TASK_OUTPUT_URL} characters`);
+    }
+
+    return settled;
+}
+
+/** A reference with its path or URL settled and its title on one line; a file carries no `kind`, as the ones stored before URLs do not. */
+function settleReference(reference: TaskReference): TaskReference {
+    if (reference.kind !== 'url') {
+        return { folderId: reference.folderId, path: settleReferencePath(reference.path) };
+    }
+
+    const title = reference.title?.trim().replace(/\s+/g, ' ');
+
+    if (title && title.length > MAX_TASK_OUTPUT_TITLE) {
+        throw invalid(`A reference title is at most ${MAX_TASK_OUTPUT_TITLE} characters`);
+    }
+
+    return { kind: 'url', url: settleReferenceUrl(reference.url), ...(title && { title }) };
+}
+
+/** What a settled reference names, whatever the title of a URL is. */
+const keyOf = (reference: TaskReference) =>
+    reference.kind === 'url' ? `url\n${reference.url}` : `file\n${reference.folderId}\n${reference.path}`;
+
+const titleOf = (reference: TaskReference) => (reference.kind === 'url' ? reference.title : undefined);
+
+const sameReference = (left: TaskReference, right: TaskReference) => keyOf(left) === keyOf(right);
 
 /**
- * Checks the references a command or tool gives for a task of `project`: each names a folder of the space and a path inside it (settled by
- * `settleReferencePath`), a repeat of one already in the list is dropped, and there are at most `MAX_TASK_REFERENCES` of them. Returns the list to keep. A reference
- * the task `held` already, found once its path is settled, may name a folder that has left the space, so a person can take the other references off a task that
+ * Checks the references a command or tool gives for a task of `project`: each is a path inside a folder of the space (settled by `settleReferencePath`) or a URL,
+ * a repeat of one already in the list is dropped (a URL repeated with a title takes that title), and there are at most `MAX_TASK_REFERENCES` of them. Returns the
+ * list to keep. A reference the task `held` already, found once its path is settled, may name a folder that has left the space, so a person can take the other references off a task that
  * still has it.
  */
 export function checkReferences(
@@ -82,19 +123,19 @@ export function checkReferences(
     const kept = new Map<string, TaskReference>();
 
     for (const reference of references) {
-        const path = settleReferencePath(reference.path);
-        const settled = { folderId: reference.folderId, path };
+        const settled = settleReference(reference);
 
         if (
+            settled.kind !== 'url' &&
             !held.some(other => sameReference(other, settled)) &&
-            !project.folders.some(folder => folder.id === reference.folderId)
+            !project.folders.some(folder => folder.id === settled.folderId)
         ) {
-            throw invalid(`Folder ${reference.folderId} is not a folder of this space`);
+            throw invalid(`Folder ${settled.folderId} is not a folder of this space`);
         }
 
-        const key = `${reference.folderId}\n${path}`;
+        const key = keyOf(settled);
 
-        if (!kept.has(key)) {
+        if (!kept.has(key) || titleOf(settled)) {
             kept.set(key, settled);
         }
     }
@@ -106,9 +147,12 @@ export function checkReferences(
     return [...kept.values()];
 }
 
-/** Whether two lists name the same files and folders in the same order. */
+/** Whether two lists hold the same files, folders and URLs, with the same titles, in the same order. */
 export const sameReferences = (left: readonly TaskReference[] = [], right: readonly TaskReference[] = []) =>
-    left.length === right.length && left.every((reference, index) => sameReference(reference, right[index]!));
+    left.length === right.length &&
+    left.every(
+        (reference, index) => sameReference(reference, right[index]!) && titleOf(reference) === titleOf(right[index]!)
+    );
 
 /** A folder of the space, or the checkout of one a chat works in, that a full path may lie in. */
 interface Root {
@@ -143,13 +187,35 @@ function holderOf(roots: readonly Root[], written: string): { folderId: string; 
     return found;
 }
 
+/** A URL with its scheme; two letters or more, so a drive (`C://work`) is not one. */
+const URL_TEXT = /^[a-z][a-z0-9+.-]+:\/\//i;
+
+/** A Markdown link to a URL: `[Title](https://example.com)`. */
+const LINK_TEXT = /^\[(.*)\]\(([a-z][a-z0-9+.-]+:\/\/.*)\)$/is;
+
+/** A URL a model wrote, bare or as a Markdown link that gives its title, as a task reference; `undefined` when the text is no URL. An unsafe one is refused (`invalid`). */
+export function urlReferenceFromText(text: string): TaskReference | undefined {
+    const trimmed = text.trim();
+    const link = LINK_TEXT.exec(trimmed);
+
+    return link || URL_TEXT.test(trimmed)
+        ? settleReference({ kind: 'url', url: link?.[2] ?? trimmed, title: link?.[1] })
+        : undefined;
+}
+
 /**
- * What a model writes for a reference, as a task reference: a path relative to the space's main folder, or a full path, which names the folder that holds it (the
+ * What a model writes for a reference, as a task reference: a URL, bare or as a Markdown link that gives its title, a path relative to the space's main folder, or a full path, which names the folder that holds it (the
  * folder itself, or a worktree made from it, the innermost when they lie inside one another). A full path is found as written or by where it really is (a link,
  * `/var` and `/private/var`), so the way a shell names a place does not matter. A full path outside every folder of the space, and a relative one that
  * leaves its folder, are refused (`invalid`).
  */
 export function referenceFromText(store: Store, project: Project, text: string): TaskReference {
+    const url = urlReferenceFromText(text);
+
+    if (url) {
+        return url;
+    }
+
     const written = slashed(text.trim());
 
     if (written === '') {
@@ -197,21 +263,25 @@ export function referencesNamed(
     const [main] = project.folders;
 
     return held.filter(reference => {
-        const orphan = !project.folders.some(folder => folder.id === reference.folderId);
+        const orphan = reference.kind !== 'url' && !project.folders.some(folder => folder.id === reference.folderId);
 
         return named.some(
             other =>
                 sameReference(other, reference) ||
-                (orphan && other.folderId === main?.id && other.path === reference.path)
+                (orphan && other.kind !== 'url' && other.folderId === main?.id && other.path === reference.path)
         );
     });
 }
 
 /**
- * A reference as a model reads it, and may write it back (`referenceFromText`): the path inside the main folder, or a full path for any other folder. A folder that has
- * left the space has no full path, so the path stays as it is.
+ * A reference as a model reads it, and may write it back (`referenceFromText`): a URL, as a Markdown link when it has a title, the path inside the main folder, or a
+ * full path for any other folder. A folder that has left the space has no full path, so the path stays as it is.
  */
 export function spellReference(folders: readonly ProjectFolder[], reference: TaskReference): string {
+    if (reference.kind === 'url') {
+        return reference.title ? `[${reference.title}](${reference.url})` : reference.url;
+    }
+
     const [main] = folders;
     const folder = folders.find(candidate => candidate.id === reference.folderId);
 

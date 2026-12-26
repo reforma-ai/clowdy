@@ -1,0 +1,28 @@
+meta {
+  name: Social Auth Callback
+  type: http
+  seq: 15
+}
+
+get {
+  url: {{baseUrl}}/auth/social/:provider/callback?code=oauth-code&state=oauth-state
+  body: none
+  auth: none
+}
+
+params:query {
+  code: oauth-code
+  state: oauth-state
+}
+
+params:path {
+  provider: github
+}
+
+headers {
+  Cookie: {{socialBinderCookie}}
+}
+
+docs {
+OAuth provider redirect callback. Validates `state` and binder cookie and redirects (303) to `/#social=<code>`.
+}

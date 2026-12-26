@@ -58,7 +58,7 @@ export function SubtaskCard({
                         </Button>
                         <Button
                             size="sm"
-                            variant="bordered"
+                            color="contrast"
                             isDisabled={!canCreate(draft)}
                             isPending={isPending}
                             tooltip={tooltipWithHotkey(submitLabel, ['mod', 'enter'])}

@@ -25,8 +25,8 @@ async function setup() {
     harnesses.push(h);
     const start = (title: string) => {
         const project = h.openRepo(title);
-        const task = h.ok('task.create', { projectId: project.id, title }).task;
-        const { runId, chatId } = h.ok('task.start', { taskId: task.id });
+        const task = h.fixtureTask({ projectId: project.id, title }).task;
+        const { runId, chatId } = h.startFixture({ taskId: task.id });
         h.ok('chat.setMode', { chatId, mode: 'default' });
         return runId as string;
     };

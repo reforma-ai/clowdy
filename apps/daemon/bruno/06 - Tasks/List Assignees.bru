@@ -1,0 +1,19 @@
+meta {
+  name: List Assignees
+  type: http
+  seq: 19
+}
+
+get {
+  url: {{baseUrl}}/v1/spaces/:space/assignees
+  body: none
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+}
+
+docs {
+Lists eligible task assignees for the Space (human members with Space access plus AI member profiles).
+}

@@ -1,0 +1,53 @@
+meta {
+  name: Import Space
+  type: http
+  seq: 37
+}
+
+post {
+  url: {{baseUrl}}/v1/spaces/:space/import
+  body: json
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+}
+
+body:json {
+  {
+    "mode": "initial",
+    "prefix": "CLW",
+    "nextNumber": 1,
+    "statuses": [
+      {
+        "id": "status-todo",
+        "name": "To do",
+        "category": "todo",
+        "position": 0
+      },
+      {
+        "id": "status-active",
+        "name": "In progress",
+        "category": "active",
+        "position": 1
+      },
+      {
+        "id": "status-done",
+        "name": "Done",
+        "category": "done",
+        "position": 2
+      }
+    ],
+    "labels": [],
+    "aiMembers": [],
+    "tasks": [],
+    "comments": [],
+    "locations": [],
+    "localChats": []
+  }
+}
+
+docs {
+Imports tasks, statuses, labels, AI members, comments, locations, and chat metadata into a Space (up to 32 MiB JSON body).
+}

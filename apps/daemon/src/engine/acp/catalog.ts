@@ -15,11 +15,13 @@ export type Launch =
 /** What the agent is started with for one value of a setting. A variable that is `null` is taken out of the environment. */
 export interface SettingEffect {
     env?: Record<string, string | null>;
+    /** Arguments appended to the ACP launch command. */
+    args?: readonly string[];
     /** Opaque provider-owned data, folded by the provider at launch. */
     providerData?: unknown;
 }
 
-/** A switch of an agent that Clowdy can turn by itself: it changes the environment or the session options the agent starts with, or is read by the daemon alone. */
+/** A switch Clowdy can turn by itself: it affects the agent's launch or session options, or is read by the daemon alone. */
 export interface AgentSettingSpec {
     id: string;
     labelMessage?: MessageDescriptor;
@@ -172,6 +174,11 @@ export interface AgentSpec {
      * only after a real check shows that the shell route fails for the agent or needs a person's approval on every call (`.briefback/task-cli/research/real-agents.md`).
      */
     taskTools?: TaskChannel;
+    /**
+     * How the agent reaches the work-plan checklist tool (`plan_update`): `mcp` (the default) exposes it on the session's MCP server; `cli` exposes `clowdy plan update`
+     * in its shell instead (used where `mcpServers` is ignored or requires disk approval, such as Pi and Cursor).
+     */
+    planTools?: TaskChannel;
 }
 
 /** What an agent starts with that a role's context choice can change: its environment and the `_meta` of its session requests. */
@@ -218,6 +225,8 @@ export interface CustomAgent {
     env?: Record<string, string>;
     /** The door to the task tools (`AgentSpec.taskTools`), written in `agents.json` by a person whose agent cannot use the shell route; the shell when absent. */
     taskTools?: TaskChannel;
+    /** The door to the work-plan checklist tool (`AgentSpec.planTools`); MCP when absent. */
+    planTools?: TaskChannel;
     /** Set in agents.json after checking that this agent forwards MCP form elicitation. */
     elicitation?: boolean;
 }

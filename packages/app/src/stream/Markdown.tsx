@@ -1,6 +1,4 @@
 import { Card } from '@clowdy/components/Card';
-import * as m from '@clowdy/i18n/messages';
-import { Completed, TaskPlaned, TaskPlaned2 } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { useRef } from 'react';
 import { type AnimateOptions, Streamdown } from 'streamdown';
@@ -11,32 +9,12 @@ import { useCopyMessageSelection } from './markdown/ClipboardChip';
 import { TableBreakoutContext } from './markdown/components/Table';
 import { PERSON_REHYPE_PLUGINS, STREAMDOWN_OPTIONS } from './markdown/options';
 import { separateOrderedLists } from './markdown/orderedListBreaks';
-import { extractRecap, type RecapStatus, recapBlocks } from './markdown/recap';
+import { extractRecap } from './markdown/recap';
+import { useStreamingContainment } from './useStreamingContainment';
 import './markdown/markdown.css';
 
 /** Fade each arriving chunk together without per-character delays that leave inline code pills blank. */
 const STREAM_FADE = { animation: 'fadeIn', sep: 'word', duration: 150, stagger: 0 } as const satisfies AnimateOptions;
-
-const RECAP_STATUS: Record<RecapStatus, { Icon: typeof Completed; label: string }> = {
-    done: {
-        Icon: Completed,
-        get label() {
-            return m.desktop_conversation_done();
-        },
-    },
-    progress: {
-        Icon: TaskPlaned,
-        get label() {
-            return m.desktop_conversation_in_progress();
-        },
-    },
-    todo: {
-        Icon: TaskPlaned2,
-        get label() {
-            return m.desktop_conversation_pending();
-        },
-    },
-};
 
 export interface MarkdownProps {
     text: string;
@@ -60,19 +38,34 @@ export function Markdown({
 }: MarkdownProps) {
     const content = useRef<HTMLDivElement>(null);
     useCopyMessageSelection(content);
+    useStreamingContainment(content, streaming && !fromPerson);
     const recap = allowRecap && !fromPerson ? extractRecap(text, streaming) : undefined;
+    const showRecap = Boolean(recap?.recap.trim() && recapPreference.enabled);
+    const bodyText = recap ? (showRecap ? recap.body : [recap.body, recap.after].filter(Boolean).join('\n\n')) : text;
 
     return (
         <div ref={content} className={cn(styles.text, fromPerson && styles.person)}>
-            {recap?.body !== '' && (
+            {bodyText !== '' && (
                 <MarkdownText
-                    text={recap?.body ?? text}
-                    streaming={streaming && !recap}
+                    text={bodyText}
+                    streaming={streaming && (!recap || (!showRecap && !recap.open))}
                     fromPerson={fromPerson}
                     breakoutTables={breakoutTables}
                 />
             )}
-            {recap?.recap.trim() && recapPreference.enabled && <Recap text={recap.recap} streaming={recap.open} />}
+            {showRecap && recap && (
+                <Card variant="filled" paddingX="lg" paddingY="md" className={styles.recap} data-message-recap="">
+                    <MarkdownText text={recap.recap} streaming={recap.open} />
+                </Card>
+            )}
+            {showRecap && recap?.after && (
+                <MarkdownText
+                    text={recap.after}
+                    streaming={streaming && !recap.open}
+                    fromPerson={fromPerson}
+                    breakoutTables={breakoutTables}
+                />
+            )}
         </div>
     );
 }
@@ -94,38 +87,5 @@ function MarkdownText({ text, streaming, fromPerson = false, breakoutTables = fa
                 {separateOrderedLists(text)}
             </Streamdown>
         </TableBreakoutContext>
-    );
-}
-
-function Recap({ text, streaming }: { text: string; streaming: boolean }) {
-    const blocks = recapBlocks(text, streaming);
-    if (blocks.length === 0) return null;
-
-    return (
-        <Card variant="filled" paddingX="lg" paddingY="md" className={styles.recap} data-message-recap="">
-            {blocks.map((block, index) => {
-                const isLast = index === blocks.length - 1;
-                if (block.type === 'steps') {
-                    return (
-                        <ul key={index} className={styles.steps}>
-                            {block.steps.map(({ status, text }, stepIndex) => {
-                                const { Icon, label } = RECAP_STATUS[status];
-                                return (
-                                    <li key={stepIndex} className={styles.step}>
-                                        <Icon className={styles.statusIcon} aria-hidden />
-                                        <span className={styles.statusLabel}>{label}</span>
-                                        <MarkdownText
-                                            text={text}
-                                            streaming={streaming && isLast && stepIndex === block.steps.length - 1}
-                                        />
-                                    </li>
-                                );
-                            })}
-                        </ul>
-                    );
-                }
-                return <MarkdownText key={index} text={block.text} streaming={streaming && isLast} />;
-            })}
-        </Card>
     );
 }

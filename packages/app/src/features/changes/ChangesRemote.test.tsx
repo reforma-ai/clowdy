@@ -7,6 +7,7 @@ import * as m from '@clowdy/i18n/messages';
 import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
+import { setInteractionModality } from 'react-aria';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -31,6 +32,7 @@ import { sourceControlPreferences } from './sourceControlPreferences';
 
 import type {
     GitBranchMergeResult,
+    GitPullRequestInfo,
     GitPullRequestSummary,
     GitRemoteResult,
     GitSyncProgress,
@@ -45,9 +47,6 @@ import type { PlaceChanges } from './PlaceChanges';
 // The babel plugin that makes the app's components observers does not run under Vitest: the parts of the sidebar are, to follow the models they read.
 vi.mock('./RemoteMenu', async importOriginal => ({
     RemoteMenu: observer((await importOriginal<typeof import('./RemoteMenu')>()).RemoteMenu),
-}));
-vi.mock('./CreatePullRequest', async importOriginal => ({
-    CreatePullRequest: observer((await importOriginal<typeof import('./CreatePullRequest')>()).CreatePullRequest),
 }));
 vi.mock('./CommitBox', async importOriginal => ({
     CommitBox: observer((await importOriginal<typeof import('./CommitBox')>()).CommitBox),
@@ -212,6 +211,25 @@ function markPushVerified() {
             const current = model.facts.pullRequest.value;
             if (!current?.isRepository) throw new Error('Expected a repository');
             model.facts.pullRequest.value = { ...current, gitHubCreate: true };
+        })
+    );
+}
+
+type ComparisonBranch = NonNullable<Extract<GitPullRequestInfo, { isRepository: true }>['comparisonBranch']>;
+
+function setComparisonBranch(target: ComparisonBranch, ahead = 1) {
+    act(() =>
+        runInAction(() => {
+            const status = model.facts.status.value;
+            const info = model.facts.pullRequest.value;
+            if (!status?.isRepository || status.base.state !== 'ready' || !info?.isRepository)
+                throw new Error('Expected a repository with a comparison base');
+
+            model.facts.status.value = {
+                ...status,
+                base: { ...status.base, name: `origin/${target.name}`, ahead, behind: 0 },
+            };
+            model.facts.pullRequest.value = { ...info, comparisonBranch: target };
         })
     );
 }
@@ -381,7 +399,9 @@ describe('the sync button in the sidebar', () => {
         const popup = document.getElementById(github.getAttribute('aria-controls')!)!;
         expect(github.getAttribute('aria-haspopup')).toBe('dialog');
         expect(popup.getAttribute('role')).toBe('dialog');
-        expect(popup.querySelector('[role="menu"]')).toBeNull();
+        expect([...popup.querySelectorAll('[role="menuitem"]')].map(row => row.textContent)).toEqual([
+            m.desktop_connections_open_in_github(),
+        ]);
         expect(document.activeElement).toBe(popup);
         const choice = (label: string) =>
             popup.querySelector<HTMLElement>(`[role="radiogroup"] [role="radio"][aria-label="${label}"]`)!;
@@ -410,6 +430,8 @@ describe('the sync button in the sidebar', () => {
         expect(item('GitHub').getAttribute('aria-expanded')).toBe('true');
         expect(choice('GitHub App').getAttribute('aria-checked')).toBe('true');
         expect(container.textContent).toContain('Connect GitHub App');
+        await press(item(m.desktop_connections_open_in_github()));
+        expect(opened).toEqual(['https://github.com/acme/car-rental']);
     });
 
     it('holds PR actions during a GitHub access change and shows a failure in the menu', async () => {
@@ -431,7 +453,7 @@ describe('the sync button in the sidebar', () => {
         expect(choice('GitHub App').closest('[aria-busy]')?.getAttribute('aria-busy')).toBe('true');
         expect(isOff('Generate PR')).toBe(true);
         expect(isOff('Create PR on GitHub')).toBe(true);
-        expect(submenu.querySelector('[role="status"]')?.textContent).toBe('Saving…');
+        expect(submenu.querySelector('[role="status"]')).toBeNull();
 
         await act(async () => pending.reject(new Error('Could not change GitHub access')));
         expect(submenu.querySelector('[role="alert"]')?.textContent).toBe('Could not change GitHub access');
@@ -530,7 +552,7 @@ describe('the sync button in the sidebar', () => {
     it.each([
         ['ahead', 'Push 2 commits', 2, 0, 'Last fetched 3 minutes ago'],
         ['behind', 'Pull 2 commits', 0, 2, 'Last fetched 3 minutes ago'],
-        ['diverged', 'Sync', 1, 2, '2 commits to pull and 1 commit to push'],
+        ['diverged', 'Pull & Push 1 commit', 1, 2, '2 commits to pull and 1 commit to push'],
     ] as const)(
         'recommends the upstream action before updating the base for a branch that is %s',
         async (remote, label, ahead, behind, detail) => {
@@ -660,19 +682,64 @@ describe('the sync button in the sidebar', () => {
     });
 
     it.each([
-        ['detached', 'blocked', 'HEAD is detached'],
-        ['unborn', 'blocked', 'No commits yet'],
-    ] as const)('holds Sync where it cannot run (%s) with an accessible reason', async (script, kind, line) => {
-        await start({ gitWrites: { remote: script } });
+        ['detached', 'blocked', 'HEAD is detached', 'Check out a branch before syncing'],
+        ['unborn', 'blocked', 'No commits yet', 'Make your first commit before syncing'],
+    ] as const)(
+        'holds Sync where it cannot run (%s) with an accessible reason and no tooltip',
+        async (script, kind, line, reason) => {
+            await start({ gitWrites: { remote: script } });
 
-        expect(syncKind()).toBe(kind);
+            expect(syncKind()).toBe(kind);
+            expect(syncButton().disabled).toBe(true);
+            expect(syncCopy()).toContain(line);
+            expect(syncButton().getAttribute('aria-label')).toBe('Sync');
+            expect(syncDetail()).toBe(reason);
+            expect(syncButton().closest('[role="button"][aria-disabled="true"]')).toBeNull();
+            await act(async () => {
+                syncButton().dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+                setInteractionModality('keyboard');
+                syncButton().focus();
+            });
+            await settle();
+            expect(document.querySelector('[role="tooltip"]')).toBeNull();
+            await openMenu();
+            expect(isOff('Fetch origin')).toBe(false);
+        }
+    );
+
+    it('shows Resolve conflicts first on Sync without a yellow warning or tooltip when merging has conflicts', async () => {
+        await start({ gitWrites: { remote: 'level' } });
+        act(() =>
+            runInAction(() => {
+                const current = model.facts.status.value;
+                if (current?.isRepository) model.facts.status.value = { ...current, merging: { conflicts: 2 } };
+            })
+        );
+
+        expect(syncKind()).toBe('blocked');
         expect(syncButton().disabled).toBe(true);
-        expect(syncCopy()).toContain(line);
-        const stand = syncButton().closest('[role="button"][aria-disabled="true"]');
-        expect(stand?.getAttribute('tabindex')).toBe('0');
-        expect(stand?.getAttribute('aria-label')).toBe('Sync');
-        await openMenu();
-        expect(isOff('Fetch origin')).toBe(false);
+        expect(syncCopy()).toBe('SyncResolve conflicts first');
+        expect(syncDetail()).toBe('Resolve conflicts first');
+        expect(sidebar().textContent).not.toContain('Merge has conflicts');
+        await act(async () => {
+            syncButton().dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+        });
+        await settle();
+        expect(document.querySelector('[role="tooltip"]')).toBeNull();
+    });
+
+    it('does not show a tooltip when hovering or focusing an enabled Sync button with counts or recommendation', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'diverged' } });
+
+        expect(syncKind()).toBe('sync');
+        expect(syncDetail()).toBe('2 commits to pull and 1 commit to push');
+        await act(async () => {
+            syncButton().dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+            setInteractionModality('keyboard');
+            syncButton().focus();
+        });
+        await settle();
+        expect(document.querySelector('[role="tooltip"]')).toBeNull();
     });
 
     it('offers Publish repository where there is no origin, with the menu actions that need one held', async () => {
@@ -845,7 +912,7 @@ describe('the sync button in the sidebar', () => {
     });
 
     it('follows Push with Update and recommends merging into an unprotected base after syncing', async () => {
-        await start({ gitWrites: { clean: true, remote: 'ahead' } });
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'ahead' } });
         await press(container.querySelector<HTMLButtonElement>('button[aria-label^="Comparison base:"]')!);
         await settle();
         await press(document.querySelector('[role="option"][data-key="dev"]')!);
@@ -892,16 +959,7 @@ describe('the sync button in the sidebar', () => {
 
         release.resolve();
         await settle();
-        act(() =>
-            runInAction(() => {
-                const current = model.facts.status.value;
-                if (!current?.isRepository || current.base.state !== 'ready') throw new Error('Expected a base');
-                model.facts.status.value = {
-                    ...current,
-                    base: { ...current.base, name: 'origin/dev', behind: 0, ahead: 1 },
-                };
-            })
-        );
+        setComparisonBranch({ name: 'dev', local: true, protection: 'unprotected' });
         await settle();
         expect(syncButton()).toBe(primary);
         expect(primary.getAttribute('aria-label')).toBe('Merge into dev…');
@@ -1010,6 +1068,126 @@ describe('merging branches from the sync menu', () => {
         await press(item(label));
         await settle();
     };
+
+    const readPublishedDestination = (
+        protection: 'protected' | 'unprotected',
+        version?: string,
+        freshVersion?: string
+    ) => {
+        const read = transport.getGitPullRequest.bind(transport);
+        const preview = transport.branchMergeGit.bind(transport);
+        vi.spyOn(transport, 'branchMergeGit').mockImplementation(async (project, place, selection) => {
+            const result = await preview(project, place, selection);
+            if (result.state !== 'preview' || selection.action !== 'preview' || selection.direction !== 'into')
+                return result;
+            const status = await transport.getGitStatus(project, place);
+            return status.isRepository && status.head.kind === 'branch'
+                ? { ...result, sourceCommit: status.head.commit }
+                : result;
+        });
+        vi.spyOn(transport, 'getGitPullRequest').mockImplementation(async (project, place, destination, fresh) => {
+            const info = await read(project, place);
+            if (!info.isRepository || !destination) return info;
+            const target = await preview(project, place, {
+                action: 'preview',
+                direction: 'into',
+                current: 'clowdy/ab12cd34',
+                branch: destination,
+            });
+            return target.state === 'preview'
+                ? {
+                      ...info,
+                      ...(info.provider !== 'gitlab' && { gitHubCreate: true as const }),
+                      requestDestination: {
+                          name: destination,
+                          commit: (fresh ? freshVersion : undefined) ?? version ?? target.targetCommit,
+                          protection,
+                      },
+                  }
+                : info;
+        });
+    };
+
+    it.each(['PR', 'MR'] as const)(
+        'generates a %s against the protected destination from the main button',
+        async request => {
+            await start({
+                tweak: data => {
+                    noPullRequest(data);
+                    if (request === 'MR') data.git[CAR_RENTAL]!.remoteUrl = 'git@gitlab.acme.dev:acme/car-rental.git';
+                },
+                gitWrites: { clean: true, remote: 'level' },
+            });
+            readPublishedDestination('protected');
+            const create = vi.spyOn(transport, 'createGitPullRequest');
+            const merge = vi.spyOn(transport, 'branchMergeGit');
+            await open('Merge into branch…');
+            await choose('dev');
+            await vi.waitFor(() => expect(button(`Generate ${request}`)?.disabled).toBe(false));
+            await press(button(`Generate ${request}`));
+            await vi.waitFor(() =>
+                expect(create).toHaveBeenCalledExactlyOnceWith(
+                    FIXTURE_PROJECT_ID,
+                    { folderId: WORKTREE.folderId, workspaceId: WORKTREE.workspaceId },
+                    expect.objectContaining({
+                        destination: true,
+                        base: { name: 'dev', commit: expect.any(String) },
+                        expectedRepository: expect.objectContaining({
+                            host: request === 'MR' ? 'gitlab.acme.dev' : 'github.com',
+                        }),
+                    }),
+                    expect.any(AbortSignal)
+                )
+            );
+            expect(merge.mock.calls.every(([, , selection]) => selection.action === 'preview')).toBe(true);
+            expect(model.facts.status.value).toMatchObject({ base: { name: 'origin/main' } });
+        }
+    );
+
+    it('offers request generation as an alternative to merging into a regular destination', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        readPublishedDestination('unprotected');
+        const create = vi.spyOn(transport, 'createGitPullRequest');
+        await open('Merge into branch…');
+        await choose('dev');
+        expect(button('Generate PR')).toBeUndefined();
+        await press(modeTrigger());
+        await press(document.querySelector('[role="menuitem"][data-key="generate-request"]')!);
+        await vi.waitFor(() =>
+            expect(create).toHaveBeenCalledExactlyOnceWith(
+                FIXTURE_PROJECT_ID,
+                expect.anything(),
+                expect.objectContaining({ destination: true, base: expect.objectContaining({ name: 'dev' }) }),
+                expect.any(AbortSignal)
+            )
+        );
+    });
+
+    it('blocks generation into a protected destination when the published tip differs from the preview', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        readPublishedDestination('protected', 'f'.repeat(40));
+        const create = vi.spyOn(transport, 'createGitPullRequest');
+        await open('Merge into branch…');
+        await choose('dev');
+        await vi.waitFor(() => expect(button('Generate PR')?.disabled).toBe(true));
+        expect(modeTrigger()).toBeNull();
+        expect(create).not.toHaveBeenCalled();
+    });
+
+    it('checks the fresh target before publishing the source for an explicit request', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true } });
+        readPublishedDestination('protected', undefined, 'f'.repeat(40));
+        const push = vi.spyOn(transport, 'pushGit');
+        const create = vi.spyOn(transport, 'createGitPullRequest');
+        await open('Merge into branch…');
+        await choose('dev');
+        await press(button('Generate PR'));
+
+        await vi.waitFor(() => expect(document.body.textContent).toContain('comparison base, or destination changed'));
+        expect(push).not.toHaveBeenCalled();
+        expect(create).not.toHaveBeenCalled();
+    });
+
     const conflict = async () => {
         const warning = vi.spyOn(toast, 'warning');
         await open('Merge from branch…');
@@ -1267,17 +1445,8 @@ describe('merging branches from the sync menu', () => {
     });
 
     it('shows a toast when the primary base merge finds everything already merged', async () => {
-        await start({ gitWrites: { clean: true, remote: 'level' } });
-        act(() =>
-            runInAction(() => {
-                const current = model.facts.status.value;
-                if (!current?.isRepository || current.base.state !== 'ready') throw new Error('Expected a base');
-                model.facts.status.value = {
-                    ...current,
-                    base: { ...current.base, name: 'origin/dev', behind: 0, ahead: 1 },
-                };
-            })
-        );
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        setComparisonBranch({ name: 'dev', local: true, protection: 'unprotected' });
         await settle();
         const preview = await transport.branchMergeGit(FIXTURE_PROJECT_ID, WORKTREE, {
             action: 'preview',
@@ -1380,18 +1549,9 @@ describe('merging branches from the sync menu', () => {
     });
 
     it.each(['Merge into branch…', 'Merge into base'])('omits rebase from the mode menu for %s', async mode => {
-        await start({ gitWrites: { clean: true, remote: 'level' } });
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
         if (mode === 'Merge into base') {
-            act(() =>
-                runInAction(() => {
-                    const current = model.facts.status.value;
-                    if (!current?.isRepository || current.base.state !== 'ready') throw new Error('Expected a base');
-                    model.facts.status.value = {
-                        ...current,
-                        base: { ...current.base, name: 'origin/dev', behind: 0, ahead: 1 },
-                    };
-                })
-            );
+            setComparisonBranch({ name: 'dev', local: true, protection: 'unprotected' });
             await settle();
             await press(syncButton());
             await settle();
@@ -1459,19 +1619,11 @@ describe('merging branches from the sync menu', () => {
         await start({
             gitWrites: { clean: true, remote: 'level' },
             tweak: data => {
+                noPullRequest(data);
                 data.git[CAR_RENTAL]!.branch = 'next';
             },
         });
-        act(() =>
-            runInAction(() => {
-                const current = model.facts.status.value;
-                if (!current?.isRepository || current.base.state !== 'ready') throw new Error('Expected a base');
-                model.facts.status.value = {
-                    ...current,
-                    base: { ...current.base, name: 'origin/next', behind: 0, ahead: 1 },
-                };
-            })
-        );
+        setComparisonBranch({ name: 'next', local: true, protection: 'unprotected' });
         await settle();
         const merge = vi.spyOn(transport, 'branchMergeGit');
         const branches = transport.getGitBranches.bind(transport);
@@ -1494,24 +1646,69 @@ describe('merging branches from the sync menu', () => {
         await press(button('Merge'));
         await settle();
         expect(dialog()).toBeNull();
+        expect(syncKind()).toBe('running');
+        expect(syncButton().hasAttribute('data-pending')).toBe(true);
+        expect(syncCopy()).toBe('Syncing…');
         expect(merge.mock.calls.at(-1)?.[2]).toMatchObject({ action: 'merge', branch: 'next' });
         expect(sync.mock.calls[0]?.[2]).toMatchObject({ branch: 'next', destination: true });
         await act(async () => reply.resolve({ state: 'done', branch: 'next', pulled: 0, pushed: true }));
         await settle();
+        expect(syncButton().hasAttribute('data-pending')).toBe(false);
+    });
+
+    it('shows merge and sync progress on the sync button while merging in the background', async () => {
+        await start({
+            gitWrites: { clean: true, remote: 'level' },
+            tweak: data => {
+                noPullRequest(data);
+                data.git[CAR_RENTAL]!.branch = 'next';
+            },
+        });
+        setComparisonBranch({ name: 'next', local: true, protection: 'unprotected' });
+        await settle();
+        const applyMerge = transport.branchMergeGit.bind(transport);
+        const mergeReply = Promise.withResolvers<GitBranchMergeResult>();
+        let merged!: Promise<GitBranchMergeResult>;
+        vi.spyOn(transport, 'branchMergeGit').mockImplementation(async (...args) => {
+            const result = applyMerge(...args);
+            if (args[2].action === 'merge') {
+                merged = result;
+                return mergeReply.promise;
+            }
+            return result;
+        });
+        const syncReply = Promise.withResolvers<GitSyncResult>();
+        let onProgress: ((progress: GitSyncProgress) => void) | undefined;
+        vi.spyOn(transport, 'syncGit').mockImplementationOnce((_project, _place, _target, progress) => {
+            onProgress = progress;
+            return syncReply.promise;
+        });
+
+        await press(syncButton());
+        await settle();
+        expect(heading()).toBe('Merge clowdy/ab12cd34 into next');
+        await press(button('Merge'));
+
+        expect(dialog()).toBeNull();
+        expect(syncKind()).toBe('running');
+        expect(syncButton().hasAttribute('data-pending')).toBe(true);
+        expect(syncCopy()).toBe('Merging branches');
+
+        await act(async () => mergeReply.resolve(await merged));
+        expect(syncCopy()).toBe('Syncing…');
+
+        act(() => onProgress?.({ phase: 'push', commit: 'a'.repeat(40) }));
+        expect(syncCopy()).toBe('Pushing origin');
+
+        await act(async () => syncReply.resolve({ state: 'done', branch: 'next', pulled: 0, pushed: true }));
+        await settle();
+        expect(syncButton().hasAttribute('data-pending')).toBe(false);
+        expect(syncKind()).not.toBe('running');
     });
 
     it('offers merging into an unprotected base as the primary action when fetch is the fallback', async () => {
-        await start({ gitWrites: { clean: true, remote: 'level' } });
-        act(() =>
-            runInAction(() => {
-                const current = model.facts.status.value;
-                if (!current?.isRepository || current.base.state !== 'ready') throw new Error('Expected a base');
-                model.facts.status.value = {
-                    ...current,
-                    base: { ...current.base, name: 'origin/dev', behind: 0, ahead: 1 },
-                };
-            })
-        );
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        setComparisonBranch({ name: 'dev', local: true, protection: 'unprotected' });
         await settle();
         expect(syncButton().getAttribute('aria-label')).toBe('Merge into dev…');
         await openMenu();
@@ -1522,43 +1719,41 @@ describe('merging branches from the sync menu', () => {
         expect(heading()).toBe('Merge clowdy/ab12cd34 into dev');
     });
 
-    it('keeps Fetch on the primary button when the comparison base is protected on origin', async () => {
-        await start({ gitWrites: { clean: true, remote: 'level' } });
-        act(() =>
-            runInAction(() => {
-                const current = model.facts.status.value;
-                if (!current?.isRepository || current.base.state !== 'ready') throw new Error('Expected a base');
-                model.facts.status.value = { ...current, base: { ...current.base, name: 'origin/main', behind: 0 } };
-            })
-        );
+    it('keeps Fetch and the existing request below Sync when the comparison base is protected', async () => {
+        await start({
+            tweak: data => {
+                data.pullRequests[CAR_RENTAL] = { worktree: 'draft' };
+            },
+            gitWrites: { clean: true, remote: 'level' },
+        });
+        setComparisonBranch({ name: 'main', local: true, protection: 'protected' });
+        await settle();
+        expect(syncButton().getAttribute('aria-label')).toBe('Fetch origin');
+        expect(container.querySelector('[role="row"][aria-label^="Open PR 54"]')).not.toBeNull();
+    });
+
+    it('keeps Fetch when no commits are ahead of a known unprotected base', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        setComparisonBranch({ name: 'dev', local: true, protection: 'unprotected' }, 0);
         await settle();
         expect(syncButton().getAttribute('aria-label')).toBe('Fetch origin');
     });
 
-    it('keeps Fetch when no commits are ahead of the base or in the main checkout', async () => {
-        await start({ gitWrites: { clean: true, remote: 'level' } });
-        act(() =>
-            runInAction(() => {
-                const current = model.facts.status.value;
-                if (!current?.isRepository || current.base.state !== 'ready') throw new Error('Expected a base');
-                model.facts.status.value = {
-                    ...current,
-                    base: { ...current.base, name: 'origin/dev', behind: 0, ahead: 0 },
-                };
-            })
-        );
+    it('keeps Fetch when protection is unknown for a nondefault comparison', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        setComparisonBranch({ name: 'dev', local: true }, 2);
         await settle();
         expect(syncButton().getAttribute('aria-label')).toBe('Fetch origin');
+    });
 
-        await start({ key: CHECKOUT, gitWrites: { clean: true, remote: 'level' } });
+    it('keeps Fetch when the comparison ref could not be verified even if its name matches the default', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        setComparisonBranch({ name: 'main', local: false });
         act(() =>
             runInAction(() => {
-                const current = model.facts.status.value;
-                if (!current?.isRepository || current.base.state !== 'ready') throw new Error('Expected a base');
-                model.facts.status.value = {
-                    ...current,
-                    base: { ...current.base, name: 'origin/dev', behind: 0, ahead: 2 },
-                };
+                const info = model.facts.pullRequest.value;
+                if (info?.isRepository)
+                    model.facts.pullRequest.value = { ...info, comparisonBranch: undefined, defaultBranch: 'main' };
             })
         );
         await settle();
@@ -1580,6 +1775,9 @@ describe('merging branches from the sync menu', () => {
         await press(button(strategy));
         await settle();
         expect(dialog()).toBeNull();
+        expect(syncKind()).toBe('running');
+        expect(syncButton().hasAttribute('data-pending')).toBe(true);
+        expect(syncCopy()).toBe('Syncing…');
         expect(merge.mock.calls.at(-1)?.[2]).toMatchObject({
             action: 'merge',
             strategy: strategy === 'Rebase' ? 'rebase' : 'squash',
@@ -1587,6 +1785,7 @@ describe('merging branches from the sync menu', () => {
         expect(sync).toHaveBeenCalledOnce();
         await act(async () => reply.resolve({ state: 'done', branch: 'clowdy/ab12cd34', pulled: 0, pushed: true }));
         await settle();
+        expect(syncButton().hasAttribute('data-pending')).toBe(false);
     });
 
     it('omits Update from base and Merge into main worktree shortcuts from the actions menu', async () => {
@@ -1964,6 +2163,62 @@ describe('merging branches from the sync menu', () => {
 });
 
 describe('Pull request actions in Sync', () => {
+    it.each(['protected', undefined] as const)(
+        'generates against main from Sync with protection %s',
+        async protection => {
+            await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+            setComparisonBranch({ name: 'main', local: true, protection }, 2);
+            if (!protection) {
+                act(() =>
+                    runInAction(() => {
+                        const info = model.facts.pullRequest.value;
+                        if (info?.isRepository) model.facts.pullRequest.value = { ...info, defaultBranch: 'main' };
+                    })
+                );
+            }
+            const create = vi.spyOn(transport, 'createGitPullRequest');
+            await settle();
+
+            expect(syncCopy()).toBe('Generate PR2 commits → main');
+            await press(syncButton());
+
+            expect(create).toHaveBeenCalledExactlyOnceWith(
+                FIXTURE_PROJECT_ID,
+                { folderId: WORKTREE.folderId, workspaceId: WORKTREE.workspaceId },
+                expect.objectContaining({ base: expect.objectContaining({ name: 'origin/main' }) }),
+                expect.any(AbortSignal)
+            );
+        }
+    );
+
+    it('shows creation and stopping progress on the Sync button when triggered from Sync', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        setComparisonBranch({ name: 'main', local: true, protection: 'protected' }, 2);
+        await settle();
+        const gate = Promise.withResolvers<void>();
+        vi.spyOn(transport, 'createGitPullRequest').mockImplementationOnce(
+            async (_project, _place, _target, signal) => {
+                await gate.promise;
+                expect(signal?.aborted).toBe(true);
+                throw new Error('Cancelled');
+            }
+        );
+
+        expect(syncCopy()).toBe('Generate PR2 commits → main');
+        await press(syncButton());
+        expect(syncKind()).toBe('running');
+        expect(syncButton().hasAttribute('data-pending')).toBe(true);
+        expect(syncCopy()).toBe('Creating PR');
+
+        await pressRequest('Stop generating PR');
+        expect(syncCopy()).toBe('Stopping');
+
+        await act(async () => gate.resolve());
+        await settle();
+        expect(syncButton().hasAttribute('data-pending')).toBe(false);
+        expect(syncKind()).not.toBe('running');
+    });
+
     it('uses a newly selected base for generated and browser PR creation', async () => {
         await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
         const commits = m.desktop_settings_git_commit_count({ count: 2 });
@@ -2054,6 +2309,9 @@ describe('Pull request actions in Sync', () => {
         expect(progress).toHaveBeenCalledWith(expect.objectContaining({ initialValue: null }));
         expect(close).not.toHaveBeenCalled();
         expect(success).not.toHaveBeenCalled();
+        expect(syncKind()).toBe('running');
+        expect(syncButton().hasAttribute('data-pending')).toBe(true);
+        expect(syncCopy()).toBe('Creating PR');
         expect(isDisabled(await requestAction('Stop generating PR'))).toBe(false);
         expect(model.facts.creatingPullRequest).toBe(true);
         expect(isDisabled(await requestAction('Create PR on GitHub'))).toBe(true);
@@ -2067,6 +2325,7 @@ describe('Pull request actions in Sync', () => {
         await act(async () => release());
         await settle();
         expect(model.facts.creatingPullRequest).toBe(false);
+        expect(syncButton().hasAttribute('data-pending')).toBe(false);
         expect(close).toHaveBeenCalledOnce();
         expect(success).toHaveBeenCalledOnce();
         const confirmation = success.mock.calls[0]?.[0];
@@ -2227,6 +2486,9 @@ describe('Pull request actions in Sync', () => {
         await pressRequest('Create PR on GitHub');
         expect(progress).toHaveBeenCalledWith(expect.objectContaining({ title: 'Opening GitHub', initialValue: null }));
         expect(close).not.toHaveBeenCalled();
+        expect(syncKind()).toBe('running');
+        expect(syncButton().hasAttribute('data-pending')).toBe(true);
+        expect(syncCopy()).toBe(m.desktop_workspace_pushing_origin());
         expect(isDisabled(await generatePR())).toBe(true);
         expect((await requestAction('Create PR on GitHub'))?.textContent).toContain(
             m.desktop_workspace_pushing_origin()
@@ -2234,6 +2496,7 @@ describe('Pull request actions in Sync', () => {
         expect(await requestAction('Stop generating PR')).toBeUndefined();
         await act(async () => gate.resolve());
         await settle();
+        expect(syncButton().hasAttribute('data-pending')).toBe(false);
         expect(opened).toHaveLength(1);
         expect(close).toHaveBeenCalledOnce();
     });
@@ -2323,6 +2586,8 @@ describe('Pull request actions in Sync', () => {
         );
         expect(isDisabled(await generatePR())).toBe(false);
         await pressRequest('Generate PR');
+        expect(syncCopy()).toBe('Checking branch…');
+        expect(syncButton().hasAttribute('data-pending')).toBe(true);
         expect((await requestAction('Stop generating PR'))?.textContent).toContain('Checking branch…');
         expect(create).not.toHaveBeenCalled();
         await act(async () => gate.resolve());
@@ -2699,7 +2964,8 @@ describe('Pull request actions in Sync', () => {
         await pressRequest('Generate PR');
         await settle();
         const sync = vi.spyOn(transport, 'syncGit');
-        expect(syncButton().disabled).toBe(true);
+        expect(syncButton().hasAttribute('data-pending')).toBe(true);
+        expect(syncCopy()).toBe('Pushing origin');
         await press(syncButton());
         await openMenu();
         expect(isOff('Fetch origin')).toBe(true);
@@ -3263,12 +3529,15 @@ describe('merge requests of a repository on GitLab', () => {
         expect(create).not.toHaveBeenCalled();
     });
 
-    it('creates the merge request through the daemon on Generate MR', async () => {
+    it('creates the merge request through the primary action for a protected GitLab base', async () => {
         await start({ tweak: onGitLab('none'), gitWrites: { clean: true, remote: 'level' } });
+        setComparisonBranch({ name: 'main', local: false, protection: 'protected' }, 2);
         const create = vi.spyOn(transport, 'createGitPullRequest');
         const success = vi.spyOn(toast, 'success').mockReturnValue('');
 
-        await pressRequest('Generate MR');
+        await settle();
+        expect(syncCopy()).toBe('Generate MR2 commits → main');
+        await press(syncButton());
         await settle();
         await settle();
 
@@ -3708,7 +3977,8 @@ describe('publishing a repository from the sync button', () => {
             })
         );
 
-        expect(syncButton().disabled).toBe(true);
+        expect(syncButton().hasAttribute('data-pending')).toBe(true);
+        expect(syncCopy()).toBe('Creating PR');
         await press(syncButton());
         await settle();
         expect(dialog()).toBeNull();

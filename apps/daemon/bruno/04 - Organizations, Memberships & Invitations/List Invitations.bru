@@ -1,0 +1,19 @@
+meta {
+  name: List Invitations
+  type: http
+  seq: 10
+}
+
+get {
+  url: {{baseUrl}}/v1/invitations?teamId={{teamId}}
+  body: none
+  auth: inherit
+}
+
+params:query {
+  teamId: {{teamId}}
+}
+
+docs {
+Organization admin. Lists invitation metadata (pending, accepted, revoked, expired) for `teamId`.
+}

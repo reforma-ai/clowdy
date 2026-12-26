@@ -1,0 +1,15 @@
+meta {
+  name: List Organizations
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/v1/organizations
+  body: none
+  auth: inherit
+}
+
+docs {
+Client principal only. Returns enriched Organizations (`shortId`, `personal`) sorted with the personal Organization first.
+}

@@ -162,9 +162,9 @@ load_env_file() {
 
 backend_uses_postgres() (
     # These commands operate on the managed service, which reads backend.env.
-    unset CLOWDY_BACKEND_LOCAL CLOWDY_BACKEND_POSTGRES_URL
+    unset CLOWDY_BACKEND_POSTGRES_URL
     load_env_file "$BACKEND_ENV_FILE"
-    [ "${CLOWDY_BACKEND_LOCAL:-}" != 1 ] && [ "${CLOWDY_BACKEND_POSTGRES_URL+x}" = x ]
+    [ "${CLOWDY_BACKEND_POSTGRES_URL+x}" = x ]
 )
 
 # ---- roles ------------------------------------------------------------------------------------------------------------------------------------

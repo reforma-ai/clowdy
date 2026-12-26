@@ -81,6 +81,10 @@ export function isGitHubComRemote(address: string): boolean {
     return false;
 }
 
+export function sameGitRepository(left: GitHubRepo | undefined, right: GitHubRepo | undefined): boolean {
+    return !!left && !!right && left.host === right.host && left.owner === right.owner && left.name === right.name;
+}
+
 /** GitLab.com is known; other nested paths cannot be used as GitHub owner/repository pairs. */
 export function remoteAccess(repo: GitHubRepo): 'unsupported' | 'unknown_host' | undefined {
     if (repo.host === 'gitlab.com') return 'unsupported';

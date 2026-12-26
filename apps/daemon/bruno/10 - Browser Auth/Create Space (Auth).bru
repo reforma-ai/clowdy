@@ -1,0 +1,30 @@
+meta {
+  name: Create Space (Auth)
+  type: http
+  seq: 37
+}
+
+post {
+  url: {{baseUrl}}/auth/spaces
+  body: json
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Content-Type: application/json
+  Cookie: {{sessionCookie}}
+  x-clowdy-proof: {{browserProof}}
+  x-clowdy-csrf: {{browserCsrf}}
+}
+
+body:json {
+  {
+    "teamId": "{{teamId}}",
+    "name": "Platform"
+  }
+}
+
+docs {
+Creates a Space inside an Organization via the web console.
+}

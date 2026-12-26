@@ -1,0 +1,15 @@
+meta {
+  name: Get Directory
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{baseUrl}}/v1/directory
+  body: none
+  auth: inherit
+}
+
+docs {
+Client principal only. Returns the caller's profile, Organizations (provisioning the personal Organization if needed), accessible Spaces (including archived), and pending invitations.
+}

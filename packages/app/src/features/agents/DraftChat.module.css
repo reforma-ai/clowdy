@@ -25,3 +25,9 @@
 .machineError {
     margin-top: var(--spacing-sm);
 }
+
+.machineErrorActions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-xs);
+}

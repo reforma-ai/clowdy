@@ -3,26 +3,19 @@ import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import * as localizedMessages from '@clowdy/i18n/messages';
+
+import styles from './MissingProviderDialog.module.css';
 
 import type { AgentInfo } from '@clowdy/protocol';
 
 export interface MissingProviderDialogProps {
     agent: AgentInfo;
-    isChecking: boolean;
     onInstall: () => void;
     onInstallGlobally: () => void;
-    onCheckAgain: () => void;
 }
 
 /** Confirmation and setup dialog shown when turning on a provider that is not installed yet. */
-export function MissingProviderDialog({
-    agent,
-    isChecking,
-    onInstall,
-    onInstallGlobally,
-    onCheckAgain,
-}: MissingProviderDialogProps) {
+export function MissingProviderDialog({ agent, onInstall, onInstallGlobally }: MissingProviderDialogProps) {
     const { modal } = useModalContext();
     const canInstall = !!agent.canInstall;
     const canInstallGlobally = !!agent.canInstallGlobally;
@@ -41,12 +34,9 @@ export function MissingProviderDialog({
                     <>
                         {agent.installGuide && (
                             <Button variant="ghost" href={agent.installGuide} target="_blank" rel="noreferrer">
-                                {localizedMessages.desktop_provider_guide_open()}
+                                {m.desktop_provider_guide_open()}
                             </Button>
                         )}
-                        <Button variant="ghost" isPending={isChecking} onPress={onCheckAgain}>
-                            {localizedMessages.desktop_connections_check_again()}
-                        </Button>
                         {canInstallGlobally && (
                             <Button
                                 variant="bordered"
@@ -55,7 +45,7 @@ export function MissingProviderDialog({
                                     onInstallGlobally();
                                 }}
                             >
-                                {localizedMessages.desktop_provider_install_global()}
+                                {m.desktop_provider_install_global()}
                             </Button>
                         )}
                         {canInstall && (
@@ -66,30 +56,32 @@ export function MissingProviderDialog({
                                     onInstall();
                                 }}
                             >
-                                {localizedMessages.desktop_provider_install()}
+                                {m.desktop_provider_install()}
                             </Button>
                         )}
                     </>
                 ) : (
-                    <>
-                        <Button variant="bordered" isPending={isChecking} onPress={onCheckAgain}>
-                            {localizedMessages.desktop_connections_check_again()}
+                    agent.installGuide && (
+                        <Button color="contrast" href={agent.installGuide} target="_blank" rel="noreferrer">
+                            {m.desktop_provider_guide_open()}
                         </Button>
-                        {agent.installGuide && (
-                            <Button color="contrast" href={agent.installGuide} target="_blank" rel="noreferrer">
-                                {localizedMessages.desktop_provider_guide_open()}
-                            </Button>
-                        )}
-                    </>
+                    )
                 )
             }
         >
             {hasInstaller ? (
                 <>
                     {agent.installCommand && (
-                        <Text variant="sm" color="secondary">
-                            {localizedMessages.desktop_settings_provider_run_command({ command: agent.installCommand })}
-                        </Text>
+                        <div className={styles.commandBlock}>
+                            <Text variant="sm" color="secondary">
+                                {m.desktop_settings_provider_command_will_be_run()}
+                            </Text>
+                            <pre className={styles.commandCard}>
+                                <Text as="code" variant="code" className={styles.commandCode} select="all">
+                                    {agent.installCommand}
+                                </Text>
+                            </pre>
+                        </div>
                     )}
                     {agent.maintenanceNote && (
                         <Text variant="sm" color="secondary">
@@ -110,7 +102,7 @@ export function MissingProviderDialog({
                         </Text>
                     )}
                     <Text variant="sm" color="secondary">
-                        {localizedMessages.desktop_provider_set_advanced_path()}
+                        {m.desktop_provider_set_advanced_path()}
                     </Text>
                 </>
             )}

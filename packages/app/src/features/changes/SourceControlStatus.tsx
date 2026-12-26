@@ -4,7 +4,7 @@ import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/8';
-import { AttentionCircle, Globe, MergeBase } from '@clowdy/icons/14';
+import { Globe } from '@clowdy/icons/14';
 import { Github, Gitlab } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
 import { useCallback, useId, useState } from 'react';
@@ -19,7 +19,6 @@ import { comparisonBaseLabel } from './baseName';
 import { ComparisonBaseContent } from './ComparisonBasePicker';
 import { changeComparisonBase } from './changeComparisonBase';
 import { createRepositoryButton } from './changesActions';
-import { changesSummary } from './changesStage';
 import { comparisonRelation } from './comparisonRelation';
 import { resolveRemoteRepository } from './forgeWords';
 import { gitFactsOf, placeRef } from './gitFacts';
@@ -43,11 +42,9 @@ export function headName(status: GitStatus | undefined): string | undefined {
 const ComparisonBaseControl = observer(function ComparisonBaseControl({
     facts,
     current,
-    compact,
 }: {
     facts: PlaceFacts;
     current: string;
-    compact?: boolean;
 }) {
     const root = useRootStore();
     const [isOpen, setIsOpen] = useState(false);
@@ -64,21 +61,20 @@ const ComparisonBaseControl = observer(function ComparisonBaseControl({
         (base?.state === 'ready' && !facts.status.stale
             ? m.desktop_workspace_comparison_relation_up_to_date()
             : undefined);
-    const comparison = !compact && relation !== undefined ? `${current} ${relation} ${baseLabel}` : undefined;
+    const comparison = relation !== undefined ? `${current} ${relation} ${baseLabel}` : undefined;
 
     return (
         <div className={styles.baseControl}>
-            {!compact && relation && (
+            {relation && (
                 <Text color="secondary" truncate className={styles.baseRelation}>
                     {relation}
                 </Text>
             )}
             <PopoverTrigger isOpen={isOpen} onOpenChange={setIsOpen}>
                 <Button
-                    variant={compact ? 'filling' : 'inline'}
+                    variant="inline"
                     color="secondary"
-                    size={compact ? 'xs' : 'unset'}
-                    iconOnly={compact}
+                    size="unset"
                     truncate
                     className={branchStyles.trigger}
                     contentClassName={branchStyles.content}
@@ -92,16 +88,10 @@ const ComparisonBaseControl = observer(function ComparisonBaseControl({
                     tooltipPlacement="bottom"
                     tooltipDisabled={isOpen}
                 >
-                    {compact ? (
-                        <MergeBase aria-hidden="true" />
-                    ) : (
-                        <>
-                            <Text weight="medium" truncate className={branchStyles.label}>
-                                {baseLabel}
-                            </Text>
-                            <ChevronDown size={8} aria-hidden="true" className={branchStyles.chevron} />
-                        </>
-                    )}
+                    <Text weight="medium" truncate className={branchStyles.label}>
+                        {baseLabel}
+                    </Text>
+                    <ChevronDown size={8} aria-hidden="true" className={branchStyles.chevron} />
                 </Button>
                 <Popover
                     placement="bottom start"
@@ -160,8 +150,8 @@ export const SourceControlStatus = observer(function SourceControlStatus({
     controls,
     archivedBranch,
     pickerKey,
-    onProblemPress,
     showPullRequestActions,
+    hasOpenPullRequest,
 }: {
     facts: PlaceFacts;
     place: Place;
@@ -169,9 +159,10 @@ export const SourceControlStatus = observer(function SourceControlStatus({
     controls: ReturnType<typeof useSourceControlRepository>;
     archivedBranch?: string;
     pickerKey?: string;
-    onProblemPress?: () => void;
     showPullRequestActions?: boolean;
+    hasOpenPullRequest?: boolean;
 }) {
+    const root = useRootStore();
     const status = facts.status.value;
     const branch = git?.gone ? archivedBranch : headName(status);
     const branchName = git?.gone
@@ -186,8 +177,6 @@ export const SourceControlStatus = observer(function SourceControlStatus({
     const hasSync =
         !git?.gone &&
         (status?.isRepository === true || createRepositoryButton(status, place.workspace?.id, false) !== undefined);
-    const summary = !git?.gone ? changesSummary(status, facts.pr) : undefined;
-    const problem = summary?.stage === 'problem' ? summary.stageLine : undefined;
 
     if (branch === undefined && !hasSync) return null;
 
@@ -200,6 +189,9 @@ export const SourceControlStatus = observer(function SourceControlStatus({
                             facts={facts}
                             label={branch}
                             repository={repository ? { url: repository, provider } : undefined}
+                            onPickComparisonBase={
+                                status.atDefaultBase ? base => void changeComparisonBase(root, facts, base) : undefined
+                            }
                         />
                     ) : (
                         <div className={styles.fallbackBranchRow}>
@@ -247,9 +239,6 @@ export const SourceControlStatus = observer(function SourceControlStatus({
                             )}
                         </div>
                     )}
-                    {canPickBranch && status.atDefaultBase && (
-                        <ComparisonBaseControl facts={facts} current={branch} compact />
-                    )}
                 </div>
             )}
             {canPickBranch && !status.atDefaultBase && (
@@ -260,30 +249,15 @@ export const SourceControlStatus = observer(function SourceControlStatus({
                     <RemoteMenu
                         facts={facts}
                         checkoutBranch={git?.checkoutBranch}
-                        protectedBranch={place.folder.settings?.baseBranch}
                         folderPath={place.folder.path}
-                        github={provider === 'GitHub' ? controls.github : undefined}
+                        github={
+                            provider === 'GitHub' && repository
+                                ? { url: repository, access: controls.github }
+                                : undefined
+                        }
                         showPullRequestActions={showPullRequestActions}
+                        hasOpenPullRequest={hasOpenPullRequest}
                     />
-                    {problem &&
-                        (onProblemPress ? (
-                            <Button
-                                variant="inline"
-                                color="warning"
-                                size="unset"
-                                className={styles.warningLink}
-                                contentClassName={styles.warning}
-                                onPress={onProblemPress}
-                            >
-                                <AttentionCircle aria-hidden="true" />
-                                {problem}
-                            </Button>
-                        ) : (
-                            <Text variant="xs" color="warning" className={styles.warning} aria-live="polite">
-                                <AttentionCircle aria-hidden="true" />
-                                {problem}
-                            </Text>
-                        ))}
                 </div>
             )}
         </div>

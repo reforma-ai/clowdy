@@ -4,9 +4,15 @@ import { type BackendSpaceEnsureResult, type Project } from '@clowdy/protocol';
 
 import { LOCAL_OWNER_ACTOR } from '../../actor';
 import { executeCommandAsync, type Services } from '../../commands';
-import { getProject } from '../../db/projects';
+import { getProject, getProjectByFolders } from '../../db/projects';
 import { requireProject } from '../../domain/projects';
-import { WorkspaceProvisioner } from '../../workspace-provisioning';
+import { CommandError, conflict } from '../../errors';
+import { isGitHubComRemote, parseRemote } from '../../git/githubRemote';
+import { GitHubGitTransport } from '../../github/gitTransport';
+import { GitHubRepositoryModes } from '../../github/repositoryModes';
+import { inheritedEnv } from '../../process/env';
+import { runProgram } from '../../process/run';
+import { ProvisionError, WorkspaceProvisioner } from '../../workspace-provisioning';
 
 import type { WorkerMembership, WorkerStore } from './store';
 
@@ -55,16 +61,94 @@ export async function withSpaceProvisionLock<T>(
     }
 }
 
+/** Materializes approved roots and moves folders by native ID. Caller holds the Space lock. */
+export async function materializeSpaceProject(
+    services: Services,
+    worker: WorkerStore,
+    backendId: string,
+    spaceId: string,
+    spaceName: string,
+    rootPaths: string[],
+    relocated: ReadonlyMap<string, string> = new Map()
+): Promise<Project> {
+    const linkedProjectId = worker.projectOf(backendId, spaceId);
+    let project = linkedProjectId ? getProject(services.store.db, linkedProjectId) : undefined;
+
+    if (!project) {
+        if (linkedProjectId) worker.unlink(linkedProjectId);
+        const existing = getProjectByFolders(services.store.db, rootPaths);
+        const otherLink = existing && worker.linkOf(existing.id);
+        if (
+            existing?.personal ||
+            (otherLink && (otherLink.membership.backendId !== backendId || otherLink.spaceId !== spaceId))
+        ) {
+            throw conflict('These folders already belong to another linked Space');
+        }
+        const result = await executeCommandAsync(
+            services,
+            {
+                requestId: crypto.randomUUID(),
+                type: 'project.add',
+                name: spaceName || 'Space',
+                folders: rootPaths,
+            },
+            LOCAL_OWNER_ACTOR
+        );
+        if (!result.ok) throw new CommandError(result.error.code, result.error.message);
+        project = (result.data as { project: Project }).project;
+        if (project.personal || !worker.assignProject(project.id, backendId, spaceId)) {
+            throw conflict('These folders already belong to another linked Space');
+        }
+    } else {
+        const entries = project.folders.map(folder => {
+            const path = relocated.get(folder.id);
+            return { id: folder.id, ...(path && { path }) };
+        });
+        const known = new Set(project.folders.map(folder => relocated.get(folder.id) ?? realpath(folder.path)));
+        const missing = rootPaths.filter(root => !known.has(realpath(root)));
+        if (missing.length > 0 || entries.some(entry => entry.path)) {
+            const updated = await executeCommandAsync(
+                services,
+                {
+                    requestId: crypto.randomUUID(),
+                    type: 'project.update',
+                    projectId: project.id,
+                    expectedFolders: project.folders.map(({ id, path }) => ({ id, path })),
+                    folders: [...entries, ...missing.map(path => ({ path }))],
+                },
+                LOCAL_OWNER_ACTOR
+            );
+            if (!updated.ok) throw new CommandError(updated.error.code, updated.error.message);
+        }
+        project = requireProject(services.store, project.id);
+    }
+
+    return project;
+}
+
 /**
  * Provision every folder of a Space on this worker machine and return the linked native project ID,
  * serialized per `(backendId, machineId, spaceId)` and idempotent on `project_links`.
  */
 export class WorkerSpaceEnsurer {
+    private readonly appTransport: GitHubGitTransport;
+
     constructor(
         private readonly services: Services,
         private readonly worker: WorkerStore,
         private readonly managedRoot: string
-    ) {}
+    ) {
+        this.appTransport = new GitHubGitTransport({
+            modes: { read: () => 'app', write: () => {} },
+            tokens: {
+                withRepositoryToken: (owner, repo, action) =>
+                    this.services.githubApp.withRepositoryToken(owner, repo, action),
+                withAccountToken: action => this.services.githubApp.withAccountToken(action),
+                checkRepository: (owner, repo) => this.services.githubApp.checkRepository(owner, repo),
+            },
+            directory: join(this.managedRoot, 'github-git'),
+        });
+    }
 
     ensure(membership: WorkerMembership, payload: SpaceEnsurePayload): Promise<BackendSpaceEnsureResult> {
         return withSpaceProvisionLock(membership.backendId, membership.machineId, payload.spaceId, () =>
@@ -76,8 +160,87 @@ export class WorkerSpaceEnsurer {
         const { backendId } = membership;
         const { spaceId } = payload;
 
+        const appClone = async (cwd: string, url: string, destination: string): Promise<void> => {
+            const expectedRepo = isGitHubComRemote(url) ? parseRemote(url) : undefined;
+            if (!expectedRepo) {
+                throw new ProvisionError('git_failed', 'Git could not clone this repository on this machine');
+            }
+            const canonicalUrl = `https://github.com/${expectedRepo.owner}/${expectedRepo.name}.git`;
+            const resolvedRoute = await this.appTransport.route({ cwd, address: url }, inheritedEnv());
+            if (
+                !resolvedRoute ||
+                resolvedRoute.owner.toLowerCase() !== expectedRepo.owner.toLowerCase() ||
+                resolvedRoute.name.toLowerCase() !== expectedRepo.name.toLowerCase()
+            ) {
+                throw new ProvisionError('conflict', 'Git configuration rewrites this repository address');
+            }
+            return this.appTransport.run(
+                { cwd, address: canonicalUrl },
+                'read',
+                inheritedEnv(),
+                async (config, env, remote) => {
+                    if (remote !== canonicalUrl) {
+                        throw new ProvisionError('conflict', 'Git configuration rewrites this repository address');
+                    }
+                    const cloned = await runProgram(
+                        'git',
+                        [
+                            '-c',
+                            'core.hooksPath=',
+                            ...config,
+                            'clone',
+                            '--no-recurse-submodules',
+                            '--',
+                            remote,
+                            destination,
+                        ],
+                        { cwd, env, timeoutMs: 120_000, untilGone: true, stopSignal: 'SIGTERM' }
+                    );
+                    if (cloned.code !== 0 || cloned.error || cloned.timedOut) {
+                        throw new ProvisionError('git_failed', 'Git could not clone this repository on this machine');
+                    }
+                    if (remote !== url) {
+                        const restored = await runProgram(
+                            'git',
+                            [
+                                '-c',
+                                'core.hooksPath=',
+                                'config',
+                                '--local',
+                                '--replace-all',
+                                '--',
+                                'remote.origin.url',
+                                url,
+                            ],
+                            {
+                                cwd: destination,
+                                env: inheritedEnv(),
+                                timeoutMs: 30_000,
+                                untilGone: true,
+                                stopSignal: 'SIGTERM',
+                            }
+                        );
+                        if (restored.code !== 0 || restored.error || restored.timedOut) {
+                            throw new ProvisionError(
+                                'git_failed',
+                                'Git could not clone this repository on this machine'
+                            );
+                        }
+                    }
+                }
+            );
+        };
+
+        const modes = new GitHubRepositoryModes(this.services.store.db);
         const prepared = [];
         for (const folder of payload.folders) {
+            const githubRepo =
+                folder.git && isGitHubComRemote(folder.git.url) ? parseRemote(folder.git.url) : undefined;
+            const preferApp =
+                payload.owner === true &&
+                payload.gitIdentities?.[folder.id] !== 'team' &&
+                githubRepo !== undefined &&
+                modes.read(githubRepo.owner, githubRepo.name) === 'app';
             const denyClone =
                 payload.gitIdentities?.[folder.id] === 'team'
                     ? async () => {
@@ -87,19 +250,33 @@ export class WorkerSpaceEnsurer {
                       ? async () => {
                             throw new Error('Only the machine owner can clone unmapped folders with personal Git');
                         }
-                      : undefined;
-            prepared.push(
-                ...(await new WorkspaceProvisioner(
-                    this.managedRoot,
-                    this.worker.folderLinks(backendId, spaceId),
-                    denyClone
-                ).prepare({
+                      : preferApp
+                        ? appClone
+                        : undefined;
+            const prepareFolder = (clone?: (cwd: string, url: string, destination: string) => Promise<void>) =>
+                new WorkspaceProvisioner(this.managedRoot, this.worker.folderLinks(backendId, spaceId), clone).prepare({
                     backendId,
                     spaceId,
                     folders: [{ id: folder.id, ...(folder.git && { git: folder.git }) }],
                     workspace: { mode: 'root' },
-                }))
-            );
+                });
+            try {
+                prepared.push(...(await prepareFolder(denyClone)));
+            } catch (error) {
+                const canFallbackToApp =
+                    !denyClone &&
+                    payload.owner === true &&
+                    githubRepo !== undefined &&
+                    error instanceof ProvisionError &&
+                    error.code === 'git_failed' &&
+                    error.message !== 'Install Git on this machine and try again';
+                if (!canFallbackToApp) throw error;
+                const access = await this.services.githubApp
+                    .checkRepository(githubRepo.owner, githubRepo.name)
+                    .catch(() => undefined);
+                if (access?.state !== 'granted') throw error;
+                prepared.push(...(await prepareFolder(appClone)));
+            }
         }
 
         const existingLinks = new Map(
@@ -121,44 +298,14 @@ export class WorkerSpaceEnsurer {
                       return [realpath(fallback)];
                   })();
 
-        const linkedProjectId = this.worker.projectOf(backendId, spaceId);
-        let project = linkedProjectId ? getProject(this.services.store.db, linkedProjectId) : undefined;
-
-        if (!project) {
-            const result = await executeCommandAsync(
-                this.services,
-                {
-                    requestId: crypto.randomUUID(),
-                    type: 'project.add',
-                    name: payload.spaceName || 'Space',
-                    folders: rootPaths,
-                },
-                LOCAL_OWNER_ACTOR
-            );
-            if (!result.ok) throw new Error(result.error.message);
-            project = (result.data as { project: Project }).project;
-            this.worker.link(project.id, backendId, spaceId);
-        } else {
-            const known = new Set(project.folders.map(folder => realpath(folder.path)));
-            const missing = rootPaths.filter(root => !known.has(realpath(root)));
-            if (missing.length > 0) {
-                const updated = await executeCommandAsync(
-                    this.services,
-                    {
-                        requestId: crypto.randomUUID(),
-                        type: 'project.update',
-                        projectId: project.id,
-                        folders: [
-                            ...project.folders.map(folder => ({ id: folder.id })),
-                            ...missing.map(path => ({ path })),
-                        ],
-                    },
-                    LOCAL_OWNER_ACTOR
-                );
-                if (!updated.ok) throw new Error(updated.error.message);
-            }
-            project = requireProject(this.services.store, project.id);
-        }
+        const project = await materializeSpaceProject(
+            this.services,
+            this.worker,
+            backendId,
+            spaceId,
+            payload.spaceName,
+            rootPaths
+        );
 
         const resolvedFolders: BackendSpaceEnsureResult['folders'] = [];
         for (const source of payload.folders) {

@@ -1,0 +1,19 @@
+meta {
+  name: Revoke Current Token
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/v1/session/revoke
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {}
+}
+
+docs {
+Client principal only (no `Origin` header). Revokes the exact bearer token used for this request (or its browser session if using a session API token).
+}

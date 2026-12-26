@@ -1,0 +1,29 @@
+meta {
+  name: Unlink Social Identity
+  type: http
+  seq: 35
+}
+
+post {
+  url: {{baseUrl}}/auth/social/unlink
+  body: json
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Content-Type: application/json
+  Cookie: {{sessionCookie}}
+  x-clowdy-proof: {{browserProof}}
+  x-clowdy-csrf: {{browserCsrf}}
+}
+
+body:json {
+  {
+    "provider": "github"
+  }
+}
+
+docs {
+Unlinks a social provider (409 if it would leave the account with no login method).
+}

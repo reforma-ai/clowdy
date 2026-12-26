@@ -119,18 +119,6 @@ export interface RunPromptSuggestion {
  * GET  /v1/chats/:id/items?after=SEQ      -> StreamItem[] (the chat's orchestrator stream)
  * GET  /v1/chats/:id/workspace            -> ChatWorkspaceRemoval (whether the chat's worktree can be removed together with the chat, which is what `chat.delete`'s
  *                                            `removeWorkspace` asks for; `removable` is false for a chat with no worktree; `not_found` for no such chat)
- * GET  /v1/tasks/:id/detail               -> TaskDetail (the task itself, an archived one too, so a client can open a task its snapshot does not hold,
- *                                            with the ids of its chats and runs and its artifacts; `not_found` for no such task)
- * GET  /v1/projects/:id/tasks/:key/detail -> TaskDetail (the same answer as `GET /v1/tasks/:id/detail`, for the task a key such as `CAR-12` names in that
- *                                            project, an archived one too: a client that met a key in a message reads the task without knowing its id. The key
- *                                            is `<the project's taskPrefix>-<number>`, the prefix in any case. `not_found` for anything that is not a key of that
- *                                            project (another prefix, no number, a number nobody has) and for a project that does not exist, so a client reads
- *                                            404 as "no such task")
- * GET  /v1/tasks/:id/comments?limit=&cursor= -> TaskCommentsPage (the task's comments, oldest first; `limit` 1 to 100, default 25; `cursor` is the
- *                                            `nextCursor` of the page before, which is absent on the last page. Comments are not in the snapshot)
- * GET  /v1/projects/:id/archived-tasks?limit=&cursor= -> TaskArchivePage (the project's archived tasks, the ones the snapshot leaves out, newest archived
- *                                            first; `limit` 1 to 100, default 25; `cursor` is the `nextCursor` of the page before, which is absent on the
- *                                            last page)
  * GET  /v1/projects/:id/workflow-runs?chatId=&limit=&cursor= -> WorkflowRunsPage (the project's workflow runs, newest first; `chatId` keeps those the chat started; `limit` 1 to 100,
  *                                            default 25; `cursor` is the `nextCursor` of the page before, which is absent on the last page; `not_found` for no such project.
  *                                            Runs are not in the snapshot, and a script's source is in no answer)
@@ -214,11 +202,6 @@ export interface RunPromptSuggestion {
  *                                            it until the message it is sent with is deleted. Refused above `MAX_ATTACHMENT_BYTES`.
  *                                            A file that is never sent is removed after a day)
  * GET  /v1/projects/:id/attachments/:attachmentId -> the file's bytes, with its media type
- * POST /v1/tasks/:taskId/attachments?name= -> TaskAttachment (the raw request body is the file, `Content-Type` its media type, under the same rules as
- *                                            `POST /v1/projects/:id/attachments`; the task keeps it until the file is removed from it or the task is deleted.
- *                                            `invalid` for no name, an empty body, a task that holds `MAX_TASK_ATTACHMENTS` already and a task of a space linked
- *                                            to a collaboration backend; `not_found` for no such task; `too_large` (413) above `MAX_ATTACHMENT_BYTES`)
- * GET  /v1/tasks/:taskId/attachments/:attachmentId -> the file's bytes, with the same headers as a chat file; `not_found` for a file the task does not hold
  * GET, PUT, DELETE /v1/projects/:id/annotation-capture-pins/:pinId?draftId= -> read its image, acquire, or cancel an empty pin
  *                                            DELETE refuses an uploading pin or one that already has an image
  * POST /v1/projects/:id/annotation-images?draftId=&pinId=&name= -> Attachment; durable marked screenshot for that draft
@@ -268,6 +251,8 @@ export const ROUTES = {
     database: '/v1/database',
     databaseCompact: '/v1/database/compact',
     backendWorker: '/v1/backend-worker',
+    backendWorkerSpaceFoldersDiscover: '/v1/backend-worker/space-folders/discover',
+    backendWorkerSpaceFoldersAttach: '/v1/backend-worker/space-folders/attach',
     backendWorkerPair: '/v1/backend-worker/pair',
     backendWorkerMembership: (backendId: string) => `/v1/backend-worker/memberships/${encodeURIComponent(backendId)}`,
     backendWorkerLink: (projectId: string) => `/v1/backend-worker/links/${encodeURIComponent(projectId)}`,
@@ -295,16 +280,10 @@ export const ROUTES = {
         `/v1/runs/${encodeURIComponent(runId)}/items/${encodeURIComponent(itemId)}/images/${encodeURIComponent(imageId)}`,
     chatItems: (chatId: string) => `/v1/chats/${encodeURIComponent(chatId)}/items`,
     chatWorkspace: (chatId: string) => `/v1/chats/${encodeURIComponent(chatId)}/workspace`,
-    taskDetail: (taskId: string) => `/v1/tasks/${encodeURIComponent(taskId)}/detail`,
-    projectTaskDetail: (projectId: string, key: string) =>
-        `/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(key)}/detail`,
-    taskComments: (taskId: string) => `/v1/tasks/${encodeURIComponent(taskId)}/comments`,
-    taskAttachments: (taskId: string) => `/v1/tasks/${encodeURIComponent(taskId)}/attachments`,
     taskAttachment: (taskId: string, attachmentId: string) =>
         `/v1/tasks/${encodeURIComponent(taskId)}/attachments/${encodeURIComponent(attachmentId)}`,
     projectWorkflowRuns: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/workflow-runs`,
     workflowRun: (runId: string) => `/v1/workflow-runs/${encodeURIComponent(runId)}`,
-    projectArchivedTasks: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/archived-tasks`,
     docsTree: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/docs`,
     projectGit: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git`,
     projectGitStatus: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/status`,
@@ -578,6 +557,8 @@ export interface TaskDetail {
     artifacts: import('./domain').Artifact[];
     /** The files the task holds, oldest first; `[]` when none. */
     attachments: import('./domain').TaskAttachment[];
+    /** Durable chronological task events, oldest first. */
+    events?: import('./domain').TaskEvent[];
     /** Live checkout state, resolved from the space's registered Git worktrees. */
     locationStates?: TaskLocationState[];
 }

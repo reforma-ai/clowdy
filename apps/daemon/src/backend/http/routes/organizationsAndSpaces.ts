@@ -85,18 +85,35 @@ const patchSpaceSchema = z.strictObject({
 });
 
 export function organizationsAndSpacesRoutes(services: BackendRouteServices): RouteEntry[] {
-    const { store, publicAccounts, publicAuth, github, invitations, profiles, settings, memory } = services;
+    const { store, publicAccounts, publicAuth, github, idempotency, invitations, profiles, settings, memory } =
+        services;
 
     /** The memory routes of one scope: a Space's notes (its ID is the first parameter) or the caller's personal notes. */
     const memoryRoutes = (prefix: string, spaceOf: (params: string[]) => string | null): RouteEntry[] => {
         const at = (suffix = '') => new RegExp(`^${prefix}${suffix}$`);
         const noteOf = (params: string[]) => params[params.length - 1]!;
+        const routeBase = (spaceId: string | null) =>
+            spaceId === null ? '/v1/memory' : `/v1/spaces/${spaceId}/memory`;
         return [
             ['GET', at(), ({ tx, actor, params, execution }) => memory.list(tx, actor, spaceOf(params), execution)],
             [
                 'POST',
                 at(),
-                ({ tx, actor, params, body, execution }) => memory.create(tx, actor, spaceOf(params), body, execution),
+                async ({ tx, actor, params, body, execution, idempotencyKey }) => {
+                    const spaceId = spaceOf(params);
+                    const { idempotencyKey: bodyKey, ...payload } = body;
+                    const key = idempotency.resolveKey(idempotencyKey, bodyKey);
+                    if (!key) return memory.create(tx, actor, spaceId, payload, execution);
+                    const scope = await memory.writeScope(tx, actor, spaceId, execution);
+                    return idempotency.run(tx, {
+                        scope,
+                        actor,
+                        key,
+                        route: `POST ${routeBase(spaceId)}`,
+                        payload,
+                        work: () => memory.create(tx, actor, spaceId, payload, execution),
+                    });
+                },
             ],
             [
                 'POST',
@@ -111,14 +128,41 @@ export function organizationsAndSpacesRoutes(services: BackendRouteServices): Ro
             [
                 'PATCH',
                 at('/([^/]+)'),
-                ({ tx, actor, params, body, execution }) =>
-                    memory.update(tx, actor, spaceOf(params), noteOf(params), body, execution),
+                async ({ tx, actor, params, body, execution, idempotencyKey }) => {
+                    const spaceId = spaceOf(params);
+                    const note = noteOf(params);
+                    const { idempotencyKey: bodyKey, ...payload } = body;
+                    const key = idempotency.resolveKey(idempotencyKey, bodyKey);
+                    if (!key) return memory.update(tx, actor, spaceId, note, payload, execution);
+                    const scope = await memory.writeScope(tx, actor, spaceId, execution);
+                    return idempotency.run(tx, {
+                        scope,
+                        actor,
+                        key,
+                        route: `PATCH ${routeBase(spaceId)}/${note}`,
+                        payload,
+                        work: () => memory.update(tx, actor, spaceId, note, payload, execution),
+                    });
+                },
             ],
             [
                 'DELETE',
                 at('/([^/]+)'),
-                ({ tx, actor, params, execution }) =>
-                    memory.remove(tx, actor, spaceOf(params), noteOf(params), execution),
+                async ({ tx, actor, params, execution, idempotencyKey }) => {
+                    const spaceId = spaceOf(params);
+                    const note = noteOf(params);
+                    const key = idempotency.resolveKey(idempotencyKey, undefined);
+                    if (!key) return memory.remove(tx, actor, spaceId, note, execution);
+                    const scope = await memory.writeScope(tx, actor, spaceId, execution);
+                    return idempotency.run(tx, {
+                        scope,
+                        actor,
+                        key,
+                        route: `DELETE ${routeBase(spaceId)}/${note}`,
+                        payload: null,
+                        work: () => memory.remove(tx, actor, spaceId, note, execution),
+                    });
+                },
             ],
         ];
     };

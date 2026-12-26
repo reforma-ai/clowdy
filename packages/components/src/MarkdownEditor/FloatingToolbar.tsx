@@ -54,6 +54,7 @@ export function FloatingToolbar({ editor }: { editor: Editor }) {
             ref={menu}
             editor={editor}
             pluginKey={pluginKey}
+            data-markdown-floating-toolbar=""
             className={styles.floating}
             appendTo={() => document.body}
             options={{ placement: 'top-start', offset: 8, strategy: 'fixed', flip: true, shift: { padding: 8 } }}

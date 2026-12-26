@@ -25,6 +25,11 @@
     overflow: hidden;
 }
 
+.jumpToLastPrompt {
+    @ruleset typography-label-sm;
+    flex: none;
+}
+
 .path {
     flex: 1;
     min-width: 0;

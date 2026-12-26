@@ -23,13 +23,17 @@ import {
     isOnDisk,
     keptCheckedOutSubmodules,
     keptIsMerged,
+    keptRevListCount,
     parseWorktrees,
     placeOf,
+    type RefsSnapshot,
+    readRefsSnapshot,
     shortHash,
     workingTreeRoot,
 } from '../git/state';
 import { type BaseOptions, mergeBaseOf, resolveRef } from '../git/status';
 import { readWorktreeBase, resolveWorktreeBase } from '../git/worktreeBase';
+import { Slots } from '../lib/slots';
 import { gitLine, gitRead } from './git';
 import { pathKey, placeOf as realPlace } from './workspaces';
 import { otherWorkspaceAt, workspacePathsWithChats } from './worktreeOwnership';
@@ -73,19 +77,21 @@ async function comparisonAhead(
     context: WorktreeContext,
     head: string,
     branch: string,
-    workspace?: WorkspaceRecord
+    owner: WorktreeOwner
 ): Promise<WorktreeInfo['comparisonAhead']> {
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head) || /^0+$/.test(head)) return undefined;
 
     try {
+        const workspace = owner.record;
         const place = { path: context.folder.path, folder: context.folder, workspace };
-        const options = workspace?.ready
-            ? await context.comparisonOptions({ ...place, path: workspace.path }).catch(error => {
-                  if (error instanceof CommandError && (error.code === 'conflict' || error.code === 'unavailable'))
-                      return {};
-                  throw error;
-              })
-            : {};
+        const options =
+            owner.main || workspace?.ready
+                ? await context.comparisonOptions({ ...place, path: workspace?.path ?? place.path }).catch(error => {
+                      if (error instanceof CommandError && (error.code === 'conflict' || error.code === 'unavailable'))
+                          return {};
+                      throw error;
+                  })
+                : {};
         const base = await mergeBaseOf(place, options, {
             head,
             defaultBase: context.sharedBase ?? branch,
@@ -93,8 +99,8 @@ async function comparisonAhead(
         });
         if (base.state !== 'ready' || base.mergeBase === head) return undefined;
 
-        const count = Number(await gitLine(context.folder.path, ['rev-list', '--count', `${base.commit}..${head}`]));
-        if (Number.isSafeInteger(count) && count > 0) return { base: base.name, count };
+        const count = await keptRevListCount(context.folder.path, base.commit, head);
+        if (count !== undefined && Number.isSafeInteger(count) && count > 0) return { base: base.name, count };
     } catch (error) {
         if (!(error instanceof CommandError && error.code === 'unavailable')) throw error;
     }
@@ -135,15 +141,19 @@ async function keyOf(path: string): Promise<string> {
     return pathKey(place ?? (parent === full ? full : join(await keyOf(parent), basename(full))));
 }
 
-/** The commit of a base ref, read once per name: `refs/heads/<name>`, then `refs/remotes/<name>`. */
-function baseCommits(folder: string): WorktreeContext['commitOfBase'] {
+/** The commit of a base ref, read from the folder's batched ref snapshot when clean, else verified per name. */
+function baseCommits(folder: string, refs: RefsSnapshot): WorktreeContext['commitOfBase'] {
     const known = new Map<string, Promise<string | undefined | null>>();
 
     return name => {
         let commit = known.get(name);
 
         if (!commit) {
-            commit = readWorktreeBase(folder, name);
+            if (refs.clean) {
+                commit = Promise.resolve(refs.heads.get(name) ?? refs.remotes.get(name) ?? null);
+            } else {
+                commit = readWorktreeBase(folder, name);
+            }
             known.set(name, commit);
         }
 
@@ -151,33 +161,9 @@ function baseCommits(folder: string): WorktreeContext['commitOfBase'] {
     };
 }
 
-/**
- * The commit of every local branch, read once for a whole list with one `for-each-ref` (one `show-ref` per worktree was a hundred gits for a hundred worktrees each time the list
- * was asked): `null` for a branch the repository does not have, nothing for any when git could not be asked.
- */
-function branchCommits(folder: string): WorktreeContext['commitOfBranch'] {
-    let tips: Promise<Map<string, string> | undefined> | undefined;
-
-    return async name => {
-        tips ??= gitRead(folder, ['for-each-ref', '--format=%(refname)%00%(objectname)', 'refs/heads']).then(read =>
-            read.ok
-                ? new Map(
-                      read.stdout
-                          .split('\n')
-                          .filter(line => line !== '')
-                          .map(line => {
-                              const [ref = '', commit = ''] = line.split('\0');
-
-                              return [ref.slice('refs/heads/'.length), commit] as const;
-                          })
-                  )
-                : undefined
-        );
-
-        const known = await tips;
-
-        return known === undefined ? undefined : (known.get(name) ?? null);
-    };
+/** The commit of every local branch, served directly from the folder's single batched `for-each-ref` snapshot. */
+function branchCommits(refs: RefsSnapshot): WorktreeContext['commitOfBranch'] {
+    return async name => refs.heads.get(name) ?? null;
 }
 
 /**
@@ -250,8 +236,8 @@ export async function inspectWorktree(
               ]);
     const [merged, ahead] = await Promise.all([
         base === undefined ? undefined : isInBase(context, entry, base.commit),
-        !owner.main && present !== undefined && entry.branch !== undefined
-            ? comparisonAhead(context, entry.head, entry.branch, owner.record)
+        present !== undefined && entry.branch !== undefined
+            ? comparisonAhead(context, entry.head, entry.branch, owner)
             : undefined,
     ]);
     const chats = owner.chats ?? [];
@@ -355,6 +341,7 @@ async function folderWorktrees(
     usedPaths: readonly { id: string; path: string }[],
     foreignRecords: readonly WorkspaceRecord[],
     comparisonOptions: WorktreeContext['comparisonOptions'],
+    inspectSlots: Slots,
     targetPath?: string,
     targetWorkspaceId?: string,
     fresh?: boolean
@@ -366,7 +353,10 @@ async function folderWorktrees(
         return none;
     }
 
-    const read = await gitRead(folder.path, ['worktree', 'list', '--porcelain']);
+    const [read, refs] = await Promise.all([
+        gitRead(folder.path, ['worktree', 'list', '--porcelain']),
+        readRefsSnapshot(folder.path),
+    ]);
 
     if (!read.ok && read.reason === 'unavailable') {
         throw unavailable('git did not answer');
@@ -395,8 +385,8 @@ async function folderWorktrees(
                   bare: false,
                   prunable: false,
               };
-    const sharedBase = await baseOf(folder, { includeHead: false });
-    const defaultBase = sharedBase ?? (await baseOf(folder));
+    const sharedBase = await baseOf(folder, { includeHead: false, refs });
+    const defaultBase = sharedBase ?? (await baseOf(folder, { refs }));
     const knownComparisonRefs = new Map<string, ReturnType<typeof resolveRef>>();
     const context: WorktreeContext = {
         folder,
@@ -407,13 +397,13 @@ async function folderWorktrees(
         comparisonRef: name => {
             let ref = knownComparisonRefs.get(name);
             if (!ref) {
-                ref = resolveRef(folder.path, name);
+                ref = resolveRef(folder.path, name, refs);
                 knownComparisonRefs.set(name, ref);
             }
             return ref;
         },
-        commitOfBase: baseCommits(folder.path),
-        commitOfBranch: branchCommits(folder.path),
+        commitOfBase: baseCommits(folder.path, refs),
+        commitOfBranch: branchCommits(refs),
     };
     const recordKeys = await Promise.all(
         records
@@ -430,46 +420,42 @@ async function folderWorktrees(
             ? []
             : [{ entry, key: keys[index], primary: entry === primary, sibling: siblingKeys.has(keys[index]) }]
     );
-    // The folder's own checkout is the first row, with no record and no chats: it is where chats work when they have no worktree.
-    const worktrees: WorktreeInfo[] = [
-        ...(targetPath === undefined || targetPath === rootKey
-            ? [await inspectWorktree(context, { ...own, path: resolve(folder.path) }, { main: true })]
-            : []),
-    ];
 
     const hidden = foreignRecords.filter(record => record.folderId === folder.id);
     const hiddenIds = new Set(hidden.map(record => record.id));
     const foreignPaths = new Set(await Promise.all(hidden.map(record => keyOf(record.path))));
     const folderUsedPaths = usedPaths.filter(use => !hiddenIds.has(use.id));
 
-    for (let start = 0; start < others.length; start += INSPECTIONS) {
-        worktrees.push(
-            ...(await Promise.all(
-                others.slice(start, start + INSPECTIONS).map(({ entry, key, primary, sibling }) => {
-                    const record = recordAt.get(key);
+    const tasks: Array<() => Promise<WorktreeInfo>> = [
+        // The folder's own checkout is the first row, with no record and no chats: it is where chats work when they have no worktree.
+        ...(targetPath === undefined || targetPath === rootKey
+            ? [() => inspectWorktree(context, { ...own, path: resolve(folder.path) }, { main: true })]
+            : []),
+        ...others.map(({ entry, key, primary, sibling }) => () => {
+            const record = recordAt.get(key);
 
-                    return inspectWorktree(context, entry, {
-                        main: false,
-                        primary,
-                        sibling,
-                        // Use the already-resolved Git row key, not a synchronous realpath for every pair.
-                        active: activePaths.some(cwd => isBelow(key, cwd, { allowSelf: true })),
-                        otherSpace: otherWorkspaceAt(key, record?.id, folderUsedPaths),
-                        otherActor: foreignPaths.has(key),
-                        ...(record && { record, chats: chatsOf.get(record.id) }),
-                    });
-                })
-            ))
-        );
-    }
+            return inspectWorktree(context, entry, {
+                main: false,
+                primary,
+                sibling,
+                // Use the already-resolved Git row key, not a synchronous realpath for every pair.
+                active: activePaths.some(cwd => isBelow(key, cwd, { allowSelf: true })),
+                otherSpace: otherWorkspaceAt(key, record?.id, folderUsedPaths),
+                otherActor: foreignPaths.has(key),
+                ...(record && { record, chats: chatsOf.get(record.id) }),
+            });
+        }),
+    ];
+
+    const worktrees = await Promise.all(tasks.map(task => inspectSlots.run(task)));
 
     return { ...none, isRepository: true, worktrees: orderWorktrees(worktrees) };
 }
 
 /**
  * What `GET /v1/projects/:id/worktrees` answers: a group per folder of the project in its order, the worktrees of each folder with who works in them and how far their work is from
- * the base. The database is read once, up front, and the folders after it one after another (a project has few, and each starts a handful of gits), so a project with many worktrees
- * never starts a crowd of processes; each git read gives up after its own timeout.
+ * the base. The database is read once up front, folders run in parallel, and a shared concurrency cap bounds simultaneous worktree inspections across all folders so a project with
+ * many worktrees never starts a crowd of processes; each git read gives up after its own timeout.
  */
 export async function projectWorktrees(
     store: Store,
@@ -489,12 +475,15 @@ export async function projectWorktrees(
     const used = store.read(() => workspacePathsWithChats(store));
     const usedPaths = await Promise.all(used.map(async use => ({ id: use.id, path: await keyOf(use.path) })));
     const names = folderNames(project.folders);
-    const groups: FolderWorktrees[] = [];
+    const targetKey = target ? await keyOf(target.path) : undefined;
+    const inspectSlots = new Slots(INSPECTIONS);
+    const selected = project.folders
+        .map((folder, index) => ({ folder, index }))
+        .filter(({ folder }) => !target || folder.id === target.folderId);
 
-    for (const [index, folder] of project.folders.entries()) {
-        if (target && folder.id !== target.folderId) continue;
-        groups.push(
-            await folderWorktrees(
+    return Promise.all(
+        selected.map(({ folder, index }) =>
+            folderWorktrees(
                 folder,
                 names[index],
                 project.folders.filter(other => other.id !== folder.id).map(other => other.path),
@@ -504,12 +493,11 @@ export async function projectWorktrees(
                 usedPaths,
                 foreignRecords,
                 comparisonOptions,
-                target ? await keyOf(target.path) : undefined,
+                inspectSlots,
+                targetKey,
                 target?.workspaceId,
                 target?.fresh
             )
-        );
-    }
-
-    return groups;
+        )
+    );
 }

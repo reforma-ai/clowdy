@@ -4,21 +4,10 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { RootStore, RootStoreProvider } from '../../stores';
 import { buttonNamed, press, settle, type, watching } from '../remote/testing';
 import { BackendsPage } from './BackendsPage';
 import { Backends } from './backendsStore';
-import {
-    CLOUD_IN,
-    CLOUD_OUT,
-    DOWN,
-    LOCAL,
-    type MockBackends,
-    mockBackends,
-    mockDaemon,
-    ok,
-    TEAM_BACKEND,
-} from './testing';
+import { CLOUD_IN, CLOUD_OUT, DOWN, type MockBackends, mockBackends, TEAM_BACKEND } from './testing';
 
 import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
 
@@ -88,7 +77,7 @@ afterEach(async () => {
 
 describe('Cloud section', () => {
     it('shows only one Cloud section and hides local and separate Self-hosted lists', async () => {
-        const bridge = mockBackends([LOCAL, CLOUD_OUT]);
+        const bridge = mockBackends([CLOUD_OUT]);
         await draw(bridge);
 
         expect(row('This computer')).toBeNull();
@@ -104,7 +93,7 @@ describe('Cloud section', () => {
     });
 
     it('lets you switch between Clowdy Cloud and Self-hosted when signed out and sign in inline', async () => {
-        const bridge = mockBackends([LOCAL, CLOUD_OUT]);
+        const bridge = mockBackends([CLOUD_OUT]);
         await draw(bridge);
 
         await press(buttonNamed(container, 'Connect to self-hosted'));
@@ -141,7 +130,7 @@ describe('Cloud section', () => {
     });
 
     it('shows a connected self-hosted server in place of Clowdy Cloud', async () => {
-        const bridge = mockBackends([LOCAL, CLOUD_OUT, TEAM_BACKEND]);
+        const bridge = mockBackends([CLOUD_OUT, TEAM_BACKEND]);
         await draw(bridge);
 
         const sections = [...container.querySelectorAll<HTMLElement>('section[aria-labelledby]')].map(
@@ -162,7 +151,7 @@ describe('Cloud section', () => {
     });
 
     it('renders a sign-in hero card without Manage account when signed out, and switches to account controls once signed in', async () => {
-        const bridge = mockBackends([LOCAL, CLOUD_OUT]);
+        const bridge = mockBackends([CLOUD_OUT]);
 
         await draw(bridge);
 
@@ -174,7 +163,7 @@ describe('Cloud section', () => {
         expect(buttonNamed(row('Clowdy Cloud'), 'Sign in')).toBeDefined();
         expect(buttonNamed(row('Clowdy Cloud'), 'Manage account')).toBeUndefined();
 
-        act(() => bridge.send([LOCAL, CLOUD_IN]));
+        act(() => bridge.send([CLOUD_IN]));
         await settle();
 
         expect(text(row('Clowdy Cloud'))).toContain('Connected');
@@ -189,7 +178,6 @@ describe('Cloud section', () => {
     it('falls back to Clowdy Cloud title instead of displaying a raw userId when name matches userId', async () => {
         await draw(
             mockBackends([
-                LOCAL,
                 {
                     ...CLOUD_IN,
                     user: { id: '3d0139a3-6aee-47f4-a241-b7d07a6d2c5f', name: '3d0139a3-6aee-47f4-a241-b7d07a6d2c5f' },
@@ -202,7 +190,7 @@ describe('Cloud section', () => {
     });
 
     it('signs in from the Clowdy Cloud card and shows verification code progress', async () => {
-        const bridge = mockBackends([LOCAL, CLOUD_OUT]);
+        const bridge = mockBackends([CLOUD_OUT]);
 
         await draw(bridge);
         bridge.signIn.mockImplementationOnce(() => new Promise(() => undefined));
@@ -241,11 +229,11 @@ describe('Cloud section', () => {
     });
 
     it('offers Retry only when a connection is not up', async () => {
-        const bridge = mockBackends([LOCAL, CLOUD_IN]);
+        const bridge = mockBackends([CLOUD_IN]);
         await draw(bridge);
         expect(buttonNamed(row('Clowdy Cloud'), 'Retry')).toBeUndefined();
 
-        act(() => bridge.send([LOCAL, DOWN]));
+        act(() => bridge.send([DOWN]));
         await settle();
         expect(buttonNamed(row('Old server'), 'Retry')).toBeDefined();
         expect(text(row('Old server'))).toContain("Can't reach it");
@@ -262,17 +250,17 @@ describe('Cloud section', () => {
     });
 
     it('follows a change of the list', async () => {
-        const bridge = mockBackends([LOCAL, CLOUD_OUT]);
+        const bridge = mockBackends([CLOUD_OUT]);
 
         await draw(bridge);
-        act(() => bridge.send([LOCAL, CLOUD_OUT, TEAM_BACKEND]));
+        act(() => bridge.send([CLOUD_OUT, TEAM_BACKEND]));
         await settle();
 
         expect(row('Design team')).not.toBeNull();
     });
 
     it('asks before it forgets an unreachable custom server, and says what stays', async () => {
-        const bridge = mockBackends([LOCAL, DOWN]);
+        const bridge = mockBackends([DOWN]);
 
         await draw(bridge);
         await press(buttonNamed(row('Old server'), 'Remove server'));
@@ -293,7 +281,7 @@ describe('Edit SSH backend', () => {
     const SSH = { ...TEAM_BACKEND, name: 'Lab', url: 'http://127.0.0.1:8443', ssh: { host: 'build-host' } };
     const submit = () => press(document.body.querySelector('[role="dialog"] button[type="submit"]'));
     const edit = async (connection: typeof SSH, button = 'Enter credential') => {
-        const bridge = mockBackends([LOCAL, connection]);
+        const bridge = mockBackends([connection]);
 
         await draw(bridge);
         await press(buttonNamed(row('Lab'), button));
@@ -324,7 +312,7 @@ describe('Edit SSH backend', () => {
 
 describe('Self-hosted inline sign-in', () => {
     it('validates the URL inline and does not render Member credential or SSH', async () => {
-        const bridge = mockBackends([LOCAL]);
+        const bridge = mockBackends([]);
         await draw(bridge);
 
         expect(buttonNamed(container, 'Member credential or SSH')).toBeUndefined();
@@ -343,7 +331,7 @@ describe('Self-hosted inline sign-in', () => {
     });
 
     it('shows verification progress and lets Cancel sign-in abort', async () => {
-        const bridge = mockBackends([LOCAL]);
+        const bridge = mockBackends([]);
         let reject: (error: Error) => void = () => undefined;
 
         bridge.signIn.mockImplementationOnce(() => new Promise((_resolve, fail) => (reject = fail)));
@@ -385,7 +373,7 @@ describe('Sign in and sign out', () => {
     const SIGNED_OUT = { ...TEAM_BACKEND, status: 'signedOut' as const, detail: 'Sign in to use this backend' };
 
     it('prefills a signed-out custom server on the Self-hosted tab, signs it in, and drops it if switched back to Clowdy Cloud', async () => {
-        const bridge = mockBackends([LOCAL, CLOUD_OUT, SIGNED_OUT]);
+        const bridge = mockBackends([CLOUD_OUT, SIGNED_OUT]);
 
         await draw(bridge);
 
@@ -414,7 +402,7 @@ describe('Sign in and sign out', () => {
     });
 
     it('asks before it signs out, and says the sign-in is revoked and the machine kept', async () => {
-        const bridge = mockBackends([LOCAL, TEAM_BACKEND]);
+        const bridge = mockBackends([TEAM_BACKEND]);
 
         await draw(bridge);
         await press(buttonNamed(row('Design team'), 'Sign out'));
@@ -432,7 +420,7 @@ describe('Sign in and sign out', () => {
     });
 
     it('uses Clowdy Cloud wording when signing out of Clowdy Cloud', async () => {
-        const bridge = mockBackends([LOCAL, CLOUD_IN]);
+        const bridge = mockBackends([CLOUD_IN]);
 
         await draw(bridge);
         await press(buttonNamed(row('Clowdy Cloud'), 'Sign out'));
@@ -441,109 +429,5 @@ describe('Sign in and sign out', () => {
 
         expect(options.title).toBe('Sign out of Clowdy Cloud?');
         expect(options.message).toContain('revokes this sign-in on Clowdy Cloud');
-    });
-
-    it('offers Select Spaces to sync when connected with local Spaces and migrates checked ones', async () => {
-        const bridge = mockBackends([LOCAL, CLOUD_IN], {
-            'GET /v1/spaces/s_personal/tasks': ok({
-                prefix: 'PER',
-                statuses: [{ id: 'st_1', name: 'To do', category: 'todo' }],
-                labels: [],
-                tasks: [],
-                counts: { active: 0, archived: 0 },
-            }),
-            'GET /v1/spaces/s_personal/ai-members': ok([]),
-            'GET /v1/spaces/s_personal/folders': ok([]),
-            'GET /v1/spaces/s_personal/archive?limit=100': ok({ tasks: [], nextCursor: null }),
-            'GET /v1/teams': ok([{ id: 't1', name: 'Personal', role: 'admin' }]),
-            'POST /v1/spaces': ok({ id: 's_cloud_personal', teamId: 't1', name: 'Personal' }),
-            'GET /v1/machines': ok([{ id: 'm_mac', ownerUserId: 'user_max', name: 'Mac' }]),
-            'POST /v1/machines/m_mac/spaces': ok({ ok: true }),
-            'POST /v1/spaces/s_cloud_personal/folders': ok({ id: 'bf_1', name: 'Personal', git: null }),
-            'POST /v1/spaces/s_cloud_personal/import': ok({ imported: 0 }),
-        });
-        const daemon = mockDaemon({
-            memberships: [
-                { backendId: LOCAL.backendId!, url: LOCAL.url, machineId: 'm_mac', pinnedCa: false },
-                { backendId: CLOUD_IN.backendId!, url: CLOUD_IN.url, machineId: 'm_mac', pinnedCa: false },
-            ],
-            links: [
-                { projectId: 'p_personal', backendId: LOCAL.backendId!, spaceId: 's_personal' },
-                { projectId: 'p_web', backendId: LOCAL.backendId!, spaceId: 's_web' },
-            ],
-        });
-        Object.assign(daemon.transport, {
-            getRootSnapshot: vi.fn(async () => ({
-                home: '/home/max',
-                projects: [
-                    {
-                        id: 'p_personal',
-                        name: 'Personal',
-                        personal: true,
-                        folders: [{ id: 'f1', path: '/Users/max/Clowdy/Personal' }],
-                        taskPrefix: 'PER',
-                        settings: {},
-                        createdAt: 0,
-                        position: 0,
-                    },
-                    {
-                        id: 'p_web',
-                        name: 'Website',
-                        folders: [{ id: 'f2', path: '/Users/max/website' }],
-                        taskPrefix: 'WEB',
-                        settings: {},
-                        createdAt: 0,
-                        position: 1,
-                    },
-                ],
-                cursor: 0,
-            })),
-        });
-
-        const rootStore = new RootStore(daemon.transport, {
-            storage: { getItem: () => null, setItem: () => undefined },
-        });
-        await rootStore.load();
-
-        const started = store().start(bridge, daemon.transport);
-        stop = started.stop;
-        await started.loaded;
-        await store().refreshWorker();
-
-        act(() =>
-            root.render(
-                <RootStoreProvider value={rootStore}>
-                    <Page />
-                </RootStoreProvider>
-            )
-        );
-        await settle();
-
-        expect(text(row('Clowdy Cloud'))).toContain("Some of your Spaces aren't synced with Clowdy Cloud");
-        await press(buttonNamed(row('Clowdy Cloud'), 'Select Spaces to sync'));
-        await settle();
-
-        const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
-        expect(dialog).not.toBeNull();
-        expect(dialog.textContent).toContain('Personal');
-        expect(dialog.textContent).toContain('Website');
-        expect(dialog.textContent).not.toContain('/tmp/website');
-        expect(buttonNamed(dialog, 'Sync 2 spaces')).toBeDefined();
-
-        const websiteBox = dialog.querySelector<HTMLInputElement>('input[aria-label="Website"]')!;
-        expect(websiteBox.checked).toBe(true);
-        await press(websiteBox);
-        expect(websiteBox.checked).toBe(false);
-
-        await press(buttonNamed(dialog, 'Sync 1 space'));
-        await settle();
-
-        expect(daemon.linkProjectToBackend).toHaveBeenCalledTimes(1);
-        expect(daemon.linkProjectToBackend).toHaveBeenCalledWith('p_personal', {
-            backendId: CLOUD_IN.backendId,
-            spaceId: 's_cloud_personal',
-        });
-        expect(toasts.success).toHaveBeenCalledWith({ message: 'Space synced with Clowdy Cloud' });
-        rootStore.dispose();
     });
 });

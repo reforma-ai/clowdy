@@ -1,0 +1,20 @@
+meta {
+  name: Get Space Memory Note
+  type: http
+  seq: 10
+}
+
+get {
+  url: {{baseUrl}}/v1/spaces/:space/memory/:note
+  body: none
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+  note: deploy-checklist
+}
+
+docs {
+Reads one Space memory note with its markdown `body`.
+}

@@ -12,7 +12,8 @@ import {
 import { createChat } from '../src/domain/chats';
 import { PullRequests } from '../src/git/nativePullRequest';
 import { admitInteractive } from '../src/http/interactive-socket';
-import { cleanTempDirs, git, Harness, ScriptEngine, scriptEngines, startHarness, waitFor } from './helpers';
+import { toolsFor } from '../src/runs/tools';
+import { cleanTempDirs, git, Harness, ScriptEngine, scriptEngines, startHarness, toolDeps, waitFor } from './helpers';
 
 afterAll(cleanTempDirs);
 
@@ -67,14 +68,21 @@ describe('chat pull requests', () => {
         const repo = h.openRepo();
         const root = createChat(h.store, { projectId: repo.id, title: 'Root chat' });
         const child = createChat(h.store, { projectId: repo.id, title: 'Child chat', parentChatId: root.id });
-        const { task } = h.ok('task.create', { projectId: repo.id, title: 'Implement change' });
-
-        h.ok('task.location.add', {
-            taskId: task.id,
+        const backend = await h.useTaskBackend(repo.id);
+        const task = await backend.create('Implement change');
+        const run = h.daemon.services.runs.createRun({
+            project: getProject(h.store.db, repo.id)!,
+            role: 'orchestrator',
             chatId: child.id,
-            path: repo.path,
-            prUrl: 'https://github.com/acme/car-rental/pull/77',
+            summary: 'Implement',
         });
+        const tool = toolsFor(toolDeps(h.daemon.services), run, 'default').find(
+            tool => tool.name === 'task_location_add'
+        )!;
+        await tool.execute(
+            { taskId: task.id, path: repo.path, prUrl: 'https://github.com/acme/car-rental/pull/77' },
+            new AbortController().signal
+        );
 
         const links = listChatPullRequestLinks(h.store.db, root.id);
         expect(links).toHaveLength(1);
@@ -111,6 +119,7 @@ describe('chat pull requests', () => {
             read: async () => ({ isRepository: true as const, access: 'ready' as const }),
             readHistory: async () => ({ branch: 'feat/mr-19', access: 'ready' as const, pullRequests: [] }),
             forget: async () => {},
+            stop: () => {},
         } as unknown as PullRequests;
         const h = await startHarness({}, { pullRequests });
         harnesses.push(h);

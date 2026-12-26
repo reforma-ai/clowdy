@@ -10,8 +10,8 @@ import { BackendService } from './service';
 import { consentUrl, DesktopSignIn } from './signIn';
 import { ConnectionStore } from './store';
 
+import type { DaemonCall } from '../localProcess';
 import type { SecureStorage } from '../remote/directSecrets';
-import type { DaemonCall } from './localBackend';
 
 const ISSUED = `issued_${'abcdefghij'.repeat(4)}`;
 const ISSUED_AGAIN = `again_${'abcdefghij'.repeat(4)}`;
@@ -181,7 +181,7 @@ const shortWait = (_ms: number, signal: AbortSignal) =>
         });
     });
 
-async function service(options: { localBackendId?: string; cloudUrl?: string; previousCloudUrl?: string } = {}) {
+async function service(options: { cloudUrl?: string; previousCloudUrl?: string } = {}) {
     const store = new ConnectionStore(dir);
     const secrets = new BackendSecrets(path.join(dir, 'secrets'), storage);
     const opened: string[] = [];
@@ -212,15 +212,6 @@ async function service(options: { localBackendId?: string; cloudUrl?: string; pr
         ...(options.cloudUrl && { cloud: { url: options.cloudUrl } }),
         daemon: async () => daemon,
         pool: new BackendPool(),
-        startLocal: async () =>
-            options.localBackendId
-                ? {
-                      kind: 'running',
-                      launched: false,
-                      endpoint: { backendId: options.localBackendId, port: 1, url: 'http://127.0.0.1:1', pid: 1 },
-                      credentials: { token: `local_${'x'.repeat(30)}`, userId: 'u0', userName: 'Me' },
-                  }
-                : { kind: 'unavailable', detail: 'No local backend' },
         openBrowser: async url => void opened.push(url),
         wait: shortWait,
     });
@@ -367,14 +358,6 @@ describe('browser sign-in', () => {
 
         await expect(instance.signIn({ name: 'Team', url: fake.url })).rejects.toThrow('expired or was refused');
         expect(store.list()).toEqual([]);
-    });
-
-    test("refuses this computer's own backend before opening the browser", async () => {
-        const { instance, opened } = await service({ localBackendId: 'remote-backend' });
-
-        await expect(instance.signIn({ name: 'Team', url: fake.url })).rejects.toThrow("this computer's own backend");
-        expect(opened).toEqual([]);
-        expect(desktopRoutes().map(request => request.url)).toEqual(['/auth/desktop/start', '/auth/desktop/cancel']);
     });
 
     test('refuses an address that is not an https or loopback origin, before any request', async () => {
@@ -612,13 +595,6 @@ describe('browser sign-in', () => {
         await expect(instance.signIn({ connectionId: connection.id })).rejects.toThrow('another backend');
         expect(opened).toEqual([]);
         expect(desktopRoutes().at(-1)?.url).toBe('/auth/desktop/cancel');
-    });
-
-    test('the local connection has no sign-in or sign-out', async () => {
-        const { instance } = await service();
-
-        await expect(instance.signIn({ connectionId: 'local' })).rejects.toThrow('needs no sign-in');
-        await expect(instance.signOut('local')).rejects.toThrow('needs no sign-in');
     });
 
     test('a backend without the browser routes says so', async () => {

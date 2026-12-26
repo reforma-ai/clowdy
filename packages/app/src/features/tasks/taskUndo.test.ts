@@ -188,7 +188,7 @@ describe('what is recorded', () => {
         await edit(update('t-26', { references: [price] }));
 
         expect(task('t-26').references).toEqual([price]);
-        expect(stack.entries.map(entry => entry.label)).toEqual(['References of CAR-26 changed']);
+        expect(stack.entries.map(entry => entry.label)).toEqual(['Outputs of CAR-26 changed']);
 
         await stack.undoLatest(FIXTURE_PROJECT_ID);
         await settle();
@@ -224,7 +224,7 @@ describe('what is recorded', () => {
         await edit(update('t-26', { references: [price] }));
         await edit(update('t-26', { references: [{ ...price }] }));
 
-        expect(stack.entries.map(entry => entry.label)).toEqual(['References of CAR-26 changed']);
+        expect(stack.entries.map(entry => entry.label)).toEqual(['Outputs of CAR-26 changed']);
     });
 
     it('records the first labels of a task with [] as the previous list, and the undo takes them all off', async () => {
@@ -453,6 +453,17 @@ describe('what an undo checks', () => {
         expect(sent).toEqual([]);
         expect(task('t-26').references).toEqual([price, docs]);
         expect(toasts.error).toHaveBeenCalledWith({ message: 'CAR-26 changed since, so this cannot be undone' });
+    });
+
+    it('refuses to put back a link whose title was changed since', async () => {
+        const url = 'https://github.com/acme/app/pull/7';
+
+        await edit(update('t-26', { references: [{ kind: 'url', url }] }));
+        await daemon.command({ type: 'task.update', taskId: 't-26', references: [{ kind: 'url', url, title: 'Fix' }] });
+        await settle();
+
+        expect(await stack.undoLatest(FIXTURE_PROJECT_ID)).toBe(false);
+        expect(task('t-26').references).toEqual([{ kind: 'url', url, title: 'Fix' }]);
     });
 
     it('refuses to put back a parent that was changed since, and does not touch the task', async () => {

@@ -1,5 +1,5 @@
 import { defaultAutopilotPolicy, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
-import { autorun } from 'mobx';
+import { autorun, runInAction } from 'mobx';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createUnavailableTransport } from '../daemon/config';
@@ -15,7 +15,9 @@ import { TransportError } from '../daemon/transport';
 import { Backends } from '../features/backends/backendsStore';
 import { keyOf } from '../features/backends/sharedSpaceDirectory';
 import { BackendTaskSource } from '../features/backends/taskSource';
-import { LOCAL, mockBackends, ok, TEAM_BACKEND } from '../features/backends/testing';
+import { mockBackends, ok, TEAM_BACKEND } from '../features/backends/testing';
+import { remoteEnvironments } from '../features/remote/remoteStore';
+import { BUILD, mockBridge } from '../features/remote/testing';
 import { ProjectState } from './ProjectState';
 import { BANNER_DELAY_MS, ENROLLED_OFFLINE_STALE_MS, FEED_RECOVERY_MS, RootStore } from './RootStore';
 
@@ -47,6 +49,52 @@ afterEach(() => {
 });
 
 describe('RootStore', () => {
+    it('loads, switches local Spaces and sends while a device never answers', async () => {
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        const root = new RootStore(new FixtureTransport(), {
+            storage: memoryStorage(),
+            ensureWorkspace: async () => {
+                await gate;
+                return {
+                    daemonId: 'enrolled:scratch:absent',
+                    url: 'http://127.0.0.1:1',
+                    token: 'scratch',
+                    status: 'offline',
+                    backendTunnel: true,
+                };
+            },
+        });
+        const connecting = root.openEnrolledDaemon({ connectionId: 'scratch', machineId: 'absent' });
+        try {
+            await root.load();
+            await settle();
+            expect(root.selectedProject?.status).toBe('ready');
+            root.selectProject(FIXTURE_EMPTY_PROJECT_ID, { instant: true });
+            await settle();
+            const made = await root.command({
+                type: 'chat.create',
+                projectId: FIXTURE_EMPTY_PROJECT_ID,
+                title: 'Local work',
+            });
+            await settle();
+            const chat = [...root.selectedProject!.chats.values()].find(chat => chat.title === 'Local work')!;
+            const sent = await root.command({ type: 'chat.send', chatId: chat.id, text: 'Continue locally' });
+            expect({ phase: root.phase, selected: root.selectedProjectId, made: made.ok, sent: sent.ok }).toEqual({
+                phase: 'ready',
+                selected: FIXTURE_EMPTY_PROJECT_ID,
+                made: true,
+                sent: true,
+            });
+        } finally {
+            release();
+            await connecting;
+            root.dispose();
+        }
+    });
+
     it("shows a project's screen only once the projects are loaded, the selected project has arrived, and Settings is shut", async () => {
         const root = new RootStore(new FixtureTransport(), { storage: memoryStorage() });
 
@@ -246,11 +294,11 @@ describe('RootStore', () => {
         root.dispose();
     });
 
-    it('uses the local backend for a new local Space, without falling back when unavailable', async () => {
+    it('makes a new Space on the account that is signed in, and adds nothing while it cannot be reached', async () => {
         const base = new FixtureTransport();
         const command = vi.fn(base.command.bind(base));
         const backends = new Backends();
-        const bridge = mockBackends([LOCAL], {
+        const bridge = mockBackends([TEAM_BACKEND], {
             'GET /v1/teams': ok([{ id: 'personal', name: 'Personal' }]),
             'POST /v1/spaces': ok({ id: 'new', teamId: 'personal', name: 'Garden' }),
             'POST /v1/machines/local_machine/spaces': ok({}),
@@ -259,7 +307,7 @@ describe('RootStore', () => {
             command,
             getBackendWorker: async () => ({
                 memberships: [
-                    { backendId: 'backend_local', url: LOCAL.url, machineId: 'local_machine', pinnedCa: false },
+                    { backendId: 'backend_team', url: TEAM_BACKEND.url, machineId: 'local_machine', pinnedCa: false },
                 ],
                 links: [],
             }),
@@ -271,7 +319,7 @@ describe('RootStore', () => {
         expect(command).toHaveBeenCalledWith(
             expect.objectContaining({
                 type: 'project.add',
-                backend: { backendId: 'backend_local', spaceId: 'new' },
+                backend: { backendId: 'backend_team', spaceId: 'new' },
             })
         );
         command.mockClear();
@@ -1370,6 +1418,172 @@ describe('RootStore resync', () => {
             expect(root.daemons.entryOf(peer.daemonId)?.status).toBe('connected');
             expect(root.enrolled.get(peer.daemonId)?.phase).toBe('ready');
         } finally {
+            root.dispose();
+        }
+    });
+
+    it('merges paired SSH and Cloud machines in availableCreateMachines and spaceMachineChoices via remoteMachineIds', async () => {
+        const sshMachine = {
+            id: 'machine_ssh',
+            name: 'Docker 2',
+            ownerUserId: 'usr_1',
+            platform: 'linux' as const,
+            arch: 'arm64' as const,
+            capabilities: null,
+            online: true,
+            lastSeenAt: null,
+            workspace: { access: 'owner' as const },
+        };
+        const cloudMachine = { ...sshMachine, id: 'machine_cloud' };
+        const otherMachine = { ...sshMachine, id: 'machine_other' };
+        const backends = new Backends();
+        const connection = { user: { id: 'usr_1', name: 'Owner' }, ca: null, status: 'connected' as const };
+        backends.connections = [
+            {
+                ...connection,
+                id: 'cloud',
+                kind: 'remote',
+                name: 'Cloud',
+                backendId: 'backend_cloud',
+                url: 'https://cloud.example',
+            },
+            {
+                ...connection,
+                id: 'home',
+                kind: 'remote',
+                name: 'Home server',
+                backendId: 'backend_home',
+                url: 'https://home.example',
+            },
+        ];
+        backends.directories.set('home', { machines: [sshMachine], teams: [] });
+        backends.directories.set('cloud', { machines: [cloudMachine, otherMachine], teams: [] });
+
+        const remote = remoteEnvironments.start(
+            mockBridge({
+                environments: [
+                    {
+                        ...BUILD,
+                        name: 'Docker 2',
+                        remoteMachineIds: { backend_home: 'machine_ssh', backend_cloud: 'machine_cloud' },
+                    },
+                ],
+                statuses: {},
+            })
+        );
+        await remote.loaded;
+
+        const root = new RootStore(new FixtureTransport(), { storage: memoryStorage(), backends });
+        try {
+            await root.load();
+
+            expect(root.availableCreateMachines().map(m => m.daemonId)).toEqual([
+                'local',
+                'enrolled:cloud:machine_cloud',
+                'enrolled:cloud:machine_other',
+            ]);
+            expect(
+                root.availableCreateMachines({ preferredDaemonId: 'enrolled:home:machine_ssh' }).map(m => m.daemonId)
+            ).toEqual(['local', 'enrolled:home:machine_ssh', 'enrolled:cloud:machine_other']);
+
+            expect(root.spaceMachineChoices(FIXTURE_PROJECT_ID).map(c => c.daemonId)).toEqual([
+                'local',
+                'enrolled:cloud:machine_cloud',
+                'enrolled:cloud:machine_other',
+            ]);
+
+            // Removing the other connection keeps the saved machineId resolvable to the paired SSH environment.
+            expect(root.deviceIdentityKey(undefined, 'machine_ssh')).toBe(`ssh:${BUILD.id}`);
+
+            // When the Cloud route is offline and unlinked, spaceMachineChoices falls back to the online SSH route.
+            backends.directories.set('cloud', {
+                machines: [{ ...cloudMachine, online: false }, otherMachine],
+                teams: [],
+            });
+            expect(root.spaceMachineChoices(FIXTURE_PROJECT_ID).map(c => c.daemonId)).toEqual([
+                'local',
+                'enrolled:home:machine_ssh',
+                'enrolled:cloud:machine_other',
+            ]);
+
+            // Online routes always beat offline linked routes, regardless of which side is offline.
+            const spaceId = 'space_local_1';
+            const localLink = { projectId: FIXTURE_PROJECT_ID, backendId: 'backend_home', spaceId };
+            const spyLinks = vi
+                .spyOn(backends, 'linkOf')
+                .mockImplementation(id => (id === FIXTURE_PROJECT_ID ? localLink : undefined));
+            try {
+                const setPeer = (daemonId: string, connectionId: string, machineId: string, online: boolean) => {
+                    const peerTransport = new FixtureTransport();
+                    runInAction(() => {
+                        root.daemons.entries.set(daemonId, {
+                            daemonId,
+                            kind: 'enrolled',
+                            connectionId,
+                            machineId,
+                            backendId: 'backend_home',
+                            transport: peerTransport,
+                            status: online ? 'connected' : 'offline',
+                        });
+                        root.enrolled.set(daemonId, {
+                            daemonId,
+                            machineId,
+                            spaceLinks: [{ projectId: 'remote_prj', backendId: 'backend_home', spaceId }],
+                            projects: [
+                                {
+                                    id: 'remote_prj',
+                                    name: 'Remote',
+                                    folders: [],
+                                    settings: {},
+                                    createdAt: 1,
+                                    position: 0,
+                                },
+                            ],
+                            states: new Map(),
+                            transport: peerTransport,
+                            offlineStale: !online,
+                        } as never);
+                    });
+                };
+
+                // The Space is on the home server: a machine reached through another account cannot run it, also while its own one is offline.
+                runInAction(() => {
+                    backends.directories.set('cloud', { machines: [cloudMachine], teams: [] });
+                    backends.directories.set('home', { machines: [{ ...sshMachine, online: false }], teams: [] });
+                });
+                setPeer('enrolled:home:machine_ssh', 'home', 'machine_ssh', false);
+                expect(root.spaceMachineChoices(FIXTURE_PROJECT_ID).map(c => c.daemonId)).toEqual([
+                    'local',
+                    'enrolled:home:machine_ssh',
+                ]);
+
+                // Cloud offline & linked vs SSH online & unlinked -> picks online SSH route.
+                runInAction(() => {
+                    root.enrolled.clear();
+                    root.daemons.entries.delete('enrolled:home:machine_ssh');
+                });
+                setPeer('enrolled:cloud:machine_cloud', 'cloud', 'machine_cloud', false);
+                runInAction(() => {
+                    backends.directories.set('cloud', { machines: [{ ...cloudMachine, online: false }], teams: [] });
+                    backends.directories.set('home', { machines: [sshMachine], teams: [] });
+                });
+                expect(root.spaceMachineChoices(FIXTURE_PROJECT_ID).map(c => c.daemonId)).toEqual([
+                    'local',
+                    'enrolled:home:machine_ssh',
+                ]);
+
+                // Cloud offline & linked vs SSH online & linked -> picks online SSH route.
+                setPeer('enrolled:home:machine_ssh', 'home', 'machine_ssh', true);
+                expect(root.spaceMachineChoices(FIXTURE_PROJECT_ID).map(c => c.daemonId)).toEqual([
+                    'local',
+                    'enrolled:home:machine_ssh',
+                ]);
+            } finally {
+                spyLinks.mockRestore();
+            }
+        } finally {
+            remote.stop();
+            await remoteEnvironments.start(undefined).loaded;
             root.dispose();
         }
     });

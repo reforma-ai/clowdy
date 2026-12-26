@@ -1,0 +1,21 @@
+meta {
+  name: List Browser Sessions (Auth)
+  type: http
+  seq: 25
+}
+
+get {
+  url: {{baseUrl}}/auth/sessions
+  body: none
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Cookie: {{sessionCookie}}
+  x-clowdy-proof: {{browserProof}}
+}
+
+docs {
+Lists active browser sessions for the signed-in web user.
+}

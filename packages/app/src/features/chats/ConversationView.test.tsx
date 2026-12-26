@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import * as m from '@clowdy/i18n/messages';
 import { runInAction } from 'mobx';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -7,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFixtureData } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
+import { ConversationHeader } from './ConversationHeader';
 import { ConversationView } from './ConversationView';
 
 import type { Run } from '@clowdy/protocol';
@@ -220,6 +222,185 @@ describe('ConversationView, the live line', () => {
     const resting = (): Run => ({ ...runOf('r-na-02'), status: 'waiting_background' });
     const line = 'Waiting for background work…';
 
+    it('replaces the working line with a live checklist and restores it when the checklist clears', async () => {
+        const run = runOf('r-orch-1');
+        const stream = await streamOf(run.id);
+        runInAction(() => stream.truncate(0));
+        const group = () =>
+            container.querySelector(`[role="group"][aria-label="${m.desktop_conversation_work_progress()}"]`);
+        const working = () =>
+            container.querySelector(`[role="status"][aria-label="${m.desktop_conversation_working()}"]`);
+        const first = { title: 'Implement the change', status: 'in_progress' } as const;
+        const second = { title: 'Verify the change', status: 'pending' } as const;
+
+        await draw({ run, stream });
+        expect(working()).not.toBeNull();
+
+        await draw({ run: { ...run, workPlan: { steps: [first, second] } }, stream });
+        const checklist = group();
+        const banners = container.querySelector('[data-testid="banners"]');
+        const composer = container.querySelector('[data-testid="bottom"]');
+        expect(banners?.nextElementSibling).toBe(checklist);
+        expect(composer && checklist?.compareDocumentPosition(composer)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+        const toggle = checklist?.querySelector<HTMLButtonElement>('button[aria-expanded]');
+        expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+        expect(toggle?.textContent).toContain(first.title);
+        expect(working()).toBeNull();
+        await act(async () => toggle?.click());
+        expect(group()?.querySelector('[role="grid"]')?.textContent).toContain(second.title);
+
+        await draw({
+            run: {
+                ...run,
+                workPlan: {
+                    steps: [
+                        { ...first, status: 'completed' },
+                        { ...second, status: 'in_progress' },
+                    ],
+                },
+            },
+            stream,
+        });
+        expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+        expect(group()?.querySelector('[aria-current="step"]')?.textContent).toContain(second.title);
+
+        await draw({ run: { ...run, workPlan: { steps: [] } }, stream });
+        expect(group()).toBeNull();
+        expect(working()).not.toBeNull();
+    });
+
+    it('shows activeTitle in the collapsed header plus explanation, priority, and description when expanded', async () => {
+        const run = runOf('r-orch-1');
+        const stream = await streamOf(run.id);
+        runInAction(() => stream.truncate(0));
+        const group = () =>
+            container.querySelector(`[role="group"][aria-label="${m.desktop_conversation_work_progress()}"]`);
+
+        await draw({
+            run: {
+                ...run,
+                workPlan: {
+                    explanation: 'Validating provider checklists',
+                    steps: [
+                        {
+                            id: 's-1',
+                            title: 'Run tests',
+                            activeTitle: 'Running tests',
+                            status: 'in_progress',
+                            priority: 'high',
+                            description: 'Check mapper and UI specs',
+                        },
+                        {
+                            id: 's-1',
+                            title: 'Verify build',
+                            status: 'pending',
+                        },
+                    ],
+                },
+            },
+            stream,
+        });
+
+        const toggle = group()?.querySelector<HTMLButtonElement>('button[aria-expanded]');
+        expect(toggle?.textContent).toContain('Running tests');
+
+        await act(async () => toggle?.click());
+        expect(group()?.textContent).toContain('Validating provider checklists');
+        expect(group()?.textContent).toContain('Run tests');
+        expect(group()?.textContent).toContain('Verify build');
+        expect(group()?.textContent).toContain('Check mapper and UI specs');
+        expect(group()?.querySelector('[role="grid"] [slot="label"] [role="img"][aria-label]')).not.toBeNull();
+        expect(group()?.querySelector('[role="grid"] [slot="endAffix"] [role="img"][aria-label]')).toBeNull();
+        expect(group()?.querySelector('[role="grid"]')?.hasAttribute('data-interactive')).toBe(false);
+        const expandedPills = [...(group()?.querySelectorAll<HTMLElement>('[role="grid"] [data-shape="pill"]') ?? [])];
+        expect(expandedPills.map(pill => pill.dataset.tone)).toEqual(['accent', 'neutral']);
+        expect(expandedPills.every(pill => pill.querySelector('svg') === null)).toBe(true);
+    });
+
+    it('keeps the checklist visible after the run finishes without duplicating child-agent status', async () => {
+        const plan = {
+            steps: [
+                {
+                    title: 'Run the integration checks',
+                    activeTitle: 'Running the integration checks',
+                    status: 'in_progress' as const,
+                },
+                { title: 'Report results', status: 'pending' as const },
+            ],
+        };
+        const run: Run = { ...runOf('r-orch-1'), workPlan: plan };
+        const stream = await streamOf(run.id);
+        const review = {
+            ...runOf('r-na-02'),
+            summary: 'Review the integration changes',
+            activeSince: Date.now(),
+        };
+        const group = () =>
+            container.querySelector(`[role="group"][aria-label="${m.desktop_conversation_work_progress()}"]`);
+        await act(async () => runInAction(() => store.selectedProject!.runs.set(review.id, review)));
+
+        await draw({ run, stream });
+        expect(group()?.textContent).not.toContain(review.summary);
+        expect(group()?.querySelector('button[aria-expanded]')?.textContent).toContain(
+            'Running the integration checks'
+        );
+
+        await draw({
+            run: {
+                ...run,
+                status: 'succeeded',
+                finishedAt: Date.now(),
+                workPlan: {
+                    steps: [
+                        { title: 'Run the integration checks', status: 'completed' },
+                        { title: 'Report results', status: 'completed' },
+                    ],
+                },
+            },
+            stream,
+        });
+        expect(group()?.querySelector('button[aria-expanded]')?.textContent).toContain(
+            m.desktop_conversation_work_progress_all_set()
+        );
+        expect(group()?.querySelector('button[aria-expanded]')?.textContent).not.toContain(
+            m.desktop_conversation_work_progress_completed({ completed: 2, total: 2 })
+        );
+        const segments = [...(group()?.querySelectorAll<HTMLElement>('[role="img"][data-status]') ?? [])];
+        expect(segments.map(segment => segment.dataset.status)).toEqual(['completed', 'completed']);
+        expect(segments[0]?.getAttribute('aria-label')).toBe(
+            `Run the integration checks, ${m.desktop_conversation_done()}`
+        );
+
+        await act(async () => segments[0]?.click());
+        expect(group()?.querySelector('button[aria-expanded]')?.getAttribute('aria-expanded')).toBe('true');
+        const pills = [...(group()?.querySelectorAll<HTMLElement>('[role="grid"] [data-shape="pill"]') ?? [])];
+        expect(pills.map(pill => pill.dataset.tone)).toEqual(['success', 'success']);
+
+        await act(async () => {
+            document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
+            segments[0]?.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+        });
+        await vi.waitFor(() => {
+            const tip = document.querySelector('[role="tooltip"]');
+            expect(tip?.textContent).toContain('Run the integration checks');
+            const tipPill = tip?.querySelector<HTMLElement>('[data-shape="pill"]');
+            expect(tipPill?.textContent).toBe(m.desktop_conversation_done());
+            expect(tipPill?.dataset.tone).toBe('success');
+        });
+
+        await draw({
+            run: { ...run, status: 'queued', statusReason: 'Waiting for a free slot' },
+            stream,
+        });
+        expect(group()?.querySelector('button[aria-expanded]')?.textContent).toContain(
+            m.desktop_conversation_work_progress()
+        );
+        expect(text()).toContain('Waiting for a free slot');
+
+        await draw({ run: { ...run, status: 'queued', workPlan: undefined }, stream });
+        expect(group()).toBeNull();
+    });
+
     it('says that a run rests for its background work when the page was given the words, and does not when it was not', async () => {
         await draw({ run: resting(), stream: await streamOf('r-na-02'), backgroundLine: line });
         await draw({ run: resting(), stream: await streamOf('r-na-02'), backgroundLine: line });
@@ -379,5 +560,93 @@ describe('ConversationView, the idle line', () => {
         await draw({ run: runOf('r-orch-1'), stream: await streamOf('r-orch-1') });
 
         expect(idle()).toBeNull();
+    });
+});
+
+describe('ConversationView, jump to last prompt header integration', () => {
+    const box = (top: number, height: number): DOMRect => ({
+        top,
+        bottom: top + height,
+        left: 0,
+        right: 0,
+        width: 0,
+        height,
+        x: 0,
+        y: top,
+        toJSON: () => ({}),
+    });
+
+    it('shows the header button when the user prompt scrolls above the stream and scrolls to it on press', async () => {
+        const stream = await streamOf('r-orch-1');
+        const chat = store.selectedProject!.chats.get('c-1')!;
+        const lastHumanPrompt = stream.items.findLast(
+            candidate => candidate.body.kind === 'user' && !candidate.body.from
+        )!;
+
+        await act(async () =>
+            reactRoot.render(
+                <RootStoreProvider value={store}>
+                    <ConversationView
+                        run={runOf('r-orch-1')}
+                        stream={stream}
+                        links={links}
+                        top={<ConversationHeader chat={chat} />}
+                        bottom={<div data-testid="bottom">The box</div>}
+                    />
+                </RootStoreProvider>
+            )
+        );
+
+        const scroll = container.querySelector<HTMLElement>('[data-stick-at-bottom]')!;
+        const prompt = container.querySelector<HTMLElement>(`[data-turn="${lastHumanPrompt.id}"]`)!;
+        let promptTop = 20;
+        scroll.getBoundingClientRect = () => box(100, 400);
+        prompt.getBoundingClientRect = () => box(promptTop, 40);
+
+        const jumpButton = () =>
+            [...container.querySelectorAll('button')].find(button => button.textContent === 'Jump to last prompt') ??
+            null;
+
+        expect(jumpButton()).toBeNull();
+
+        await act(async () => void scroll.dispatchEvent(new Event('scroll')));
+
+        const button = jumpButton();
+        expect(button).not.toBeNull();
+
+        scroll.scrollTop = 200;
+        const scrolled = vi.spyOn(scroll, 'scrollTo');
+        await act(async () => button!.click());
+        expect(scrolled).toHaveBeenLastCalledWith({ top: 104, behavior: 'auto' });
+
+        promptTop = 116;
+        await act(async () => void scroll.dispatchEvent(new Event('scroll')));
+        expect(jumpButton()).toBeNull();
+
+        // When the stream unmounts (e.g. switching to a loading state), the header button resets to hidden.
+        promptTop = 20;
+        await act(async () => void scroll.dispatchEvent(new Event('scroll')));
+        expect(jumpButton()).not.toBeNull();
+
+        await act(async () => {
+            runInAction(() => {
+                stream.truncate(0);
+                stream.status = 'loading';
+            });
+        });
+        await act(async () =>
+            reactRoot.render(
+                <RootStoreProvider value={store}>
+                    <ConversationView
+                        run={runOf('r-orch-1')}
+                        stream={stream}
+                        links={links}
+                        top={<ConversationHeader chat={chat} />}
+                        bottom={<div data-testid="bottom">The box</div>}
+                    />
+                </RootStoreProvider>
+            )
+        );
+        expect(jumpButton()).toBeNull();
     });
 });

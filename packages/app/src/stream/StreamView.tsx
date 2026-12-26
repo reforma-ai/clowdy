@@ -35,7 +35,7 @@ import { captureScrollPosition, LATEST_THRESHOLD, restoreScrollPosition, type Sc
 import { ToolGroup } from './ToolGroup';
 import { TurnRail } from './TurnRail';
 import { classifyTool } from './toolView';
-import { turnMarks } from './turnMarks';
+import { scrollStreamToTurn, turnMarks } from './turnMarks';
 import { forkPointId, hasMessageActions, type StreamBlock, streamBlocks } from './turns';
 import { ViewedImages } from './ViewedImages';
 import { WorkingLine } from './WorkingLine';
@@ -88,6 +88,7 @@ export interface StreamEditing {
 /** An explicit request to follow new messages, for example when the person sends one. */
 export interface StreamViewHandle {
     followLatest: () => void;
+    scrollToLastPrompt: () => void;
 }
 
 export interface StreamViewProps {
@@ -99,6 +100,8 @@ export interface StreamViewProps {
     /** Reveal a referenced message after the stream and any collapsed work have mounted. */
     revealMessage?: string;
     onMessageRevealed?: (found: boolean) => void;
+    /** Reports whether the person's latest prompt has scrolled above the top of the stream. */
+    onCanJumpToLastPromptChange?: (canJump: boolean) => void;
     /** Live user messages which should animate once when shown. */
     entranceIds?: readonly string[];
     onEntrancesShown?: (ids: readonly string[]) => void;
@@ -117,6 +120,8 @@ export interface StreamViewProps {
      * work) instead of working. With `true`, the live line can preview a running tool in the last group or a command still running after the agent wrote.
      */
     working?: boolean | string;
+    /** Hide generic working feedback when a live checklist is visible. Running commands can still be previewed. */
+    showWorkingPlaceholder?: boolean;
     /** A usage limit that will resume: shown in the conversation until the run continues. */
     waitingNotice?: string;
     waitingUntil?: number;
@@ -188,6 +193,7 @@ export const StreamView = observer(function StreamView({
     questionOpen = false,
     active = false,
     working,
+    showWorkingPlaceholder = true,
     waitingNotice,
     waitingUntil,
     onAnswer,
@@ -202,6 +208,7 @@ export const StreamView = observer(function StreamView({
     idleNoticeAfter,
     revealMessage,
     onMessageRevealed,
+    onCanJumpToLastPromptChange,
     ref,
 }: StreamViewProps) {
     const cutoff = useMemo(() => {
@@ -238,6 +245,18 @@ export const StreamView = observer(function StreamView({
     const surfaceInsetRef = useRef(surfaceInset);
     surfaceInsetRef.current = surfaceInset;
     const [initialPosition] = useState(() => scrollMemory?.read());
+    const readingPosition = useRef(initialPosition);
+    const readingPositionRecorded = useRef(false);
+    useEffect(() => {
+        const scroll = scroller.current;
+        if (!scroll || !scrollMemory) return;
+        const remember = () => {
+            readingPosition.current = captureScrollPosition(scroll, surfaceInsetRef.current);
+            readingPositionRecorded.current = true;
+        };
+        scroll.addEventListener('scroll', remember, { passive: true });
+        return () => scroll.removeEventListener('scroll', remember);
+    }, [scrollMemory]);
     const openQuestionId = openQuestion(items)?.questionId;
     const hasOpenQuestion = Boolean(
         questionOpen || (openQuestionId !== undefined && (onAnswer !== undefined || onAnswerQuestions !== undefined))
@@ -338,15 +357,49 @@ export const StreamView = observer(function StreamView({
             scroll.removeEventListener('pointerdown', cancelOnUserGesture);
         };
     }, [hasOpenQuestion, openQuestionId]);
-    useImperativeHandle(ref, () => ({ followLatest: () => scrollToBottom({ animation: 'instant' }) }), [
-        scrollToBottom,
-    ]);
+    const latestPromptId = useMemo(
+        () => items.findLast(item => item.body.kind === 'user' && !item.body.from)?.id,
+        [items]
+    );
+    const lastCanJumpRef = useRef(false);
+    const onCanJumpChangeRef = useRef(onCanJumpToLastPromptChange);
+    onCanJumpChangeRef.current = onCanJumpToLastPromptChange;
+
+    const reportCanJump = useCallback((next: boolean) => {
+        if (lastCanJumpRef.current === next) return;
+        lastCanJumpRef.current = next;
+        onCanJumpChangeRef.current?.(next);
+    }, []);
+
+    useEffect(() => () => reportCanJump(false), [reportCanJump]);
+
+    const scrollToLastPrompt = useCallback(() => {
+        const scroll = scroller.current;
+        if (!scroll || !latestPromptId) return;
+        stopScroll();
+        scrollStreamToTurn(scroll, latestPromptId);
+    }, [latestPromptId, stopScroll]);
+
+    useImperativeHandle(
+        ref,
+        () => ({
+            followLatest: () => scrollToBottom({ animation: 'instant' }),
+            scrollToLastPrompt,
+        }),
+        [scrollToBottom, scrollToLastPrompt]
+    );
     const scrollRef = useCallback(
         (node: HTMLDivElement | null) => {
             const previous = scroller.current;
 
             if (previous && !node && previous.clientHeight > 0) {
-                scrollMemory?.write(captureScrollPosition(previous, surfaceInsetRef.current));
+                // React may already have removed code/text descendants when the container ref detaches.
+                // Use the last intact layout rather than measuring that partially dismantled conversation.
+                scrollMemory?.write(
+                    readingPositionRecorded.current
+                        ? readingPosition.current
+                        : captureScrollPosition(previous, surfaceInsetRef.current)
+                );
             }
             if (node && initialPosition) restoreScrollPosition(node, initialPosition);
             scroller.current = node;
@@ -354,6 +407,49 @@ export const StreamView = observer(function StreamView({
         },
         [initialPosition, scrollMemory, stickScrollRef]
     );
+    useLayoutEffect(() => {
+        const scroll = scroller.current;
+        if (!scroll || !initialPosition) return;
+        let cancelled = false;
+        let timer: number | undefined;
+        let left: { top: number; height: number; view: number } | undefined;
+        const cancel = () => {
+            cancelled = true;
+            observer.disconnect();
+            window.clearTimeout(timer);
+        };
+        const align = () => {
+            if (cancelled) return;
+            restoreScrollPosition(scroll, initialPosition);
+            left = { top: scroll.scrollTop, height: scroll.scrollHeight, view: scroll.clientHeight };
+        };
+        // A jump (to a prompt, a search result, the latest message) moves the conversation while its size stays. A move that comes with another size is the browser's, which keeps
+        // what is on the screen in place as the content above it grows.
+        const jumped = () => {
+            if (!left || scroll.scrollHeight !== left.height || scroll.clientHeight !== left.view) return;
+            if (Math.abs(scroll.scrollTop - left.top) > 1) cancel();
+        };
+        const observer = new ResizeObserver(align);
+        // Lazy syntax highlighting can change earlier code heights after the container ref first restores its anchor.
+        // Keep that anchor through initial layout, and hand control back immediately on any user gesture.
+        observer.observe(scroll);
+        if (scroll.firstElementChild) observer.observe(scroll.firstElementChild);
+        scroll.addEventListener('wheel', cancel, { passive: true });
+        scroll.addEventListener('touchstart', cancel, { passive: true });
+        scroll.addEventListener('pointerdown', cancel, { passive: true });
+        window.addEventListener('keydown', cancel);
+        scroll.addEventListener('scroll', jumped, { passive: true });
+        align();
+        timer = window.setTimeout(cancel, 300);
+        return () => {
+            cancel();
+            scroll.removeEventListener('wheel', cancel);
+            scroll.removeEventListener('touchstart', cancel);
+            scroll.removeEventListener('pointerdown', cancel);
+            window.removeEventListener('keydown', cancel);
+            scroll.removeEventListener('scroll', jumped);
+        };
+    }, [initialPosition]);
     const olderPosition = useRef<ReturnType<typeof captureScrollPosition>>(undefined);
     useLayoutEffect(() => {
         if (!history?.loading && olderPosition.current && scroller.current) {
@@ -376,6 +472,41 @@ export const StreamView = observer(function StreamView({
     const childCalls = childCallsRef.current;
     const marks = useMemo(() => turnMarks(items), [items]);
     const blocks = useMemo(() => streamBlocks(items, active, childCalls), [items, active, childCalls]);
+    const trackPromptJump = onCanJumpToLastPromptChange !== undefined;
+
+    useEffect(() => {
+        const scroll = scroller.current;
+        if (!trackPromptJump || !scroll || !latestPromptId) {
+            reportCanJump(false);
+            return;
+        }
+
+        const read = () => {
+            const message = scroll.querySelector<HTMLElement>(`[data-turn="${CSS.escape(latestPromptId)}"]`);
+            if (!message) {
+                reportCanJump(false);
+                return;
+            }
+            const scrollRect = scroll.getBoundingClientRect();
+            const messageRect = message.getBoundingClientRect();
+            if (scrollRect.height === 0 && messageRect.height === 0) {
+                reportCanJump(false);
+                return;
+            }
+            reportCanJump(messageRect.top < scrollRect.top);
+        };
+
+        read();
+        scroll.addEventListener('scroll', read, { passive: true });
+        const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(read);
+        observer?.observe(scroll);
+        if (scroll.firstElementChild) observer?.observe(scroll.firstElementChild);
+
+        return () => {
+            scroll.removeEventListener('scroll', read);
+            observer?.disconnect();
+        };
+    }, [latestPromptId, editing?.itemId, trackPromptJump, reportCanJump]);
     useEffect(() => {
         if (!revealMessage) return;
         const scroll = scroller.current;
@@ -434,7 +565,7 @@ export const StreamView = observer(function StreamView({
             : undefined;
     // A message or a thought that is still arriving carries its own marker, and so does a compaction that runs (Reforma hides its pending line the same way).
     const live = compacting || ((last?.kind === 'assistant' || last?.kind === 'reasoning') && !last.done);
-    const showWorking = !liveToolGroup && (Boolean(command) || (Boolean(working) && !live));
+    const showWorking = !liveToolGroup && (Boolean(command) || (showWorkingPlaceholder && Boolean(working) && !live));
 
     // A frame closed with the focus in it (Escape, the X) hands the focus back to its message's Edit button.
     const editedId = editing?.itemId;
@@ -583,7 +714,11 @@ export const StreamView = observer(function StreamView({
                                             case 'tools':
                                                 return (
                                                     <Fragment key={block.key}>
-                                                        <ToolGroup items={block.items} live={block === liveToolGroup} />
+                                                        <ToolGroup
+                                                            items={block.items}
+                                                            live={block === liveToolGroup}
+                                                            showWorkingPlaceholder={showWorkingPlaceholder}
+                                                        />
                                                         {endsHistory(block) && divider}
                                                     </Fragment>
                                                 );

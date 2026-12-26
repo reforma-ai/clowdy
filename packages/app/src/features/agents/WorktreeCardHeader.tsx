@@ -2,30 +2,37 @@ import { RowActionButton, RowControls } from '@clowdy/components/List';
 import { Popover, useRowContextMenu } from '@clowdy/components/Popover';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Archive, Folder, NewChat, Terminal, WorktreeFolder } from '@clowdy/icons/14';
+import { Archive, EditPen, Folder, NewChat, Terminal, WorktreeFolder } from '@clowdy/icons/14';
 import { mainFolder } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
+import { parseEnrolledDaemonId } from '../../bridge/daemons';
 import { PlaceTransportProvider, usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { StatusDot } from '../../shared';
 import { ProjectProvider, ProjectUiProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { gitFactsOf, gitStatusComparison } from '../changes/gitFacts';
 import { openInFiles } from '../files/openInFiles';
 import { OpenWithMenu, useFolderGit, useFolderRepair } from '../openWith';
 import { openInTerminal } from '../terminal/openInTerminal';
 import { terminalsStoreOf, useBusyTerminalCount } from '../terminal/useTerminalsStore';
+import { worktreeCache } from '../worktrees/worktreeCache';
 import { worktreeMenuExtras } from '../worktrees/worktreeMenuExtras';
 import styles from './AgentList.module.css';
 import { ArchiveList } from './ArchiveButton';
+import { BranchPullRequestBadge } from './BranchPullRequestBadge';
 import { beginCheckoutPanelNavigation } from './checkoutPanelNavigation';
+import { FolderCheckoutBadge } from './FolderCheckoutBadge';
 import { GroupHeader } from './GroupHeader';
 import { openWorktreeWorkspace } from './openWorktreeWorkspace';
+import { openRenameWorktree } from './RenameWorktreeDialog';
 import { samePath, worktreeLabel } from './workspaceChoice';
 
 import type { Chat, ChatWorkspace } from '@clowdy/protocol';
-import type { DragEvent, MouseEvent, ReactNode } from 'react';
+import type { DragEvent, MouseEvent } from 'react';
 import type { Transport } from '../../daemon/transport';
 import type { ProjectState, ProjectUi, RootStore } from '../../stores';
+import type { BranchPullRequestKey } from '../changes/branchPullRequests';
 import type { Place } from '../sidePanel/currentPlace';
 import type { ThreadsActivity } from './agentTree';
 import type { WorktreeCard } from './worktreeCards';
@@ -67,7 +74,7 @@ async function resolveCardPlace(
 
 export const WorktreeCardHeader = observer(function WorktreeCardHeader({
     card,
-    pullRequestStatus,
+    branchKey,
     collapsed,
     activity,
     onToggle,
@@ -79,7 +86,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
     isChatMoveTarget,
 }: {
     card: WorktreeCard;
-    pullRequestStatus?: ReactNode;
+    branchKey?: BranchPullRequestKey;
     collapsed: boolean;
     activity?: ThreadsActivity;
     onToggle: () => void;
@@ -97,6 +104,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
     const contextTransport = usePlaceTransport({ projectId: project.id });
     const cardTransport = card.transport ?? contextTransport;
     const [archiveOpen, setArchiveOpen] = useState(false);
+    const [aheadMenuOpen, setAheadMenuOpen] = useState(false);
     const rowRef = useRef<HTMLDivElement>(null);
     const contextMenu = useRowContextMenu({ rowSelector: '[role="row"][data-key]' });
     const secondaryReady = typeof root.secondaryDataReady === 'boolean' ? root.secondaryDataReady : true;
@@ -106,6 +114,44 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
         : (card.workspace?.id ??
           card.actual?.workspaceId ??
           (draft && draft.folderId === card.folder.id && samePath(draft.path, card.path) ? draft.id : undefined));
+    const gitFacts = gitFactsOf(cardTransport);
+    const facts =
+        !card.main && workspaceId !== undefined
+            ? gitFacts.of({ projectId: project.id, folderId: card.folder.id, workspaceId })
+            : undefined;
+    useEffect(
+        () =>
+            !card.main && workspaceId !== undefined
+                ? gitFacts.observeStatus({ projectId: project.id, folderId: card.folder.id, workspaceId })
+                : undefined,
+        [gitFacts, card.main, project.id, card.folder.id, workspaceId]
+    );
+    const useFactsStatus = Boolean(
+        !card.missing && facts?.status.settled && facts.statusSeq > worktreeCache(cardTransport).projectSeq(project.id)
+    );
+    const liveStatus = useFactsStatus ? facts?.status.value : undefined;
+    const liveComparison = liveStatus !== undefined ? gitStatusComparison(liveStatus) : undefined;
+    const liveCardBranch = liveStatus?.isRepository
+        ? liveStatus.head.kind === 'detached'
+            ? undefined
+            : liveStatus.head.name
+        : card.branch;
+    const liveCardHead = liveStatus?.isRepository
+        ? liveStatus.head.kind === 'unborn'
+            ? undefined
+            : liveStatus.head.commit.slice(0, 7)
+        : card.head;
+    const currentWorktree = card.missing
+        ? undefined
+        : liveComparison !== undefined
+          ? (liveComparison ?? undefined)
+          : card.actual;
+    const currentBranchKey =
+        branchKey && liveComparison !== undefined
+            ? liveComparison?.branch
+                ? { ...branchKey, branch: liveComparison.branch }
+                : undefined
+            : branchKey;
     const cardAvailable =
         !card.missing &&
         !card.pending &&
@@ -150,14 +196,57 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
             ));
     const branch = card.main
         ? undefined
-        : (card.pending || card.missing) && !card.branch && !card.head
+        : (card.pending || card.missing) && !liveCardBranch && !liveCardHead
           ? m.desktop_conversation_worktree()
-          : worktreeLabel(card);
-    const title = branch ? `${card.folderName}, ${branch}` : card.folderName;
+          : worktreeLabel({ branch: liveCardBranch, head: liveCardHead });
+    const space = card.isLocal === false ? root.spaceForUiProject(ui.projectId) : undefined;
+    const machineId = card.daemonId && (parseEnrolledDaemonId(card.daemonId)?.machineId ?? card.daemonId);
+    const nameScope = JSON.stringify(space ? [space.backendId, space.spaceId, machineId] : [project.id, card.daemonId]);
+    const nameKeys = [card.key, ...(card.orderAliases ?? [])];
+    const names = root.ui.worktreeNames;
+    const savedName = card.main ? undefined : names.find(nameScope, nameKeys);
+    useEffect(() => {
+        if (savedName && nameKeys.some(key => !savedName.keys.includes(key))) names.save(nameScope, nameKeys);
+    });
+    const name = savedName?.name ?? branch;
+    const title = name ? `${card.folderName}, ${name}` : card.folderName;
+    const rename = branch
+        ? () =>
+              openRenameWorktree({
+                  name: savedName?.name ?? '',
+                  placeholder: branch,
+                  onSave: name => names.save(nameScope, nameKeys, name),
+              })
+        : undefined;
     const openContextMenu = (event: MouseEvent) => {
         event.stopPropagation();
         contextMenu.areaProps.onContextMenu(event);
     };
+    const aheadMenu =
+        cardAvailable && daemonConnected && !card.missing
+            ? {
+                  projectId: project.id,
+                  folder: card.folder,
+                  transport: cardTransport,
+                  main: card.main,
+                  workspace: card.main
+                      ? undefined
+                      : (card.workspace ??
+                        (card.actual?.workspaceId
+                            ? {
+                                  id: card.actual.workspaceId,
+                                  folderId: card.folder.id,
+                                  path: card.path,
+                                  branch: liveCardBranch,
+                                  managed: card.actual.managed,
+                                  ready: true,
+                              }
+                            : undefined)),
+                  worktreePath: card.main ? undefined : card.path,
+                  checkoutBranch: card.group?.worktrees.find(tree => tree.main)?.branch,
+                  onOpenChange: setAheadMenuOpen,
+              }
+            : undefined;
     return (
         <GroupHeader
             ref={rowRef}
@@ -173,10 +262,12 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
                     onDragStart={card.main ? undefined : onDragStart}
                 >
                     <span className={`${styles.title} ${styles.worktreeFolder}`}>{card.folderName}</span>
-                    {branch && (
+                    {name && (
                         <>
                             <span className={styles.worktreeDivider} aria-hidden="true" />
-                            <span className={`${styles.title} ${styles.worktreeBranch}`}>{branch}</span>
+                            <span className={`${styles.title} ${styles.worktreeBranch}`} title={name}>
+                                {name}
+                            </span>
                         </>
                     )}
                 </span>
@@ -188,7 +279,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
             className={styles.worktreeHeader}
             data-missing={card.missing || undefined}
             data-pending={card.pending || undefined}
-            data-open={contextMenu.isOpen || archiveOpen || undefined}
+            data-open={contextMenu.isOpen || archiveOpen || aheadMenuOpen || undefined}
             onContextMenu={openContextMenu}
             render={props => <div {...props} onKeyDownCapture={contextMenu.areaProps.onKeyDown} />}
             endAffix={
@@ -204,6 +295,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
                                                 onClose={contextMenu.close}
                                                 onNewChat={newChat}
                                                 onArchive={openArchive}
+                                                onRename={rename}
                                             />
                                         </Popover>
                                     )}
@@ -270,7 +362,27 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
                             />
                         </span>
                     )}
-                    {pullRequestStatus}
+                    {card.main && cardAvailable && daemonConnected && secondaryReady ? (
+                        <FolderCheckoutBadge
+                            key={JSON.stringify([card.daemonId, project.id, card.folder.id, card.folder.path])}
+                            branchKey={branchKey}
+                            className={styles.pullRequests}
+                            projectId={project.id}
+                            folder={card.folder}
+                            transport={cardTransport}
+                            worktree={card.actual}
+                            aheadMenu={aheadMenu}
+                        />
+                    ) : (
+                        <BranchPullRequestBadge
+                            branchKey={currentBranchKey}
+                            className={styles.pullRequests}
+                            visible
+                            crossWorktree={false}
+                            worktree={currentWorktree}
+                            aheadMenu={aheadMenu}
+                        />
+                    )}
                 </RowControls>
             }
         />
@@ -283,11 +395,13 @@ function WorktreeCardMenu({
     onNewChat,
     onClose,
     onArchive,
+    onRename,
 }: {
     card: WorktreeCard;
     onNewChat: () => void;
     onArchive: () => void;
     onClose: () => void;
+    onRename?: () => void;
 }) {
     const root = useRootStore();
     const contextProject = useProjectState();
@@ -311,6 +425,20 @@ function WorktreeCardMenu({
             ready: !card.pending,
         };
     const git = { remoteUrl: folderGit?.remoteUrl, branch: card.branch, detached: card.branch === undefined };
+    const extra = card.main
+        ? []
+        : worktreeMenuExtras({
+              root,
+              projectId: project.id,
+              folderId: card.folder.id,
+              path: card.path,
+              workspaceId: card.actual?.workspaceId ?? card.workspace?.id,
+              preview: card.actual,
+              previewLabel: card.branch,
+          });
+    if (onRename) {
+        extra.unshift({ id: 'rename-worktree', label: m.common_rename(), icon: <EditPen />, run: onRename });
+    }
     const openPlace = async (tab: 'files' | 'terminal') => {
         if (card.missing || card.pending || card.workspace?.ready === false) return;
         const isCurrent = beginCheckoutPanelNavigation(root, ui, project.id);
@@ -339,19 +467,7 @@ function WorktreeCardMenu({
             onOpenPlace={tab => void openPlace(tab)}
             onClose={onClose}
             onArchive={onArchive}
-            extra={
-                card.main
-                    ? undefined
-                    : worktreeMenuExtras({
-                          root,
-                          projectId: project.id,
-                          folderId: card.folder.id,
-                          path: card.path,
-                          workspaceId: card.actual?.workspaceId ?? card.workspace?.id,
-                          preview: card.actual,
-                          previewLabel: card.branch,
-                      })
-            }
+            extra={extra}
             aria-label={m.desktop_conversation_worktree_actions()}
         />
     );

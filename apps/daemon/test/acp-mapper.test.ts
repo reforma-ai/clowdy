@@ -46,100 +46,76 @@ function run(
 
 const tools = (events: EngineEvent[]) => events.filter(event => event.type === 'tool');
 
-test('optional browser row suppression retains ledger identity and unrelated tools', () => {
-    const ledger = new ToolLedger(['browser', 'task_create'], ['browser']);
-    expect(ledger.apply({ toolCallId: 'one', name: 'mcp__clowdy__browser', status: 'pending' })).toBeUndefined();
-    expect(
-        ledger.apply({ toolCallId: 'one', name: 'Other name', status: 'completed', rawOutput: 'result' })
-    ).toBeUndefined();
-    expect(ledger.get('one')).toMatchObject({ name: 'browser', state: 'done' });
-    expect(
-        ledger.apply({
-            toolCallId: 'codex-item-id',
-            title: 'mcp.clowdy.browser',
-            rawInput: { server: 'clowdy', tool: 'browser', arguments: { title: 'Inspect' } },
-            status: 'pending',
-        })
-    ).toBeUndefined();
-    expect(ledger.apply({ toolCallId: 'two', name: 'mcp__clowdy__task_create', status: 'pending' })).toMatchObject({
-        name: 'task_create',
-        state: 'running',
-    });
-    const ordinary = new ToolLedger(['browser']);
-    expect(ordinary.apply({ toolCallId: 'three', name: 'mcp__clowdy__browser', status: 'pending' })).toMatchObject({
-        name: 'browser',
-        state: 'running',
-    });
-    const ambiguous = new ToolLedger(['browser'], ['browser']);
-    expect(ambiguous.apply({ toolCallId: 'unknown', name: 'browser', status: 'pending' })).toMatchObject({
-        name: 'browser',
-        state: 'running',
-    });
-    const late = new ToolLedger(['browser'], ['browser']);
-    expect(late.apply({ toolCallId: 'four', title: 'Using a tool', status: 'pending' })).toMatchObject({
-        state: 'running',
-    });
-    expect(late.apply({ toolCallId: 'four', name: 'mcp__clowdy__browser', status: 'completed' })).toMatchObject({
-        name: 'browser',
-        state: 'done',
-    });
+test('ACP v1 publishes its execution checklist and an empty replacement', () => {
+    const { events } = run([
+        {
+            sessionUpdate: 'plan',
+            entries: [{ content: 'Verify the workflow', status: 'in_progress', priority: 'high' }],
+        },
+        {
+            sessionUpdate: 'plan_update',
+            plan: {
+                type: 'items',
+                planId: 'child',
+                entries: [{ content: 'Check the diff', status: 'in_progress', priority: 'medium' }],
+            },
+            _meta: { claudeCode: { parentToolUseId: 'review' } },
+        },
+        { sessionUpdate: 'plan', entries: [] },
+    ]);
+
+    expect(events.filter(event => event.type === 'work_plan')).toEqual([
+        {
+            type: 'work_plan',
+            plan: { steps: [{ title: 'Verify the workflow', status: 'in_progress', priority: 'high' }] },
+        },
+        { type: 'work_plan', plan: { steps: [] } },
+    ]);
 });
 
 test("a shell command that mentions clowdy and a runtime tool's word stays the shell's call", () => {
     const command =
         'cd /Users/me/Clowdy/workspaces/clowdy && grep -n "favicon" apps/desktop/src/renderer/features/browser/*.css; ls task_create';
+    const ledger = new ToolLedger(['browser', 'task_create']);
 
-    for (const suppressed of [[], ['browser']]) {
-        const ledger = new ToolLedger(['browser', 'task_create'], suppressed);
-
-        expect(
-            ledger.apply({
-                toolCallId: 'shell',
-                title: command,
-                _meta: { claudeCode: { toolName: 'Bash' } },
-                rawInput: { command },
-                status: 'completed',
-                rawOutput: 'a.css',
-            })
-        ).toMatchObject({ name: 'Bash', state: 'done', output: 'a.css' });
-        // An agent that shows only the command, and no name of its own.
-        expect(ledger.apply({ toolCallId: 'bare', title: command, kind: 'execute', status: 'pending' })).toMatchObject({
-            name: 'Bash',
-        });
-    }
+    expect(
+        ledger.apply({
+            toolCallId: 'shell',
+            title: command,
+            _meta: { claudeCode: { toolName: 'Bash' } },
+            rawInput: { command },
+            status: 'completed',
+            rawOutput: 'a.css',
+        })
+    ).toMatchObject({ name: 'Bash', state: 'done', output: 'a.css' });
+    // An agent that shows only the command, and no name of its own.
+    expect(ledger.apply({ toolCallId: 'bare', title: command, kind: 'execute', status: 'pending' })).toMatchObject({
+        name: 'Bash',
+    });
 });
 
 test('the name of a runtime tool is recognized with its arguments after it, and only as a name', () => {
-    const ledger = new ToolLedger(['browser', 'task_create']);
+    const ledger = new ToolLedger(['task_create']);
     const name = (title: string) => ledger.apply({ toolCallId: title, title, status: 'pending' })?.name;
 
     expect([
-        name('mcp.clowdy.browser (Inspect the page)'),
+        name('mcp.clowdy.task_create (Create task)'),
         name('Tool: clowdy/task_create {"title":"x"}'),
-        name('clowdy/browser/notes.md'),
-        name('clowdy browser status'),
-    ]).toEqual(['browser', 'task_create', 'clowdy/browser/notes.md', 'clowdy browser status']);
+        name('clowdy/task_create/notes.md'),
+        name('clowdy task_create status'),
+    ]).toEqual(['task_create', 'task_create', 'clowdy/task_create/notes.md', 'clowdy task_create status']);
 });
 
-test('browser provider failures remain visible when success rows are suppressed', () => {
-    const ledger = new ToolLedger(['browser'], ['browser']);
-    const first = { server: 'clowdy', tool: 'browser', arguments: { title: 'Same' } };
-    expect(ledger.apply({ toolCallId: 'a', name: 'browser', rawInput: first, status: 'pending' })).toBeUndefined();
-    expect(ledger.apply({ toolCallId: 'b', name: 'browser', rawInput: first, status: 'pending' })).toBeUndefined();
-    expect(ledger.apply({ toolCallId: 'b', status: 'completed' })).toBeUndefined();
-    expect(ledger.apply({ toolCallId: 'a', status: 'failed', rawOutput: 'Permission denied' })).toMatchObject({
-        name: 'browser',
-        state: 'error',
-        error: 'Permission denied',
-    });
+test('foreign and qualified MCP tool calls resolve server and tool names', () => {
+    const ledger = new ToolLedger(['task_create']);
     expect(
         ledger.apply({
             toolCallId: 'foreign',
-            name: 'browser',
-            rawInput: { server: 'other', tool: 'browser' },
+            name: 'task_create',
+            rawInput: { server: 'other', tool: 'task_create' },
             status: 'pending',
         })
-    ).toMatchObject({ name: 'mcp__other__browser', state: 'running' });
+    ).toMatchObject({ name: 'mcp__other__task_create', state: 'running' });
     expect(
         ledger.apply({
             toolCallId: 'codex-mcp',
@@ -157,94 +133,6 @@ test('browser provider failures remain visible when success rows are suppressed'
             status: 'pending',
         })
     ).toMatchObject({ name: 'mcp__codegraph__codegraph_explore', state: 'running' });
-    expect(
-        ledger.apply({
-            toolCallId: 'conflicting',
-            title: 'mcp.clowdy.browser',
-            rawInput: { server: 'other', tool: 'browser' },
-            status: 'pending',
-        })
-    ).toMatchObject({ state: 'running' });
-    expect(
-        ledger.apply({
-            toolCallId: 'metadata-only',
-            kind: 'execute',
-            rawInput: { server: 'clowdy', tool: 'browser', arguments: {} },
-            status: 'pending',
-        })
-    ).toBeUndefined();
-    expect(
-        ledger.apply({ toolCallId: 'child', name: 'mcp__clowdy__browser', status: 'pending' }, 'child-agent')
-    ).toMatchObject({ state: 'running', agentId: 'child-agent' });
-    expect(ledger.apply({ toolCallId: 'c', name: 'mcp__clowdy__browser', status: 'pending' })).toBeUndefined();
-    expect(ledger.apply({ toolCallId: 'c', status: 'cancelled' })).toMatchObject({
-        state: 'error',
-        error: STOPPED_TOOL,
-    });
-});
-
-test('both ACP mappers suppress successful qualified browser rows while retaining failures', () => {
-    const mapper = new UpdateMapper({ toolNames: ['browser'] });
-    const first = mapper.update({
-        sessionUpdate: 'tool_call',
-        toolCallId: 'a',
-        title: 'mcp.clowdy.browser',
-        kind: 'execute',
-        status: 'pending',
-    });
-    expect(mapper.toolInput('a')).toEqual({ title: 'mcp.clowdy.browser' });
-    const done = mapper.update({ sessionUpdate: 'tool_call_update', toolCallId: 'a', status: 'completed' });
-    expect(tools([...first, ...done])).toEqual([]);
-    const errorStart = mapper.update({
-        sessionUpdate: 'tool_call',
-        toolCallId: 'b',
-        title: 'mcp__clowdy__browser',
-        kind: 'execute',
-        status: 'pending',
-    });
-    const error = mapper.update({ sessionUpdate: 'tool_call_update', toolCallId: 'b', status: 'failed' });
-    expect(tools([...errorStart, ...error])).toHaveLength(1);
-    const modern = new UpdateMapperV2({ toolNames: ['browser'] });
-    const start2 = modern.update({
-        sessionUpdate: 'tool_call_update',
-        toolCallId: 'c',
-        title: 'mcp.clowdy.browser',
-        kind: 'execute',
-        status: 'pending',
-    } as SessionUpdateV2);
-    const done2 = modern.update({
-        sessionUpdate: 'tool_call_update',
-        toolCallId: 'c',
-        status: 'completed',
-    } as SessionUpdateV2);
-    expect(tools([...start2, ...done2])).toEqual([]);
-});
-
-test('subagent browser calls remain visible in the child stream', () => {
-    const options = { toolNames: ['browser'] };
-    const parent = new UpdateMapper(options);
-    const children = new V1Subagents(parent, options);
-    children.update(
-        'root',
-        {
-            sessionUpdate: 'subagent_update',
-            sessionId: 'child',
-            _meta: { clowdyV1Subagent: { id: 'child', state: 'running' } },
-        } as unknown as SessionUpdate,
-        'root'
-    );
-    const events = children.update(
-        'child',
-        {
-            sessionUpdate: 'tool_call',
-            toolCallId: 'child-call',
-            title: 'mcp.clowdy.browser',
-            rawInput: { server: 'clowdy', tool: 'browser', arguments: { title: 'Open' } },
-            status: 'pending',
-        },
-        'root'
-    );
-    expect(tools(events)).toMatchObject([{ name: 'browser', state: 'running', agentId: 'child' }]);
 });
 
 describe('messages', () => {
@@ -1268,6 +1156,51 @@ describe('updates of ACP v2', () => {
 
         return { mapper, events };
     }
+
+    test('publishes item checklists and removals by ID and leaves child checklists out of the parent run', () => {
+        const checklist: SessionUpdateV2 = {
+            sessionUpdate: 'plan_update',
+            plan: {
+                type: 'items',
+                planId: 'release',
+                entries: [{ content: 'Check the release', status: 'completed', priority: 'medium' }],
+            },
+        };
+        const { mapper, events } = run2([checklist, { sessionUpdate: 'plan_removed', planId: 'release' }]);
+
+        expect([...events.filter(event => event.type === 'work_plan'), ...mapper.update(checklist, 'child')]).toEqual([
+            {
+                type: 'work_plan',
+                plan: {
+                    id: 'release',
+                    steps: [{ title: 'Check the release', status: 'completed', priority: 'medium' }],
+                },
+            },
+            { type: 'work_plan', plan: { id: 'release', steps: [] } },
+        ]);
+    });
+
+    test('keeps provider checklist IDs distinct when they share a long prefix', () => {
+        const prefix = 'plan-'.repeat(100);
+        const { events } = run2([
+            {
+                sessionUpdate: 'plan_update',
+                plan: {
+                    type: 'items',
+                    planId: `${prefix}a`,
+                    entries: [{ content: 'Verify', status: 'pending', priority: 'medium' }],
+                },
+            },
+            { sessionUpdate: 'plan_removed', planId: `${prefix}b` },
+            { sessionUpdate: 'plan_removed', planId: `${prefix}a` },
+        ]);
+        const ids = events.flatMap(event => (event.type === 'work_plan' ? [event.plan.id] : []));
+
+        expect(ids).toHaveLength(3);
+        expect(ids[0]).toBeDefined();
+        expect(ids[1]).not.toBe(ids[0]);
+        expect(ids[2]).toBe(ids[0]);
+    });
 
     test('a result that is only an image block, an array with no words, is JSON with the data left out', () => {
         const data = `iVBORw0KGgo${'A'.repeat(1000)}`;
@@ -3253,4 +3186,667 @@ test('v1 evicts old image bytes and preserves them on status-only patches', () =
         mapper.update({ sessionUpdate: 'tool_call_update', toolCallId: 'a', status: 'completed', content: [] })
     ).at(-1);
     expect(replaced).toMatchObject({ images: [] });
+});
+
+describe('native checklist interception and plan_update suppression', () => {
+    test('v1 intercepts Antigravity update_steps, Codex update_plan, and TodoWrite/todo_write while hiding raw rows', () => {
+        const { events } = run([
+            {
+                sessionUpdate: 'tool_call',
+                toolCallId: 'agy-1',
+                title: 'update_steps',
+                status: 'pending',
+                rawInput: {
+                    steps: [
+                        { title: 'Inspect ACP mapper', status: 'done' },
+                        { title: 'Map native steps', status: 'in_progress' },
+                        { title: 'Old step', status: 'skipped' },
+                        { title: 'Run checks', status: 'pending' },
+                    ],
+                },
+            },
+            { sessionUpdate: 'tool_call_update', toolCallId: 'agy-1', status: 'completed' },
+            {
+                sessionUpdate: 'tool_call',
+                toolCallId: 'codex-1',
+                title: 'update_plan',
+                status: 'completed',
+                rawInput: {
+                    explanation: 'Switching to verification',
+                    plan: [{ step: 'Run mapper tests', status: 'in_progress' }],
+                },
+            },
+            {
+                sessionUpdate: 'tool_call',
+                toolCallId: 'todo-1',
+                title: 'todo_write',
+                status: 'completed',
+                rawInput: {
+                    todos: [
+                        {
+                            id: 't1',
+                            content: 'Edit file',
+                            activeForm: 'Editing file',
+                            status: 'in_progress',
+                            priority: 'high',
+                        },
+                        { id: 't2', content: 'Verify', status: 'pending' },
+                    ],
+                },
+            },
+            {
+                sessionUpdate: 'tool_call',
+                toolCallId: 'todo-2',
+                title: 'update_todos',
+                status: 'completed',
+                rawInput: {
+                    merge: true,
+                    todos: [{ id: 't1', content: 'Edit file', status: 'completed', priority: 'high' }],
+                },
+            },
+        ]);
+
+        expect(tools(events)).toEqual([]);
+        expect(events.filter(event => event.type === 'work_plan')).toEqual([
+            {
+                type: 'work_plan',
+                plan: {
+                    steps: [
+                        { title: 'Inspect ACP mapper', status: 'completed' },
+                        { title: 'Map native steps', status: 'in_progress' },
+                        { title: 'Old step', status: 'cancelled' },
+                        { title: 'Run checks', status: 'pending' },
+                    ],
+                },
+            },
+            {
+                type: 'work_plan',
+                plan: {
+                    explanation: 'Switching to verification',
+                    steps: [{ title: 'Run mapper tests', status: 'in_progress' }],
+                },
+            },
+            {
+                type: 'work_plan',
+                plan: {
+                    steps: [
+                        {
+                            id: 't1',
+                            title: 'Edit file',
+                            activeTitle: 'Editing file',
+                            status: 'in_progress',
+                            priority: 'high',
+                        },
+                        { id: 't2', title: 'Verify', status: 'pending' },
+                    ],
+                },
+            },
+            {
+                type: 'work_plan',
+                plan: {
+                    steps: [
+                        {
+                            id: 't1',
+                            title: 'Edit file',
+                            activeTitle: 'Editing file',
+                            status: 'completed',
+                            priority: 'high',
+                        },
+                        { id: 't2', title: 'Verify', status: 'pending' },
+                    ],
+                },
+            },
+        ]);
+    });
+
+    test('v1 intercepts raw PascalCase TaskCreate and TaskUpdate without confusing Clowdy task_create', () => {
+        const { events } = run([
+            {
+                sessionUpdate: 'tool_call',
+                toolCallId: 'tc-1',
+                title: 'TaskCreate',
+                _meta: { claudeCode: { toolName: 'TaskCreate' } },
+                status: 'completed',
+                rawInput: { subject: 'Write migration', activeForm: 'Writing migration', description: 'Add column' },
+                rawOutput: 'Task #1 created successfully: Write migration',
+            },
+            {
+                sessionUpdate: 'tool_call',
+                toolCallId: 'tu-1',
+                title: 'TaskUpdate',
+                _meta: { claudeCode: { toolName: 'TaskUpdate' } },
+                status: 'completed',
+                rawInput: { taskId: '1', status: 'in_progress' },
+            },
+            {
+                sessionUpdate: 'tool_call',
+                toolCallId: 'clowdy-task-1',
+                title: 'mcp__clowdy__task_create',
+                status: 'completed',
+                rawInput: { title: 'Board task' },
+            },
+        ]);
+
+        expect(tools(events).map(event => event.name)).toEqual(['task_create']);
+        expect(events.filter(event => event.type === 'work_plan')).toEqual([
+            {
+                type: 'work_plan',
+                plan: {
+                    steps: [
+                        {
+                            id: '1',
+                            title: 'Write migration',
+                            activeTitle: 'Writing migration',
+                            status: 'pending',
+                            description: 'Add column',
+                        },
+                    ],
+                },
+            },
+            {
+                type: 'work_plan',
+                plan: {
+                    steps: [
+                        {
+                            id: '1',
+                            title: 'Write migration',
+                            activeTitle: 'Writing migration',
+                            status: 'in_progress',
+                            description: 'Add column',
+                        },
+                    ],
+                },
+            },
+        ]);
+    });
+
+    test('suppresses successful plan_update MCP and clowdy plan update CLI calls while keeping errors and chained commands', () => {
+        const { events } = run(
+            [
+                {
+                    sessionUpdate: 'tool_call',
+                    toolCallId: 'mcp-ok',
+                    title: 'mcp__clowdy__plan_update',
+                    status: 'completed',
+                    rawInput: { steps: [{ title: 'Step 1', status: 'in_progress' }] },
+                },
+                {
+                    sessionUpdate: 'tool_call',
+                    toolCallId: 'cli-ok',
+                    kind: 'execute',
+                    title: 'clowdy plan update --steps-file -',
+                    status: 'completed',
+                    rawInput: { command: "clowdy plan update --steps-file - <<'EOF'\n- [x] Step 1\nEOF" },
+                },
+                {
+                    sessionUpdate: 'tool_call',
+                    toolCallId: 'cli-chained',
+                    kind: 'execute',
+                    title: 'clowdy plan update && git status',
+                    status: 'completed',
+                    rawInput: { command: "clowdy plan update --steps '[]' && git status" },
+                },
+                {
+                    sessionUpdate: 'tool_call',
+                    toolCallId: 'cli-err',
+                    kind: 'execute',
+                    title: 'clowdy plan update',
+                    status: 'failed',
+                    rawInput: { command: 'clowdy plan update --steps bad' },
+                    rawOutput: 'Invalid steps',
+                },
+            ],
+            { toolNames: ['task_create', 'plan_update'] }
+        );
+
+        expect(tools(events).map(event => ({ id: event.toolCallId, state: event.state }))).toEqual([
+            { id: 'cli-chained', state: 'done' },
+            { id: 'cli-err', state: 'error' },
+        ]);
+    });
+
+    test('v2 intercepts native update_steps for parent and ignores child subagent native checklists', () => {
+        const mapper = new UpdateMapperV2({ toolNames: ['plan_update'], costBefore: 0 });
+        const events = [
+            ...mapper.update({
+                sessionUpdate: 'subagent_update',
+                sessionId: 'child-1',
+                title: 'Child',
+                state: 'running',
+            } as SessionUpdateV2),
+            ...mapper.update(
+                {
+                    sessionUpdate: 'tool_call_update',
+                    toolCallId: 'child-steps',
+                    name: 'update_steps',
+                    status: 'completed',
+                    rawInput: { steps: [{ title: 'Child only step', status: 'in_progress' }] },
+                } as SessionUpdateV2,
+                'child-1'
+            ),
+            ...mapper.update({
+                sessionUpdate: 'tool_call_update',
+                toolCallId: 'parent-steps',
+                name: 'update_steps',
+                status: 'completed',
+                rawInput: { steps: [{ title: 'Parent step', status: 'done' }] },
+            } as SessionUpdateV2),
+        ];
+
+        expect(events.filter(event => event.type === 'work_plan')).toEqual([
+            { type: 'work_plan', plan: { steps: [{ title: 'Parent step', status: 'completed' }] } },
+        ]);
+        expect(tools(events).some(event => event.toolCallId === 'parent-steps')).toBe(false);
+    });
+
+    test('v1 image cache evicts old entries cleanly without sticking at the 16 MB counter', () => {
+        const png = Buffer.from(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aNsAAAAASUVORK5CYII=',
+            'base64'
+        );
+        const chunk6Mb = Buffer.concat([png, Buffer.alloc(4_500_000)]).toString('base64');
+        const chunk1Mb = Buffer.concat([png, Buffer.alloc(750_000)]).toString('base64');
+        const mapper = new UpdateMapper({ toolNames: [], costBefore: 0 });
+        for (const [id, data] of [
+            ['i1', chunk6Mb],
+            ['i2', chunk6Mb],
+            ['i3', chunk6Mb],
+        ]) {
+            mapper.update({
+                sessionUpdate: 'tool_call',
+                toolCallId: id,
+                title: 'Image',
+                status: 'completed',
+                content: [{ type: 'content', content: { type: 'image', mimeType: 'image/png', data } }],
+            });
+        }
+        const fourth = tools(
+            mapper.update({
+                sessionUpdate: 'tool_call',
+                toolCallId: 'i4',
+                title: 'Image 4',
+                status: 'pending',
+                content: [{ type: 'content', content: { type: 'image', mimeType: 'image/png', data: chunk1Mb } }],
+            })
+        ).at(-1);
+        expect(fourth?.images).toHaveLength(1);
+        const statusOnly = tools(
+            mapper.update({ sessionUpdate: 'tool_call_update', toolCallId: 'i4', status: 'completed' })
+        ).at(-1);
+        expect(statusOnly?.images).toHaveLength(1);
+    });
+
+    test('does not hide multi-line, redirected, or substituted clowdy plan update shell calls', () => {
+        const { events } = run(
+            [
+                {
+                    sessionUpdate: 'tool_call',
+                    toolCallId: 'newline',
+                    title: 'clowdy plan update',
+                    kind: 'execute',
+                    status: 'completed',
+                    rawInput: { command: "clowdy plan update --steps '[]'\nrm -rf build" },
+                },
+                {
+                    sessionUpdate: 'tool_call',
+                    toolCallId: 'after-heredoc',
+                    title: 'clowdy plan update',
+                    kind: 'execute',
+                    status: 'completed',
+                    rawInput: { command: "clowdy plan update --steps-file - <<'EOF'\n- [x] a\nEOF\ngit push" },
+                },
+                {
+                    sessionUpdate: 'tool_call',
+                    toolCallId: 'sub',
+                    title: 'clowdy plan update',
+                    kind: 'execute',
+                    status: 'completed',
+                    rawInput: { command: 'clowdy plan update --explanation "$(git push)" --steps \'[]\'' },
+                },
+                {
+                    sessionUpdate: 'tool_call',
+                    toolCallId: 'redirect',
+                    title: 'clowdy plan update',
+                    kind: 'execute',
+                    status: 'completed',
+                    rawInput: { command: "clowdy plan update --steps '[]' > out.txt" },
+                },
+            ],
+            { toolNames: ['plan_update'] }
+        );
+        expect(tools(events).map(event => event.toolCallId)).toEqual(['newline', 'after-heredoc', 'sub', 'redirect']);
+    });
+
+    test('preserves checklist state across turns via initialWorkPlan and ignores orphan deltas or unrelated tools', () => {
+        const initialWorkPlan = {
+            steps: [
+                { id: '1', title: 'Write migration', status: 'in_progress' as const },
+                { id: '2', title: 'Run tests', status: 'pending' as const },
+            ],
+        };
+        const resumed = run(
+            [
+                {
+                    sessionUpdate: 'tool_call',
+                    toolCallId: 'tu-2',
+                    title: 'TaskUpdate',
+                    _meta: { claudeCode: { toolName: 'TaskUpdate' } },
+                    status: 'completed',
+                    rawInput: { taskId: '1', status: 'completed' },
+                },
+                {
+                    sessionUpdate: 'tool_call',
+                    toolCallId: 'merge-2',
+                    title: 'update_todos',
+                    status: 'completed',
+                    rawInput: { merge: true, todos: [{ id: '2', status: 'in_progress' }] },
+                },
+                {
+                    sessionUpdate: 'tool_call',
+                    toolCallId: 'unrelated',
+                    title: 'update_plan',
+                    status: 'completed',
+                    rawInput: { id: 'p-1', body: 'Not a checklist' },
+                },
+            ],
+            { initialWorkPlan }
+        );
+
+        expect(tools(resumed.events).map(event => event.toolCallId)).toEqual(['unrelated']);
+        expect(resumed.events.filter(event => event.type === 'work_plan')).toEqual([
+            {
+                type: 'work_plan',
+                plan: {
+                    steps: [
+                        { id: '1', title: 'Write migration', status: 'completed' },
+                        { id: '2', title: 'Run tests', status: 'pending' },
+                    ],
+                },
+            },
+            {
+                type: 'work_plan',
+                plan: {
+                    steps: [
+                        { id: '1', title: 'Write migration', status: 'completed' },
+                        { id: '2', title: 'Run tests', status: 'in_progress' },
+                    ],
+                },
+            },
+        ]);
+
+        const orphan = run([
+            {
+                sessionUpdate: 'tool_call',
+                toolCallId: 'orphan-tu',
+                title: 'TaskUpdate',
+                _meta: { claudeCode: { toolName: 'TaskUpdate' } },
+                status: 'completed',
+                rawInput: { taskId: '99', subject: 'Orphan', status: 'completed' },
+            },
+            {
+                sessionUpdate: 'tool_call',
+                toolCallId: 'orphan-merge',
+                title: 'update_todos',
+                status: 'completed',
+                rawInput: { merge: true, todos: [{ id: '1', status: 'completed' }] },
+            },
+        ]);
+        expect(orphan.events.filter(event => event.type === 'work_plan')).toEqual([]);
+        expect(tools(orphan.events).map(event => event.toolCallId)).toEqual(['orphan-tu', 'orphan-merge']);
+    });
+
+    test('does not strand a tool row in running if TodoWrite name arrives late, and holds pending updates until done', () => {
+        const { events } = run([
+            {
+                sessionUpdate: 'tool_call',
+                toolCallId: 'late-todo',
+                title: 'Updating todos',
+                status: 'pending',
+            },
+            {
+                sessionUpdate: 'tool_call_update',
+                toolCallId: 'late-todo',
+                name: 'TodoWrite',
+                status: 'completed',
+                rawInput: { todos: [{ content: 'Finish task', status: 'completed' }] },
+            },
+            {
+                sessionUpdate: 'tool_call',
+                toolCallId: 'failed-steps',
+                title: 'update_steps',
+                status: 'pending',
+                rawInput: { steps: [{ title: 'Should not publish', status: 'in_progress' }] },
+            },
+            {
+                sessionUpdate: 'tool_call_update',
+                toolCallId: 'failed-steps',
+                status: 'failed',
+                rawOutput: 'Failed',
+            },
+        ]);
+
+        expect(tools(events).map(event => ({ id: event.toolCallId, state: event.state }))).toEqual([
+            { id: 'late-todo', state: 'running' },
+            { id: 'late-todo', state: 'done' },
+            { id: 'failed-steps', state: 'error' },
+        ]);
+        expect(events.filter(event => event.type === 'work_plan')).toEqual([
+            { type: 'work_plan', plan: { steps: [{ title: 'Finish task', status: 'completed' }] } },
+        ]);
+    });
+
+    test('v1 subagent route keeps child checklist calls visible and v2 suppresses plan_update and handles TaskCreate/TaskUpdate', () => {
+        const root = new UpdateMapper({ toolNames: ['plan_update'], costBefore: 0 });
+        const subagents = new V1Subagents(root, { toolNames: ['plan_update'] });
+        subagents.update(
+            'root',
+            {
+                sessionUpdate: 'subagent_update',
+                sessionId: 'child',
+                _meta: { clowdyV1Subagent: { id: 'child', state: 'running' } },
+            } as unknown as SessionUpdate,
+            'root'
+        );
+        const childEvents = subagents.update(
+            'child',
+            {
+                sessionUpdate: 'tool_call',
+                toolCallId: 'child-todo',
+                title: 'TodoWrite',
+                status: 'completed',
+                rawInput: { todos: [{ content: 'Child step', status: 'in_progress' }] },
+            },
+            'root'
+        );
+        expect(childEvents.some(event => event.type === 'work_plan')).toBe(false);
+        expect(
+            childEvents.some(
+                event => event.type === 'tool' && event.toolCallId === 'child-todo' && event.state === 'done'
+            )
+        ).toBe(true);
+
+        const mapper2 = new UpdateMapperV2({ toolNames: ['plan_update'], costBefore: 0 });
+        const v2Events = [
+            ...mapper2.update({
+                sessionUpdate: 'tool_call_update',
+                toolCallId: 'v2-mcp-plan',
+                name: 'mcp__clowdy__plan_update',
+                status: 'completed',
+                rawInput: { steps: [{ title: 'Via MCP', status: 'in_progress' }] },
+            } as SessionUpdateV2),
+            ...mapper2.update({
+                sessionUpdate: 'tool_call_update',
+                toolCallId: 'v2-tc',
+                name: 'TaskCreate',
+                status: 'completed',
+                rawInput: { subject: 'V2 task', activeForm: 'Working V2 task' },
+                rawOutput: JSON.stringify({ task: { id: '7' } }),
+                _meta: { claudeCode: { toolName: 'TaskCreate' } },
+            } as SessionUpdateV2),
+            ...mapper2.update({
+                sessionUpdate: 'tool_call_update',
+                toolCallId: 'v2-tu',
+                name: 'TaskUpdate',
+                status: 'completed',
+                rawInput: { taskId: '7', status: 'in_progress' },
+                _meta: { claudeCode: { toolName: 'TaskUpdate' } },
+            } as SessionUpdateV2),
+        ];
+        expect(tools(v2Events)).toEqual([]);
+        expect(v2Events.filter(event => event.type === 'work_plan')).toEqual([
+            {
+                type: 'work_plan',
+                plan: {
+                    steps: [
+                        { title: 'Via MCP', status: 'in_progress' },
+                        { id: '7', title: 'V2 task', activeTitle: 'Working V2 task', status: 'pending' },
+                    ],
+                },
+            },
+            {
+                type: 'work_plan',
+                plan: {
+                    steps: [
+                        { title: 'Via MCP', status: 'in_progress' },
+                        { id: '7', title: 'V2 task', activeTitle: 'Working V2 task', status: 'in_progress' },
+                    ],
+                },
+            },
+        ]);
+    });
+
+    test('non-empty invalid checklist payloads neither clear the checklist nor hide the tool row, and mixed sources keep id-less steps', () => {
+        const { events } = run(
+            [
+                {
+                    sessionUpdate: 'plan',
+                    entries: [{ content: 'ACP step without id', status: 'completed', priority: 'medium' }],
+                },
+                {
+                    sessionUpdate: 'tool_call',
+                    toolCallId: 'tc-mix',
+                    title: 'TaskCreate',
+                    _meta: { claudeCode: { toolName: 'TaskCreate' } },
+                    status: 'completed',
+                    rawInput: { subject: 'Task after ACP' },
+                    rawOutput: 'Task #1 created successfully: Task after ACP',
+                },
+                {
+                    sessionUpdate: 'tool_call',
+                    toolCallId: 'mcp-sync',
+                    title: 'mcp__clowdy__plan_update',
+                    status: 'completed',
+                    rawInput: { steps: [{ id: 's1', title: 'MCP step', status: 'in_progress' }] },
+                },
+                {
+                    sessionUpdate: 'tool_call',
+                    toolCallId: 'merge-after-mcp',
+                    title: 'update_todos',
+                    status: 'completed',
+                    rawInput: { merge: true, todos: [{ id: 's1', status: 'completed' }] },
+                },
+                {
+                    sessionUpdate: 'tool_call',
+                    toolCallId: 'bad-strings',
+                    title: 'update_plan',
+                    status: 'completed',
+                    rawInput: { steps: ['one', 'two'] },
+                },
+                {
+                    sessionUpdate: 'tool_call',
+                    toolCallId: 'bad-objects',
+                    title: 'update_plan',
+                    status: 'completed',
+                    rawInput: { items: [{ sku: 'x' }] },
+                },
+            ],
+            { toolNames: ['plan_update'] }
+        );
+
+        expect(tools(events).map(event => event.toolCallId)).toEqual(['bad-strings', 'bad-objects']);
+        expect(events.filter(event => event.type === 'work_plan')).toEqual([
+            {
+                type: 'work_plan',
+                plan: { steps: [{ title: 'ACP step without id', status: 'completed', priority: 'medium' }] },
+            },
+            {
+                type: 'work_plan',
+                plan: {
+                    steps: [
+                        { title: 'ACP step without id', status: 'completed', priority: 'medium' },
+                        { id: '1', title: 'Task after ACP', status: 'pending' },
+                    ],
+                },
+            },
+            {
+                type: 'work_plan',
+                plan: {
+                    steps: [{ id: 's1', title: 'MCP step', status: 'completed' }],
+                },
+            },
+        ]);
+    });
+
+    test('syncs wrapped MCP plan_update and CLI clowdy plan update via getWorkPlan before native merge', () => {
+        let livePlan = { steps: [{ id: 'c1', title: 'CLI step', status: 'pending' as const }] };
+        const { events } = run(
+            [
+                {
+                    sessionUpdate: 'tool_call',
+                    toolCallId: 'wrapped-mcp',
+                    title: 'mcp.clowdy.plan_update',
+                    status: 'completed',
+                    rawInput: {
+                        server: 'clowdy',
+                        tool: 'plan_update',
+                        arguments: { steps: [{ id: 'w1', title: 'Wrapped MCP step', status: 'pending' }] },
+                    },
+                },
+                {
+                    sessionUpdate: 'tool_call',
+                    toolCallId: 'wrapped-no-steps',
+                    title: 'mcp__clowdy__plan_update',
+                    status: 'completed',
+                    rawInput: { title: 'mcp__clowdy__plan_update' },
+                },
+                {
+                    sessionUpdate: 'tool_call',
+                    toolCallId: 'merge-wrapped',
+                    title: 'update_todos',
+                    status: 'completed',
+                    rawInput: { merge: true, todos: [{ id: 'w1', status: 'completed' }] },
+                },
+                {
+                    sessionUpdate: 'tool_call',
+                    toolCallId: 'cli-sync',
+                    kind: 'execute',
+                    title: 'clowdy plan update',
+                    status: 'completed',
+                    rawInput: {
+                        command: 'clowdy plan update --steps \'[{"id":"c1","title":"CLI step","status":"pending"}]\'',
+                    },
+                },
+                {
+                    sessionUpdate: 'tool_call',
+                    toolCallId: 'merge-cli',
+                    title: 'update_todos',
+                    status: 'completed',
+                    rawInput: { merge: true, todos: [{ id: 'c1', status: 'in_progress' }] },
+                },
+            ],
+            { toolNames: ['plan_update'], getWorkPlan: () => livePlan }
+        );
+
+        expect(tools(events)).toEqual([]);
+        expect(events.filter(event => event.type === 'work_plan')).toEqual([
+            {
+                type: 'work_plan',
+                plan: { steps: [{ id: 'w1', title: 'Wrapped MCP step', status: 'completed' }] },
+            },
+            {
+                type: 'work_plan',
+                plan: { steps: [{ id: 'c1', title: 'CLI step', status: 'in_progress' }] },
+            },
+        ]);
+    });
 });

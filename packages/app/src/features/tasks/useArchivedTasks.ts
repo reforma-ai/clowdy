@@ -57,7 +57,9 @@ async function readPage(
         return { ...read, total: read.tasks.length, isTotalKnown: false };
     }
 
-    return { ...(await transport.getArchivedTasks(project.id, page)), isTotalKnown: true };
+    const read = await transport.getArchivedTasks?.(project.id, page);
+
+    return { ...(read ?? { tasks: [], total: 0 }), isTotalKnown: true };
 }
 
 /** Reads pages from the start until `wanted` tasks are in, or the archive ends. */

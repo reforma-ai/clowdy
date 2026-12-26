@@ -6,6 +6,7 @@ import { useRef } from 'react';
 
 import { ProjectProvider, useRootStore } from '../../stores';
 import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog';
+import { spaceFolderSetupConnection } from '../spaceFolders/SpaceFolders';
 import { ArchiveList } from './ArchiveButton';
 
 import type { Chat, ChatId, Project } from '@clowdy/protocol';
@@ -30,13 +31,16 @@ export function SpaceMenuItems({
     onArchive: () => void;
 }) {
     const root = useRootStore();
+    const backendOnly = shared || (root.selectedProjectId === project.id && root.backendOnlySelected);
+    const canEditFolders =
+        !project.personal && (!backendOnly || spaceFolderSetupConnection(root, root.spaceForUiProject(project.id)));
     const editFolders = () => {
         openSpaceFoldersDialog({ root, project });
     };
 
     return (
         <>
-            {!project.personal && !shared && (
+            {canEditFolders && (
                 <MenuItem
                     id="add-folder"
                     text={m.desktop_settings_edit_space_folders_action()}

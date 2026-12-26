@@ -9,6 +9,7 @@ import { AttentionCircle } from '@clowdy/icons/14';
 import { errorMessage } from '@clowdy/lib';
 import { useState } from 'react';
 
+import { refreshFolderGit } from '../openWith';
 import { gitFactsOf, placeRef } from './gitFacts';
 
 import type { GitBranchDeletePreview } from '@clowdy/protocol';
@@ -165,7 +166,10 @@ export async function openDeleteBranch(
                             failure(error);
                         } finally {
                             if (options?.refresh) options.refresh();
-                            else gitFactsOf(transport as Transport).refreshFolder(key);
+                            else {
+                                refreshFolderGit(key.projectId, key.folderId);
+                                gitFactsOf(transport as Transport).refreshFolder(key);
+                            }
                             void model.load();
                             progress.close();
                         }

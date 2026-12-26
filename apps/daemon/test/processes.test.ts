@@ -83,9 +83,7 @@ describe('cancelling a run whose engine does not stop', () => {
 
         const project = h.openRepo();
         const runs = ['A', 'B'].map(
-            title =>
-                h.ok('task.start', { taskId: h.ok('task.create', { projectId: project.id, title }).task.id })
-                    .runId as string
+            title => h.startFixture({ taskId: h.fixtureTask({ projectId: project.id, title }).task.id }).runId as string
         );
 
         await waitFor(() => runs.every(id => getRunWork(h.store.db, id).process), 'both processes to be recorded');
@@ -127,7 +125,7 @@ describe('cancelling a run whose engine does not stop', () => {
         harnesses.push(h);
 
         const project = h.openRepo();
-        const runId = h.ok('task.start', { taskId: h.ok('task.create', { projectId: project.id, title: 'A' }).task.id })
+        const runId = h.startFixture({ taskId: h.fixtureTask({ projectId: project.id, title: 'A' }).task.id })
             .runId as string;
 
         await waitFor(() => getRunWork(h.store.db, runId).process, 'the process to be recorded');
@@ -148,7 +146,7 @@ describe('a daemon that crashed', () => {
         const project = first.openRepo();
         const runs = ['A', 'B'].map(
             title =>
-                first.ok('task.start', { taskId: first.ok('task.create', { projectId: project.id, title }).task.id })
+                first.startFixture({ taskId: first.fixtureTask({ projectId: project.id, title }).task.id })
                     .runId as string
         );
 
@@ -197,7 +195,7 @@ describe('a daemon that crashed', () => {
         const project = first.openRepo();
         const runs = ['A', 'B', 'C'].map(
             title =>
-                first.ok('task.start', { taskId: first.ok('task.create', { projectId: project.id, title }).task.id })
+                first.startFixture({ taskId: first.fixtureTask({ projectId: project.id, title }).task.id })
                     .runId as string
         );
 
@@ -241,9 +239,7 @@ describe('the process guard', () => {
 
         const project = h.openRepo();
         const runs = ['A', 'B', 'C'].map(
-            title =>
-                h.ok('task.start', { taskId: h.ok('task.create', { projectId: project.id, title }).task.id })
-                    .runId as string
+            title => h.startFixture({ taskId: h.fixtureTask({ projectId: project.id, title }).task.id }).runId as string
         );
 
         await waitFor(() => h.run(runs[2]).status === 'failed', 'the third run to be refused');
@@ -265,8 +261,8 @@ describe('the process guard', () => {
 
         const project = h.openRepo();
         const runs = ['A', 'B', 'C'].map(title => {
-            const { runId, chatId } = h.ok('task.start', {
-                taskId: h.ok('task.create', { projectId: project.id, title }).task.id,
+            const { runId, chatId } = h.startFixture({
+                taskId: h.fixtureTask({ projectId: project.id, title }).task.id,
             });
             h.ok('chat.setMode', { chatId, mode: 'default' });
             return runId as string;

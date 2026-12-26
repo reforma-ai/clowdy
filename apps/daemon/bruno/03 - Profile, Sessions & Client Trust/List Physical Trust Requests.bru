@@ -1,0 +1,15 @@
+meta {
+  name: List Physical Trust Requests
+  type: http
+  seq: 15
+}
+
+get {
+  url: {{baseUrl}}/v1/client-trust/physical-requests
+  body: none
+  auth: inherit
+}
+
+docs {
+Enrolled `worker` principal only. Lists pending client-trust requests eligible for physical host confirmation.
+}

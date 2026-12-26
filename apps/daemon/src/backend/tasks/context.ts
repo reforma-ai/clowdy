@@ -414,29 +414,6 @@ export async function taskChildren(tx: BackendTransaction, taskId: string): Prom
     return await queryAll<TaskRow>(tx, 'SELECT * FROM tasks WHERE "parentId"=$1 ORDER BY number', [taskId]);
 }
 
-export async function recordTaskActivity(
-    tx: BackendTransaction,
-    task: TaskRow,
-    at: number,
-    data:
-        | {
-              status: BackendTaskStatusCategory;
-          }
-        | {
-              from: BackendTaskStatusCategory;
-              to: BackendTaskStatusCategory;
-          }
-): Promise<void> {
-    // These are Space-level facts. A task can reference several folders, machines and chats.
-    await tx.execute('INSERT INTO activity_events (at, kind, project_id, task_id, data) VALUES ($1,$2,$3,$4,$5)', [
-        at,
-        'status' in data ? 'task.created' : 'task.transition',
-        task.spaceId,
-        task.id,
-        JSON.stringify(data),
-    ]);
-}
-
 export function formatClaim(backendId: string, row: ClaimRow, spaceId: string): BackendTaskClaim {
     return {
         id: row.id,

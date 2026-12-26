@@ -2,11 +2,10 @@
 
 .title {
     --clowdy-textarea-line-height: var(--spacing-24);
-    --clowdy-textarea-padding-inline: var(--spacing-md);
+    --clowdy-textarea-padding-inline: 0;
     --clowdy-textarea-padding-block: var(--spacing-xs);
-    --clowdy-textarea-border-hover: transparent;
+    --clowdy-textarea-border-width: 0;
 
-    margin-inline: 0;
     width: 100%;
 }
 

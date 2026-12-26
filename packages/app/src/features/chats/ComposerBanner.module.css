@@ -2,6 +2,7 @@
 
 /* Tucked under the message box's rounded corners, so the box reads as standing on it. */
 .root {
+    container-type: inline-size;
     display: flex;
     flex-direction: column;
     min-width: 0;
@@ -42,10 +43,122 @@
     padding: var(--spacing-xxs) var(--spacing-xs);
 }
 
+.listNote {
+    padding: var(--spacing-2) var(--spacing-md) var(--spacing-xs);
+}
+
+.stepTitle {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+    min-width: 0;
+}
+
+.stepTitleText {
+    min-width: 0;
+}
+
+.segments {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-4);
+    max-width: min(var(--spacing-160), 45cqi);
+    overflow: hidden;
+    cursor: pointer;
+}
+
+.segmentHit {
+    display: inline-flex;
+    flex: 0 1 var(--spacing-12);
+    align-items: center;
+    width: var(--spacing-12);
+    min-width: var(--spacing-2);
+    height: var(--spacing-16);
+}
+
+.segment {
+    width: 100%;
+    height: var(--spacing-4);
+    border-radius: var(--radius-full);
+    background-color: var(--color-light-300);
+    transition: background-color var(--transition-duration-fast) ease-out;
+}
+
+:global(.dark) .segment {
+    background-color: var(--color-secondary-600);
+}
+
+.segmentHit[data-status='completed'] .segment {
+    background-color: var(--color-success);
+}
+
+.segmentHit[data-status='in_progress'] .segment {
+    background-color: var(--color-accent);
+}
+
+.segmentHit[data-status='cancelled'] .segment {
+    background-color: var(--color-secondary-300);
+    opacity: 0.55;
+}
+
+:global(.dark) .segmentHit[data-status='cancelled'] .segment {
+    background-color: var(--color-secondary-700);
+    opacity: 0.55;
+}
+
+@media (hover: hover) {
+    .header[data-has-action]:has(.segments):has(.headerAction:hover) .disclosure {
+        background-color: var(--clowdy-button-bg--hover);
+    }
+}
+
+.segmentTip {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+}
+
+/* Status pills inside the inverted tooltip surface need explicit contrast in both themes. */
+.segmentTipStatus {
+    flex-shrink: 0;
+    margin-block: calc(-1 * var(--spacing-2));
+    --clowdy-chip-bg: color-mix(in oklab, var(--color-tooltip-foreground) 16%, transparent);
+    --clowdy-chip-color: color-mix(in oklab, var(--color-tooltip-foreground) 80%, transparent);
+}
+
+.segmentTipStatus[data-tone='success'] {
+    --clowdy-chip-bg: var(--color-success-a30);
+    --clowdy-chip-color: var(--color-success-200);
+}
+
+.segmentTipStatus[data-tone='accent'] {
+    --clowdy-chip-bg: var(--color-accent-a30);
+    --clowdy-chip-color: var(--color-accent-200);
+}
+
+:global(.dark) .segmentTipStatus {
+    --clowdy-chip-bg: color-mix(in oklab, var(--color-tooltip-foreground) 10%, transparent);
+    --clowdy-chip-color: color-mix(in oklab, var(--color-tooltip-foreground) 72%, transparent);
+}
+
+:global(.dark) .segmentTipStatus[data-tone='success'] {
+    --clowdy-chip-bg: var(--color-success-a15);
+    --clowdy-chip-color: var(--color-success-700);
+}
+
+:global(.dark) .segmentTipStatus[data-tone='accent'] {
+    --clowdy-chip-bg: var(--color-accent-a15);
+    --clowdy-chip-color: var(--color-accent-600);
+}
+
 /* The label sits 8px inside the hover plate, which is 4px inside the banner. */
 .list {
     --clowdy-listbox-item-padding-inline: var(--spacing-md);
     --clowdy-listbox-item-padding: var(--spacing-xs) var(--clowdy-listbox-item-padding-inline);
+}
+
+.staticStep {
+    cursor: default;
 }
 
 .agentRows {

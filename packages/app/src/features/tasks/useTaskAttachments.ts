@@ -26,10 +26,11 @@ export function useTaskAttachments(taskId: TaskId) {
     useEffect(() => {
         let current = true;
         const timer = setTimeout(() => {
-            const load = source
-                ? source.attachments(taskId)
-                : transport.getTaskDetail(taskId).then(detail => detail.attachments ?? []);
-            load.then(
+            const load = async () =>
+                source
+                    ? await source.attachments(taskId)
+                    : ((await transport.getTaskDetail?.(taskId))?.attachments ?? []);
+            load().then(
                 attachments => current && setResult({ taskId, attachments }),
                 error =>
                     current &&

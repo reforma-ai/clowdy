@@ -1,15 +1,18 @@
 import type { BrowserBounds } from '../../bridge/browser';
+import type { BrowserViewport } from '../../bridge/browserDevices';
 
 /** What the window draws in the place of a native page it has hidden: the page as it was, at the size it had. */
 export interface FrozenPage {
     image: string;
+    area: Pick<BrowserBounds, 'width' | 'height'>;
+    viewport?: BrowserViewport;
 }
 
 interface PageFreezerOptions {
     /** Tells the main process where the native page is, or that it is hidden. */
     send: (bounds: BrowserBounds | null) => void;
     /** A picture of the page that is on screen, or nothing. Missing in a shell that cannot make one: the page is hidden. */
-    freeze: (() => Promise<string | null>) | undefined;
+    freeze: (() => Promise<FrozenPage | null>) | undefined;
     /** Draws the picture, or (with none) takes it away. */
     show: (page: FrozenPage | null) => void;
     /** Resolves once the picture that was just shown is on screen, so the native page can go without a blank in between. */
@@ -64,8 +67,12 @@ export function createPageFreezer({ send, freeze, show, painted = afterPaint }: 
     }
 
     function release(id: number) {
-        if (!frozen) return;
         frozen = false;
+        if (!displayed) return;
+        if (!shown) {
+            clear();
+            return;
+        }
         // The native page is drawn again first; the picture goes a frame later, so the two never leave a gap.
         requestAnimationFrame(() => {
             if (!stopped && id === generation && !frozen) clear();
@@ -94,11 +101,11 @@ export function createPageFreezer({ send, freeze, show, painted = afterPaint }: 
             }
             void freeze()
                 .catch(() => null)
-                .then(async image => {
+                .then(async page => {
                     if (stopped || id !== generation) return;
-                    if (image) {
-                        draw({ image });
-                        await painted(image);
+                    if (page) {
+                        draw(page);
+                        await painted(page.image);
                         if (stopped || id !== generation) return;
                         frozen = true;
                     } else clear();

@@ -1,0 +1,22 @@
+meta {
+  name: Confirm Local Desktop Trust
+  type: http
+  seq: 17
+}
+
+post {
+  url: {{baseUrl}}/v1/client-trust/physical-confirm-desktop
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "desktopToken": "desktop-client-token",
+    "name": "Local Desktop"
+  }
+}
+
+docs {
+Enrolled `worker` principal only. Confirms the co-located desktop client credential via the machine's local proof.
+}

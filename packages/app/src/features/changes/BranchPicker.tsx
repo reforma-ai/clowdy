@@ -3,6 +3,7 @@ import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/8';
+import { ChevronLeft } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
@@ -10,6 +11,7 @@ import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { BranchList } from './BranchList';
 import styles from './BranchPicker.module.css';
 import { newBranchStarts } from './branchChoices';
+import { ComparisonBaseContent } from './ComparisonBasePicker';
 import { openDeleteBranch } from './DeleteBranchDialog';
 import { DirtyChoiceForm } from './DirtyChoiceForm';
 import { type PlaceFacts } from './gitFacts';
@@ -29,6 +31,7 @@ export interface BranchPickerProps {
     label: string;
     triggerStyle?: 'inline' | 'chip';
     repository?: BranchPickerRepository;
+    onPickComparisonBase?: (base: string) => void;
     embeddedClose?: () => void;
     beginPreview?: () => () => boolean;
 }
@@ -58,6 +61,7 @@ export const BranchPickerView = observer(function BranchPickerView({
     label,
     triggerStyle = 'inline',
     repository,
+    onPickComparisonBase,
     embeddedClose,
     beginPreview,
     model,
@@ -75,7 +79,7 @@ export const BranchPickerView = observer(function BranchPickerView({
     deleteBranch: (name: string, remote: boolean, isCurrent: () => boolean) => Promise<void>;
 }) {
     const [isOpen, setIsOpen] = useState(false);
-    const [creating, setCreating] = useState(false);
+    const [page, setPage] = useState<'branches' | 'create' | 'base'>('branches');
     const [previewing, setPreviewing] = useState(false);
     const previewRequest = useRef<symbol | undefined>(undefined);
     useLayoutEffect(() => {
@@ -113,9 +117,12 @@ export const BranchPickerView = observer(function BranchPickerView({
     };
     const status = facts.status.value;
     const head = status?.isRepository === true ? status.head : undefined;
+    const base = facts.base;
+    const pickComparisonBase = facts.creatingPullRequest ? undefined : onPickComparisonBase;
+    const changingBaseHere = onPickComparisonBase !== undefined && facts.changingBase;
     const showCreate = (on: boolean) => {
         model.dismiss();
-        setCreating(on);
+        setPage(on ? 'create' : 'branches');
     };
     const trigger = (
         <Button
@@ -125,8 +132,10 @@ export const BranchPickerView = observer(function BranchPickerView({
             truncate
             className={styles.trigger}
             contentClassName={styles.content}
-            isPending={model.running !== undefined}
-            isDisabled={previewing || facts.changingBase || (model.busy && model.running === undefined)}
+            isPending={model.running !== undefined || changingBaseHere}
+            isDisabled={
+                previewing || (facts.changingBase && !changingBaseHere) || (model.busy && model.running === undefined)
+            }
             spinnerPlacement="start"
             aria-label={m.desktop_git_current_branch_label({ label })}
             // Constant while the popover is open or not: a button that gains or loses its tooltip is drawn in another place of the tree, and would lose the focus the popover gives back.
@@ -154,7 +163,31 @@ export const BranchPickerView = observer(function BranchPickerView({
             )}
             {/* Kept while the choice is asked, so the name typed in the form is still there when the person goes back. */}
             <div hidden={choice !== undefined}>
-                {creating ? (
+                {page === 'base' && pickComparisonBase ? (
+                    <div className={styles.body}>
+                        <div className={styles.formHeader}>
+                            <Button
+                                variant="filling"
+                                color="secondary"
+                                size="sm"
+                                iconOnly
+                                aria-label={m.desktop_workspace_back_to_the_branches()}
+                                onPress={() => setPage('branches')}
+                            >
+                                <ChevronLeft aria-hidden="true" />
+                            </Button>
+                            <Text className={styles.formTitle}>{m.desktop_workspace_comparison_base()}</Text>
+                        </div>
+                        <ComparisonBaseContent
+                            facts={facts}
+                            selected={base && 'name' in base ? base.name : undefined}
+                            onPick={name => {
+                                close();
+                                pickComparisonBase(name);
+                            }}
+                        />
+                    </div>
+                ) : page === 'create' ? (
                     <NewBranchForm
                         model={model}
                         createOnly={createOnly}
@@ -173,6 +206,7 @@ export const BranchPickerView = observer(function BranchPickerView({
                         repository={repository}
                         onSwitched={close}
                         onCreate={() => showCreate(true)}
+                        onChooseBase={pickComparisonBase ? () => setPage('base') : undefined}
                         onDelete={(name, remote) => void deleteBranch(name, remote)}
                     />
                 )}
@@ -188,7 +222,7 @@ export const BranchPickerView = observer(function BranchPickerView({
             onOpenChange={open => {
                 if (open && previewRequest.current) return;
                 setIsOpen(open);
-                setCreating(false);
+                setPage('branches');
 
                 if (open) {
                     model.dismiss();

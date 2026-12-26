@@ -22,11 +22,11 @@ let container: HTMLDivElement;
 let root: Root;
 let store: RootStore;
 
-async function draw(text: string) {
+async function draw(text: string, fileLink?: 'true' | 'relative') {
     await act(async () => {
         root.render(
             <RootStoreProvider value={store}>
-                <StreamdownInlineCode>{text}</StreamdownInlineCode>
+                <StreamdownInlineCode data-file-link={fileLink}>{text}</StreamdownInlineCode>
             </RootStoreProvider>
         );
         await new Promise(resolve => setTimeout(resolve, 60));
@@ -91,6 +91,17 @@ describe('spaced paths in inline code', () => {
     it('offers an explicit file reference even when its target has not been made', async () => {
         await draw('@docs/missing file.txt');
         expect(container.querySelector('[data-testid="file-chip"]')?.textContent).toBe('docs/missing file.txt');
+    });
+
+    it('keeps an explicit path with an omitted filename as code', async () => {
+        await draw('@/my project/...');
+        expect(container.querySelector('[data-streamdown="inline-code"]')?.textContent).toBe('@/my project/...');
+        expect(container.querySelector('[data-testid="file-chip"]')).toBeNull();
+    });
+
+    it('honors a file link to a directory literally named with an ellipsis', async () => {
+        await draw('/tmp/…/index.ts', 'true');
+        expect(container.querySelector('[data-testid="file-chip"]')?.textContent).toBe('/tmp/…/index.ts');
     });
 
     it('offers explicit file references with spaces and punctuation even when missing', async () => {

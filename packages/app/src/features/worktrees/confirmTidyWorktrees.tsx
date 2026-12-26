@@ -10,6 +10,7 @@ import { useEffect, useState } from 'react';
 
 import { displayError } from '../../shared/i18nDaemon';
 import { worktreeLabel } from '../agents/workspaceChoice';
+import { gitFactsOf } from '../changes/gitFacts';
 import { refreshFolderGit } from '../openWith';
 import {
     affectedChats,
@@ -309,7 +310,11 @@ export function confirmTidyWorktrees({
                     progress.update(removed + errors.length);
                 }
             }
-            for (const folder of project.folders) refreshFolderGit(projectId, folder.id);
+            const facts = gitFactsOf(root.transportFor({ projectId }));
+            for (const folder of project.folders) {
+                refreshFolderGit(projectId, folder.id);
+                facts.refreshFolder({ projectId, folderId: folder.id });
+            }
             return { removed, errors };
         } finally {
             progress.close();

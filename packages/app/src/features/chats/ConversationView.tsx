@@ -5,7 +5,7 @@ import { PanelLoadingState } from '@clowdy/components/Panel';
 import * as m from '@clowdy/i18n/messages';
 import { AttentionCircle } from '@clowdy/icons/14';
 import { shownRunStatus } from '@clowdy/protocol';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { i18nDaemon } from '../../shared/i18nDaemon';
 import { useAgents, useRootStore } from '../../stores';
@@ -20,6 +20,8 @@ import {
 import styles from './ConversationView.module.css';
 import { isRunActive, liveLine } from './chatRun';
 import { perform } from './commands';
+import { ConversationPromptJumpContext } from './conversationPromptJump';
+import { WorkProgressBanner } from './WorkProgressBanner';
 
 import type { ApprovalDecision, QuestionNoteInput, Run, StreamItem } from '@clowdy/protocol';
 import type { ReactNode, Ref } from 'react';
@@ -99,6 +101,17 @@ export function ConversationView({
     ...streamProps
 }: ConversationViewProps) {
     const root = useRootStore();
+    const internalStreamRef = useRef<StreamViewHandle>(null);
+    const [canJumpToLastPrompt, setCanJumpToLastPrompt] = useState(false);
+
+    useImperativeHandle(
+        ref,
+        () => ({
+            followLatest: () => internalStreamRef.current?.followLatest(),
+            scrollToLastPrompt: () => internalStreamRef.current?.scrollToLastPrompt(),
+        }),
+        []
+    );
     useEffect(() => stream?.watchEntrances(), [stream]);
     const overlay = useRef<HTMLDivElement>(null);
     const overlayContent = useRef<HTMLDivElement>(null);
@@ -144,6 +157,7 @@ export function ConversationView({
     const hasItems = streamItems.length > 0;
     const items = useMemo(() => (leading ? [leading, ...streamItems] : streamItems), [leading, streamItems]);
     const shown = run && shownRunStatus(run);
+    const workPlan = ownAnswer === undefined && run?.workPlan?.steps.length ? run.workPlan : undefined;
     // The daemon's usage-limit reason carries the reset time; other queue and retry reasons remain ordinary live lines.
     const usageLimit =
         (shown === 'queued' || shown === 'blocked') &&
@@ -243,35 +257,55 @@ export function ConversationView({
         await stream.reload();
     }, [root, run?.chatId, run?.id, run?.projectId, stream]);
 
+    const streamMounted =
+        composerInset !== undefined &&
+        !holding &&
+        (!stream ||
+            stream.status === 'ready' ||
+            (hasItems && (stream.status === 'loading' || stream.status === 'failed')));
+
+    useEffect(() => {
+        if (!streamMounted) setCanJumpToLastPrompt(false);
+    }, [streamMounted]);
+
+    const jumpToLastPrompt = useCallback(() => {
+        internalStreamRef.current?.scrollToLastPrompt();
+    }, []);
+
+    const promptJump = useMemo(
+        () => ({
+            canJumpToLastPrompt: streamMounted && canJumpToLastPrompt,
+            jumpToLastPrompt,
+        }),
+        [streamMounted, canJumpToLastPrompt, jumpToLastPrompt]
+    );
+
     return (
-        <div className={styles.page}>
-            {top}
+        <ConversationPromptJumpContext value={promptJump}>
+            <div className={styles.page}>
+                {top}
 
-            {stream?.status === 'failed' && (
-                <div className={styles.center}>
-                    <Alert color="danger" className={styles.alert}>
-                        <AlertIcon>
-                            <AttentionCircle />
-                        </AlertIcon>
-                        <AlertDescription>{`The messages could not be loaded. ${stream.error}`}</AlertDescription>
-                        <AlertAction>
-                            <Button size="sm" variant="bordered" onPress={() => void retryStream()}>
-                                {m.common_retry()}
-                            </Button>
-                        </AlertAction>
-                    </Alert>
-                </div>
-            )}
+                {stream?.status === 'failed' && (
+                    <div className={styles.center}>
+                        <Alert color="danger" className={styles.alert}>
+                            <AlertIcon>
+                                <AttentionCircle />
+                            </AlertIcon>
+                            <AlertDescription>{`The messages could not be loaded. ${stream.error}`}</AlertDescription>
+                            <AlertAction>
+                                <Button size="sm" variant="bordered" onPress={() => void retryStream()}>
+                                    {m.common_retry()}
+                                </Button>
+                            </AlertAction>
+                        </Alert>
+                    </div>
+                )}
 
-            {((stream && (stream.status === 'idle' || stream.status === 'loading') && !hasItems) || holding) && (
-                <PanelLoadingState label={m.desktop_conversation_loading_messages()} />
-            )}
+                {((stream && (stream.status === 'idle' || stream.status === 'loading') && !hasItems) || holding) && (
+                    <PanelLoadingState label={m.desktop_conversation_loading_messages()} />
+                )}
 
-            {composerInset !== undefined &&
-                !holding &&
-                (!stream ||
-                    stream.status === 'ready' ||
-                    (hasItems && (stream.status === 'loading' || stream.status === 'failed'))) && (
+                {streamMounted && (
                     <CancelledAnswerContext value={cancelledAnswer}>
                         <OwnAnswerContext value={ownAnswer}>
                             <StreamView
@@ -289,8 +323,9 @@ export function ConversationView({
                                     if (!found && stream?.olderBefore !== undefined) return;
                                     streamProps.onMessageRevealed?.(found);
                                 }}
+                                onCanJumpToLastPromptChange={setCanJumpToLastPrompt}
                                 idleNoticeAfter={cacheTtl}
-                                ref={ref}
+                                ref={internalStreamRef}
                                 questionOpen={ownAnswer !== undefined}
                                 composerInset={composerInset}
                                 composerSurfaceInset={composerSurfaceInset}
@@ -299,6 +334,9 @@ export function ConversationView({
                                 onEntrancesShown={stream ? ids => stream.consumeEntrances(ids) : undefined}
                                 active={isRunActive(run)}
                                 working={working}
+                                showWorkingPlaceholder={
+                                    !(workPlan && (shown === 'running' || shown === 'waiting_background'))
+                                }
                                 waitingNotice={usageLimit}
                                 waitingUntil={usageLimit ? run?.usageLimitUntil : undefined}
                                 links={links}
@@ -310,23 +348,25 @@ export function ConversationView({
                     </CancelledAnswerContext>
                 )}
 
-            <ContentColumn
-                ref={overlay}
-                className={styles.overlay}
-                data-compact={compactComposer || undefined}
-                onScroll={event => {
-                    const element = event.currentTarget;
-                    overlayAtBottom.current = element.scrollHeight - element.clientHeight - element.scrollTop < 2;
-                    measureOverlay();
-                }}
-            >
-                <div ref={overlayContent}>
-                    <div ref={bannerStack} hidden={ownAnswer !== undefined}>
-                        {banners}
+                <ContentColumn
+                    ref={overlay}
+                    className={styles.overlay}
+                    data-compact={compactComposer || undefined}
+                    onScroll={event => {
+                        const element = event.currentTarget;
+                        overlayAtBottom.current = element.scrollHeight - element.clientHeight - element.scrollTop < 2;
+                        measureOverlay();
+                    }}
+                >
+                    <div ref={overlayContent}>
+                        <div ref={bannerStack} hidden={ownAnswer !== undefined}>
+                            {banners}
+                            {run && workPlan && <WorkProgressBanner key={run.id} run={run} plan={workPlan} />}
+                        </div>
+                        {bottom}
                     </div>
-                    {bottom}
-                </div>
-            </ContentColumn>
-        </div>
+                </ContentColumn>
+            </div>
+        </ConversationPromptJumpContext>
     );
 }

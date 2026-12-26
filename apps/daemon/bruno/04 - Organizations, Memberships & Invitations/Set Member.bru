@@ -1,0 +1,29 @@
+meta {
+  name: Set Member
+  type: http
+  seq: 9
+}
+
+post {
+  url: {{baseUrl}}/v1/members
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "teamId": "{{teamId}}",
+    "userId": "{{userId}}",
+    "membership": {
+      "role": "member",
+      "spaceAccess": "selected",
+      "spaceIds": [
+        "{{spaceId}}"
+      ]
+    }
+  }
+}
+
+docs {
+Organization admin or server admin. Updates a member's role/scope, or pass `membership: null` to remove them from the Organization.
+}

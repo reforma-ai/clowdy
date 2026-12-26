@@ -51,7 +51,7 @@
         justify-content: space-between;
         gap: var(--spacing-12);
         min-height: calc(var(--spacing-30) + 2 * var(--spacing-4) + 1px);
-        padding: var(--spacing-4) var(--spacing-12);
+        padding: var(--spacing-4) var(--clowdy-markdown-notice-padding-inline, var(--spacing-12));
         border-bottom: 1px solid var(--color-surface-border);
     }
 

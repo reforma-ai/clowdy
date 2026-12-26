@@ -1,22 +1,29 @@
 import { Modal } from '@clowdy/components/Modal';
-import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { observer } from 'mobx-react-lite';
 
 import { RootStoreProvider } from '../../../stores';
 import styles from './SpaceFoldersDialog.module.css';
 import { SpaceFoldersEditor, type SpaceFoldersEditorProps } from './SpaceFoldersEditor';
-import { useProjectsInfo } from './useProjectsInfo';
 
 /** The Space menu opens the same editor that Settings shows inline. */
 export function openSpaceFoldersDialog(options: SpaceFoldersEditorProps): void {
-    const lifecycle = { active: true };
+    let active = true;
     const close = () => {
-        lifecycle.active = false;
+        active = false;
+    };
+    const retry = options.preparation?.retry;
+    const preparation = options.preparation && {
+        ...options.preparation,
+        retry:
+            retry &&
+            (() => {
+                close();
+                void modal.close().then(retry);
+            }),
     };
 
-    Modal.create({
-        width: 460,
+    const modal = Modal.create({
+        width: 520,
         shadow: true,
         clickOut: true,
         closeOnEscape: true,
@@ -27,23 +34,15 @@ export function openSpaceFoldersDialog(options: SpaceFoldersEditorProps): void {
         onClose: close,
         component: (
             <RootStoreProvider value={options.root}>
-                <SpaceFoldersDialog {...options} lifecycle={lifecycle} />
+                <div className={styles.dialog}>
+                    <SpaceFoldersEditor
+                        {...options}
+                        preparation={preparation}
+                        title={m.desktop_settings_edit_space_folders()}
+                        isOpen={() => active}
+                    />
+                </div>
             </RootStoreProvider>
         ),
     });
 }
-
-const SpaceFoldersDialog = observer(function SpaceFoldersDialog({
-    lifecycle,
-    ...options
-}: SpaceFoldersEditorProps & { lifecycle: { active: boolean } }) {
-    const projectId = options.project.id;
-    const live = options.root.projectById(projectId) ?? options.project;
-    const { info } = useProjectsInfo({ refreshProjectId: projectId, reloadKey: JSON.stringify(live.folders) });
-    return (
-        <div className={styles.dialog}>
-            <Text variant="heading-3">{m.desktop_settings_edit_space_folders()}</Text>
-            <SpaceFoldersEditor {...options} info={info.get(projectId)} isOpen={() => lifecycle.active} />
-        </div>
-    );
-});

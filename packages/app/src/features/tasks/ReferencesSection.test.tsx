@@ -13,10 +13,12 @@ import {
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
 import { undoStack } from '../../hotkeys/undo';
+import * as documents from '../files/openDocument';
 import { openInFiles } from '../files/openInFiles';
+import { openEffects } from '../openWith';
 import { buttonNamed, click, closePage, draw, mountScreen, openPage, page, project, ui, wait } from './screenHarness';
 
-import type { CommandResult, Task, TaskReference } from '@clowdy/protocol';
+import type { Artifact, CommandResult, Task, TaskReference } from '@clowdy/protocol';
 import type { CommandInput } from '../../daemon/transport';
 
 // `Modal` cannot load under the desktop's Vitest (decorators), and neither dialog is opened here.
@@ -32,13 +34,16 @@ vi.mock('@clowdy/components/Toast', async importOriginal => {
 });
 
 // What opens in the side panel is `openInFiles`' own, tested with the file manager; here it is what the press asks of it.
+vi.mock('../files/openDocument', async importOriginal => ({
+    ...(await importOriginal<typeof import('../files/openDocument')>()),
+}));
 vi.mock('../files/openInFiles', async importOriginal => ({
     ...(await importOriginal<typeof import('../files/openInFiles')>()),
     openInFiles: vi.fn(async () => true),
 }));
 
 /*
- * The References section of the detail panel, through the Tasks screen on the fixture daemon. CAR-26 (t-26) has the references; the rest of the panel is tested in
+ * The Outputs section of the detail panel, through the Tasks screen on the fixture daemon. CAR-26 (t-26) has the references; the rest of the panel is tested in
  * `DetailPanel.test.tsx`. What the panel sends is read from the commands the daemon was asked.
  */
 
@@ -76,12 +81,13 @@ beforeEach(() => {
 
 afterEach(() => {
     closePage();
+    vi.restoreAllMocks();
     document.body.querySelectorAll('[data-modal-clickout-layer]').forEach(layer => layer.remove());
 });
 
 const section = () =>
     [...page.container.querySelectorAll<HTMLElement>('aside[aria-label="Task CAR-26"] section')].find(candidate =>
-        candidate.textContent?.startsWith('References')
+        candidate.textContent?.startsWith('Outputs')
     )!;
 const updates = () => sent.filter(input => input.type === 'task.update');
 const task = () => project().tasks.get('t-26')!;
@@ -100,46 +106,17 @@ async function mount({
     await mountScreen({ data, prepare: window => window.openTask('t-26'), transport: daemon });
 }
 
-/** What the picker lists, by the text of each row. */
-const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"][data-key]')];
-const labels = () => options().map(option => option.textContent);
-
-async function openPicker() {
-    await click(buttonNamed('Add file or folder', section()));
-    await wait(100);
-}
-
-/** Types into the picker's search field the way a person does, and waits for the files to be found. */
-async function typeInPicker(text: string) {
-    const field = document.querySelector<HTMLInputElement>('[data-picker-popover] input')!;
-
-    await act(async () => {
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, text);
-        field.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    await wait(400);
-}
-
-async function pick(id: string) {
-    const row = options().find(option => option.getAttribute('data-key') === id);
-
-    if (!row) throw new Error(`No row for ${id}: ${labels().join(' | ')}`);
-
-    await act(async () => row.click());
-    await draw();
-}
-
 describe('the list', () => {
     it('has a row for each reference, in the order they were added, with its name and the folders above it, and the count in the header', async () => {
         await mount({ references: [price, booking, readme] });
 
-        expect(section().querySelector('h6, [class*="head"]')?.textContent).toBe('References3');
+        expect(section().querySelector('h6, [class*="head"]')?.textContent).toBe('Outputs3');
         expect(rows().map(row => row.textContent?.replace(/^Remove.*/, ''))).toEqual([
             'price.tssrc/booking/',
             'bookingsrc/',
             'README.md',
         ]);
-        expect(section().textContent).not.toContain('No files or documents linked yet');
+        expect(buttonNamed('Add file or folder', section())).toBeUndefined();
     });
 
     it('draws the icon of a file and of a folder, and the whole path as the title of a row', async () => {
@@ -153,14 +130,10 @@ describe('the list', () => {
         expect(section().querySelector('[title="src/booking"]')).not.toBeNull();
     });
 
-    it('offers only Add for a task with no references, with no count and no empty line', async () => {
+    it('is not there for a task with no outputs', async () => {
         await mount();
 
-        expect(section().textContent).not.toContain('No files or documents linked yet');
-        expect(section().textContent?.startsWith('References')).toBe(true);
-        expect(section().textContent).not.toMatch(/References\d/);
-        expect(rows()).toEqual([]);
-        expect(buttonNamed('Add file or folder', section())).toBeDefined();
+        expect(section()).toBeUndefined();
     });
 
     it('names the folder of a path in a space that has several, and is dimmed and cannot be opened for a folder the space no longer has', async () => {
@@ -253,10 +226,103 @@ describe('opening a reference', () => {
     });
 });
 
+describe('links', () => {
+    const pull: TaskReference = { kind: 'url', url: 'https://github.com/acme/app/pull/12', title: 'Fix the price' };
+    const site: TaskReference = { kind: 'url', url: 'https://example.com/report' };
+    const unsafe: TaskReference = { kind: 'url', url: 'javascript:alert(1)', title: 'Bad' };
+
+    it('open in the browser, a pull request with an icon of its own, and one that is not safe does not open', async () => {
+        const open = vi.spyOn(openEffects, 'openUrl').mockImplementation(() => undefined);
+
+        await mount({ references: [pull, site, unsafe] });
+
+        expect(rowOf('Fix the price').textContent).toContain('acme/app #12');
+        expect(rowOf('Fix the price').querySelector('svg')?.innerHTML).not.toBe(
+            rowOf('example.com/report').querySelector('svg')?.innerHTML
+        );
+
+        await click(rowOf('Fix the price').querySelector('[data-reference-name]'));
+        expect(open).toHaveBeenLastCalledWith('https://github.com/acme/app/pull/12');
+        await click(rowOf('example.com/report').querySelector('[data-reference-name]'));
+        expect(open).toHaveBeenLastCalledWith('https://example.com/report');
+        await click(rowOf('Bad').querySelector('[data-reference-name]'));
+        expect(open).toHaveBeenCalledTimes(2);
+        expect(rowOf('Bad').querySelector('[title="This link cannot be opened"]')).not.toBeNull();
+    });
+
+    it('are removed by their button, and put back by the undo', async () => {
+        await mount({ references: [price, pull] });
+        await click(buttonNamed('Remove output Fix the price', section()));
+
+        expect(task().references).toEqual([price]);
+
+        await act(async () => void (await undoStack.undoLatest(FIXTURE_PROJECT_ID)));
+
+        expect(task().references).toEqual([price, pull]);
+    });
+});
+
+describe('what the runs produced', () => {
+    const artifact = (id: string, kind: Artifact['kind'], title: string, ref: Artifact['ref']): Artifact => ({
+        id,
+        projectId: FIXTURE_PROJECT_ID,
+        taskId: 't-26',
+        kind,
+        title,
+        ref,
+        createdAt: 1,
+    });
+
+    it('lists documents and builds after the references with no Remove, and leaves the rest in Results', async () => {
+        const data = withReferences([price]);
+        const openDoc = vi.spyOn(documents, 'openDocument').mockResolvedValue(undefined as never);
+
+        data.artifacts.push(
+            artifact('doc', 'doc', 'Pricing notes', { path: 'decisions/pricing.md' }),
+            artifact('build', 'build', 'App build', { path: 'release/app.zip' }),
+            artifact('commit', 'commit', 'Add the table', { sha: 'f00dcafe' })
+        );
+        await mount({ data });
+        await wait(250);
+        await draw();
+
+        expect(rows().map(row => row.querySelector('[data-reference-name]')?.textContent)).toEqual([
+            'price.ts',
+            'Pricing notes',
+            'App build',
+        ]);
+        expect(section().querySelectorAll('button[aria-label^="Remove output"]')).toHaveLength(1);
+
+        const results = [...page.container.querySelectorAll('aside section')].find(candidate =>
+            candidate.textContent?.startsWith('Results')
+        );
+
+        expect(results?.querySelectorAll('[role="row"]')).toHaveLength(1);
+        expect(results?.textContent).toContain('Add the table');
+
+        await click(rowOf('Pricing notes').querySelector('[data-reference-name]'));
+        expect(openDoc).toHaveBeenCalledWith(page.store, project(), 'decisions/pricing.md', null);
+    });
+
+    it('has no Results for a task that only has a document', async () => {
+        const data = createFixtureData();
+
+        data.artifacts.push(artifact('doc', 'doc', 'Pricing notes', { path: 'decisions/pricing.md' }));
+        await mount({ data });
+        await wait(250);
+        await draw();
+
+        expect(rows()).toHaveLength(1);
+        expect(
+            [...page.container.querySelectorAll('aside section')].some(item => item.textContent?.startsWith('Results'))
+        ).toBe(false);
+    });
+});
+
 describe('removing a reference', () => {
     it('sends the list without it, and the row goes', async () => {
         await mount({ references: [price, booking, readme] });
-        await click(buttonNamed('Remove reference booking', section()));
+        await click(buttonNamed('Remove output booking', section()));
 
         expect(updates()).toEqual([{ type: 'task.update', taskId: 't-26', references: [price, readme] }]);
         expect(task().references).toEqual([price, readme]);
@@ -264,22 +330,21 @@ describe('removing a reference', () => {
             'price.ts',
             'README.md',
         ]);
-        expect(undoStack.entries.map(entry => entry.label)).toEqual(['References of CAR-26 changed']);
+        expect(undoStack.entries.map(entry => entry.label)).toEqual(['Outputs of CAR-26 changed']);
     });
 
-    it('sends [] for the last one, and the section keeps only Add', async () => {
+    it('sends [] for the last one, and the section goes', async () => {
         await mount({ references: [readme] });
-        await click(buttonNamed('Remove reference README.md', section()));
+        await click(buttonNamed('Remove output README.md', section()));
 
         expect(updates()).toEqual([{ type: 'task.update', taskId: 't-26', references: [] }]);
         expect(task().references).toBeUndefined();
-        expect(rows()).toEqual([]);
-        expect(buttonNamed('Add file or folder', section())).toBeDefined();
+        expect(section()).toBeUndefined();
     });
 
     it('is taken back by the undo, which sends the list as it was', async () => {
         await mount({ references: [price, booking, readme] });
-        await click(buttonNamed('Remove reference booking', section()));
+        await click(buttonNamed('Remove output booking', section()));
         await act(async () => void (await undoStack.undoLatest(FIXTURE_PROJECT_ID)));
         await draw();
 
@@ -290,117 +355,5 @@ describe('removing a reference', () => {
             'booking',
             'README.md',
         ]);
-    });
-});
-
-describe('adding a reference', () => {
-    it('finds files and the folders above them by what is typed, and lists nothing before that', async () => {
-        await mount();
-        await openPicker();
-
-        expect(labels()).toEqual([]);
-        expect(document.body.textContent).toContain('Type a name to find a file or folder');
-
-        await typeInPicker('booking');
-
-        expect(options().map(option => option.getAttribute('data-key'))).toEqual([
-            'src/booking/',
-            // The palette's order: the names that start with the word first, then the shorter paths.
-            'src/booking/BookingForm.tsx',
-            'src/booking/price.ts',
-            'src/booking/index.tsx',
-            'src/booking/price.test.ts',
-        ]);
-        expect(labels()[0]).toContain('booking  src');
-    });
-
-    it('sends the list with a file at its end, the path inside the folder of the place, and an undo that takes it off', async () => {
-        await mount({ references: [readme] });
-        await openPicker();
-        await typeInPicker('price.ts');
-        await pick('src/booking/price.ts');
-        await wait(0);
-        await draw();
-
-        expect(updates()).toEqual([{ type: 'task.update', taskId: 't-26', references: [readme, price] }]);
-        expect(task().references).toEqual([readme, price]);
-        expect(rows().map(row => row.querySelector('[data-reference-name]')?.textContent)).toEqual([
-            'README.md',
-            'price.ts',
-        ]);
-        expect(document.querySelector('[data-picker-popover]')).toBeNull();
-
-        await act(async () => void (await undoStack.undoLatest(FIXTURE_PROJECT_ID)));
-
-        expect(updates().at(-1)).toEqual({ type: 'task.update', taskId: 't-26', references: [readme] });
-    });
-
-    it('adds a folder with a slash at the end of its path', async () => {
-        await mount();
-        await openPicker();
-        await typeInPicker('booking');
-        await pick('src/booking/');
-        await wait(0);
-        await draw();
-
-        expect(updates()).toEqual([{ type: 'task.update', taskId: 't-26', references: [booking] }]);
-        expect(rowOf('booking')).toBeDefined();
-    });
-
-    it('keeps the folder of the place: a pick in a chat that works in a worktree is the path in the folder, which the worktree shares', async () => {
-        await mount({ data: withFixtureWorkspace(createFixtureData()) });
-        await act(async () => ui().openChat(FIXTURE_WORKSPACE_CHAT_ID));
-        await draw();
-        await openPicker();
-        await typeInPicker('weekend');
-
-        expect(options().map(option => option.getAttribute('data-key'))).toEqual(['src/booking/weekend.ts']);
-
-        await pick('src/booking/weekend.ts');
-        await wait(0);
-
-        expect(updates()).toEqual([
-            { type: 'task.update', taskId: 't-26', references: [{ folderId: FOLDER, path: 'src/booking/weekend.ts' }] },
-        ]);
-    });
-
-    it('lists what the task has already off and marked, and sends nothing for a press on it', async () => {
-        await mount({ references: [price] });
-        await openPicker();
-        await typeInPicker('price');
-
-        const row = options().find(option => option.getAttribute('data-key') === 'src/booking/price.ts')!;
-
-        expect(row.textContent).toContain('Added');
-        expect(row.getAttribute('aria-disabled')).toBe('true');
-        expect(
-            options()
-                .find(option => option.getAttribute('data-key') === 'src/booking/price.test.ts')
-                ?.getAttribute('aria-disabled')
-        ).not.toBe('true');
-
-        await act(async () => row.click());
-        await draw();
-
-        expect(updates()).toEqual([]);
-        expect(task().references).toEqual([price]);
-    });
-
-    it('says when nothing matches', async () => {
-        await mount();
-        await openPicker();
-        await typeInPicker('zzzzzz');
-
-        expect(options()).toEqual([]);
-        expect(document.body.textContent).toContain('No matching files or folders');
-    });
-
-    it('has the button off, with the reason, for a task that holds as many as a task may', async () => {
-        const many = Array.from({ length: 50 }, (_, index) => ({ folderId: FOLDER, path: `docs/file-${index}.md` }));
-
-        await mount({ references: many });
-
-        expect(section().querySelector('button[disabled]')?.textContent).toBe('Add file or folder');
-        expect(section().querySelector('[role="button"][aria-disabled="true"]')).not.toBeNull();
     });
 });

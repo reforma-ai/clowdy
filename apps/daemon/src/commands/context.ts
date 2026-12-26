@@ -144,7 +144,10 @@ export type SometimesAsyncCommandType = 'chat.create' | 'chat.delete';
  * synchronous and publish their events through the domain functions; the returned value is the result's `data`.
  */
 export type Handlers = {
-    [T in Exclude<CommandType, AsyncCommandType>]: (services: Services, command: CommandOf<T>) => unknown;
+    [T in Exclude<CommandType, AsyncCommandType | `task.${string}`>]: (
+        services: Services,
+        command: CommandOf<T>
+    ) => unknown;
 };
 
 /**

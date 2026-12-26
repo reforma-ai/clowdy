@@ -21,6 +21,7 @@ const NOT_SIGNED_IN = 'Antigravity is not signed in: run agy acp --login in a te
 
 const PREFERRED_MODELS = ['gemini-4-carbon', 'gemini-4-neon'] as const;
 const PREFERRED_EFFORTS = ['low', 'none'] as const;
+export const ANTIGRAVITY_ACP_ARGS = ['acp', '--process-per-session'];
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
     typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -105,7 +106,7 @@ async function generateWithAntigravity(
                 });
             },
             timeoutMs,
-            ['acp', '--process-per-session'],
+            target.args ?? ANTIGRAVITY_ACP_ARGS,
             (method, params) => {
                 if (method !== 'session/update') return;
                 const piece = chunkText(params);

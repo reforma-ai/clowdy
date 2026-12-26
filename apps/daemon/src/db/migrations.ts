@@ -1274,4 +1274,71 @@ export const MIGRATIONS: Migration[] = [
             `);
         },
     },
+    {
+        version: 73,
+        up(db) {
+            db.run(`
+                CREATE TABLE task_events (
+                    id TEXT PRIMARY KEY,
+                    task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                    actor TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    field TEXT,
+                    from_value TEXT,
+                    to_value TEXT,
+                    created_at INTEGER NOT NULL
+                );
+                CREATE INDEX task_events_task_time ON task_events(task_id, created_at);
+            `);
+        },
+    },
+    {
+        version: 74,
+        up(db) {
+            db.run('ALTER TABLE runs ADD COLUMN work_plan TEXT');
+        },
+    },
+    {
+        version: 75,
+        up(db) {
+            db.run(`
+                ALTER TABLE chats ADD COLUMN run_timing TEXT;
+                ALTER TABLE chats ADD COLUMN work_pending INTEGER NOT NULL DEFAULT 0;
+                UPDATE chats
+                SET run_timing = json_object(
+                    'startedAt',
+                    COALESCE(
+                        (SELECT COALESCE(r.active_since, r.started_at, r.created_at) FROM runs r WHERE r.id = chats.orchestrator_run_id),
+                        chats.updated_at
+                    )
+                )
+                WHERE archived_at IS NULL
+                  AND completion_pending = 1
+                  AND orchestrator_run_id IS NOT NULL
+                  AND EXISTS (
+                      SELECT 1 FROM runs r
+                      WHERE r.id = chats.orchestrator_run_id
+                        AND r.status NOT IN ('succeeded', 'failed', 'cancelled', 'interrupted')
+                  );
+            `);
+        },
+    },
+    {
+        version: 76,
+        up(db) {
+            // Worktrees that were moved out of their place to be deleted (`domain/removedTrees.ts`). No reference to a space: its files are still to be deleted when the space is gone.
+            db.run(`
+                CREATE TABLE removed_trees (
+                    id TEXT PRIMARY KEY,
+                    folder TEXT NOT NULL,
+                    path TEXT NOT NULL,
+                    moved_to TEXT NOT NULL UNIQUE,
+                    dev TEXT NOT NULL,
+                    ino TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    at INTEGER NOT NULL
+                );
+            `);
+        },
+    },
 ];

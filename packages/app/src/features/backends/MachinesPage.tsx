@@ -132,11 +132,7 @@ function findMachineOn(connection: BackendConnection | undefined): BackendMachin
 }
 
 function findFallbackLocalTarget(): { connection: BackendConnection; machine: BackendMachineView } | undefined {
-    const ordered = [
-        ...backends.connected.filter(connection => connection.kind === 'local'),
-        ...backends.connected.filter(connection => connection.kind !== 'local'),
-    ];
-    for (const connection of ordered) {
+    for (const connection of backends.connected) {
         const match = findMachineOn(connection);
         if (match) return { connection, machine: match };
     }
@@ -405,7 +401,7 @@ export const MachinesPage = observer(function MachinesPage() {
     const remoteControlOn = Boolean(cloud && isConnected(cloud) && cloudMachine?.controllerRequired);
     const remoteConnections = [
         ...(cloud && isConnected(cloud) ? [cloud] : []),
-        ...backends.connected.filter(c => c.kind !== 'local' && c.id !== CLOUD_BACKEND_CONNECTION_ID),
+        ...backends.connected.filter(c => c.id !== CLOUD_BACKEND_CONNECTION_ID),
     ];
     const remoteMachines: Array<{ connection: BackendConnection; machine: BackendMachineView }> = [];
     const seenMachineIds = new Set<string>();

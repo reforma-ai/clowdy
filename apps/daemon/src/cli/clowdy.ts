@@ -74,7 +74,8 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
         'clowdy task update CLW-7 --parent CLW-3     # moves CLW-7, with the tasks inside it, under CLW-3',
         'clowdy task update CLW-7 --clear-parent     # makes it a top-level task again',
         'clowdy task update CLW-3 --add-references .briefback/cache/plan.md   # a file or folder the task points at; the user opens it from the task',
-        'clowdy task update CLW-3 --remove-references .briefback/cache/plan.md',
+        'clowdy task update CLW-3 --add-references "[Fix the cache](https://github.com/acme/app/pull/12)"   # a pull request or any URL, bare or with a title; in a bare URL write a comma as %2C',
+        'clowdy task update CLW-3 --remove-references .briefback/cache/plan.md,https://github.com/acme/app/pull/12',
         'clowdy task update CLW-3 --attach ./shot.png,./log.txt   # uploads more files to the task',
         'clowdy task update CLW-3 --add-labels Blocked --remove-labels design   # Blocked: not finished, and it waits for a decision or input only the user can give',
     ],
@@ -166,7 +167,87 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
         'clowdy worktree move fix-login-redirect   # creates and prepares a new worktree and moves this chat there; the UI switches right away and your next turn starts in it',
         'clowdy worktree move --path /abs/path/to/worktree   # moves this chat to an existing worktree of this repository',
     ],
+    plan_update: [
+        'clowdy plan update --steps \'[{"title":"Read auth flow","status":"completed"},{"title":"Add validation","status":"in_progress"}]\'',
+        'clowdy plan update --explanation "Fixing login" --steps-file - <<\'EOF\'',
+        '- [x] Read auth flow',
+        '- [~] Add validation',
+        '- [ ] Run tests',
+        'EOF',
+    ],
 };
+
+/** The options that list task references, where a comma parts the items. */
+const REFERENCE_FLAG = /^--(?:add-|remove-)?references(?==|$)/;
+
+/** Stands for a comma inside a Markdown link while the options are parsed; no shell word can hold it. */
+const LINK_COMMA = '\0';
+
+/** The words with the commas of each `[Title](https://...)` given as a reference hidden, so the list is not parted inside a link. The brackets of a URL may nest two deep. */
+const hideLinkCommas = (words: readonly string[]): string[] =>
+    words.map((word, index) =>
+        REFERENCE_FLAG.test(word) || REFERENCE_FLAG.test(words[index - 1] ?? '')
+            ? word.replace(
+                  /\[(?:[^[\]]|\[[^[\]]*\])*\]\([a-z][a-z0-9+.-]+:\/\/(?:[^\s()]|\((?:[^\s()]|\([^\s()]*\))*\))*\)/gi,
+                  link => link.replaceAll(',', LINK_COMMA)
+              )
+            : word
+    );
+
+/** Puts the commas back that `hideLinkCommas` hid. */
+function restoreLinkCommas(input: Record<string, unknown>): void {
+    for (const name of ['references', 'addReferences', 'removeReferences']) {
+        const items = input[name];
+
+        if (Array.isArray(items)) {
+            input[name] = items.map(item => String(item).replaceAll(LINK_COMMA, ','));
+        }
+    }
+}
+
+function parseStepsFile(toolName: string, text: string): { steps: unknown[]; explanation?: string } {
+    const trimmed = text.trim();
+    const startsWithCheckbox = /^\[(?: |x|~|\/|>|-|!|in_progress|cancelled)?\]\s+/i.test(trimmed);
+    if (trimmed.startsWith('{') || (trimmed.startsWith('[') && !startsWithCheckbox)) {
+        let parsed: unknown;
+        try {
+            parsed = JSON.parse(trimmed);
+        } catch {
+            throw new UsageError(`${toolName} file is not valid JSON`);
+        }
+        if (Array.isArray(parsed)) return { steps: parsed };
+        if (parsed && typeof parsed === 'object' && Array.isArray((parsed as { steps?: unknown }).steps)) {
+            const record = parsed as { steps: unknown[]; explanation?: unknown };
+            return {
+                steps: record.steps,
+                ...(typeof record.explanation === 'string' && { explanation: record.explanation }),
+            };
+        }
+        throw new UsageError(`${toolName} JSON must be an array of steps or {"steps": [...]}`);
+    }
+
+    const steps = trimmed
+        .split(/\r?\n/)
+        .map(line => line.trim())
+        .filter(Boolean)
+        .map(line => {
+            const box = /^(?:[-*+]|\d+\.)\s*\[([^\]]*)\]\s*(.+)$/.exec(line) ?? /^\[([^\]]*)\]\s*(.+)$/.exec(line);
+            if (!box) return { title: line, status: 'pending' };
+            const marker = box[1]!.trim().toLowerCase();
+            const title = box[2]!.trim();
+            const status =
+                marker === 'x'
+                    ? 'completed'
+                    : marker === '~' || marker === '/' || marker === '>' || marker === 'in_progress'
+                      ? 'in_progress'
+                      : marker === '-' || marker === '!' || marker === 'cancelled'
+                        ? 'cancelled'
+                        : 'pending';
+            return { title, status };
+        })
+        .filter(step => step.title.length > 0);
+    return { steps };
+}
 
 /** The commands, grouped, one line each, with the common flow, for `clowdy` and `clowdy <group>`. */
 function overview(tools: readonly CliTool[], group?: string): string {
@@ -382,7 +463,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     let input: Record<string, unknown>;
 
     try {
-        const parsed = parseCommand(tool, rest);
+        const parsed = parseCommand(tool, hideLinkCommas(rest));
 
         if (parsed.help) {
             await io.stdout(helpOf(tool, tools, EXAMPLES[tool.name]));
@@ -391,11 +472,22 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         }
 
         input = parsed.arguments;
+        restoreLinkCommas(input);
         if (tool.name === 'board_post') input.cwd = process.cwd();
         resolveTaskFilePaths(tool.name, input, process.cwd());
 
         for (const [name, source] of Object.entries(parsed.files)) {
-            input[name] = await io.readText(source);
+            const text = await io.readText(source);
+            const property = tool.inputSchema.properties?.[name];
+            if (property?.type === 'array' && property.items?.type === 'object') {
+                const parsedValue = parseStepsFile(tool.name, text);
+                input[name] = parsedValue.steps;
+                if (parsedValue.explanation !== undefined && input.explanation === undefined) {
+                    input.explanation = parsedValue.explanation;
+                }
+            } else {
+                input[name] = text;
+            }
         }
     } catch (error) {
         if (error instanceof UsageError) {

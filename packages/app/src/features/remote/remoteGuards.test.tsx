@@ -97,7 +97,7 @@ describe('the system folder dialog', () => {
 
     it('is not asked to locate a folder of a remote project', async () => {
         const bridge = desktop();
-        const root = { transportFor: () => remoteTransport } as unknown as RootStore;
+        const root = { workspaceBindingFor: () => ({ transport: remoteTransport }) } as unknown as RootStore;
 
         const done = await locateFolderByDialog(
             root,

@@ -1,8 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { GitFacts } from '../changes/gitFacts';
 import { WorktreeCache } from './worktreeCache';
 
-import type { FolderGit, FolderWorktrees, ProjectSnapshot } from '@clowdy/protocol';
+import type {
+    FolderGit,
+    FolderWorktrees,
+    GitChanges,
+    GitPullRequestInfo,
+    GitStatus,
+    ProjectSnapshot,
+} from '@clowdy/protocol';
 import type { Transport } from '../../daemon/transport';
 
 function deferred<T>() {
@@ -233,5 +241,50 @@ describe('worktree cache', () => {
         olderRead.resolve(groups([tree('/older')]));
         expect(await older).toBe(true);
         expect(cache.projects.entry('p').value.folders?.[0]?.worktrees.map(row => row.path)).toEqual(['/newer']);
+    });
+
+    it('tracks worktreesSeq monotonically with GitFacts without breaking folders identity or regressing on failure', async () => {
+        const getProjectWorktrees = vi
+            .fn<Transport['getProjectWorktrees']>()
+            .mockResolvedValueOnce(groups([tree('/wt')]))
+            .mockRejectedValueOnce(new Error('offline'))
+            .mockResolvedValueOnce(groups([tree('/wt')]));
+        const daemon = {
+            getProjectWorktrees,
+            getProjectSnapshot: vi.fn(async () => ({}) as ProjectSnapshot),
+            getGitStatus: vi.fn(async (): Promise<GitStatus> => ({ isRepository: false })),
+            getGitChanges: vi.fn(async (): Promise<GitChanges> => ({ isRepository: false })),
+            getGitPullRequest: vi.fn(async (): Promise<GitPullRequestInfo> => ({ isRepository: false })),
+        } as unknown as Transport;
+        const cache = new WorktreeCache(daemon);
+        const facts = new GitFacts(daemon);
+
+        expect(cache.projectSeq('p')).toBe(0);
+        expect(cache.projects.entry('p').value.worktreesSeq).toBe(0);
+
+        await cache.project('p');
+        const firstFolders = cache.projects.entry('p').value.folders;
+        const seq1 = cache.projectSeq('p');
+        expect(seq1).toBeGreaterThan(0);
+        expect(cache.projects.entry('p').value.worktreesSeq).toBe(seq1);
+
+        // A failed worktree read keeps the previous sequence.
+        expect(await cache.project('p')).toBe(false);
+        expect(cache.projectSeq('p')).toBe(seq1);
+        expect(cache.projects.entry('p').value.worktreesSeq).toBe(seq1);
+
+        // A GitFacts status read advances past the worktree sequence on the shared counter.
+        await facts.refreshStatus({ projectId: 'p', folderId: 'f', workspaceId: 'w' });
+        const statusSeq = facts.of({ projectId: 'p', folderId: 'f', workspaceId: 'w' }).statusSeq;
+        expect(statusSeq).toBeGreaterThan(seq1);
+
+        // A subsequent identical worktree read keeps the folders reference while advancing worktreesSeq past statusSeq.
+        expect(await cache.project('p')).toBe(true);
+        const seq2 = cache.projectSeq('p');
+        expect(seq2).toBeGreaterThan(statusSeq);
+        expect(cache.projects.entry('p').value.worktreesSeq).toBe(seq2);
+        expect(cache.projects.entry('p').value.folders).toBe(firstFolders);
+
+        facts.dispose();
     });
 });

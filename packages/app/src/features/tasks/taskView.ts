@@ -452,12 +452,21 @@ function artifactRow(artifact: Artifact): ResultRow {
     return row;
 }
 
+/** The documents and builds a task produced are its outputs (`ReferencesSection`); its changes, commits and checks are its results. */
+const isOutput = ({ kind }: Artifact): boolean => kind === 'doc' || kind === 'build';
+
+const newestFirst = (artifacts: readonly Artifact[]): ResultRow[] =>
+    artifacts.toSorted((a, b) => b.createdAt - a.createdAt).map(artifactRow);
+
+/** The documents and builds the task's runs produced, newest first. */
+export const outputRows = (artifacts: readonly Artifact[]): ResultRow[] => newestFirst(artifacts.filter(isOutput));
+
 /**
- * The task's results, newest first. While an agent works and no check has reported, a "Checks" row says they
+ * The task's changes, commits and checks, newest first. While an agent works and no check has reported, a "Checks" row says they
  * are still to come.
  */
 export function resultRows(artifacts: readonly Artifact[], { expectChecks }: { expectChecks: boolean }): ResultRow[] {
-    const rows = [...artifacts].sort((a, b) => b.createdAt - a.createdAt).map(artifactRow);
+    const rows = newestFirst(artifacts.filter(artifact => !isOutput(artifact)));
 
     if (expectChecks && !artifacts.some(artifact => artifact.kind === 'check')) {
         rows.push({
@@ -478,9 +487,9 @@ export function resultRows(artifacts: readonly Artifact[], { expectChecks }: { e
     return rows;
 }
 
-/** The path of the document the task produced last, which is the first document row of `resultRows`. A document artifact that names no file is not one. */
+/** The path of the document the task produced last, which is the first document row of `outputRows`. A document artifact that names no file is not one. */
 export function newestDocPath(artifacts: readonly Artifact[]): string | null {
-    return resultRows(artifacts, { expectChecks: false }).find(row => row.docPath)?.docPath ?? null;
+    return outputRows(artifacts).find(row => row.docPath)?.docPath ?? null;
 }
 
 /** The chat that was active last among the chats that discuss a task. */

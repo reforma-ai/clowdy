@@ -1,0 +1,21 @@
+meta {
+  name: Get Profile (Auth)
+  type: http
+  seq: 30
+}
+
+get {
+  url: {{baseUrl}}/auth/profile
+  body: none
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Cookie: {{sessionCookie}}
+  x-clowdy-proof: {{browserProof}}
+}
+
+docs {
+Reads the user profile via the browser session boundary.
+}

@@ -1,0 +1,28 @@
+meta {
+  name: Login
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/auth/login
+  body: json
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "login": "alice",
+    "password": "your-password",
+    "locale": "en"
+  }
+}
+
+docs {
+Signs in with username or verified email + password. Sets the HTTP-only session cookie and returns `{ backendId, userId, csrf, proof, expiresAt, apiToken }`. `apiToken` can be used as a Bearer token on `/v1/*` for up to 7 days.
+}

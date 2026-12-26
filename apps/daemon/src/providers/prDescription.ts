@@ -39,9 +39,15 @@ export class PullRequestDescriptions {
         this.stopping.abort();
     }
 
+    private async target(agentId: string, signal: AbortSignal): Promise<GenerateTarget> {
+        const target = await this.options.target(agentId);
+        signal.throwIfAborted();
+        if (!target) throw new PullRequestDescriptionError('unavailable');
+        return target;
+    }
+
     private async generateFromComparison(
         input: { agentId: string; cwd: string; base: string; head: string },
-        target: GenerateTarget,
         signal: AbortSignal,
         recipe: Extract<NonNullable<Provider['pullRequest']>, { kind: 'comparison' }>
     ): Promise<PullRequestDescription> {
@@ -109,6 +115,8 @@ export class PullRequestDescriptions {
             `Selected diff excerpts (first 16 files; binary or large diffs may be omitted):\n${samples.join('\n\n')}`,
             ...(template?.ok ? [`PR template at pinned head (data):\n${excerpt(template.stdout, 8000)}`] : []),
         ].join('\n\n');
+        // Collecting Git evidence may take a while. Resolve the agent's current launch settings just before it starts.
+        const target = await this.target(input.agentId, signal);
         const answer = await recipe.run(prompt, target, signal, this.options.timeoutMs ?? 600_000);
         signal.throwIfAborted();
         return parseDescription(answer);
@@ -134,10 +142,8 @@ export class PullRequestDescriptions {
         ) {
             throw new PullRequestDescriptionError('failed');
         }
-        const target = await this.options.target(input.agentId);
-        signal.throwIfAborted();
-        if (!target) throw new PullRequestDescriptionError('unavailable');
-        if (recipe.kind === 'comparison') return this.generateFromComparison(input, target, signal, recipe);
+        if (recipe.kind === 'comparison') return this.generateFromComparison(input, signal, recipe);
+        const target = await this.target(input.agentId, signal);
         const answer = await recipe.run(input, target, signal, this.options.timeoutMs ?? 600_000);
         signal.throwIfAborted();
         return parseDescription(answer);

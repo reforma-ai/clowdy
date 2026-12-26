@@ -961,6 +961,8 @@ export class V2Layer implements ProtocolLayer {
             const mapper = new UpdateMapperV2({
                 model,
                 toolNames: options.tools.map(tool => tool.name),
+                initialWorkPlan: options.initialWorkPlan,
+                getWorkPlan: options.getWorkPlan,
                 costBefore: deps.costs.get(id),
                 log: deps.log,
                 compactWindow: await host.compactWindow,

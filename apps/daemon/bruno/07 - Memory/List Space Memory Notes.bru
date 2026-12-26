@@ -1,0 +1,19 @@
+meta {
+  name: List Space Memory Notes
+  type: http
+  seq: 8
+}
+
+get {
+  url: {{baseUrl}}/v1/spaces/:space/memory
+  body: none
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+}
+
+docs {
+Lists Space memory note summaries (readable even when the Space is archived).
+}

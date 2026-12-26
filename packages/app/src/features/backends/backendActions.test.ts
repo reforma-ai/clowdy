@@ -4,9 +4,7 @@ import {
     disableRemoteControl,
     enableRemoteControl,
     linkProjectToBackend,
-    migrateSpaceToBackend,
     pairThisComputer,
-    prepareLocalSpace,
     prepareRemoteSpace,
     renameMachine,
     selectAuthorizedSpace,
@@ -15,8 +13,7 @@ import {
 import { Backends } from './backendsStore';
 import {
     type Answer,
-    LOCAL,
-    ME,
+    CLOUD_IN,
     type MockBackends,
     type MockDaemon,
     machine,
@@ -102,14 +99,16 @@ describe('pairing this computer', () => {
         const computerInfo = vi.fn(async () => ({ model: 'MacBook Pro (16-inch, 2023)' }));
         vi.stubGlobal('window', { desktop: { computerInfo } });
 
-        bridge = mockBackends([LOCAL, TEAM_BACKEND], {
+        bridge = mockBackends([CLOUD_IN, TEAM_BACKEND], {
             'POST /v1/pairings': ok({ code: 'CODE', expiresAt: 1 }),
             'GET /v1/machines': req =>
-                req.connectionId === LOCAL.id ? ok([machine({ id: 'machine_local', name: 'Studio Mac' })]) : ok([]),
+                req.connectionId === CLOUD_IN.id ? ok([machine({ id: 'machine_cloud', name: 'Studio Mac' })]) : ok([]),
             'GET /v1/teams': ok([]),
         });
         daemon = mockDaemon({
-            memberships: [{ backendId: LOCAL.backendId!, url: LOCAL.url, machineId: 'machine_local', pinnedCa: false }],
+            memberships: [
+                { backendId: CLOUD_IN.backendId!, url: CLOUD_IN.url, machineId: 'machine_cloud', pinnedCa: false },
+            ],
             links: [],
         });
         store = new Backends();
@@ -376,31 +375,6 @@ describe('leaving a machine', () => {
 });
 
 describe('canonical task backend choice', () => {
-    it('provisions only the automatically paired local backend', async () => {
-        bridge = mockBackends([LOCAL, TEAM_BACKEND], {
-            // Only the Organization the local user administers takes the new Space.
-            'GET /v1/teams': ok([
-                { id: 'personal', name: 'Personal', role: 'admin' },
-                { id: 'joined', name: 'Joined', role: 'member' },
-            ]),
-            'POST /v1/spaces': ok({ id: 'new', name: 'New', teamId: 'personal' }),
-            'POST /v1/machines/local_machine/spaces': ok({}),
-        });
-        daemon = mockDaemon({
-            memberships: [{ backendId: 'backend_local', machineId: 'local_machine', url: LOCAL.url, pinnedCa: false }],
-            links: [],
-        });
-        store = new Backends();
-        await store.start(bridge, daemon.transport).loaded;
-        expect(await prepareLocalSpace(store, 'New')).toEqual({ backendId: 'backend_local', spaceId: 'new' });
-        expect(bridge.request.mock.calls.find(([request]) => request.method === 'POST')?.[0].body).toEqual({
-            teamId: 'personal',
-            name: 'New',
-        });
-        expect(bridge.request.mock.calls.every(([request]) => request.connectionId === 'local')).toBe(true);
-        expect(daemon.pairBackendWorker).not.toHaveBeenCalled();
-    });
-
     it('changes only the link to a previously authorized Space on a second backend', async () => {
         await start(
             {
@@ -410,7 +384,7 @@ describe('canonical task backend choice', () => {
                 memberships: [
                     { backendId: 'backend_team', machineId: 'machine_me', url: TEAM_BACKEND.url, pinnedCa: true },
                 ],
-                links: [{ projectId: 'p1', backendId: 'backend_local', spaceId: 'old' }],
+                links: [{ projectId: 'p1', backendId: 'backend_other', spaceId: 'old' }],
             }
         );
         expect(await selectAuthorizedSpace(store, 'p1', { connection: TEAM_BACKEND, space: { id: 's1' } })).toEqual({
@@ -525,105 +499,5 @@ describe('renaming a machine', () => {
         });
 
         await expect(renameMachine(store, TEAM_BACKEND, { id: 'machine_other' }, 'Renamed box')).rejects.toThrow();
-    });
-});
-
-describe('syncing a Space to another backend', () => {
-    async function migrate(memoryRoutes: Record<string, Answer>) {
-        const daemon = mockDaemon({
-            memberships: [
-                { backendId: LOCAL.backendId!, url: LOCAL.url, machineId: 'm_mac', pinnedCa: false },
-                { backendId: TEAM_BACKEND.backendId!, url: TEAM_BACKEND.url, machineId: 'm_mac', pinnedCa: false },
-            ],
-            links: [{ projectId: 'p1', backendId: LOCAL.backendId!, spaceId: 's_local' }],
-        });
-        const bridge = mockBackends([LOCAL, TEAM_BACKEND], {
-            'GET /v1/spaces/s_local/tasks': ok({ prefix: 'WEB', statuses: [], labels: [], tasks: [] }),
-            'GET /v1/spaces/s_local/archive?limit=100': ok({ tasks: [], nextCursor: null }),
-            'GET /v1/teams': ok([{ id: 't1', name: 'Design', role: 'owner' }]),
-            'POST /v1/spaces': ok({ id: 's_cloud', teamId: 't1', name: 'Website' }),
-            'GET /v1/machines': ok([]),
-            'POST /v1/machines/m_mac/spaces': ok({ ok: true }),
-            'POST /v1/spaces/s_cloud/import': ok({ imported: 0 }),
-            ...memoryRoutes,
-        });
-        const backends = new Backends();
-        const started = backends.start(bridge, daemon.transport);
-
-        await started.loaded;
-        await backends.refreshWorker();
-
-        const result = await migrateSpaceToBackend(backends, {
-            projectId: 'p1',
-            projectName: 'Website',
-            targetConnection: TEAM_BACKEND,
-            teamId: 't1',
-        });
-
-        started.stop();
-
-        return { result, bridge, daemon };
-    }
-
-    it('arrives with the notes of its agent memory', async () => {
-        const note = {
-            id: 'n1',
-            name: 'deploy-target',
-            description: 'Deploys from main',
-            type: 'project',
-            body: 'Every merge publishes',
-            revision: 3,
-            author: { kind: 'user', userId: ME.id },
-            createdAt: 1,
-            updatedAt: 2,
-        };
-        const imported: unknown[] = [];
-        const { result, daemon } = await migrate({
-            'GET /v1/spaces/s_local/memory': ok({ notes: [{ ...note, body: undefined }] }),
-            'GET /v1/spaces/s_local/memory/n1': ok(note),
-            'POST /v1/spaces/s_cloud/memory/import': request => {
-                imported.push(request.body);
-                return ok({ imported: 1, skipped: [] });
-            },
-        });
-
-        expect(result).toEqual({ ok: true });
-        expect(imported).toEqual([
-            {
-                notes: [
-                    {
-                        name: 'deploy-target',
-                        description: 'Deploys from main',
-                        type: 'project',
-                        body: 'Every merge publishes',
-                    },
-                ],
-            },
-        ]);
-        expect(daemon.linkProjectToBackend).toHaveBeenCalledWith('p1', {
-            backendId: 'backend_team',
-            spaceId: 's_cloud',
-        });
-    });
-
-    it('links the project even when copying its notes fails', async () => {
-        const { result, daemon } = await migrate({
-            'GET /v1/spaces/s_local/memory': refused('unavailable', 'Down', 503),
-        });
-
-        expect(result).toEqual({ ok: true });
-        expect(daemon.linkProjectToBackend).toHaveBeenCalledWith('p1', {
-            backendId: 'backend_team',
-            spaceId: 's_cloud',
-        });
-    });
-
-    it('still syncs from a backend that has no memory', async () => {
-        const { result, bridge } = await migrate({});
-
-        expect(result).toEqual({ ok: true });
-        expect(bridge.request).not.toHaveBeenCalledWith(
-            expect.objectContaining({ path: '/v1/spaces/s_cloud/memory/import' })
-        );
     });
 });

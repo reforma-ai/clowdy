@@ -2,11 +2,11 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
 import { getChatOwner, getRunOwner, LOCAL_OWNER_ACTOR, memberActor, sameChatOwner } from '../actor';
+import { BackendTaskClient, backendLinkOf, workerStoreFor } from '../backend/client';
 import { getChat, searchChats } from '../db/chats';
 import { getItem, itemSeqOf, listMessagesBefore } from '../db/items';
 import { getRun } from '../db/runs';
 import { linkChatPullRequest, unlinkChatPullRequest } from '../domain/chatPullRequests';
-import { resolveTask } from '../domain/tasks';
 import { conflict, invalid, notFound } from '../errors';
 import { threadState } from './threads';
 import { defineTool, taskRef } from './tool-kit';
@@ -238,7 +238,7 @@ export function chatReadTool({ store }: ToolDeps, run: Run): ToolDefinition {
 }
 
 /** Search and message other chats without affecting thread notices. */
-export function chatContactTools({ store, threads }: ToolDeps, run: Run): ToolDefinition[] {
+export function chatContactTools({ store, threads, config }: ToolDeps, run: Run): ToolDefinition[] {
     return [
         defineTool(
             'chat_find',
@@ -353,9 +353,21 @@ export function chatContactTools({ store, threads }: ToolDeps, run: Run): ToolDe
                 after: z.string().max(200).optional().describe('nextAfter from the preceding page'),
                 limit: z.number().int().min(1).max(MAX_LIMIT).optional(),
             }),
-            ({ query = '', task, after = '', limit = DEFAULT_LIMIT }) =>
-                store.read(() => {
-                    const taskId = task ? resolveTask(store, run.projectId, task).id : undefined;
+            async ({ query = '', task, after = '', limit = DEFAULT_LIMIT }) => {
+                const link = backendLinkOf(config.dataDir, run.projectId);
+                if (task && !link) throw invalid('Link this project to a backend Space before searching tasks');
+                const owner = run.chatId ? getChatOwner(store.db, run.chatId) : getRunOwner(store.db, run.id);
+                const taskId =
+                    task && link
+                        ? (
+                              await new BackendTaskClient(link, {
+                                  chatId: run.chatId,
+                                  runId: run.id,
+                                  ownerUserId: owner?.userId,
+                              }).request<{ task: { id: string } }>('GET', `/tasks/${encodeURIComponent(task)}`)
+                          ).task.id
+                        : undefined;
+                return store.read(() => {
                     const runOwner = run.chatId ? getChatOwner(store.db, run.chatId) : getRunOwner(store.db, run.id);
                     const actor = runOwner
                         ? memberActor(runOwner.backendId, runOwner.userId, new Set([run.projectId]))
@@ -364,7 +376,12 @@ export function chatContactTools({ store, threads }: ToolDeps, run: Run): ToolDe
                         store.db,
                         run.projectId,
                         query.trim(),
-                        taskId,
+                        taskId && link
+                            ? workerStoreFor(config.dataDir)
+                                  .projectTaskLinks(run.projectId, link.backendId)
+                                  .filter(item => item.taskId === taskId)
+                                  .map(item => item.chatId)
+                            : undefined,
                         after,
                         limit,
                         actor
@@ -385,7 +402,8 @@ export function chatContactTools({ store, threads }: ToolDeps, run: Run): ToolDe
                         }),
                         ...(nextAfter && { nextAfter }),
                     };
-                }),
+                });
+            },
             { cli: {} }
         ),
         defineTool(

@@ -15,7 +15,10 @@ export function GitHubModeMenu({ controller, disabled }: { controller: GitHubAcc
 
     return (
         <div className={styles.githubAccess}>
-            <div className={styles.githubAccessRow} aria-busy={switching !== undefined || undefined}>
+            <div
+                className={styles.githubAccessRow}
+                aria-busy={(loading && !repository) || switching !== undefined || undefined}
+            >
                 <Text variant="xs" color="secondary">
                     {m.desktop_git_access_label()}
                 </Text>
@@ -44,14 +47,9 @@ export function GitHubModeMenu({ controller, disabled }: { controller: GitHubAcc
                     </ToggleButtonGroupItem>
                 </ToggleButtonGroup>
             </div>
-            {(error || switching || (loading && !repository)) && (
-                <Text
-                    color={error ? 'danger' : 'secondary'}
-                    variant="xs"
-                    wrap="anywhere"
-                    role={error ? 'alert' : 'status'}
-                >
-                    {error || (switching ? m.desktop_settings_delegation_saving() : m.desktop_workspace_loading())}
+            {error && (
+                <Text color="danger" variant="xs" wrap="anywhere" role="alert">
+                    {error}
                 </Text>
             )}
         </div>

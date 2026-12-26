@@ -8,10 +8,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
 import { RootStore, RootStoreProvider } from '../../stores';
+import { Backends } from '../backends/backendsStore';
+import { localChatResolver } from '../backends/taskChatActivity';
+import { BackendTaskSource } from '../backends/taskSource';
+import { mockBackends, ok, TEAM_BACKEND } from '../backends/testing';
 import { CommentsSection } from './CommentsSection';
 import { memoryStorage } from './screenHarness';
 
-import type { CommandResult, TaskComment } from '@clowdy/protocol';
+import type { CommandResult, TaskComment, TaskEvent } from '@clowdy/protocol';
 import type { Editor } from '@tiptap/core';
 import type { CommandInput } from '../../daemon/transport';
 import type { TaskComments } from './useTaskComments';
@@ -20,9 +24,15 @@ import type { TaskComments } from './useTaskComments';
 const feed = vi.hoisted(() => ({
     state: { status: 'loading' } as unknown as TaskComments,
     retry: vi.fn<() => void>(),
+    events: [] as TaskEvent[],
+    eventsError: undefined as string | undefined,
+    retryEvents: vi.fn<() => void>(),
 }));
 
 vi.mock('./useTaskComments', () => ({ MAX_COMMENTS: 1000, useTaskComments: () => feed }));
+vi.mock('./useTaskEvents', () => ({
+    useTaskEvents: () => ({ events: feed.events, error: feed.eventsError, retry: feed.retryEvents }),
+}));
 
 vi.mock('@clowdy/components/modals', () => ({ openConfirmModal: vi.fn() }));
 
@@ -60,6 +70,7 @@ let reactRoot: Root;
 let store: RootStore;
 let sent: CommandInput[];
 let answer: (input: CommandInput) => CommandResult | Promise<CommandResult>;
+let onOpenChat: ReturnType<typeof vi.fn<(chatId: string) => void>>;
 let onOpenRun: ReturnType<typeof vi.fn<(runId: string) => void>>;
 let onOpenTask: ReturnType<typeof vi.fn<(taskId: string) => void>>;
 
@@ -74,7 +85,12 @@ const draw = (taskId = 't-32') =>
     act(async () =>
         reactRoot.render(
             <RootStoreProvider value={store}>
-                <CommentsSection taskId={taskId} onOpenRun={onOpenRun} onOpenTask={onOpenTask} />
+                <CommentsSection
+                    taskId={taskId}
+                    onOpenChat={onOpenChat}
+                    onOpenRun={onOpenRun}
+                    onOpenTask={onOpenTask}
+                />
             </RootStoreProvider>
         )
     );
@@ -88,10 +104,14 @@ const show = (state: TaskComments) => {
 beforeEach(async () => {
     sent = [];
     answer = () => accepted();
+    onOpenChat = vi.fn();
     onOpenRun = vi.fn();
     onOpenTask = vi.fn();
     feed.state = { status: 'loading' };
+    feed.events = [];
+    feed.eventsError = undefined;
     feed.retry.mockClear();
+    feed.retryEvents.mockClear();
     Element.prototype.scrollIntoView = vi.fn();
     container = document.createElement('div');
     document.body.append(container);
@@ -208,18 +228,31 @@ describe('what the section shows while it waits and when it cannot', () => {
         expect(container.textContent).not.toContain('did not refresh');
     });
 
-    it('says there are none yet, with no count in the header', async () => {
-        await show(ready([]));
+    it('surfaces an activity event read failure with a Retry button that calls the events hook', async () => {
+        feed.eventsError = 'The daemon cannot be reached';
+        await show(ready([MINE]));
 
-        expect(container.textContent).toContain('No comments yet');
-        expect(container.querySelector('section')!.firstElementChild!.textContent).toBe('Comments');
+        const alert = container.querySelector('[role="alert"]')!;
+        expect(alert.textContent).toContain('Activity did not load');
+
+        await press(named('Retry', alert));
+
+        expect(feed.retryEvents).toHaveBeenCalledTimes(1);
     });
 
-    it('says the task has more than it shows, when the hook stopped at the cap, and counts all of them in the header', async () => {
+    it('shows the task creation event when there are no comments yet', async () => {
+        await show(ready([]));
+
+        expect(container.querySelector('[data-timeline-event]')).not.toBeNull();
+        expect(container.textContent).toContain('created this task');
+        expect(container.querySelector('section')!.firstElementChild!.textContent).toBe('Activity1');
+    });
+
+    it('says the task has more than it shows, when the hook stopped at the cap, and counts all entries in the header', async () => {
         await show(ready([MINE], { total: 1200, isCut: true }));
 
         expect(container.textContent).toContain('Showing the first 1000 comments');
-        expect(container.querySelector('section')!.firstElementChild!.textContent).toBe('Comments1200');
+        expect(container.querySelector('section')!.firstElementChild!.textContent).toBe('Activity1201');
     });
 
     it('does not say it for a task whose comments are all shown', async () => {
@@ -230,7 +263,7 @@ describe('what the section shows while it waits and when it cannot', () => {
 });
 
 describe('a comment', () => {
-    it('shows the comments in the order it is given them, with the count in the header', async () => {
+    it('shows the comments in chronological order as left-aligned bubble cards, with the timeline count in the header', async () => {
         await show(ready([MINE, AGENTS, EDITED]));
 
         expect([...container.querySelectorAll('article')].map(found => found.dataset.commentId)).toEqual([
@@ -238,7 +271,8 @@ describe('a comment', () => {
             'c-agent',
             'c-edited',
         ]);
-        expect(container.querySelector('section')!.firstElementChild!.textContent).toBe('Comments3');
+        expect(container.querySelectorAll('[data-comment-bubble]')).toHaveLength(3);
+        expect(container.querySelector('section')!.firstElementChild!.textContent).toBe('Activity4');
     });
 
     it('draws the Markdown: a list, and the code of a task key as a chip that opens the task', async () => {
@@ -263,32 +297,224 @@ describe('a comment', () => {
         expect(article('c-mine').querySelector('header')!.textContent).toMatch(/^You/);
     });
 
-    it('names an agent whose run is still there, as a link that opens the run', async () => {
+    it('names an agent by its chat title with its provider icon and opens the chat directly', async () => {
         await show(ready([AGENTS]));
 
+        const header = article('c-agent').querySelector('header')!;
         const link = named('Simplify booking', article('c-agent'))!;
 
+        expect(link).toBeDefined();
+        expect(header.querySelector('svg[data-provider]')).not.toBeNull();
+
+        await press(link);
+
+        expect(onOpenChat).toHaveBeenCalledExactlyOnceWith('c-1');
+        expect(onOpenRun).not.toHaveBeenCalled();
+    });
+
+    it('falls back to opening the run when an agent run has no owning chat', async () => {
+        const orphanRun = {
+            ...store.selectedProject!.runs.get('r-orch-1')!,
+            id: 'r-orphan',
+            rootRunId: 'r-orphan',
+            chatId: undefined,
+            name: 'Background runner',
+        };
+        store.selectedProject!.runs.set('r-orphan', orphanRun);
+
+        await show(ready([comment('c-orphan', 'Checked.', { author: { kind: 'run', runId: 'r-orphan' } })]));
+
+        const link = named('Background runner', article('c-orphan'))!;
         expect(link).toBeDefined();
 
         await press(link);
 
-        expect(onOpenRun).toHaveBeenCalledExactlyOnceWith('r-orch-1');
+        expect(onOpenRun).toHaveBeenCalledExactlyOnceWith('r-orphan');
+        expect(onOpenChat).not.toHaveBeenCalled();
     });
 
-    it('names an agent whose run has been deleted "Agent", as plain text: a comment must not link to nothing', async () => {
+    it('names an agent whose run has been deleted "Agent", as plain text with a neutral fallback mark', async () => {
         await show(ready([comment('c-gone', 'Done.', { author: { kind: 'run', runId: 'r-deleted' } })]));
 
         const head = article('c-gone').querySelector('header')!;
 
         expect(head.textContent).toMatch(/^Agent/);
         expect(head.querySelector('button')).toBeNull();
+        expect(head.querySelector('[data-kind="agent"]')).not.toBeNull();
+        expect(head.querySelector('svg[data-provider]')).toBeNull();
     });
 
-    it('names the provider of a comment that came in from another tracker', async () => {
+    it('names the provider of a comment that came in from another tracker with its provider mark', async () => {
         await show(ready([comment('c-linear', 'Synced.', { author: { kind: 'provider', provider: 'linear' } })]));
 
-        expect(article('c-linear').querySelector('header')!.textContent).toMatch(/^linear/);
-        expect(article('c-linear').querySelector('header button')).toBeNull();
+        const head = article('c-linear').querySelector('header')!;
+
+        expect(head.textContent).toMatch(/^Linear/);
+        expect(head.querySelector('button')).toBeNull();
+        expect(head.querySelector('svg[data-provider="linear"]')).not.toBeNull();
+    });
+
+    it('merges durable events and comments chronologically oldest first', async () => {
+        feed.events = [
+            {
+                id: 'evt-1',
+                taskId: 't-32',
+                actor: { kind: 'run', runId: 'r-orch-1' },
+                kind: 'created',
+                createdAt: Date.UTC(2026, 10, 20, 8, 0),
+            },
+            {
+                id: 'evt-2',
+                taskId: 't-32',
+                actor: { kind: 'user' },
+                kind: 'edited',
+                field: 'status',
+                from: 'To do',
+                to: 'In progress',
+                createdAt: Date.UTC(2026, 10, 20, 10, 0),
+            },
+        ];
+
+        await show(ready([MINE]));
+
+        const timeline = container.querySelector('[data-task-timeline]')!;
+        const order = [...timeline.children].map(
+            child =>
+                child.getAttribute('data-timeline-event') ??
+                child.querySelector('[data-comment-id]')?.getAttribute('data-comment-id')
+        );
+
+        expect(order).toEqual(['evt-1', 'c-mine', 'evt-2']);
+        expect(timeline.textContent).toContain('moved from To do to In progress');
+    });
+
+    it('resolves backend Space agent comments and events to local/remote chats with AgentMark and click-to-open', async () => {
+        const bridge = mockBackends([TEAM_BACKEND], {
+            'GET /v1/spaces/space_site/tasks': ok({
+                space: { id: 'space_site', teamId: 'team', name: 'Website' },
+                prefix: 'WEB',
+                revision: 1,
+                statuses: [{ id: 'st_todo', name: 'Todo', category: 'todo' }],
+                labels: [],
+                tasks: [],
+            }),
+            'GET /v1/spaces/space_site/folders': ok([]),
+            'GET /v1/spaces/space_site/assignees': ok([{ id: 'user_max', name: 'Max' }]),
+            'GET /v1/machines': ok([
+                { id: 'machine_here', name: 'Local Mac' },
+                { id: 'machine_remote', name: 'Studio Mac' },
+                { id: 'machine_other', name: 'Teammate Mac' },
+            ]),
+        });
+        const backendsStore = new Backends();
+        await backendsStore.start(bridge).loaded;
+        const source = new BackendTaskSource(
+            { backendId: 'backend_team', spaceId: 'space_site', uiProjectId: store.selectedProject!.id },
+            backendsStore
+        );
+        source.machineNames.set('machine_here', 'Local Mac');
+        source.machineNames.set('machine_remote', 'Studio Mac');
+        source.machineNames.set('machine_other', 'Teammate Mac');
+        source.commentAuthors.set('c-local-agent', {
+            kind: 'agent',
+            machineId: 'machine_here',
+            ownerUserId: 'user_max',
+            chatId: 'c-1',
+        });
+        source.commentAuthors.set('c-remote-agent', {
+            kind: 'agent',
+            machineId: 'machine_remote',
+            ownerUserId: 'user_max',
+            chatId: 'chat_remote_1',
+        });
+        source.commentAuthors.set('c-other-agent', {
+            kind: 'agent',
+            machineId: 'machine_other',
+            ownerUserId: 'user_ana',
+            chatId: 'chat_private',
+        });
+        source.eventActors.set('evt-remote', {
+            kind: 'agent',
+            machineId: 'machine_remote',
+            ownerUserId: 'user_max',
+            chatId: 'chat_remote_1',
+        });
+
+        const project = store.selectedProject!;
+        const prevSource = project.source;
+        project.source = source;
+        const onOpenLocal = vi.fn();
+        const onOpenRemote = vi.fn();
+        const localChatOf = localChatResolver(
+            'backend_team',
+            [{ backendId: 'backend_team', machineId: 'machine_here' }],
+            new Map([['c-1', { title: 'Checkout fix', engine: 'codex' }]])
+        );
+        const remoteChatOf = (machineId: string, chatId: string) =>
+            machineId === 'machine_remote' && chatId === 'chat_remote_1'
+                ? { title: 'Remote polish', engine: 'claude', canOpen: true }
+                : undefined;
+
+        feed.events = [
+            {
+                id: 'evt-remote',
+                taskId: 't-32',
+                actor: { kind: 'provider', provider: 'agent' },
+                kind: 'edited',
+                field: 'description',
+                createdAt: Date.UTC(2026, 10, 20, 8, 0),
+            },
+        ];
+        feed.state = ready([
+            comment('c-local-agent', 'Local agent note', { author: { kind: 'provider', provider: 'agent' } }),
+            comment('c-remote-agent', 'Remote agent note', { author: { kind: 'provider', provider: 'agent' } }),
+            comment('c-other-agent', 'Other agent note', { author: { kind: 'provider', provider: 'agent' } }),
+        ]);
+
+        try {
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={store}>
+                        <CommentsSection
+                            taskId="t-32"
+                            onOpenChat={onOpenChat}
+                            onOpenRun={onOpenRun}
+                            onOpenTask={onOpenTask}
+                            localChatOf={localChatOf}
+                            remoteChatOf={remoteChatOf}
+                            onOpenLocal={onOpenLocal}
+                            onOpenRemote={onOpenRemote}
+                        />
+                    </RootStoreProvider>
+                )
+            );
+
+            // Local own agent chat
+            const localHeader = article('c-local-agent').querySelector('header')!;
+            expect(localHeader.querySelector('svg[data-provider="codex"]')).not.toBeNull();
+            await press(named('Checkout fix', localHeader));
+            expect(onOpenLocal).toHaveBeenCalledExactlyOnceWith('c-1');
+
+            // Remote own agent chat (comment + event)
+            const remoteHeader = article('c-remote-agent').querySelector('header')!;
+            expect(remoteHeader.querySelector('svg[data-provider="claude"]')).not.toBeNull();
+            await press(named('Remote polish', remoteHeader));
+            expect(onOpenRemote).toHaveBeenCalledWith('machine_remote', 'chat_remote_1');
+
+            const eventRow = container.querySelector<HTMLElement>('[data-timeline-event="evt-remote"]')!;
+            expect(eventRow.querySelector('svg[data-provider="claude"]')).not.toBeNull();
+            await press(named('Remote polish', eventRow));
+            expect(onOpenRemote).toHaveBeenCalledTimes(2);
+
+            // Inaccessible teammate agent chat falls back to "Agent on Teammate Mac" with no link
+            const otherHeader = article('c-other-agent').querySelector('header')!;
+            expect(otherHeader.textContent).toContain('Agent on Teammate Mac');
+            expect(otherHeader.querySelector('button')).toBeNull();
+            expect(otherHeader.querySelector('svg[data-provider]')).toBeNull();
+        } finally {
+            project.source = prevSource;
+            source.dispose();
+        }
     });
 
     it('shows when it was written, with the whole date on hover, and "edited" only for a comment that was', async () => {

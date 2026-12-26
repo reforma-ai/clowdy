@@ -47,6 +47,42 @@ describe('ProjectState', () => {
         expect(state.cursor).toBe(1001);
     });
 
+    it('keeps unchanged snapshot collections and entities so a chat list does not redraw', async () => {
+        const { state, transport } = await loadedProject();
+        const before = [state.project, state.chats, state.tasks, state.runs, state.statuses, state.labels];
+        let listUpdates = 0;
+        const stop = autorun(() => {
+            [...state.chats.values()];
+            listUpdates++;
+        });
+        try {
+            state.applySnapshot(structuredClone(await transport.getProjectSnapshot(state.id)));
+            expect([state.project, state.chats, state.tasks, state.runs, state.statuses, state.labels]).toEqual(before);
+            expect(state.chats).toBe(before[1]);
+            expect(state.tasks).toBe(before[2]);
+            expect(state.runs).toBe(before[3]);
+            expect(listUpdates).toBe(1);
+        } finally {
+            stop();
+        }
+    });
+
+    it('takes changed and removed chats from a snapshot while retaining other chat objects', async () => {
+        const { state, transport } = await loadedProject();
+        const snapshot = structuredClone(await transport.getProjectSnapshot(state.id));
+        const [changed, removed, kept] = snapshot.chats;
+        const previous = state.chats.get(kept!.id);
+        snapshot.chats = snapshot.chats
+            .filter(chat => chat.id !== removed!.id)
+            .map(chat => (chat.id === changed!.id ? { ...chat, title: 'Changed while disconnected' } : chat));
+
+        state.applySnapshot(snapshot);
+
+        expect(state.chats.get(changed!.id)?.title).toBe('Changed while disconnected');
+        expect(state.chats.has(removed!.id)).toBe(false);
+        expect(state.chats.get(kept!.id)).toBe(previous);
+    });
+
     it('skips an event at or before the snapshot cursor, because the snapshot already holds it', async () => {
         const { state } = await loadedProject();
         const stale = { ...state.tasks.get('t-24')!, title: 'Stale' };
@@ -741,6 +777,41 @@ describe('ProjectState', () => {
             expect(state.commentsRevision('t-25')).toBe(before + 1);
         });
 
+        it('bumps eventsRevision on task.event.added, task.upserted, task.deleted, and snapshot reloads', async () => {
+            const { state, transport } = await loadedProject();
+            const before24 = state.eventsRevision('t-24');
+            const before25 = state.eventsRevision('t-25');
+
+            state.applyEvent(
+                event(1001, {
+                    type: 'task.event.added',
+                    event: {
+                        id: 'evt_1',
+                        taskId: 't-24',
+                        actor: { kind: 'user' },
+                        kind: 'edited',
+                        field: 'description',
+                        createdAt: 1,
+                    },
+                })
+            );
+            expect(state.eventsRevision('t-24')).toBe(before24 + 1);
+            expect(state.eventsRevision('t-25')).toBe(before25);
+
+            state.applyEvent(
+                event(1002, { type: 'task.upserted', task: { ...state.tasks.get('t-24')!, title: 'Updated' } })
+            );
+            expect(state.eventsRevision('t-24')).toBe(before24 + 2);
+            expect(state.eventsRevision('t-25')).toBe(before25);
+
+            state.applyEvent(event(1003, { type: 'task.deleted', taskId: 't-25' }));
+            expect(state.eventsRevision('t-25')).toBe(before25 + 1);
+
+            const beforeReload = state.eventsRevision('t-24');
+            state.applySnapshot(await transport.getProjectSnapshot(state.id));
+            expect(state.eventsRevision('t-24')).toBeGreaterThan(beforeReload);
+        });
+
         it('does not count an event the snapshot already holds', async () => {
             const { state } = await loadedProject();
             const before = state.commentsRevision('t-24');
@@ -1066,30 +1137,5 @@ describe('ProjectState', () => {
 
         state.applySnapshot(await transport.getProjectSnapshot(state.id));
         expect(state.chatPullRequestsRevision('c-9')).toBe(baseline + 1);
-    });
-
-    it('increments archiveRevision when upsertBackendTask restores a task not in archivedKnown', async () => {
-        const { state } = await loadedProject();
-        const baseline = state.archiveRevision;
-
-        state.upsertBackendTask(
-            {
-                id: 'tsk-restored-evicted',
-                projectId: state.id,
-                number: 99,
-                key: 'CAR-99',
-                title: 'Restored after archive eviction',
-                description: '',
-                statusId: 'done',
-                dependsOn: [],
-                createdBy: { kind: 'user' },
-                createdAt: 1,
-                updatedAt: 2,
-            },
-            { revision: 2, assigneeUserId: null, claim: null }
-        );
-
-        expect(state.tasks.has('tsk-restored-evicted')).toBe(true);
-        expect(state.archiveRevision).toBe(baseline + 1);
     });
 });

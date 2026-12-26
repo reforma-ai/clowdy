@@ -17,7 +17,6 @@ export const SharedPreferences = observer(function SharedPreferences({ choice }:
         !backends.connected.includes(current) ||
         current.backendId !== choice.connection.backendId ||
         current.user?.id !== choice.connection.user?.id ||
-        current.kind === 'local' ||
         current.ssh
     )
         return null;

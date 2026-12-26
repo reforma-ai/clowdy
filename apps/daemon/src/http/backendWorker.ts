@@ -1,12 +1,14 @@
+import { workerSpaceFolderAttachSchema, workerSpaceFolderDiscoverySchema } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { assertMachineOwner, requestActor } from '../actor';
 import { BackendPhysicalClientTrust, workerStoreFor } from '../backend/client';
 import { pairWithBackend } from '../backend/worker/pair';
+import { WorkerSpaceFolders } from '../backend/worker/spaceFolders';
 import { getProject } from '../db/projects';
 import { invalid } from '../errors';
 import { readJson } from './body';
-import { json } from './responses';
+import { forbidden, json } from './responses';
 
 import type { WorkerBackendLink, WorkerBackendState } from '@clowdy/protocol';
 import type { Route, RouteContext } from './routes';
@@ -50,6 +52,13 @@ export function backendWorkerRoutes(context: RouteContext): Route[] {
 
     const requireOwner = (request: Request) =>
         assertMachineOwner(requestActor(context, request), 'Only the machine owner can manage backend pairing');
+    const spaceFolders = (request: Request, { backendId, spaceId }: { backendId: string; spaceId: string }) => {
+        const scope = requestActor(context, request).workerScope;
+        if (scope && (scope.backendId !== backendId || !scope.spaceIds.has(spaceId))) {
+            return forbidden('This Space is unavailable through the selected backend');
+        }
+        return new WorkerSpaceFolders(context.services, workerStore(), { machineId: scope?.machineId });
+    };
     const state = (): WorkerBackendState => {
         const worker = workerStore();
 
@@ -66,6 +75,28 @@ export function backendWorkerRoutes(context: RouteContext): Route[] {
 
     const routes: Route[] = [
         { method: 'GET', pattern: /^\/v1\/backend-worker$/, handle: () => json(state()) },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/backend-worker\/space-folders\/discover$/,
+            handle: async request => {
+                const input = await readJson(request, workerSpaceFolderDiscoverySchema);
+                const folders = spaceFolders(request, input);
+                if (folders instanceof Response) return folders;
+                const result = await folders.discover(input, request.signal);
+                return Response.json(result, { headers: { 'cache-control': 'no-store' } });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/backend-worker\/space-folders\/attach$/,
+            handle: async request => {
+                const input = await readJson(request, workerSpaceFolderAttachSchema);
+                const folders = spaceFolders(request, input);
+                if (folders instanceof Response) return folders;
+                const result = await folders.attach(input, request.signal);
+                return Response.json(result, { headers: { 'cache-control': 'no-store' } });
+            },
+        },
         {
             method: 'GET',
             pattern: /^\/v1\/backend-worker\/client-trust\/([^/]+)$/,

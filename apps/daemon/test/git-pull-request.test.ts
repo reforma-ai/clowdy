@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { openDatabase } from '../src/db/connection';
 import { writePullRequestHistory } from '../src/db/pullRequests';
 import { CommandError } from '../src/errors';
+import { ForgeBranchReads } from '../src/git/comparisonBranch';
 import { parseRemote } from '../src/git/githubRemote';
 import { PullRequests } from '../src/git/pullRequest';
 import { rollupChecks } from '../src/git/pullRequestRollup';
@@ -641,6 +642,32 @@ withStandIn('PullRequests', () => {
     });
 
     describe('the read', () => {
+        test.each([
+            ['refs/remotes/upstream/release', 'refs/heads/upstream/release', 'upstream%2Frelease'],
+            ['refs/heads/origin/dev', 'refs/remotes/origin/dev', 'dev'],
+        ])('does not substitute a different target with the same short name for %s', async (base, other, webName) => {
+            const { main, path, place } = repoOn();
+            git(path, 'update-ref', base, main);
+            git(path, 'update-ref', other, main);
+            gh.reply('feature', { body: graphql([]) });
+            gh.route('GET', `/repos/acme/app/branches/${webName}`, {
+                body: { name: decodeURIComponent(webName), protected: true },
+            });
+            place.workspace = {
+                id: 'workspace',
+                projectId: 'project',
+                folderId: place.folder.id,
+                path,
+                comparisonBase: base,
+                managed: false,
+                ready: true,
+                createdAt: 0,
+            };
+
+            expect(ready(await pullRequests.read(place, true)).comparisonBranch).toBeUndefined();
+            expect(gh.requests.map(request => request.path)).toEqual(['/graphql']);
+        });
+
         test('asks GitHub once for the branch with the repository and the branch as variables', async () => {
             const { place } = repoOn('https://github.com/acme/app.git');
 
@@ -1166,8 +1193,67 @@ withStandIn('PullRequests', () => {
             expect(gh.reads()).toHaveLength(1);
 
             now += 2000;
-            await pullRequests.read(place);
+            gh.reply('feature', { body: graphql([node({ title: 'Updated title' })]) });
+            // The first ask past its time is given the new answer, not the old one with a promise of a newer.
+            const next = await pullRequests.read(place);
+            expect(next.isRepository && next.pullRequest?.title).toBe('Updated title');
             expect(gh.reads()).toHaveLength(2);
+
+            // A turn that ended may have opened the pull request a moment ago: its read takes no kept answer.
+            gh.reply('feature', { body: graphql([node({ title: 'Brand new' })]) });
+            const freshRead = await pullRequests.read(place, false, undefined, false, true);
+            expect(freshRead.isRepository && freshRead.pullRequest?.title).toBe('Brand new');
+            expect(gh.reads()).toHaveLength(3);
+        });
+
+        test('ForgeBranchReads drops stale ETag after eviction and retries unconditionally on 304 without cached value', async () => {
+            let clock = 1_000_000;
+            const reads = new ForgeBranchReads(() => clock, 1);
+            const repo: GitHubRepo = { host: 'github.com', owner: 'acme', name: 'app' };
+            const seenEtags: Array<string | undefined> = [];
+
+            // 1. Seed `main` with an ETag.
+            expect(
+                await reads.read(repo, 'main', async (_b, _f, etag) => {
+                    seenEtags.push(etag);
+                    return { value: { protection: 'protected' }, etag: '"e-main"' };
+                })
+            ).toEqual({ protection: 'protected' });
+
+            // 2. Evict `main` from the limit-1 cache by reading `dev`.
+            await reads.read(repo, 'dev', async () => ({ value: { protection: 'unprotected' }, etag: '"e-dev"' }));
+
+            // 3. Re-reading `main` must NOT send the evicted ETag (so it never returns undefined on a 304).
+            expect(
+                await reads.read(repo, 'main', async (_b, _f, etag) => {
+                    seenEtags.push(etag);
+                    if (etag) return { value: undefined, notModified: true };
+                    return { value: { protection: 'protected' }, etag: '"e-main"' };
+                })
+            ).toEqual({ protection: 'protected' });
+            expect(seenEtags).toEqual([undefined, undefined]);
+
+            // 4. Past the time it is held (11 min): ETag is also dropped so it asks unconditionally and never returns undefined.
+            clock += 11 * 60_000;
+            const afterExpiryEtags: Array<string | undefined> = [];
+            expect(
+                await reads.read(repo, 'main', async (_b, _f, etag) => {
+                    afterExpiryEtags.push(etag);
+                    if (etag) return { value: undefined, notModified: true };
+                    return { value: { protection: 'unprotected' }, etag: '"e-main-2"' };
+                })
+            ).toEqual({ protection: 'unprotected' });
+            expect(afterExpiryEtags).toEqual([undefined]);
+
+            // 5. Past its own time (31 s) but still held: asks with the ETag, and a 304 gives the held value.
+            clock += 31_000;
+            const heldEtags: Array<string | undefined> = [];
+            const held = await reads.read(repo, 'main', async (_b, _f, etag) => {
+                heldEtags.push(etag);
+                return { value: undefined, notModified: true };
+            });
+            expect(held).toEqual({ protection: 'unprotected' });
+            expect(heldEtags).toEqual(['"e-main-2"']);
         });
 
         test('asks again when the commit the place is at has changed, and for another branch', async () => {
@@ -1893,6 +1979,76 @@ withStandIn('GET /v1/projects/:id/git/pull-request', () => {
 
     const json = async <T>(response: Response) => (await response.json()) as T;
 
+    test('reads protection for the current comparison branch, separately from the PR for HEAD', async () => {
+        const { path, main, head } = repoOn();
+        git(path, 'branch', 'release/next', main);
+        const { project } = h.ok('project.add', { folders: [path] });
+        const folderId = project.folders[0].id;
+        const selectBase = (baseBranch: string) =>
+            h.ok('project.updateFolder', { projectId: project.id, folderId, settings: { baseBranch } });
+        const read = async (query = '') =>
+            json(await h.fetch(`/v1/projects/${project.id}/git/pull-request?folderId=${folderId}${query}`));
+        gh.reply('feature', { body: graphql([], 'main') });
+        gh.route('GET', '/repos/acme/app/branches/main', { body: { name: 'main', protected: true } });
+        gh.route('GET', '/repos/acme/app/branches/release%2Fnext', {
+            body: { name: 'release/next', protected: false, commit: { sha: main } },
+        });
+
+        selectBase('main');
+        expect(await read()).toMatchObject({
+            defaultBranch: 'main',
+            comparisonBranch: { name: 'main', local: true, protection: 'protected' },
+        });
+        expect(await read('&destination=release%2Fnext')).toMatchObject({
+            defaultBranch: 'main',
+            requestDestination: { name: 'release/next', commit: main, protection: 'unprotected' },
+        });
+        gh.route('GET', '/repos/acme/app/branches/release%2Fnext', {
+            body: { name: 'release/next', protected: false, commit: { sha: head } },
+        });
+        const fresh = async () =>
+            (await read('&destination=release%2Fnext&destinationFresh=1')) as Extract<
+                GitPullRequestInfo,
+                { isRepository: true }
+            >;
+        expect((await fresh()).requestDestination).toEqual({ name: 'release/next', protection: 'unprotected' });
+        git(path, 'update-ref', 'refs/heads/release/next', head);
+        expect((await fresh()).requestDestination).toEqual({
+            name: 'release/next',
+            commit: head,
+            protection: 'unprotected',
+        });
+        git(path, 'update-ref', 'refs/heads/release/next', main);
+        selectBase('release/next');
+        expect(await read()).toMatchObject({
+            defaultBranch: 'main',
+            comparisonBranch: { name: 'release/next', local: true, protection: 'unprotected' },
+        });
+    });
+
+    test('leaves an obscured comparison target unknown and recognizes a verified local-only branch', async () => {
+        const { path, main } = repoOn();
+        git(path, 'branch', 'obscured', main);
+        git(path, 'branch', 'local-only', main);
+        const { project } = h.ok('project.add', { folders: [path] });
+        const folderId = project.folders[0].id;
+        const read = async (baseBranch: string) => {
+            h.ok('project.updateFolder', { projectId: project.id, folderId, settings: { baseBranch } });
+            return json<Extract<GitPullRequestInfo, { isRepository: true }>>(
+                await h.fetch(`/v1/projects/${project.id}/git/pull-request?folderId=${folderId}`)
+            );
+        };
+        gh.reply('feature', { body: graphql([]) });
+        gh.route('GET', '/repos/acme/app/branches/local-only', { status: 404, body: { message: 'Branch not found' } });
+
+        expect((await read('obscured')).comparisonBranch).toEqual({ name: 'obscured', local: true });
+        expect((await read('local-only')).comparisonBranch).toEqual({
+            name: 'local-only',
+            local: true,
+            protection: 'local',
+        });
+    });
+
     test('an automatic shutdown waits for pull request creation to finish', async () => {
         const { path, head } = repoOn();
         const { project } = h.ok('project.add', { folders: [path] });
@@ -2240,6 +2396,8 @@ withStandIn('GET /v1/projects/:id/git/pull-request', () => {
             access: 'ready',
             repo: { host: 'github.com', owner: 'acme', name: 'app' },
             gitHubCreate: true,
+            defaultBranch: 'main',
+            comparisonBranch: { name: 'main', local: true },
         });
         expect(await baseOf()).toMatchObject({ name: 'main', ahead: 3 });
         expect(await json(await h.fetch(`${base}/file${query}&scope=all&path=dev.txt`))).toMatchObject({

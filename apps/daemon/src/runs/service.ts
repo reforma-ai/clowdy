@@ -35,7 +35,6 @@ import {
     getRun,
     getRunStatus,
     getRunWork,
-    linksOfTask,
     listActiveRuns,
     listEnginePauses,
     listRunsWithProcess,
@@ -47,8 +46,8 @@ import {
 import { countWorkflowRuns } from '../db/workflowRuns';
 import { appendItem, publishItemFlags, updateItem } from '../domain/items';
 import { registeredPlaceForPath } from '../domain/places';
-import { linkRunTask } from '../domain/tasks';
 import { assertChatAvailable, assertWorkspaceAvailable } from '../domain/workspaces';
+import { hasOpenWorkPlanSteps } from '../engine/acp/work-plan';
 import { conflict, errorMessage, invalid, notFound, unavailable } from '../errors';
 import { newId } from '../ids';
 import { EngineLimits } from './limits';
@@ -72,7 +71,7 @@ import type {
     RunStatus,
     RunUsage,
     StreamItem,
-    Task,
+    WorkPlan,
 } from '@clowdy/protocol';
 import type { AgentFile } from '../attachments/message';
 import type { AttachmentsService } from '../attachments/service';
@@ -125,8 +124,6 @@ export interface NewRun {
     /** What the run's first turn is told. */
     nextPrompt?: string;
     nextAttachments?: string[];
-    /** Tasks the run executes. Their dependencies remain available as context. */
-    assigned?: Task[];
 }
 
 export interface StatusOptions {
@@ -136,6 +133,8 @@ export interface StatusOptions {
     error?: string;
     /** Why a failed run failed, as the engine classed it (`Run.failureCode`). */
     failureCode?: string;
+    /** Clears any retained turn checklist when starting a new turn. */
+    clearWorkPlan?: boolean;
 }
 
 const isActive = (status: RunStatus) => ACTIVE_RUN_STATUSES.includes(status);
@@ -261,7 +260,6 @@ export class RunService {
             const { project } = input;
             if (input.chatId) assertChatAvailable(this.store, input.chatId);
             if (input.cwd !== undefined) assertWorkspaceAvailable(this.store, input.cwd);
-            const assigned = input.assigned ?? [];
             const id = newId('run');
             const number = countRunsWithRole(this.store.db, project.id, input.role) + 1;
             const engine = this.resolveEngine(project, input.engine);
@@ -291,10 +289,6 @@ export class RunService {
             });
             this.recordCreation(run);
             this.store.emit(project.id, { type: 'run.upserted', run });
-
-            for (const task of assigned) {
-                linkRunTask(this.store, project.id, { runId: id, taskId: task.id, relation: 'assigned' });
-            }
 
             return run;
         });
@@ -486,7 +480,8 @@ export class RunService {
             if (
                 run.status === status &&
                 run.statusReason === reason &&
-                run.usageLimitUntil === options.usageLimitUntil
+                run.usageLimitUntil === options.usageLimitUntil &&
+                !(options.clearWorkPlan && run.workPlan !== undefined)
             ) {
                 return run;
             }
@@ -501,6 +496,10 @@ export class RunService {
 
             const now = Date.now();
             const next: Run = { ...run, status };
+
+            if (options.clearWorkPlan) {
+                delete next.workPlan;
+            }
 
             if (reason) {
                 next.statusReason = reason;
@@ -632,7 +631,9 @@ export class RunService {
                 pendingEditItemId: candidate,
             });
 
-            const next = this.setStatus(runId, 'queued');
+            const next = this.setStatus(runId, 'queued', {
+                ...(prompt !== undefined && !hasOpenWorkPlanSteps(run.workPlan) && { clearWorkPlan: true }),
+            });
             // A new turn invalidates the older stopped, undelivered message's exceptional edit flag.
             if (run.status === 'cancelled' && run.activeSince === undefined && pendingEditItemId) {
                 publishItemFlags(this.store, next, pendingEditItemId);
@@ -640,14 +641,6 @@ export class RunService {
 
             return next;
         });
-    }
-
-    /** Active runs assigned to the task (a chat started from it), optionally leaving one out. */
-    activeRunsOfTask(taskId: string, exceptRunId?: string): Run[] {
-        return linksOfTask(this.store.db, taskId)
-            .filter(link => link.relation !== 'created' && link.runId !== exceptRunId)
-            .map(link => this.require(link.runId))
-            .filter(run => isActive(run.status));
     }
 
     /* ---------------------------- Slots and waiting ---------------------------- */
@@ -1784,7 +1777,7 @@ export class RunService {
     rewind(runId: string, sessionId: string | undefined): void {
         this.store.tx(() => {
             this.update(runId, run => {
-                const { sessionId: _session, context: _context, ...rest } = run;
+                const { sessionId: _session, context: _context, workPlan: _workPlan, ...rest } = run;
 
                 return sessionId ? { ...rest, sessionId } : rest;
             });
@@ -1807,6 +1800,7 @@ export class RunService {
             const {
                 sessionId: _session,
                 context: _context,
+                workPlan: _workPlan,
                 error: _error,
                 failureCode: _failureCode,
                 statusReason: _statusReason,
@@ -1962,6 +1956,25 @@ export class RunService {
 
             return kept.length > 0 ? { ...rest, background: kept } : rest;
         });
+    }
+
+    /** Replaces the visible checklist. Clearing another provider checklist leaves this one alone. */
+    setWorkPlan(runId: string, workPlan: WorkPlan): void {
+        const run = this.require(runId);
+        if (isTerminalRunStatus(run.status)) return;
+
+        const current = run.workPlan;
+        if (
+            workPlan.steps.length === 0
+                ? !current || current.id !== workPlan.id
+                : JSON.stringify(current) === JSON.stringify(workPlan)
+        ) {
+            return;
+        }
+
+        this.update(runId, ({ workPlan: _previous, ...rest }) =>
+            workPlan.steps.length > 0 ? { ...rest, workPlan } : rest
+        );
     }
 
     /** Changes the run's one-line description. */

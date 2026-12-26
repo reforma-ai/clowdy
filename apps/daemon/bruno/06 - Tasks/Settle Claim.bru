@@ -1,0 +1,30 @@
+meta {
+  name: Settle Claim
+  type: http
+  seq: 21
+}
+
+post {
+  url: {{baseUrl}}/v1/spaces/:space/claims/:claim
+  body: json
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+  claim: claim-id
+}
+
+headers {
+  x-clowdy-chat: {{chatId}}
+}
+
+body:json {
+  {
+    "state": "accepted"
+  }
+}
+
+docs {
+Worker of the claiming machine only. Transitions claim state: `pending` -> `accepted` | `failed` | `released`, or `accepted` -> `failed` | `released`.
+}

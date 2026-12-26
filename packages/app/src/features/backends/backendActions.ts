@@ -1,30 +1,18 @@
 import * as m from '@clowdy/i18n/messages';
 import { friendlyDeviceName } from '@clowdy/lib/string';
-import { folderNames, NO_PROJECT_ICON } from '@clowdy/protocol';
 
 export { friendlyDeviceName };
 
-import { copyNotes } from '../memory/memoryApi';
 import { reasonOf } from '../remote/remoteActions';
-import { blobToBinary, dataUrlToBinary } from '../settings/projects/spaceIconCodec';
 import { BackendRequestError } from './backendsStore';
 import { isConnected, membershipOn } from './backendsView';
-import { portableGitUrl } from './spaceSync';
 
 import type {
-    AiMember,
-    BackendFolder,
     BackendMachinePlatform,
     BackendMachineView,
     BackendPairing,
     BackendSpace,
-    BackendSpaceImport,
-    BackendSpaceImportResult,
-    BackendTask,
-    BackendTaskBoard,
-    BackendTaskDetail,
     BackendTeam,
-    Project,
 } from '@clowdy/protocol';
 import type { BackendConnection } from '../../bridge/backends';
 import type { Backends } from './backendsStore';
@@ -58,11 +46,8 @@ function findKnownThisComputerName(store: Backends, connection: BackendConnectio
             ?.name.trim();
     if (currentName) return currentName;
 
-    const others = [
-        ...store.connected.filter(candidate => candidate.id !== connection.id && candidate.kind !== 'local'),
-        ...store.connected.filter(candidate => candidate.id !== connection.id && candidate.kind === 'local'),
-    ];
-    for (const candidate of others) {
+    for (const candidate of store.connected) {
+        if (candidate.id === connection.id) continue;
         const membership = membershipOn(store.worker.memberships, candidate.backendId);
         if (!membership) continue;
         const otherName = store.directories
@@ -91,7 +76,28 @@ async function resolveThisComputerName(store: Backends, connection: BackendConne
 /**
  * Reuses this computer's membership at the current address, or enrolls the daemon there with a fresh pairing code.
  */
-export async function pairThisComputer(store: Backends, connection: BackendConnection): Promise<string> {
+export function pairThisComputer(store: Backends, connection: BackendConnection): Promise<string> {
+    const pairings = pairingsOf.get(store) ?? new Map<string, Promise<string>>();
+    const key = JSON.stringify([connection.id, connection.backendId, connection.user?.id, connection.url]);
+    let running = pairings.get(key);
+
+    pairingsOf.set(store, pairings);
+
+    if (!running) {
+        running = pairOnce(store, connection).finally(() => pairings.delete(key));
+        pairings.set(key, running);
+    }
+
+    return running;
+}
+
+/** The enrollments under way: signing in starts several things that need one, and a second would make this computer two machines. */
+const pairingsOf = new WeakMap<Backends, Map<string, Promise<string>>>();
+
+async function pairOnce(store: Backends, connection: BackendConnection): Promise<string> {
+    // Before the daemon answered, this computer would look like a new machine and be enrolled a second time.
+    if (store.transport && store.workerStatus !== 'ready') await store.refreshWorker();
+
     const known = membershipOn(store.worker.memberships, connection.backendId);
     if (!connection.ssh && store.transport && known?.url === connection.url) return known.machineId;
 
@@ -181,12 +187,11 @@ export async function unpairMachine(
 }
 
 /** The steps of linking a Space to a backend, in the order they run. */
-export type LinkStep = 'space' | 'pair' | 'copy' | 'link';
+export type LinkStep = 'space' | 'pair' | 'link';
 
 const STEP_FAILURES: Record<LinkStep, string> = {
     space: "Couldn't create the Space on the backend",
     pair: "Couldn't make this computer a machine of the backend",
-    copy: "Couldn't copy the Space's tasks and files",
     link: "Couldn't link the Space",
 };
 
@@ -336,19 +341,6 @@ export async function prepareRemoteSpace(
     return { backendId, spaceId: space.id };
 }
 
-/** Provision a new Space on the automatically paired local backend. */
-export async function prepareLocalSpace(
-    store: Backends,
-    name: string
-): Promise<{ backendId: string; spaceId: string }> {
-    await store.refreshWorker();
-    const connection = store.connected.find(candidate => candidate.kind === 'local');
-    const backendId = connection?.backendId;
-    const membership = membershipOn(store.worker.memberships, backendId ?? null);
-    if (!connection || !backendId || !membership || store.workerFailed) throw new Error('Local backend unavailable');
-    return prepareSpaceForMachine(store, connection.id, name);
-}
-
 /** The Spaces the member may use on a backend, and the teams a new one could belong to. */
 export async function readSpaceChoices(
     store: Backends,
@@ -420,316 +412,4 @@ export async function redeemControllerPairing(
     await store.refreshDirectory(connection);
     assertCurrentConnection(store, connection);
     return result.machine;
-}
-
-const MIGRATE_TASK_CONCURRENCY = 8;
-
-async function mapConcurrent<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-    if (items.length === 0) return [];
-    const results = new Array<R>(items.length);
-    let cursor = 0;
-    const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-        while (cursor < items.length) {
-            const index = cursor++;
-            results[index] = await fn(items[index]!);
-        }
-    });
-    await Promise.all(workers);
-    return results;
-}
-
-/**
- * Migrates an existing linked Space (e.g. from the private local backend) to a new Space on `targetConnection`
- * (Clowdy Cloud or self-hosted) and switches the local daemon's `project_links` atomically after import completes.
- */
-export async function migrateSpaceToBackend(
-    store: Backends,
-    {
-        projectId,
-        projectName,
-        targetConnection,
-        teamId,
-    }: {
-        projectId: string;
-        projectName: string;
-        targetConnection: BackendConnection;
-        teamId?: string;
-    }
-): Promise<LinkResult> {
-    let step: LinkStep = 'space';
-    try {
-        const { transport, bridge } = store;
-        if (!transport || !bridge || !targetConnection.backendId) {
-            throw new Error('The backend is not connected');
-        }
-        const sourceLink = store.linkOf(projectId);
-        const sourceConnection = sourceLink && store.connectionOfBackend(sourceLink.backendId);
-        if (!sourceLink || !sourceConnection || !isConnected(sourceConnection)) {
-            throw new Error('The current Space backend is unavailable');
-        }
-
-        const sourceBase = `/v1/spaces/${encodeURIComponent(sourceLink.spaceId)}`;
-        const [board, aiMembers, sourceFolders] = await Promise.all([
-            store.request<BackendTaskBoard>(sourceConnection.id, 'GET', `${sourceBase}/tasks`),
-            store.request<AiMember[]>(sourceConnection.id, 'GET', `${sourceBase}/ai-members`).catch(() => []),
-            store.request<BackendFolder[]>(sourceConnection.id, 'GET', `${sourceBase}/folders`).catch(() => []),
-        ]);
-
-        const archivedTasks: BackendTask[] = [];
-        let after: string | null = null;
-        do {
-            const query = new URLSearchParams({ limit: '100', ...(after && { after }) });
-            const page = await store.request<{ tasks: BackendTask[]; nextCursor: string | null }>(
-                sourceConnection.id,
-                'GET',
-                `${sourceBase}/archive?${query}`
-            );
-            archivedTasks.push(...page.tasks);
-            after = page.nextCursor;
-        } while (after !== null);
-
-        const allTasks = [...board.tasks, ...archivedTasks];
-        const details = await mapConcurrent(allTasks, MIGRATE_TASK_CONCURRENCY, task =>
-            store.request<BackendTaskDetail>(
-                sourceConnection.id,
-                'GET',
-                `${sourceBase}/tasks/${encodeURIComponent(task.id)}`
-            )
-        );
-
-        const [localInfos, snapshot] = await Promise.all([
-            transport.getProjectsInfo?.(projectId).catch(() => []) ?? [],
-            transport.getRootSnapshot?.().catch(() => ({ projects: [] as Project[] })) ?? { projects: [] as Project[] },
-        ]);
-        const localProject = snapshot.projects.find(candidate => candidate.id === projectId);
-        const isPersonal = Boolean(localProject?.personal);
-
-        let chosenTeamId = isPersonal ? undefined : teamId;
-        if (!chosenTeamId) {
-            const teams = (await store.request<BackendTeam[]>(targetConnection.id, 'GET', '/v1/teams')).filter(
-                team => team.role !== 'member'
-            );
-            const fallbackTeam = teams.find(team => team.name === 'Personal') ?? (isPersonal ? undefined : teams[0]);
-            if (!fallbackTeam) throw new Error('No team is available to host this Space');
-            chosenTeamId = fallbackTeam.id;
-        }
-
-        assertCurrentConnection(store, targetConnection);
-        const transferredSpace = isPersonal
-            ? null
-            : await store
-                  .request<BackendSpace>(targetConnection.id, 'POST', '/v1/spaces/transfer', {
-                      teamId: chosenTeamId,
-                      name: projectName,
-                      sourceBackendId: sourceLink.backendId,
-                      sourceSpaceId: sourceLink.spaceId,
-                  })
-                  .catch(error => {
-                      if (error instanceof BackendRequestError && error.status === 404) return null;
-                      throw error;
-                  });
-        const createdSpace =
-            transferredSpace ??
-            (await store.request<BackendSpace>(targetConnection.id, 'POST', '/v1/spaces', {
-                teamId: chosenTeamId,
-                name: projectName,
-                ...(isPersonal && { personal: true }),
-            }));
-        const canResume = isPersonal || transferredSpace !== null;
-
-        step = 'pair';
-        const machineId = await pairThisComputer(store, targetConnection);
-
-        step = 'copy';
-        const localNameById = new Map<string, string>();
-        if (localProject) {
-            const names = folderNames(localProject.folders);
-            localProject.folders.forEach((folder, index) => {
-                localNameById.set(folder.id, names[index] ?? folder.path);
-            });
-        }
-        const localFolderGitByName = new Map<string, string>();
-        for (const info of localInfos) {
-            for (const folder of info.folders) {
-                const url = portableGitUrl(folder.remoteUrl);
-                const folderName = localNameById.get(folder.folderId);
-                if (url && folderName) localFolderGitByName.set(folderName, url);
-            }
-        }
-
-        const folderIdMap = new Map<string, string>();
-        const targetBase = `/v1/spaces/${encodeURIComponent(createdSpace.id)}`;
-        const existingFolders = canResume
-            ? await store.request<BackendFolder[]>(targetConnection.id, 'GET', `${targetBase}/folders`).catch(error => {
-                  if (isPersonal) return [];
-                  throw error;
-              })
-            : [];
-        const existingByName = new Map(existingFolders.map(f => [f.name.trim().toLowerCase(), f]));
-        const matchedFolders = new Set<string>();
-        for (const folder of sourceFolders) {
-            const gitUrl = folder.git?.url ?? localFolderGitByName.get(folder.name);
-            const name = folder.name.trim().toLowerCase();
-            const existing = isPersonal
-                ? existingByName.get(name)
-                : existingFolders.find(
-                      candidate =>
-                          !matchedFolders.has(candidate.id) &&
-                          candidate.name.trim().toLowerCase() === name &&
-                          (candidate.git?.url ?? undefined) === gitUrl
-                  );
-            if (existing) {
-                matchedFolders.add(existing.id);
-                folderIdMap.set(folder.id, existing.id);
-                continue;
-            }
-            const createdFolder = await store.request<BackendFolder>(
-                targetConnection.id,
-                'POST',
-                `${targetBase}/folders`,
-                {
-                    name: folder.name,
-                    ...(gitUrl && { gitUrl }),
-                }
-            );
-            folderIdMap.set(folder.id, createdFolder.id);
-        }
-
-        const aiMemberIds = new Set(aiMembers.map(member => member.id));
-        const nextNumber = Math.max(1, ...allTasks.map(task => task.number + 1));
-        const payload: BackendSpaceImport = {
-            ...(canResume && { mode: 'merge' as const, includeAttachmentTaskIds: true }),
-            prefix: board.prefix,
-            nextNumber,
-            statuses: board.statuses.map((status, position) => ({
-                id: status.id,
-                name: status.name,
-                category: status.category,
-                position,
-            })),
-            labels: board.labels.map(label => ({ id: label.id, name: label.name, color: label.color })),
-            aiMembers,
-            tasks: allTasks.map(task => ({
-                id: task.id,
-                number: task.number,
-                title: task.title,
-                description: task.description,
-                statusId: task.statusId,
-                ...(task.priority !== undefined && { priority: task.priority }),
-                ...(task.estimate !== undefined && { estimate: task.estimate }),
-                ...(task.parentId !== undefined && { parentId: task.parentId }),
-                ...(task.assigneeUserId && aiMemberIds.has(task.assigneeUserId) && { aiMemberId: task.assigneeUserId }),
-                createdAt: task.createdAt,
-                updatedAt: task.updatedAt,
-                ...(task.closedAt !== undefined && { closedAt: task.closedAt }),
-                ...(task.archivedAt !== undefined && { archivedAt: task.archivedAt }),
-                labelIds: task.labelIds ?? [],
-                dependsOn: task.dependsOn,
-                references: (task.references ?? [])
-                    .map(ref => ({ folderId: folderIdMap.get(ref.folderId) ?? '', path: ref.path }))
-                    .filter(ref => ref.folderId !== ''),
-            })),
-            comments: details.flatMap(detail =>
-                detail.comments.map(comment => ({
-                    id: comment.id,
-                    taskId: comment.taskId,
-                    body: comment.body,
-                    createdAt: comment.createdAt,
-                    ...(comment.editedAt !== undefined && { editedAt: comment.editedAt }),
-                }))
-            ),
-            locations: details.flatMap(detail =>
-                (detail.task.locations ?? []).map(location => ({
-                    id: location.id,
-                    taskId: location.taskId,
-                    machineId,
-                    chatId: location.chatId,
-                    ...(location.runId !== undefined && { runId: location.runId }),
-                    path: location.path,
-                    ...(location.prUrl !== undefined && { prUrl: location.prUrl }),
-                }))
-            ),
-            localChats: [],
-        };
-
-        const importResult = await store.request<BackendSpaceImportResult>(
-            targetConnection.id,
-            'POST',
-            `${targetBase}/import`,
-            payload
-        );
-        const resumableAttachments = Array.isArray(importResult.attachmentTaskIds);
-        const transferredTaskIds = importResult.attachmentTaskIds ?? importResult.importedTaskIds;
-        const importedIds = transferredTaskIds ? new Set(transferredTaskIds) : null;
-
-        for (const detail of details) {
-            if (importedIds && !importedIds.has(detail.task.id)) {
-                if (resumableAttachments && detail.attachments?.length)
-                    throw new Error('The destination did not import a task with attachments');
-                continue;
-            }
-            for (const attachment of detail.attachments ?? []) {
-                const downloaded = await store.readBinary(
-                    sourceConnection.id,
-                    `${sourceBase}/tasks/${encodeURIComponent(detail.task.id)}/attachments/${encodeURIComponent(attachment.id)}`
-                );
-                const query = new URLSearchParams({ name: attachment.name });
-                if (resumableAttachments) query.set('sourceAttachmentId', attachment.id);
-                await store.uploadBinary(
-                    targetConnection.id,
-                    'POST',
-                    `${targetBase}/tasks/${encodeURIComponent(detail.task.id)}/attachments?${query}`,
-                    { bytes: downloaded.bytes, mediaType: downloaded.mediaType }
-                );
-            }
-        }
-
-        // The Space's agent memory goes with it, best effort like the icon: the Space and its tasks exist by now, and a failed sync would
-        // be retried into a second Space. A backend without memory routes has none to give or take; the old copy keeps the notes.
-        await copyNotes(
-            store,
-            { connectionId: sourceConnection.id, spaceId: sourceLink.spaceId },
-            { connectionId: targetConnection.id, spaceId: createdSpace.id }
-        ).catch(() => undefined);
-
-        if (!isPersonal && localProject?.settings?.icon !== NO_PROJECT_ICON) {
-            try {
-                let iconBinary: { bytes: ArrayBuffer; mediaType: string } | null = null;
-                if (localProject?.settings?.icon) {
-                    iconBinary = dataUrlToBinary(localProject.settings.icon);
-                } else if (transport.getProjectIcon) {
-                    const blob = await transport.getProjectIcon(projectId).catch(() => undefined);
-                    if (blob) iconBinary = await blobToBinary(blob);
-                }
-                if (iconBinary) {
-                    await store
-                        .uploadBinary(targetConnection.id, 'PUT', `${targetBase}/icon`, iconBinary)
-                        .catch(() => undefined);
-                }
-            } catch {
-                // Best-effort icon sync.
-            }
-        }
-
-        step = 'link';
-        await transport.linkProjectToBackend(projectId, {
-            backendId: targetConnection.backendId,
-            spaceId: createdSpace.id,
-        });
-        // Retire the migrated local-backend copy so it doesn't linger in This computer's DB.
-        if (sourceConnection.kind === 'local') {
-            await store.request(sourceConnection.id, 'PATCH', sourceBase, { archived: true }).catch(() => undefined);
-        }
-        await store.refresh();
-
-        return { ok: true };
-    } catch (error) {
-        return {
-            ok: false,
-            step,
-            get message() {
-                return `${reasonOf(STEP_FAILURES[step])}: ${reasonOf(error)}`;
-            },
-        };
-    }
 }

@@ -13,6 +13,7 @@ import {
     SPACE_ICON_SCHEMA,
 } from './authSchema';
 import { CLIENT_CODE_REVISION_SCHEMA, CLIENT_NUMBER_MATCH_SCHEMA, CLIENT_TRUST_SCHEMA } from './clientTrustSchema';
+import { IDEMPOTENCY_SCHEMA } from './idempotencySchema';
 import {
     INVITATION_SCHEMA,
     INVITATION_TARGET_IF_NOT_EXISTS_SCHEMA,
@@ -25,9 +26,9 @@ import {
     MACHINE_WORKSPACE_SCHEMA,
 } from './machineSchema';
 import { MEMORY_SCHEMA } from './memorySchema';
-import { ATTACHMENT_DELETION_SCHEMA, TASK_SCHEMA } from './taskSchema';
+import { ATTACHMENT_DELETION_SCHEMA, TASK_EVENTS_SCHEMA, TASK_REFERENCES_SCHEMA, TASK_SCHEMA } from './taskSchema';
 
-export const SCHEMA_VERSION = 36;
+export const SCHEMA_VERSION = 39;
 const PROFILE_SCHEMA = `CREATE TABLE user_profiles (userId TEXT PRIMARY KEY REFERENCES users(id), avatar TEXT NOT NULL)`;
 
 /** Identity, Organization and access tables at v10. `teams` are Organizations; their IDs stay stable across the rename. */
@@ -151,6 +152,9 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
     else if (
         existing &&
         version !== SCHEMA_VERSION &&
+        version !== 38 &&
+        version !== 37 &&
+        version !== 36 &&
         version !== 35 &&
         version !== 34 &&
         version !== 33 &&
@@ -655,6 +659,61 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
         }).immediate();
         upgradeBackup ??= backup;
     }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 36) {
+        const backup = join(directory, `backend.v36-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 36) return;
+            db.exec(IDEMPOTENCY_SCHEMA);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 36, to: 37, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=37');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 37) {
+        const backup = join(directory, `backend.v37-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 37) return;
+            db.exec(TASK_EVENTS_SCHEMA);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 37, to: 38, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=38');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 38) {
+        const backup = join(directory, `backend.v38-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 38) return;
+            db.exec(`ALTER TABLE task_references RENAME TO task_references_v38;
+                ${TASK_REFERENCES_SCHEMA}
+                INSERT INTO task_references (taskId, position, folderId, path)
+                    SELECT taskId, position, folderId, path FROM task_references_v38;
+                DROP TABLE task_references_v38;`);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 38, to: 39, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=39');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
     db.exec(CORE_SCHEMA);
     if (!existing) {
         db.exec(V10_TABLES);
@@ -683,6 +742,7 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
     db.exec(TASK_SCHEMA);
     db.exec(ATTACHMENT_DELETION_SCHEMA);
     db.exec(MEMORY_SCHEMA);
+    db.exec(IDEMPOTENCY_SCHEMA);
     const taskColumns = db.query('PRAGMA table_info(tasks)').all() as { name: string }[];
     if (!taskColumns.some(column => column.name === 'priority'))
         db.exec("ALTER TABLE tasks ADD COLUMN priority TEXT CHECK(priority IN ('urgent','high','medium','low'))");

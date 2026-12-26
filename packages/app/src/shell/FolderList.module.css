@@ -24,9 +24,25 @@
 /* The list's own gap would split the card into stacked plates. Hairlines join the rows instead. */
 .list {
     --clowdy-sortable-list-gap: 0;
+    --clowdy-listbox-gap: 0;
 
     display: flex;
     flex-direction: column;
+}
+
+.list .gridRow {
+    padding: 0;
+    min-height: var(--folder-row-min);
+    height: auto;
+}
+
+.gridRow > * {
+    flex: 1;
+    min-width: 0;
+}
+
+.gridRow [data-folder-path]:hover {
+    background: none;
 }
 
 .card > * + *,

@@ -15,7 +15,6 @@ import {
     type GitCloneProgress,
     type GitHubRepositoryAccessMode,
     type GitStashDiff,
-    type PageQuery,
     type PlaceRef,
     type ProjectFileSystem,
     type ProjectSnapshotQuery,
@@ -86,6 +85,7 @@ import type {
     GitPublishRequest,
     GitPublishResult,
     GitPullRequestArchiveRequest,
+    GitPullRequestCreateTarget,
     GitPullRequestInfo,
     GitPushRequest,
     GitRemoteRequest,
@@ -129,10 +129,6 @@ import type {
     SyncedComposerDraftInput,
     SyncedNewChatDraft,
     SyncedNewChatDraftInput,
-    TaskArchivePage,
-    TaskCommentsPage,
-    TaskDetail,
-    TaskId,
     TerminalCreate,
     TerminalId,
     TerminalInfo,
@@ -143,6 +139,10 @@ import type {
     WorkerBackendState,
     WorkerPhysicalClientTrustCode,
     WorkerPhysicalClientTrustRequests,
+    WorkerSpaceFolderAttachRequest,
+    WorkerSpaceFolderAttachResult,
+    WorkerSpaceFolderDiscoveryRequest,
+    WorkerSpaceFolderDiscoveryResult,
     WorkspaceId,
 } from '@clowdy/protocol';
 import type { TerminalStream, TerminalStreamHandlers } from './terminalStream';
@@ -156,6 +156,8 @@ export interface HttpTransportOptions {
     isLocal?: boolean;
     /** True when requests go through the collaboration backend's `/v1/machines/:id/daemon` tunnel directly. */
     backendTunnel?: boolean;
+    /** True for a machine-scoped desktop workspace proxy. */
+    enrolled?: boolean;
     /** Optional single-flight bearer refresh when HTTP or WS auth fails with 401 (used by Web sessions). */
     refreshToken?: () => Promise<string | null>;
     /** For tests. */
@@ -194,17 +196,6 @@ function basePathOf(base: string): string {
 
 function isCommandResult(value: unknown): value is CommandResult {
     return typeof value === 'object' && value !== null && 'ok' in value && 'requestId' in value;
-}
-
-/** The query string of a paged read, empty for the first page with the daemon's own size. */
-function pageQuery({ limit, cursor }: PageQuery = {}): string {
-    const params = new URLSearchParams();
-
-    if (limit !== undefined) params.set('limit', String(limit));
-
-    if (cursor !== undefined) params.set('cursor', cursor);
-
-    return params.size > 0 ? `?${params}` : '';
 }
 
 /** The query a read of a place's git is asked with: the folder, the worktree when there is one, and what else the read takes (`undefined` values are left out). */
@@ -341,6 +332,7 @@ export class HttpTransport implements Transport {
     #token: string;
     #headers: Record<string, string>;
     #channel: ChannelConfig;
+    readonly #enrolled: boolean;
     readonly #refreshToken?: () => Promise<string | null>;
     #inflightRefresh?: Promise<string | null>;
     readonly #fetch: FetchRequest;
@@ -354,7 +346,7 @@ export class HttpTransport implements Transport {
     readonly #unavailableWatches = new Set<symbol>();
     readonly #watchTimers = new Map<symbol, ReturnType<typeof setTimeout>>();
     /** The bodies of the shared reads under way, by route (`#shared`). */
-    readonly #underWay = new Map<string, Promise<unknown>>();
+    readonly #underWay = new Map<string, { answer: Promise<unknown>; taken: boolean }>();
     #omitTasksSupported = true;
     readonly #foreground: InteractiveSocket;
     readonly #background: InteractiveSocket;
@@ -369,6 +361,7 @@ export class HttpTransport implements Transport {
         channel,
         isLocal = true,
         backendTunnel = false,
+        enrolled = false,
         refreshToken,
         fetch: fetchImpl = (...args) => fetch(...args),
         sleep = sleepFor,
@@ -378,6 +371,7 @@ export class HttpTransport implements Transport {
         this.#basePath = basePathOf(this.#base);
         this.#token = token;
         this.#channel = resolveChannelConfig({ channel, isLocal, backendTunnel });
+        this.#enrolled = enrolled;
         this.#headers = headersFor(token, this.#channel);
         this.#refreshToken = refreshToken;
         const address = () => ({ url: this.#base, token: this.#token });
@@ -911,7 +905,7 @@ export class HttpTransport implements Transport {
     createGitPullRequest(
         projectId: ProjectId,
         place: PlaceRef,
-        target: { branch: string; commit: string; base: { name: string; commit: string }; attribution?: boolean },
+        target: GitPullRequestCreateTarget,
         signal?: AbortSignal
     ): Promise<{ url: string }> {
         return this.#write(ROUTES.projectGitPullRequestCreate(projectId), { ...place, ...target }, signal);
@@ -1090,11 +1084,13 @@ export class HttpTransport implements Transport {
     pushGit(
         projectId: ProjectId,
         place: PlaceRef,
-        expectedHead?: GitPushRequest['expectedHead']
+        expectedHead?: GitPushRequest['expectedHead'],
+        expectedRepository?: GitPushRequest['expectedRepository']
     ): Promise<GitRemoteResult> {
         return this.#write(ROUTES.projectGitRemote(projectId, 'push'), {
             ...place,
             expectedHead,
+            expectedRepository,
         } satisfies GitPushRequest);
     }
 
@@ -1231,8 +1227,14 @@ export class HttpTransport implements Transport {
         return this.#shared(ROUTES.projectWorktrees(projectId));
     }
 
-    getGitPullRequest(projectId: ProjectId, place: PlaceRef): Promise<GitPullRequestInfo> {
-        return this.#read(`${ROUTES.projectGitPullRequest(projectId)}?${placeQuery(place)}`);
+    getGitPullRequest(
+        projectId: ProjectId,
+        place: PlaceRef,
+        destination?: string,
+        destinationFresh?: boolean
+    ): Promise<GitPullRequestInfo> {
+        const query = placeQuery(place, { destination, destinationFresh: destinationFresh ? '1' : undefined });
+        return this.#read(`${ROUTES.projectGitPullRequest(projectId)}?${query}`);
     }
 
     getGitBranchPullRequests(
@@ -1330,22 +1332,6 @@ export class HttpTransport implements Transport {
         return this.#get(`${route}?after=${afterSeq}`, this.#headers, signal);
     }
 
-    getTaskDetail(taskId: TaskId): Promise<TaskDetail> {
-        return this.#get(ROUTES.taskDetail(taskId));
-    }
-
-    getTaskDetailByKey(projectId: ProjectId, key: string): Promise<TaskDetail> {
-        return this.#get(ROUTES.projectTaskDetail(projectId, key));
-    }
-
-    getTaskComments(taskId: TaskId, page?: PageQuery): Promise<TaskCommentsPage> {
-        return this.#get(`${ROUTES.taskComments(taskId)}${pageQuery(page)}`);
-    }
-
-    getArchivedTasks(projectId: ProjectId, page?: PageQuery): Promise<TaskArchivePage> {
-        return this.#get(`${ROUTES.projectArchivedTasks(projectId)}${pageQuery(page)}`);
-    }
-
     getDocsTree(projectId: ProjectId, workspaceId?: WorkspaceId): Promise<DocsTree> {
         return this.#get(
             workspaceId === undefined
@@ -1393,24 +1379,6 @@ export class HttpTransport implements Transport {
         });
         this.#files.add(new WeakRef(files));
         return files;
-    }
-
-    async uploadTaskAttachment(taskId: TaskId, file: File): Promise<import('@clowdy/protocol').TaskAttachment> {
-        const route = `${ROUTES.taskAttachments(taskId)}?name=${encodeURIComponent(file.name)}`;
-        const response = await this.#fetch(this.#base + route, {
-            method: 'POST',
-            headers: { ...this.#headers, 'content-type': file.type || 'application/octet-stream' },
-            body: file,
-        });
-        if (!response.ok) throw await refusal(this.#body(response), route);
-        return await this.#body(response).json();
-    }
-
-    async getTaskAttachment(taskId: TaskId, attachmentId: string, signal?: AbortSignal): Promise<Blob> {
-        const route = ROUTES.taskAttachment(taskId, attachmentId);
-        const response = await this.#fetch(this.#base + route, { headers: this.#headers, signal });
-        if (!response.ok) throw await refusal(this.#body(response), route);
-        return await this.#body(response).blob();
     }
 
     async uploadAttachment(projectId: ProjectId, file: File): Promise<Attachment> {
@@ -1633,6 +1601,28 @@ export class HttpTransport implements Transport {
 
     previewArchiveRetention(value: ArchiveRetention): Promise<ArchiveRetentionPreview> {
         return this.#get(ROUTES.archiveRetentionPreview(value));
+    }
+
+    async discoverSpaceFolders(
+        request: WorkerSpaceFolderDiscoveryRequest,
+        signal?: AbortSignal
+    ): Promise<WorkerSpaceFolderDiscoveryResult> {
+        this.#requireSpaceFolderSetup();
+        return this.#write(ROUTES.backendWorkerSpaceFoldersDiscover, request, signal);
+    }
+
+    async attachSpaceFolders(request: WorkerSpaceFolderAttachRequest): Promise<WorkerSpaceFolderAttachResult> {
+        this.#requireSpaceFolderSetup();
+        return this.#write(ROUTES.backendWorkerSpaceFoldersAttach, request);
+    }
+
+    #requireSpaceFolderSetup(): void {
+        if (!this.capabilities.localFilesystem && !this.#enrolled && this.#channel.kind !== 'cloud-web') {
+            throw new TransportError(
+                'Open Clowdy on this computer or select an enrolled device to connect folders',
+                403
+            );
+        }
     }
 
     getBackendWorker: Transport['getBackendWorker'] = this.#endpoint('getBackendWorker');
@@ -1863,19 +1853,25 @@ export class HttpTransport implements Transport {
         return signal ? this.#rpc('GET', route, { signal }) : this.#shared(route);
     }
 
-    /** Share in-flight reads, giving each caller its own mutable decoded copy. */
+    /** Share in-flight reads, giving each caller its own mutable decoded copy. The copy is only made for the second caller on: a big answer takes longer to copy than to parse. */
     #shared<T>(route: string): Promise<T> {
         let read = this.#underWay.get(route);
         if (!read) {
-            read = this.#rpc('GET', route);
-            this.#underWay.set(route, read);
-            const pending = read;
+            const pending = { answer: this.#rpc<unknown>('GET', route), taken: false };
+            read = pending;
+            this.#underWay.set(route, pending);
             const forget = () => {
                 if (this.#underWay.get(route) === pending) this.#underWay.delete(route);
             };
-            void read.then(forget, forget);
+            void pending.answer.then(forget, forget);
         }
-        return read.then(body => structuredClone(body) as T);
+        const shared = read;
+        return shared.answer.then(body => {
+            // Everyone who joined is answered before any of them goes on, so the one that takes the original cannot change it under a copy.
+            if (shared.taken) return structuredClone(body) as T;
+            shared.taken = true;
+            return body as T;
+        });
     }
 
     #write<T>(route: string, body: unknown, signal?: AbortSignal): Promise<T> {

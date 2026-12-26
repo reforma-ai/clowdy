@@ -1,0 +1,27 @@
+meta {
+  name: Edit Task Comment
+  type: http
+  seq: 12
+}
+
+patch {
+  url: {{baseUrl}}/v1/spaces/:space/tasks/:task/comments/:comment
+  body: json
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+  task: {{taskRef}}
+  comment: comment-id
+}
+
+body:json {
+  {
+    "body": "Updated comment text."
+  }
+}
+
+docs {
+Edits a comment. Allowed only for its original author (same member, or agent on the same machine).
+}

@@ -1,0 +1,29 @@
+meta {
+  name: Complete Registration Link
+  type: http
+  seq: 9
+}
+
+post {
+  url: {{baseUrl}}/auth/register/complete
+  body: json
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "token": "registration-token",
+    "name": "Alice",
+    "password": "your-password",
+    "locale": "en"
+  }
+}
+
+docs {
+Creates the account from a verified email registration token.
+}

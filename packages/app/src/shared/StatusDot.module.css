@@ -30,23 +30,38 @@
     --clowdy-dot-color: var(--color-danger);
 }
 
-.dot[data-live] {
+/* The halo's place. With no weight of its own: a caller that puts the dot somewhere itself (two dots that overlap) keeps its position. */
+:where(.dot[data-live]) {
+    position: relative;
+}
+
+/* Paint the halo once; only its scale and opacity change on the compositor. */
+.dot[data-live]::after {
+    content: '';
+    position: absolute;
+    inset: calc(-1 * var(--spacing-4));
+    border-radius: inherit;
+    background: var(--clowdy-dot-color);
     animation: pulse 1.6s ease-in-out infinite;
+    pointer-events: none;
 }
 
 @keyframes pulse {
     0%,
     100% {
-        box-shadow: 0 0 0 0 color-mix(in srgb, var(--clowdy-dot-color) 45%, transparent);
+        transform: scale(0.5);
+        opacity: 0.45;
     }
 
     50% {
-        box-shadow: 0 0 0 var(--spacing-4) transparent;
+        transform: scale(1);
+        opacity: 0;
     }
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .dot[data-live] {
+    .dot[data-live]::after {
         animation: none;
+        opacity: 0;
     }
 }

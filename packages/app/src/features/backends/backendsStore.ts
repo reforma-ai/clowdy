@@ -3,6 +3,7 @@ import { makeAutoObservable, observable, runInAction } from 'mobx';
 
 import { CLOUD_BACKEND_CONNECTION_ID } from '../../bridge/backends';
 import { reasonOf } from '../remote/remoteActions';
+import { type BackendAccount, BackendCache } from './backendCache';
 import { isConnected } from './backendsView';
 
 import type { BackendMachineView, BackendTeam, WorkerBackendLink, WorkerBackendState } from '@clowdy/protocol';
@@ -22,7 +23,30 @@ export interface BackendDirectory {
     machinesError?: string;
     /** The last read failed: what is shown may be out of date. */
     error?: string;
+    /** Kept from an earlier read while the backend does not answer: nothing in it is known to be online. */
+    cached?: true;
 }
+
+const DIRECTORY_PART = 'directory';
+
+/** The account a connection speaks for, also while its backend does not answer. */
+export const accountOf = (connection: BackendConnection | undefined): BackendAccount | undefined =>
+    connection?.backendId && connection.user
+        ? { backendId: connection.backendId, userId: connection.user.id }
+        : undefined;
+
+const isSameAccount = (a: BackendConnection, b: BackendConnection | undefined): boolean =>
+    b !== undefined && a.backendId === b.backendId && a.user?.id === b.user?.id;
+
+/** The backend does not answer now, and the account is still signed in. */
+export const isAway = (connection: BackendConnection): boolean =>
+    (connection.status === 'unreachable' || connection.status === 'starting') && accountOf(connection) !== undefined;
+
+const offline = ({ machines, teams }: BackendDirectory): BackendDirectory => ({
+    machines: machines.map(machine => ({ ...machine, online: false })),
+    teams,
+    cached: true,
+});
 
 const EMPTY_WORKER: WorkerBackendState = { memberships: [], links: [] };
 
@@ -76,13 +100,21 @@ export class Backends {
     /** The number of the latest read of each directory, and of the daemon's state: an answer to an older read is dropped. */
     readonly #directoryReads = new Map<string, number>();
     #workerReads = 0;
+    #cache: BackendCache | undefined;
 
     constructor() {
-        makeAutoObservable(this, { bridge: false, transport: false, directories: false });
+        makeAutoObservable(this, { bridge: false, transport: false, directories: false, cache: false });
     }
 
     get available(): boolean {
         return this.bridge !== undefined;
+    }
+
+    /** What earlier reads of the backends left on this computer. */
+    get cache(): BackendCache {
+        this.#cache ??= new BackendCache(this.bridge);
+
+        return this.#cache;
     }
 
     /** The backends that answer: the ones whose machines and Spaces can be read. */
@@ -90,12 +122,18 @@ export class Backends {
         return this.connections.filter(isConnected);
     }
 
-    /** The active collaboration backend: a configured self-hosted server if present, otherwise Clowdy Cloud. */
+    /**
+     * The active collaboration backend: one that answers, else one the person is signed in to, else the one to sign in to. A configured self-hosted server
+     * goes before Clowdy Cloud each time.
+     */
     get activeRemote(): BackendConnection | undefined {
-        const custom = this.connections.filter(
-            connection => connection.kind !== 'local' && connection.id !== CLOUD_BACKEND_CONNECTION_ID
-        );
-        return custom.find(isConnected) ?? custom[0] ?? this.connectionOf(CLOUD_BACKEND_CONNECTION_ID);
+        const cloud = this.connectionOf(CLOUD_BACKEND_CONNECTION_ID);
+        const ordered = [
+            ...this.connections.filter(connection => connection.id !== CLOUD_BACKEND_CONNECTION_ID),
+            ...(cloud ? [cloud] : []),
+        ];
+
+        return ordered.find(isConnected) ?? ordered.find(isAway) ?? ordered[0];
     }
 
     connectionOf(id: string): BackendConnection | undefined {
@@ -118,6 +156,7 @@ export class Backends {
     start(bridge: BackendsBridge | undefined, transport?: Transport): { stop: () => void; loaded: Promise<void> } {
         this.bridge = bridge;
         this.transport = transport;
+        this.#cache = undefined;
         this.connections = [];
         this.loaded = false;
         this.readFailed = false;
@@ -169,19 +208,50 @@ export class Backends {
         this.loaded = true;
         this.readFailed = false;
 
-        // A directory belongs to one backend: it goes when its connection is gone, down, or now answers for another backend.
-        for (const id of [...this.directories.keys()]) {
+        // A directory belongs to one account on one backend: it goes with the connection or the account, and is only out of date while the backend is away.
+        for (const [id, directory] of [...this.directories]) {
             const connection = connections.find(candidate => candidate.id === id);
+            const before = previous.find(candidate => candidate.id === id);
 
-            if (
-                !connection ||
-                !isConnected(connection) ||
-                connection.backendId !== previous.find(candidate => candidate.id === id)?.backendId ||
-                connection.user?.id !== previous.find(candidate => candidate.id === id)?.user?.id
-            ) {
-                this.directories.delete(id);
-            }
+            if (!connection || !before || !isSameAccount(connection, before)) this.directories.delete(id);
+            else if (isConnected(connection)) continue;
+            else if (isAway(connection)) this.directories.set(id, directory.cached ? directory : offline(directory));
+            else this.directories.delete(id);
         }
+
+        for (const before of previous) {
+            const account = accountOf(before);
+            const after = connections.find(candidate => candidate.id === before.id);
+
+            // Signed out, or removed: what was read as that account does not stay on the computer.
+            if (account && (!after || after.status === 'signedOut') && !this.#speaksFor(account))
+                void this.cache.clear(account);
+        }
+
+        for (const connection of connections)
+            if (accountOf(connection) && !this.directories.has(connection.id))
+                void this.#readSavedDirectory(connection);
+    }
+
+    #speaksFor({ backendId, userId }: BackendAccount): boolean {
+        return this.connections.some(
+            connection =>
+                connection.backendId === backendId &&
+                connection.user?.id === userId &&
+                connection.status !== 'signedOut'
+        );
+    }
+
+    /** Shows the machines and teams of the last read until the backend answers. */
+    async #readSavedDirectory(connection: BackendConnection): Promise<void> {
+        const saved = await this.cache.read<BackendDirectory>(accountOf(connection)!, DIRECTORY_PART);
+
+        runInAction(() => {
+            const current = this.connectionOf(connection.id);
+
+            if (!saved || !current || !isAway(current) || !isSameAccount(connection, current)) return;
+            if (!this.directories.has(connection.id)) this.directories.set(connection.id, offline(saved));
+        });
     }
 
     /** The connection still answers for the backend it answered for when a read began. */
@@ -258,6 +328,11 @@ export class Backends {
                     return undefined;
                 },
             });
+
+            const account = accountOf(connection);
+
+            if (account && machines.status === 'fulfilled' && teams.status === 'fulfilled')
+                this.cache.save(account, DIRECTORY_PART, { machines: machines.value, teams: teams.value });
         });
     }
 

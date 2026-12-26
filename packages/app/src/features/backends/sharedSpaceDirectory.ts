@@ -17,6 +17,10 @@ export interface SharedConnectionRead {
     pendingInvitations: BackendInvitation[];
 }
 
+/** What is kept of a read for a window that starts while the backend is away. */
+export type SavedSharedRead = Omit<SharedConnectionRead, 'connection'>;
+export const SHARED_PART = 'shared';
+
 export interface SharedSpacesResult {
     spaces: SharedSpace[];
     allSpaces: Map<string, BackendSpace>;
@@ -38,7 +42,6 @@ export function sharedConnectionGone(store: Pick<Directory, 'connectionOf'>, con
     const current = store.connectionOf(connection.id);
     return (
         !current ||
-        current.kind === 'local' ||
         current.backendId !== connection.backendId ||
         current.user?.id !== connection.user?.id ||
         !TRANSIENT_STATUSES.has(current.status)
@@ -139,8 +142,7 @@ export async function readSharedSpaces(
     previous: ReadonlyMap<string, SharedConnectionRead> = new Map()
 ): Promise<SharedSpacesResult & { reads: Map<string, SharedConnectionRead>; warning: string }> {
     const connections = store.connected.filter(
-        connection =>
-            connection.kind !== 'local' && store.connectionOfBackend(connection.backendId!)?.id === connection.id
+        connection => store.connectionOfBackend(connection.backendId!)?.id === connection.id
     );
     const results = await Promise.all(
         connections.map(async connection => {

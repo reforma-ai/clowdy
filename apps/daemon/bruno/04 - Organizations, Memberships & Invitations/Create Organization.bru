@@ -1,0 +1,21 @@
+meta {
+  name: Create Organization
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/v1/organizations
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "name": "Acme Corp"
+  }
+}
+
+docs {
+Client principal only. Creates an Organization owned by the caller (subject to verified email and ownership limits when public auth is configured).
+}

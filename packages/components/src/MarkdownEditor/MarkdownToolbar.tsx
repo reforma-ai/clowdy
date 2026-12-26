@@ -197,7 +197,7 @@ export const MarkdownToolbar = observer(function MarkdownToolbar({
                     <ChevronDown />
                 </Button>
 
-                <Popover placement="bottom start" spacing="xs">
+                <Popover placement="bottom start" spacing="xs" data-markdown-toolbar-overlay="">
                     <Menu
                         aria-label={m.common_text_style()}
                         size="sm"
@@ -265,7 +265,7 @@ export const MarkdownToolbar = observer(function MarkdownToolbar({
                     <Link />
                 </Button>
 
-                <Popover placement="bottom start">
+                <Popover placement="bottom start" data-markdown-toolbar-overlay="">
                     <LinkForm editor={editor} isLink={state.link} />
                 </Popover>
             </PopoverTrigger>

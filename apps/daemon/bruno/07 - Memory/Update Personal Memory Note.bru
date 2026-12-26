@@ -1,0 +1,26 @@
+meta {
+  name: Update Personal Memory Note
+  type: http
+  seq: 5
+}
+
+patch {
+  url: {{baseUrl}}/v1/memory/:note
+  body: json
+  auth: inherit
+}
+
+params:path {
+  note: preferred-stack
+}
+
+body:json {
+  {
+    "body": "Use Bun, TypeScript, and Biome.",
+    "expectedRevision": 1
+  }
+}
+
+docs {
+Updates a personal memory note with optional optimistic `expectedRevision` check.
+}

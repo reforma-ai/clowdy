@@ -1,0 +1,20 @@
+meta {
+  name: List Chat Tasks
+  type: http
+  seq: 33
+}
+
+get {
+  url: {{baseUrl}}/v1/spaces/:space/chats/:chat/tasks
+  body: none
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+  chat: {{chatId}}
+}
+
+docs {
+Lists tasks linked to a specific chat (including archived tasks).
+}

@@ -33,8 +33,14 @@
 }
 
 /* Keep the accessible grid in place while each visible block previews its new slot. */
-:is(.chatRow, .agentRow, .workingRow, .worktreeCard) {
+:is(.chatRow, .agentRow, .workingRow) {
     transform: translateY(var(--reorder-offset));
+    transition: transform var(--transition-duration-fast) ease-out;
+}
+
+/* Use a separate property so child chat rows inside a moved card do not inherit and double-apply its offset. */
+.worktreeCard {
+    transform: translateY(var(--card-reorder-offset));
     transition: transform var(--transition-duration-fast) ease-out;
 }
 
@@ -49,10 +55,6 @@
 
 @media (prefers-reduced-motion: reduce) {
     :is(.chatRow, .agentRow, .workingRow, .worktreeCard) {
-        transition: none;
-    }
-
-    .workingRow {
         transition: none;
     }
 }
@@ -482,23 +484,15 @@
 .deviceHeader {
     display: flex;
     align-items: center;
-    gap: var(--spacing-8);
     min-width: 0;
-    padding-block: var(--spacing-6) var(--spacing-4);
-    padding-inline: var(--spacing-8);
-}
-
-.deviceHeader::before,
-.deviceHeader::after {
-    content: '';
-    flex: 1;
-    min-width: var(--spacing-12);
-    height: 1px;
-    background-color: var(--color-secondary-muted);
+    padding: var(--spacing-8) var(--spacing-4);
+    margin-block-end: var(--spacing-8);
+    border-block-end: 1px solid var(--color-surface-border);
 }
 
 .deviceLabel {
     display: flex;
+    flex: 1;
     align-items: center;
     gap: var(--spacing-4);
     min-width: 0;
@@ -509,12 +503,15 @@
 }
 
 .deviceName {
-    flex-shrink: 0;
-    max-width: 60%;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.deviceLabel:has(.deviceStatus) .deviceName {
+    flex-shrink: 0;
+    max-width: 60%;
 }
 
 .deviceStatus {

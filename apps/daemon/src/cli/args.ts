@@ -47,12 +47,15 @@ export function commandOf(tool: Pick<CliTool, 'name'>): { group: string; command
 
 export const kebab = (name: string) => name.replaceAll(/[A-Z]/g, letter => `-${letter.toLowerCase()}`);
 
-/** The flags a tool takes besides `--json` and `--help`: each field, `--no-<field>` for a boolean, `--<field>-file` for text. */
+const acceptsFile = (property: Property): boolean =>
+    property.type === 'string' || (property.type === 'array' && property.items?.type === 'object');
+
+/** The flags a tool takes besides `--json` and `--help`: each field, `--no-<field>` for a boolean, `--<field>-file` for text or structured lists. */
 export function flagsOf(tool: CliTool): string[] {
     return Object.entries(tool.inputSchema.properties ?? {}).flatMap(([name, property]) => [
         kebab(name),
         ...(property.type === 'boolean' ? [`no-${kebab(name)}`] : []),
-        ...(property.type === 'string' ? [`${kebab(name)}-file`] : []),
+        ...(acceptsFile(property) ? [`${kebab(name)}-file`] : []),
     ]);
 }
 
@@ -76,7 +79,7 @@ function resolve(
 
     const file = flag.endsWith('-file') ? names.get(flag.slice(0, -5)) : undefined;
 
-    return file !== undefined && properties[file].type === 'string'
+    return file !== undefined && acceptsFile(properties[file])
         ? { name: file, fromFile: true, negated: false }
         : undefined;
 }
@@ -201,6 +204,18 @@ export function parseCommand(tool: CliTool, words: readonly string[]): ParsedCom
 
         if (fromFile) {
             fromSource(name, value);
+        } else if (property.type === 'array' && property.items?.type === 'object') {
+            let parsed: unknown;
+            try {
+                parsed = JSON.parse(value);
+            } catch {
+                throw new UsageError(`--${flag} takes JSON (or use --${flag}-file)`);
+            }
+            const items = Array.isArray(parsed) ? parsed : [parsed];
+            if (items.some(item => !item || typeof item !== 'object' || Array.isArray(item))) {
+                throw new UsageError(`--${flag} items must be JSON objects`);
+            }
+            input[name] = [...((input[name] as unknown[] | undefined) ?? []), ...items];
         } else if (property.type === 'array') {
             const items = value
                 .split(',')
@@ -317,6 +332,7 @@ function placeholder(property: Property): string {
         case 'number':
             return 'number';
         case 'array':
+            if (property.items?.type === 'object') return 'json';
             return property.items?.enum ? `${property.items.enum.join('|')},...` : 'a,b,...';
         default:
             return 'text';
@@ -363,10 +379,10 @@ export function helpOf(tool: CliTool, tools: readonly CliTool[] = [tool], exampl
                 .filter(Boolean)
                 .join(' ');
 
-            // A required text is the long one, a brief or a message: it comes from a file or a heredoc more often than not.
+            // A required text or structured list often comes from a file or a heredoc.
             return [
                 row(flag, note),
-                ...(required.has(name) && property.type === 'string'
+                ...(required.has(name) && acceptsFile(property)
                     ? [
                           row(
                               `--${kebab(name)}-file <path>`,

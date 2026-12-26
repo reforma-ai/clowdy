@@ -16,7 +16,7 @@ import { terminalsStoreOf } from '../../terminal/useTerminalsStore';
 import { named } from '../accessibleName';
 import { ProvidersPage } from './ProvidersPage';
 
-import type { AgentInfo, AgentModels, CommandResult } from '@clowdy/protocol';
+import type { AgentInfo, CommandResult } from '@clowdy/protocol';
 import type { Transport } from '../../../daemon/transport';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -303,149 +303,14 @@ describe('the cards', () => {
         expect(previousInput.value).toBe('next acp');
     });
 
-    it('automatically shows the available capabilities without a check button', async () => {
-        const getAgentModels = vi.fn(async () => ({
-            state: 'ok' as const,
-            models: [{ id: 'one', name: 'One', efforts: ['high'], supportsFast: true }],
-        }));
-        const data = createFixtureData();
-        data.agents.find(agent => agent.id === 'claude')!.canCompact = true;
-        await start(overrideTransport(new FixtureTransport({ data }), { getAgentModels }));
-        await draw();
-        expect(getAgentModels).toHaveBeenCalledWith('claude');
-        expect(card('Claude Code').textContent).toContain('1 model');
-        expect(card('Claude Code').textContent).toContain('Reasoning options');
-        expect(card('Claude Code').textContent).toContain('Fast mode');
-        expect(card('Claude Code').textContent).not.toContain('on some models');
-        expect(card('Claude Code').textContent).toContain('Compact context');
-        expect(button(card('Claude Code'), 'Check')).toBeUndefined();
-    });
-
-    it('shows localStorage-hydrated capabilities immediately and keeps them if the background check fails', async () => {
-        let rejectRead!: (err: Error) => void;
-        const getAgentModels = vi.fn(
-            (id: string) =>
-                new Promise<AgentModels>((resolve, reject) => {
-                    if (id === 'claude') rejectRead = reject;
-                    else resolve({ state: 'ok', models: [] });
-                })
-        );
-        const backing = new Map<string, string>([
-            [
-                'clowdy:models-cache:local',
-                JSON.stringify({
-                    claude: {
-                        state: 'ok',
-                        models: [{ id: 'one', name: 'One', efforts: ['high'], supportsFast: true }],
-                        fetchedAt: Date.now(),
-                    },
-                }),
-            ],
-        ]);
-        const cachedStorage = {
-            getItem: (key: string) => backing.get(key) ?? null,
-            setItem: (key: string, value: string) => void backing.set(key, value),
-        };
-        store = new RootStore(overrideTransport(new FixtureTransport(), { getAgentModels }), {
-            storage: cachedStorage,
-        });
-        await store.load();
-        await vi.waitFor(() => expect(store.agentsStatus).not.toBe('loading'));
-        await draw();
-
-        expect(card('Claude Code').textContent).toContain('1 model');
-        expect(card('Claude Code').textContent).not.toContain('Checking capabilities');
-
-        await act(async () => {
-            rejectRead(new Error('offline'));
-            await new Promise(resolve => setTimeout(resolve, 0));
-        });
-        await draw();
-
-        expect(card('Claude Code').textContent).toContain('1 model');
-        expect(store.models.of('claude').status).toBe('ready');
-    });
-
-    it('does not query a disabled provider until it is enabled', async () => {
-        const getAgentModels = vi.fn(async () => ({ state: 'ok' as const, models: [{ id: 'one', name: 'One' }] }));
-        const data = createFixtureData();
-        data.agents.find(agent => agent.id === 'claude')!.enabled = false;
-        await start(overrideTransport(new FixtureTransport({ data }), { getAgentModels }));
-        expect(getAgentModels).not.toHaveBeenCalledWith('claude');
-        await press(switchOf(card('Claude Code'), 'Use Claude Code in Clowdy'));
-        await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'claude')?.enabled).toBe(true));
-        await draw();
-        expect(getAgentModels).toHaveBeenCalledWith('claude');
-    });
-
-    it('keeps known features but hides the old model list after sign-out', async () => {
+    it('opens provider settings without loading built-in model catalogs or showing their capabilities', async () => {
         const getAgentModels = vi.fn(async () => ({ state: 'ok' as const, models: [{ id: 'one', name: 'One' }] }));
         const data = createFixtureData();
         data.agents.find(agent => agent.id === 'claude')!.canCompact = true;
         await start(overrideTransport(new FixtureTransport({ data }), { getAgentModels }));
-        await draw();
-        expect(card('Claude Code').textContent).toContain('1 model');
-        runInAction(() => {
-            store.agents = store.agents.map(agent =>
-                agent.id === 'claude' ? { ...agent, signIn: { status: 'signed-out', checkedAt: 1 } } : agent
-            );
-        });
-        await draw();
-        expect(card('Claude Code').textContent).toContain('Compact context');
-        expect(card('Claude Code').textContent).not.toContain('1 model');
-    });
 
-    it('refreshes capabilities when the signed-in account changes', async () => {
-        let reads = 0;
-        const getAgentModels = vi.fn(async (id: string) => ({
-            state: 'ok' as const,
-            models:
-                id === 'claude' && reads++ > 0
-                    ? [
-                          { id: 'a', name: 'A' },
-                          { id: 'b', name: 'B' },
-                      ]
-                    : [{ id: 'a', name: 'A' }],
-        }));
-        await start(overrideTransport(transport, { getAgentModels }));
-        await draw();
-        expect(card('Claude Code').textContent).toContain('1 model');
-        runInAction(() => {
-            store.agents = store.agents.map(agent =>
-                agent.id === 'claude'
-                    ? {
-                          ...agent,
-                          signIn: { status: 'signed-in', checkedAt: 2, account: { email: 'other@example.com' } },
-                      }
-                    : agent
-            );
-        });
-        await draw();
-        await draw();
-        expect(card('Claude Code').textContent).toContain('2 models');
-    });
-
-    it('rechecks after sign-in, but not on a routine account poll', async () => {
-        const getAgentModels = vi.fn(async (_id: string) => ({ state: 'error' as const, models: [] }));
-        await start(overrideTransport(transport, { getAgentModels }));
-        const count = () => getAgentModels.mock.calls.filter(([id]) => id === 'claude').length;
-        const initial = count();
-        runInAction(() => {
-            store.agents = store.agents.map(agent =>
-                agent.id === 'claude' && agent.signIn
-                    ? { ...agent, signIn: { ...agent.signIn, checkedAt: agent.signIn.checkedAt + 1 } }
-                    : agent
-            );
-        });
-        await draw();
-        expect(count()).toBe(initial);
-        runInAction(() => {
-            store.agents = store.agents.map(agent =>
-                agent.id === 'claude' ? { ...agent, signInSession: { step: 'done', startedAt: 123 } } : agent
-            );
-        });
-        await draw();
-        expect(count()).toBe(initial + 1);
+        expect(getAgentModels).not.toHaveBeenCalled();
+        expect(card('Claude Code').textContent).not.toContain('Compact context');
     });
 
     it('draws a bar for every window of the usage, with the percent used and the time to reset', async () => {
@@ -516,13 +381,37 @@ describe('the cards', () => {
         expect(card('Codex').textContent).toContain('Not installed');
         expect(card('Codex').textContent).not.toContain('turn on to install');
         expect(button(card('Codex'), 'Open installation guide')).toBeUndefined();
+        const command = vi.spyOn(store, 'command');
         await press(switchOf(card('Codex'), 'Use Codex in Clowdy'));
+        expect(command).toHaveBeenCalledWith({ type: 'agents.refresh' });
         const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
         expect(button(dialog, 'Open installation guide')?.getAttribute('href')).toBe('https://example.org/setup');
+        expect(button(dialog, 'Check again')).toBeUndefined();
         expect(dialog.textContent).not.toContain('Install in the selected environment');
-        const command = vi.spyOn(store, 'command');
-        await press(button(dialog, 'Check again'));
+    });
+
+    it('enables a missing provider directly when the pre-dialog check finds it installed', async () => {
+        const data = createFixtureData();
+        const codex = data.agents.find(agent => agent.id === 'codex')!;
+        codex.status = 'missing';
+        codex.enabled = false;
+        codex.canInstall = true;
+        delete codex.path;
+        await start(new FixtureTransport({ data }));
+        const origCommand = store.command.bind(store);
+        const command = vi.spyOn(store, 'command').mockImplementation(async cmd => {
+            if (cmd.type === 'agents.refresh') {
+                codex.status = 'ready';
+                codex.path = '/usr/bin/codex';
+            }
+            return origCommand(cmd);
+        });
+        await press(switchOf(card('Codex'), 'Use Codex in Clowdy'));
         expect(command).toHaveBeenCalledWith({ type: 'agents.refresh' });
+        await vi.waitFor(() =>
+            expect(command).toHaveBeenCalledWith({ type: 'agent.update', id: 'codex', enabled: true })
+        );
+        expect(document.querySelector('[role="dialog"]')).toBeNull();
     });
 
     it('confirms installation when turning on a missing provider and refreshes when ready', async () => {
@@ -536,9 +425,11 @@ describe('the cards', () => {
         );
         const command = vi.spyOn(store, 'command');
         await press(switchOf(card('Codex'), 'Use Codex in Clowdy'));
-        expect(command).not.toHaveBeenCalled();
+        expect(command).toHaveBeenCalledTimes(1);
+        expect(command).toHaveBeenCalledWith({ type: 'agents.refresh' });
         const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
         expect(dialog.textContent).toContain('Would you like to install Codex?');
+        expect(button(dialog, 'Check again')).toBeUndefined();
         await press(button(dialog, 'Install'));
         expect(command).toHaveBeenCalledWith({ type: 'agent.update', id: 'codex', enabled: true });
         expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'codex', action: 'install' });
@@ -558,11 +449,15 @@ describe('the cards', () => {
         );
         const command = vi.spyOn(store, 'command');
         await press(switchOf(card('Cursor'), 'Use Cursor in Clowdy'));
-        expect(command).not.toHaveBeenCalled();
-        const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
-        expect(dialog.textContent).toContain('Runs curl -fsSL https://example.org/install.sh | bash');
-        await press(button(dialog, 'Install'));
         expect(command).toHaveBeenCalledTimes(1);
+        expect(command).toHaveBeenCalledWith({ type: 'agents.refresh' });
+        const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+        expect(dialog.textContent).toContain('This command will be run:');
+        expect(dialog.querySelector('pre code')?.textContent).toBe('curl -fsSL https://example.org/install.sh | bash');
+        expect(dialog.textContent).not.toContain('Runs ');
+        expect(button(dialog, 'Check again')).toBeUndefined();
+        await press(button(dialog, 'Install'));
+        expect(command).toHaveBeenCalledTimes(2);
         expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'cursor', action: 'install' });
         await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
         await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'cursor')?.status).toBe('ready'));
@@ -2204,17 +2099,84 @@ describe('the missing provider dialog', () => {
         });
     });
 
-    it('offers the installation guide and Check again inside the confirmation dialog', async () => {
+    it('checks before opening the confirmation dialog and offers the installation guide without Check again', async () => {
         await start(missing());
         expect(button(card('Codex'), 'Install')).toBeUndefined();
         expect(button(card('Codex'), 'Open installation guide')).toBeUndefined();
         expect(card('Codex').textContent).not.toContain('Install in the selected environment');
+        const command = vi.spyOn(store, 'command');
         await press(switchOf(card('Codex'), 'Use Codex in Clowdy'));
+        expect(command).toHaveBeenCalledWith({ type: 'agents.refresh' });
         const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
         expect(button(dialog, 'Open installation guide')?.getAttribute('href')).toBe('https://example.org/setup');
-        const command = vi.spyOn(store, 'command');
-        await press(button(dialog, 'Check again'));
-        expect(command).toHaveBeenCalledWith({ type: 'agents.refresh' });
+        expect(button(dialog, 'Check again')).toBeUndefined();
+    });
+
+    it('does not open the missing provider dialog when switching devices while the pre-dialog check is pending', async () => {
+        let resolveRefresh!: (result: CommandResult) => void;
+        const firstTransport = overrideTransport(
+            withAgent('codex', agent => {
+                agent.status = 'missing';
+                agent.enabled = false;
+                agent.canInstall = true;
+            }),
+            {
+                command: input =>
+                    input.type === 'agents.refresh'
+                        ? new Promise<CommandResult>(resolve => {
+                              resolveRefresh = resolve;
+                          })
+                        : Promise.resolve({ ok: true, requestId: '1', data: {} }),
+            }
+        );
+        const secondTransport = withAgent('codex', agent => {
+            agent.status = 'ready';
+            agent.enabled = true;
+        });
+        store = new RootStore(transport, {
+            storage,
+            ensureWorkspace: async ({ connectionId, machineId }) => ({
+                daemonId: enrolledDaemonId(connectionId, machineId),
+                url: 'http://127.0.0.1:4555',
+                token: 'tok',
+                status: 'connected',
+            }),
+            createEnrolledTransport: ({ daemonId }) =>
+                daemonId === enrolledDaemonId('conn_1', 'mach_1') ? firstTransport : secondTransport,
+        });
+        await store.load();
+        const peer1 = await store.openEnrolledDaemon({
+            connectionId: 'conn_1',
+            machineId: 'mach_1',
+            backendId: 'bk_1',
+        });
+        const peer2 = await store.openEnrolledDaemon({
+            connectionId: 'conn_1',
+            machineId: 'mach_2',
+            backendId: 'bk_1',
+        });
+        await vi.waitFor(() => expect(peer1.agentsStatus).toBe('ready'));
+        await vi.waitFor(() => expect(peer2.agentsStatus).toBe('ready'));
+
+        const renderWith = (target: Transport) =>
+            act(async () => {
+                reactRoot.render(
+                    <RootStoreProvider value={store}>
+                        <PlaceTransportProvider value={target}>
+                            <ProvidersPage />
+                        </PlaceTransportProvider>
+                    </RootStoreProvider>
+                );
+            });
+
+        await renderWith(peer1.gatedTransport);
+        await press(switchOf(card('Codex'), 'Use Codex in Clowdy'));
+        expect(resolveRefresh).toBeTypeOf('function');
+        await renderWith(peer2.gatedTransport);
+        await act(async () => {
+            resolveRefresh({ ok: true, requestId: '1', data: {} });
+        });
+        expect(document.querySelector('[role="dialog"]')).toBeNull();
     });
 });
 

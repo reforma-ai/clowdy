@@ -1,0 +1,25 @@
+meta {
+  name: Attach Attachment
+  type: http
+  seq: 27
+}
+
+post {
+  url: {{baseUrl}}/v1/spaces/:space/tasks/:task/attachments/:attachment/attach
+  body: json
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+  task: {{taskRef}}
+  attachment: attachment-id
+}
+
+body:json {
+  {}
+}
+
+docs {
+Re-attaches a previously detached attachment record to the task.
+}

@@ -1,49 +1,28 @@
-import { afterAll, expect, test } from 'bun:test';
-import { join } from 'node:path';
+import { afterEach, beforeEach, expect, test } from 'bun:test';
 
-import { openDatabase } from '../src/db/connection';
-import { MIGRATIONS } from '../src/db/migrations';
-import { deleteTaskLocation, insertTaskLocation, locationsOfTask, updateTaskLocation } from '../src/db/taskLocations';
-import { cleanTempDirs, tempDir } from './helpers';
+import { WorkerStore } from '../src/backend/worker/store';
+import { taskBackend } from './task-backend';
 
-afterAll(cleanTempDirs);
+import type { TaskBackend } from './task-backend';
 
-test('upgrading existing tasks starts empty and individual places persist independently', () => {
-    const path = join(tempDir(), 'locations.sqlite');
-    let db = openDatabase(
-        path,
-        MIGRATIONS.filter(migration => migration.version <= 39)
-    );
+let backend: TaskBackend;
+beforeEach(async () => {
+    backend = await taskBackend();
+});
+afterEach(async () => {
+    await backend.close();
+});
 
-    db.run("INSERT INTO projects (id, name, task_prefix, created_at) VALUES ('p', 'P', 'P', 1)");
-    db.run("INSERT INTO task_statuses (id, project_id, name, category, position) VALUES ('s', 'p', 'Todo', 'todo', 1)");
-    db.run(
-        "INSERT INTO tasks (id, project_id, number, title, status_id, created_by, created_at, updated_at) VALUES ('t', 'p', 1, 'T', 's', '{}', 1, 1)"
-    );
-    db.close();
-    db = openDatabase(path);
-    expect(locationsOfTask(db, 't')).toEqual([]);
-    insertTaskLocation(db, {
-        id: 'a',
-        taskId: 't',
-        chatId: 'chat-a',
-        path: '/missing',
-        prUrl: 'https://example.com/pr/1',
-    });
-    insertTaskLocation(db, { id: 'b', taskId: 't', chatId: 'chat-b', path: '/other' });
-    db.close();
-    db = openDatabase(path);
-    expect(locationsOfTask(db, 't')).toEqual([
-        { id: 'a', taskId: 't', chatId: 'chat-a', path: '/missing', prUrl: 'https://example.com/pr/1' },
-        { id: 'b', taskId: 't', chatId: 'chat-b', path: '/other' },
-    ]);
-    expect(updateTaskLocation(db, { id: 'a', taskId: 't', chatId: 'chat-a', path: '/new' })).toBe(true);
-    expect(deleteTaskLocation(db, 'other-task', 'b')).toBe(false);
-    expect(locationsOfTask(db, 't')).toEqual([
-        { id: 'a', taskId: 't', chatId: 'chat-a', path: '/new' },
-        { id: 'b', taskId: 't', chatId: 'chat-b', path: '/other' },
-    ]);
-    expect(deleteTaskLocation(db, 't', 'a')).toBe(true);
-    expect(locationsOfTask(db, 't')).toEqual([{ id: 'b', taskId: 't', chatId: 'chat-b', path: '/other' }]);
-    db.close();
+test('local task links survive WorkerStore reopen without writing daemon task rows', async () => {
+    const task = await backend.create('Keep linked');
+    backend.worker.link('project', backend.store.backendId, backend.space.id);
+    backend.worker.recordLocalTask(backend.store.backendId, backend.space.id, 'chat', task.id);
+    expect(backend.worker.projectTaskLinks('project')).toContainEqual({ chatId: 'chat', taskId: task.id });
+    const reopened = new WorkerStore(backend.workerDir);
+    try {
+        expect(reopened.projectTaskLinks('project')).toContainEqual({ chatId: 'chat', taskId: task.id });
+        expect(reopened.linkOf('project')?.spaceId).toBe(backend.space.id);
+    } finally {
+        reopened.close();
+    }
 });

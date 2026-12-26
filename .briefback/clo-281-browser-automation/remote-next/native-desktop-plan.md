@@ -1,0 +1,42 @@
+# Native Desktop browser on a remote device
+
+**Feature:** CLO-544. In the existing Browser tab, the selected worktree determines the device that makes network requests. The person and agent use the same native view. The site sees the selected device's egress, and `localhost` means loopback on that device.
+
+**Decisions**
+
+- Select the device from the existing worktree binding. Keep the existing Browser panel, toolbar, and settings. Use the existing page error state if the device's route is unavailable.
+- Start with the SSH-backed path. Desktop renders the page. Use the same authenticated connection for reaching the selected daemon and forwarding browser traffic. Preserve the user's existing SSH aliases, jumps, and authentication choices.
+- Keep a separate profile per verified device. On route loss or revocation, reject new connections and close active streams. A profile for one device must never carry traffic for another device or use Desktop networking as a fallback.
+- The parts of CLO-544 for agent admission and takeover depend on real browser containment. Devices reached only through the backend relay and the standalone web viewer need their own transport design and coverage.
+
+## 1. Prove both forwards on one SSH connection
+
+**Task:** CLO-934. **Depends on:** CLO-932.
+
+The current SSH connection resolves the host in `apps/desktop/src/main/remote/connection.ts` and starts `ManagedSshTunnel` in `apps/desktop/src/main/remote/tunnel.ts`. The worktree proxy in `apps/desktop/src/main/backends/service.ts` associates a locally enrolled SSH daemon with its backend machine ID. Those bindings do not yet contain a browser route. The previous fixture launched a browser-only SSH process that had no daemon forward and reached it via an unprotected local TCP port.
+
+- [x] Verify both a fixed daemon-port forward and a private SOCKS forward on one foreground OpenSSH connection. Confirm the route survives edits to the alias file and fails on disconnect while a second device stays connected.
+- [x] Save the result, including the distinction between running a native query on the fixture and using the actual product device selection.
+
+**Verify:** `clowdy with-lock tests -- bash .briefback/clo-281-browser-automation/research/native-ssh-fixture/run.sh`. The fixture maps the fixed daemon-port forward to a marker server; it does not run Clowdy's daemon. See [fixture and results](../research/native-ssh-prototype.md).
+
+## 2. Use that device's route in native tabs
+
+**Task:** CLO-935. **Depends on:** CLO-934.
+
+- [ ] Bind the route to the adopted connection generation and the authorized device in main. `RemoteConnection` and `BackendService` own the connection lifetime and machine binding. Keep route endpoints and credentials out of the renderer bridge.
+- [ ] Bind `BrowserViews` and restored tabs to the selected device on every entry point. The current app sends project selection through `packages/app/src/features/browser/BrowserLinks.tsx`; the side panel derives worktree routing with `panelPlaceTarget`. Use the existing Browser surface for readiness and errors. Scope permissions, data, and traffic to the selected isolated session.
+- [ ] Check that Chromium can only use the selected route. Test page and worker requests, remote DNS, loopback, WebRTC, QUIC, disconnect with live connections, stale routes and advertised proxy port replacement. Check persisted cookies and switching the same project between two devices and Desktop. The unchanged Windows SSH path requires equivalent tests before a Windows browser route is enabled.
+
+**Verify:** Focused main-process and panel selection tests, then a disposable Electron/SSH fixture that opens the existing Browser tab through the actual main-process binding. Use a controlled egress endpoint and measure relevant TCP, UDP and DNS activity outside the profile as well as the successful tunneled requests.
+
+**Blocker:** The fixed SOCKS profile accepted normal web requests through SSH but issued a speculative DNS query from Desktop. The opt-in test linked above reproduces this in the pinned Electron build. Resolve the network boundary before exposing this route to a user or agent.
+
+## 3. Admit remote agent actions
+
+**Task:** CLO-936. **Depends on:** CLO-935.
+
+- [ ] Bind `BrowserControl` and the daemon's browser action broker to the verified connection generation, run, and tab. Preserve existing local control behavior and reuse the existing takeover controls. Keep relay and unsupported routes outside the remote action policy.
+- [ ] Verify hidden-panel operation through the real daemon, user takeover while input is outstanding, and revocation on disconnect or worktree change. Old commands and completions cannot update a replacement session.
+
+**Verify:** Focused desktop and daemon browser suites and a disposable two-device end-to-end run through the real control socket.

@@ -1,0 +1,26 @@
+meta {
+  name: Redeem Pairing Code
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/v1/pair
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "code": "PAIRING-CODE",
+    "machineKey": "unique-machine-key",
+    "name": "Mac mini",
+    "platform": "darwin",
+    "arch": "arm64",
+    "remoteAccess": false
+  }
+}
+
+docs {
+The only `/v1` route without Bearer auth: the pairing `code` is the credential (no `Origin` header). Returns the machine record and a one-time `worker` credential.
+}

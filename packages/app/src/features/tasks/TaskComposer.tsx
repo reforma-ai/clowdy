@@ -132,9 +132,21 @@ export function TaskComposer({
                 value={draft.description}
                 onChange={description => set({ description })}
             />
-            <DraftPills draft={draft} fields={fields} onChange={set} />
-            {children}
-            <div className={styles.foot}>{foot}</div>
+            {variant === 'card' ? (
+                <>
+                    <div className={styles.controls}>
+                        <DraftPills draft={draft} fields={fields} onChange={set} />
+                        <div className={styles.foot}>{foot}</div>
+                    </div>
+                    {children}
+                </>
+            ) : (
+                <>
+                    <DraftPills draft={draft} fields={fields} onChange={set} />
+                    {children}
+                    <div className={styles.foot}>{foot}</div>
+                </>
+            )}
         </div>
     );
 }

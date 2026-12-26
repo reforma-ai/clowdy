@@ -92,9 +92,15 @@ function ListActions({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
     return <div {...props} className={cn(styles.listActions, className)} />;
 }
 
-/** Secondary record actions stay in the tab order and are revealed when the row is engaged. */
-function RowActions({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-    return <div {...props} className={cn(styles.rowActions, className)} />;
+/** Row actions stay in the tab order and appear when the row is engaged. Use alwaysVisible for a primary action and its neighbors. */
+function RowActions({
+    alwaysVisible,
+    className,
+    ...props
+}: HTMLAttributes<HTMLDivElement> & { alwaysVisible?: boolean }) {
+    return (
+        <div {...props} className={cn(styles.rowActions, className)} data-always-visible={alwaysVisible || undefined} />
+    );
 }
 
 export interface SettingsBlockProps extends HTMLAttributes<HTMLElement> {

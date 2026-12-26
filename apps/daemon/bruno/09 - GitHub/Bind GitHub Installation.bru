@@ -1,0 +1,22 @@
+meta {
+  name: Bind GitHub Installation
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/v1/github/installations
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "installationId": 123456,
+    "teamId": "{{teamId}}"
+  }
+}
+
+docs {
+Requires server `admin` principal (local peer only). Binds a GitHub App `installationId` to an Organization (or unbinds with `teamId: null`).
+}

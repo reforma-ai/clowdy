@@ -1,0 +1,32 @@
+meta {
+  name: Add Task Location
+  type: http
+  seq: 22
+}
+
+post {
+  url: {{baseUrl}}/v1/spaces/:space/tasks/:task/locations
+  body: json
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+  task: {{taskRef}}
+}
+
+headers {
+  x-clowdy-chat: {{chatId}}
+  x-clowdy-run: {{runId}}
+}
+
+body:json {
+  {
+    "path": "/path/to/worktree",
+    "prUrl": "https://github.com/org/repo/pull/42"
+  }
+}
+
+docs {
+Worker principal only. Records a machine-qualified worktree path and optional PR URL on the task.
+}

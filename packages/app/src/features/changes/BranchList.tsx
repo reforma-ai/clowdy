@@ -33,6 +33,7 @@ export function BranchList({
     repository,
     onSwitched,
     onCreate,
+    onChooseBase,
     onDelete,
     canSwitch = true,
     canCreate = true,
@@ -48,6 +49,7 @@ export function BranchList({
     repository?: BranchPickerRepository;
     onSwitched: () => void;
     onCreate: () => void;
+    onChooseBase?: () => void;
     onDelete: (branch: string, remote: boolean) => void;
 }) {
     const transport = useOptionalPlaceTransport();
@@ -219,7 +221,8 @@ export function BranchList({
                     variant="filling"
                     color="secondary"
                     size="sm"
-                    fullWidth
+                    fullWidth={!onChooseBase}
+                    truncate
                     className={styles.action}
                     contentClassName={styles.actionContent}
                     isDisabled={!listing || !canCreate}
@@ -228,6 +231,18 @@ export function BranchList({
                     <Plus aria-hidden="true" />
                     {m.desktop_git_new_branch()}
                 </Button>
+                {onChooseBase && (
+                    <Button
+                        variant="filling"
+                        color="secondary"
+                        size="sm"
+                        truncate
+                        isDisabled={model.busy}
+                        onPress={onChooseBase}
+                    >
+                        {m.desktop_git_change_base()}
+                    </Button>
+                )}
             </div>
             {contextMenu.isOpen && (local || remote) && (
                 <Popover

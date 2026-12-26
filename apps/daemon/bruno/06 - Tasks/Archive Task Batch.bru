@@ -1,0 +1,32 @@
+meta {
+  name: Archive Task Batch
+  type: http
+  seq: 8
+}
+
+post {
+  url: {{baseUrl}}/v1/spaces/:space/tasks/archive
+  body: json
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+}
+
+headers {
+  ~Idempotency-Key: archive-batch-001
+}
+
+body:json {
+  {
+    "taskIds": [
+      "{{taskRef}}"
+    ],
+    "cancel": false
+  }
+}
+
+docs {
+Atomically archives multiple root tasks and their unarchived descendants with a shared `archivedAt`.
+}

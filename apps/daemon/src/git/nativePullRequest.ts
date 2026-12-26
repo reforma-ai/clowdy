@@ -24,7 +24,9 @@ import {
     githubHistoryQuery,
     readRecentBranchPullRequests,
 } from './branchPullRequestHistory';
+import { ForgeBranchReads, forgeBranchOf, PROTECTION_TIMEOUT_MS, withBranchInfo } from './comparisonBranch';
 import { isGitHubComRemote, parseRemote, remoteAccess } from './githubRemote';
+import { readHeadFast } from './privateIndex';
 import { asObject, asString, assemblePullRequest, choosePullRequest, readPullRequest } from './pullRequestRollup';
 import {
     GITHUB_TRIAGE_QUERY,
@@ -210,6 +212,24 @@ export function unanswered(run: RunResult, subject: string): CommandError | unde
 const answerKey = (repo: GitHubRepo, branch: string, commit: string): string =>
     `${repo.host}/${repo.owner}/${repo.name}#${branch}@${commit}`;
 
+const SAFE_BRANCH_CHARS = /^[A-Za-z0-9._/-]+$/;
+
+function isFastValidBranch(branch: string): boolean {
+    if (!SAFE_BRANCH_CHARS.test(branch)) return false;
+    if (
+        branch.startsWith('/') ||
+        branch.endsWith('/') ||
+        branch.endsWith('.') ||
+        branch.includes('//') ||
+        branch.includes('..')
+    )
+        return false;
+    for (const part of branch.split('/')) {
+        if (!part || part.startsWith('.') || part.endsWith('.lock')) return false;
+    }
+    return true;
+}
+
 /** A branch history does not need its ref or checkout to still exist. Only the name must be a valid local branch name. */
 async function checkHistoryBranch(branch: string): Promise<void> {
     if (
@@ -221,6 +241,8 @@ async function checkHistoryBranch(branch: string): Promise<void> {
         branch.includes('\0')
     )
         throw invalid('Choose a branch');
+
+    if (isFastValidBranch(branch)) return;
 
     const read = await gitRead(tmpdir(), ['check-ref-format', `refs/heads/${branch}`]);
 
@@ -298,6 +320,7 @@ export class PullRequests {
     readonly #presence: TtlCache<string | undefined>;
     readonly #logins: TtlCache<boolean>;
     readonly #answers: TtlCache<GitPullRequestInfo>;
+    readonly #forgeBranches: ForgeBranchReads;
     readonly #historyAnswers: TtlCache<GitBranchPullRequests>;
     readonly #historySlots = new Slots(HISTORY_READ_CONCURRENCY);
     readonly #badgeSlots = new Slots(HISTORY_READ_CONCURRENCY);
@@ -322,6 +345,7 @@ export class PullRequests {
         this.#presence = new TtlCache({ limit: keep, now });
         this.#logins = new TtlCache({ limit: keep, now });
         this.#answers = new TtlCache({ limit: keep, now });
+        this.#forgeBranches = new ForgeBranchReads(now, keep);
         this.#historyAnswers = new TtlCache({ limit: keep, now });
         this.#hints = new TtlCache({ limit: keep, now });
     }
@@ -338,6 +362,7 @@ export class PullRequests {
         this.#presence.clear();
         this.#logins.clear();
         this.#answers.clear();
+        this.#forgeBranches.clear();
         this.#historyAnswers.clear();
         this.#hints.clear();
     }
@@ -358,7 +383,15 @@ export class PullRequests {
         // Most places have none: git is not asked for those.
         if (!hint) return undefined;
 
-        return hint.branch === (await gitLine(place.path, ['branch', '--show-current'])) ? hint.base : undefined;
+        const fast = await readHeadFast(place.path);
+        const currentBranch =
+            fast?.kind === 'branch'
+                ? fast.branch
+                : fast?.kind === 'detached'
+                  ? undefined
+                  : await gitLine(place.path, ['branch', '--show-current']);
+
+        return hint.branch === currentBranch ? hint.base : undefined;
     }
 
     /**
@@ -462,7 +495,10 @@ export class PullRequests {
                     if (view === 'history')
                         store.tx(() => writePullRequestHistory(store.db, repository, branch, pullRequests));
 
-                    return { value: { branch, repo, access: 'ready' as const, pullRequests }, keepMs: HISTORY_TTL_MS };
+                    return {
+                        value: { branch, repo, access: 'ready' as const, pullRequests },
+                        keepMs: HISTORY_TTL_MS,
+                    };
                 } catch (error) {
                     if (!(error instanceof CommandError) || this.#stopper.signal.aborted) throw error;
                     return stale('ready');
@@ -556,9 +592,16 @@ export class PullRequests {
         githubCom: boolean;
         address?: string;
     }> {
+        const fast = await readHeadFast(cwd);
         const [branch, commit, address] = await Promise.all([
-            gitAnswer(cwd, ['branch', '--show-current']),
-            gitAnswer(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']),
+            fast?.kind === 'branch'
+                ? Promise.resolve<string | undefined>(fast.branch)
+                : fast?.kind === 'detached'
+                  ? Promise.resolve<string | undefined>(undefined)
+                  : gitAnswer(cwd, ['branch', '--show-current']),
+            fast?.kind === 'detached'
+                ? Promise.resolve<string | undefined>(fast.oid)
+                : gitAnswer(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']),
             gitAnswer(cwd, ['remote', 'get-url', 'origin']),
         ]);
         const repo = address === undefined ? undefined : parseRemote(address);
@@ -573,7 +616,13 @@ export class PullRequests {
     }
 
     /** What GitHub says of the place's branch (`GET .../git/pull-request`): see `GitPullRequestInfo`. */
-    async read(place: Place): Promise<GitPullRequestInfo> {
+    async read(
+        place: Place,
+        includeComparison = false,
+        destination?: string,
+        destinationFresh = false,
+        fresh = false
+    ): Promise<GitPullRequestInfo> {
         const cwd = place.path;
         const generation = this.#modeGeneration;
         const answer = (cwd: string, info: GitPullRequestInfo, branch?: string) =>
@@ -598,7 +647,21 @@ export class PullRequests {
                 return target?.host === repo.host && target.owner === repo.owner && target.name === repo.name;
             });
         const browser = same && githubCom && addresses.every(isGitHubComRemote) ? { gitHubCreate: true as const } : {};
-        if (gitlab) return answer(cwd, await this.#readGitLab(gitlab, cwd, repo, branch, commit, same), branch);
+        if (gitlab) {
+            const info = await this.#readGitLab(gitlab, cwd, repo, branch, commit, same, fresh);
+            return withBranchInfo(
+                answer(cwd, info, branch),
+                place,
+                branch,
+                includeComparison,
+                info.isRepository && info.access === 'ready'
+                    ? (name, fresh) =>
+                          this.#forgeBranches.read(repo, name, target => gitlab.forgeBranch(repo, target), fresh)
+                    : undefined,
+                destination,
+                destinationFresh
+            );
+        }
         if (remoteState) {
             return answer(cwd, {
                 isRepository: true,
@@ -616,27 +679,32 @@ export class PullRequests {
 
         if (access.kind !== 'ready') return answer(cwd, { isRepository: true, access: access.kind, repo, ...browser });
 
-        const info = await cachedGitRead<GitPullRequestInfo>(
-            this.#answers,
-            answerKey(repo, branch, commit),
-            async () => {
-                const found = await this.#findSlots.run(() => this.#find(access.gh, repo, branch));
+        const key = answerKey(repo, branch, commit);
+        if (fresh) this.#answers.delete(key);
 
-                // The login is no good any more, whatever was believed a moment ago: ask again next time.
-                if (!found.signedIn) {
-                    this.#logins.delete(repo.host);
+        const info = await cachedGitRead<GitPullRequestInfo>(this.#answers, key, async () => {
+            const found = await this.#findSlots.run(() => this.#find(access.gh, repo, branch));
 
-                    return { value: { isRepository: true, access: 'not_signed_in', repo }, keepMs: 0 };
-                }
+            // The login is no good any more, whatever was believed a moment ago: ask again next time.
+            if (!found.signedIn) {
+                this.#logins.delete(repo.host);
 
-                const pullRequest = await this.#choose(cwd, repo, branch, found);
-
-                return {
-                    value: { isRepository: true, access: 'ready', repo, ...(pullRequest && { pullRequest }) },
-                    keepMs: ANSWER_TTL_MS,
-                };
+                return { value: { isRepository: true, access: 'not_signed_in', repo }, keepMs: 0 };
             }
-        );
+
+            const pullRequest = await this.#choose(cwd, repo, branch, found);
+
+            return {
+                value: {
+                    isRepository: true,
+                    access: 'ready',
+                    repo,
+                    ...(found.defaultBranch && { defaultBranch: found.defaultBranch }),
+                    ...(pullRequest && { pullRequest }),
+                },
+                keepMs: ANSWER_TTL_MS,
+            };
+        });
 
         // An enterprise host is only identified as GitHub after a successful gh read.
         // Require exact effective addresses: parsed repository identities discard SSH ports,
@@ -650,7 +718,31 @@ export class PullRequests {
             addresses.every(pushAddress => pushAddress === address)
                 ? { gitHubCreate: true as const }
                 : {};
-        return answer(cwd, { ...info, ...browser, ...enterprise }, branch);
+        return withBranchInfo(
+            answer(cwd, { ...info, ...browser, ...enterprise }, branch),
+            place,
+            branch,
+            includeComparison,
+            info.isRepository && info.access === 'ready'
+                ? (name, fresh) =>
+                      this.#forgeBranches.read(
+                          repo,
+                          name,
+                          target => this.#readForgeBranch(access.gh, repo, target),
+                          fresh
+                      )
+                : undefined,
+            destination,
+            destinationFresh
+        );
+    }
+
+    async #readForgeBranch(gh: string, repo: GitHubRepo, branch: string) {
+        const path = `repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/branches/${encodeURIComponent(branch)}`;
+        const run = await this.#run(gh, ['api', '--hostname', repo.host, path], PROTECTION_TIMEOUT_MS, READ_MAX_CHARS);
+        if (unanswered(run, 'GitHub')) return undefined;
+        const status = run.code === 0 ? 200 : /HTTP 404\b/.test(run.stderr) ? 404 : undefined;
+        return forgeBranchOf(branch, status, bodyOf(run.stdout));
     }
 
     /** The GitLab reader when the repository is on a GitLab host. */
@@ -665,7 +757,8 @@ export class PullRequests {
         repo: GitHubRepo,
         branch: string | undefined,
         commit: string | undefined,
-        same: boolean
+        same: boolean,
+        fresh = false
     ): Promise<GitPullRequestInfo> {
         const base = {
             isRepository: true as const,
@@ -681,22 +774,26 @@ export class PullRequests {
 
         if (access !== 'ready') return { ...base, access };
 
-        const info = await cachedGitRead<GitPullRequestInfo>(
-            this.#answers,
-            answerKey(repo, branch, commit),
-            async () => {
-                const found = await this.#findSlots.run(() => gitlab.find(repo, branch));
+        const key = answerKey(repo, branch, commit);
+        if (fresh) this.#answers.delete(key);
 
-                if (!found.signedIn) return { value: { ...base, access: 'not_signed_in' as const }, keepMs: 0 };
+        const info = await cachedGitRead<GitPullRequestInfo>(this.#answers, key, async () => {
+            const found = await this.#findSlots.run(() => gitlab.find(repo, branch));
 
-                const pullRequest = await this.#choose(cwd, repo, branch, found);
+            if (!found.signedIn) return { value: { ...base, access: 'not_signed_in' as const }, keepMs: 0 };
 
-                return {
-                    value: { ...base, access: 'ready' as const, ...(pullRequest && { pullRequest }) },
-                    keepMs: ANSWER_TTL_MS,
-                };
-            }
-        );
+            const pullRequest = await this.#choose(cwd, repo, branch, found);
+
+            return {
+                value: {
+                    ...base,
+                    access: 'ready' as const,
+                    ...(found.defaultBranch && { defaultBranch: found.defaultBranch }),
+                    ...(pullRequest && { pullRequest }),
+                },
+                keepMs: ANSWER_TTL_MS,
+            };
+        });
 
         // The push flag follows the addresses as they are now, not as they were when the answer was kept.
         if (!info.isRepository) return info;

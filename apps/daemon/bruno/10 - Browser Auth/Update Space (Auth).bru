@@ -1,0 +1,32 @@
+meta {
+  name: Update Space (Auth)
+  type: http
+  seq: 38
+}
+
+post {
+  url: {{baseUrl}}/auth/spaces/update
+  body: json
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Content-Type: application/json
+  Cookie: {{sessionCookie}}
+  x-clowdy-proof: {{browserProof}}
+  x-clowdy-csrf: {{browserCsrf}}
+}
+
+body:json {
+  {
+    "teamId": "{{teamId}}",
+    "spaceId": "{{spaceId}}",
+    "name": "Platform",
+    "archived": false
+  }
+}
+
+docs {
+Updates a Space (rename, archive/restore, or move Organization) via the web console.
+}

@@ -1,15 +1,14 @@
 import { isTerminalRunStatus } from '@clowdy/protocol';
 
-import { getChatOwner, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
+import { actorKey, getChatOwner, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
 import { messageWithFiles } from '../attachments/message';
 import { toAttachment } from '../attachments/service';
-import { taskIdsOfChat } from '../db/chats';
+import { workerStoreFor } from '../backend/client';
 import { firstUserItem, hasCompletedToolAfter, lastSessionHandoffSeq } from '../db/items';
-import { getRunWork, linksOfRun } from '../db/runs';
+import { getRunWork } from '../db/runs';
 import { choiceOf, DEFAULT_CHAT_TITLE, firstWords, requireChat, saveChat } from '../domain/chats';
 import { appendItem, forgetRewindPoints, publishItemFlags } from '../domain/items';
 import { requireProject } from '../domain/projects';
-import { requireStartableTask, requireTask } from '../domain/tasks';
 import { assertChatAvailable, assertNoPendingChatChange, hasPendingChatChange } from '../domain/workspaces';
 import { COMPACT_TOOL } from '../engine/acp/mapper-core';
 import { conflict, invalid, unavailable } from '../errors';
@@ -19,8 +18,9 @@ import { isAtRest } from './queue';
 import { sessionReconstructionPrefix } from './sessionReconstruction';
 import { STOPPED_TO_SEND_REASON } from './transitions';
 
-import type { Chat, Command, MessageSource, QueuedMessageMode, Run, StreamItemBody, Task } from '@clowdy/protocol';
+import type { Chat, Command, MessageSource, QueuedMessageMode, Run, StreamItemBody } from '@clowdy/protocol';
 import type { AttachmentsService } from '../attachments/service';
+import type { Config } from '../config';
 import type { AgentRegistry } from '../engine/acp/registry';
 import type { Store } from '../store';
 import type { Autopilot } from './autopilot';
@@ -38,6 +38,7 @@ export interface MessageDeps {
     agents: AgentRegistry;
     queue: ChatQueue;
     dataDir?: string;
+    config?: Pick<Config, 'dataDir'>;
     /** Told when the person writes, so the nudges Autopilot counts start over. */
     autopilot?: Pick<Autopilot, 'personWrote'>;
     /** Told when the person writes, so paused PR triage cycles reset. */
@@ -72,8 +73,8 @@ export interface MessageInput {
     fresh?: boolean;
     /** Keeps a stopped queue paused when rewriting a stream message (`chat.edit`). */
     preservePaused?: boolean;
-    /** For the first message of a chat: the folder its orchestrator works in and the tasks it is assigned to. A later message ignores it. */
-    start?: { cwd?: string; assigned?: Task[] };
+    /** For the first message of a chat: the folder its orchestrator works in. A later message ignores it. */
+    start?: { cwd?: string };
     /** Context for a private chat linked to tasks in its collaboration backend. */
     backendTaskNotes?: readonly string[];
 }
@@ -122,7 +123,7 @@ export function prepareResumeTurn(
     chat: Chat,
     run: Run,
     content: string,
-    options: { fresh?: boolean; history?: string; attachments?: readonly string[] } = {}
+    options: { fresh?: boolean; history?: string; attachments?: readonly string[]; dataDir?: string } = {}
 ): { prompt: string; attachments: string[] } {
     // A thread stopped before its first brief was sent still needs it on retry. A fork already has a session, but its first brief is new to it.
     const forkedThread = chat.parentChatId !== undefined && chat.forkedFrom !== undefined;
@@ -137,12 +138,25 @@ export function prepareResumeTurn(
 
     // A new provider session or a rewritten first message needs the chat's task links again.
     const fresh = Boolean(options.fresh || handoffSeq > 0);
-    const notes =
-        !unsent && fresh
-            ? linksOfRun(store.db, run.id)
-                  .filter(link => link.relation === 'assigned')
-                  .map(link => boundNote(requireTask(store, link.taskId)))
-            : [];
+    const notes: string[] = [];
+    if (fresh && options.dataDir) {
+        const worker = workerStoreFor(options.dataDir);
+        const link = worker.linkOf(chat.projectId);
+        if (link) {
+            const owner = getChatOwner(store.db, chat.id);
+            const board = worker.taskBoard(link.membership.backendId, link.spaceId, owner?.userId ?? '');
+            const actor = owner
+                ? memberActor(owner.backendId, owner.userId, new Set([chat.projectId]))
+                : LOCAL_OWNER_ACTOR;
+            for (const taskId of worker.localTasks(link.membership.backendId, chat.id, link.spaceId)) {
+                const task =
+                    board?.tasks.find(task => task.id === taskId) ??
+                    worker.cachedTask([link.membership.backendId, link.spaceId, actorKey(actor)], taskId);
+                notes.push(boundNote({ key: task?.key ?? taskId }));
+                if (task?.description) notes.push(`Cached task description:\n${task.description}`);
+            }
+        }
+    }
 
     return {
         prompt: unsent
@@ -331,11 +345,6 @@ export function sendMessage(
 
     if (!run) {
         const title = chat.title === DEFAULT_CHAT_TITLE ? firstWords({ text, attachments: attached }) : chat.title;
-        // A chat made for a task (`chat.create` with a `taskId`) has the link before its first message: the orchestrator is assigned to the task and told so, as `task.start` does.
-        // The task is judged again, since time passed between the two: no agent may work on it by now, nor may it be archived. A thread names its tasks itself (`start.assigned`) in its own brief.
-        const bound = input.start?.assigned
-            ? []
-            : taskIdsOfChat(store.db, chatId).map(taskId => requireStartableTask(store, runs, taskId));
         const run = runs.createRun({
             project,
             role: 'orchestrator',
@@ -346,11 +355,10 @@ export function sendMessage(
             effort: chat.effort,
             fast: chat.fast,
             cwd: input.start?.cwd,
-            assigned: input.start?.assigned ?? bound,
             // A workflow worker is not told to follow the orchestrator skill: its system prompt is its own frame (`workerIntro`).
             nextPrompt:
                 chat.workflowRunId === undefined
-                    ? firstMessage([content, ...bound.map(boundNote), ...(input.backendTaskNotes ?? [])].join('\n\n'))
+                    ? firstMessage([content, ...(input.backendTaskNotes ?? [])].join('\n\n'))
                     : content,
             nextAttachments: [...images, ...files].map(file => file.id),
         });
@@ -422,6 +430,7 @@ export function sendMessage(
     });
     const turn = prepareResumeTurn(store, chat, run, content, {
         fresh: input.fresh || handoff !== undefined || refresh,
+        dataDir: deps.dataDir ?? deps.config?.dataDir,
         history,
         attachments: [...images, ...files].map(file => file.id),
     });

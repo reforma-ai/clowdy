@@ -1,0 +1,80 @@
+.root {
+    position: relative;
+    display: inline-block;
+    overflow: hidden;
+    flex-shrink: 0;
+    vertical-align: middle;
+}
+.piece {
+    position: absolute;
+    inset: 0;
+    transform-origin: 0 0;
+    animation: a 1.2s linear infinite;
+}
+.piece svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+.piece[data-piece='b'] {
+    animation-name: b;
+}
+.piece[data-piece='c'] {
+    animation-name: c;
+}
+@keyframes a {
+    0% {
+        animation-timing-function: ease-in-out;
+        transform: translate(29.166667%, 4.166667%);
+    }
+    21.73%,
+    76.49% {
+        transform: translate(54.166667%, 29.166667%);
+    }
+    76.49% {
+        animation-timing-function: ease-in-out;
+    }
+    100% {
+        transform: translate(29.166667%, 54.166667%);
+    }
+}
+@keyframes b {
+    0%,
+    52.5% {
+        transform: translate(29.166667%, 54.166667%);
+    }
+    52.5% {
+        animation-timing-function: ease-in-out;
+    }
+    68.99%,
+    100% {
+        transform: translate(4.166667%, 29.166667%);
+    }
+}
+@keyframes c {
+    0%,
+    25.74% {
+        transform: translate(4.166667%, 70.833333%) rotate(-90deg);
+    }
+    25.74% {
+        animation-timing-function: ease-in-out;
+    }
+    42.43%,
+    100% {
+        transform: translate(29.166667%, 45.833333%) rotate(-90deg);
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .piece[data-piece] {
+        animation: none;
+    }
+    .piece[data-piece='a'] {
+        transform: translate(29.166667%, 4.166667%);
+    }
+    .piece[data-piece='b'] {
+        transform: translate(29.166667%, 54.166667%);
+    }
+    .piece[data-piece='c'] {
+        transform: translate(4.166667%, 70.833333%) rotate(-90deg);
+    }
+}

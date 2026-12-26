@@ -1,0 +1,25 @@
+meta {
+  name: Put User Settings
+  type: http
+  seq: 14
+}
+
+put {
+  url: {{baseUrl}}/v1/settings/user
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "values": {
+      "branchPrefix": "feat/",
+      "pullRequestAttribution": true
+    },
+    "revision": 0
+  }
+}
+
+docs {
+Client principal only. Replaces user settings atomically using compare-and-set `revision` (0 when empty; 409 on stale revision).
+}

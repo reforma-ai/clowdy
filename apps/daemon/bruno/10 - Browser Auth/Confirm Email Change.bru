@@ -1,0 +1,30 @@
+meta {
+  name: Confirm Email Change
+  type: http
+  seq: 33
+}
+
+post {
+  url: {{baseUrl}}/auth/email/confirm
+  body: json
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Content-Type: application/json
+  Cookie: {{sessionCookie}}
+  x-clowdy-proof: {{browserProof}}
+  x-clowdy-csrf: {{browserCsrf}}
+}
+
+body:json {
+  {
+    "token": "email-confirm-token",
+    "locale": "en"
+  }
+}
+
+docs {
+Confirms a pending email verification token for the signed-in account.
+}

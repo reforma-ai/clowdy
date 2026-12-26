@@ -4,6 +4,8 @@ import { MAX_ATTACHMENT_BYTES, MAX_TASK_DEPTH, taskEstimate, taskPriority } from
 import { z } from 'zod';
 
 import { mediaTypeOf, safeFileName } from '../attachments/names';
+import { parseReferences } from '../backend/tasks/references';
+import { urlReferenceFromText } from '../domain/taskReferences';
 import { invalid, notFound } from '../errors';
 import { defineTool, taskRef } from './tool-kit';
 
@@ -29,7 +31,17 @@ const statusField = z
     .string()
     .optional()
     .describe('A status by id, name ("In progress") or category (todo, active, ...)');
-const referencesField = z.array(z.string()).optional().describe(`Files and folders the task points at. ${REFERENCE}`);
+const outputField = z.union([
+    z.string(),
+    z.strictObject({ kind: z.literal('file').optional(), folderId: z.string(), path: z.string() }),
+    z.strictObject({ kind: z.literal('url'), url: z.string(), title: z.string().optional() }),
+]);
+const referencesField = z
+    .array(outputField)
+    .optional()
+    .describe(
+        `File/folder or HTTP(S) URL outputs. ${REFERENCE}. Links may be HTTP(S) URLs, [Title](https://...), or { kind: "url", url, title? }`
+    );
 const attachField = z
     .array(z.string())
     .optional()
@@ -43,12 +55,27 @@ export interface LocalTaskChat {
     taskIds: () => string[];
 }
 
-function reference(text: string): BackendTaskReference {
-    const match = /^([^:/\\]+):(.+)$/.exec(text.trim());
-    return match ? { folderId: match[1], path: match[2] } : { folderId: 'default', path: text.trim() };
+function reference(text: string | BackendTaskReference): BackendTaskReference {
+    try {
+        let value = text;
+        if (typeof text === 'string') {
+            const url = urlReferenceFromText(text);
+            const match = /^([^:/\\]+):(.+)$/.exec(text.trim());
+            value =
+                url ?? (match ? { folderId: match[1], path: match[2] } : { folderId: 'default', path: text.trim() });
+        }
+        return parseReferences([value])[0];
+    } catch (error) {
+        throw invalid(error instanceof Error ? error.message : 'Invalid task output');
+    }
 }
 
-const spell = (item: BackendTaskReference) => `${item.folderId}:${item.path}`;
+const spell = (item: BackendTaskReference) =>
+    item.kind === 'url' ? (item.title ? `[${item.title}](${item.url})` : item.url) : `${item.folderId}:${item.path}`;
+const referenceKey = (item: BackendTaskReference) =>
+    item.kind === 'url'
+        ? JSON.stringify(['url', new URL(item.url.trim()).href])
+        : JSON.stringify(['file', item.folderId, item.path]);
 
 /**
  * The task tools of a run whose project is linked to a collaboration backend Space. They carry the same names, so `clowdy task ...`
@@ -189,6 +216,17 @@ export function backendTaskTools(
             "Lists the Space's tasks from its collaboration backend: open ones unless all is set. Shows statuses, each task's status, assignee and claim.",
             z.strictObject({
                 query: z.string().optional().describe('Words in the title or key'),
+                parent: taskRef.optional(),
+                under: taskRef.optional(),
+                roots: z.boolean().optional(),
+                ready: z.boolean().optional(),
+                blocked: z.boolean().optional(),
+                running: z.boolean().optional(),
+                label: z.array(z.string()).optional(),
+                updatedSince: z.string().optional(),
+                sort: z.enum(['updated', 'created', 'number']).optional(),
+                reverse: z.boolean().optional(),
+                cursor: z.string().optional(),
                 priority: z.array(z.enum([...taskPriority.options, 'none'])).optional(),
                 status: statusField,
                 all: z.boolean().optional().describe('Include Done and Canceled tasks'),
@@ -224,7 +262,36 @@ export function backendTaskTools(
                         nextCursor: page.nextCursor,
                     };
                 }
+                if (
+                    [input.parent !== undefined, input.under !== undefined, input.roots === true].filter(Boolean)
+                        .length > 1
+                )
+                    throw invalid('Give only one of parent, under or roots');
                 const [context, users] = await Promise.all([board(), assignees()]);
+                const root = input.parent ?? input.under;
+                const rootId = root ? (await detail(root)).task.id : undefined;
+                const descendants = new Set<string>();
+                if (input.under && rootId) {
+                    const pending = [rootId];
+                    for (let index = 0; index < pending.length; index++) {
+                        for (const task of context.tasks) {
+                            if (task.parentId !== pending[index] || descendants.has(task.id)) continue;
+                            descendants.add(task.id);
+                            pending.push(task.id);
+                        }
+                    }
+                }
+                let since: number | undefined;
+                if (input.updatedSince) {
+                    const duration = /^(\d+)(m|h|d|w)$/.exec(input.updatedSince);
+                    since = duration
+                        ? Date.now() -
+                          Number(duration[1]) *
+                              ({ m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 }[duration[2]] ?? 0)
+                        : Date.parse(input.updatedSince);
+                    if (!Number.isFinite(since))
+                        throw invalid('updatedSince must be an ISO date or duration such as 90m, 12h, 7d or 2w');
+                }
                 const linked = input.mine
                     ? new Set(local ? local.taskIds() : (await chatTasks()).map(task => task.id))
                     : undefined;
@@ -233,9 +300,65 @@ export function backendTaskTools(
                     context.statuses.filter(item => ['done', 'canceled'].includes(item.category)).map(item => item.id)
                 );
                 const assignee = input.assignee === undefined ? undefined : await assigneeId(input.assignee);
-                const tasks = context.tasks.filter(task => {
+                const closedDependencies = new Set(
+                    context.tasks.filter(task => closed.has(task.statusId)).map(task => task.id)
+                );
+                if (input.ready || input.blocked) {
+                    const missing = [
+                        ...new Set(
+                            context.tasks
+                                .flatMap(task => task.dependsOn)
+                                .filter(id => !context.tasks.some(task => task.id === id))
+                        ),
+                    ];
+                    await Promise.all(
+                        missing.map(async id => {
+                            const dependency = await detail(id);
+                            if (
+                                closed.has(dependency.task.statusId) ||
+                                ['done', 'canceled'].includes(dependency.statusCategory ?? '')
+                            )
+                                closedDependencies.add(id);
+                        })
+                    );
+                }
+                const scoped = context.tasks.filter(
+                    task =>
+                        task.archivedAt === null &&
+                        (!input.parent || task.parentId === rootId) &&
+                        (!input.under || descendants.has(task.id)) &&
+                        (!input.roots || task.parentId === null)
+                );
+                const counts: Record<string, number> = {};
+                for (const task of scoped) {
+                    const category = context.statuses.find(status => status.id === task.statusId)?.category;
+                    if (category) counts[category] = (counts[category] ?? 0) + 1;
+                }
+                const tasks = scoped.filter(task => {
                     const taskStatus = context.statuses.find(item => item.id === task.statusId);
-                    if (!input.all && !status && closed.has(task.statusId)) return false;
+                    if (task.archivedAt !== null) return false;
+                    if (
+                        !input.all &&
+                        !status &&
+                        !input.query &&
+                        !['todo', 'active', 'review'].includes(taskStatus?.category ?? '')
+                    )
+                        return false;
+                    const openDependencies = task.dependsOn.some(id => !closedDependencies.has(id));
+                    if (input.ready && (closed.has(task.statusId) || openDependencies)) return false;
+                    if (input.blocked && (closed.has(task.statusId) || !openDependencies)) return false;
+                    if (input.running && !task.claim) return false;
+                    if (since !== undefined && task.updatedAt < since) return false;
+                    if (
+                        input.label &&
+                        !input.label.some(name =>
+                            task.labelIds.some(id => {
+                                const label = context.labels.find(item => item.id === id);
+                                return label?.id === name || label?.name.toLowerCase() === name.toLowerCase();
+                            })
+                        )
+                    )
+                        return false;
                     if (
                         status &&
                         taskStatus?.id !== input.status &&
@@ -247,13 +370,30 @@ export function backendTaskTools(
                     if (assignee !== undefined && task.assigneeUserId !== assignee) return false;
                     if (linked && !linked.has(task.id)) return false;
                     const words = input.query?.trim().toLowerCase();
-                    return !words || `${task.key} ${task.title}`.toLowerCase().includes(words);
+                    return !words || `${task.key} ${task.title} ${task.description}`.toLowerCase().includes(words);
                 });
+                const order = input.sort ?? 'updated';
+                if (input.sort !== undefined || !input.mine)
+                    tasks.sort((left, right) =>
+                        order === 'number'
+                            ? left.number - right.number
+                            : (order === 'created'
+                                  ? right.createdAt - left.createdAt
+                                  : right.updatedAt - left.updatedAt) || right.number - left.number
+                    );
+                if (input.reverse) tasks.reverse();
+                const offset = input.cursor === undefined ? 0 : Number(input.cursor);
+                if (!Number.isSafeInteger(offset) || offset < 0) throw invalid('Invalid task list cursor');
+                const limit = input.limit ?? 25;
+                const page = tasks.slice(offset, offset + limit);
                 return {
+                    total: tasks.length,
+                    counts,
+                    ...(offset + limit < tasks.length && { nextCursor: String(offset + limit) }),
                     spaceId: context.space.id,
                     revision: context.revision,
                     statuses: context.statuses.map(item => `${item.name} (${item.category})`),
-                    tasks: tasks.map(task => {
+                    tasks: page.map(task => {
                         const item = describe(task, context, users);
                         return {
                             key: item.key,
@@ -343,7 +483,7 @@ export function backendTaskTools(
                     ...(linked !== true && linked),
                 };
             },
-            { cli: {} }
+            { cli: { positional: ['title'] } }
         ),
         defineTool(
             'task_update',
@@ -361,6 +501,8 @@ export function backendTaskTools(
                 parent: taskRef.optional(),
                 clearParent: z.boolean().optional(),
                 references: referencesField,
+                addReferences: referencesField,
+                removeReferences: referencesField,
                 addLabels: z.array(z.string()).optional(),
                 removeLabels: z.array(z.string()).optional(),
                 assignee: z.string().optional().describe('A member by id or name'),
@@ -377,18 +519,39 @@ export function backendTaskTools(
                     throw invalid(
                         'dependsOn is the whole list; do not combine it with addDependsOn or removeDependsOn'
                     );
+                if (input.references && (input.addReferences || input.removeReferences))
+                    throw invalid(
+                        'references is the whole list; do not combine it with addReferences or removeReferences'
+                    );
                 if (input.parent !== undefined && input.clearParent)
                     throw invalid('Give parent or clearParent, not both');
                 if (input.assignee !== undefined && input.unassign)
                     throw invalid('Give assignee or unassign, not both');
-                const relative = input.addDependsOn || input.removeDependsOn || input.addLabels || input.removeLabels;
+                const relative =
+                    input.addDependsOn ||
+                    input.removeDependsOn ||
+                    input.addLabels ||
+                    input.removeLabels ||
+                    input.addReferences ||
+                    input.removeReferences;
                 let expectedRevision = input.expectedRevision;
                 let dependsOn = input.dependsOn;
                 let labels: string[] | undefined;
+                let references = input.references?.map(reference);
                 if (relative) {
                     const [current, context] = await Promise.all([detail(input.taskId), board()]);
                     expectedRevision ??= current.task.revision;
                     const keyOf = (id: string) => context.tasks.find(item => item.id === id)?.key ?? id;
+                    if (input.addReferences || input.removeReferences) {
+                        const removed = new Set((input.removeReferences ?? []).map(item => spell(reference(item))));
+                        const kept = current.task.references.filter(item => !removed.has(spell(item)));
+                        const unique = new Map(kept.map(item => [spell(item), item]));
+                        for (const item of input.addReferences ?? []) {
+                            const parsed = reference(item);
+                            unique.set(spell(parsed), parsed);
+                        }
+                        references = [...unique.values()];
+                    }
                     const same = (left: string, right: string) => left.toLowerCase() === right.toLowerCase();
                     if (input.addDependsOn || input.removeDependsOn) {
                         const removed = await Promise.all(
@@ -398,6 +561,24 @@ export function backendTaskTools(
                             ...current.task.dependsOn.filter(id => !removed.includes(id)).map(keyOf),
                             ...(input.addDependsOn ?? []),
                         ];
+                    }
+                    if (input.addReferences || input.removeReferences) {
+                        const removed = new Set(
+                            (input.removeReferences ?? []).map(item => referenceKey(reference(item)))
+                        );
+                        references = current.task.references
+                            .map(reference)
+                            .filter(item => !removed.has(referenceKey(item)));
+                        const existing = new Set(references.map(referenceKey));
+                        for (const item of (input.addReferences ?? []).map(reference)) {
+                            const key = referenceKey(item);
+                            const index = references.findIndex(held => referenceKey(held) === key);
+                            if (index >= 0 && item.kind === 'url' && item.title) references[index] = item;
+                            if (!existing.has(key)) {
+                                references.push(item);
+                                existing.add(key);
+                            }
+                        }
                     }
                     if (input.addLabels || input.removeLabels) {
                         const names = current.task.labelIds.map(
@@ -417,7 +598,7 @@ export function backendTaskTools(
                     status: input.status,
                     dependsOn,
                     parent: input.clearParent ? null : input.parent,
-                    references: input.references?.map(reference),
+                    references,
                     labels,
                     assigneeUserId: input.unassign
                         ? null
@@ -490,9 +671,25 @@ export function backendTaskTools(
         ),
         defineTool(
             'task_comments',
-            'Reads all comments of a task on the collaboration backend.',
-            z.strictObject({ taskId: taskRef }),
-            async input => ({ comments: (await detail(input.taskId)).comments }),
+            'Reads comments of a task on the collaboration backend, oldest first; pass nextCursor as cursor for another page.',
+            z.strictObject({
+                taskId: taskRef,
+                limit: z.number().int().min(1).max(100).optional(),
+                cursor: z.string().optional(),
+            }),
+            async input => {
+                const all = (await detail(input.taskId)).comments;
+                const offset = input.cursor === undefined ? 0 : Number(input.cursor);
+                if (!Number.isSafeInteger(offset) || offset < 0) throw invalid('Invalid comment cursor');
+                const limit = input.limit ?? 100;
+                const comments = all.slice(offset, offset + limit);
+                return {
+                    comments,
+                    total: all.length,
+                    shown: comments.length,
+                    ...(offset + limit < all.length && { nextCursor: String(offset + limit) }),
+                };
+            },
             { cli: { positional: ['taskId'] } }
         ),
         defineTool(

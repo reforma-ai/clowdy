@@ -1,0 +1,21 @@
+meta {
+  name: Get Browser Session
+  type: http
+  seq: 20
+}
+
+get {
+  url: {{baseUrl}}/auth/session
+  body: none
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Cookie: {{sessionCookie}}
+  x-clowdy-proof: {{browserProof}}
+}
+
+docs {
+Browser session required. Rotates CSRF token and mints a fresh session-bound `apiToken`.
+}

@@ -1,0 +1,19 @@
+meta {
+  name: Get Auth Capabilities
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/auth/capabilities
+  body: none
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+}
+
+docs {
+Unauthenticated. Returns backend auth mode (`token`, `closed`, or `public`), `publicOrigin`, registration/recovery flags, and configured social providers. Works even in `token` mode.
+}

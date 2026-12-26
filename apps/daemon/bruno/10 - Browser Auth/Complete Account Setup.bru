@@ -1,0 +1,28 @@
+meta {
+  name: Complete Account Setup
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/auth/setup
+  body: json
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "token": "setup-token",
+    "login": "alice",
+    "password": "new-password"
+  }
+}
+
+docs {
+Completes account setup or admin-issued password recovery using the one-time token from `POST /v1/users/:id/setup`.
+}

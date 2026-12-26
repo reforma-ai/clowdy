@@ -2,6 +2,26 @@
 
 Major product additions by date, newest first. Dates describe implementation milestones rather than desktop shell releases. Features awaiting integration are marked accordingly. Preview features may have platform or deployment limitations; availability in the latest installer can differ. Routine fixes, styling changes and internal refactors are omitted.
 
+## 2026-12-26
+
+- Clowdy waits less on itself: quick reads no longer queue behind slow Git and provider reads, removing a worktree answers before its files are deleted, devices come back faster after a dropped connection, and long chats open and stream with less work (awaiting integration).
+
+## 2026-12-25
+
+- Use one **Edit folders** list to connect, locate, or clone a Space's folders on this computer or an enrolled device. Open the relevant folder there when chat preparation needs attention (awaiting integration).
+- Give a worktree a custom name in the chat sidebar and clear it to show the current branch again. Names are saved on this device (awaiting integration).
+- Open a shared Space on desktop to find local checkouts, connect existing folders or clone selected repositories into the folders you choose. Shared tasks stay available during setup. When Personal is your only Space, an optional introduction explains how Spaces group folders and share work with a team (awaiting integration).
+
+## 2026-12-24
+
+- Track total elapsed duration of the current or last agent run across steers, waits, and nested child threads, displayed in the Info panel's Context usage block while preserving the working indicator during pending thread notices (awaiting integration).
+- Desktop now signs in through a browser on a fullscreen login screen before opening a workspace, automatically pairs this computer and Personal Space to your account, and keeps custom server URL selection tucked in the bottom-right corner (awaiting integration).
+- Keep reading and updating tasks, notes, and Space settings when Cloud is unreachable or slow: local persistent caches and ordered outbox queues apply changes immediately and sync once the connection returns, while direct SSH tunnels to Linux hosts continue to work (awaiting integration).
+- Follow an agent's live checklist above the message box across all providers (through Clowdy's own checklist tool/CLI or native checklist fallback). Expand it for step status, priority, descriptions, and plan notes, and see recent child-agent activity as it changes (awaiting integration).
+- Find tasks on the current Space's board by key, title or description in Quick Search and open them directly from the results (awaiting integration).
+- Generate a GitHub pull request or GitLab merge request to the destination selected in Merge into. The action is primary for a protected branch and available in the menu for another published branch (awaiting integration).
+- Source control recommends generating a GitHub pull request or GitLab merge request into a protected branch, or previewing a local merge into an unprotected branch. When the current branch has both incoming and outgoing commits, the primary action says Pull & Push and shows how many commits are ready to push (awaiting integration).
+
 ## 2026-12-23
 
 - An agent can keep using a browser tab it already controls when you switch to another Space, and the tab is there when you return (awaiting integration).

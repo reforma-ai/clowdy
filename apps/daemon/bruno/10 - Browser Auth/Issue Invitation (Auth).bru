@@ -1,0 +1,31 @@
+meta {
+  name: Issue Invitation (Auth)
+  type: http
+  seq: 50
+}
+
+post {
+  url: {{baseUrl}}/auth/invitations
+  body: json
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Content-Type: application/json
+  Cookie: {{sessionCookie}}
+  x-clowdy-proof: {{browserProof}}
+  x-clowdy-csrf: {{browserCsrf}}
+}
+
+body:json {
+  {
+    "teamId": "{{teamId}}",
+    "role": "member",
+    "spaceAccess": "all"
+  }
+}
+
+docs {
+Organization admin. Issues an invitation via the web console.
+}

@@ -658,8 +658,9 @@ async function checkViewport(base, otherBase, BrowserViews) {
         width: wideWidth,
         height: wideHeight,
     });
-    // Its top is not at the area's, so the page floats and all four corners are rounded: the mask no longer reaches above.
+    // Width-limited emulation meets the edge of the panel without covering the adjacent rail.
     assert.deepEqual(page.view.getBounds(), { x: 0, y: 0, width: wideWidth, height: wideHeight });
+    assert.deepEqual(page.mask.getBounds(), { x: 0, y: 0, width: wideWidth, height: wideHeight });
     assert.equal(browser.agentInputScale(page.id), wideScale);
     const wideHit = await press(page.contents, Math.round(200 * wideScale), Math.round(350 * wideScale));
     assert.equal(wideHit[0]?.[2], 'target');
@@ -1085,16 +1086,15 @@ async function checkPreview(base, BrowserViews, BrowserAgent) {
     assert.equal(views.agentInputScale(tabId), 350 / 700);
     await settle(contents, { width: 700, height: 500 }, 'the docked preview changed the page layout');
 
-    // A minimized window and a hidden preview stop the agent, and no action runs behind them.
+    // A minimized window and a hidden preview move the page to its background host.
     window.isMinimized = () => true;
     assert.equal(views.controlVisible, false, 'a minimized window still counts as on screen');
-    await assert.rejects(ask({ type: 'click', target: { x: 200, y: 350 } }), /not visible|unavailable/i);
+    assert((await ask({ type: 'screenshot' })).image);
     delete window.isMinimized;
-    assert.equal(views.controlVisible, true);
     views.execute({ type: 'bounds', bounds: null });
     assert.equal(views.agentVisible(tabId, 'p'), false);
-    assert.equal(container.getVisible(), false);
-    await assert.rejects(ask({ type: 'click', target: { x: 200, y: 350 } }), /not visible|unavailable/i);
+    assert.equal(window.contentView.children.includes(container), false);
+    assert((await ask({ type: 'screenshot' })).image);
 
     // 6. Pause before hiding: a paused agent does nothing, shown or not.
     views.execute({ type: 'bounds', bounds: corner, preview: true });
@@ -1104,12 +1104,12 @@ async function checkPreview(base, BrowserViews, BrowserAgent) {
     views.execute({ type: 'agentResume' });
     assert.equal(views.state().tabs.find(tab => tab.id === tabId).control?.phase, 'active');
 
-    // 7. Another project on show: its own tabs only, the page of the first is hidden and out of the agent's reach.
+    // 7. Another project shows its own tabs while the agent keeps working in the first one.
     views.execute({ type: 'space', space: 'q' });
     assert.equal(views.agentVisible(tabId, 'p'), false);
-    assert.equal(container.getVisible(), false);
+    assert.equal(window.contentView.children.includes(container), false);
     assert.equal(views.state().tabs.length, 0);
-    await assert.rejects(ask({ type: 'click', target: { x: 200, y: 350 } }), /not visible|unavailable|changed/i);
+    assert((await ask({ type: 'screenshot' })).image);
     views.execute({ type: 'space', space: 'p' });
     assert.equal(views.agentVisible(tabId, 'p'), true);
     await settle(
@@ -1125,7 +1125,7 @@ async function checkPreview(base, BrowserViews, BrowserAgent) {
     await waitFor(() => !contents.debugger.isAttached(), 'the preview left a debugger on the page');
     assert.equal(loads, 0, 'the page was loaded again');
 
-    // 9. Opening with no bounds on screen waits for the compact preview to report bounds and loads at the fallback desktop size.
+    // 9. A fresh tab loads at the fallback desktop size before the compact preview reports bounds.
     views.execute({ type: 'bounds', bounds: null });
     const freshViews = new BrowserViews(
         window,
@@ -1146,16 +1146,13 @@ async function checkPreview(base, BrowserViews, BrowserAgent) {
         },
         freshViews
     );
-    await waitFor(
-        () => freshViews.state().tabs.some(tab => tab.control?.phase === 'active'),
-        'preview control state did not appear'
-    );
-    freshViews.execute({ type: 'bounds', bounds: corner, preview: true });
     const opened = await opening;
     assert.equal(opened.url, `${base}/viewport`);
     const freshContents = freshViews.agentTab('p', opened.tabId).contents;
     freshContents.setBackgroundThrottling(false);
     await waitFor(() => !freshContents.isLoading(), 'the fresh preview page did not load');
+    await settle(freshContents, { width: 1280, height: 800 }, 'the fresh tab did not lay out in the background');
+    freshViews.execute({ type: 'bounds', bounds: corner, preview: true });
     await settle(
         freshContents,
         { width: 1280, height: 800 },

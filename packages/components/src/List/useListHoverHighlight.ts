@@ -145,7 +145,7 @@ export function useListHoverHighlight(list: ListTarget, enabled: boolean, itemSe
         };
 
         const show = (row: HTMLElement | null) => {
-            if (!row || row.getAttribute('data-plateless') === 'always' || blocked(row)) {
+            if (!row || !row.isConnected || row.getAttribute('data-plateless') === 'always' || blocked(row)) {
                 hide();
 
                 return;
@@ -296,7 +296,7 @@ export function useListHoverHighlight(list: ListTarget, enabled: boolean, itemSe
             scrollTimer = setTimer(finishScroll, SCROLL_IDLE_MS);
         };
 
-        // Selection lands after pointerup. Re-run show so a blocked row drops the plate.
+        // Selection lands after pointerup, and a clicked row can unmount; re-run show so a blocked or removed row drops the plate.
         const rowState = new MutationObserver(() => {
             if (current) {
                 show(current);
@@ -305,6 +305,7 @@ export function useListHoverHighlight(list: ListTarget, enabled: boolean, itemSe
 
         rowState.observe(root, {
             subtree: true,
+            childList: true,
             attributes: true,
             attributeFilter: ['data-selected', 'data-disabled', 'data-highlighted', 'data-nested-selected'],
         });

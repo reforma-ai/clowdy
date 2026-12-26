@@ -1,0 +1,23 @@
+meta {
+  name: Accept Invitation
+  type: http
+  seq: 14
+}
+
+post {
+  url: {{baseUrl}}/v1/invitations/:id/accept
+  body: json
+  auth: inherit
+}
+
+params:path {
+  id: invitation-id
+}
+
+body:json {
+  {}
+}
+
+docs {
+Client principal. Accepts a pending invitation by ID.
+}

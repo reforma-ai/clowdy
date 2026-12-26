@@ -1,0 +1,31 @@
+meta {
+  name: Request Email Change
+  type: http
+  seq: 32
+}
+
+post {
+  url: {{baseUrl}}/auth/email
+  body: json
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Content-Type: application/json
+  Cookie: {{sessionCookie}}
+  x-clowdy-proof: {{browserProof}}
+  x-clowdy-csrf: {{browserCsrf}}
+}
+
+body:json {
+  {
+    "email": "alice+new@example.com",
+    "password": "your-password",
+    "locale": "en"
+  }
+}
+
+docs {
+Requests adding or changing a verified email address (requires `emailVerification` capability).
+}

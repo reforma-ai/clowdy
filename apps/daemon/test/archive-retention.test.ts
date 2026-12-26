@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultAutopilotPolicy, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
 
+import { workerStoreFor } from '../src/backend/client';
 import { eventsNeedPurge, setEventsNeedPurge } from '../src/db/appSettings';
 import { insertAttachment } from '../src/db/attachments';
 import { getChat } from '../src/db/chats';
@@ -547,6 +548,7 @@ describe('what goes with a chat, and what never does', () => {
 
     test('everything stored for a chat is gone: runs, streams, links, workflow runs, notices, images', async () => {
         const { h, project, retention, archived } = await setup();
+        const backend = await h.useTaskBackend(project.id);
         const chat = createChat(h.store, { projectId: project.id, title: 'Busy', mode: 'autopilot' });
         const thread = createChat(h.store, { projectId: project.id, title: 'Thread', parentChatId: chat.id });
 
@@ -614,7 +616,10 @@ describe('what goes with a chat, and what never does', () => {
         );
 
         expect(before('SELECT COUNT(*) AS n FROM stream_items')).toBeGreaterThan(0);
-        expect(before('SELECT COUNT(*) AS n FROM chat_task_links')).toBeGreaterThan(0);
+        expect(before('SELECT COUNT(*) AS n FROM chat_task_links')).toBe(0);
+        expect(workerStoreFor(h.config.dataDir).projectTaskLinks(project.id).length).toBeGreaterThan(0);
+        const tasks = (await backend.board()).tasks.map(task => task.id);
+        expect(tasks.length).toBeGreaterThan(0);
 
         h.ok('chat.setArchived', { chatId: chat.id, archived: true });
         h.store.db.query('UPDATE chats SET archived_at = ?').run(Date.now() - 90 * DAY_MS);
@@ -641,8 +646,9 @@ describe('what goes with a chat, and what never does', () => {
         expect(before('SELECT COUNT(*) AS n FROM thread_notices')).toBe(0);
         expect(before('SELECT COUNT(*) AS n FROM workflow_notice_receipts')).toBe(0);
         expect(before('SELECT COUNT(*) AS n FROM attachments')).toBe(0);
-        // The tasks the agent made stay: they are the project's.
-        expect(before('SELECT COUNT(*) AS n FROM tasks')).toBeGreaterThan(0);
+        // Canonical tasks remain on the backend; the daemon has no second task board
+        expect(before('SELECT COUNT(*) AS n FROM tasks')).toBe(0);
+        expect((await backend.board()).tasks.map(task => task.id)).toEqual(tasks);
     });
 });
 

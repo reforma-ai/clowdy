@@ -78,6 +78,8 @@ postgres('PostgreSQL snapshot import', () => {
             INSERT INTO task_statuses VALUES ('status','space','To do','todo',0);
             INSERT INTO tasks (id,spaceId,number,title,description,statusId,parentId,assigneeUserId,createdBy,createdAt,updatedAt,closedAt,revision) VALUES ('task','space',1,'Preserved','Description','status',NULL,'user','{}',123,456,NULL,7);
             INSERT INTO task_labels VALUES ('label','space','Blocked','#eb5757');
+            INSERT INTO task_references (taskId,position,folderId,path) VALUES ('task',0,'app','dist/');
+            INSERT INTO task_references (taskId,position,kind,url,title) VALUES ('task',1,'url','https://example.com/build','Build');
             INSERT INTO task_attachments VALUES ('attachment','task','image.png','image/png',4,123,'{}',NULL);
             INSERT INTO user_profiles VALUES ('user','data:image/png;base64,AP+AQQ==');
             INSERT INTO scoped_settings VALUES ('user','user','{"theme":"dark"}',9007199254740993);
@@ -94,6 +96,12 @@ postgres('PostgreSQL snapshot import', () => {
         return await sql`SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename`;
     }
 
+    async function prepareLegacyOutputs() {
+        await sql`DELETE FROM task_references WHERE kind='url'`;
+        await sql`ALTER TABLE task_references DROP COLUMN kind, DROP COLUMN url, DROP COLUMN title`;
+        await sql`ALTER TABLE task_references ALTER COLUMN "folderId" SET NOT NULL, ALTER COLUMN path SET NOT NULL`;
+    }
+
     test.each([false, true])(
         'imports exact values and deleted sequence high-water marks (evolved=%s)',
         async evolved => {
@@ -102,6 +110,12 @@ postgres('PostgreSQL snapshot import', () => {
             await importSqliteSnapshot(sql, snapshot);
             await migratePostgres(sql);
             expect(Array.from(await sql`SELECT * FROM identity`)).toEqual([{ id: 'backend-preserved' }]);
+            expect(
+                Array.from(await sql`SELECT kind,"folderId",path,url,title FROM task_references ORDER BY position`)
+            ).toEqual([
+                { kind: 'file', folderId: 'app', path: 'dist/', url: null, title: null },
+                { kind: 'url', folderId: null, path: null, url: 'https://example.com/build', title: 'Build' },
+            ]);
             expect(Array.from(await sql`SELECT "createdAt", "updatedAt", revision FROM tasks`)).toEqual([
                 { createdAt: 123n, updatedAt: 456n, revision: 7n },
             ]);
@@ -141,6 +155,9 @@ postgres('PostgreSQL snapshot import', () => {
                 VALUES (-9,'task','z'),(9007199254740993,'task','a'),(-8,'z','task'),(9007199254740994,'a','task');
             INSERT INTO task_comments (rowid,id,taskId,author,body,createdAt)
                 VALUES (-9,'z','task','{}','First',123),(9007199254740993,'a','task','{}','Second',123);
+            INSERT INTO task_events (rowid,id,taskId,actor,kind,field,fromValue,toValue,createdAt)
+                VALUES (-9,'z','task','{}','created',NULL,NULL,NULL,123),
+                       (9007199254740993,'a','task','{}','edited','title','Old','Preserved',123);
             INSERT INTO task_locations (rowid,id,taskId,machineId,chatId,path)
                 VALUES (-9,'z','task','machine','z','/z'),(-8,'a','task','machine','a','/a');
             DELETE FROM task_attachments;
@@ -166,6 +183,16 @@ postgres('PostgreSQL snapshot import', () => {
             { id: 'z', insertionOrder: -9n },
             { id: 'a', insertionOrder: 9007199254740993n },
             { id: 'new', insertionOrder: 9007199254740994n },
+        ]);
+        await sql`INSERT INTO task_events (id,"taskId",actor,kind,"createdAt") VALUES ('new','task','{}','archived',123)`;
+        expect(
+            Array.from(
+                await sql`SELECT id,field,"fromValue","toValue","insertionOrder" FROM task_events ORDER BY "createdAt","insertionOrder"`
+            )
+        ).toEqual([
+            { id: 'z', field: null, fromValue: null, toValue: null, insertionOrder: -9n },
+            { id: 'a', field: 'title', fromValue: 'Old', toValue: 'Preserved', insertionOrder: 9007199254740993n },
+            { id: 'new', field: null, fromValue: null, toValue: null, insertionOrder: 9007199254740994n },
         ]);
         expect(Array.from(await sql`SELECT id,"insertionOrder" FROM task_locations ORDER BY "insertionOrder"`)).toEqual(
             [
@@ -329,6 +356,7 @@ postgres('PostgreSQL snapshot import', () => {
         await importSqliteSnapshot(sql, snapshot);
         await sql`DROP TABLE client_trust_requests, client_trust, client_trust_anchors, session_metadata`;
         await sql`DROP TABLE task_attachment_deletions`;
+        await prepareLegacyOutputs();
         await sql`UPDATE clowdy_postgres_schema SET version=32`;
         await migratePostgres(sql);
         expect({
@@ -353,6 +381,7 @@ postgres('PostgreSQL snapshot import', () => {
         await importSqliteSnapshot(sql, snapshot);
         await sql`ALTER TABLE client_trust_requests
             DROP COLUMN "matchNumber", DROP COLUMN "matchAttempts", DROP COLUMN "codeRevision"`;
+        await prepareLegacyOutputs();
         await sql`UPDATE clowdy_postgres_schema SET version=34`;
         await migratePostgres(sql);
 
@@ -361,6 +390,40 @@ postgres('PostgreSQL snapshot import', () => {
         expect(Array.from(requests)).toEqual([
             { id: 'pending', hash: 'already-issued-hash', matchNumber: null, matchAttempts: 0n, codeRevision: null },
         ]);
+    });
+
+    test('upgrades a v37 database with an empty task history tied to its tasks', async () => {
+        fixture();
+        await importSqliteSnapshot(sql, snapshot);
+        await sql`DROP TABLE task_events`;
+        await prepareLegacyOutputs();
+        await sql`UPDATE clowdy_postgres_schema SET version=37`;
+        await migratePostgres(sql);
+        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([
+            { version: BigInt(SCHEMA_VERSION) },
+        ]);
+        await sql`INSERT INTO task_events (id,"taskId",actor,kind,"createdAt") VALUES ('one','task','{}','created',1)`;
+        await expect(
+            sql`INSERT INTO task_events (id,"taskId",actor,kind,"createdAt") VALUES ('two','absent','{}','created',1)`
+        ).rejects.toThrow();
+    });
+
+    test('upgrades v38 file outputs and accepts URL outputs without folder or path', async () => {
+        fixture();
+        await importSqliteSnapshot(sql, snapshot);
+        await prepareLegacyOutputs();
+        await sql`UPDATE clowdy_postgres_schema SET version=38`;
+        await migratePostgres(sql);
+        await sql`INSERT INTO task_references ("taskId",position,kind,url,title) VALUES ('task',1,'url','https://example.com/pr','PR')`;
+        expect(
+            Array.from(await sql`SELECT kind,"folderId",path,url,title FROM task_references ORDER BY position`)
+        ).toEqual([
+            { kind: 'file', folderId: 'app', path: 'dist/', url: null, title: null },
+            { kind: 'url', folderId: null, path: null, url: 'https://example.com/pr', title: 'PR' },
+        ]);
+        await expect(
+            sql`INSERT INTO task_references ("taskId",position,kind,url) VALUES ('task',2,'file','https://example.com/invalid')`
+        ).rejects.toThrow();
     });
 
     test('refuses an initialized database with a missing application table', async () => {

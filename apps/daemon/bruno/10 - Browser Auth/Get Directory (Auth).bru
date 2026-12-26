@@ -1,0 +1,21 @@
+meta {
+  name: Get Directory (Auth)
+  type: http
+  seq: 29
+}
+
+get {
+  url: {{baseUrl}}/auth/directory
+  body: none
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Cookie: {{sessionCookie}}
+  x-clowdy-proof: {{browserProof}}
+}
+
+docs {
+Returns the web directory (account, Organizations, Spaces, pending invitations).
+}

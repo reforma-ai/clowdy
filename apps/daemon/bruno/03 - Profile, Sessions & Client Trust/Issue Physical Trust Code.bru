@@ -1,0 +1,22 @@
+meta {
+  name: Issue Physical Trust Code
+  type: http
+  seq: 16
+}
+
+post {
+  url: {{baseUrl}}/v1/client-trust/physical-code
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "requestId": "request-id",
+    "ifUnissued": true
+  }
+}
+
+docs {
+Enrolled `worker` principal only. Issues a confirmation code on the physical enrolled host.
+}

@@ -8,8 +8,7 @@ import { openDatabase } from '../src/db/connection';
 import { MIGRATIONS } from '../src/db/migrations';
 import { createChat, deleteChat } from '../src/domain/chats';
 import { projectsInfo } from '../src/domain/projects';
-import { projectSnapshot, rootSnapshot, taskDetail } from '../src/domain/snapshots';
-import { linkChatTask, linkRunTask } from '../src/domain/tasks';
+import { projectSnapshot, rootSnapshot } from '../src/domain/snapshots';
 import { projectWorktrees } from '../src/domain/worktrees';
 import { fsRoutes } from '../src/http/fs-routes';
 import { storeFeed } from '../src/http/interactive-socket';
@@ -35,6 +34,7 @@ import {
     waitFor,
 } from './helpers';
 
+import type { Chat } from '@clowdy/protocol';
 import type { Pty } from '../src/terminals/pty';
 
 afterAll(cleanTempDirs);
@@ -120,7 +120,7 @@ describe('daemon actor isolation (Stage B1)', () => {
         upgraded.close();
     });
 
-    test('ownership persists and inherits across chat.create, task.start, threads, forks, and deletes', async () => {
+    test('ownership persists and inherits across chats, messages, threads, forks, and deletes', async () => {
         const engine = new ScriptEngine(async function* ({ number }) {
             yield { type: 'session', sessionId: `s-${number}` };
             yield { type: 'text', delta: 'Done.', done: true, messageId: `msg-${number}` };
@@ -170,16 +170,21 @@ describe('daemon actor isolation (Stage B1)', () => {
         expect(getChatOwner(h.store.db, bobChatId)).toEqual({ backendId: 'bnd_1', userId: 'usr_bob' });
         expect(getChatOwner(h.store.db, carolChatId)).toEqual({ backendId: 'bnd_1', userId: 'usr_carol' });
 
-        // task.start preserves actor ownership.
-        const { task: sharedTask } = h.ok('task.create', { projectId: shared.id, title: 'Team task' });
-        const bobTaskStart = executeCommand(
+        // An ordinary chat and its first run preserve actor ownership.
+        const bobStarted = await executeCommandAsync(
             h.daemon.services,
-            command('task.start', { taskId: sharedTask.id, engine: 'fake' }),
+            command('chat.create', { projectId: shared.id, title: 'Team work', engine: 'fake' }),
             bob
         );
-        expect(bobTaskStart.ok).toBe(true);
-        const bobStartedChatId = (bobTaskStart as { ok: true; data: { chatId: string; runId: string } }).data.chatId;
-        const bobStartedRunId = (bobTaskStart as { ok: true; data: { chatId: string; runId: string } }).data.runId;
+        expect(bobStarted.ok).toBe(true);
+        const bobStartedChatId = (bobStarted as { ok: true; data: { chat: Chat } }).data.chat.id;
+        const sent = executeCommand(
+            h.daemon.services,
+            command('chat.send', { chatId: bobStartedChatId, text: 'Team work' }),
+            bob
+        );
+        expect(sent.ok).toBe(true);
+        const bobStartedRunId = (sent as { ok: true; data: { runId: string } }).data.runId;
         expect(getChatOwner(h.store.db, bobStartedChatId)).toEqual({ backendId: 'bnd_1', userId: 'usr_bob' });
         expect(getRunOwner(h.store.db, bobStartedRunId)).toEqual({ backendId: 'bnd_1', userId: 'usr_bob' });
         await waitFor(() => {
@@ -263,44 +268,6 @@ describe('daemon actor isolation (Stage B1)', () => {
         expect(bobRoot.activity?.chats.map(c => c.id)).not.toContain(aliceChatId);
         expect(bobRoot.activity?.chats.map(c => c.id)).not.toContain(carolChatId);
 
-        // Task detail filters chatIds, runIds, and run-linked artifacts while keeping shared task & general artifacts.
-        const aliceRun = h.store.tx(() =>
-            h.daemon.services.runs.createRun({
-                project: shared,
-                role: 'orchestrator',
-                chatId: aliceChatId,
-                summary: 'Alice work',
-                engine: 'fake',
-            })
-        );
-        h.store.tx(() => {
-            linkChatTask(h.store, shared.id, { chatId: aliceChatId, taskId: sharedTask.id });
-            linkRunTask(h.store, shared.id, { runId: aliceRun.id, taskId: sharedTask.id, relation: 'assigned' });
-            h.store.db
-                .query(
-                    'INSERT INTO artifacts (id, project_id, run_id, task_id, kind, title, ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-                )
-                .run(
-                    newId('art'),
-                    shared.id,
-                    aliceRun.id,
-                    sharedTask.id,
-                    'note',
-                    'Alice private artifact',
-                    '{}',
-                    Date.now()
-                );
-            h.store.db
-                .query(
-                    'INSERT INTO artifacts (id, project_id, run_id, task_id, kind, title, ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-                )
-                .run(newId('art'), shared.id, null, sharedTask.id, 'note', 'Shared task artifact', '{}', Date.now());
-        });
-
-        const bobDetail = taskDetail(h.store, sharedTask.id, bob);
-        expect(bobDetail.chatIds).toEqual([bobStartedChatId]);
-        expect(bobDetail.runIds).toEqual([bobStartedRunId]);
-        expect(bobDetail.artifacts.map(a => a.title)).toEqual(['Shared task artifact']);
         expect(() => projectSnapshot(h.store, priv.id, bob)).toThrow();
 
         // Worktrees view hides other members' chat titles on shared worktrees.

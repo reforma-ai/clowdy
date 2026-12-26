@@ -13,6 +13,13 @@ interface ItemRow {
     opens?: number;
 }
 
+/**
+ * SQL for "the item is of one of these kinds", for the queries that go through a whole stream. `json_extract` parses the body (a tool call's holds its whole output), and `JSON.stringify` writes
+ * `kind` first, as every writer builds a body, so the start of the text says it without the parse: about a third of the time on a stream of 4,900 items. A body in any other order is parsed.
+ */
+const isKind = (column: string, ...kinds: StreamItemBody['kind'][]): string =>
+    `CASE WHEN ${column} GLOB '{"kind":"*' THEN ${kinds.map(kind => `${column} GLOB '{"kind":"${kind}"*'`).join(' OR ')} ELSE json_extract(${column}, '$.kind') IN (${kinds.map(kind => `'${kind}'`).join(', ')}) END`;
+
 /** Only a single known prompt which never acquired a run slot can reuse the previous session without a provider rewind point. The candidate is
  * cleared when the next turn is scheduled, and a historical message or a message followed by any other item cannot reuse the session. */
 const CAN_REUSE_PENDING_SESSION = `EXISTS (
@@ -42,13 +49,13 @@ export function canReusePendingSession(db: Database, runId: string, itemId: stri
  */
 const FLAGGED = `
     SELECT s.id, s.run_id, s.seq, s.at, s.body, s.provider_ref IS NOT NULL AS point,
-        CASE WHEN json_extract(s.body, '$.kind') = 'user' AND json_extract(s.body, '$.from') IS NULL THEN COALESCE((
+        CASE WHEN (${isKind('s.body', 'user')}) AND json_extract(s.body, '$.from') IS NULL THEN COALESCE((
             SELECT p.provider_ref IS NOT NULL FROM stream_items p
             WHERE p.run_id = s.run_id AND p.seq < s.seq AND json_extract(p.body, '$.kind') NOT IN ('note', 'reasoning')
             ORDER BY p.seq DESC LIMIT 1
         ), NOT EXISTS (
             SELECT 1 FROM stream_items h
-            WHERE h.run_id = s.run_id AND h.seq > s.seq AND json_extract(h.body, '$.kind') = 'session-handoff'
+            WHERE h.run_id = s.run_id AND h.seq > s.seq AND (${isKind('h.body', 'session-handoff')})
         )) OR (${CAN_REUSE_PENDING_SESSION}) ELSE 0 END AS opens
     FROM stream_items s`;
 
@@ -99,8 +106,8 @@ export function listItemPage(db: Database, runId: string, before: number, flagge
         const latestUser = db
             .query(
                 `SELECT COALESCE(
-                    (SELECT seq FROM stream_items WHERE run_id = ? AND json_extract(body, '$.kind') = 'user' AND json_extract(body, '$.from') IS NULL ORDER BY seq DESC LIMIT 1),
-                    (SELECT seq FROM stream_items WHERE run_id = ? AND json_extract(body, '$.kind') = 'user' ORDER BY seq DESC LIMIT 1)
+                    (SELECT seq FROM stream_items WHERE run_id = ? AND ${isKind('body', 'user')} AND json_extract(body, '$.from') IS NULL ORDER BY seq DESC LIMIT 1),
+                    (SELECT seq FROM stream_items WHERE run_id = ? AND ${isKind('body', 'user')} ORDER BY seq DESC LIMIT 1)
                 ) AS seq`
             )
             .get(runId, runId) as { seq: number | null } | null;
@@ -126,8 +133,8 @@ export function listItemPage(db: Database, runId: string, before: number, flagge
         const decisions = db
             .query(
                 `${base} WHERE s.run_id = ? AND s.seq < ? AND (
-                (json_extract(s.body, '$.kind') = 'approval' AND json_extract(s.body, '$.state') = 'open') OR
-                (json_extract(s.body, '$.kind') = 'question' AND json_extract(s.body, '$.answer') IS NULL
+                (${isKind('s.body', 'approval')} AND json_extract(s.body, '$.state') = 'open') OR
+                (${isKind('s.body', 'question')} AND json_extract(s.body, '$.answer') IS NULL
                     AND COALESCE(json_extract(s.body, '$.state'), '') NOT IN ('cancelled', 'expired', 'dismissed'))
             ) ORDER BY s.seq`
             )
@@ -148,7 +155,7 @@ export function listMessagesBefore(
     return (
         db
             .query(
-                "SELECT *, provider_ref IS NOT NULL AS point FROM stream_items WHERE run_id = ? AND seq < ? AND json_extract(body, '$.kind') IN ('user', 'assistant', 'question') ORDER BY seq DESC LIMIT ?"
+                `SELECT *, provider_ref IS NOT NULL AS point FROM stream_items WHERE run_id = ? AND seq < ? AND ${isKind('body', 'user', 'assistant', 'question')} ORDER BY seq DESC LIMIT ?`
             )
             .all(runId, before, limit) as ItemRow[]
     ).map(row => toItem(row, forkable));
@@ -165,9 +172,7 @@ export function getItem(db: Database, runId: string, seq: number, flagged = fals
 /** The first thing the person wrote in a run's stream, which is the message that started a chat's orchestrator. */
 export function firstUserItem(db: Database, runId: string): StreamItem | undefined {
     const row = db
-        .query(
-            "SELECT * FROM stream_items WHERE run_id = ? AND json_extract(body, '$.kind') = 'user' ORDER BY seq LIMIT 1"
-        )
+        .query(`SELECT * FROM stream_items WHERE run_id = ? AND ${isKind('body', 'user')} ORDER BY seq LIMIT 1`)
         .get(runId) as ItemRow | null;
 
     return row ? toItem(row, false) : undefined;
@@ -177,7 +182,7 @@ export function firstUserItem(db: Database, runId: string): StreamItem | undefin
 export function lastSessionHandoffSeq(db: Database, runId: string): number {
     const row = db
         .query<{ seq: number }, [string]>(
-            "SELECT seq FROM stream_items WHERE run_id = ? AND json_extract(body, '$.kind') = 'session-handoff' ORDER BY seq DESC LIMIT 1"
+            `SELECT seq FROM stream_items WHERE run_id = ? AND ${isKind('body', 'session-handoff')} ORDER BY seq DESC LIMIT 1`
         )
         .get(runId);
     return row?.seq ?? 0;
@@ -185,7 +190,9 @@ export function lastSessionHandoffSeq(db: Database, runId: string): number {
 
 export function findQuestion(db: Database, runId: string, questionId: string): StreamItem | undefined {
     const row = db
-        .query("SELECT * FROM stream_items WHERE run_id = ? AND json_extract(body, '$.questionId') = ?")
+        .query(
+            `SELECT * FROM stream_items WHERE run_id = ? AND ${isKind('body', 'question')} AND json_extract(body, '$.questionId') = ?`
+        )
         .get(runId, questionId) as ItemRow | null;
 
     return row ? toItem(row, false) : undefined;
@@ -196,7 +203,7 @@ export function listOpenQuestions(db: Database, runId: string): StreamItem[] {
     return (
         db
             .query(
-                "SELECT * FROM stream_items WHERE run_id = ? AND json_extract(body, '$.kind') = 'question' AND json_extract(body, '$.answer') IS NULL AND (json_extract(body, '$.state') IS NULL OR json_extract(body, '$.state') = 'preparing') ORDER BY seq"
+                `SELECT * FROM stream_items WHERE run_id = ? AND ${isKind('body', 'question')} AND json_extract(body, '$.answer') IS NULL AND (json_extract(body, '$.state') IS NULL OR json_extract(body, '$.state') = 'preparing') ORDER BY seq`
             )
             .all(runId) as ItemRow[]
     ).map(row => toItem(row, false));
@@ -207,7 +214,7 @@ export function listPendingQuestionAnswers(db: Database, runId: string): StreamI
     return (
         db
             .query(
-                "SELECT * FROM stream_items WHERE run_id = ? AND json_extract(body, '$.kind') = 'question' AND json_extract(body, '$.durable') = 1 AND json_extract(body, '$.answer') IS NOT NULL AND coalesce(json_extract(body, '$.delivered'), 0) = 0 AND coalesce(json_extract(body, '$.abandoned'), 0) = 0 ORDER BY seq"
+                `SELECT * FROM stream_items WHERE run_id = ? AND ${isKind('body', 'question')} AND json_extract(body, '$.durable') = 1 AND json_extract(body, '$.answer') IS NOT NULL AND coalesce(json_extract(body, '$.delivered'), 0) = 0 AND coalesce(json_extract(body, '$.abandoned'), 0) = 0 ORDER BY seq`
             )
             .all(runId) as ItemRow[]
     ).map(row => toItem(row, false));
@@ -215,7 +222,9 @@ export function listPendingQuestionAnswers(db: Database, runId: string): StreamI
 
 export function findApproval(db: Database, runId: string, approvalId: string): StreamItem | undefined {
     const row = db
-        .query("SELECT * FROM stream_items WHERE run_id = ? AND json_extract(body, '$.approvalId') = ?")
+        .query(
+            `SELECT * FROM stream_items WHERE run_id = ? AND ${isKind('body', 'approval')} AND json_extract(body, '$.approvalId') = ?`
+        )
         .get(runId, approvalId) as ItemRow | null;
 
     return row ? toItem(row, false) : undefined;
@@ -226,7 +235,7 @@ export function listOpenApprovals(db: Database, runId: string): StreamItem[] {
     return (
         db
             .query(
-                "SELECT * FROM stream_items WHERE run_id = ? AND json_extract(body, '$.kind') = 'approval' AND json_extract(body, '$.state') = 'open' ORDER BY seq"
+                `SELECT * FROM stream_items WHERE run_id = ? AND ${isKind('body', 'approval')} AND json_extract(body, '$.state') = 'open' ORDER BY seq`
             )
             .all(runId) as ItemRow[]
     ).map(row => toItem(row, false));
@@ -237,7 +246,7 @@ export function listRunningTools(db: Database, runId: string): StreamItem[] {
     return (
         db
             .query(
-                "SELECT * FROM stream_items WHERE run_id = ? AND json_extract(body, '$.kind') = 'tool' AND json_extract(body, '$.state') = 'running' ORDER BY seq"
+                `SELECT * FROM stream_items WHERE run_id = ? AND ${isKind('body', 'tool')} AND json_extract(body, '$.state') = 'running' ORDER BY seq`
             )
             .all(runId) as ItemRow[]
     ).map(row => toItem(row, false));
@@ -248,7 +257,7 @@ export function hasCompletedToolAfter(db: Database, runId: string, name: string,
     return (
         db
             .query(
-                "SELECT 1 FROM stream_items WHERE run_id = ? AND at > ? AND json_extract(body, '$.kind') = 'tool' AND json_extract(body, '$.name') = ? AND json_extract(body, '$.state') = 'done' LIMIT 1"
+                `SELECT 1 FROM stream_items WHERE run_id = ? AND at > ? AND ${isKind('body', 'tool')} AND json_extract(body, '$.name') = ? AND json_extract(body, '$.state') = 'done' LIMIT 1`
             )
             .get(runId, after, name) !== null
     );
@@ -259,7 +268,7 @@ export function listOpenThoughts(db: Database, runId: string): StreamItem[] {
     return (
         db
             .query(
-                "SELECT * FROM stream_items WHERE run_id = ? AND json_extract(body, '$.kind') = 'reasoning' AND json_extract(body, '$.done') = 0 ORDER BY seq"
+                `SELECT * FROM stream_items WHERE run_id = ? AND ${isKind('body', 'reasoning')} AND json_extract(body, '$.done') = 0 ORDER BY seq`
             )
             .all(runId) as ItemRow[]
     ).map(row => toItem(row, false));
@@ -270,7 +279,7 @@ export function listOpenAssistantMessages(db: Database, runId: string): StreamIt
     return (
         db
             .query(
-                "SELECT * FROM stream_items WHERE run_id = ? AND json_extract(body, '$.kind') = 'assistant' AND json_extract(body, '$.done') = 0 ORDER BY seq"
+                `SELECT * FROM stream_items WHERE run_id = ? AND ${isKind('body', 'assistant')} AND json_extract(body, '$.done') = 0 ORDER BY seq`
             )
             .all(runId) as ItemRow[]
     ).map(row => toItem(row, false));
@@ -300,7 +309,7 @@ export function itemSeqOf(db: Database, runId: string, itemId: string): number |
 export function latestForkItemId(db: Database, runId: string): string | undefined {
     return db
         .query<{ id: string }, [string]>(
-            "SELECT id FROM stream_items WHERE run_id = ? AND provider_ref IS NOT NULL AND json_extract(body, '$.kind') = 'assistant' ORDER BY seq DESC LIMIT 1"
+            `SELECT id FROM stream_items WHERE run_id = ? AND provider_ref IS NOT NULL AND ${isKind('body', 'assistant')} ORDER BY seq DESC LIMIT 1`
         )
         .get(runId)?.id;
 }
@@ -323,7 +332,7 @@ export function hasWorkflowMessage(db: Database, runId: string, workflowRunId: s
     return (
         db
             .query(
-                "SELECT 1 FROM stream_items WHERE run_id = ? AND json_extract(body, '$.kind') = 'user' AND json_extract(body, '$.from.kind') = 'workflow' AND json_extract(body, '$.from.runId') = ? LIMIT 1"
+                `SELECT 1 FROM stream_items WHERE run_id = ? AND ${isKind('body', 'user')} AND json_extract(body, '$.from.kind') = 'workflow' AND json_extract(body, '$.from.runId') = ? LIMIT 1`
             )
             .get(runId, workflowRunId) !== null
     );
@@ -404,7 +413,7 @@ export function lastUserSeq(db: Database, runId: string): number {
     return (
         db
             .query(
-                "SELECT COALESCE(MAX(seq), 0) AS seq FROM stream_items WHERE run_id = ? AND json_extract(body, '$.kind') = 'user'"
+                `SELECT COALESCE(MAX(seq), 0) AS seq FROM stream_items WHERE run_id = ? AND ${isKind('body', 'user')}`
             )
             .get(runId) as { seq: number }
     ).seq;

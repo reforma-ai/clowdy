@@ -1,0 +1,28 @@
+meta {
+  name: Verify Public Signup
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/auth/register/verify
+  body: json
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Content-Type: application/json
+  Cookie: {{signupCookie}}
+}
+
+body:json {
+  {
+    "code": "123456",
+    "locale": "en"
+  }
+}
+
+docs {
+Verifies the email code, creates the user, and opens a browser session.
+}

@@ -1,0 +1,30 @@
+meta {
+  name: Archive Task
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/v1/spaces/:space/tasks/:task/archive
+  body: json
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+  task: {{taskRef}}
+}
+
+headers {
+  ~Idempotency-Key: archive-task-001
+}
+
+body:json {
+  {
+    "cancel": false
+  }
+}
+
+docs {
+Archives a task and its unarchived descendants as one batch. Open tasks fail with 400 unless `cancel: true` moves them to Canceled atomically.
+}

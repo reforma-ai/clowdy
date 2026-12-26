@@ -93,11 +93,11 @@ describe('Settings', () => {
         backends.connections = [
             {
                 ...connection,
-                id: 'local',
-                kind: 'local',
-                name: 'Local',
-                backendId: 'backend_local',
-                url: 'http://127.0.0.1',
+                id: 'home',
+                kind: 'remote',
+                name: 'Home server',
+                backendId: 'backend_home',
+                url: 'https://home.example',
             },
             {
                 ...connection,
@@ -108,7 +108,7 @@ describe('Settings', () => {
                 url: 'https://cloud.example',
             },
         ];
-        backends.directories.set('local', { machines: [ssh], teams: [] });
+        backends.directories.set('home', { machines: [ssh], teams: [] });
         backends.directories.set('cloud', { machines: [cloud, other], teams: [] });
         store.dispose();
         store = new RootStore(new FixtureTransport(), { backends });
@@ -116,22 +116,22 @@ describe('Settings', () => {
             .spyOn(store, 'openEnrolledDaemon')
             .mockRejectedValue(new Error('Fixture connection unavailable'));
         const state = {
-            environments: [{ ...BUILD, remoteMachineIds: { backend_local: ssh.id, backend_cloud: cloud.id } }],
+            environments: [{ ...BUILD, remoteMachineIds: { backend_home: ssh.id, backend_cloud: cloud.id } }],
             statuses: {},
         };
         const remote = remoteEnvironments.start(mockBridge(state));
         try {
             await remote.loaded;
-            store.ui.setSettingsDaemonId('enrolled:local:machine_ssh');
+            store.ui.setSettingsDaemonId('enrolled:home:machine_ssh');
             store.ui.openSettings('providers');
             await draw();
 
             const trigger = container.querySelector('button[aria-haspopup="listbox"]');
             expect(trigger?.textContent ?? '').toContain(ssh.name);
             expect(open).toHaveBeenLastCalledWith({
-                connectionId: 'local',
+                connectionId: 'home',
                 machineId: ssh.id,
-                backendId: 'backend_local',
+                backendId: 'backend_home',
             });
             await press(trigger);
             const names = () =>
@@ -144,7 +144,7 @@ describe('Settings', () => {
                     .map(item => item.textContent);
             expect(names()).toEqual(['This device', ssh.name, other.name]);
 
-            await act(async () => runInAction(() => backends.directories.set('local', { machines: [], teams: [] })));
+            await act(async () => runInAction(() => backends.directories.set('home', { machines: [], teams: [] })));
             expect(trigger?.textContent ?? '').toContain(cloud.name);
             expect(open).toHaveBeenLastCalledWith({
                 connectionId: 'cloud',

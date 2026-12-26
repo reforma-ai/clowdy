@@ -52,8 +52,6 @@ interface Script {
     outcome: 'connected' | 'needs-trust' | 'failed' | 'no-daemon' | 'hang';
     port?: number;
     token?: string;
-    relayPort?: number;
-    reverseLocalPort?: number;
     distro?: string;
 }
 
@@ -85,10 +83,6 @@ class FakeConnection {
             this.address = {
                 url: `http://127.0.0.1:${this.script.port ?? 51000}`,
                 token: this.script.token ?? 'token-a',
-                ...(this.script.relayPort !== undefined && {
-                    relayPort: this.script.relayPort,
-                    reverseLocalPort: this.script.reverseLocalPort ?? 5500,
-                }),
             };
             this.#set({
                 state: 'connected',
@@ -550,6 +544,24 @@ describe('disconnecting, changing and removing', () => {
         expect(await known.has('build')).toBe(false);
     });
 
+    test('editing a device that cannot reconnect leaves other devices and settings usable', async () => {
+        const { service } = await setup({ unreachable: { outcome: 'hang' } });
+        const original = await service.save({ host: 'build' });
+        await service.connect(original.id);
+        const editing = service.save({ id: original.id, host: 'unreachable' });
+        try {
+            await vi.waitFor(() => expect(service.state().statuses[original.id]?.state).toBe('connecting'));
+            const healthy = await service.save({ host: 'healthy' });
+            await service.connect(healthy.id);
+            expect(service.state().statuses[healthy.id]?.state).toBe('connected');
+            await service.disconnect(original.id);
+            expect((await editing).host).toBe('unreachable');
+            expect(service.state().statuses[original.id]).toBeUndefined();
+        } finally {
+            service.dispose();
+        }
+    });
+
     test.each(['settings', 'trust'] as const)(
         'restores the previous SSH target if writing %s fails during an edit',
         async failure => {
@@ -602,7 +614,7 @@ describe('disconnecting, changing and removing', () => {
 });
 
 describe('installations, updates, and lifecycle', () => {
-    test('dispose also stops a connect that was waiting its turn: no connection is made after the app quit', async () => {
+    test('a pending device does not delay another connection and disposal stops both', async () => {
         const scripts: Record<string, Script> = { first: { outcome: 'hang' }, second: { outcome: 'connected' } };
         const { service, connections } = await setup(scripts);
         const first = await addEnvironment(service, 'first');
@@ -610,12 +622,13 @@ describe('installations, updates, and lifecycle', () => {
         const running = service.connect(first.id);
         const waiting = service.connect(second.id);
 
-        await vi.waitFor(() => expect(connections).toHaveLength(1));
+        await waiting;
+        expect(service.state().statuses[second.id]?.state).toBe('connected');
+        expect(service.state().statuses[first.id]?.state).toBe('connecting');
         service.dispose();
         await Promise.all([running, waiting]);
 
-        expect(connections).toHaveLength(1);
-        expect(connections[0].disposed).toBe(true);
+        expect(connections.map(connection => connection.disposed)).toEqual([true, true]);
         expect(service.address(first.id)).toBeUndefined();
         expect(service.address(second.id)).toBeUndefined();
     });
@@ -671,11 +684,18 @@ describe('installations, updates, and lifecycle', () => {
     });
 
     test('rejects a connection while an installation is queued', async () => {
-        const { service, connections } = await setup({ build: { outcome: 'hang' }, other: { outcome: 'connected' } });
+        const { service, connections } = await setup({
+            build: { outcome: 'no-daemon' },
+            other: { outcome: 'connected' },
+        });
         const build = await addEnvironment(service, 'build');
         const other = await addEnvironment(service, 'other');
-        const connecting = service.connect(build.id);
-        await vi.waitFor(() => expect(connections).toHaveLength(1));
+        await service.connect(build.id);
+        await service.connect(other.id);
+        const stopped = Promise.withResolvers<void>();
+        const stop = vi.spyOn(connections[1]!, 'stop').mockReturnValue(stopped.promise);
+        const stopping = service.disconnect(other.id);
+        await vi.waitFor(() => expect(stop).toHaveBeenCalled());
         const operationId = '12345678-1234-1234-1234-123456789abc';
         const installation = expect(service.install(build.id, operationId)).rejects.toThrow('cancelled');
 
@@ -687,8 +707,9 @@ describe('installations, updates, and lifecycle', () => {
 
         await expect(service.connect(build.id)).rejects.toThrow('Disconnect to cancel');
         const disconnecting = service.disconnect(build.id);
-        await Promise.all([connecting, installation, disconnecting]);
-        expect(connections).toHaveLength(1);
+        stopped.resolve();
+        await Promise.all([stopping, installation, disconnecting]);
+        expect(connections).toHaveLength(2);
         expect(service.state().installations?.[operationId]).toBe('failed');
         expect(service.state().installingId).toBeUndefined();
     });
@@ -812,69 +833,32 @@ test('refuses new Direct connection inputs', async () => {
     expect(store.list()).toEqual([]);
 });
 
-test('pairs connected SSH environments into the local backend and revokes removed ones', async () => {
-    let backendPort: number | undefined = 5500;
-    const pairDaemon = vi.fn(async (env: RemoteEnvironment) => ({ machineId: `m_${env.host}` }));
-    const onMachineRemoved = vi.fn(async () => undefined);
+test('enrolls connected SSH environments through the direct tunnel and re-enrolls changed addresses', async () => {
+    const pairDaemon = vi.fn(async () => undefined);
     const scripts: Record<string, Script> = {
-        build: { outcome: 'connected', port: 51000, relayPort: 45100, reverseLocalPort: 5500 },
+        build: { outcome: 'connected', port: 51000 },
     };
-    const { service, connections } = await setup(scripts, runner, undefined, {
-        reverseTarget: () => backendPort,
-        pairDaemon,
-        onMachineRemoved,
-    });
+    const { service } = await setup(scripts, runner, undefined, { pairDaemon });
     const env = await service.save({ name: 'Build GPU', host: 'build' });
 
     await service.connect(env.id);
     await vi.waitFor(() => expect(pairDaemon).toHaveBeenCalledTimes(1));
     expect(pairDaemon).toHaveBeenCalledWith(
         expect.objectContaining({ id: env.id, name: 'Build GPU' }),
-        expect.objectContaining({ relayPort: 45100, reverseLocalPort: 5500 }),
+        expect.objectContaining({ url: 'http://127.0.0.1:51000' }),
         expect.any(Function)
     );
 
-    // Local backend restarting on a new port re-wires the SSH tunnel and re-pairs it.
-    backendPort = 5600;
-    scripts.build = { outcome: 'connected', port: 51000, relayPort: 45100, reverseLocalPort: 5600 };
-    service.syncLocalBackend(5600);
-    await vi.waitFor(() => expect(connections).toHaveLength(2));
-    await vi.waitFor(() => expect(pairDaemon).toHaveBeenCalledTimes(2));
-
-    await service.remove(env.id);
-    expect(onMachineRemoved).toHaveBeenCalledWith('m_build');
-});
-
-test('calls pairDaemon without a relayPort when no local backend is running, then re-pairs once syncLocalBackend supplies one', async () => {
-    let backendPort: number | undefined;
-    const pairDaemon = vi.fn(async () => ({ machineId: 'm_cloud_only' }));
-    const scripts: Record<string, Script> = {
-        build: { outcome: 'connected', port: 51000 },
-    };
-    const { service, connections } = await setup(scripts, runner, undefined, {
-        reverseTarget: () => backendPort,
-        pairDaemon,
-    });
-    const env = await service.save({ name: 'Cloud Only SSH', host: 'build' });
-
+    scripts.build = { outcome: 'connected', port: 51001 };
     await service.connect(env.id);
-    await vi.waitFor(() => expect(pairDaemon).toHaveBeenCalledTimes(1));
-    expect(pairDaemon).toHaveBeenCalledWith(
-        expect.objectContaining({ id: env.id, name: 'Cloud Only SSH' }),
-        expect.not.objectContaining({ relayPort: expect.any(Number) }),
-        expect.any(Function)
-    );
-
-    backendPort = 5600;
-    scripts.build = { outcome: 'connected', port: 51000, relayPort: 45100, reverseLocalPort: 5600 };
-    service.syncLocalBackend(5600);
-    await vi.waitFor(() => expect(connections).toHaveLength(2));
     await vi.waitFor(() => expect(pairDaemon).toHaveBeenCalledTimes(2));
     expect(pairDaemon).toHaveBeenLastCalledWith(
-        expect.objectContaining({ id: env.id, name: 'Cloud Only SSH' }),
-        expect.objectContaining({ relayPort: 45100, reverseLocalPort: 5600 }),
+        expect.objectContaining({ id: env.id }),
+        expect.objectContaining({ url: 'http://127.0.0.1:51001' }),
         expect.any(Function)
     );
+    await service.remove(env.id);
+    expect(service.state().environments).toHaveLength(0);
 });
 
 test('sets automatic updates through the specified authenticated SSH tunnel only', async () => {
@@ -926,12 +910,11 @@ test('reports source checkouts without a trusted release key as unavailable', as
     expect(fetch).not.toHaveBeenCalled();
 });
 
-test('uninstalls the server over SSH, clears local pairing, and leaves the host saved as no-daemon', async () => {
+test('uninstalls the server over SSH and leaves the host saved as no-daemon', async () => {
     const scripts: Record<string, Script> = {
-        build: { outcome: 'connected', port: 51000, relayPort: 45100, reverseLocalPort: 5500 },
+        build: { outcome: 'connected', port: 51000 },
     };
     const commands: string[] = [];
-    const onMachineRemoved = vi.fn(async () => undefined);
     const { service, known } = await setup(
         scripts,
         {
@@ -945,9 +928,7 @@ test('uninstalls the server over SSH, clears local pairing, and leaves the host 
         },
         undefined,
         {
-            reverseTarget: () => 5500,
             pairDaemon: async () => ({ machineId: 'm_build' }),
-            onMachineRemoved,
         }
     );
     const env = await service.save({ host: 'build' });
@@ -959,7 +940,6 @@ test('uninstalls the server over SSH, clears local pairing, and leaves the host 
     await service.uninstall(env.id, true);
 
     expect(commands.some(cmd => cmd.includes('uninstall --yes --purge'))).toBe(true);
-    expect(onMachineRemoved).toHaveBeenCalledWith('m_build');
     expect(service.state().environments).toHaveLength(1);
     expect(service.state().statuses[env.id]).toMatchObject({ state: 'failed', failure: 'no-daemon' });
 });
@@ -986,6 +966,51 @@ test('connectAuto connects active SSH hosts on startup, skips explicitly disconn
     await service.connect(beta.id);
     expect(store.get(beta.id)?.autoConnect).toBeUndefined();
     expect(service.state().statuses[beta.id]?.state).toBe('connected');
+});
+
+test('auto-connect reaches a healthy device while another device never answers', async () => {
+    const { service } = await setup({
+        slow: { outcome: 'hang' },
+        healthy: { outcome: 'connected', port: 51001 },
+    });
+    const slow = await service.save({ host: 'slow' });
+    const healthy = await service.save({ host: 'healthy' });
+    const connecting = service.connectAuto();
+    try {
+        await vi.waitFor(() => expect(service.state().statuses[healthy.id]?.state).toBe('connected'));
+        expect(service.state().statuses[slow.id]?.state).toBe('connecting');
+        await service.disconnect(slow.id);
+        await connecting;
+        expect(service.address(healthy.id)?.url).toBe('http://127.0.0.1:51001');
+    } finally {
+        service.dispose();
+    }
+});
+
+test('a stalled backend enrollment does not prevent another SSH device from being enrolled', async () => {
+    const stalled = Promise.withResolvers<void>();
+    const { service } = await setup({}, runner, undefined, {
+        pairDaemon: async environment => {
+            if (environment.host === 'slow') await stalled.promise;
+            await service.setRemoteMachineIds(environment.id, { backend: `machine-${environment.host}` });
+        },
+    });
+    const slow = await service.save({ host: 'slow' });
+    const healthy = await service.save({ host: 'healthy' });
+    try {
+        await service.connectAuto();
+        await vi.waitFor(() =>
+            expect(
+                service.state().environments.find(environment => environment.id === healthy.id)?.remoteMachineIds
+            ).toEqual({ backend: 'machine-healthy' })
+        );
+        expect(
+            service.state().environments.find(environment => environment.id === slow.id)?.remoteMachineIds
+        ).toBeUndefined();
+    } finally {
+        stalled.resolve();
+        service.dispose();
+    }
 });
 
 test('pauses saved SSH tunnels and resumes only hosts with auto-connect enabled', async () => {

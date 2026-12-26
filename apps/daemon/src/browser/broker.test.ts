@@ -773,3 +773,20 @@ it.each([BROWSER_ERROR.paused, BROWSER_ERROR.tabHidden])(
         broker.closeRun(owner.runId);
     }
 );
+
+it('surfaces safe ownership and debugger errors while masking unknown desktop errors', async () => {
+    const { broker, client } = connected();
+    for (const [raw, expected] of [
+        [BROWSER_ERROR.otherChat, BROWSER_ERROR.otherChat],
+        [BROWSER_ERROR.debuggerUnavailable, BROWSER_ERROR.debuggerUnavailable],
+        [BROWSER_ERROR.localAttachmentRequired, BROWSER_ERROR.localAttachmentRequired],
+        [BROWSER_ERROR.optionUnavailable, BROWSER_ERROR.optionUnavailable],
+        [BROWSER_ERROR.dialogOpen, BROWSER_ERROR.dialogOpen],
+        ['https://secret.example/token', 'Browser action failed'],
+    ]) {
+        const opening = broker.open(owner, 'https://example.test/', signal(), { attachSelected: true });
+        const request = client.messages.at(-1) as BrowserActionRequest;
+        broker.reply(client.connection, request.leaseId, request.actionId, undefined, raw);
+        await expect(opening).rejects.toThrow(expected);
+    }
+});

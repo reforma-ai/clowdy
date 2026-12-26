@@ -1,0 +1,22 @@
+meta {
+  name: Request Client Trust
+  type: http
+  seq: 10
+}
+
+post {
+  url: {{baseUrl}}/v1/client-trust/request
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "name": "MacBook Pro",
+    "numberMatch": true
+  }
+}
+
+docs {
+Client principal only. Starts a client-trust verification request for the calling credential.
+}

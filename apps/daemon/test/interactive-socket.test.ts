@@ -93,11 +93,11 @@ test('answers a read with what the same request over HTTP answers', async () => 
         id: 'missing',
         lane: 'interactive',
         method: 'GET',
-        path: '/v1/tasks/tsk_none/detail',
+        path: '/v1/chats/cht_none/items',
     });
     client.send({ type: 'request', id: 'agents', lane: 'background', method: 'GET', path: '/v1/agents' });
     const [missing, agents] = await Promise.all([client.answer('missing'), client.answer('agents')]);
-    const httpMissing = await h.fetch('/v1/tasks/tsk_none/detail');
+    const httpMissing = await h.fetch('/v1/chats/cht_none/items');
     const httpAgents = await h.fetch('/v1/agents');
     expect([missing.status, missing.body, agents.status, agents.body]).toEqual([
         httpMissing.status,

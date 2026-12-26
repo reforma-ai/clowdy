@@ -1,0 +1,19 @@
+meta {
+  name: Get Task Retention
+  type: http
+  seq: 30
+}
+
+get {
+  url: {{baseUrl}}/v1/spaces/:space/task-retention
+  body: none
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+}
+
+docs {
+Returns the Space's automatic archive/delete retention policy (`archiveAfterDays`, `deleteAfterDays`, `revision`, `canEdit`).
+}

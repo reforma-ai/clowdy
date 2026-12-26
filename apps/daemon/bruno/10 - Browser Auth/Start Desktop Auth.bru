@@ -1,0 +1,26 @@
+meta {
+  name: Start Desktop Auth
+  type: http
+  seq: 17
+}
+
+post {
+  url: {{baseUrl}}/auth/desktop/start
+  body: json
+  auth: none
+}
+
+headers {
+  x-clowdy-backend-protocol: {{protocolVersion}}
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "state": "random-32-to-128-char-state-string-000001"
+  }
+}
+
+docs {
+Native desktop flow (must NOT send `Origin`; requires `x-clowdy-backend-protocol: 1`). Returns `id`, `pollSecret`, and `verificationCode`.
+}

@@ -1,4 +1,3 @@
-import { Button } from '@clowdy/components/Button';
 import { FileIcon } from '@clowdy/components/FileIcon';
 import { Lightbox } from '@clowdy/components/Lightbox';
 import {
@@ -14,7 +13,7 @@ import { Popover } from '@clowdy/components/Popover';
 import { Spinner } from '@clowdy/components/Spinner';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Clip, More } from '@clowdy/icons/14';
+import { More, Plus } from '@clowdy/icons/14';
 import { useEffect, useRef, useState } from 'react';
 
 import { useCommands } from '../../hotkeys';
@@ -24,6 +23,7 @@ import { sendCommand } from './commands';
 import { InlineRetry, Section } from './DetailSections';
 import styles from './TaskAttachments.module.css';
 import { recordUndo } from './taskUndo';
+import { uploadTaskFile } from './uploadTaskFile';
 import { useTaskAttachments } from './useTaskAttachments';
 
 import type { TaskAttachment, TaskId } from '@clowdy/protocol';
@@ -67,8 +67,7 @@ export function TaskAttachments({
         }, 700);
         try {
             for (const [index, file] of files.entries()) {
-                if (project.source) await project.source.uploadAttachment(taskId, file);
-                else await root.transportFor({ projectId: project.id }).uploadTaskAttachment(taskId, file);
+                await uploadTaskFile(root, project, taskId, file);
                 progress?.update(index + 1);
             }
         } catch (error) {
@@ -115,23 +114,7 @@ export function TaskAttachments({
         });
     };
     return (
-        <Section
-            title={m.desktop_workspace_attachments()}
-            count={attachments.length}
-            aside={
-                <Button
-                    iconOnly
-                    size="xs"
-                    variant="filling"
-                    aria-label={m.desktop_workspace_attach_files()}
-                    tooltip={m.desktop_workspace_attach_files()}
-                    isDisabled={pending}
-                    onPress={() => pickTaskAttachments(taskId)}
-                >
-                    <Clip />
-                </Button>
-            }
-        >
+        <Section title={m.desktop_workspace_attachments()} count={attachments.length}>
             <input
                 className={styles.picker}
                 id={attachmentPickerId(taskId)}
@@ -145,17 +128,22 @@ export function TaskAttachments({
             />
             {loading && <Spinner size="xs" />}
             {error && <InlineRetry message={error} onRetry={refresh} />}
-            {attachments.length > 0 && (
-                <GridList aria-label={m.desktop_workspace_task_attachments()}>
-                    {attachments.map(attachment => (
-                        <AttachmentRow
-                            key={attachment.id}
-                            attachment={attachment}
-                            onRemove={() => void remove(attachment)}
-                        />
-                    ))}
-                </GridList>
-            )}
+            <GridList aria-label={m.desktop_workspace_task_attachments()} className={styles.list}>
+                {attachments.map(attachment => (
+                    <AttachmentRow
+                        key={attachment.id}
+                        attachment={attachment}
+                        onRemove={() => void remove(attachment)}
+                    />
+                ))}
+                <GridListItem
+                    id="attach-files"
+                    text={m.desktop_workspace_attach_files()}
+                    icon={<Plus />}
+                    isDisabled={pending}
+                    onAction={() => pickTaskAttachments(taskId)}
+                />
+            </GridList>
         </Section>
     );
 }
@@ -175,8 +163,8 @@ function AttachmentRow({ attachment, onRemove }: { attachment: TaskAttachment; o
         let url: string | undefined;
         const load = source
             ? source.readAttachment(attachment.taskId, attachment.id)
-            : transport.getTaskAttachment(attachment.taskId, attachment.id, controller.signal);
-        load.then(blob => {
+            : transport.getTaskAttachment?.(attachment.taskId, attachment.id, controller.signal);
+        load?.then(blob => {
             if (controller.signal.aborted) return;
             url = URL.createObjectURL(blob);
             setPreview(url);
@@ -198,10 +186,11 @@ function AttachmentRow({ attachment, onRemove }: { attachment: TaskAttachment; o
             const read = () =>
                 source
                     ? source.readAttachment(attachment.taskId, attachment.id)
-                    : transport.getTaskAttachment(attachment.taskId, attachment.id);
+                    : transport.getTaskAttachment?.(attachment.taskId, attachment.id);
             if (action === 'open' && image) {
                 if (!preview) {
                     const blob = await read();
+                    if (!blob) return;
                     if (openedUrl.current) URL.revokeObjectURL(openedUrl.current);
                     openedUrl.current = URL.createObjectURL(blob);
                     setPreview(openedUrl.current);
@@ -224,6 +213,7 @@ function AttachmentRow({ attachment, onRemove }: { attachment: TaskAttachment; o
                 return;
             }
             const blob = await read();
+            if (!blob) return;
             const url = URL.createObjectURL(blob);
             const link = document.createElement('a');
             link.href = url;
@@ -248,7 +238,7 @@ function AttachmentRow({ attachment, onRemove }: { attachment: TaskAttachment; o
                 }
                 onAction={() => void act('open')}
                 endAffix={
-                    <RowControls>
+                    <RowControls className={styles.controls}>
                         <span className={styles.size}>{attachmentSize(attachment.size)}</span>
                         <MenuTrigger>
                             <RowActionButton

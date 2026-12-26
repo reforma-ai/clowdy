@@ -1,0 +1,19 @@
+meta {
+  name: Delete Space Icon
+  type: http
+  seq: 8
+}
+
+delete {
+  url: {{baseUrl}}/v1/spaces/:id/icon
+  body: none
+  auth: inherit
+}
+
+params:path {
+  id: {{spaceId}}
+}
+
+docs {
+Organization admin. Removes the Space's custom icon.
+}

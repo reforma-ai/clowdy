@@ -19,7 +19,7 @@ export function StreamdownTable({ children }: ComponentPropsWithoutRef<'table'> 
             <Button
                 data-table-wrap
                 size="xs"
-                variant="ghost"
+                variant="filling"
                 color="secondary"
                 iconOnly
                 aria-label={m.desktop_conversation_wrap_text()}

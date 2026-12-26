@@ -43,7 +43,7 @@ interface Options {
     /** Archives before the store loads, so the view's first read finds them. */
     before?: CommandInput[];
     /** Changes how the archive is read. */
-    read?: (base: Transport) => Partial<Transport>;
+    read?: (base: FixtureTransport) => Partial<Transport>;
 }
 
 /** The page size the view is drawn with, for every draw of the test. */

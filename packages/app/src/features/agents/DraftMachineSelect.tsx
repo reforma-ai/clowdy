@@ -1,5 +1,6 @@
 import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
+import { Spinner } from '@clowdy/components/Spinner';
 import * as m from '@clowdy/i18n/messages';
 import { Check, Laptop, Server } from '@clowdy/icons/14';
 
@@ -12,6 +13,7 @@ export interface DraftMachineSelectProps {
     choices: readonly DaemonMachineChoice[];
     selectedDaemonId: string;
     ensuring?: boolean;
+    ensuringDaemonId?: string | null;
     disabled?: boolean;
     disabledReason?: string;
     disableRemoteReason?: string;
@@ -30,6 +32,7 @@ export function DraftMachineSelect({
     choices,
     selectedDaemonId,
     ensuring = false,
+    ensuringDaemonId,
     disabled = false,
     disabledReason,
     disableRemoteReason,
@@ -38,18 +41,28 @@ export function DraftMachineSelect({
     const selected = choices.find(choice => choice.daemonId === selectedDaemonId) ?? choices[0];
     if (!selected) return null;
 
-    const selectedLabel = choiceLabel(selected);
+    const isEnsuring = Boolean(ensuring || ensuringDaemonId);
+    const displayed = (ensuringDaemonId && choices.find(choice => choice.daemonId === ensuringDaemonId)) || selected;
+    const displayedLabel = choiceLabel(displayed);
     const trigger = (
         <ChipTrigger
-            icon={selected.isLocal ? <Laptop aria-hidden="true" /> : <Server aria-hidden="true" />}
-            label={ensuring ? m.desktop_connecting_name({ name: selectedLabel }) : selectedLabel}
-            aria-label={`Machine: ${selectedLabel}`}
-            isDisabled={disabled || ensuring}
+            icon={
+                isEnsuring ? (
+                    <Spinner size="xxs" aria-hidden="true" />
+                ) : displayed.isLocal ? (
+                    <Laptop aria-hidden="true" />
+                ) : (
+                    <Server aria-hidden="true" />
+                )
+            }
+            label={displayedLabel}
+            aria-label={isEnsuring ? m.desktop_connecting_name({ name: displayedLabel }) : `Machine: ${displayedLabel}`}
+            isDisabled={disabled}
             disabledReason={disabledReason}
         />
     );
 
-    if (disabled || ensuring) return trigger;
+    if (disabled) return trigger;
 
     return (
         <MenuTrigger>
@@ -59,7 +72,7 @@ export function DraftMachineSelect({
                     aria-label={m.desktop_conversation_machines()}
                     size="md"
                     selectionMode="single"
-                    selectedKeys={[selected.daemonId]}
+                    selectedKeys={[displayed.daemonId]}
                     disallowEmptySelection
                     onSelectionChange={keys => {
                         const chosen =
@@ -77,12 +90,14 @@ export function DraftMachineSelect({
                     {choices.map(choice => {
                         const remoteDisabled = !choice.isLocal ? disableRemoteReason : undefined;
                         const unavailable = !choice.online || choice.status === 'revoked' || Boolean(remoteDisabled);
+                        const choiceEnsuring = Boolean(ensuringDaemonId && choice.daemonId === ensuringDaemonId);
                         const description =
                             choice.status === 'revoked'
                                 ? m.desktop_conversation_workspace_access_was_revoked()
                                 : !choice.online
                                   ? m.desktop_conversation_offline()
-                                  : remoteDisabled;
+                                  : (remoteDisabled ??
+                                    (choiceEnsuring ? m.desktop_conversation_preparing_folder() : undefined));
                         return (
                             <MenuItem
                                 key={choice.daemonId}
@@ -91,7 +106,11 @@ export function DraftMachineSelect({
                                 icon={choice.isLocal ? <Laptop /> : <Server />}
                                 isDisabled={unavailable}
                                 endAffix={
-                                    choice.daemonId === selected.daemonId ? <Check aria-hidden="true" /> : undefined
+                                    choiceEnsuring ? (
+                                        <Spinner size="xxs" aria-hidden="true" />
+                                    ) : choice.daemonId === displayed.daemonId ? (
+                                        <Check aria-hidden="true" />
+                                    ) : undefined
                                 }
                                 {...(description && {
                                     description,

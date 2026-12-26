@@ -1,0 +1,29 @@
+meta {
+  name: Revoke Browser Session (Auth)
+  type: http
+  seq: 22
+}
+
+post {
+  url: {{baseUrl}}/auth/revoke
+  body: json
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Content-Type: application/json
+  Cookie: {{sessionCookie}}
+  x-clowdy-proof: {{browserProof}}
+  x-clowdy-csrf: {{browserCsrf}}
+}
+
+body:json {
+  {
+    "id": "session-id"
+  }
+}
+
+docs {
+Revokes a specific browser session by ID.
+}

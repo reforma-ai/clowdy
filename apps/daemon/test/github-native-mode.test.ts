@@ -17,6 +17,7 @@ function fixture() {
     const git = (...args: string[]) => {
         const result = spawnSync('git', args, { cwd, env });
         if (result.status !== 0) throw new Error('Fixture git failed');
+        return result.stdout.toString().trim();
     };
     git('init', '-q');
     git('remote', 'add', 'origin', 'git@github.com:acme/app.git');
@@ -171,6 +172,61 @@ test('daemon API defaults to native missing-gh state and switches exclusively to
         expect((await set('app')).status).toBe(409);
     } finally {
         rmSync(join(root, 'gh'), { force: true });
+        await h.stop();
+        f.db.close();
+    }
+});
+
+test.skipIf(process.platform === 'win32')('native GitHub access reads comparison protection through gh', async () => {
+    const { startHarness } = await import('./helpers');
+    const { PullRequests } = await import('../src/git/nativePullRequest');
+    const f = fixture();
+    const bin = mkdtempSync(join(root, 'branch-protection-gh-'));
+    const commit = (message: string) =>
+        f.git(
+            '-c',
+            'user.name=Test',
+            '-c',
+            'user.email=test@example.com',
+            '-c',
+            'commit.gpgsign=false',
+            'commit',
+            '--allow-empty',
+            '-m',
+            message
+        );
+    f.git('checkout', '-qb', 'release/next');
+    commit('Base');
+    f.git('checkout', '-qb', 'feature');
+    commit('Feature');
+    const publishedTip = f.git('rev-parse', 'refs/heads/release/next');
+    writeFileSync(
+        join(bin, 'gh'),
+        `#!/bin/sh
+case "$*" in
+    --version|'auth status'*) exit 0 ;;
+    'api graphql'*) printf '%s\\n' '{"data":{"repository":{"defaultBranchRef":{"name":"release/next"},"pullRequests":{"nodes":[]}}}}' ;;
+    'api --hostname github.com repos/acme/app/branches/release%2Fnext') printf '%s\\n' '{"name":"release/next","protected":true,"commit":{"sha":"${publishedTip}"}}' ;;
+    *) exit 1 ;;
+esac
+`,
+        { mode: 0o755 }
+    );
+
+    const nativePullRequests = new PullRequests({ env: () => ({ PATH: bin, HOME: root }), fallbackPaths: [] });
+    const h = await startHarness({}, { nativePullRequests });
+    try {
+        const { project } = h.ok('project.add', { folders: [f.cwd] });
+        const folderId = project.folders[0].id;
+        h.ok('project.updateFolder', { projectId: project.id, folderId, settings: { baseBranch: 'release/next' } });
+        const response = await h.fetch(
+            `/v1/projects/${project.id}/git/pull-request?folderId=${folderId}&destination=release%2Fnext`
+        );
+        expect(await response.json()).toMatchObject({
+            defaultBranch: 'release/next',
+            requestDestination: { name: 'release/next', commit: publishedTip, protection: 'protected' },
+        });
+    } finally {
         await h.stop();
         f.db.close();
     }

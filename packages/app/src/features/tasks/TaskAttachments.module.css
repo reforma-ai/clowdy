@@ -1,14 +1,27 @@
+@reference '@clowdy/styles/rulesets';
+
+.list {
+    min-width: 0;
+}
+
+.controls {
+    gap: var(--spacing-sm);
+}
+
 .thumbnail {
     width: 32px;
     height: 32px;
     object-fit: cover;
     border-radius: var(--radius-sm);
 }
+
 .size {
-    color: var(--color-text-secondary);
-    font-size: 11px;
+    @ruleset typography-text-xs;
+
+    color: var(--color-secondary-muted-text);
     white-space: nowrap;
 }
+
 .picker {
     display: none;
 }

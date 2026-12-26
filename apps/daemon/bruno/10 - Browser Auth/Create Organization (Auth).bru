@@ -1,0 +1,29 @@
+meta {
+  name: Create Organization (Auth)
+  type: http
+  seq: 36
+}
+
+post {
+  url: {{baseUrl}}/auth/organizations
+  body: json
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Content-Type: application/json
+  Cookie: {{sessionCookie}}
+  x-clowdy-proof: {{browserProof}}
+  x-clowdy-csrf: {{browserCsrf}}
+}
+
+body:json {
+  {
+    "name": "Acme Corp"
+  }
+}
+
+docs {
+Creates an Organization from the web console (requires `organizationCreation` capability).
+}

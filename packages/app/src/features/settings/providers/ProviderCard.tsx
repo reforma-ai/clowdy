@@ -11,8 +11,8 @@ import { COMMIT_MESSAGE_SETTING_ID } from '@clowdy/protocol';
 import { useState } from 'react';
 
 import { AccountLine, AccountNotice, SignInAction, SignInPanel, SignInTerminalPanel } from './Account';
-import { Capabilities } from './Capabilities';
 import { CustomAgent } from './CustomAgent';
+import { CustomAgentCheck } from './CustomAgentCheck';
 import { MissingProviderDialog } from './MissingProviderDialog';
 import { OperationDialog } from './OperationDialog';
 import styles from './ProviderCard.module.css';
@@ -47,6 +47,7 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
     const changeOpen = operation.changeOpen;
     const update = () => void maintain('update');
     const rescanning = commands.pending.has('rescan');
+    const checkingMissing = commands.pending.has('rescanMissing');
     const action = operation.operation?.action ?? agent.maintenance?.action ?? 'update';
     // From the press until the end: the command on its way, or the daemon says it runs.
     const running = !fresh || maintenance?.state === 'running';
@@ -167,7 +168,6 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                     ) : (
                         <AccountLine agent={agent} />
                     )}
-                    {isOn && <Capabilities agent={agent} canRead={agent.signIn?.status !== 'signed-out'} />}
                 </div>
 
                 <div className={styles.actions}>
@@ -206,8 +206,8 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                         size="sm"
                         className={styles.switch}
                         isSelected={switchSelected}
-                        isDisabled={!canToggle || installing}
-                        isPending={commands.pending.has('enabled') || installing}
+                        isDisabled={!canToggle || installing || checkingMissing}
+                        isPending={commands.pending.has('enabled') || installing || checkingMissing}
                         aria-label={m.desktop_use_name_in_clowdy({ name: agent.name })}
                         onChange={enabled => {
                             if (unconfigured && isCustom) {
@@ -219,29 +219,38 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                                 return;
                             }
                             if (!enabled) return;
-                            openFormDialog({
-                                width: 440,
-                                component: (
-                                    <MissingProviderDialog
-                                        agent={agent}
-                                        isChecking={rescanning}
-                                        onInstall={() => {
-                                            if (!agent.enabled) void commands.setEnabled(true);
-                                            void maintain('install');
-                                        }}
-                                        onInstallGlobally={() => {
-                                            if (!agent.enabled) void commands.setEnabled(true);
-                                            void maintain('install', 'global');
-                                        }}
-                                        onCheckAgain={() => void commands.rescan()}
-                                    />
-                                ),
-                            });
+                            void (async () => {
+                                const checked = await commands.rescanAgent();
+                                if (!checked) return;
+                                const latest = checked.agent ?? agent;
+                                const stillMissing = latest.status === 'missing' || latest.status === 'needs-runtime';
+                                if (!stillMissing) {
+                                    if (!latest.enabled) void commands.setEnabled(true);
+                                    return;
+                                }
+                                openFormDialog({
+                                    width: 440,
+                                    component: (
+                                        <MissingProviderDialog
+                                            agent={latest}
+                                            onInstall={() => {
+                                                if (!latest.enabled) void commands.setEnabled(true);
+                                                void maintain('install');
+                                            }}
+                                            onInstallGlobally={() => {
+                                                if (!latest.enabled) void commands.setEnabled(true);
+                                                void maintain('install', 'global');
+                                            }}
+                                        />
+                                    ),
+                                });
+                            })();
                         }}
                     />
                 </div>
 
                 <AccountNotice agent={agent} className={styles.signIn} />
+                {isOn && agent.custom && <CustomAgentCheck agent={agent} className={styles.signIn} />}
                 {installed && agent.maintenanceNote && (
                     <Text variant="xs" color="secondary" className={styles.signIn}>
                         {agent.maintenanceNote}

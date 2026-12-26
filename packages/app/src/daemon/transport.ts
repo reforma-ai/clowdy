@@ -57,6 +57,7 @@ import type {
     GitPublishRequest,
     GitPublishResult,
     GitPullRequestArchiveRequest,
+    GitPullRequestCreateTarget,
     GitPullRequestInfo,
     GitPushRequest,
     GitRemoteResult,
@@ -105,6 +106,10 @@ import type {
     WorkerBackendState,
     WorkerPhysicalClientTrustCode,
     WorkerPhysicalClientTrustRequests,
+    WorkerSpaceFolderAttachRequest,
+    WorkerSpaceFolderAttachResult,
+    WorkerSpaceFolderDiscoveryRequest,
+    WorkerSpaceFolderDiscoveryResult,
     WorkspaceId,
 } from '@clowdy/protocol';
 import type { TransportCapabilities } from './channelConfig';
@@ -308,7 +313,7 @@ export interface Transport {
     createGitPullRequest: (
         projectId: ProjectId,
         place: PlaceRef,
-        target: { branch: string; commit: string; base: { name: string; commit: string }; attribution?: boolean },
+        target: GitPullRequestCreateTarget,
         signal?: AbortSignal
     ) => Promise<{ url: string }>;
     /**
@@ -446,7 +451,8 @@ export interface Transport {
     pushGit: (
         projectId: ProjectId,
         place: PlaceRef,
-        expectedHead?: GitPushRequest['expectedHead']
+        expectedHead?: GitPushRequest['expectedHead'],
+        expectedRepository?: GitPushRequest['expectedRepository']
     ) => Promise<GitRemoteResult>;
     /**
      * The branches a place can switch to (`GET git/branches`): the local ones with the current and the default one, the upstream and the worktree that has one checked out, the branches
@@ -536,7 +542,12 @@ export interface Transport {
         options?: { fresh?: boolean; folderId?: FolderId; path?: string; workspaceId?: string }
     ) => Promise<FolderWorktrees[]>;
 
-    getGitPullRequest: (projectId: ProjectId, place: PlaceRef) => Promise<GitPullRequestInfo>;
+    getGitPullRequest: (
+        projectId: ProjectId,
+        place: PlaceRef,
+        destination?: string,
+        destinationFresh?: boolean
+    ) => Promise<GitPullRequestInfo>;
     /** The pull requests of a named source branch, whether or not the local branch or its checkout exists. */
     getGitBranchPullRequests: (
         projectId: ProjectId,
@@ -586,18 +597,19 @@ export interface Transport {
         signal?: AbortSignal
     ) => Promise<import('@clowdy/protocol').HistoryPage>;
     getItems: (target: StreamTarget, afterSeq?: number, signal?: AbortSignal) => Promise<StreamItem[]>;
-    uploadTaskAttachment: (taskId: TaskId, file: File) => Promise<import('@clowdy/protocol').TaskAttachment>;
-    getTaskAttachment: (taskId: TaskId, attachmentId: string, signal?: AbortSignal) => Promise<Blob>;
-    getTaskDetail: (taskId: TaskId) => Promise<TaskDetail>;
     /**
-     * `getTaskDetail` for the task a key such as `CAR-12` names in the project, an archived one too: how a key met in a message is read when the window does not hold the task.
-     * Rejects with a `TransportError` of status 404 for what is not a key of that project (another prefix, no number, a number nobody has, an unknown project).
+     * The task reads of a store that keeps tasks beside its projects: the fixtures have one, a real daemon has none, so `HttpTransport` leaves them out.
+     * The tasks of a Space are read and written through its `BackendTaskSource`.
      */
-    getTaskDetailByKey: (projectId: ProjectId, key: string) => Promise<TaskDetail>;
-    /** A page of the task's comments, oldest first. Comments are not in the snapshot: read them when a task shows them, and again when `ProjectState.commentsRevision` of the task changes. */
-    getTaskComments: (taskId: TaskId, page?: PageQuery) => Promise<TaskCommentsPage>;
-    /** A page of the project's archived tasks, the ones the snapshot leaves out, newest archived first. */
-    getArchivedTasks: (projectId: ProjectId, page?: PageQuery) => Promise<TaskArchivePage>;
+    uploadTaskAttachment?: (taskId: TaskId, file: File) => Promise<import('@clowdy/protocol').TaskAttachment>;
+    getTaskAttachment?: (taskId: TaskId, attachmentId: string, signal?: AbortSignal) => Promise<Blob>;
+    getTaskDetail?: (taskId: TaskId) => Promise<TaskDetail>;
+    /** `getTaskDetail` for the task a key such as `CAR-12` names in the project; a 404 `TransportError` for what is not a key of it. */
+    getTaskDetailByKey?: (projectId: ProjectId, key: string) => Promise<TaskDetail>;
+    /** A page of the task's comments, oldest first. */
+    getTaskComments?: (taskId: TaskId, page?: PageQuery) => Promise<TaskCommentsPage>;
+    /** A page of the project's archived tasks, newest archived first. */
+    getArchivedTasks?: (projectId: ProjectId, page?: PageQuery) => Promise<TaskArchivePage>;
     /**
      * The project's documents: one entry per folder, in the project's order, with the document sources it has (`.briefback`, `.clowdy/docs`, the roots of Spec Kit, OpenSpec and Kiro), each a Markdown tree; a folder with none has none.
      * With a `workspaceId` (a worktree of one of the folders, made) the entry of that worktree's folder lists the worktree's documents in place of the folder's own checkout's.
@@ -719,6 +731,11 @@ export interface Transport {
     /** How many chats, threads included, the daemon would delete now with that choice. Nothing is deleted. */
     previewArchiveRetention: (value: ArchiveRetention) => Promise<ArchiveRetentionPreview>;
     /** The collaboration backends this daemon is a machine of, and the local projects linked to a backend Space. Credentials never come with it. */
+    discoverSpaceFolders: (
+        request: WorkerSpaceFolderDiscoveryRequest,
+        signal?: AbortSignal
+    ) => Promise<WorkerSpaceFolderDiscoveryResult>;
+    attachSpaceFolders: (request: WorkerSpaceFolderAttachRequest) => Promise<WorkerSpaceFolderAttachResult>;
     getBackendWorker: () => Promise<WorkerBackendState>;
     /** Reads pending client confirmation requests from this computer's saved enrollment. */
     listPhysicalClientTrustRequests: (backendId: string) => Promise<WorkerPhysicalClientTrustRequests>;

@@ -1,0 +1,32 @@
+meta {
+  name: Save Preferences (Auth)
+  type: http
+  seq: 44
+}
+
+post {
+  url: {{baseUrl}}/auth/preferences
+  body: json
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Content-Type: application/json
+  Cookie: {{sessionCookie}}
+  x-clowdy-proof: {{browserProof}}
+  x-clowdy-csrf: {{browserCsrf}}
+}
+
+body:json {
+  {
+    "values": {
+      "branchPrefix": "feat/"
+    },
+    "revision": 0
+  }
+}
+
+docs {
+Saves personal preferences via the web console.
+}

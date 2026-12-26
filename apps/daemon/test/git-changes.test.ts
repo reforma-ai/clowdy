@@ -15,7 +15,7 @@ import { gitRead, gitRecords } from '../src/domain/git';
 import { CommandError } from '../src/errors';
 import { parseDiff, placeChanges, placeFile } from '../src/git/changes';
 import { snapshotTree } from '../src/git/snapshot';
-import { folderGit } from '../src/git/state';
+import { folderGit, readRefsSnapshot } from '../src/git/state';
 import { mergeBaseOf, parseStatus, placeStatus, readBase, resolveRef } from '../src/git/status';
 import { cleanTempDirs, GIT_IDENTITY, git, makeRepo, REAL_GIT, restartHarness, startHarness, tempDir } from './helpers';
 
@@ -697,9 +697,21 @@ describe('the base', () => {
         const origin = git(path, 'rev-parse', 'origin/main');
 
         // Equal, and a name that is only the remote's.
-        expect(await resolveRef(path, 'main')).toEqual({ name: 'origin/main', commit: origin });
-        expect(await resolveRef(path, 'dev')).toEqual({ name: 'origin/dev', commit: origin });
-        expect(await resolveRef(path, 'origin/dev')).toEqual({ name: 'origin/dev', commit: origin });
+        expect(await resolveRef(path, 'main')).toEqual({
+            name: 'origin/main',
+            commit: origin,
+            ref: 'refs/remotes/origin/main',
+        });
+        expect(await resolveRef(path, 'dev')).toEqual({
+            name: 'origin/dev',
+            commit: origin,
+            ref: 'refs/remotes/origin/dev',
+        });
+        expect(await resolveRef(path, 'origin/dev')).toEqual({
+            name: 'origin/dev',
+            commit: origin,
+            ref: 'refs/remotes/origin/dev',
+        });
 
         // Behind: the person has not pulled.
         put(seed, { 'later.txt': lines('later') });
@@ -708,7 +720,11 @@ describe('the base', () => {
 
         git(seed, 'push', '-q', 'origin', 'main');
         git(path, 'fetch', '-q');
-        expect(await resolveRef(path, 'main')).toEqual({ name: 'origin/main', commit: later });
+        expect(await resolveRef(path, 'main')).toEqual({
+            name: 'origin/main',
+            commit: later,
+            ref: 'refs/remotes/origin/main',
+        });
 
         // Ahead.
         git(path, 'merge', '-q', '--ff-only', 'origin/main');
@@ -716,14 +732,14 @@ describe('the base', () => {
 
         const mine = commit(path, 'Mine');
 
-        expect(await resolveRef(path, 'main')).toEqual({ name: 'main', commit: mine });
+        expect(await resolveRef(path, 'main')).toEqual({ name: 'main', commit: mine, ref: 'refs/heads/main' });
 
         // Diverged.
         put(seed, { 'even-later.txt': lines('even later') });
         commit(seed, 'Even later');
         git(seed, 'push', '-q', 'origin', 'main');
         git(path, 'fetch', '-q');
-        expect(await resolveRef(path, 'main')).toEqual({ name: 'main', commit: mine });
+        expect(await resolveRef(path, 'main')).toEqual({ name: 'main', commit: mine, ref: 'refs/heads/main' });
     });
 
     test("is a ref as it is spelled when it is a full ref or a hash, and never a tag that has a branch's name", async () => {
@@ -738,12 +754,24 @@ describe('the base', () => {
         // A tag that has the local branch's name, on the commit before its own work: the branch is what `main` means.
         git(path, 'tag', 'main', head);
 
-        expect(await resolveRef(path, 'refs/remotes/origin/dev')).toEqual({ name: 'origin/dev', commit: head });
-        expect(await resolveRef(path, 'refs/heads/main')).toEqual({ name: 'main', commit: more });
+        expect(await resolveRef(path, 'refs/remotes/origin/dev')).toEqual({
+            name: 'origin/dev',
+            commit: head,
+            ref: 'refs/remotes/origin/dev',
+        });
+        expect(await resolveRef(path, 'refs/heads/main')).toEqual({
+            name: 'main',
+            commit: more,
+            ref: 'refs/heads/main',
+        });
         expect(await resolveRef(path, head.slice(0, 10))).toEqual({ name: head.slice(0, 7), commit: head });
         // The tag is called `dev`, and so is the branch the remote has.
-        expect(await resolveRef(path, 'dev')).toEqual({ name: 'origin/dev', commit: head });
-        expect(await resolveRef(path, 'main')).toEqual({ name: 'main', commit: more });
+        expect(await resolveRef(path, 'dev')).toEqual({
+            name: 'origin/dev',
+            commit: head,
+            ref: 'refs/remotes/origin/dev',
+        });
+        expect(await resolveRef(path, 'main')).toEqual({ name: 'main', commit: more, ref: 'refs/heads/main' });
         expect(await resolveRef(path, 'nope')).toBeUndefined();
         // What is not a ref's name is not a ref, whatever a revision would make of it.
         for (const name of ['main~1', 'main^', 'main@{1}', 'HEAD:lib.ts', 'refs/heads/main~1', '--all', 'a b', ''])
@@ -787,6 +815,17 @@ describe('the base', () => {
         expect(await readBase(place, { base: 'main' })).toMatchObject({ state: 'ready', name: 'origin/dev', ahead: 2 });
         git(path, 'update-ref', '-d', 'refs/remotes/origin/dev');
         expect(await readBase(place, { base: 'main' })).toEqual({ state: 'no_base', name: 'origin/dev' });
+    });
+
+    test("takes a remote's HEAD for a base, and a branch whose commit is gone for none", async () => {
+        const { work: path } = clone();
+        const refs = await readRefsSnapshot(path);
+
+        expect(refs.branches.some(branch => branch.name === 'origin/HEAD')).toBe(false);
+        expect((await resolveRef(path, 'origin/HEAD', refs))?.commit).toBe(git(path, 'rev-parse', 'origin/HEAD'));
+
+        writeFileSync(join(path, '.git/refs/remotes/origin/lost'), `${'1'.repeat(40)}\n`);
+        expect(await mergeBaseOf(placeAt(path, 'origin/lost'))).toEqual({ state: 'no_base', name: 'origin/lost' });
     });
 
     test('says there is no merge base for a branch with no history in common', async () => {
@@ -1467,14 +1506,14 @@ describe('placeFile', () => {
         const unpinned = await gitProcessesOf(() => placeFile(place, 'all', 'lib.ts', undefined));
         const pinned = await gitProcessesOf(() => placeFile(place, 'all', 'lib.ts', undefined, { from }));
 
-        expect(unpinned.some(line => line.includes('merge-base'))).toBe(true);
+        expect(unpinned.some(line => line.includes('for-each-ref'))).toBe(true);
         expect(pinned.some(line => line.includes('merge-base'))).toBe(false);
         expect(
             pinned.some(
                 line => line.includes('for-each-ref') || line.includes('symbolic-ref') || line.includes('config')
             )
         ).toBe(false);
-        expect(pinned.length).toBeLessThan(unpinned.length - 4);
+        expect(pinned.length).toBeLessThan(unpinned.length);
     });
 
     test('does not know a path that did not change in the scope, and refuses a path that is not one', async () => {

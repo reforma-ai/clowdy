@@ -1,0 +1,27 @@
+meta {
+  name: Revoke All Access (Auth)
+  type: http
+  seq: 24
+}
+
+post {
+  url: {{baseUrl}}/auth/revoke-all
+  body: json
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Content-Type: application/json
+  Cookie: {{sessionCookie}}
+  x-clowdy-proof: {{browserProof}}
+  x-clowdy-csrf: {{browserCsrf}}
+}
+
+body:json {
+  {}
+}
+
+docs {
+Revokes every browser session, client credential, and pending authorization for the account.
+}

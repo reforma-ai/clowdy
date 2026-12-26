@@ -17,7 +17,7 @@ import {
 import { ChatReferenceChip } from '../ChatReferenceChip';
 import { ClipboardChip } from '../ClipboardChip';
 import { chipLabelFromPath } from '../chipPath';
-import { isFilePathLike, normalizeFileReferencePath } from '../codeCitation';
+import { hasPathEllipsis, isFilePathLike, normalizeFileReferencePath } from '../codeCitation';
 import { FileChip } from '../FileChip';
 import { isExplicitSpacedPath, isSpacedPathCandidate, pathExists } from '../pathCandidate';
 import { sanitizeStreamdownProps } from '../sanitizeStreamdownProps';
@@ -55,6 +55,7 @@ export function StreamdownInlineCode(props: StreamdownInlineCodeProps) {
     const text = plainText(children);
     const lines = typeof dataLines === 'string' && dataLines ? dataLines : undefined;
     const relativeFileLink = dataFileLink === 'relative';
+    const fileLink = dataFileLink === 'true' || relativeFileLink;
     const renderReferenceToken = (token: string) => {
         if (annotations && COMMENT_REFERENCE.test(token)) {
             const index = annotations.findIndex(item => item.id === token.slice('browser-comment:'.length));
@@ -169,7 +170,8 @@ export function StreamdownInlineCode(props: StreamdownInlineCodeProps) {
         );
     }
 
-    if (machineContentUnavailable)
+    const path = relativeFileLink ? text : normalizeFileReferencePath(text);
+    if (machineContentUnavailable || (!fileLink && hasPathEllipsis(path)))
         return (
             <code data-streamdown="inline-code" {...rest}>
                 {children}
@@ -177,9 +179,7 @@ export function StreamdownInlineCode(props: StreamdownInlineCodeProps) {
             </code>
         );
 
-    const path = relativeFileLink ? text : normalizeFileReferencePath(text);
-
-    if (dataFileLink === 'true' || relativeFileLink || isFilePathLike(path) || isExplicitSpacedPath(text, path)) {
+    if (fileLink || isFilePathLike(path) || isExplicitSpacedPath(text, path)) {
         const firstLine = relativeFileLink && lines ? Number(lines.split('-', 1)[0]) : 0;
         return (
             <ClipboardChip

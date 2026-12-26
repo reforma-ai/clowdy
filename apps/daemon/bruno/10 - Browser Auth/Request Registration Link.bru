@@ -1,0 +1,27 @@
+meta {
+  name: Request Registration Link
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/auth/register
+  body: json
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "email": "alice@example.com",
+    "locale": "en"
+  }
+}
+
+docs {
+Link-based registration flow in `public` mode.
+}

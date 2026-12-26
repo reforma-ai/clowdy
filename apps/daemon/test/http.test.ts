@@ -140,6 +140,11 @@ describe('auth', () => {
         await h.stop();
         const db = new Database(join(h.config.dataDir, 'clowdy.db'));
         db.run(`
+            DROP TABLE removed_trees;
+            ALTER TABLE chats DROP COLUMN work_pending;
+            ALTER TABLE chats DROP COLUMN run_timing;
+            ALTER TABLE runs DROP COLUMN work_plan;
+            DROP TABLE task_events;
             DROP TABLE history_changes;
             DROP TABLE history_state;
             ALTER TABLE chats DROP COLUMN fast;
@@ -177,6 +182,12 @@ describe('auth', () => {
             DROP TABLE chat_pull_requests;
             DROP TABLE activity_events;
             DROP TABLE activity_collection;
+            DROP TABLE chat_read_meta;
+            DROP TABLE chat_read_state;
+            DROP TABLE composer_drafts;
+            DROP TABLE new_chat_drafts;
+            DROP TABLE project_ui_order;
+            DROP TABLE agent_models_cache;
             PRAGMA user_version = 59
         `);
         db.close();
@@ -218,9 +229,6 @@ describe('auth', () => {
             '/v1/events',
             '/v1/runs/r/items',
             '/v1/chats/c/items',
-            '/v1/tasks/t/detail',
-            '/v1/projects/p/tasks/CAR-1/detail',
-            '/v1/tasks/t/comments',
             '/v1/projects/p/docs',
         ];
 
@@ -516,17 +524,16 @@ describe('commands endpoint', () => {
 });
 
 describe('project snapshot', () => {
-    test('omits local tasks, statuses, and labels when omitTasks=1 while keeping chats, runs, and links', async () => {
+    test('snapshots keep machine execution data and leave task board data to the backend', async () => {
         const project = h.openRepo();
         const { chat } = h.ok('chat.create', { projectId: project.id, title: 'Snapshot chat' });
         await settledRun(chat.id, 'Hello snapshot');
-        const { task } = h.ok('task.create', { projectId: project.id, title: 'Local SQLite task' });
 
         const full = (await (await h.fetch(`/v1/projects/${project.id}/snapshot`)).json()) as ProjectSnapshot;
         expect(full.project.id).toBe(project.id);
-        expect(full.statuses.length).toBeGreaterThan(0);
-        expect(full.labels.length).toBeGreaterThan(0);
-        expect(full.tasks.map(entry => entry.id)).toContain(task.id);
+        expect(full.statuses).toEqual([]);
+        expect(full.labels).toEqual([]);
+        expect(full.tasks).toEqual([]);
         expect(full.chats.map(entry => entry.id)).toContain(chat.id);
         expect(full.runs.length).toBeGreaterThan(0);
 

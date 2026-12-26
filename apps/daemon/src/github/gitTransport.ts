@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { conflict, unavailable } from '../errors';
 import { isGitHubComRemote, parseRemote } from '../git/githubRemote';
+import { resolveGitDirsFast } from '../git/privateIndex';
+import { TtlCache } from '../lib/cache';
 import { runProgram } from '../process/run';
 import { gitHubAccessError } from './access';
 import { GitHubAppError } from './appAuth';
@@ -175,6 +177,9 @@ export interface GitHubGitTransportOptions {
     server?: string;
 }
 
+/** How long the address of a remote is kept for the reads that only ask where it goes. */
+const ROUTE_KEEP_MS = 15_000;
+
 /**
  * The transport of the daemon's built-in Git network commands (fetch, pull, push, clone, the merge's push, the branch deletion on `origin`).
  *
@@ -198,6 +203,7 @@ export class GitHubGitTransport implements GitNetwork {
     readonly #directory: string;
     readonly #readTimeoutMs: number;
     readonly #server: string;
+    readonly #routeCache = new TtlCache<GitHubRoute | undefined>({ limit: 256 });
     #prepared?: Promise<void>;
 
     constructor({
@@ -219,14 +225,52 @@ export class GitHubGitTransport implements GitNetwork {
     /**
      * The GitHub.com repository a target goes to, or nothing when it goes elsewhere, judged as a run judges it (no token, no network): `conflict` for a remote
      * that mixes it with other addresses or a configuration the binding cannot hold against.
+     * Where a remote goes is kept for a few seconds, since every read of a pull request asks and each answer costs two or three gits. What the configuration may not hold is judged
+     * at every call: the repository's mode can change meanwhile. A run (`run`) takes nothing from here.
      */
     async route(target: GitNetworkTarget, env: Env, validateAppBinding = true): Promise<GitHubRoute | undefined> {
-        const route = await this.#resolve(target, env);
+        const cacheKey = await this.#routeCacheKey(target, env);
+        const route =
+            cacheKey === undefined
+                ? await this.#resolve(target, env)
+                : await this.#routeCache.get(cacheKey, async () => ({
+                      value: await this.#resolve(target, env),
+                      keepMs: ROUTE_KEEP_MS,
+                  }));
 
         if (route && validateAppBinding && this.#modes?.read(route.owner, route.name) === 'app')
             await this.#unsupported(target.cwd, route, transportedEnv(env, protocolOf(route)));
 
         return route;
+    }
+
+    /** What the kept route depends on: the place, the remote and the repository's own configuration files. Nothing for an environment that brings a configuration of its own. */
+    async #routeCacheKey(target: GitNetworkTarget, env: Env): Promise<string | undefined> {
+        if (!('remote' in target)) return undefined;
+        if (
+            env.GIT_CONFIG_GLOBAL ||
+            env.GIT_CONFIG_SYSTEM ||
+            env.GIT_CONFIG_PARAMETERS ||
+            env.GIT_CONFIG_COUNT ||
+            env.GIT_DIR
+        ) {
+            return undefined;
+        }
+        const dirs = await resolveGitDirsFast(target.cwd);
+        if (!dirs) return undefined;
+        const configStat = async (path: string) => {
+            try {
+                const st = await stat(path, { bigint: true });
+                return `${st.size}:${st.mtimeNs}`;
+            } catch {
+                return '';
+            }
+        };
+        const [commonTag, gitTag] = await Promise.all([
+            configStat(join(dirs.commonDir, 'config')),
+            dirs.gitDir === dirs.commonDir ? '' : configStat(join(dirs.gitDir, 'config')),
+        ]);
+        return `${target.cwd}\0${target.remote}\0${commonTag}\0${gitTag}`;
     }
 
     async run<T>(

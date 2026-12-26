@@ -160,10 +160,12 @@ export class DaemonSession {
         const snapshot = await this.gatedTransport.getRootSnapshot();
         if (!isActive()) return undefined;
         beforeReload(snapshot);
-        const loaded = await Promise.all([...this.states.values()].filter(includeState).map(state => state.load()));
+        const [loaded] = await Promise.all([
+            Promise.all([...this.states.values()].filter(includeState).map(state => state.load())),
+            this.streams.reloadAll().catch(() => undefined),
+        ]);
         if (!isActive()) return undefined;
         if (loaded.includes(false)) throw new Error('A space did not reload');
-        await this.streams.reloadAll().catch(() => undefined);
         return isActive() ? snapshot : undefined;
     }
 

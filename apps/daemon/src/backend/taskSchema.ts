@@ -1,3 +1,11 @@
+/** The attributed history of a task: one row per creation, changed field, archive and restore. */
+export const TASK_EVENTS_SCHEMA = `
+    CREATE TABLE IF NOT EXISTS task_events (id TEXT PRIMARY KEY, taskId TEXT NOT NULL REFERENCES tasks(id), actor TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('created','edited','archived','restored')), field TEXT, fromValue TEXT, toValue TEXT, createdAt INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS task_events_task ON task_events(taskId, createdAt);
+`;
+
+export const TASK_REFERENCES_SCHEMA = `CREATE TABLE IF NOT EXISTS task_references (taskId TEXT NOT NULL REFERENCES tasks(id), position INTEGER NOT NULL, folderId TEXT, path TEXT, kind TEXT NOT NULL DEFAULT 'file' CHECK(kind IN ('file','url')), url TEXT, title TEXT, PRIMARY KEY(taskId, position), CHECK((kind='file' AND folderId IS NOT NULL AND path IS NOT NULL AND url IS NULL AND title IS NULL) OR (kind='url' AND folderId IS NULL AND path IS NULL AND url IS NOT NULL)));`;
+
 /** Canonical task tables of the collaboration backend. A new database: there is no import of the execution daemon's tasks.
  * AI profile and assignment tables are additive: the existing human foreign key and backend v9 data remain intact.
  */
@@ -32,7 +40,7 @@ export const TASK_SCHEMA = `
     CREATE TABLE IF NOT EXISTS task_deps (taskId TEXT NOT NULL REFERENCES tasks(id), dependsOnId TEXT NOT NULL REFERENCES tasks(id), PRIMARY KEY(taskId, dependsOnId));
     CREATE TABLE IF NOT EXISTS task_labels (id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), name TEXT NOT NULL COLLATE NOCASE, color TEXT NOT NULL, UNIQUE(spaceId, name));
     CREATE TABLE IF NOT EXISTS task_label_links (taskId TEXT NOT NULL REFERENCES tasks(id), labelId TEXT NOT NULL REFERENCES task_labels(id), position INTEGER NOT NULL, PRIMARY KEY(taskId, labelId));
-    CREATE TABLE IF NOT EXISTS task_references (taskId TEXT NOT NULL REFERENCES tasks(id), position INTEGER NOT NULL, folderId TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY(taskId, position));
+    ${TASK_REFERENCES_SCHEMA}
     CREATE TABLE IF NOT EXISTS task_comments (id TEXT PRIMARY KEY, taskId TEXT NOT NULL REFERENCES tasks(id), author TEXT NOT NULL, body TEXT NOT NULL, createdAt INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS task_locations (id TEXT PRIMARY KEY, taskId TEXT NOT NULL REFERENCES tasks(id), machineId TEXT NOT NULL REFERENCES machines(id), chatId TEXT NOT NULL, runId TEXT, path TEXT NOT NULL, prUrl TEXT);
     CREATE TABLE IF NOT EXISTS task_claims (
@@ -58,6 +66,7 @@ export const TASK_SCHEMA = `
         detachedAt INTEGER
     );
     CREATE INDEX IF NOT EXISTS task_attachments_task ON task_attachments(taskId, detachedAt, createdAt);
+    ${TASK_EVENTS_SCHEMA}
 `;
 
 export const ATTACHMENT_DELETION_SCHEMA = `

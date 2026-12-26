@@ -1,4 +1,4 @@
-import { Alert, AlertAction, AlertDescription } from '@clowdy/components/Alert';
+import { Alert, AlertAction, AlertDescription, AlertTitle } from '@clowdy/components/Alert';
 import { Button } from '@clowdy/components/Button';
 import { ContentColumn } from '@clowdy/components/ContentColumn';
 import { Text } from '@clowdy/components/Text';
@@ -32,16 +32,61 @@ import { worktreeCards, worktreeKey } from './worktreeCards';
 import type { FolderId, FolderWorktrees, ProjectFolder } from '@clowdy/protocol';
 import type { DaemonMachineChoice } from '../../stores/RootStore';
 
-function MachineErrorBanner({ error, busy, onRetry }: { error?: string | null; busy?: boolean; onRetry?: () => void }) {
+function MachineErrorBanner({
+    machineName,
+    folderName,
+    error,
+    busy,
+    onRetry,
+    onSetUpFolders,
+    onSetUpGit,
+    onDismiss,
+}: {
+    machineName?: string;
+    folderName?: string;
+    error?: string | null;
+    busy?: boolean;
+    onRetry?: () => void;
+    onSetUpFolders?: () => void;
+    onSetUpGit?: () => void;
+    onDismiss?: () => void;
+}) {
     if (!error) return null;
     return (
         <Alert color="danger" className={styles.machineError} role="status">
+            {machineName && (
+                <AlertTitle>
+                    {folderName
+                        ? m.desktop_conversation_couldn_t_prepare_folder_on_machine({
+                              folder: folderName,
+                              name: machineName,
+                          })
+                        : m.desktop_conversation_couldn_t_prepare_machine({ name: machineName })}
+                </AlertTitle>
+            )}
             <AlertDescription>{error}</AlertDescription>
-            {onRetry && (
-                <AlertAction>
-                    <Button size="sm" variant="bordered" onPress={onRetry} isDisabled={busy}>
-                        {m.web_try_again()}
-                    </Button>
+            {(onSetUpFolders || onSetUpGit || onRetry || onDismiss) && (
+                <AlertAction className={styles.machineErrorActions}>
+                    {onSetUpFolders && (
+                        <Button size="sm" variant="bordered" onPress={onSetUpFolders} isDisabled={busy}>
+                            {m.desktop_settings_edit_space_folders_action()}
+                        </Button>
+                    )}
+                    {onSetUpGit && (
+                        <Button size="sm" variant="bordered" onPress={onSetUpGit} isDisabled={busy}>
+                            {m.desktop_conversation_set_up_git()}
+                        </Button>
+                    )}
+                    {onRetry && (
+                        <Button size="sm" variant="bordered" onPress={onRetry} isDisabled={busy}>
+                            {m.web_try_again()}
+                        </Button>
+                    )}
+                    {onDismiss && (
+                        <Button size="sm" variant="bordered" onPress={onDismiss} isDisabled={busy}>
+                            {m.desktop_conversation_dismiss()}
+                        </Button>
+                    )}
                 </AlertAction>
             )}
         </Alert>
@@ -69,12 +114,21 @@ export function DraftChat({
     selectedDaemonId,
     deviceReady = true,
     ensuringMachine,
+    ensuringMachineName,
+    ensuringFolderId,
+    ensuringFolderName,
     machineStatusError,
+    machineErrorName,
+    machineErrorFolderName,
     deferOpenDraft = false,
     onClaimImplicitDraft,
     onPickMachine,
     onEnsureFolder,
+    onCancelEnsure,
     onRetryMachine,
+    onSetUpMachineGit,
+    onSetUpMachineFolders,
+    onDismissMachineError,
 }: {
     missing: ReadonlySet<FolderId>;
     sidebarWorktrees?: readonly FolderWorktrees[];
@@ -85,12 +139,21 @@ export function DraftChat({
     selectedDaemonId?: string;
     deviceReady?: boolean;
     ensuringMachine?: string | null;
+    ensuringMachineName?: string;
+    ensuringFolderId?: FolderId | null;
+    ensuringFolderName?: string;
     machineStatusError?: string | null;
+    machineErrorName?: string;
+    machineErrorFolderName?: string;
     deferOpenDraft?: boolean;
     onClaimImplicitDraft?: (draftId: string, navVersion: number) => void;
     onPickMachine?: (choice: DaemonMachineChoice) => void;
     onEnsureFolder?: (folder: ProjectFolder) => void;
+    onCancelEnsure?: () => void;
     onRetryMachine?: () => void;
+    onSetUpMachineGit?: () => void;
+    onSetUpMachineFolders?: () => void;
+    onDismissMachineError?: () => void;
 }) {
     const root = useRootStore();
     const project = useProjectState();
@@ -123,7 +186,9 @@ export function DraftChat({
     const canSetUpGit =
         repository.status === 'failed' &&
         repository.gitNotInstalled &&
-        root.availableCreateMachines({ ownerOnly: true }).some(machine => machine.daemonId === daemonId);
+        root
+            .availableCreateMachines({ ownerOnly: true, preferredDaemonId: daemonId })
+            .some(machine => machine.daemonId === daemonId);
     const folderHead = useFolderGit(project.id, targetFolderId ?? '', undefined, placeReady && Boolean(targetFolderId));
     const selected = ui.draftWorkspace;
     // The daemon validates an existing path. A stale listing must never send the first message to the main checkout instead.
@@ -283,7 +348,14 @@ export function DraftChat({
                                 waiting:
                                     waiting ??
                                     (ensuringMachine
-                                        ? m.desktop_conversation_preparing_space_on_the_selected_machine()
+                                        ? ensuringFolderName && ensuringMachineName
+                                            ? m.desktop_conversation_preparing_folder_on_machine({
+                                                  folder: ensuringFolderName,
+                                                  name: ensuringMachineName,
+                                              })
+                                            : ensuringMachineName
+                                              ? m.desktop_preparing_space_on_name({ name: ensuringMachineName })
+                                              : m.desktop_conversation_preparing_space_on_the_selected_machine()
                                         : !placeReady
                                           ? m.desktop_connecting_to_devices()
                                           : undefined),
@@ -327,11 +399,17 @@ export function DraftChat({
                                                 choices={machineChoices}
                                                 selectedDaemonId={selectedDaemonId ?? machineChoices[0].daemonId}
                                                 ensuring={Boolean(ensuringMachine)}
-                                                disabled={locked || ui.draftDeviceHasContent}
+                                                ensuringDaemonId={ensuringMachine}
+                                                disabled={locked || ui.draftHasAnnotations}
+                                                disabledReason={
+                                                    ui.draftHasAnnotations && !locked
+                                                        ? m.desktop_conversation_remove_browser_comments_to_switch_device()
+                                                        : undefined
+                                                }
                                                 disableRemoteReason={disableRemoteReason}
                                                 onPick={choice => {
                                                     if (!ui.draft && !ui.chatId && !ui.runId) {
-                                                        openImplicitDraft(choice.isLocal ? null : choice.daemonId);
+                                                        openImplicitDraft();
                                                     }
                                                     onPickMachine(choice);
                                                 }}
@@ -361,12 +439,25 @@ export function DraftChat({
                                                     : undefined) ??
                                                 target?.folder ??
                                                 menuFolders[0];
+                                            const unprovisionedIds =
+                                                isRemote && placeReady && folders.length > 0
+                                                    ? new Set(
+                                                          menuFolders.flatMap((folder, index) => {
+                                                              const matched =
+                                                                  folders.some(f => f.id === folder.id) ||
+                                                                  activeNames.includes(menuNames[index] ?? '');
+                                                              return matched ? [] : [folder.id];
+                                                          })
+                                                      )
+                                                    : undefined;
                                             return (
                                                 <DraftFolderSelect
                                                     folders={menuFolders}
                                                     selectedId={selectedMenuFolder.id}
                                                     missing={missing}
                                                     remoteNoGitIds={remoteNoGitIds}
+                                                    unprovisionedIds={unprovisionedIds}
+                                                    ensuringFolderId={ensuringFolderId}
                                                     isRemoteMachine={isRemote}
                                                     disabled={locked || !placeReady}
                                                     disabledReason={
@@ -385,6 +476,7 @@ export function DraftChat({
                                                             : undefined;
                                                         const resolved = direct ?? byName;
                                                         if (resolved) {
+                                                            onCancelEnsure?.();
                                                             ui.setDraftFolder(
                                                                 resolved.id === mainFolder(project.project).id
                                                                     ? null
@@ -443,9 +535,14 @@ export function DraftChat({
                             }
                         />
                         <MachineErrorBanner
+                            machineName={machineErrorName}
+                            folderName={machineErrorFolderName}
                             error={machineStatusError}
                             busy={Boolean(ensuringMachine)}
                             onRetry={onRetryMachine}
+                            onSetUpGit={onSetUpMachineGit}
+                            onSetUpFolders={onSetUpMachineFolders}
+                            onDismiss={onDismissMachineError}
                         />
                     </ContentColumn>
                 </div>

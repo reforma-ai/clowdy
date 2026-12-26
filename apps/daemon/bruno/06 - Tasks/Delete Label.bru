@@ -1,0 +1,20 @@
+meta {
+  name: Delete Label
+  type: http
+  seq: 16
+}
+
+delete {
+  url: {{baseUrl}}/v1/spaces/:space/labels/:label
+  body: none
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+  label: label-id
+}
+
+docs {
+Member `client` only. Deletes the label and detaches it from all tasks in the Space.
+}

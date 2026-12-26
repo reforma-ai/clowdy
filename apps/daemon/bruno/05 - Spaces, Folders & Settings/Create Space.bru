@@ -1,0 +1,22 @@
+meta {
+  name: Create Space
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/v1/spaces
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "teamId": "{{teamId}}",
+    "name": "Product"
+  }
+}
+
+docs {
+Organization admin (or user creating their canonical `personal: true` Space in their personal Organization).
+}

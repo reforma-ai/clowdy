@@ -1193,13 +1193,13 @@ test('the computer skill suppresses both manuals, preserving results and fallbac
     expect((await fallback.execute('return 7', signal())).text).toContain('Browser JavaScript:');
 });
 
-test('the browser MCP tool omits its guide when the computer skill is available', async () => {
+test('computer_js omits its guide when the computer skill is available', async () => {
     const broker = new BrowserBroker();
     brokers.push(broker);
     const tool = browserTools(broker, { id: 'run-1', chatId: 'chat-1' } as never, undefined, undefined, true)[0]!;
     const result = await tool.execute({ title: 'Result', code: 'return 7' }, signal());
     expect(String(result)).toContain('7');
-    expect(String(result)).not.toContain('Browser JavaScript:');
+    expect(String(result)).not.toContain('Computer JavaScript on macOS:');
 });
 
 test('navigation and actions return useful outcomes when the desktop supplies only metadata', async () => {
@@ -1731,4 +1731,30 @@ test('only automatic navigation thumbnails carry the daemon capture fallback', a
     expect(explicitCapture).toHaveLength(2);
     expect(explicitCapture.every(message => !('navigationThumbnail' in message))).toBe(true);
     await expect(repl.execute('await tab.screenshot({navigationThumbnail:true})', signal())).rejects.toThrow();
+});
+
+test('surfaces safe contract errors from desktop through the REPL while masking unknown strings', async () => {
+    const broker = new BrowserBroker();
+    let nextError = '';
+    const connection: BrowserConnection = {
+        send(message) {
+            if (message.type !== 'action') return;
+            queueMicrotask(() => broker.reply(connection, message.leaseId, message.actionId, undefined, nextError));
+        },
+        close() {},
+    };
+    broker.connect(connection);
+    broker.hello(connection, { type: 'hello', version: BROWSER_CONTRACT_VERSION, actions: [...BROWSER_ACTION_TYPES] });
+    const repl = new BrowserRepl(broker, owner, async () => true);
+    for (const [raw, expected] of [
+        [BROWSER_ERROR.otherChat, BROWSER_ERROR.otherChat],
+        [BROWSER_ERROR.debuggerUnavailable, BROWSER_ERROR.debuggerUnavailable],
+        [BROWSER_ERROR.localAttachmentRequired, BROWSER_ERROR.localAttachmentRequired],
+        [BROWSER_ERROR.optionUnavailable, BROWSER_ERROR.optionUnavailable],
+        [BROWSER_ERROR.dialogOpen, BROWSER_ERROR.dialogOpen],
+        ['https://secret.example/leaked', 'Browser action failed'],
+    ]) {
+        nextError = raw;
+        await expect(repl.execute('await tab.attachSelected()', signal())).rejects.toThrow(expected);
+    }
 });

@@ -6,6 +6,7 @@ import { baseDisplayName } from './baseName';
 import type {
     GitBase,
     GitHubRepo,
+    GitPullRequestInfo,
     GitRemoteResult,
     GitStatus,
     GitSyncProgress,
@@ -153,6 +154,8 @@ export type SyncKind =
     | 'sync'
     | 'pull'
     | 'push'
+    | 'generate'
+    | 'merge'
     | 'update'
     | 'fetch';
 
@@ -250,14 +253,19 @@ export function syncButton(
                 title: PUBLISH_REPOSITORY_TEXT.title,
             };
 
+        const hasConflicts = (status.merging?.conflicts ?? 0) > 0;
         return {
             kind: 'no_origin',
             get label() {
                 return m.desktop_workspace_no_origin_text();
             },
-            line: 'Nothing to sync with',
-            reason: m.desktop_workspace_no_origin_text(),
-            title: m.desktop_git_add_origin_for_sync(),
+            line: hasConflicts ? m.desktop_workspace_resolve_conflicts_first_text() : 'Nothing to sync with',
+            reason: hasConflicts
+                ? m.desktop_workspace_resolve_conflicts_first_text()
+                : m.desktop_workspace_no_origin_text(),
+            title: hasConflicts
+                ? m.desktop_workspace_resolve_conflicts_first_text()
+                : m.desktop_git_add_origin_for_sync(),
         };
     }
 
@@ -285,9 +293,14 @@ export function syncButton(
                       },
                   }
                 : merging && {
-                      line: m.desktop_workspace_merge_in_progress_text(),
+                      line:
+                          merging.conflicts > 0
+                              ? m.desktop_workspace_resolve_conflicts_first_text()
+                              : m.desktop_workspace_merge_in_progress_text(),
                       get title() {
-                          return m.desktop_workspace_complete_or_abort_the_merge_first_text();
+                          return merging.conflicts > 0
+                              ? m.desktop_workspace_resolve_conflicts_first_text()
+                              : m.desktop_workspace_complete_or_abort_the_merge_first_text();
                       },
                   };
 
@@ -355,7 +368,7 @@ export function syncButton(
         const kind = ahead > 0 ? (behind > 0 ? 'sync' : 'push') : 'pull';
         const label =
             kind === 'sync'
-                ? m.desktop_workspace_sync()
+                ? m.desktop_workspace_pull_and_push_commits({ commits: commitsWords(ahead) })
                 : kind === 'push'
                   ? m.desktop_workspace_push_commits({ commits: commitsWords(ahead) })
                   : m.desktop_workspace_pull_commits({ commits: commitsWords(behind) });
@@ -383,6 +396,32 @@ export function syncButton(
             action: 'fetch',
         }
     );
+}
+
+/** Incoming changes take precedence. An unknown nondefault target keeps the normal Sync action. */
+export function syncIntegration(
+    status: GitStatus | undefined,
+    info: Extract<GitPullRequestInfo, { isRepository: true }> | undefined,
+    view: SyncView | undefined,
+    canGenerate: boolean
+): { action: 'generate' | 'merge'; branch: string } | undefined {
+    if (view?.kind !== 'fetch' && view?.kind !== 'push' && view?.kind !== 'publish') return undefined;
+    if (status?.isRepository !== true || status.head.kind !== 'branch') return undefined;
+
+    const { base } = status;
+    const branch = githubBaseName(base);
+    if (!branch || branch === status.head.name || base.state !== 'ready' || base.ahead === 0 || base.behind > 0)
+        return undefined;
+
+    const comparison = info?.comparisonBranch;
+    if (comparison?.name !== branch) return undefined;
+
+    if (comparison.protection === 'unprotected' || comparison.protection === 'local') {
+        return comparison.local ? { action: 'merge', branch } : undefined;
+    }
+    if (canGenerate && (comparison.protection === 'protected' || info?.defaultBranch === branch)) {
+        return { action: 'generate', branch };
+    }
 }
 
 /** A conflict can be reported before the refreshed status reaches the commit section. Successful actions need no separate line. */

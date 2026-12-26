@@ -1,0 +1,19 @@
+meta {
+  name: List Memberships
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/v1/memberships?teamId={{teamId}}
+  body: none
+  auth: inherit
+}
+
+params:query {
+  teamId: {{teamId}}
+}
+
+docs {
+Server admin or Organization admin. Lists memberships and their Space access scopes for `teamId`.
+}

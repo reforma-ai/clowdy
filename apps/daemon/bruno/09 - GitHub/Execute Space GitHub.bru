@@ -1,0 +1,30 @@
+meta {
+  name: Execute Space GitHub
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/v1/spaces/:space/github/execute
+  body: json
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+}
+
+body:json {
+  {
+    "identity": "team",
+    "machineId": "{{machineId}}",
+    "operation": "fetch",
+    "repository": "owner/repo",
+    "chatId": "{{chatId}}",
+    "folderId": "{{folderId}}"
+  }
+}
+
+docs {
+Client principal owning the registered `chatId`. Executes a Team GitHub operation (`clone`, `fetch`, `push`, or `create_pull_request` with `pullRequest` object) on the machine via the backend Git channel.
+}

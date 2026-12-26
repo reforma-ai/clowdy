@@ -1,0 +1,23 @@
+meta {
+  name: Decline Invitation
+  type: http
+  seq: 15
+}
+
+post {
+  url: {{baseUrl}}/v1/invitations/:id/decline
+  body: json
+  auth: inherit
+}
+
+params:path {
+  id: invitation-id
+}
+
+body:json {
+  {}
+}
+
+docs {
+Client principal. Declines a pending invitation by ID.
+}

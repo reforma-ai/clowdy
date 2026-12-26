@@ -43,10 +43,27 @@
     overflow-x: hidden;
 }
 
+.body > section > [role='grid'] {
+    --clowdy-listbox-item-padding-inline: 0;
+}
+
 .top {
     display: flex;
     flex-direction: column;
     gap: var(--spacing-lg);
+}
+
+.titleGroup {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+    min-width: 0;
+}
+
+.parentRow {
+    display: flex;
+    align-items: center;
+    min-width: 0;
 }
 
 .foot {
@@ -54,7 +71,7 @@
     flex-shrink: 0;
     flex-direction: column;
     gap: var(--spacing-md);
-    padding: var(--spacing-lg);
+    padding: var(--spacing-lg) var(--spacing-xl);
     border-top: 1px solid var(--color-surface-border);
 }
 

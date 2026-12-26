@@ -37,12 +37,16 @@ export function ComposerBannerRows({ children }: { children: ReactNode }) {
 /** The list shared by the file and task disclosures. The summary supplies its own scroll area. */
 export function ComposerBannerList({
     label,
+    header,
+    interactive = true,
     onAction,
     children,
     onDragStart,
     listRef,
 }: {
     label: string;
+    header?: ReactNode;
+    interactive?: boolean;
     onAction?: (id: string) => void;
     children: ReactNode;
     onDragStart?: (event: DragEvent<HTMLDivElement>) => void;
@@ -54,6 +58,7 @@ export function ComposerBannerList({
             <GridList
                 aria-label={label}
                 size="sm"
+                interactive={interactive}
                 className={styles.list}
                 onAction={onAction ? key => onAction(String(key)) : undefined}
             >
@@ -65,7 +70,10 @@ export function ComposerBannerList({
     if (variant === 'popover')
         return (
             <CollapsibleMotionContent>
-                <div className={styles.listRows}>{list}</div>
+                <div className={styles.listRows}>
+                    {header && <div className={styles.listNote}>{header}</div>}
+                    {list}
+                </div>
             </CollapsibleMotionContent>
         );
 
@@ -76,6 +84,7 @@ export function ComposerBannerList({
                 containerClass={styles.listScroll}
                 contentClass={styles.listRows}
             >
+                {header && <div className={styles.listNote}>{header}</div>}
                 {list}
             </Scrollable>
         </CollapsibleMotionContent>
@@ -250,7 +259,7 @@ export function ComposerBannerStatus({
 }
 
 interface ComposerBannerHeaderProps extends ButtonProps {
-    summary: ReactNode;
+    summary?: ReactNode;
     expanded: boolean;
     /** A separate control, such as Stop all, that does not toggle the rows. */
     action?: ReactNode;

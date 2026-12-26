@@ -1,7 +1,15 @@
 import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { type ClowdyEvent, LAST_USED, type Project, type ProjectInfo, ROUTES } from '@clowdy/protocol';
+import {
+    type ClowdyEvent,
+    defaultAutopilotPolicy,
+    LAST_USED,
+    type Project,
+    type ProjectInfo,
+    preferencesFromAutopilotPolicy,
+    ROUTES,
+} from '@clowdy/protocol';
 
 import { openDatabase } from '../src/db/connection';
 import { getPersonalProject, listProjects, projectCounts } from '../src/db/projects';
@@ -90,9 +98,9 @@ async function busyProject(name: string) {
     const gate = new GateEngine();
     const h = await setup({}, gate);
     const project = h.openRepo(name);
-    const { task } = h.ok('task.create', { projectId: project.id, title: 'Hold the line' });
+    const { task } = h.fixtureTask({ projectId: project.id, title: 'Hold the line' });
 
-    const { chatId } = h.ok('task.start', { taskId: task.id });
+    const { chatId } = h.startFixture({ taskId: task.id });
     h.ok('chat.setMode', { chatId, mode: 'default' });
     await waitFor(() => gate.isStarted(task.key), 'the agent to start');
 
@@ -172,13 +180,7 @@ describe('the personal space', () => {
         expect(git(folder, 'rev-parse', '--show-toplevel')).toBe(folder);
         expect(git(folder, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('main');
         expect(git(folder, 'rev-list', '--count', 'HEAD')).toBe('1');
-        expect(h.statuses(projects[0].id).map(status => status.name)).toEqual([
-            'To do',
-            'In progress',
-            'Review',
-            'Done',
-            'Canceled',
-        ]);
+        expect(h.statuses(projects[0].id)).toEqual([]);
         expect(upserted(h.events()).map(event => event.projectId)).toEqual([projects[0].id]);
 
         // Opened projects come after it, whatever their own numbers are.
@@ -478,7 +480,18 @@ describe('project.delete', () => {
     /** A project with everything that hangs from one: a chat run by the fake engine (orchestrator and its sub-agents, tasks, links, streams), a task chain, an artifact and files. */
     async function fill(h: Harness, name: string) {
         const project = h.openRepo(name);
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'autopilot' });
+        const { chat } = h.ok('chat.create', {
+            projectId: project.id,
+            mode: 'autopilot',
+        });
+        h.ok('project.update', {
+            projectId: project.id,
+            settings: {
+                autopilotProfiles: {
+                    safe: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')), grill: false },
+                },
+            },
+        });
         const unsent = (await (
             await h.fetch(`/v1/projects/${project.id}/attachments?name=unsent.txt`, {
                 method: 'POST',
@@ -499,24 +512,17 @@ describe('project.delete', () => {
 
         await waitFor(() => h.run(runId).status === 'succeeded', 'the orchestrator to succeed', 8000);
 
-        const first = h.ok('task.create', { projectId: project.id, title: 'First' }).task;
-        const second = h.ok('task.create', {
-            projectId: project.id,
-            title: 'Second',
-            dependsOn: [first.id],
-            chatId: chat.id,
-        }).task;
-        const childId = (
-            h.store.db.query('SELECT id FROM runs WHERE parent_run_id = ? LIMIT 1').get(runId) as { id: string }
-        ).id;
+        const child = h.daemon.services.runs.createNative(h.run(runId), { name: 'Child', summary: 'Inspect' });
+        h.daemon.services.runs.setStatus(child.id, 'succeeded');
+        const childId = child.id;
 
         h.store.db
             .query(
                 'INSERT INTO artifacts (id, project_id, run_id, task_id, kind, title, ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
             )
-            .run(`art_${name}`, project.id, childId, first.id, 'file', 'Notes', 'notes.md', 1);
+            .run(`art_${name}`, project.id, childId, null, 'file', 'Notes', 'notes.md', 1);
 
-        return { project, chat, runId, files: [unsent.id, sent.id], tasks: [first.id, second.id] };
+        return { project, chat, runId, files: [unsent.id, sent.id], tasks: [] };
     }
 
     test('removes the chats, runs, tasks, links, streams, artifacts and files, and leaves the folder and the other projects alone', async () => {
@@ -533,7 +539,10 @@ describe('project.delete', () => {
         // Everything is there to be removed, children of runs and chats of runs included.
         const before = rowsOf(h, doomed.project.id);
 
-        expect(Object.entries(before).filter(([, rows]) => rows === 0)).toEqual([]);
+        expect(before.chats).toBeGreaterThan(0);
+        expect(before.runs).toBeGreaterThan(0);
+        expect(before.artifacts).toBeGreaterThan(0);
+        expect(before.tasks).toBe(0);
         expect(
             (
                 h.store.db
@@ -563,7 +572,7 @@ describe('project.delete', () => {
         expect(Object.values(rowsOf(h, doomed.project.id)).every(rows => rows === 0)).toBe(true);
         expect(count(h, 'runs')).toBe(otherBefore.rows.runs);
         expect(count(h, 'stream_items')).toBe(otherBefore.rows.stream_items);
-        expect(count(h, 'task_statuses')).toBe(2 * 5);
+        expect(count(h, 'task_statuses')).toBe(0);
         expect(rowsOf(h, other.project.id)).toEqual(otherBefore.rows);
         expect(JSON.stringify({ ...projectSnapshot(h.store, other.project.id), cursor: 0 })).toBe(otherBefore.snapshot);
 
@@ -1454,7 +1463,18 @@ describe('project.update', () => {
         expect(reopened.existing).toBeUndefined();
         expect(reopened.project.id).not.toBe(project.id);
 
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'autopilot' });
+        const { chat } = h.ok('chat.create', {
+            projectId: project.id,
+            mode: 'autopilot',
+        });
+        h.ok('project.update', {
+            projectId: project.id,
+            settings: {
+                autopilotProfiles: {
+                    safe: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')), grill: false },
+                },
+            },
+        });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Say hello' });
 
         await waitFor(() => h.run(runId).status === 'succeeded', 'the orchestrator to succeed', 8000);
@@ -1962,7 +1982,7 @@ describe('GET /v1/projects/info', () => {
         rmSync(gone.path, { recursive: true, force: true });
         h.ok('chat.create', { projectId: repo.id });
         h.ok('chat.create', { projectId: repo.id });
-        h.ok('task.create', { projectId: repo.id, title: 'One' });
+        h.fixtureTask({ projectId: repo.id, title: 'One' });
 
         const projects = await info(h);
         const [personalFolder] = folderIds(h.personal.id);
@@ -1992,7 +2012,7 @@ describe('GET /v1/projects/info', () => {
                 },
             ],
             chats: 2,
-            tasks: 1,
+            tasks: 0,
             activeRuns: 0,
         });
         expect(projects[2]).toEqual({
@@ -2119,13 +2139,13 @@ describe('GET /v1/projects/info', () => {
         const { h, gate, project, task } = await busyProject('busy');
 
         expect((await info(h)).find(entry => entry.projectId === project.id)).toMatchObject({
-            tasks: 1,
+            tasks: 0,
             activeRuns: 1,
         });
         gate.release(task.key);
         await waitFor(() => activeRuns(h, project.id) === 0, 'the run to finish');
         expect((await info(h)).find(entry => entry.projectId === project.id)).toMatchObject({
-            tasks: 1,
+            tasks: 0,
             activeRuns: 0,
         });
     });

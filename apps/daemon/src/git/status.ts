@@ -2,10 +2,23 @@ import { readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { MAX_GIT_COMMITS, MAX_GIT_STATUS_ENTRIES } from '@clowdy/protocol';
 
-import { gitAnswer, gitRead, gitRecords } from '../domain/git';
+import { cachedGitRead, gitAnswer, gitRead, gitRecords } from '../domain/git';
 import { unavailable } from '../errors';
+import { TtlCache } from '../lib/cache';
 import { lastFetchedAt } from './lastFetch';
-import { baseOf, rebaseUnderWay, STATUS_TIMEOUT_MS, workingTreeRoot } from './state';
+import { acquirePrivateIndex, resolveGitDirsFast } from './privateIndex';
+import {
+    baseOf,
+    isOnDisk,
+    keptAheadBehind,
+    keptIsMerged,
+    keptMergeBase,
+    type RefsSnapshot,
+    readRefsSnapshot,
+    rebaseUnderWay,
+    STATUS_TIMEOUT_MS,
+    workingTreeRoot,
+} from './state';
 
 import type {
     GitBase,
@@ -59,10 +72,15 @@ export function headCommit(cwd: string): Promise<string | undefined> {
 // biome-ignore lint/suspicious/noControlCharactersInRegex: a ref name may not have control characters
 const NOT_A_REF_NAME = /[\x00-\x20\x7f~^:?*[\\]|\.\.|@\{/;
 
-/** What a branch name resolves to: the ref's short name and the commit it is at. */
+/** What a base resolves to: its short name, exact ref when present, and commit. */
 interface ResolvedRef {
     name: string;
     commit: string;
+    ref?: string;
+}
+
+function resolvedRef(ref: string, commit: string): ResolvedRef {
+    return { name: shortRef(ref), commit, ref };
 }
 
 /**
@@ -71,32 +89,56 @@ interface ResolvedRef {
  * diverged (its own commits are the base's). A name that is a remote branch already (`origin/main`) is taken as it is. A bare name with no local branch is `origin/<name>`.
  * Last, a hash is a commit. The refs are spelled out, `refs/heads/<name>` and `refs/remotes/<name>`, since a tag may be called `main` too.
  */
-export async function resolveRef(cwd: string, name: string): Promise<ResolvedRef | undefined> {
+export async function resolveRef(cwd: string, name: string, refs?: RefsSnapshot): Promise<ResolvedRef | undefined> {
     // Only a name a ref can have: `main~1` or `main^` would be read as a revision, and a name starting with `-` as an option.
     if (name === '' || name.startsWith('-') || NOT_A_REF_NAME.test(name)) return undefined;
 
     if (name.startsWith('refs/')) {
+        if (refs) {
+            if (name.startsWith('refs/heads/')) {
+                const commit = refs.heads.get(name.slice('refs/heads/'.length));
+                if (commit) return resolvedRef(name, commit);
+                if (refs.clean) return undefined;
+            } else if (name.startsWith('refs/remotes/')) {
+                const commit = refs.remotes.get(name.slice('refs/remotes/'.length));
+                if (commit) return resolvedRef(name, commit);
+                if (refs.clean) return undefined;
+            }
+        }
         const commit = await commitAt(cwd, name);
 
-        return commit ? { name: shortRef(name), commit } : undefined;
+        return commit ? resolvedRef(name, commit) : undefined;
     }
 
-    const [local, remote, tracked] = await Promise.all([
-        commitAt(cwd, `refs/heads/${name}`),
-        commitAt(cwd, `refs/remotes/${name}`),
-        commitAt(cwd, `refs/remotes/origin/${name}`),
-    ]);
+    const localRef = `refs/heads/${name}`;
+    const remoteRef = `refs/remotes/${name}`;
+    const trackedRef = `refs/remotes/origin/${name}`;
+    let local: string | undefined;
+    let remote: string | undefined;
+    let tracked: string | undefined;
+
+    if (refs?.clean) {
+        local = refs.heads.get(name);
+        remote = refs.remotes.get(name);
+        tracked = refs.remotes.get(`origin/${name}`);
+    } else {
+        [local, remote, tracked] = await Promise.all([
+            commitAt(cwd, localRef),
+            commitAt(cwd, remoteRef),
+            commitAt(cwd, trackedRef),
+        ]);
+    }
 
     if (local) {
-        if (tracked && (tracked === local || (await isAncestor(cwd, local, tracked))))
-            return { name: `origin/${name}`, commit: tracked };
+        if (tracked && (tracked === local || (await keptIsMerged(cwd, local, tracked))))
+            return resolvedRef(trackedRef, tracked);
 
-        return { name, commit: local };
+        return resolvedRef(localRef, local);
     }
 
-    if (remote) return { name, commit: remote };
+    if (remote) return resolvedRef(remoteRef, remote);
 
-    if (tracked) return { name: `origin/${name}`, commit: tracked };
+    if (tracked) return resolvedRef(trackedRef, tracked);
 
     if (/^[0-9a-f]{7,40}$/i.test(name)) {
         const commit = await commitAt(cwd, name);
@@ -109,7 +151,7 @@ export async function resolveRef(cwd: string, name: string): Promise<ResolvedRef
 
 /** What the comparison of HEAD with the base comes to before anything is counted: the merge base, or why there is none. */
 export type MergeBase =
-    | { state: 'ready'; name: string; commit: string; mergeBase: string; head: string }
+    | (ResolvedRef & { state: 'ready'; mergeBase: string; head: string })
     | Exclude<GitBase, { state: 'ready' }>;
 
 /**
@@ -127,21 +169,30 @@ export async function mergeBaseOf(
 
     if (!head) return { state: 'unborn' };
 
-    const resolve = listing?.resolve ?? ((name: string) => resolveRef(cwd, name));
+    let refsPromise: Promise<RefsSnapshot> | undefined;
+    const loadRefs = () => {
+        refsPromise ??= readRefsSnapshot(cwd);
+        return refsPromise;
+    };
+    const resolve = listing?.resolve ?? (async (name: string) => resolveRef(cwd, name, await loadRefs()));
     const resolveBase = (name: string) => {
         const branch = name.replace(/^(?:refs\/remotes\/)?origin\//, '');
         if (branch === options.localOnly) return resolve(`refs/heads/${branch}`);
         return resolve(options.syncBase ? branch : name);
     };
-    const sharedCommit = (commit: string) => (commit === head ? head : gitAnswer(cwd, ['merge-base', commit, head]));
+    const sharedCommit = (commit: string) => (commit === head ? head : keptMergeBase(cwd, commit, head));
+    const withMergeBase = async (base: ResolvedRef): Promise<MergeBase> => {
+        const mergeBase = await sharedCommit(base.commit);
+        if (mergeBase) return { state: 'ready', ...base, mergeBase, head };
+        // The list of refs names a commit without looking whether the repository has it.
+        if (!(await commitAt(cwd, base.commit))) return { state: 'no_base', name: base.name };
+        return { state: 'no_merge_base', name: base.name, commit: base.commit };
+    };
     const explicit = place.workspace?.comparisonBase;
     if (explicit) {
         const base = await resolveBase(explicit);
         if (!base) return { state: 'no_base', name: explicit };
-        const mergeBase = await sharedCommit(base.commit);
-        return mergeBase
-            ? { state: 'ready', name: base.name, commit: base.commit, mergeBase, head }
-            : { state: 'no_merge_base', name: base.name, commit: base.commit };
+        return withMergeBase(base);
     }
     const asked = [options.base, place.workspace?.base].filter(
         (name): name is string => name !== undefined && name !== ''
@@ -156,7 +207,9 @@ export async function mergeBaseOf(
 
     if (!base) {
         // The folder's own base reads the repository's branches, which a worktree shares with its folder: the place's path is read, so a folder that moved does not matter.
-        const fallback = listing ? listing.defaultBase : await baseOf({ ...place.folder, path: cwd });
+        const fallback = listing
+            ? listing.defaultBase
+            : await baseOf({ ...place.folder, path: cwd }, { refs: await loadRefs() });
 
         if (fallback && !asked.includes(fallback)) base = await resolveBase(fallback);
 
@@ -167,11 +220,7 @@ export async function mergeBaseOf(
         }
     }
 
-    const mergeBase = await sharedCommit(base.commit);
-
-    return mergeBase
-        ? { state: 'ready', name: base.name, commit: base.commit, mergeBase, head }
-        : { state: 'no_merge_base', name: base.name, commit: base.commit };
+    return withMergeBase(base);
 }
 
 /** A read of git that must have an answer to go on: where git said nothing, it did not answer. */
@@ -283,6 +332,10 @@ export async function readCommitDetails(cwd: string, commit: string): Promise<Gi
     return parseCommitRecords(read.stdout, { includeBody: true })[0];
 }
 
+/** Commit list between two full commit OIDs is immutable; cached for 10 minutes. */
+const COMMIT_LOG_KEEP_MS = 10 * 60_000;
+const commitLogReads = new TtlCache<GitCommit[]>({ limit: 512 });
+
 /** How the branch stands against its base: `mergeBaseOf`, with the commits counted and listed when there is a base. */
 export async function readBase(place: Place, options: BaseOptions = {}): Promise<GitBase> {
     const merged = await mergeBaseOf(place, options);
@@ -291,27 +344,30 @@ export async function readBase(place: Place, options: BaseOptions = {}): Promise
 
     const { name, commit, mergeBase, head } = merged;
     const cwd = place.path;
-    const [counts, log] = await Promise.all([
-        gitAnswer(cwd, ['rev-list', '--left-right', '--count', `${commit}...${head}`]),
-        gitRead(
-            cwd,
-            [
-                'log',
-                '-z',
-                '--no-color',
-                '--no-show-signature',
-                `--max-count=${MAX_GIT_COMMITS}`,
-                `--format=${GIT_COMMIT_DETAIL_FORMAT}`,
-                `${commit}..${head}`,
-            ],
-            { parsed: true }
-        ),
+    const [{ behind, ahead }, commits] = await Promise.all([
+        keptAheadBehind(cwd, commit, head),
+        commit === head
+            ? Promise.resolve<GitCommit[]>([])
+            : cachedGitRead(commitLogReads, `${cwd}\0${commit}\0${head}`, async () => {
+                  const log = await gitRead(
+                      cwd,
+                      [
+                          'log',
+                          '-z',
+                          '--no-color',
+                          '--no-show-signature',
+                          `--max-count=${MAX_GIT_COMMITS}`,
+                          `--format=${GIT_COMMIT_DETAIL_FORMAT}`,
+                          `${commit}..${head}`,
+                      ],
+                      { parsed: true }
+                  );
+                  if (!log.ok) throw unavailable('git did not answer');
+                  return { value: parseCommitRecords(log.stdout), keepMs: COMMIT_LOG_KEEP_MS };
+              }),
     ]);
-    const [behind = 0, ahead = 0] = required(counts).split(/\s+/).map(Number);
 
-    if (!log.ok) throw unavailable('git did not answer');
-
-    return { state: 'ready', name, commit, mergeBase, ahead, behind, commits: parseCommitRecords(log.stdout) };
+    return { state: 'ready', name, commit, mergeBase, ahead, behind, commits };
 }
 
 /** What `git status --porcelain=v2 --branch -z` says, before it is made into a `GitStatus`. */
@@ -427,10 +483,139 @@ async function hasOrigin(cwd: string): Promise<boolean> {
     return remotes.ok && remotes.stdout.split('\n').some(name => name.trim() === 'origin');
 }
 
+const STATUS_PORCELAIN_V2_NORMAL = [
+    'status',
+    '--porcelain=v2',
+    '--branch',
+    '-z',
+    '--untracked-files=normal',
+    '--ahead-behind',
+];
+const STATUS_PORCELAIN_V2_ALL = [
+    'status',
+    '--porcelain=v2',
+    '--branch',
+    '-z',
+    '--untracked-files=all',
+    '--ahead-behind',
+];
+const MAX_EXPANDED_UNTRACKED_DIRS = 50;
+
+/**
+ * Runs `status --porcelain=v2 --branch -z --ahead-behind` using `--untracked-files=normal` with a private index copy
+ * so git's `UNTR` untracked cache stays active (git disables `UNTR` under `--untracked-files=all`, turning a 95 ms
+ * read on a 68k-file tree into 380 ms). When any untracked directories (`? dir/`) are reported, only those directories
+ * are expanded with `git ls-files --others --exclude-standard -z` so the returned entries match `--untracked-files=all`.
+ */
+async function readStatusRecords(cwd: string) {
+    const lease = await acquirePrivateIndex(cwd);
+    let read;
+    if (lease) {
+        let failed = false;
+        try {
+            read = await gitRecords(cwd, [...lease.configArgs, ...STATUS_PORCELAIN_V2_NORMAL], {
+                maxRecords: STATUS_RECORDS,
+                timeoutMs: STATUS_TIMEOUT_MS,
+                parsed: true,
+                env: lease.env,
+            });
+            if (!read.ok || !lease.intact()) {
+                failed = true;
+                if (!read.ok && read.reason !== 'failed') return read;
+                read = undefined;
+            }
+        } finally {
+            lease.release(failed);
+        }
+        if (!read) await lease.invalidate();
+    }
+
+    if (!read) {
+        read = await gitRecords(cwd, STATUS_PORCELAIN_V2_ALL, {
+            maxRecords: STATUS_RECORDS,
+            timeoutMs: STATUS_TIMEOUT_MS,
+            parsed: true,
+        });
+        return read;
+    }
+
+    if (read.truncated) return read;
+
+    const untrackedDirs: string[] = [];
+    for (const record of read.records) {
+        if (record.startsWith('? ') && record.endsWith('/')) {
+            untrackedDirs.push(record.slice(2));
+        }
+    }
+    if (untrackedDirs.length === 0) return read;
+
+    if (untrackedDirs.length > MAX_EXPANDED_UNTRACKED_DIRS) {
+        return gitRecords(cwd, STATUS_PORCELAIN_V2_ALL, {
+            maxRecords: STATUS_RECORDS,
+            timeoutMs: STATUS_TIMEOUT_MS,
+            parsed: true,
+        });
+    }
+
+    let baseEntries = 0;
+    for (let index = 0; index < read.records.length; index++) {
+        const record = read.records[index]!;
+        if (record.startsWith('# ')) continue;
+        if (record.startsWith('2 ')) {
+            baseEntries++;
+            index++;
+            continue;
+        }
+        if (record.startsWith('? ') && record.endsWith('/')) continue;
+        baseEntries++;
+    }
+    const remaining = Math.max(1, MAX_GIT_STATUS_ENTRIES + 1 - baseEntries);
+    const expanded = await gitRecords(
+        cwd,
+        // The names are taken as they are: a folder may be called `:x` or `[a]`, which is a pattern to git.
+        ['--literal-pathspecs', 'ls-files', '--others', '--exclude-standard', '-z', '--', ...untrackedDirs],
+        {
+            maxRecords: remaining,
+            timeoutMs: STATUS_TIMEOUT_MS,
+            parsed: true,
+        }
+    );
+    if (!expanded.ok) {
+        return gitRecords(cwd, STATUS_PORCELAIN_V2_ALL, {
+            maxRecords: STATUS_RECORDS,
+            timeoutMs: STATUS_TIMEOUT_MS,
+            parsed: true,
+        });
+    }
+
+    const byDir = new Map<string, string[]>(untrackedDirs.map(dir => [dir, []]));
+    for (const path of expanded.records) {
+        for (const dir of untrackedDirs) {
+            if (path === dir || path.startsWith(dir)) {
+                byDir.get(dir)!.push(path);
+                break;
+            }
+        }
+    }
+    const merged: string[] = [];
+    for (const record of read.records) {
+        if (record.startsWith('? ') && record.endsWith('/')) {
+            const list = byDir.get(record.slice(2));
+            if (list) {
+                for (const path of list) merged.push(`? ${path}`);
+                continue;
+            }
+        }
+        merged.push(record);
+    }
+
+    return { ok: true as const, records: merged, truncated: expanded.truncated };
+}
+
 /**
  * What git says of a place (`GET /v1/projects/:id/git/status`): its branch and upstream, its uncommitted files (one `status --porcelain=v2 --branch -z
  * --untracked-files=all`, read as it comes and stopped at `MAX_GIT_STATUS_ENTRIES` entries), how far it is from its base (`readBase`) and when the repository last fetched
- * (`lastFetchedAt`, the time of a file). Nothing is fetched, and the index is not locked. A place that is not the root of a working tree is `isRepository: false`; a git that does not answer is `unavailable`.
+ * (`lastFetchedAt`, the time of a file). Nothing is fetched, and the user's index is not locked. A place that is not the root of a working tree is `isRepository: false`; a git that does not answer is `unavailable`.
  */
 export async function placeStatus(place: Place, options: BaseOptions = {}): Promise<GitStatus> {
     const cwd = place.path;
@@ -438,11 +623,7 @@ export async function placeStatus(place: Place, options: BaseOptions = {}): Prom
     if (!(await workingTreeRoot(cwd))) return { isRepository: false };
 
     const [status, origin, base, fetched, merging] = await Promise.all([
-        gitRecords(cwd, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all', '--ahead-behind'], {
-            maxRecords: STATUS_RECORDS,
-            timeoutMs: STATUS_TIMEOUT_MS,
-            parsed: true,
-        }),
+        readStatusRecords(cwd),
         hasOrigin(cwd),
         readBase(place, options),
         lastFetchedAt(cwd),
@@ -524,6 +705,17 @@ async function compareMainWorktree(
 
 /** A merge that is in progress, with how many paths are still unmerged and the first line of the message git prepared. Nothing when no merge is. */
 async function mergeUnderWay(cwd: string): Promise<{ conflicts: number; subject?: string } | undefined> {
+    const dirs = await resolveGitDirsFast(cwd);
+    if (dirs) {
+        if (!(await isOnDisk(join(dirs.gitDir, 'MERGE_HEAD')))) return undefined;
+        const [unmerged] = await Promise.all([
+            gitRead(cwd, ['diff', '--name-only', '--diff-filter=U', '-z'], { parsed: true }),
+        ]);
+        const conflicts = unmerged.ok ? unmerged.stdout.split('\0').filter(path => path !== '').length : 0;
+        const subject = mergeSubject(cwd, join(dirs.gitDir, 'MERGE_MSG'));
+        return { conflicts, ...(subject && { subject }) };
+    }
+
     const head = await gitRead(cwd, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']);
 
     if (!head.ok || head.stdout.trim() === '') return undefined;

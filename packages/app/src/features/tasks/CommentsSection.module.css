@@ -1,27 +1,72 @@
-.list {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-xl);
-}
+@reference '@clowdy/styles/rulesets';
 
-/* An agent's name is a link to its run: the author line's weight, with the underline only on hover. */
-.agent {
-    max-width: 100%;
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--color-text);
-    font: inherit;
-    font-weight: 400;
-    cursor: pointer;
-}
+@layer components {
+    .timeline {
+        display: flex;
+        flex-direction: column;
+        gap: var(--spacing-md);
+        min-width: 0;
+    }
 
-.agent:hover {
-    text-decoration: underline;
-    text-underline-offset: 2px;
-}
+    .eventRow {
+        @ruleset typography-text-sm;
 
-.agent:focus-visible {
-    border-radius: var(--radius-xs);
-    outline: var(--spacing-2) solid var(--color-primary-muted-border);
+        display: flex;
+        align-items: center;
+        gap: var(--spacing-sm);
+        min-width: 0;
+        min-height: var(--spacing-24);
+    }
+
+    .eventIconSlot {
+        display: inline-flex;
+        flex-shrink: 0;
+        align-items: center;
+        justify-content: center;
+        width: var(--spacing-24);
+        height: var(--spacing-24);
+    }
+
+    .eventContent {
+        display: flex;
+        align-items: baseline;
+        gap: var(--spacing-xs);
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+    }
+
+    .eventAuthor {
+        display: inline-flex;
+        flex-shrink: 1;
+        max-width: 55%;
+        min-width: 0;
+        font-weight: 500;
+        color: var(--color-text);
+    }
+
+    .eventAction {
+        flex: 0 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        color: var(--color-secondary-muted-text);
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .eventDetail {
+        color: var(--color-secondary-muted-text);
+    }
+
+    .eventTime {
+        @ruleset typography-text-xs;
+
+        flex-shrink: 0;
+        color: var(--color-secondary-muted-text);
+        white-space: nowrap;
+    }
+
+    .commentItem {
+        padding-block: var(--spacing-xs);
+    }
 }

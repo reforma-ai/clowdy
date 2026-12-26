@@ -1,0 +1,28 @@
+meta {
+  name: Put Space Settings
+  type: http
+  seq: 18
+}
+
+put {
+  url: {{baseUrl}}/v1/spaces/:space/settings
+  body: json
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+}
+
+body:json {
+  {
+    "values": {
+      "branchPrefix": "fix/"
+    },
+    "revision": 0
+  }
+}
+
+docs {
+Organization admin only. Replaces Space override settings using compare-and-set `revision`.
+}

@@ -1,0 +1,29 @@
+meta {
+  name: Claim Task
+  type: http
+  seq: 20
+}
+
+post {
+  url: {{baseUrl}}/v1/spaces/:space/tasks/:task/claims
+  body: json
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+  task: {{taskRef}}
+}
+
+headers {
+  x-clowdy-chat: {{chatId}}
+  x-clowdy-run: {{runId}}
+}
+
+body:json {
+  {}
+}
+
+docs {
+Worker principal only. Claims a task for the registered chat in `x-clowdy-chat`. Returns 409 if another live claim exists or the task is Done/Canceled.
+}

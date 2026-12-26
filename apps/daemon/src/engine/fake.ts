@@ -61,7 +61,7 @@ interface CreatedTask {
 }
 
 interface TaskList {
-    tasks: { key: string; category: string }[];
+    tasks: { key: string; status: string }[];
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -231,6 +231,13 @@ class FakeSession implements EngineSession {
             yield* this.say(`Understood, going with: ${answer}.`);
         }
 
+        if (!this.has('task_create')) {
+            yield* this.checkpoint();
+            const summary = `Finished reviewing ${topic}.`;
+            yield* this.say(summary);
+            return summary;
+        }
+
         const { task: groundwork } = yield* this.call<CreatedTask>('task_create', {
             title: `Lay the groundwork for ${topic}`,
             description: 'Prepare the structure the implementation builds on.',
@@ -255,7 +262,7 @@ class FakeSession implements EngineSession {
         }
 
         const { tasks } = yield* this.call<TaskList>('task_list', { all: true, sort: 'number' });
-        const open = tasks.filter(task => task.category !== 'done');
+        const open = tasks.filter(task => task.status.toLowerCase() !== 'done');
         const summary =
             open.length > 0
                 ? `${joinKeys(open.map(task => task.key))} ${open.length > 1 ? 'are' : 'is'} still open.`

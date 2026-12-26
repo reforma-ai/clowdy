@@ -232,11 +232,26 @@ describe('task references', () => {
             { folderId: '', path: 'a.md' },
             { folderId: 'f1', path: '' },
             { folderId: 'f1', path: 'a.md', note: 'x' },
+            { kind: 'url', url: '' },
+            { kind: 'url', url: 'javascript:alert(1)' },
+            { kind: 'url', url: 'https://user:pass@example.com/pr/1' },
+            { kind: 'url', url: 'https://example.com', folderId: 'f1' },
             'a.md',
         ]) {
             expect(
                 commandSchema.safeParse({ ...base, type: 'task.update', taskId: 't1', references: [bad] }).success
             ).toBe(false);
+        }
+
+        for (const good of [
+            { folderId: 'f1', path: 'a.md' },
+            { kind: 'file', folderId: 'f1', path: 'a.md' },
+            { kind: 'url', url: 'https://github.com/reforma-ai/clowdy/pull/42', title: 'PR #42' },
+            { kind: 'url', url: 'https://clowdy.app/docs' },
+        ]) {
+            expect(
+                commandSchema.safeParse({ ...base, type: 'task.update', taskId: 't1', references: [good] }).success
+            ).toBe(true);
         }
     });
 

@@ -2,6 +2,7 @@ import { makeAutoObservable, observable, observableRef, observableShallow, runIn
 
 import { TransportError } from '../daemon/transport';
 import { type BackendTaskExtras, claimRun, type MappedBoard } from '../features/backends/taskMapping';
+import { keepEqual } from '../features/changes/keepEqual';
 import { displayError } from '../shared/i18nDaemon';
 
 import type {
@@ -40,6 +41,17 @@ export const KEY_READS_AT_ONCE = 4;
 
 const chatLinkKey = (link: ChatTaskLink) => `${link.chatId}:${link.taskId}`;
 const runLinkKey = (link: RunTaskLink) => `${link.runId}:${link.taskId}:${link.relation}`;
+
+/** Preserve the collection and its equal rows when a snapshot contains no changes, including its order. */
+function keepMap<K, V>(previous: Map<K, V>, entries: Iterable<readonly [K, V]>): Map<K, V> {
+    const next = new Map<K, V>();
+    for (const [key, value] of entries) next.set(key, keepEqual(previous.get(key), value) as V);
+    const keys = [...previous.keys()];
+    return previous.size === next.size &&
+        [...next].every(([key, value], index) => keys[index] === key && previous.get(key) === value)
+        ? previous
+        : next;
+}
 
 function group<K, V>(items: Iterable<V>, keyOf: (item: V) => K): Map<K, V[]> {
     const groups = new Map<K, V[]>();
@@ -101,6 +113,13 @@ export class ProjectState implements TaskHost {
     commentsRevisions = new Map<TaskId, number>();
     /** Counts the snapshots taken in: after a reload the event feed may have missed comment events, so every task's comments are read again. */
     commentsReload = 0;
+    /**
+     * Durable task timeline events are not in the snapshot: each `task.event.added`, `task.upserted` and `task.deleted` of a task counts here, under that task
+     * (read it with `eventsRevision`).
+     */
+    eventsRevisions = new Map<TaskId, number>();
+    /** Counts snapshots and board refreshes so open timelines re-read events after any missed stream events. */
+    eventsReload = 0;
     /** Bumped on `chat.pullRequests.changed` events so sidebars and summaries reload chat-linked PRs. */
     chatPullRequestsRevisions = new Map<ChatId, number>();
     chatPullRequestsReload = 0;
@@ -136,6 +155,8 @@ export class ProjectState implements TaskHost {
     #snapshots = 0;
     /** The keys the daemon was asked about and gave nothing to show (no such task, a read that failed, a task that is not archived), so they are not asked again until a snapshot is taken in. Plain, bounded. */
     readonly #unresolvedKeys = new Set<string>();
+    /** Changes when the unresolved keys may be asked again. A snapshot that says nothing new keeps every object the window draws from, so this is what draws those keys again. */
+    keysRevision = 0;
 
     constructor(
         readonly transport: Transport,
@@ -156,6 +177,7 @@ export class ProjectState implements TaskHost {
             chatTaskLinks: observableShallow,
             runTaskLinks: observableShallow,
             commentsRevisions: observableShallow,
+            eventsRevisions: observableShallow,
             chatPullRequestsRevisions: observableShallow,
             backendExtras: observableShallow,
             source: observableRef,
@@ -201,14 +223,20 @@ export class ProjectState implements TaskHost {
     }
 
     applySnapshot(snapshot: ProjectSnapshot): void {
-        this.project = snapshot.project;
-        this.chats = new Map(snapshot.chats.map(chat => [chat.id, chat]));
+        this.project = keepEqual(this.project, snapshot.project);
+        this.chats = keepMap(
+            this.chats,
+            snapshot.chats.map(chat => [chat.id, chat] as const)
+        );
 
         // A Space of a backend has its tasks, statuses and labels from the backend's board: the daemon's own are not shown.
         if (!this.source) {
-            this.statuses = snapshot.statuses;
-            this.labels = snapshot.labels;
-            this.tasks = new Map(snapshot.tasks.map(task => [task.id, task]));
+            this.statuses = keepEqual(this.statuses, snapshot.statuses);
+            this.labels = keepEqual(this.labels, snapshot.labels);
+            this.tasks = keepMap(
+                this.tasks,
+                snapshot.tasks.map(task => [task.id, task] as const)
+            );
             // A task that is on the board is not archived any more, whatever the memory says: it was restored while the feed was away.
             snapshot.tasks.forEach(task => this.archivedKnown.delete(task.id));
             this.#taskIdsByKey.replace(
@@ -218,15 +246,26 @@ export class ProjectState implements TaskHost {
 
         this.archiveRevision++;
         // The feed may have missed what makes a key a task now, and a daemon that failed may be back: every key is asked again when something shows it.
+        if (this.#unresolvedKeys.size > 0) this.keysRevision++;
         this.#unresolvedKeys.clear();
         this.#snapshots++;
-        this.runs = new Map(snapshot.runs.map(run => [run.id, run]));
-        this.chatTaskLinks = new Map(snapshot.chatTaskLinks.map(link => [chatLinkKey(link), link]));
-        this.runTaskLinks = new Map(snapshot.runTaskLinks.map(link => [runLinkKey(link), link]));
+        this.runs = keepMap(
+            this.runs,
+            snapshot.runs.map(run => [run.id, run] as const)
+        );
+        this.chatTaskLinks = keepMap(
+            this.chatTaskLinks,
+            snapshot.chatTaskLinks.map(link => [chatLinkKey(link), link] as const)
+        );
+        this.runTaskLinks = keepMap(
+            this.runTaskLinks,
+            snapshot.runTaskLinks.map(link => [runLinkKey(link), link] as const)
+        );
         this.cursor = snapshot.cursor;
         this.status = 'ready';
         this.error = '';
         this.commentsReload++;
+        this.eventsReload++;
         this.chatPullRequestsReload++;
         this.onSnapshot?.(snapshot);
 
@@ -317,6 +356,7 @@ export class ProjectState implements TaskHost {
                     this.archiveRevision++;
                 }
 
+                this.#bumpEvents(data.task.id);
                 break;
             case 'task.deleted': {
                 // A task that is not on the board is in the archive, or nowhere.
@@ -329,6 +369,7 @@ export class ProjectState implements TaskHost {
                 this.#forgetKey(deleted);
                 this.#dropLinks(link => link.taskId === data.taskId);
                 this.#bumpComments(data.taskId);
+                this.#bumpEvents(data.taskId);
                 break;
             }
             case 'task.attachment.upserted':
@@ -342,6 +383,9 @@ export class ProjectState implements TaskHost {
                 break;
             case 'task.comment.deleted':
                 this.#bumpComments(data.taskId);
+                break;
+            case 'task.event.added':
+                this.#bumpEvents(data.event.taskId);
                 break;
             case 'chat.pullRequests.changed':
                 this.#bumpChatPullRequests(data.chatId);
@@ -393,13 +437,17 @@ export class ProjectState implements TaskHost {
         }
     }
 
-    /** The board of the backend, taken in whole. A task whose revision did not move stays the object it was, so what shows it does not draw again. */
-    applyBoard(board: MappedBoard): void {
+    /**
+     * The board of the backend, taken in whole. A task whose revision did not move stays the object it was, so what shows it does not draw again.
+     * `isRead` is off when this window changed the board it had: what is beside the board has not moved then.
+     */
+    applyBoard(board: MappedBoard, { isRead = true }: { isRead?: boolean } = {}): void {
         if (JSON.stringify(board.statuses) !== JSON.stringify(this.statuses)) this.statuses = board.statuses;
 
         if (JSON.stringify(board.labels) !== JSON.stringify(this.labels)) this.labels = board.labels;
 
         const ids = new Set(board.tasks.map(task => task.id));
+        let hasMoved = false;
         for (const task of board.tasks) {
             const extras = board.extras.get(task.id)!;
             const held = this.backendExtras.get(task.id);
@@ -408,7 +456,8 @@ export class ProjectState implements TaskHost {
             if (
                 this.tasks.has(task.id) &&
                 held?.revision === extras.revision &&
-                held.assigneeUserId === extras.assigneeUserId
+                held.assigneeUserId === extras.assigneeUserId &&
+                held.pending === extras.pending
             ) {
                 // A claim moves without the task's revision: the extras follow it, and the task stays the object it was.
                 if (JSON.stringify(held.claim) !== JSON.stringify(extras.claim))
@@ -417,6 +466,7 @@ export class ProjectState implements TaskHost {
                 continue;
             }
 
+            hasMoved ||= !this.tasks.has(task.id);
             this.tasks.set(task.id, task);
             this.backendExtras.set(task.id, extras);
             this.#taskIdsByKey.set(task.key, task.id);
@@ -425,41 +475,22 @@ export class ProjectState implements TaskHost {
         for (const task of [...this.tasks.values()]) {
             if (ids.has(task.id)) continue;
 
+            hasMoved = true;
             this.tasks.delete(task.id);
             this.backendExtras.delete(task.id);
             this.#forgetKey(task);
         }
 
         // The comments of a task are read from the backend, and a comment moves the Space's revision without the task's: every read of a board that moved may bring new ones.
-        this.commentsReload++;
-
-        // Archived tasks may change without moving any task on the active board.
-        this.archiveRevision++;
-
-        if ((this.backendOnly || this.#loadId === 0) && this.status !== 'ready') this.status = 'ready';
-    }
-
-    /** A task the backend just answered with (a write of this window), taken in before the next board read brings it. */
-    upsertBackendTask(task: Task, extras: BackendTaskExtras): void {
-        const held = this.backendExtras.get(task.id);
-
-        if (held && held.revision > extras.revision) return;
-
-        // An archived task is off the board and in the archive: the window remembers it for its key.
-        if (task.archivedAt !== undefined) {
-            this.tasks.delete(task.id);
-            this.backendExtras.delete(task.id);
-            this.rememberArchived([task]);
-            this.archiveRevision++;
-
-            return;
+        if (isRead) {
+            this.commentsReload++;
+            this.eventsReload++;
         }
 
-        if (this.archivedKnown.delete(task.id) || !this.tasks.has(task.id)) this.archiveRevision++;
+        // Archived tasks may change without moving any task on the active board.
+        if (isRead || hasMoved) this.archiveRevision++;
 
-        this.tasks.set(task.id, task);
-        this.backendExtras.set(task.id, extras);
-        this.#taskIdsByKey.set(task.key, task.id);
+        if ((this.backendOnly || this.#loadId === 0) && this.status !== 'ready') this.status = 'ready';
     }
 
     /** A task the backend deleted: gone from the board, the archive the window knows and the keys. */
@@ -471,18 +502,8 @@ export class ProjectState implements TaskHost {
         this.archivedKnown.delete(taskId);
         this.#forgetKey(deleted);
         this.#bumpComments(taskId);
+        this.#bumpEvents(taskId);
         this.archiveRevision++;
-    }
-
-    /** A label the backend made or changed, taken in before the next board read brings it. */
-    upsertBackendLabel(label: TaskLabel): void {
-        this.labels = this.labels.some(held => held.id === label.id)
-            ? this.labels.map(held => (held.id === label.id ? label : held))
-            : [...this.labels, label];
-    }
-
-    removeBackendLabel(labelId: string): void {
-        this.labels = this.labels.filter(label => label.id !== labelId);
     }
 
     /**
@@ -500,6 +521,8 @@ export class ProjectState implements TaskHost {
         this.#reading.clear();
         this.commentsRevisions.clear();
         this.commentsReload++;
+        this.eventsRevisions.clear();
+        this.eventsReload++;
         this.archiveRevision++;
         this.statuses = [];
         this.labels = [];
@@ -551,6 +574,10 @@ export class ProjectState implements TaskHost {
 
     #bumpComments(taskId: TaskId): void {
         this.commentsRevisions.set(taskId, (this.commentsRevisions.get(taskId) ?? 0) + 1);
+    }
+
+    #bumpEvents(taskId: TaskId): void {
+        this.eventsRevisions.set(taskId, (this.eventsRevisions.get(taskId) ?? 0) + 1);
     }
 
     #bumpChatPullRequests(chatId: ChatId): void {
@@ -648,7 +675,7 @@ export class ProjectState implements TaskHost {
 
     /**
      * The task a key like `CAR-24` names, on the board or among the archived tasks the window knows: what a mention or a chip resolves a key with. It answers at once, and
-     * for a key it does not know that has the shape of this project's keys it also starts one read of the task from the daemon (`getTaskDetailByKey`), which is how a key
+     * for a key it does not know that has the shape of this project's keys it also starts one read of the task from the Space's backend, which is how a key
      * of an archived task the window never saw becomes a chip: the task is remembered when it is archived, and whatever read the answer through here draws again. Text
      * that is not a key of this project asks nothing, so any code span may be passed.
      */
@@ -656,6 +683,9 @@ export class ProjectState implements TaskHost {
         const held = this.#heldTaskOfKey(key);
 
         if (held) return held;
+
+        // Read for the redraw: a key that is text now is asked again once this changes.
+        void this.keysRevision;
 
         if (
             this.#mayBeKey(key) &&
@@ -718,7 +748,9 @@ export class ProjectState implements TaskHost {
         const source = this.source;
 
         try {
-            const task = source ? await source.task(key) : (await this.transport.getTaskDetailByKey(this.id, key)).task;
+            const task = source
+                ? await source.task(key)
+                : (await this.transport.getTaskDetailByKey?.(this.id, key))?.task;
 
             // A Space linked or unlinked meanwhile: the answer is of the store the project no longer shows.
             if (task && task.projectId === this.id && source === this.source) this.rememberArchived([task]);
@@ -746,7 +778,7 @@ export class ProjectState implements TaskHost {
     }
 
     /**
-     * The task for an id the board does not hold: an archived one, read from the daemon (`getTaskDetail`) and remembered, or the one the window knows. Resolves to
+     * The task for an id the board does not hold: an archived one, read from the Space's backend and remembered, or the one the window knows. Resolves to
      * `undefined` when the daemon has no such task, or it belongs to another project, and rejects for any other failure. A task the daemon has that is not archived
      * is returned and not remembered: the board has it, or is about to (the event can come after the reply that made it).
      */
@@ -773,7 +805,7 @@ export class ProjectState implements TaskHost {
         const source = this.source;
 
         try {
-            const task = source ? await source.task(taskId) : (await this.transport.getTaskDetail(taskId)).task;
+            const task = source ? await source.task(taskId) : (await this.transport.getTaskDetail?.(taskId))?.task;
 
             if (!task || task.projectId !== this.id || source !== this.source) return undefined;
 
@@ -803,6 +835,13 @@ export class ProjectState implements TaskHost {
      */
     commentsRevision(taskId: TaskId): number {
         return this.commentsReload + (this.commentsRevisions.get(taskId) ?? 0);
+    }
+
+    /**
+     * A number that differs whenever the durable timeline events of the task may have changed (`task.event.added`, `task.upserted`, `task.deleted`, or a reload).
+     */
+    eventsRevision(taskId: TaskId): number {
+        return this.eventsReload + (this.eventsRevisions.get(taskId) ?? 0);
     }
 
     chatPullRequestsRevision(chatId: ChatId): number {

@@ -1240,11 +1240,11 @@ describe('the rows of the environment', () => {
         expect(document.querySelector('input[placeholder="Filter branches"]')).toBeNull();
     });
 
-    it('offers the compact comparison picker at the default base', async () => {
+    it('shows just the current branch at the default base', async () => {
         await start({ chat: CHECKOUT_CHAT_ID });
         await open();
         expect(rowIn('Source control', 'Current branch: main')).not.toBeNull();
-        expect(rowIn('Source control', 'Comparison base: main')).not.toBeNull();
+        expect(rowIn('Source control', 'Comparison base: main')).toBeNull();
         expect(text('Source control')).not.toContain('is up to date');
     });
 
@@ -1594,14 +1594,15 @@ describe('the rows of the changes group', () => {
         expect(block('Commits').querySelector('[role="row"]')).toBe(uncommittedRow('3+'));
         expect(block('Source control').querySelector('[data-sync="push"]')).not.toBeNull();
 
-        // Checks that fail on the open pull request are what the rail's first line says, and Info's changes say it in the same words.
+        // Checks that fail on the open pull request are what the rail's first line says, and Info's PR row shows the failure without duplicating a warning under Sync.
         await start({ undrawn: true });
         await drawBoth(FIXTURE_WORKSPACE_CHAT_ID);
         await open();
         await vi.waitFor(() => expect(railLines()).toContain('3 uncommitted files'));
 
         expect(railLines()).toEqual(['Checks are failing on #128', '3 uncommitted files']);
-        expect(text('Source control')).toContain('Checks are failing on #128');
+        expect(block('Source control').querySelector('[role="row"][aria-label*="1 failed"]')).not.toBeNull();
+        expect(text('Source control')).not.toContain('Checks are failing on #128');
 
         // A pull request that only stands open has its line, `Draft pull request #54, checks are running`, in the pull requests group as a row of its own: the changes do not say it twice.
         await start({
@@ -1775,7 +1776,11 @@ describe('the context row', () => {
 
         expect(row).not.toBeNull();
         expect(row.hasAttribute('disabled') || row.getAttribute('aria-disabled') === 'true').toBe(true);
-        expect(text('Context usage')).toContain('Summary queued');
+        expect(text('Context usage')).not.toContain('Summary queued');
+
+        const action = block('Context usage').querySelector<HTMLElement>('[role="button"][aria-disabled="true"]')!;
+        await act(async () => action.focus());
+        await vi.waitFor(() => expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Summary queued'));
 
         await press(row);
 
@@ -1801,6 +1806,76 @@ describe('the context row', () => {
 
         expect(rowIn('Context usage', 'Compact context')).toBeNull();
         expect(text('Context usage')).not.toContain("This agent can't summarize the context");
+    });
+
+    it('shows live run duration in Context usage heading and ticks until finished', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+            const now = new Date(2026, 10, 17, 14, 0, 0).getTime();
+            vi.setSystemTime(now);
+            await start({
+                tweak: data => {
+                    compacts(true)(data);
+                    placeOf(data, FIXTURE_WORKSPACE_CHAT_ID).runTiming = { startedAt: now - 125_000 };
+                },
+            });
+            await store.refreshAgents();
+            await draw(FIXTURE_WORKSPACE_CHAT_ID);
+            await open();
+
+            const badge = () => block('Context usage').querySelector<HTMLElement>('[aria-label^="Current run:"]')!;
+            expect(badge().textContent).toBe('2m 05s');
+            expect(badge().getAttribute('aria-label')).toBe('Current run: 2m 05s');
+
+            await act(async () => {
+                vi.advanceTimersByTime(5_000);
+            });
+            expect(badge().textContent).toBe('2m 10s');
+
+            await act(async () => {
+                badge().focus();
+            });
+            await vi.waitFor(() =>
+                expect(document.querySelector('[role="tooltip"]')?.textContent).toMatch(/^Running since /)
+            );
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('shows completed run duration in Context usage heading and falls back when context is absent', async () => {
+        const startedAt = new Date(2026, 10, 17, 14, 0, 0).getTime();
+        const endedAt = startedAt + 3_900_000;
+        await start({
+            tweak: data => {
+                compacts(true)(data);
+                placeOf(data, FIXTURE_WORKSPACE_CHAT_ID).runTiming = { startedAt, endedAt };
+            },
+        });
+        await store.refreshAgents();
+        await draw(FIXTURE_WORKSPACE_CHAT_ID);
+        await open();
+
+        const badge = block('Context usage').querySelector<HTMLElement>('[aria-label^="Last run:"]')!;
+        expect(badge.textContent).toBe('1h 05m');
+        await act(async () => badge.focus());
+        await vi.waitFor(() => expect(document.querySelector('[role="tooltip"]')?.textContent).toMatch(/^Ran from /));
+
+        // Without context (e.g. Cursor), the footer still shows the compact run duration row.
+        await start({
+            tweak: data => {
+                const run = data.runs.find(
+                    candidate => candidate.id === placeOf(data, FIXTURE_WORKSPACE_CHAT_ID).orchestratorRunId
+                )!;
+                delete run.context;
+                placeOf(data, FIXTURE_WORKSPACE_CHAT_ID).runTiming = { startedAt, endedAt };
+            },
+        });
+        await draw(FIXTURE_WORKSPACE_CHAT_ID);
+        await open();
+
+        expect(block('Context usage')).toBeNull();
+        expect(block('Last run').textContent).toContain('1h 05m');
     });
 });
 

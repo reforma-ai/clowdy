@@ -1,0 +1,31 @@
+meta {
+  name: Register Machine Chat
+  type: http
+  seq: 36
+}
+
+put {
+  url: {{baseUrl}}/v1/spaces/:space/machine-chats/:chat
+  body: json
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+  chat: {{chatId}}
+}
+
+headers {
+  ~x-clowdy-chat-owner: {{userId}}
+}
+
+body:json {
+  {
+    "projectId": "project-id",
+    "runStatus": "idle"
+  }
+}
+
+docs {
+Worker principal only. Registers or updates a native chat in `machine_chats` before claiming or linking tasks.
+}

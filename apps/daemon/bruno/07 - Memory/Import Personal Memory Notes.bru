@@ -1,0 +1,28 @@
+meta {
+  name: Import Personal Memory Notes
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/v1/memory/import
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "notes": [
+      {
+        "name": "reply-style",
+        "description": "Concise engineering replies",
+        "type": "feedback",
+        "body": "Keep responses concise and factual."
+      }
+    ]
+  }
+}
+
+docs {
+Bulk-imports personal memory notes without overwriting existing names.
+}

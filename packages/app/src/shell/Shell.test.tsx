@@ -1,11 +1,16 @@
 // @vitest-environment happy-dom
+import { Modal } from '@clowdy/components/Modal';
+import { plainTextToDoc } from '@clowdy/components/RichInput';
 import * as m from '@clowdy/i18n/messages';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createFixtureData, FIXTURE_PERSONAL_PROJECT_ID } from '../daemon/fixtureData';
 import { FixtureTransport } from '../daemon/fixtureTransport';
 import { spaceSwitcher } from '../features/agents/spaceSwitcherPreference';
+import { Backends } from '../features/backends/backendsStore';
+import { CLOUD_IN, CLOUD_OUT, mockBackends, ok, refused } from '../features/backends/testing';
 import { railLabels } from '../features/sidePanel/railLabelsPreference';
 import { RootStore, RootStoreProvider } from '../stores';
 import { Shell } from './Shell';
@@ -143,5 +148,146 @@ describe('Shell loading rail reservation', () => {
         const main = container.querySelector('main')!;
         expect(main.hasAttribute('data-reserve-rails')).toBe(false);
         expect(main.hasAttribute('data-leading-rail-reserved')).toBe(false);
+    });
+});
+
+describe('First Space invitation through Shell', () => {
+    let stop: (() => void) | undefined;
+    const offer = () => container.querySelector('[data-testid="first-space-offer"]');
+    const press = (id: string) =>
+        act(async () => container.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!.click());
+    const render = () =>
+        act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={store}>
+                    <Shell />
+                </RootStoreProvider>
+            );
+        });
+    const personal = { id: 's_personal', teamId: 't1', name: 'Personal', personal: true };
+
+    async function open({
+        spaces = [personal],
+        signedIn = true,
+        failed = false,
+        cloudOnly = false,
+        existingChat = false,
+    } = {}) {
+        vi.stubGlobal('desktop', { platform: 'darwin', onFindCommand: () => () => undefined });
+        const data = createFixtureData();
+        data.projects = data.projects.filter(project => project.personal);
+        if (existingChat) data.chats[0]!.projectId = FIXTURE_PERSONAL_PROJECT_ID;
+        const transport = new FixtureTransport({ data });
+        const backends = new Backends();
+        const bridge = mockBackends([signedIn ? CLOUD_IN : CLOUD_OUT], {
+            'GET /v1/spaces': failed ? refused('unavailable') : ok(spaces),
+            'GET /v1/teams': ok([{ id: 't1', name: 'Personal', role: 'admin' }]),
+        });
+        const started = backends.start(bridge, transport);
+        stop = started.stop;
+        await started.loaded;
+        store = new RootStore(transport, { backends, cloudOnly });
+        await store.load();
+        await store.refreshSharedSpaces();
+        await render();
+        return { bridge, backends };
+    }
+
+    beforeEach(() => localStorage.clear());
+    afterEach(async () => {
+        for (const modal of Modal.opened) await modal.close(false);
+        stop?.();
+        stop = undefined;
+        localStorage.clear();
+        vi.restoreAllMocks();
+    });
+
+    it('offers creation without leaving Personal and opens the existing form on request', async () => {
+        await open();
+        const selected = store.selectedProjectId;
+        expect(offer()).not.toBeNull();
+        expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+        await press('first-space-create');
+        expect(document.body.querySelector('[role="dialog"] form')).not.toBeNull();
+        expect(store.selectedProjectId).toBe(selected);
+    });
+
+    it('remembers dismissal after remount and keeps it scoped to the signed-in account', async () => {
+        const { bridge } = await open();
+        await press('first-space-dismiss');
+        await act(async () => reactRoot.render(null));
+        await render();
+        expect(offer()).toBeNull();
+        await act(async () => bridge.send([{ ...CLOUD_IN, user: { ...CLOUD_IN.user!, id: 'another-user' } }]));
+        expect(offer()).not.toBeNull();
+        expect(store.selectedProjectId).toBe(FIXTURE_PERSONAL_PROJECT_ID);
+    });
+
+    it.each([
+        { scenario: 'signed out', signedIn: false },
+        { scenario: 'a failed Space directory read', failed: true },
+        {
+            scenario: 'another Space on the account',
+            spaces: [personal, { id: 's2', teamId: 't1', name: 'Product', personal: false }],
+        },
+        { scenario: 'a web workspace', cloudOnly: true },
+        { scenario: 'existing work in Personal', existingChat: true },
+    ])('does not offer creation for $scenario', async options => {
+        await open(options);
+        expect(offer()).toBeNull();
+    });
+
+    it('waits for a successful Space directory read before offering creation', async () => {
+        const { bridge } = await open({ signedIn: false });
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        const request = bridge.request.getMockImplementation()!;
+        bridge.request.mockImplementation(async input => {
+            if (input.path === '/v1/spaces') await gate;
+            return request(input);
+        });
+        await act(async () => bridge.send([CLOUD_IN]));
+        expect(offer()).toBeNull();
+        await act(async () => release());
+        expect(offer()).not.toBeNull();
+    });
+
+    it('withdraws the offer while focus refreshes Spaces added elsewhere', async () => {
+        const { bridge } = await open();
+        expect(offer()).not.toBeNull();
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        const request = bridge.request.getMockImplementation()!;
+        bridge.request.mockImplementation(async input => {
+            if (input.path !== '/v1/spaces') return request(input);
+            await gate;
+            return ok([personal, { id: 's2', teamId: 't1', name: 'Product', personal: false }]);
+        });
+
+        await act(async () => window.dispatchEvent(new Event('focus')));
+        expect(offer()).toBeNull();
+        await act(async () => release());
+        expect(offer()).toBeNull();
+        expect(store.selectedProjectId).toBe(FIXTURE_PERSONAL_PROJECT_ID);
+        expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    });
+
+    it('leaves a draft intact when the account becomes eligible', async () => {
+        const { bridge } = await open({ signedIn: false });
+        const ui = store.projectUi(FIXTURE_PERSONAL_PROJECT_ID);
+        act(() => {
+            ui.openDraft([]);
+            ui.newChatDrafts.updateDoc(ui.draftId!, plainTextToDoc('Keep my work'));
+        });
+        const draftId = ui.draftId;
+        await act(async () => bridge.send([CLOUD_IN]));
+        expect(offer()).toBeNull();
+        expect(ui.draftId).toBe(draftId);
+        expect(ui.newChatDrafts.get(draftId!)?.doc).toEqual(plainTextToDoc('Keep my work'));
+        expect(document.body.querySelector('[role="dialog"]')).toBeNull();
     });
 });

@@ -1,6 +1,6 @@
 import * as m from '@clowdy/i18n/messages';
 
-import { useProjectState, useRootStore } from '../../stores';
+import { useProjectState } from '../../stores';
 import { SourceControl } from '../changes/SourceControl';
 import { useFolderGit } from '../openWith';
 import styles from './SummaryChanges.module.css';
@@ -21,7 +21,6 @@ const WORDS: SummaryWords = {
 };
 
 export function SummaryChanges({ git, chatId, pickerKey }: { git: SummaryGit; chatId?: ChatId; pickerKey: string }) {
-    const root = useRootStore();
     const project = useProjectState();
     const close = useCloseSummary();
     const { facts, place } = git;
@@ -35,14 +34,9 @@ export function SummaryChanges({ git, chatId, pickerKey }: { git: SummaryGit; ch
             git={folderGit}
             projectId={project.id}
             chatId={chatId}
-            className={styles.sourceControl}
             fallback={note && <div className={styles.note}>{note}</div>}
             pickerKey={pickerKey}
             onPullRequestOpen={close}
-            onProblemPress={() => {
-                root.ui.forProject(project.id).openSidePanelTab('changes');
-                close();
-            }}
         />
     );
 }

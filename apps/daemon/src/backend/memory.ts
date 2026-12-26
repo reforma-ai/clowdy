@@ -241,6 +241,15 @@ export class BackendMemory {
         );
         return inserted ? row : null;
     }
+    async writeScope(
+        tx: BackendTransaction,
+        principal: BackendPrincipal,
+        spaceId: BackendSpaceId | null,
+        execution: BackendExecution = {}
+    ): Promise<string> {
+        const subject = await this.subject(tx, principal, spaceId, execution, true);
+        return `${subject.scope}:${subject.subjectId}`;
+    }
     async list(
         tx: BackendTransaction,
         principal: BackendPrincipal,

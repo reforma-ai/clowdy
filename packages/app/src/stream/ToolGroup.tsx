@@ -60,13 +60,14 @@ export interface ToolGroupProps {
     items: StreamItem[];
     /** This group is at the end of the stream while the agent is working. */
     live?: boolean;
+    showWorkingPlaceholder?: boolean;
 }
 
 /**
  * A run of tool calls, and the thoughts between them, behind one line that says what the calls did (`Ran 18 commands, explored 3 files`), so a turn reads as
  * its phases and not as a list of commands. A closed live group previews the most recent call still running.
  */
-export function ToolGroup({ items, live = false }: ToolGroupProps) {
+export function ToolGroup({ items, live = false, showWorkingPlaceholder = true }: ToolGroupProps) {
     const [open, setOpen] = useState(false);
     const calls = items.flatMap(item => (item.body.kind === 'tool' ? [item.body] : []));
     const running = live && !open ? calls.findLast(call => call.state === 'running') : undefined;
@@ -96,7 +97,7 @@ export function ToolGroup({ items, live = false }: ToolGroupProps) {
                     return item.body.kind === 'reasoning' ? <ReasoningLine key={item.id} body={item.body} /> : null;
                 })}
             </Worked>
-            {live && <WorkingLine tool={running} />}
+            {live && (running || showWorkingPlaceholder) && <WorkingLine tool={running} />}
         </>
     );
 }

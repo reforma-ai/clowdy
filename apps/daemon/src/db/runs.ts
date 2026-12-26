@@ -4,7 +4,7 @@ import { type ActorContext, sqlChatOwnerCondition } from '../actor';
 import { clean, parseJson, toJson } from './json';
 
 import type { Database } from 'bun:sqlite';
-import type { BackgroundItem, Run, RunContext, RunOrigin, RunRole, RunTaskLink, RunUsage } from '@clowdy/protocol';
+import type { BackgroundItem, Run, RunContext, RunOrigin, RunRole, RunUsage, WorkPlan } from '@clowdy/protocol';
 
 interface RunRow {
     id: string;
@@ -34,6 +34,7 @@ interface RunRow {
     usage: string | null;
     context: string | null;
     background: string | null;
+    work_plan: string | null;
     archived_at: number | null;
     created_at: number;
     started_at: number | null;
@@ -88,6 +89,7 @@ const toRun = (row: RunRow): Run =>
             usage: parseJson<RunUsage>(row.usage),
             context: parseJson<RunContext>(row.context),
             background: parseJson<BackgroundItem[]>(row.background),
+            workPlan: parseJson<WorkPlan>(row.work_plan),
             archivedAt: row.archived_at,
             createdAt: row.created_at,
             startedAt: row.started_at,
@@ -167,12 +169,13 @@ export function upsertRun(db: Database, run: Run): void {
     db.query(`
         INSERT INTO runs (id, project_id, parent_run_id, root_run_id, chat_id, role, origin, parent_tool_call_id, can_stop_alone, awaiting_user, name, summary, status,
             status_reason, usage_limit_until, engine, model, effort, fast, session_id, worktree, result, error, failure_code, usage, context, background, archived_at, created_at, started_at, active_since,
-            finished_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            finished_at, work_plan)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET summary = excluded.summary, status = excluded.status, status_reason = excluded.status_reason, usage_limit_until = excluded.usage_limit_until,
             engine = excluded.engine, model = excluded.model, effort = excluded.effort, fast = excluded.fast, session_id = excluded.session_id, worktree = excluded.worktree, result = excluded.result,
             error = excluded.error, failure_code = excluded.failure_code, usage = excluded.usage, context = excluded.context, background = excluded.background,
-            awaiting_user = excluded.awaiting_user, started_at = excluded.started_at, active_since = excluded.active_since, finished_at = excluded.finished_at
+            awaiting_user = excluded.awaiting_user, started_at = excluded.started_at, active_since = excluded.active_since, finished_at = excluded.finished_at,
+            work_plan = excluded.work_plan
     `).run(
         run.id,
         run.projectId,
@@ -205,7 +208,8 @@ export function upsertRun(db: Database, run: Run): void {
         run.createdAt,
         run.startedAt ?? null,
         run.activeSince ?? null,
-        run.finishedAt ?? null
+        run.finishedAt ?? null,
+        toJson(run.workPlan)
     );
 }
 
@@ -312,80 +316,6 @@ export function countRunsWithRole(db: Database, projectId: string, role: RunRole
             .query("SELECT COUNT(*) AS n FROM runs WHERE project_id = ? AND role = ? AND origin IS NOT 'native'")
             .get(projectId, role) as { n: number }
     ).n;
-}
-
-export function listRunTaskLinks(db: Database, projectId: string, actor?: ActorContext): RunTaskLink[] {
-    if (!actor) {
-        return db
-            .query(`
-            SELECT l.run_id AS runId, l.task_id AS taskId, l.relation FROM run_task_links l JOIN runs r ON r.id = l.run_id
-            WHERE r.project_id = ? ORDER BY l.rowid
-        `)
-            .all(projectId) as RunTaskLink[];
-    }
-
-    const owner = sqlChatOwnerCondition(actor, 'c');
-    const cond = actor.owner ? `(c.id IS NULL OR ${owner.sql})` : owner.sql;
-    return db
-        .query(`
-        SELECT l.run_id AS runId, l.task_id AS taskId, l.relation FROM run_task_links l
-        JOIN runs r ON r.id = l.run_id
-        LEFT JOIN runs root ON root.id = r.root_run_id
-        LEFT JOIN chats c ON c.id = COALESCE(r.chat_id, root.chat_id)
-        WHERE r.project_id = ? AND ${cond}
-        ORDER BY l.rowid
-    `)
-        .all(projectId, ...owner.params) as RunTaskLink[];
-}
-
-export function linksOfRun(db: Database, runId: string): RunTaskLink[] {
-    return db
-        .query(
-            'SELECT run_id AS runId, task_id AS taskId, relation FROM run_task_links WHERE run_id = ? ORDER BY rowid'
-        )
-        .all(runId) as RunTaskLink[];
-}
-
-export function linksOfTask(db: Database, taskId: string): RunTaskLink[] {
-    return db
-        .query(
-            'SELECT run_id AS runId, task_id AS taskId, relation FROM run_task_links WHERE task_id = ? ORDER BY rowid'
-        )
-        .all(taskId) as RunTaskLink[];
-}
-
-/** Returns false when the link already existed. */
-export function insertRunTaskLink(db: Database, link: RunTaskLink): boolean {
-    return (
-        db
-            .query('INSERT OR IGNORE INTO run_task_links (run_id, task_id, relation) VALUES (?, ?, ?)')
-            .run(link.runId, link.taskId, link.relation).changes > 0
-    );
-}
-
-export function runIdsOfTask(db: Database, taskId: string, actor?: ActorContext): string[] {
-    if (!actor) {
-        return (
-            db
-                .query('SELECT run_id FROM run_task_links WHERE task_id = ? GROUP BY run_id ORDER BY MIN(rowid)')
-                .all(taskId) as { run_id: string }[]
-        ).map(row => row.run_id);
-    }
-
-    const owner = sqlChatOwnerCondition(actor, 'c');
-    const cond = actor.owner ? `(c.id IS NULL OR ${owner.sql})` : owner.sql;
-    return (
-        db
-            .query(`
-            SELECT l.run_id FROM run_task_links l
-            JOIN runs r ON r.id = l.run_id
-            LEFT JOIN runs root ON root.id = r.root_run_id
-            LEFT JOIN chats c ON c.id = COALESCE(r.chat_id, root.chat_id)
-            WHERE l.task_id = ? AND ${cond}
-            GROUP BY l.run_id ORDER BY MIN(l.rowid)
-        `)
-            .all(taskId, ...owner.params) as { run_id: string }[]
-    ).map(row => row.run_id);
 }
 
 /* ---------------------- Details the protocol does not show ---------------------- */

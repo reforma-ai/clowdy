@@ -2,8 +2,9 @@ import { type ToastContent, toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 
 import { type UndoEntry, type UndoStack, undoStack } from '../../hotkeys/undo';
+import { isProvisionalId, resolveId, resolveIds } from '../backends/backendOutbox';
 import { sendEach } from './commands';
-import { sameReference } from './taskReferences';
+import { isUrlReference, sameReference } from './taskReferences';
 
 import type {
     CommandResult,
@@ -64,6 +65,10 @@ interface Change {
     after: Fields;
 }
 
+/** Whether two references are one and say the same: a link that got another title was changed, and an undo must not take that back. */
+const isUnchanged = (a: TaskReference, b: TaskReference): boolean =>
+    sameReference(a, b) && (!isUrlReference(a) || !isUrlReference(b) || a.title === b.title);
+
 /**
  * A dependency is the same dependency wherever it sits in the list, so only the set counts; references are listed in the order they were added, so their order counts, and
  * a task with none holds nothing where the command says `[]`. A root has no parent, which the task holds as nothing and the command says as `null`: the two are the same value.
@@ -76,9 +81,7 @@ function sameValue(field: Field, a: Fields[Field], b: Fields[Field]): boolean {
         const x = (a ?? []) as TaskReference[];
         const y = (b ?? []) as TaskReference[];
 
-        return (
-            x.length === y.length && x.every((reference, index) => sameReference(reference, y[index] as TaskReference))
-        );
+        return x.length === y.length && x.every((reference, index) => isUnchanged(reference, y[index]));
     }
 
     if (field === 'labelIds') {
@@ -122,7 +125,12 @@ function changeOf(input: TaskUpdate, task: Task | undefined): Change | null {
     }
 
     return Object.keys(after).length > 0
-        ? { taskId: task.id, key: task.key, before: before as Fields, after: after as Fields }
+        ? {
+              taskId: task.id,
+              key: isProvisionalId(task.id) || task.key.endsWith('-new') ? task.title : task.key,
+              before: before as Fields,
+              after: after as Fields,
+          }
         : null;
 }
 
@@ -198,9 +206,15 @@ async function restore(
     changes: readonly Change[],
     label: string
 ): Promise<boolean> {
+    const resolved = changes.map(change => ({
+        ...change,
+        taskId: resolveId(change.taskId),
+        before: resolveIds(change.before),
+        after: resolveIds(change.after),
+    }));
     const holds = (change: Change) => stillHolds(project.tasks.get(change.taskId), change.after);
-    const fresh = changes.filter(holds);
-    const stale = changes.filter(change => !fresh.includes(change));
+    const fresh = resolved.filter(holds);
+    const stale = resolved.filter(change => !fresh.includes(change));
 
     if (stale.length > 0) toast.error({ message: staleMessage(stale, fresh.length > 0) });
 

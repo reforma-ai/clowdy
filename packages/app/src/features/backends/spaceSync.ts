@@ -33,11 +33,14 @@ export function resolveBackendFolderId(
     spaceFolders: readonly BackendFolder[],
     localFolders: readonly ProjectFolder[],
     targetFolderId: string,
-    folderRemoteUrls?: ReadonlyMap<string, string | null>
+    folderRemoteUrls?: ReadonlyMap<string, string | null>,
+    bindings?: ReadonlyMap<string, string>
 ): string | undefined {
     const names = folderNames(localFolders);
     const index = localFolders.findIndex(folder => folder.id === targetFolderId);
     if (index === -1) return spaceFolders.find(folder => folder.id === targetFolderId)?.id;
+    const bound = bindings?.get(localFolders[index]!.path);
+    if (bound) return spaceFolders.find(folder => folder.id === bound)?.id;
     const targetName = names[index] ?? localFolders[index]!.path;
     const remoteUrl = folderRemoteUrls?.get(targetFolderId);
     if (remoteUrl) {
@@ -45,6 +48,25 @@ export function resolveBackendFolderId(
         if (byGit) return byGit.id;
     }
     return spaceFolders.find(folder => folder.name === targetName)?.id;
+}
+
+/** Read persisted identities only: null Git sources ensure discovery never scans home. Fail closed on read errors. */
+export async function spaceFolderBindings(
+    backends: Backends,
+    backendId: string,
+    spaceId: string,
+    folders: readonly BackendFolder[]
+): Promise<Map<string, string>> {
+    const transport = backends.transport;
+    if (!transport?.isLocal) return new Map();
+    const result = await transport.discoverSpaceFolders({
+        backendId,
+        spaceId,
+        folders: folders.map(folder => ({ id: folder.id, git: null })),
+    });
+    return new Map(
+        result.folders.flatMap(folder => (folder.linkedPath ? [[folder.linkedPath, folder.folderId] as const] : []))
+    );
 }
 
 function serializeSync(key: string, work: () => Promise<void>): Promise<void> {
@@ -88,10 +110,23 @@ export function syncLocalSpaceFolders({
                 'GET',
                 `/v1/spaces/${encodeURIComponent(link.spaceId)}/folders`
             );
+            const bindings = await spaceFolderBindings(backends, link.backendId, link.spaceId, existing);
+            const current = backends.connectionOf(connection.id);
+            if (
+                !current ||
+                !isConnected(current) ||
+                current.user?.id !== connection.user?.id ||
+                current.backendId !== connection.backendId ||
+                backends.linkOf(project.id)?.spaceId !== link.spaceId ||
+                backends.linkOf(project.id)?.backendId !== link.backendId
+            )
+                return;
+            const protectedIds = new Set(bindings.values());
             const names = folderNames(project.folders);
             let changed = false;
 
             for (const [index, folder] of project.folders.entries()) {
+                if (bindings.has(folder.path)) continue;
                 const name = names[index] ?? folder.path;
                 const hasCheckedRemote = folderRemoteUrls?.has(folder.id) ?? false;
                 const gitUrl = hasCheckedRemote ? (folderRemoteUrls?.get(folder.id) ?? null) : null;
@@ -99,6 +134,7 @@ export function syncLocalSpaceFolders({
                     (gitUrl ? existing.find(candidate => candidate.git?.url === gitUrl) : undefined) ??
                     existing.find(candidate => candidate.name === name);
 
+                if (match && protectedIds.has(match.id)) continue;
                 if (!match) {
                     const created = await backends.request<BackendFolder>(
                         connection.id,
@@ -125,7 +161,9 @@ export function syncLocalSpaceFolders({
                 const activeNames = new Set(names);
                 for (const removedName of removedFolderNames) {
                     if (activeNames.has(removedName)) continue;
-                    const obsolete = existing.filter(candidate => candidate.name === removedName);
+                    const obsolete = existing.filter(
+                        candidate => candidate.name === removedName && !protectedIds.has(candidate.id)
+                    );
                     for (const folder of obsolete) {
                         await backends.request(
                             connection.id,

@@ -74,13 +74,7 @@ import { streamHistoryChanges, streamItemPage, streamItems } from '../domain/ite
 import { resolvePlace, resolveWorkspacePlace } from '../domain/places';
 import { findProjectIcon } from '../domain/projectIcon';
 import { previewFolderRemoval, projectsInfo, requireProject } from '../domain/projects';
-import { projectSnapshot, rootSnapshot, taskDetail, taskDetailByKey } from '../domain/snapshots';
-import { archivedTasksPage } from '../domain/taskArchive';
-import { uploadTaskAttachment } from '../domain/taskAttachments';
-import { taskCommentsPage } from '../domain/taskComments';
-import { taskDetailWithLocations } from '../domain/taskLocationState';
-import { DEFAULT_LIMIT } from '../domain/taskQuery';
-import { requireTask } from '../domain/tasks';
+import { projectSnapshot, rootSnapshot } from '../domain/snapshots';
 import { workflowRunDetail, workflowRunsPage } from '../domain/workflowRuns';
 import { workspaceRemoval } from '../domain/workspaceRemoval';
 import { projectWorktrees } from '../domain/worktrees';
@@ -89,6 +83,7 @@ import { GitAvatarCache } from '../git/avatar';
 import { placeBranches } from '../git/branches';
 import { placeChanges, placeFile } from '../git/changes';
 import { placeHistory } from '../git/history';
+import { checkRequestDestination } from '../git/pullRequestTarget';
 import { folderHead, forgetTreeReads, projectFolderGit, workingTreeRoot } from '../git/state';
 import { placeStatus } from '../git/status';
 import { checkRevision, checkViewedPath, viewedScopeKey } from '../git/viewed';
@@ -101,6 +96,7 @@ import { folderTrashRoutes } from './folderTrash';
 import { commandResponse, failure, json } from './responses';
 import { serverRoutes } from './servers';
 import { eventStream, gitCloneStream, gitSyncStream, resumeRefusal } from './sse';
+import { commandChangesTrees } from './treeWrites';
 import { worktreeRemovalRoutes } from './worktreeRemoval';
 
 import type {
@@ -112,8 +108,6 @@ import type {
     GitViewedMark,
     Health,
     Project,
-    TaskArchivePage,
-    TaskCommentsPage,
     WorkflowRunDetail,
     WorkflowRunsPage,
 } from '@clowdy/protocol';
@@ -250,15 +244,23 @@ const gitPublishBody = gitRemoteBody.extend({
     namespace: z.string().max(1000).optional(),
 });
 const gitCommitHash = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
+const gitExpectedRepository = z.object({
+    host: z.string().min(1).max(255),
+    owner: z.string().min(1).max(512),
+    name: z.string().min(1).max(255),
+});
 const gitPushBody = gitRemoteBody.extend({
     expectedHead: z.object({ branch: z.string().min(1), commit: gitCommitHash }).optional(),
     syncBase: z.boolean().optional(),
+    expectedRepository: gitExpectedRepository.optional(),
 });
 const gitCreatePullRequestBody = gitRemoteBody.extend({
     branch: z.string().min(1).max(250),
     commit: gitCommitHash,
     base: z.object({ name: z.string().min(1).max(250), commit: gitCommitHash }),
     attribution: z.boolean().optional(),
+    destination: z.literal(true).optional(),
+    expectedRepository: gitExpectedRepository.optional(),
 });
 const gitSyncBase = gitRemoteBody.extend({ branch: z.string().min(1).max(250) });
 const gitSyncBody = z.union([
@@ -781,7 +783,15 @@ export function createRoutes(context: RouteContext): Route[] {
                     context.keepOpen(request);
                 }
 
-                return commandResponse(await executeCommandAsync(services, parsed.data, actorOf(request)));
+                const changes = commandChangesTrees(parsed.data.type);
+
+                if (changes) forgetTreeReads();
+
+                try {
+                    return commandResponse(await executeCommandAsync(services, parsed.data, actorOf(request)));
+                } finally {
+                    if (changes) forgetTreeReads();
+                }
             },
         },
         {
@@ -871,57 +881,11 @@ export function createRoutes(context: RouteContext): Route[] {
         },
         {
             method: 'GET',
-            pattern: /^\/v1\/tasks\/([^/]+)\/detail$/,
-            handle: async (request, _url, [id]) =>
-                json(await taskDetailWithLocations(store, taskDetail(store, id, actorOf(request)))),
-        },
-        // The same answer by a task's key within a project; the key segment is escaped by the client like any other.
-        {
-            method: 'GET',
-            pattern: /^\/v1\/projects\/([^/]+)\/tasks\/([^/]+)\/detail$/,
-            handle: async (request, _url, [id, key]) =>
-                json(await taskDetailWithLocations(store, taskDetailByKey(store, id, key, actorOf(request)))),
-        },
-        {
-            method: 'GET',
-            pattern: /^\/v1\/tasks\/([^/]+)\/comments$/,
-            handle: (request, url, [id]) => {
-                assertProjectAccess(actorOf(request), requireTask(store, id).projectId);
-                const { comments, total, nextCursor } = taskCommentsPage(store, id, {
-                    limit: integerParam(url.searchParams.get('limit'), 'limit', DEFAULT_LIMIT),
-                    cursor: url.searchParams.get('cursor') ?? undefined,
-                });
-
-                return json({
-                    comments,
-                    total,
-                    ...(nextCursor !== undefined && { nextCursor }),
-                } satisfies TaskCommentsPage);
-            },
-        },
-        {
-            method: 'GET',
-            pattern: /^\/v1\/projects\/([^/]+)\/archived-tasks$/,
-            handle: (_request, url, [id]) => {
-                const { tasks, total, nextCursor } = archivedTasksPage(store, id, {
-                    limit: integerParam(url.searchParams.get('limit'), 'limit', DEFAULT_LIMIT),
-                    cursor: url.searchParams.get('cursor') ?? undefined,
-                });
-
-                return json({
-                    tasks,
-                    total,
-                    ...(nextCursor !== undefined && { nextCursor }),
-                } satisfies TaskArchivePage);
-            },
-        },
-        {
-            method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/workflow-runs$/,
             handle: (request, url, [id]) => {
                 const { runs, total, nextCursor } = workflowRunsPage(store, id, {
                     chatId: url.searchParams.get('chatId') ?? undefined,
-                    limit: integerParam(url.searchParams.get('limit'), 'limit', DEFAULT_LIMIT),
+                    limit: integerParam(url.searchParams.get('limit'), 'limit', 25),
                     cursor: url.searchParams.get('cursor') ?? undefined,
                     actor: actorOf(request),
                 });
@@ -1150,8 +1114,22 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/pull-request$/,
-            handle: async (request, url, [id]) =>
-                json(await services.pullRequests.read(gitPlaceOf(id, url, actorOf(request)))),
+            handle: async (request, url, [id]) => {
+                const place = gitPlaceOf(id, url, actorOf(request));
+                const destination = url.searchParams.get('destination') ?? undefined;
+                if (destination !== undefined) await checkRequestDestination(place.path, destination);
+                const info = await services.pullRequests.read(
+                    place,
+                    true,
+                    destination,
+                    url.searchParams.get('destinationFresh') === '1'
+                );
+                return json(
+                    destination !== undefined && info.isRepository && !info.requestDestination
+                        ? { ...info, requestDestination: { name: destination } }
+                        : info
+                );
+            },
         },
         {
             method: 'GET',
@@ -1604,7 +1582,7 @@ export function createRoutes(context: RouteContext): Route[] {
                         const remote = services.gitRemote;
                         return json(
                             action === 'push'
-                                ? await remote.push(place, body.expectedHead)
+                                ? await remote.push(place, body.expectedHead, body.expectedRepository)
                                 : action === 'update'
                                   ? await remote.update(
                                         place,
@@ -2108,50 +2086,6 @@ export function createRoutes(context: RouteContext): Route[] {
             },
         },
         {
-            method: 'POST',
-            pattern: /^\/v1\/tasks\/([^/]+)\/attachments$/,
-            maxBody: MAX_ATTACHMENT_BYTES + UPLOAD_BODY_SLACK,
-            handle: async (request, url, [taskId]) => {
-                const task = requireTask(store, taskId);
-                assertProjectAccess(actorOf(request), task.projectId);
-
-                return json(
-                    await uploadTaskAttachment(
-                        store,
-                        attachments,
-                        taskId,
-                        {
-                            name: url.searchParams.get('name'),
-                            contentType: request.headers.get('content-type'),
-                            body: request.body,
-                            declaredLength: declaredLength(request),
-                        },
-                        { kind: 'user' }
-                    )
-                );
-            },
-        },
-        {
-            method: 'GET',
-            pattern: /^\/v1\/tasks\/([^/]+)\/attachments\/([^/]+)$/,
-            handle: (request, _url, [taskId, attachmentId]) => {
-                const task = requireTask(store, taskId);
-                assertProjectAccess(actorOf(request), task.projectId);
-
-                const { record, path } = attachments.readOfTask(task.id, attachmentId);
-
-                // Served as a chat file is: nothing here may be taken for a page, whatever its name says.
-                return new Response(Bun.file(path), {
-                    headers: {
-                        'content-type': servedMediaType(record.mediaType),
-                        'content-disposition': contentDisposition(record.name),
-                        'x-content-type-options': 'nosniff',
-                        'content-security-policy': 'sandbox',
-                    },
-                });
-            },
-        },
-        {
             method: 'DELETE',
             pattern: /^\/v1\/projects\/([^/]+)\/attachments\/([^/]+)$/,
             handle: (request, _url, [id, attachmentId]) => {
@@ -2367,8 +2301,7 @@ export function createRoutes(context: RouteContext): Route[] {
                 request.method === 'GET' &&
                 (/^\/v1\/projects\/info$/.test(url.pathname) ||
                     /^\/v1\/chats\/[^/]+\/workspace$/.test(url.pathname) ||
-                    /^\/v1\/tasks\/[^/]+\/detail$/.test(url.pathname) ||
-                    /^\/v1\/projects\/[^/]+\/(?:tasks\/[^/]+\/detail|worktrees|worktree-removal-options|files|git(?:\/(?:head|status|changes|history|file|branches|viewed|pull-requests?|github-access))?|chats\/[^/]+\/pull-requests)$/.test(
+                    /^\/v1\/projects\/[^/]+\/(?:worktrees|worktree-removal-options|files|git(?:\/(?:head|status|changes|history|file|branches|viewed|pull-requests?|github-access))?|chats\/[^/]+\/pull-requests)$/.test(
                         url.pathname
                     ));
             return abortableGitRead

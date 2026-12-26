@@ -136,7 +136,7 @@ describe('the quick search palette', () => {
         expect(note()).toBe('No matches');
     });
 
-    it('shows the chats, the files and the lines in one list on the All tab, with a heading for each', async () => {
+    it('shows tasks alongside other results in the All tab', async () => {
         await open('all');
         await search('booking');
 
@@ -144,7 +144,33 @@ describe('the quick search palette', () => {
             group.getAttribute('aria-label')
         );
 
-        expect(headings).toEqual(['Chats', 'Docs', 'Files', 'Text']);
+        expect(headings).toEqual(['Tasks', 'Chats', 'Docs', 'Files', 'Text']);
+    });
+
+    it('opens the exact completed task ahead of newer tasks that mention its key', async () => {
+        await act(async () => {
+            await store.command({
+                type: 'task.create',
+                projectId: FIXTURE_PROJECT_ID,
+                title: 'Follow-up to CAR-22',
+            });
+        });
+        await open('all');
+        await search('car-22');
+
+        expect(names()).toContainEqual(expect.stringContaining('Follow-up to CAR-22'));
+        expect(selected()?.textContent).toContain('CAR-22');
+        press('Enter');
+
+        expect(store.selectedProjectUi?.taskId).toBe('t-22');
+        expect(store.selectedProjectUi?.sidePanelTab).toBe('tasks');
+    });
+
+    it('finds a task by words mentioned only in its description', async () => {
+        await open('all');
+        await search('spans a month end');
+
+        expect(names()).toContain('Weekend pricing rulesCAR-23');
     });
 
     it('lists the latest chats of the project before anything is typed, and finds the ones whose title has the words', async () => {

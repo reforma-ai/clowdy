@@ -5,7 +5,6 @@ import {
     MAX_BACKEND_WORKSPACE_WRITE_BYTES,
     tokenFromTerminalProtocols,
 } from '@clowdy/protocol';
-import { z } from 'zod';
 
 import { BackendAuth } from './auth';
 import { BackendAuthHttp } from './authHttp';
@@ -36,8 +35,9 @@ import { organizationsAndSpacesRoutes } from './http/routes/organizationsAndSpac
 import { taskRoutes } from './http/routes/tasks';
 import { type BackendRouteServices, type RouteEntry } from './http/routes/types';
 import { usersAndAuthRoutes } from './http/routes/usersAndAuth';
-import { decodeSegment, MAX_IMPORT_JSON_BODY, parseJson, readJson } from './http/validation';
+import { decodeSegment, MAX_IMPORT_JSON_BODY } from './http/validation';
 import { WorkerHub, type WorkerSocketData } from './http/workerHub';
+import { BackendIdempotency } from './idempotency';
 import { BackendInvitations } from './invitations';
 import { BackendMachines } from './machines';
 import { BackendMemory } from './memory';
@@ -59,15 +59,7 @@ import type { BackendWeb } from './web';
 
 export { isLocalPeer, isLoopbackAddress };
 
-// Callers may pass an untrusted `email` (tested by backend-remote-setup); recovery always mails the confirmed account email.
-const clientTrustRecoverySchema = z.strictObject({
-    requestId: z.string(),
-    email: z.string().optional(),
-});
-
 export interface BackendServeOptions {
-    /** Internal embedded deployment mode from CLOWDY_BACKEND_LOCAL, never inferred from request or bind address. */
-    local?: boolean;
     port?: number;
     githubIssuer?: TeamGitHubIssuer;
     /** `127.0.0.1` unless set. Any other address needs `tls`. */
@@ -78,19 +70,10 @@ export interface BackendServeOptions {
     allowedHosts?: string[];
     /** Trust `X-Forwarded-Proto` and `X-Forwarded-For` from loopback reverse proxies; requires a loopback `hostname`. */
     trustProxy?: boolean;
-    /** An opt-in TLS listener for the local backend, sharing the same authorization and worker connections. */
-    network?: BackendNetworkListener;
     /** The web pages to serve (`web.ts`); none without it. */
     web?: BackendWeb;
     /** Public accounts (`publicAuthConfig.ts`); registration, email flows and social sign-in stay off without it. */
     publicAuth?: { config: BackendPublicAuthConfig; mailer?: BackendMailer; social?: BackendSocialOptions };
-}
-
-export interface BackendNetworkListener {
-    hostname: string;
-    port: number;
-    tls: { cert: string; key: string };
-    allowedHosts: string[];
 }
 
 /**
@@ -100,14 +83,12 @@ export interface BackendNetworkListener {
 export function startBackend(store: BackendStore, options: BackendServeOptions | number = {}) {
     const {
         port = 0,
-        local = false,
         hostname = '127.0.0.1',
         tls,
         allowedHosts = [],
         trustProxy = false,
         githubIssuer,
         web,
-        network,
         publicAuth,
     } = typeof options === 'number' ? { port: options } : options;
     if (!LOOPBACK.has(hostname) && !tls) throw new Error('A backend beyond loopback needs a TLS certificate and key');
@@ -124,10 +105,10 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         publicAuth?.config.social && new BackendSocialAuth(auth, publicAuth.config, publicAuth.social)
     );
     const github = new BackendGitHub(store);
+    const idempotency = new BackendIdempotency();
     const invitations = new BackendInvitations(store);
     const profiles = new BackendProfiles(store);
-    const machines = new BackendMachines(store, local);
-    const hostedMachines = new BackendMachines(store);
+    const machines = new BackendMachines(store);
     const clientTrust = new BackendClientTrust(store);
     const tasks = new BackendTasks(store, machines);
     const retention = new BackendTaskRetention(store, tasks);
@@ -156,6 +137,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         publicAuth,
         github,
         githubIssuer,
+        idempotency,
         invitations,
         profiles,
         clientTrust,
@@ -372,25 +354,6 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                             `principal:${actor.kind === 'client' ? actor.userId : digest(token)}`,
                             AUTH_RATE_ACCOUNT_LIMIT
                         );
-                    if (request.method === 'POST' && url.pathname === '/v1/client-trust/recovery') {
-                        if (!publicAuth?.mailer) throw new BackendError('forbidden');
-                        const rawBody = await readJson(request);
-                        const { expiresAt, ...message } = await store.db.write(async tx => {
-                            const current = await store.authenticate(tx, token);
-                            if (current.kind !== 'client') throw new BackendError('forbidden');
-                            browserAuth.limiter.consume(`trust-recovery:${current.userId}`, AUTH_RATE_ACCOUNT_LIMIT);
-                            const { requestId } = parseJson(rawBody, clientTrustRecoverySchema);
-                            return clientTrust.recovery(
-                                tx,
-                                current.userId,
-                                await store.credentialId(tx, token),
-                                requestId,
-                                publicAuth.config.publicOrigin ?? url.origin
-                            );
-                        });
-                        await publicAuth.mailer.send(message);
-                        return Response.json({ ok: true, expiresAt });
-                    }
                     if (request.method === 'POST' && url.pathname === '/v1/session/revoke') {
                         if (suppliedOrigin !== null) throw new BackendError('forbidden');
                         await store.db.write(async tx => {
@@ -430,28 +393,14 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     };
 
     const server = listen(hostname, port, tls, allowedHosts, machines);
-    try {
-        if (network && (!LOOPBACK.has(hostname) || tls || !network.tls))
-            throw new Error('An additional network listener requires a plain loopback primary listener');
-        const networkServer =
-            network && listen(network.hostname, network.port, network.tls, network.allowedHosts, hostedMachines);
-        const stop = server.stop.bind(server);
-        retention.start(withTaskFileEffects, sweepAttachmentDeletions);
-        return Object.assign(server, {
-            workers: hub,
-            network: networkServer,
-            stop: async (closeActiveConnections?: boolean) => {
-                tunnel.stop();
-                stopInteractive();
-                await Promise.all([
-                    stop(closeActiveConnections),
-                    networkServer?.stop(closeActiveConnections),
-                    retention.stop(),
-                ]);
-            },
-        });
-    } catch (error) {
-        server.stop(true);
-        throw error;
-    }
+    const stop = server.stop.bind(server);
+    retention.start(withTaskFileEffects, sweepAttachmentDeletions);
+    return Object.assign(server, {
+        workers: hub,
+        stop: async (closeActiveConnections?: boolean) => {
+            tunnel.stop();
+            stopInteractive();
+            await Promise.all([stop(closeActiveConnections), retention.stop()]);
+        },
+    });
 }

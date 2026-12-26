@@ -40,25 +40,6 @@ function worktreeNote({ path, branch, base }: NonNullable<Spawned['worktree']>):
 export function threadTools({ threads }: ToolDeps, run: Run): ToolDefinition[] {
     return [
         defineTool(
-            'task_start',
-            'Starts an existing task in an independent root chat with no parent or automatic reports. Use only when the user explicitly asks you to start a separate root chat. Supply the full authorized scope in prompt, including commit restrictions and attribution overrides; conversation history is not copied. Defaults to your actual provider, model and effort. A worktree path is planned: preparation happens on the first turn and failures stay visible and retryable. Active tasks are refused. Backend-linked tasks are unsupported.',
-            z.object({
-                task: taskRef,
-                prompt: z.string().trim().min(1),
-                title: z.string().optional(),
-                engine: z.string().optional(),
-                model: z.string().optional(),
-                effort: z.string().optional(),
-                cwd: z.string().optional(),
-                worktree: z.boolean().optional(),
-                base: z.string().optional(),
-                branch: z.string().optional(),
-            }),
-            input => threads.startTask(run, input),
-            { cli: { positional: ['task'] } }
-        ),
-
-        defineTool(
             'thread_spawn',
             `Starts a thread: a new chat below yours with an agent of its own, which works on the prompt while you go on with yours. Use it for a piece that needs its own owner or chat. Give it a brief with the goal, scope, decisions, checks and report. The thread starts fresh by default. Set forkFrom when it needs the conversation up to a specific answer as reference. On a fresh start, the role selects the configured agent, model and effort; explicit arguments override them. It cannot ask the user: what it cannot decide it reports to you. It works where you do (in your worktree, when you have one) unless you give it a folder of its own with cwd or a worktree of its own with worktree. Returns the new threadId, title and state. ${NOTICES} So do not poll it or check on it in a loop: go on with other work, or end your turn. ${STATES}`,
             z.object({

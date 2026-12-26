@@ -1,0 +1,30 @@
+meta {
+  name: Start Social Auth
+  type: http
+  seq: 14
+}
+
+post {
+  url: {{baseUrl}}/auth/social/start
+  body: json
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Content-Type: application/json
+  ~Cookie: {{sessionCookie}}
+  ~x-clowdy-proof: {{browserProof}}
+  ~x-clowdy-csrf: {{browserCsrf}}
+}
+
+body:json {
+  {
+    "provider": "github",
+    "intent": "sign-in"
+  }
+}
+
+docs {
+Starts an OAuth/OIDC flow for `google` or `github` (`intent`: `sign-in`, `register`, or `link`). `link` requires an active browser session + CSRF.
+}

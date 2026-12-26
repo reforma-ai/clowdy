@@ -2,13 +2,10 @@ import { isBlockedLabel, isTerminalRunStatus } from '@clowdy/protocol';
 
 import { getChatOwner } from '../actor';
 import { BackendTaskClient, type BackendTaskLink, backendLinkOf, workerStoreFor } from '../backend/client';
-import { getChat, listChildChats, taskIdsOfChat } from '../db/chats';
+import { getChat, listChildChats } from '../db/chats';
 import { getRun } from '../db/runs';
-import { listLabels } from '../db/taskLabels';
-import { getTask } from '../db/tasks';
 import { countWorkflowRuns } from '../db/workflowRuns';
 import { queueOf } from '../domain/queue';
-import { categoryOf } from '../domain/tasks';
 import { errorMessage } from '../errors';
 import { sendMessage } from './messages';
 
@@ -203,28 +200,7 @@ export class Autopilot {
                 return;
             }
 
-            store.tx(() => {
-                const { chat, run } = turn;
-
-                const labels = listLabels(store.db, chat.projectId);
-                const blocked = new Set(labels.filter(isBlockedLabel).map(label => label.id));
-                const tasks = taskIdsOfChat(store.db, chatId).flatMap(id => {
-                    const task = getTask(store.db, id);
-
-                    return task && task.archivedAt === undefined
-                        ? [
-                              {
-                                  key: task.key,
-                                  category: categoryOf(store, task),
-                                  blocked: (task.labelIds ?? []).some(labelId => blocked.has(labelId)),
-                              },
-                          ]
-                        : [];
-                });
-                fallback = this.applyDecision(chat, run, tasks, info => {
-                    fallback = info;
-                });
-            });
+            this.finishWithoutContinuation(chatId, ended);
         } catch (error) {
             this.continuationFailed(chatId, ended, error, fallback);
         }

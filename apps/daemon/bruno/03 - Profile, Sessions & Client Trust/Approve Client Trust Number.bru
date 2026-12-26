@@ -1,0 +1,22 @@
+meta {
+  name: Approve Client Trust Number
+  type: http
+  seq: 13
+}
+
+post {
+  url: {{baseUrl}}/v1/client-trust/approve
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "requestId": "request-id",
+    "number": "42"
+  }
+}
+
+docs {
+Client principal (already-trusted client). Approves a number-matching trust request.
+}

@@ -441,8 +441,8 @@ withStandIn('a chat with a provider chosen to write titles', () => {
 
         h.ok('agents.setChatTitleProvider', { provider: 'claude' });
 
-        const { id: taskId } = h.ok('task.create', { projectId: project.id, title: 'Fix it' }).task;
-        const named = h.ok('task.start', { taskId, engine: 'cursor' });
+        const { id: taskId } = h.fixtureTask({ projectId: project.id, title: 'Fix it' }).task;
+        const named = h.startFixture({ taskId, engine: 'cursor' });
         const renamed = h.ok('chat.create', { projectId: project.id, engine: 'cursor' }).chat;
 
         h.ok('chat.send', { chatId: renamed.id, text: FIRST });

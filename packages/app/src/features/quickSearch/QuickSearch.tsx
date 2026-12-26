@@ -8,8 +8,8 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { basename, dirname } from '@clowdy/file-manager/paths';
 import * as m from '@clowdy/i18n/messages';
-import { Stop } from '@clowdy/icons/12';
-import { Folder, Search } from '@clowdy/icons/14';
+import { Play, Stop } from '@clowdy/icons/12';
+import { ArrowUpRight, Folder, Search } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { formatDate, formatRelativeDate } from '@clowdy/lib/date';
 import { observer } from 'mobx-react-lite';
@@ -20,6 +20,7 @@ import { StatusDot } from '../../shared';
 import { ChatIcon } from '../agents/ChatIcon';
 import { serverTypeIcon } from '../servers/serverIcon';
 import { SERVER_CONTROL_GLYPH, serverDotTone, serverType } from '../servers/serverRows';
+import { StatusIcon } from '../tasks/status';
 import { Marked, visiblePreview, wordRanges } from './preview';
 import styles from './QuickSearch.module.css';
 import {
@@ -29,6 +30,7 @@ import {
     type FoundDoc,
     type FoundFile,
     type FoundLine,
+    type FoundTask,
     QUICK_SEARCH_TABS,
     type QuickSearchModel,
     type QuickSearchTab,
@@ -43,7 +45,7 @@ export interface QuickSearchProps {
 
 const PLACEHOLDERS: Record<QuickSearchTab, string> = {
     get all() {
-        return m.desktop_workspace_search_chats_files_documents_and_the_text_in_them();
+        return m.desktop_workspace_search_all_placeholder();
     },
     get commands() {
         return m.desktop_workspace_search_commands_and_links();
@@ -65,7 +67,7 @@ const PLACEHOLDERS: Record<QuickSearchTab, string> = {
 /** What an empty list says while nothing is typed: the commands and chats tabs list their entries directly, so they say so only when there are none. */
 const HINTS: Record<QuickSearchTab, string> = {
     get all() {
-        return m.desktop_workspace_find_a_chat_by_its_title_a_file_or_a_document_by_its_name_or_a_line_by_its_words();
+        return m.desktop_workspace_search_all_hint();
     },
     get commands() {
         return m.desktop_conversation_no_commands_or_links();
@@ -168,6 +170,8 @@ function Row({
                 <CommandRow found={found} query={query} />
             ) : found.kind === 'chat' ? (
                 <ChatRow found={found} query={query} />
+            ) : found.kind === 'task' ? (
+                <TaskRow found={found} query={query} />
             ) : found.kind === 'line' ? (
                 <LineRow found={found} />
             ) : (
@@ -178,7 +182,7 @@ function Row({
 }
 
 const CommandRow = observer(function CommandRow({ found, query }: { found: FoundCommand; query: string }) {
-    const { row, note, stop } = found;
+    const { row, note, primaryAction, stop } = found;
     const { server } = row;
     const starting = server.status === 'starting' || row.pending === 'start';
     const type = serverType(server);
@@ -190,7 +194,7 @@ const CommandRow = observer(function CommandRow({ found, query }: { found: Found
                 <Marked text={server.name} ranges={wordRanges(server.name, query)} />
             </span>
             <span className={styles.trail}>
-                {server.kind !== 'link' && <StatusDot size="sm" tone={serverDotTone(server.status)} />}
+                {type === 'server' && <StatusDot size="sm" tone={serverDotTone(server.status)} />}
                 {note && (
                     <Text truncate variant="xs" color="secondary" className={styles.meta}>
                         {starting ? <Shimmer duration={1}>{note}</Shimmer> : note}
@@ -207,6 +211,10 @@ const CommandRow = observer(function CommandRow({ found, query }: { found: Found
                         />
                     </RowControls>
                 )}
+                {type === 'link' && (
+                    <ArrowUpRight className={cn(styles.icon, primaryAction !== 'open' && styles.unavailableIcon)} />
+                )}
+                {primaryAction === 'start' && <Play size={SERVER_CONTROL_GLYPH} className={styles.icon} />}
             </span>
         </>
     );
@@ -238,6 +246,20 @@ function ChatRow({ found: { chat, run, unread, note }, query }: { found: FoundCh
                     {formatRelativeDate(new Date(chat.updatedAt))}
                 </Text>
             </span>
+        </>
+    );
+}
+
+function TaskRow({ found: { task, status }, query }: { found: FoundTask; query: string }) {
+    return (
+        <>
+            <span className={styles.chatIcon}>{status && <StatusIcon category={status.category} />}</span>
+            <span className={styles.main}>
+                <Marked text={task.title} ranges={wordRanges(task.title, query)} />
+            </span>
+            <Text variant="xs" color="secondary" className={styles.meta}>
+                <Marked text={task.key} ranges={wordRanges(task.key, query)} />
+            </Text>
         </>
     );
 }

@@ -7,6 +7,7 @@
     flex-direction: column;
     gap: var(--spacing-8);
     min-width: 0;
+    padding-inline: var(--source-control-inset);
 }
 
 .section > * {
@@ -61,27 +62,7 @@
 
 .sync:not(:first-child)::before {
     content: '';
-    margin-inline: calc(-1 * (var(--source-control-inset) + var(--source-control-outer-inset, 0px)));
+    margin-inline: calc(-1 * var(--source-control-inset));
     margin-block-end: var(--spacing-4);
     border-block-start: 1px solid var(--color-surface-border);
-}
-
-.warning {
-    @ruleset typography-text-xs;
-
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-4);
-    white-space: normal;
-    overflow-wrap: anywhere;
-}
-
-.warning > svg {
-    flex-shrink: 0;
-}
-
-.warningLink {
-    align-self: flex-start;
-    max-width: 100%;
-    text-align: start;
 }

@@ -1,0 +1,36 @@
+meta {
+  name: Save AI Member (Auth)
+  type: http
+  seq: 40
+}
+
+post {
+  url: {{baseUrl}}/auth/ai-members
+  body: json
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Content-Type: application/json
+  Cookie: {{sessionCookie}}
+  x-clowdy-proof: {{browserProof}}
+  x-clowdy-csrf: {{browserCsrf}}
+}
+
+body:json {
+  {
+    "spaceId": "{{spaceId}}",
+    "profile": {
+      "id": "ai_00000000-0000-0000-0000-000000000001",
+      "name": "Reviewer",
+      "role": "review",
+      "instructions": "Check edge cases and tests.",
+      "archived": false
+    }
+  }
+}
+
+docs {
+Organization admin only. Saves an AI member profile via the web console.
+}

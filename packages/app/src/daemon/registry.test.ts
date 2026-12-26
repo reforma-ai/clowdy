@@ -517,6 +517,12 @@ describe('Multi-daemon RootStore routing & fail-closed persistence', () => {
                 if (failProjectSnapshot) throw new Error('snapshot failed');
                 return FixtureTransport.prototype.getProjectSnapshot.call(this, projectId);
             },
+            // The outage outlived what the feed keeps, so the device asks for a full reload.
+            subscribe(...args: Parameters<FixtureTransport['subscribe']>) {
+                if (!failProjectSnapshot) return FixtureTransport.prototype.subscribe.apply(this, args);
+                queueMicrotask(() => args[2]('resync'));
+                return () => undefined;
+            },
         });
         const root = new RootStore(local, {
             ensureWorkspace: async ({ connectionId, machineId }) => ({
@@ -541,6 +547,7 @@ describe('Multi-daemon RootStore routing & fail-closed persistence', () => {
         root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'connected' });
         await new Promise(resolve => setTimeout(resolve, 30));
         expect(peer.phase).toBe('unreachable');
+        expect(snapshotCalls).toBe(2);
 
         // Going offline cancels retries and stops spinning snapshot calls.
         root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'offline', error: 'Down again' });

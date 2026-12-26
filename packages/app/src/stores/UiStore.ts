@@ -11,10 +11,16 @@ import {
 import { LOCAL_DAEMON_ID } from '../bridge/daemons';
 import { isDraftSending, pendingDraftSend } from '../features/chats/draftSending';
 import { panelMemory, type SidePanelMemoryMode } from '../features/sidePanel/panelMemoryPreference';
-import { hasDeviceDraftContent, type NewChatDraftSync, NewChatDrafts } from './NewChatDrafts';
+import {
+    hasAnnotationDraftContent,
+    hasDeviceDraftContent,
+    type NewChatDraftSync,
+    NewChatDrafts,
+} from './NewChatDrafts';
 import { type KeyValueStorage, readStored, removeStored, writeStored } from './storage';
 import { TaskComposerDraft } from './TaskComposerDraft';
 import { type RevealTasks, revealTask } from './taskReveal';
+import { WorktreeNames } from './WorktreeNames';
 
 import type { ComposerDoc } from '@clowdy/components/RichInput';
 import type {
@@ -81,13 +87,13 @@ export type SidePanelTab = (typeof SIDE_PANEL_TABS)[number];
 /** The sizes of the side panel the corner button offers: not shown, beside the chat, and in the chat's place. */
 export type SidePanelSize = 'hide' | 'half' | 'wide';
 
-/** Why the panel cannot be beside the chat: the tab is always in the chat's place (Tasks), or the window is too narrow for the tab beside it (Files, Docs, Changes). */
+/** Why the panel cannot be beside the chat: the tab is always in the chat's place, or the window is too narrow for the tab beside it (Files, Docs, Changes, Tasks). */
 export type NoHalfReason = 'tab' | 'window';
 
 /** The tabs whose view is always the size of the chat's place, whatever the project chose for the others (`ProjectUi.sidePanelIsFull`). */
 const FULL_TABS: readonly SidePanelTab[] = [];
 
-/** The tabs that are a list beside a view (Files and Docs: the tree and the editor; Changes: the sidebar and the diffs): they need more room beside the chat than the others, and where the window has none they are in the chat's place (`ProjectUi.sidePanelTabIsFull`). */
+/** The tabs that are a list beside a view (Files and Docs: the tree and the editor; Changes: the sidebar and the diffs; Tasks: the board or list and the detail): they need more room beside the chat than the others, and where the window has none they are in the chat's place (`ProjectUi.sidePanelTabIsFull`). */
 const TREE_TABS: readonly SidePanelTab[] = ['files', 'docs', 'changes', 'tasks'];
 
 /** Where a project's window is: the chat or run open in it. Tasks navigation is recorded separately; display options are not places. */
@@ -511,7 +517,7 @@ export class ProjectUi {
     }
 
     get sidePanelExpanded(): boolean {
-        return this.sidePanelExpandedTabs[this.sidePanelTab] ?? this.sidePanelTab === 'tasks';
+        return this.sidePanelExpandedTabs[this.sidePanelTab] === true;
     }
 
     set sidePanelExpanded(expanded: boolean) {
@@ -1260,7 +1266,7 @@ export class ProjectUi {
 
     /** Changes the daemon owning the current new-chat draft, resetting folder and workspace because paths differ across machines. */
     setDraftDaemon(daemonId: string | null): void {
-        if (daemonId === this.draftDaemonId || this.draftPlaceLocked() || this.draftDeviceHasContent) return;
+        if (daemonId === this.draftDaemonId || this.draftPlaceLocked() || this.draftHasAnnotations) return;
         if (!this.draft) {
             if (this.chatId !== null || this.runId !== null) return;
             this.draftDaemonId = daemonId;
@@ -1273,6 +1279,10 @@ export class ProjectUi {
         this.draftWorkspaceRow = null;
         this.draftDaemonId = daemonId;
         if (this.draftId) this.newChatDrafts.updatePlace(this.draftId, null, null, daemonId);
+    }
+
+    get draftHasAnnotations(): boolean {
+        return Boolean(this.draftId && hasAnnotationDraftContent(this.newChatDrafts.get(this.draftId)));
     }
 
     get draftDeviceHasContent(): boolean {
@@ -1886,6 +1896,21 @@ export class ProjectUi {
         }
     }
 
+    /** A task this window made got its id from the backend: what is remembered of it goes on under that one. */
+    renameTask(from: TaskId, to: TaskId): void {
+        if (this.taskId === from) this.taskId = to;
+        if (this.tasksScope === from) this.tasksScope = to;
+        if (this.tasksCollapsed.includes(from))
+            this.tasksCollapsed = this.tasksCollapsed.map(id => (id === from ? to : id));
+
+        const draft = this.#commentDrafts.get(from);
+
+        if (draft !== undefined) {
+            this.#commentDrafts.delete(from);
+            this.#commentDrafts.set(to, draft);
+        }
+    }
+
     /** Opens the insides of these tasks, for a task below them that was opened from elsewhere. Nothing changes when all are open already. */
     expandTasks(taskIds: readonly TaskId[]): void {
         const opened = new Set(taskIds);
@@ -1925,6 +1950,7 @@ export class UiStore {
     /** Sub-pane open inside Settings > Account (e.g. `'sessions'`). */
     settingsAccountSection: 'sessions' | null = null;
     settingsWorktreeTarget?: { projectId: ProjectId; folderId?: FolderId };
+    readonly worktreeNames: WorktreeNames;
     readonly #projects = new Map<ProjectId, ProjectUi>();
     readonly #globalPanel: SidePanelState;
     /** The window is wide enough for the side panel with a tree (Files, Docs, Changes) beside the chat, which the shell reads from the window's width. Wide enough until it says it is not. */
@@ -1942,6 +1968,7 @@ export class UiStore {
         private readonly newChatDraftSync?: NewChatDraftSync,
         private readonly onUiOrderChange?: OnUiOrderChange
     ) {
+        this.worktreeNames = new WorktreeNames(storage);
         this.#globalPanel = observable(
             normalizeSidePanelState(
                 readStored(storage, GLOBAL_PANEL_KEY),
@@ -1970,6 +1997,7 @@ export class UiStore {
             onMarkChatRead: false,
             newChatDraftSync: false,
             onUiOrderChange: false,
+            worktreeNames: false,
         });
         reaction(
             (): StoredSidePanelState => ({
@@ -2002,6 +2030,10 @@ export class UiStore {
         }
 
         return ui;
+    }
+
+    renameTask(from: TaskId, to: TaskId): void {
+        for (const ui of this.#projects.values()) ui.renameTask(from, to);
     }
 
     /** Shows a place of the project, as back and forward do. Settings is a window over a place, not one: going to a place shuts it. */

@@ -64,6 +64,7 @@ export const pi: Provider = {
         launch: { kind: 'package', package: 'pi-acp@0.0.35', pathEnv: 'PI_ACP_PI_COMMAND' },
         login: 'pi',
         compact: '/compact',
+        planTools: 'cli',
         settings: [commitMessageSetting('Pi', true)],
         // pi-acp represents extension selections as approval requests, but the approval UI cannot show their choices.
         cancelPermissionRequest: ({ toolCall }) =>

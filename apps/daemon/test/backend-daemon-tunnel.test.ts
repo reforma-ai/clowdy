@@ -7,6 +7,7 @@ import { BackendClientTrust } from '../src/backend/clientTrust';
 import { BackendMachines } from '../src/backend/machines';
 import { BackendStore } from '../src/backend/store';
 import { BackendDaemonTunnel } from '../src/backend/workspace/tunnel';
+import { appendItem } from '../src/domain/items';
 import { closeFixtures, fixture } from './backend-workspace-fixture';
 import { openFolder } from './fs-helpers';
 import { cleanTempDirs, makeRepo, tempDir, waitFor } from './helpers';
@@ -222,6 +223,66 @@ test('Stage B2: unified tunnel streams interactive WS, blocks non-owners and adm
     }
 });
 
+test('the enrolled owner can attach and rediscover a folder on that daemon without changing the catalog', async () => {
+    const f = await fixture();
+    const root = realpathSync(tempDir('enrolled-folder'));
+    const discovery = { backendId: f.backendId, spaceId: f.space.id, folders: [{ id: 'folder', git: null }] };
+    const post = (action: string, body: unknown) =>
+        f.remote(f.client.token, `backend-worker/space-folders/${action}`, 'POST', {
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+        });
+    const attached = await post('attach', {
+        ...discovery,
+        spaceName: 'Main',
+        folders: [{ id: 'folder', name: 'Existing directory', git: null, path: root }],
+    });
+    expect(attached.status).toBe(200);
+    const result = (await attached.json()) as { projectId: string };
+    const discovered = await post('discover', discovery);
+    const catalog = await f.call(f.client.token, `/v1/spaces/${f.space.id}/folders`);
+    const snapshot = await f.remote(f.client.token, 'snapshot');
+    expect({
+        discovery: await discovered.json(),
+        catalog: await catalog.json(),
+        snapshot: await snapshot.json(),
+    }).toMatchObject({
+        discovery: { folders: [{ folderId: 'folder', linkedPath: root, candidates: [] }] },
+        catalog: [],
+        snapshot: {
+            projects: expect.arrayContaining([
+                expect.objectContaining({ id: result.projectId, folders: [{ id: expect.any(String), path: root }] }),
+            ]),
+            spaceLinks: [{ backendId: f.backendId, spaceId: f.space.id, projectId: result.projectId }],
+        },
+    });
+});
+
+test.each(['another backend', 'an inaccessible Space'])('an enrolled owner cannot attach under %s', async scope => {
+    const f = await fixture();
+    const worker = (await import('../src/backend/client')).workerStoreFor(f.h.config.dataDir);
+    worker.saveMembership({
+        backendId: 'other-backend',
+        machineId: 'other-machine',
+        url: f.url,
+        ca: null,
+        token: 'other',
+    });
+    const backendId = scope === 'another backend' ? 'other-backend' : f.backendId;
+    const spaceId = scope === 'an inaccessible Space' ? 'elsewhere' : f.space.id;
+    const result = await f.remote(f.client.token, 'backend-worker/space-folders/attach', 'POST', {
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+            backendId,
+            spaceId,
+            spaceName: 'Elsewhere',
+            folders: [{ id: 'folder', name: 'Existing directory', git: null, path: tempDir('unenrolled-folder') }],
+        }),
+    });
+    const snapshot = (await (await f.remote(f.client.token, 'snapshot')).json()) as { spaceLinks?: unknown[] };
+    expect({ status: result.status, links: snapshot.spaceLinks ?? [] }).toEqual({ status: 403, links: [] });
+});
+
 test('Stage B3: POST /v1/machines/:id/spaces/:spaceId/ensure provisions folders idempotently and enforces Space access', async () => {
     const f = await fixture();
     const { bob } = await setupOtherMember(f);
@@ -345,13 +406,16 @@ test('interactive tunnel enforces parseBackendWorkspaceBody, delivers >1 MiB res
     const { project: sharedProject } = f.h.ok('project.add', { name: 'Big', folders: [repoDir] });
     const shared = { project: sharedProject, folderId: sharedProject.folders[0]!.id };
     const localBig = openFolder(f.h, { 'readme.txt': 'ok' });
+    const { chat: bigChat } = f.h.ok('chat.create', { projectId: localBig.project.id, title: 'Large transcript' });
+    const bigRun = f.h.daemon.services.runs.createRun({
+        project: localBig.project,
+        chatId: bigChat.id,
+        role: 'orchestrator',
+        summary: 'Large transcript response',
+    });
     const chunkText = 'd'.repeat(80_000);
     for (let i = 0; i < 20; i++) {
-        f.h.ok('task.create', {
-            projectId: localBig.project.id,
-            title: `Big task ${i}`,
-            description: chunkText,
-        });
+        appendItem(f.h.store, bigRun.id, { kind: 'assistant', text: chunkText, done: true });
     }
     expect(
         (
@@ -478,10 +542,13 @@ test('interactive tunnel enforces parseBackendWorkspaceBody, delivers >1 MiB res
         expect(badCmd3.status).toBe(400);
 
         // >1 MiB JSON response (~1.6 MiB) delivered intact over tunneled /v1/interactive without dropping or closing!
-        const bigResp = await sendReq(aliceWs, 'big-resp', 'GET', `/v1/projects/${localBig.project.id}/snapshot`);
+        const bigResp = await sendReq(aliceWs, 'big-resp', 'GET', `/v1/runs/${bigRun.id}/items`);
         expect(bigResp.type).toBe('response');
         expect(bigResp.status).toBe(200);
         expect(JSON.stringify(bigResp.body).length).toBeGreaterThan(1_200_000);
+        const messages = bigResp.body as { body: { kind: string; text: string } }[];
+        expect(messages).toHaveLength(20);
+        expect(messages.every(item => item.body.kind === 'assistant' && item.body.text === chunkText)).toBe(true);
 
         // Socket remains open and usable after the >1 MiB response.
         const followUp = await sendReq(aliceWs, 'after-big', 'GET', '/v1/health');

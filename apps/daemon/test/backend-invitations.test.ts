@@ -336,7 +336,7 @@ test('v13 upgrade recovers invitation authority without changing accepted member
     const pending = await store.db.write(tx => invites.issue(tx, owner, input));
     const directory = dirname(raw.filename);
     raw.exec(
-        'DROP TRIGGER IF EXISTS workspace_user_disabled; DROP TRIGGER IF EXISTS workspace_membership_deleted; DROP TABLE workspace_grant_epochs; DROP TABLE workspace_user_epochs; DROP TABLE machine_workspace_grants; DROP TABLE organization_routes; DROP TABLE user_profiles; DROP TABLE personal_organizations; DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; DROP TABLE organization_creators; DROP TABLE email_links; DROP TABLE account_emails; DROP TABLE IF EXISTS invitation_targets; ALTER TABLE invitations DROP COLUMN issuer; PRAGMA user_version=13'
+        'DROP TABLE IF EXISTS idempotency_keys; DROP TABLE IF EXISTS client_trust_requests; DROP TABLE IF EXISTS client_trust; DROP TABLE IF EXISTS client_trust_anchors; DROP TABLE IF EXISTS session_metadata; DROP TRIGGER IF EXISTS workspace_user_disabled; DROP TRIGGER IF EXISTS workspace_membership_deleted; DROP TABLE workspace_grant_epochs; DROP TABLE workspace_user_epochs; DROP TABLE machine_workspace_grants; DROP TABLE organization_routes; DROP TABLE user_profiles; DROP TABLE personal_organizations; DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; DROP TABLE organization_creators; DROP TABLE email_links; DROP TABLE account_emails; DROP TABLE IF EXISTS invitation_targets; ALTER TABLE invitations DROP COLUMN issuer; PRAGMA user_version=13'
     );
     await store.close();
     raw.close();

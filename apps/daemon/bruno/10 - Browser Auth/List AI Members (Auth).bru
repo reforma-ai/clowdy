@@ -1,0 +1,25 @@
+meta {
+  name: List AI Members (Auth)
+  type: http
+  seq: 39
+}
+
+get {
+  url: {{baseUrl}}/auth/ai-members?spaceId={{spaceId}}
+  body: none
+  auth: none
+}
+
+params:query {
+  spaceId: {{spaceId}}
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Cookie: {{sessionCookie}}
+  x-clowdy-proof: {{browserProof}}
+}
+
+docs {
+Lists AI member profiles for `spaceId` via the web console.
+}

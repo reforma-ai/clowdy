@@ -11,11 +11,22 @@ import { ProjectSelect } from '../../shell/ProjectSelect';
 import { ProjectProvider, ProjectUiProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { WorkspaceBindingProvider, workspaceBinding } from '../../stores/WorkspaceBinding';
 import { connectionName, isConnected } from '../backends/backendsView';
-import { portableGitUrl, resolveBackendFolderId } from '../backends/spaceSync';
+import {
+    portableGitUrl,
+    resolveBackendFolderId,
+    spaceFolderBindings,
+    syncLocalSpaceFolders,
+} from '../backends/spaceSync';
 import { ChatView } from '../chats/ChatView';
+import { newChatDraftKey } from '../chats/composerDrafts';
+import { transferDraftFiles } from '../chats/useComposerFiles';
 import { refreshFolderGit } from '../openWith/useFolderGit';
+import { thisComputerName } from '../remote/remoteView';
+import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog';
 import { useProjectsInfo } from '../settings/projects/useProjectsInfo';
 import { useSidePanel } from '../sidePanel';
+import { spaceFolderSetupAccount } from '../spaceFolders/SpaceFolderSetup';
+import { spaceFolderSetupConnection } from '../spaceFolders/SpaceFolders';
 import { AgentList } from './AgentList';
 import { chatFolder, draftTarget, orchestratorOf, resolveSelection, visibleChats } from './agentTree';
 import { ChatFolder } from './ChatFolder';
@@ -29,7 +40,7 @@ import { spaceSwitcher } from './spaceSwitcherPreference';
 import { useSidebarWorktrees } from './useSidebarWorktrees';
 import { useEnrolledBindingsData } from './useSpaceBindingsData';
 
-import type { FolderId, FolderWorktrees, ProjectInfo } from '@clowdy/protocol';
+import type { FolderId, FolderWorktrees, ProjectFolder, ProjectInfo } from '@clowdy/protocol';
 import type { DaemonMachineChoice, DaemonProjectBinding } from '../../stores/RootStore';
 
 /**
@@ -47,8 +58,19 @@ export function Screen() {
     const secondaryReady = typeof root.secondaryDataReady === 'boolean' ? root.secondaryDataReady : true;
     const localSidebarWorktrees = useSidebarWorktrees(ui.groupByWorktree && hasLocal && secondaryReady);
     const enrolledData = useEnrolledBindingsData(root, bindings, ui.groupByWorktree && secondaryReady, secondaryReady);
-    const [ensuringMachine, setEnsuringMachine] = useState<string | null>(null);
-    const [machineError, setMachineError] = useState<string | null>(null);
+    const [ensuringState, setEnsuringState] = useState<{
+        daemonId: string;
+        folderId?: FolderId;
+        folderName?: string;
+    } | null>(null);
+    const ensuringMachine = ensuringState?.daemonId ?? null;
+    const [machineError, setMachineError] = useState<{
+        daemonId: string;
+        folderId?: FolderId;
+        backendFolderId?: string;
+        folderName?: string;
+        message: string;
+    } | null>(null);
     const pickAttemptRef = useRef(0);
 
     const removedDraftDaemonId =
@@ -169,16 +191,18 @@ export function Screen() {
         for (const folder of spaceProject.project.folders) {
             if (!folderGitUrls.get(folder.id)) remoteNoGitIds.add(folder.id);
         }
+    } else if (spaceProject.backendOnly && sourceFolders.length > 0) {
+        for (const folder of sourceFolders) {
+            if (!folder.git?.url) remoteNoGitIds.add(folder.id);
+        }
     }
     const space = root.spaceForUiProject(spaceProject.id);
-    const localBackendId = root.backends?.connections.find(c => c.kind === 'local')?.backendId;
-    const isLocalSpace = !space || (Boolean(localBackendId) && space.backendId === localBackendId);
     const remoteTarget = root.backends?.activeRemote;
     const remoteBackendName = remoteTarget ? connectionName(remoteTarget) : CLOUD_BACKEND_NAME;
     const disableRemoteReason =
         spaceProject.project.personal && !(root.cloudOnly && spaceProject.backendOnly)
             ? m.desktop_conversation_personal_space_local_only()
-            : isLocalSpace
+            : !space
               ? m.desktop_conversation_sync_space_to_use_remote_devices({ backend: remoteBackendName })
               : hasLocal && localProjectInfo !== undefined && !hasAnyGit
                 ? m.desktop_conversation_remote_requires_git_folder()
@@ -234,51 +258,247 @@ export function Screen() {
         }
     });
 
+    const cancelEnsure = useCallback(() => {
+        ++pickAttemptRef.current;
+        setEnsuringState(null);
+        setMachineError(null);
+    }, []);
+
     const handlePickMachine = useCallback(
-        async (choice: DaemonMachineChoice, overrideFolderId?: FolderId, options?: { auto?: boolean }) => {
+        async (
+            choice: DaemonMachineChoice,
+            overrideFolderId?: FolderId,
+            options?: { auto?: boolean; backendFolderId?: string }
+        ) => {
             if (!choice.isLocal && disableRemoteReason) return;
             const canUsePickedFolder = () =>
-                (choice.isLocal ? null : choice.daemonId) === ui.draftDaemonId || !ui.draftDeviceHasContent;
+                (choice.isLocal ? null : choice.daemonId) === ui.draftDaemonId || !ui.draftHasAnnotations;
             if (!canUsePickedFolder()) return;
             const attempt = ++pickAttemptRef.current;
             setMachineError(null);
-            const spaceFolders = spaceProject.project.folders;
-            const spaceNames = folderNames(spaceFolders);
-            const currentLocal =
-                spaceFolders.length > 0 ? draftTarget(spaceFolders, ui.draftFolderId).folder : undefined;
-            const pickedFolder =
-                !choice.isLocal && spaceFolders.length > 0
-                    ? overrideFolderId
-                        ? spaceFolders.find(folder => folder.id === overrideFolderId)
-                        : currentLocal && folderGitUrls.get(currentLocal.id)
-                          ? currentLocal
-                          : (spaceFolders.find(folder => Boolean(folderGitUrls.get(folder.id))) ?? currentLocal)
-                    : undefined;
-            const pickedIndex = pickedFolder ? spaceFolders.indexOf(pickedFolder) : -1;
-            const pickedName = pickedIndex !== -1 ? (spaceNames[pickedIndex] ?? pickedFolder?.path) : undefined;
-            const resolvedFolderId = pickedFolder
-                ? resolveBackendFolderId(sourceFolders, spaceFolders, pickedFolder.id, folderGitUrls)
-                : undefined;
-            const existingFolders = choice.binding?.project.folders;
-            const existingMatchIndex =
-                existingFolders && pickedName ? folderNames(existingFolders).indexOf(pickedName) : -1;
-            const alreadyHasFolder =
-                choice.isLocal || !choice.binding?.state || !pickedName || existingMatchIndex !== -1;
 
-            if (choice.binding?.state && alreadyHasFolder) {
-                const peerFolderId =
-                    existingMatchIndex > 0 ? (choice.binding.project.folders[existingMatchIndex]?.id ?? null) : null;
+            const activeFolders = activeProject?.project.folders ?? [];
+            const activeNames = folderNames(activeFolders);
+            const activeSelectedIndex = ui.draftFolderId
+                ? activeFolders.findIndex(folder => folder.id === ui.draftFolderId)
+                : -1;
+            const activeSelectedName = activeSelectedIndex !== -1 ? activeNames[activeSelectedIndex] : undefined;
+
+            const resolveTarget = (folders: readonly ProjectFolder[], gitUrls: ReadonlyMap<string, string | null>) => {
+                const names = folderNames(folders);
+                const mappedDraftId =
+                    ui.draftFolderId && !folders.some(folder => folder.id === ui.draftFolderId) && activeSelectedName
+                        ? folders.find((_, index) => names[index] === activeSelectedName)?.id
+                        : ui.draftFolderId;
+                const currentLocal =
+                    folders.length > 0 ? draftTarget(folders, mappedDraftId ?? null).folder : undefined;
+                const pickedFolder =
+                    !choice.isLocal && folders.length > 0
+                        ? overrideFolderId
+                            ? (folders.find(folder => folder.id === overrideFolderId) ??
+                              (activeSelectedName
+                                  ? folders.find((_, index) => names[index] === activeSelectedName)
+                                  : undefined))
+                            : currentLocal && gitUrls.get(currentLocal.id)
+                              ? currentLocal
+                              : (folders.find(folder => Boolean(gitUrls.get(folder.id))) ?? currentLocal)
+                        : undefined;
+                const pickedIndex = pickedFolder ? folders.indexOf(pickedFolder) : -1;
+                const pickedName = pickedIndex !== -1 ? (names[pickedIndex] ?? pickedFolder?.path) : undefined;
+                const existingFolders = choice.binding?.project.folders;
+                const existingMatchIndex =
+                    existingFolders && pickedName ? folderNames(existingFolders).indexOf(pickedName) : -1;
+                const alreadyHasFolder =
+                    choice.isLocal || (Boolean(choice.binding?.state) && (!pickedName || existingMatchIndex !== -1));
+                return { pickedFolder, pickedName, existingMatchIndex, alreadyHasFolder };
+            };
+
+            const moveDraftToDevice = (
+                targetDaemonId: string | null,
+                peerFolderId: FolderId | null,
+                targetProjectId: string | undefined,
+                targetTransport: typeof root.transport
+            ) => {
+                const draftId = ui.draftId;
+                const previousDaemonId = ui.draftDaemonId ?? null;
+                const previousDraft = draftId ? ui.newChatDrafts.get(draftId) : undefined;
+                const previousBinding = root.activePlaceBinding(spaceProject.id);
+                const sourceProjectId =
+                    previousBinding?.project.id ??
+                    (!previousDaemonId && !spaceProject.backendOnly ? spaceProject.id : undefined);
+                const sourceTransport =
+                    previousBinding?.transport ??
+                    (previousDaemonId ? root.daemons.transportOf(previousDaemonId) : root.transport);
+                const fallbackAttachments =
+                    previousDraft && !previousDraft.operation && !previousDraft.firstMessage
+                        ? previousDraft.attachments
+                        : undefined;
+
                 if (ui.draft) {
-                    ui.setDraftDaemon(choice.isLocal ? null : choice.daemonId);
-                    if (!choice.isLocal) ui.setDraftFolder(peerFolderId);
+                    ui.setDraftDaemon(targetDaemonId);
+                    if (targetDaemonId !== null) ui.setDraftFolder(peerFolderId);
                 } else if (!options?.auto && !ui.chatId && !ui.runId) {
-                    ui.openDraft([], peerFolderId, null, null, choice.isLocal ? null : choice.daemonId);
+                    ui.openDraft([], peerFolderId, null, null, targetDaemonId);
                 }
+
+                if (ui.draft && draftId && targetDaemonId !== previousDaemonId) {
+                    const draftKey = `${newChatDraftKey(ui.projectId)}:${draftId}`;
+                    void transferDraftFiles({
+                        key: draftKey,
+                        targetDeviceName: choice.isLocal ? thisComputerName() : choice.name,
+                        sourceProjectId,
+                        sourceTransport,
+                        targetProjectId,
+                        targetTransport,
+                        fallbackAttachments,
+                        setHasFiles: has => ui.newChatDrafts.updateHasFiles(draftId, has),
+                        isStillTarget: () => {
+                            const currentDraft = ui.newChatDrafts.get(draftId);
+                            return Boolean(
+                                currentDraft &&
+                                    !currentDraft.createdChat &&
+                                    !currentDraft.deleting &&
+                                    (currentDraft.daemonId ?? null) === targetDaemonId
+                            );
+                        },
+                    });
+                }
+            };
+
+            const hasLocalFolders = spaceProject.project.folders.length > 0;
+            const initialSourceFolders = [...(spaceProject.source?.folders.values() ?? [])];
+            const initialFolders = hasLocalFolders
+                ? spaceProject.project.folders
+                : initialSourceFolders.map(folder => ({ id: folder.id, path: folder.name }));
+            const initialGitUrls = new Map(folderGitUrls);
+            for (const folder of initialSourceFolders) {
+                if (!initialGitUrls.has(folder.id)) initialGitUrls.set(folder.id, folder.git?.url ?? null);
+            }
+            const initialTarget = resolveTarget(initialFolders, initialGitUrls);
+
+            if (
+                !options?.backendFolderId &&
+                choice.binding?.state &&
+                initialTarget.alreadyHasFolder &&
+                (hasLocalFolders || initialFolders.length > 0)
+            ) {
+                setEnsuringState(current => (attempt === pickAttemptRef.current ? null : current));
+                const peerFolderId =
+                    initialTarget.existingMatchIndex > 0
+                        ? (choice.binding.project.folders[initialTarget.existingMatchIndex]?.id ?? null)
+                        : null;
+                moveDraftToDevice(
+                    choice.isLocal ? null : choice.daemonId,
+                    peerFolderId,
+                    choice.isLocal ? spaceProject.id : choice.binding.project.id,
+                    choice.isLocal ? root.transport : choice.binding.transport
+                );
                 return;
             }
-            if (!choice.connectionId || !choice.machineId || !choice.spaceId) return;
-            setEnsuringMachine(choice.daemonId);
+            if (!choice.connectionId || !choice.machineId || !choice.spaceId) {
+                setEnsuringState(current => (attempt === pickAttemptRef.current ? null : current));
+                return;
+            }
+            let errorFolderId = initialTarget.pickedFolder?.id;
+            let errorFolderName = initialTarget.pickedName;
+            let backendFolderId: string | undefined;
+            setEnsuringState({
+                daemonId: choice.daemonId,
+                folderId: errorFolderId,
+                folderName: errorFolderName,
+            });
             try {
+                if (!choice.isLocal && spaceProject.source && spaceProject.source.folders.size === 0) {
+                    await spaceProject.source.ensureFoldersLoaded();
+                    if (attempt !== pickAttemptRef.current || !canUsePickedFolder()) return;
+                }
+
+                const liveSourceFolders = [...(spaceProject.source?.folders.values() ?? [])];
+                const effectiveSpaceFolders = hasLocalFolders
+                    ? spaceProject.project.folders
+                    : liveSourceFolders.map(folder => ({ id: folder.id, path: folder.name }));
+                const effectiveGitUrls = new Map(folderGitUrls);
+                for (const folder of liveSourceFolders) {
+                    if (!effectiveGitUrls.has(folder.id)) effectiveGitUrls.set(folder.id, folder.git?.url ?? null);
+                }
+                const { pickedFolder, pickedName, existingMatchIndex, alreadyHasFolder } = resolveTarget(
+                    effectiveSpaceFolders,
+                    effectiveGitUrls
+                );
+                errorFolderId = pickedFolder?.id;
+                errorFolderName = pickedName;
+                setEnsuringState(current =>
+                    attempt === pickAttemptRef.current && current?.daemonId === choice.daemonId
+                        ? { daemonId: choice.daemonId, folderId: pickedFolder?.id, folderName: pickedName }
+                        : current
+                );
+                if (!options?.backendFolderId && choice.binding?.state && alreadyHasFolder) {
+                    const peerFolderId =
+                        existingMatchIndex > 0
+                            ? (choice.binding.project.folders[existingMatchIndex]?.id ?? null)
+                            : null;
+                    moveDraftToDevice(
+                        choice.daemonId,
+                        peerFolderId,
+                        choice.binding.project.id,
+                        choice.binding.transport
+                    );
+                    return;
+                }
+
+                const folderBindings =
+                    root.backends && space
+                        ? await spaceFolderBindings(root.backends, space.backendId, space.spaceId, liveSourceFolders)
+                        : undefined;
+                if (attempt !== pickAttemptRef.current || !canUsePickedFolder()) return;
+                let resolvedFolderId =
+                    options?.backendFolderId ??
+                    (pickedFolder
+                        ? resolveBackendFolderId(
+                              liveSourceFolders,
+                              effectiveSpaceFolders,
+                              pickedFolder.id,
+                              effectiveGitUrls,
+                              folderBindings
+                          )
+                        : undefined);
+                if (
+                    pickedFolder &&
+                    !resolvedFolderId &&
+                    hasLocalFolders &&
+                    effectiveGitUrls.get(pickedFolder.id) &&
+                    root.backends
+                ) {
+                    await syncLocalSpaceFolders({
+                        backends: root.backends,
+                        project: spaceProject.project,
+                        folderRemoteUrls: effectiveGitUrls,
+                    });
+                    await spaceProject.source?.ensureFoldersLoaded({ force: true });
+                    if (attempt !== pickAttemptRef.current || !canUsePickedFolder()) return;
+                    const refreshedSourceFolders = [...(spaceProject.source?.folders.values() ?? [])];
+                    resolvedFolderId = resolveBackendFolderId(
+                        refreshedSourceFolders,
+                        effectiveSpaceFolders,
+                        pickedFolder.id,
+                        effectiveGitUrls,
+                        folderBindings
+                    );
+                }
+                const latestSourceCount = spaceProject.source?.folders.size ?? liveSourceFolders.length;
+                if (pickedFolder && !resolvedFolderId && latestSourceCount > 0) {
+                    throw new Error(
+                        !effectiveGitUrls.get(pickedFolder.id)
+                            ? m.desktop_conversation_folder_no_git_remote()
+                            : m.desktop_conversation_couldn_t_prepare_this_machine()
+                    );
+                }
+                // Desktop provisioning needs an explicit folder choice. An absent ID means all folders to older servers.
+                if (!root.cloudOnly && options?.auto) return;
+                if (!root.cloudOnly && !resolvedFolderId) {
+                    throw new Error(m.desktop_conversation_couldn_t_prepare_this_machine());
+                }
+                backendFolderId = resolvedFolderId;
                 const ensured = await root.ensureSpaceMachine(
                     spaceProject.id,
                     choice.daemonId,
@@ -286,29 +506,49 @@ export function Screen() {
                 );
                 if (!ensured) throw new Error(m.desktop_conversation_couldn_t_prepare_this_machine());
                 if (attempt !== pickAttemptRef.current || !canUsePickedFolder()) return;
-                const ensuredNames = folderNames(ensured.project.folders);
-                const ensuredIndex = pickedName ? ensuredNames.indexOf(pickedName) : -1;
-                const peerFolderId = ensuredIndex > 0 ? (ensured.project.folders[ensuredIndex]?.id ?? null) : null;
-                if (ui.draft) {
-                    ui.setDraftDaemon(choice.daemonId);
-                    ui.setDraftFolder(peerFolderId);
-                } else if (!options?.auto && !ui.chatId && !ui.runId) {
-                    ui.openDraft([], peerFolderId, null, null, choice.daemonId);
+                const matched = ensured.ensuredFolders?.find(folder => folder.backendFolderId === resolvedFolderId);
+                const ensuredIndex = matched
+                    ? ensured.project.folders.findIndex(folder => folder.id === matched.id)
+                    : pickedName
+                      ? folderNames(ensured.project.folders).indexOf(pickedName)
+                      : -1;
+                if (resolvedFolderId && ensuredIndex === -1 && (matched || ensured.project.folders.length > 1)) {
+                    throw new Error(m.desktop_conversation_couldn_t_prepare_this_machine());
                 }
+                const peerFolderId = ensuredIndex > 0 ? (ensured.project.folders[ensuredIndex]?.id ?? null) : null;
+                moveDraftToDevice(choice.daemonId, peerFolderId, ensured.project.id, ensured.transport);
             } catch (error) {
                 if (attempt !== pickAttemptRef.current) return;
-                setMachineError(
-                    error instanceof Error ? error.message : m.desktop_conversation_couldn_t_prepare_this_machine()
-                );
+                setMachineError({
+                    daemonId: choice.daemonId,
+                    folderId: errorFolderId,
+                    backendFolderId,
+                    folderName: errorFolderName,
+                    message:
+                        error instanceof Error ? error.message : m.desktop_conversation_couldn_t_prepare_this_machine(),
+                });
             } finally {
-                setEnsuringMachine(current => (current === choice.daemonId ? null : current));
+                setEnsuringState(current =>
+                    attempt === pickAttemptRef.current && current?.daemonId === choice.daemonId ? null : current
+                );
             }
         },
-        [root, ui, spaceProject.project.folders, sourceFolders, folderGitUrls, disableRemoteReason]
+        [
+            root,
+            ui,
+            activeProject?.project.folders,
+            spaceProject.id,
+            spaceProject.backendOnly,
+            spaceProject.project,
+            spaceProject.source,
+            folderGitUrls,
+            disableRemoteReason,
+        ]
     );
 
     useEffect(() => {
         ++pickAttemptRef.current;
+        setEnsuringState(null);
         setMachineError(null);
     }, [spaceProject.id, activeDaemonId, ui.draftFolderId]);
 
@@ -317,6 +557,8 @@ export function Screen() {
 
     const autoEnsureTarget = (() => {
         if (disableRemoteReason) return undefined;
+        // Opening a desktop Space may resume a ready binding, but must never approve a new clone.
+        if (!root.cloudOnly) return undefined;
         if (ui.draft && ui.draftDaemonId && !activeBinding) {
             const connectingTarget =
                 typeof root.isEnrolledDaemonConnecting === 'function' &&
@@ -399,17 +641,110 @@ export function Screen() {
         return `${ui.draftId}:${ui.navigationVersion}`;
     })();
 
+    const failedChoice = machineError
+        ? machineChoices.find(choice => choice.daemonId === machineError.daemonId && choice.status !== 'revoked')
+        : undefined;
     const pinnedDaemonId = (ui.draft && ui.draftDaemonId) || requestedUnavailableDaemonId;
-    const retryTarget = pinnedDaemonId
-        ? machineChoices.find(choice => choice.daemonId === pinnedDaemonId && choice.status !== 'revoked')
-        : machineChoices.find(choice => choice.daemonId === activeDaemonId && choice.status !== 'revoked');
+    const retryTarget =
+        failedChoice ??
+        (pinnedDaemonId
+            ? machineChoices.find(choice => choice.daemonId === pinnedDaemonId && choice.status !== 'revoked')
+            : machineChoices.find(choice => choice.daemonId === activeDaemonId && choice.status !== 'revoked'));
     const retryMachine =
         retryTarget &&
         (() => {
             autoEnsureAttemptRef.current = null;
-            if (pinnedDaemonId) void root.retryEnrolledDaemon(pinnedDaemonId, spaceProject.id);
-            else void handlePickMachine(retryTarget);
+            if (pinnedDaemonId && !failedChoice) {
+                const foldersForRetry =
+                    spaceProject.project.folders.length > 0
+                        ? spaceProject.project.folders
+                        : spaceProject.referenceFolders;
+                const currentTarget =
+                    foldersForRetry.length > 0 ? draftTarget(foldersForRetry, ui.draftFolderId).folder : undefined;
+                const resolvedRetryFolderId = currentTarget
+                    ? resolveBackendFolderId(sourceFolders, foldersForRetry, currentTarget.id, folderGitUrls)
+                    : undefined;
+                void root.retryEnrolledDaemon(
+                    pinnedDaemonId,
+                    spaceProject.id,
+                    resolvedRetryFolderId ? [resolvedRetryFolderId] : undefined
+                );
+            } else {
+                void handlePickMachine(retryTarget, machineError?.folderId, {
+                    backendFolderId: machineError?.backendFolderId,
+                });
+            }
         });
+    const isGitSetupError = Boolean(
+        machineError &&
+            /\b(?:git|ssh)\b|host key|credentials|authentication|publickey|permission denied|remote repository|repository not found/i.test(
+                machineError.message
+            )
+    );
+    const folderScope = root.spaceForUiProject(spaceProject.id);
+    const folderConnection = spaceFolderSetupConnection(root, folderScope);
+    const canEditDeviceFolders = Boolean(folderConnection);
+    const openMachineFolders =
+        folderScope && folderConnection && machineError && failedChoice?.online
+            ? () => {
+                  const account = spaceFolderSetupAccount(folderConnection);
+                  const attempt = pickAttemptRef.current;
+                  const draftId = ui.draftId;
+                  const navigationVersion = ui.navigationVersion;
+                  openSpaceFoldersDialog({
+                      root,
+                      project: spaceProject.project,
+                      initialDaemonId: machineError.daemonId,
+                      preparation: {
+                          folderId: machineError.backendFolderId,
+                          folderName: machineError.folderName,
+                          message: machineError.message,
+                          retry:
+                              retryMachine &&
+                              (() => {
+                                  const activeSpace =
+                                      root.selectedProjectId && root.spaceForUiProject(root.selectedProjectId);
+                                  if (
+                                      !root.disposed &&
+                                      attempt === pickAttemptRef.current &&
+                                      draftId === ui.draftId &&
+                                      navigationVersion === ui.navigationVersion &&
+                                      activeSpace &&
+                                      activeSpace.backendId === folderScope.backendId &&
+                                      activeSpace.spaceId === folderScope.spaceId &&
+                                      spaceFolderSetupConnection(root, folderScope, account) &&
+                                      root
+                                          .availableCreateMachines({
+                                              ownerOnly: true,
+                                              preferredDaemonId: machineError.daemonId,
+                                          })
+                                          .some(machine => machine.daemonId === machineError.daemonId)
+                                  )
+                                      retryMachine();
+                              }),
+                      },
+                  });
+              }
+            : undefined;
+    const canOpenMachineGitSettings = Boolean(
+        !openMachineFolders &&
+            isGitSetupError &&
+            machineError &&
+            root
+                .availableCreateMachines({ ownerOnly: true, preferredDaemonId: machineError.daemonId })
+                .some(machine => machine.daemonId === machineError.daemonId)
+    );
+    const openMachineGitSettings = canOpenMachineGitSettings
+        ? () => {
+              root.ui.setSettingsDaemonId(machineError!.daemonId);
+              root.ui.openSettings('source-control');
+          }
+        : undefined;
+    const machineErrorName = machineError ? (failedChoice?.name ?? root.daemonLabel(machineError.daemonId)) : undefined;
+    const ensuringMachineName = ensuringMachine
+        ? (machineChoices.find(choice => choice.daemonId === ensuringMachine)?.name ??
+          root.daemonLabel(ensuringMachine))
+        : undefined;
 
     const wrap = (content: React.ReactNode) => (
         <ProjectUiProvider value={ui}>
@@ -670,12 +1005,28 @@ export function Screen() {
                                 ? m.desktop_preparing_space_on_name({ name: root.daemonLabel(ensuringMachine) })
                                 : m.desktop_conversation_no_machine_is_available_for_this_space_yet()
                         }
-                        description={ensuringMachine ? undefined : machineError}
+                        description={ensuringMachine ? undefined : machineError?.message}
                         action={
-                            retryMachine && (
-                                <Button variant="bordered" onPress={retryMachine} isDisabled={Boolean(ensuringMachine)}>
-                                    {root.cloudOnly ? m.web_try_again() : m.desktop_retry()}
+                            openMachineFolders || (canEditDeviceFolders && !ensuringMachine) ? (
+                                <Button
+                                    variant="bordered"
+                                    onPress={
+                                        openMachineFolders ??
+                                        (() => openSpaceFoldersDialog({ root, project: spaceProject.project }))
+                                    }
+                                >
+                                    {m.desktop_settings_edit_space_folders_action()}
                                 </Button>
+                            ) : (
+                                retryMachine && (
+                                    <Button
+                                        variant="bordered"
+                                        onPress={retryMachine}
+                                        isDisabled={Boolean(ensuringMachine)}
+                                    >
+                                        {root.cloudOnly ? m.web_try_again() : m.desktop_retry()}
+                                    </Button>
+                                )
                             )
                         }
                     />
@@ -687,7 +1038,11 @@ export function Screen() {
                             onClaimImplicitDraft={claimImplicitDraft}
                             missing={activeMissing}
                             sidebarWorktrees={activeSidebarWorktrees}
-                            spaceFolders={spaceProject.project.folders}
+                            spaceFolders={
+                                spaceProject.project.folders.length > 0
+                                    ? spaceProject.project.folders
+                                    : spaceProject.referenceFolders
+                            }
                             remoteNoGitIds={remoteNoGitIds}
                             disableRemoteReason={disableRemoteReason}
                             machineChoices={machineChoices}
@@ -697,8 +1052,17 @@ export function Screen() {
                                 (activeBinding?.daemonId === activeDaemonId && Boolean(activeBinding.state))
                             }
                             ensuringMachine={ensuringMachine}
-                            machineStatusError={machineError}
+                            ensuringMachineName={ensuringMachineName}
+                            ensuringFolderId={ensuringState?.folderId}
+                            ensuringFolderName={ensuringState?.folderName}
+                            machineStatusError={machineError?.message}
+                            machineErrorName={machineErrorName}
+                            machineErrorFolderName={machineError?.folderName}
                             onRetryMachine={retryMachine}
+                            onSetUpMachineFolders={openMachineFolders}
+                            onSetUpMachineGit={openMachineGitSettings}
+                            onDismissMachineError={() => setMachineError(null)}
+                            onCancelEnsure={cancelEnsure}
                             onPickMachine={choice => void handlePickMachine(choice)}
                             onEnsureFolder={folder => {
                                 const selectedChoice = machineChoices.find(
