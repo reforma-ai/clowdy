@@ -10,7 +10,7 @@ import {
     utimesSync,
     writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { DIFFERENT_REPOSITORY } from '@clowdy/protocol';
 
 import { folderSetupState } from '../src/backend/worker/folderSetup';
@@ -635,13 +635,41 @@ test('placing knows the folders of a Space made on this machine and adds none be
     f.worker.link(project.id, 'backend', 'space');
 
     const old = { id: 'old', name: 'Old notes', git: null };
-    expect((await f.place([f.cloud, f.notes, old])).folders).toEqual([
-        { folderId: 'cloud', path: f.repo },
-        { folderId: 'notes', path: plain },
-        { folderId: 'old' },
-    ]);
+    // The second time the renamed checkout has a link, and is still a folder this machine gave the Space.
+    for (const _ of [1, 2])
+        expect((await f.place([f.cloud, f.notes, old])).folders).toEqual([
+            { folderId: 'cloud', path: f.repo },
+            { folderId: 'notes', path: plain },
+            { folderId: 'old' },
+        ]);
     expect(f.paths()).toEqual([f.repo, plain]);
-    expect(f.worker.folderLinks('backend', 'space')).toEqual([]);
+    expect(f.worker.folderLinks('backend', 'space')).toMatchObject([{ folderId: 'cloud', origin: 'own' }]);
+});
+
+test('a checkout of a Space made on this machine that is gone is to be cloned again, also under another name', async () => {
+    for (const isRenamed of [false, true]) {
+        const f = await placeFixture();
+        const { project } = f.h.ok('project.add', { name: 'Mine', folders: [f.repo] }) as { project: { id: string } };
+        f.worker.link(project.id, 'backend', 'space');
+        const cloud = { ...f.cloud, name: isRenamed ? 'Renamed' : basename(f.repo) };
+        await f.place([cloud]);
+        rmSync(f.repo, { recursive: true });
+
+        expect((await f.place([cloud])).folders).toEqual([{ folderId: 'cloud', path: f.repo }]);
+        expect(f.paths()).toEqual([f.repo]);
+        const [link] = f.worker.folderLinks('backend', 'space');
+        expect(folderSetupState(link, f.repo, false)).toEqual({ cloneUrl: source.url });
+    }
+});
+
+test('a checkout that was gone before it was linked gets no other folder beside it', async () => {
+    const f = await placeFixture();
+    const { project } = f.h.ok('project.add', { name: 'Mine', folders: [f.repo] }) as { project: { id: string } };
+    f.worker.link(project.id, 'backend', 'space');
+    rmSync(f.repo, { recursive: true });
+
+    expect((await f.place([f.cloud])).folders).toEqual([{ folderId: 'cloud' }]);
+    expect(f.paths()).toEqual([f.repo]);
 });
 
 test('a folder without files moves to any place: a missing one, an empty one, or beside other files', async () => {
@@ -788,7 +816,7 @@ test('a run from another device works in the checkout of a Space made on this ma
 
     expect((await f.run([f.cloud])).projectId).toBe(project.id);
     expect(f.paths()).toEqual([f.repo]);
-    expect(f.worker.folderLinks('backend', 'space')).toMatchObject([{ rootPath: f.repo, origin: null }]);
+    expect(f.worker.folderLinks('backend', 'space')).toMatchObject([{ rootPath: f.repo, origin: 'own' }]);
     expect(f.hasManagedClone()).toBe(false);
 });
 

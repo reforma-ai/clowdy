@@ -441,6 +441,13 @@ export class WorkerSpaceFolders {
                 ...this.worker.knownFolderRoots().map(realPath),
                 ...listProjects(this.services.store.db).flatMap(item => item.folders.map(({ path }) => realPath(path))),
             ]);
+            const known = new Set([...links.map(link => realPath(link.rootPath)), ...matched.values()]);
+            /** A folder of the project is gone from the disk, and it may be any of the Space's folders that have none. */
+            const hasUnknownGone = (project?.folders ?? []).some(
+                ({ path }) => !known.has(realPath(path)) && isEmptyFolder(path) === undefined
+            );
+            const localNames = folderNames(project?.folders ?? []);
+            const names = new Map(project?.folders.map(({ path }, index) => [realPath(path), localNames[index]]));
             const result = new Map<string, WorkerSpaceFolderPlace>();
             type Connected = Parameters<WorkerSpaceFolders['connect']>[0]['folders'][number];
             const added: Connected[] = [];
@@ -456,7 +463,7 @@ export class WorkerSpaceFolders {
                 const candidates = (found.get(folder.id) ?? []).filter(item => !own.has(item));
                 const free = candidates.find(item => !taken.has(item));
                 const choices = !free && candidates.length > 0 && { candidates };
-                const origin = link?.origin && { origin: link.origin };
+                const origin = link?.origin && link.origin !== 'own' && { origin: link.origin };
 
                 if (path !== undefined) {
                     result.set(folder.id, { folderId: folder.id, path, ...origin, ...choices });
@@ -465,19 +472,27 @@ export class WorkerSpaceFolders {
                         taken.add(free);
                         own.add(free);
                     }
-                    // The repository of a link follows the Space, and a link follows a folder the user moved by other means. A folder that is gone gets one, to clone it again.
-                    else if (link ? link.gitUrl !== gitUrl || linked !== path : gitUrl && !(await directory(path)))
-                        this.worker.mapFolder(backendId, spaceId, folder.id, path, { origin: link?.origin, gitUrl });
+                    // The repository of a link follows the Space, and a link follows a folder the user moved by other means. A folder that is gone gets one, to clone it again, and
+                    // so does one the Space calls something else: once it is gone, nothing but the link tells which folder it was.
+                    else if (
+                        link
+                            ? link.gitUrl !== gitUrl || linked !== path
+                            : gitUrl && (names.get(path) !== folder.name || !(await directory(path)))
+                    )
+                        this.worker.mapFolder(backendId, spaceId, folder.id, path, {
+                            origin: link ? link.origin : 'own',
+                            gitUrl,
+                        });
                     continue;
                 }
-                // Taken out of the Space here, or perhaps an old name of a folder this machine gave the Space: only the user brings it in.
-                if (project && (link || (!folder.git && hasLocalFolders(project, links)))) {
+                // Taken out of the Space here, or perhaps an old name of a folder this machine gave the Space, or one that is gone and that nothing tells: only the user brings it in.
+                if (project && (link || (folder.git ? hasUnknownGone : hasLocalFolders(project, links)))) {
                     result.set(folder.id, { folderId: folder.id, ...choices });
                     continue;
                 }
                 const kept = link && !(free && movable.has(folder.id)) && (await directory(link.rootPath));
                 const next = kept
-                    ? { path: kept, origin: link.origin }
+                    ? { path: kept, origin: link.origin === 'own' ? null : link.origin }
                     : free
                       ? { path: free, origin: 'found' as const }
                       : {
@@ -552,7 +567,7 @@ export class WorkerSpaceFolders {
             }
             const isCheckout = (await repository(path))?.identity === repositoryIdentity(git.url);
             if (isCheckout && !isLinked())
-                this.worker.mapFolder(backendId, spaceId, id, realPath(path), { gitUrl: git.url });
+                this.worker.mapFolder(backendId, spaceId, id, realPath(path), { origin: 'own', gitUrl: git.url });
         }
     }
 
@@ -623,9 +638,9 @@ export class WorkerSpaceFolders {
     }
 }
 
-/** A folder of the project that no cloud folder is linked to: the Space was made on this machine, and a cloud name without a folder may be an old name of one. */
+/** A folder of the project that this machine gave the Space, linked or not: the Space was made on this machine, and a cloud name without a folder may be an old name of one. */
 function hasLocalFolders(project: Project, links: readonly SpaceFolderLink[]): boolean {
-    const linked = new Set(links.map(link => realPath(link.rootPath)));
+    const linked = new Set(links.filter(link => link.origin !== 'own').map(link => realPath(link.rootPath)));
     return project.folders.some(folder => !linked.has(realPath(folder.path)));
 }
 

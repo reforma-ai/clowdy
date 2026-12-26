@@ -20,6 +20,7 @@ import { RootStore, RootStoreProvider } from '../../stores';
 import { SpaceSwitcher } from '../agents/SpaceSwitcher';
 import { Backends } from '../backends/backendsStore';
 import { CLOUD_IN, mockBackends, ok, refused } from '../backends/testing';
+import { projectsInfoOf } from '../openWith/projectsInfoStore';
 import { press } from '../remote/testing';
 import { SpaceFoldersEditor } from '../settings/projects/SpaceFoldersEditor';
 import { placementFailure } from './SpaceFolders';
@@ -230,6 +231,64 @@ it('gives the folders of an opened Space their places and shows the ones with no
     await press(listRow(needsSetup('App')));
     await vi.waitFor(() =>
         expect(Modal.opened.at(-1)?.windowEl?.querySelectorAll('[data-space-folder-id]')).toHaveLength(3)
+    );
+});
+it('treats a folder that disappears from the disk as one that is not cloned yet', async () => {
+    const { transport, place } = await open({
+        shell: true,
+        folders: [folders[0]!],
+        found: { f_app: '/existing/app' },
+    });
+    await vi.waitFor(() => expect(root.selectedProject?.backendOnly).toBe(false));
+    const { id } = root.selectedProject!;
+    const before = place.mock.calls.length;
+    const info = transport.getProjectsInfo.bind(transport);
+    // The device knows what to clone only once it has looked for the folder.
+    vi.spyOn(transport, 'getProjectsInfo').mockImplementation(async projectId =>
+        (await info(projectId)).map(project => ({
+            ...project,
+            folders: project.folders.map(folder => ({
+                ...folder,
+                exists: false,
+                ...(place.mock.calls.length > before && { setup: { cloneUrl: folders[0]!.git!.url } }),
+            })),
+        }))
+    );
+    await act(async () => void (await projectsInfoOf(transport).refreshProject(id, { coalesce: false })));
+
+    await vi.waitFor(() => expect(listRow(needsSetup('app'))).not.toBeNull());
+    await vi.waitFor(() =>
+        expect(projectsInfoOf(transport).get(id)?.folders[0]?.setup).toEqual({ cloneUrl: folders[0]!.git!.url })
+    );
+    expect(place).toHaveBeenCalledTimes(before + 1);
+});
+it('looks once for a folder without a repository that disappears, and opens the window for it', async () => {
+    const { transport, place } = await open({
+        shell: true,
+        folders: [folders[2]!],
+        found: { f_plain: '/existing/plain' },
+    });
+    await vi.waitFor(() => expect(root.selectedProject?.backendOnly).toBe(false));
+    const { id } = root.selectedProject!;
+    const before = place.mock.calls.length;
+    const info = transport.getProjectsInfo.bind(transport);
+    vi.spyOn(transport, 'getProjectsInfo').mockImplementation(async projectId =>
+        (await info(projectId)).map(project => ({
+            ...project,
+            folders: project.folders.map(folder => ({ ...folder, exists: false })),
+        }))
+    );
+    const read = () => act(async () => void (await projectsInfoOf(transport).refreshProject(id, { coalesce: false })));
+    await read();
+    await vi.waitFor(() => expect(place).toHaveBeenCalledTimes(before + 1));
+    await read();
+    expect(place).toHaveBeenCalledTimes(before + 1);
+
+    const create = Modal.create.bind(Modal);
+    vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
+    await press(listRow(needsSetup('plain')));
+    await vi.waitFor(() =>
+        expect(Modal.opened.at(-1)?.windowEl?.querySelectorAll('[data-space-folder-id]')).toHaveLength(1)
     );
 });
 it('places the folders again when the Space is opened after it was removed from this computer', async () => {

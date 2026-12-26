@@ -4,7 +4,7 @@ import { Popover, PopoverScroll } from '@clowdy/components/Popover';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronRight } from '@clowdy/icons/8';
-import { Archive, Close, Copy, Folder, Follow, Globe, NewChat, Search, Terminal } from '@clowdy/icons/14';
+import { Archive, ArrowDown, Close, Copy, Folder, Follow, Globe, NewChat, Search, Terminal } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 
 import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
@@ -35,7 +35,7 @@ export interface OpenWithMenuProps {
     missing?: boolean;
     /** A worktree is still being prepared and cannot yet be opened. */
     notReady?: boolean;
-    /** For a folder that is gone: Locate… and Remove from project, under the note (`useFolderRepair`). */
+    /** For a folder that is gone: Clone, Locate… and Remove from project, under the note (`useFolderRepair`). */
     repair?: FolderRepair;
     git: FolderGit | undefined;
     /** Offers a new chat in the target's checkout. */
@@ -202,6 +202,7 @@ export function OpenWithMenu({
 
         if (key === 'archive' && onArchive) onArchive();
         else if (key === 'new-chat') onNewChat?.();
+        else if (key === 'clone') repair?.clone?.();
         else if (key === 'locate') repair?.locate?.();
         else if (key === 'remove') repair?.remove?.();
         else (extra.find(own => own.id === key) ?? actions.find(action => action.id === key))?.run();
@@ -217,8 +218,17 @@ export function OpenWithMenu({
                                 ? m.desktop_conversation_worktree_not_prepared_yet()
                                 : target.workspace
                                   ? m.desktop_conversation_this_worktree_no_longer_exists()
-                                  : m.desktop_conversation_this_folder_no_longer_exists()}
+                                  : repair?.clone
+                                    ? m.desktop_space_folders_not_cloned()
+                                    : m.desktop_conversation_this_folder_no_longer_exists()}
                         </MenuHeader>
+                    )}
+                    {repair?.clone && (
+                        <MenuItem
+                            id="clone"
+                            icon={<ArrowDown aria-hidden="true" />}
+                            text={m.desktop_settings_clone_submit()}
+                        />
                     )}
                     {repair?.locate && (
                         <MenuItem
@@ -243,7 +253,7 @@ export function OpenWithMenu({
                             id="new-chat"
                             icon={<NewChat aria-hidden="true" />}
                             textValue={m.desktop_conversation_new_chat()}
-                            isDisabled={missing || notReady || !isPlaceReady(place)}
+                            isDisabled={(missing && !repair?.clone) || notReady || !isPlaceReady(place)}
                         >
                             {m.desktop_conversation_new_chat()}
                         </MenuItem>

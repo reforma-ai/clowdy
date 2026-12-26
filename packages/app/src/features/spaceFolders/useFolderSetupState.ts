@@ -27,6 +27,18 @@ export function useFolderSetupState(
     return useSyncExternalStore(subscribe, () => folderSetupOf(transport, projectId, folderId));
 }
 
+/** The folder is not on the disk of the device, whether or not something can be cloned into its place. */
+export function useIsFolderGone(transport: Transport, projectId: ProjectId, folderId: FolderId | undefined): boolean {
+    const subscribe = useCallback((listener: () => void) => projectsInfoOf(transport).subscribe(listener), [transport]);
+    return useSyncExternalStore(
+        subscribe,
+        () =>
+            projectsInfoOf(transport)
+                .get(projectId)
+                ?.folders.find(folder => folder.folderId === folderId)?.exists === false
+    );
+}
+
 /** The clone that would give a folder its repository; nothing for a folder that has one, or none to clone. */
 export function useFolderClone(
     transport: Transport,
