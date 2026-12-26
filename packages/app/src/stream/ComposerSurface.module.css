@@ -88,3 +88,9 @@
 .surface[data-disabled]:focus-within {
     box-shadow: none;
 }
+
+@media (prefers-reduced-motion: reduce) {
+    .surface::before {
+        animation: none;
+    }
+}

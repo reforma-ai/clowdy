@@ -17,11 +17,14 @@ import { observingComponents } from '../../scripts/observing-components.ts';
 
 const require = createRequire(import.meta.url);
 const isProd = process.env.NODE_ENV === 'production';
+// The daily app uses production React without losing the fixture/debug helpers or readable class names.
+const devRenderer = process.env.CLOWDY_DEV_RENDERER === '1';
 const desktopRoot = resolve(import.meta.dirname);
 const monorepoRoot = searchForWorkspaceRoot(desktopRoot);
 
 export default defineConfig({
     root: resolve(desktopRoot, 'src/renderer'),
+    define: devRenderer ? { 'import.meta.env.DEV': true } : undefined,
     // The dependency cache lives beside the app, not under the renderer folder.
     // `CLOWDY_VITE_CACHE_DIR` gives each of several concurrent dev servers its own.
     cacheDir: process.env.CLOWDY_VITE_CACHE_DIR ?? resolve(desktopRoot, 'node_modules/.vite'),
@@ -30,18 +33,19 @@ export default defineConfig({
         postcss: monorepoRoot,
         modules: {
             localsConvention: 'camelCase',
-            generateScopedName: isProd
-                ? '[hash:base64:6]'
-                : (name, filename) => {
-                      const file = path.basename(filename).replace(/\.module\.\w+$/, '');
-                      const hash = createHash('md5')
-                          .update(filename + name)
-                          .digest('base64')
-                          .replace(/[/+=]/g, '')
-                          .slice(0, 6);
+            generateScopedName:
+                isProd && !devRenderer
+                    ? '[hash:base64:6]'
+                    : (name, filename) => {
+                          const file = path.basename(filename).replace(/\.module\.\w+$/, '');
+                          const hash = createHash('md5')
+                              .update(filename + name)
+                              .digest('base64')
+                              .replace(/[/+=]/g, '')
+                              .slice(0, 6);
 
-                      return `${file}__${name}__${hash}`;
-                  },
+                          return `${file}__${name}__${hash}`;
+                      },
         },
     },
     build: {

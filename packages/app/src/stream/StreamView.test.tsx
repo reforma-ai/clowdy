@@ -256,6 +256,9 @@ describe('chat reading position', () => {
             scrollHeight: { value: 1200 },
         });
         scroll.scrollTop = 240;
+        await act(async () => void scroll.dispatchEvent(new Event('scroll')));
+        // Unmounting children can change the container's position before its own ref detaches.
+        scroll.scrollTop = 0;
         await act(async () => root.render(null));
         expect(saved).toEqual({ top: 240 });
 
