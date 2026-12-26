@@ -334,9 +334,6 @@ export function ConversationView({
                                 onEntrancesShown={stream ? ids => stream.consumeEntrances(ids) : undefined}
                                 active={isRunActive(run)}
                                 working={working}
-                                showWorkingPlaceholder={
-                                    !(workPlan && (shown === 'running' || shown === 'waiting_background'))
-                                }
                                 waitingNotice={usageLimit}
                                 waitingUntil={usageLimit ? run?.usageLimitUntil : undefined}
                                 links={links}

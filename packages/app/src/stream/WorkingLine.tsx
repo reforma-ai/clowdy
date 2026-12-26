@@ -1,9 +1,11 @@
+import { Shimmer } from '@clowdy/components/Shimmer';
 import * as m from '@clowdy/i18n/messages';
+import { use } from 'react';
 
 import { WorkingIndicator as ProgressLoader } from '../shared/WorkingIndicator';
-import { shellActivity, shellActivityLabel } from './shellActivity';
+import { StreamLinksContext } from './StreamLinks';
+import { toolHeaderLabel } from './ToolCard';
 import styles from './ToolCard.module.css';
-import { describeTool } from './toolView';
 
 import type { StreamItemBody } from '@clowdy/protocol';
 
@@ -15,14 +17,10 @@ export function WorkingLine({
     text?: string;
     tool?: Extract<StreamItemBody, { kind: 'tool' }>;
 }) {
-    const view = tool ? describeTool(tool.name, tool.input) : undefined;
-    const shell = tool && !view?.fileOperation ? shellActivity(tool.name, tool.input) : undefined;
-    const label = shell
-        ? shellActivityLabel(shell, view?.icon === 'terminal' ? view.verb : undefined)
-        : view
-          ? view.verb || m.desktop_conversation_running_command()
-          : text;
-    const target = shell ? (shell.actions.length === 1 ? shell.actions[0].target : undefined) : view?.target;
+    const { cwd } = use(StreamLinksContext);
+    const header = tool ? toolHeaderLabel(tool, cwd) : undefined;
+    const label = header ? header.verb || m.desktop_conversation_running_command() : text;
+    const target = header?.target;
 
     return (
         <div className={styles.root} role="status" aria-label={target ? `${label} ${target}` : label} data-unconnected>
@@ -31,7 +29,9 @@ export function WorkingLine({
                     <ProgressLoader size={14} aria-hidden />
                 </span>
                 <span className={styles.headerText}>
-                    <span className={styles.label}>{label}</span>
+                    <Shimmer as="span" className={styles.label} duration={1}>
+                        {label}
+                    </Shimmer>
                     {target && <code className={styles.chip}>{target}</code>}
                 </span>
             </div>

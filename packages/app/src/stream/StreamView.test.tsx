@@ -1164,10 +1164,53 @@ describe('StreamView', () => {
         expect(container.textContent).toContain('Working…');
     });
 
-    it('draws the progress loader in the working line', async () => {
-        await act(async () => root.render(<StreamView items={items} active working />));
+    it('draws the progress loader and shimmer text in the working line for tools and idle gaps', async () => {
+        const read = item(1, {
+            kind: 'tool',
+            toolCallId: 'read',
+            name: 'Read',
+            input: { file_path: '/repo/src/app.ts' },
+            state: 'running',
+        });
+        const search = item(2, {
+            kind: 'tool',
+            toolCallId: 'search',
+            name: 'Grep',
+            input: { pattern: 'WorkingLine' },
+            state: 'running',
+        });
+        const status = () => container.querySelector('[role="status"]');
 
-        expect(container.querySelector('[role="status"] #progress-loader-a')).not.toBeNull();
+        await act(async () =>
+            root.render(<StreamView items={[items[0], read, search]} active working links={{ cwd: '/repo' }} />)
+        );
+
+        expect(status()?.querySelector('#progress-loader-a')).not.toBeNull();
+        expect(status()?.getAttribute('aria-label')).toBe('Searching WorkingLine');
+        expect(status()?.querySelector('[style*="shimmer"]')?.textContent).toBe('Searching');
+
+        await act(async () =>
+            root.render(
+                <StreamView
+                    items={[items[0], { ...search, body: { ...search.body, state: 'done' } as StreamItemBody }, read]}
+                    active
+                    working
+                    links={{ cwd: '/repo' }}
+                />
+            )
+        );
+
+        expect(status()?.getAttribute('aria-label')).toBe('Reading file src/app.ts');
+        expect(status()?.querySelector('[style*="shimmer"]')?.textContent).toBe('Reading file');
+
+        await act(async () =>
+            root.render(
+                <StreamView items={[items[0], item(3, { kind: 'assistant', text: '', done: false })]} active working />
+            )
+        );
+
+        expect(status()?.getAttribute('aria-label')).toBe('Working…');
+        expect(status()?.querySelector('[style*="shimmer"]')?.textContent).toBe('Working…');
     });
 
     it("draws a request for permission as a card that sends the person's decision with its id, while the item is open", async () => {
