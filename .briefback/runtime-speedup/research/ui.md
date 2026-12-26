@@ -50,6 +50,22 @@ The parent raised the clock to 24 Hz. The 12 Hz figures below are the stage's ow
 
 A window at rest did not get dearer: the higher paint rate of the traced run does not show in its CPU.
 
+Final build (`2324c1145`), three interleaved pairs of the stage's scenarios (`tools/ui-paired-bench.mjs`, 2-second samples, medians) and three of process CPU:
+
+| | Before | After |
+| --- | ---: | ---: |
+| Switch to another chat, to the second frame | 1,076 ms | 204 ms |
+| Input while an answer streams, to the second frame | 92 ms | 41 ms |
+| Animation frames a second while streaming | 32 | 84 |
+| Animation frames a second while typing and streaming | 29 | 72 |
+| Main-thread work while an agent works | 431 ms/s | 192 ms/s |
+| Renderer CPU, agent working / idle | 42 % / 15 % | 20 % / 14 % |
+| GPU process CPU, agent working / idle | 50 % / 22 % | 16 % / 14 % |
+
+"Before" is `./clowdy dev` as it was, with React in development mode.
+
+Idle main-thread work without tracing rose from about 72 to 94 ms a second: the shared clock runs on the main thread, where the compositor ran some effects before. The traced run shows the opposite (343 to 162 ms/s), because tracing charges for every frame drawn.
+
 ## Reproduce
 
 Use a worktree, `bun install --frozen-lockfile`, and `bun run --cwd packages/icons build`. Build each snapshot from

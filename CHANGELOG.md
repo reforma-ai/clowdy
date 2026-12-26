@@ -2,6 +2,10 @@
 
 Major product additions by date, newest first. Dates describe implementation milestones rather than desktop shell releases. Features awaiting integration are marked accordingly. Preview features may have platform or deployment limitations; availability in the latest installer can differ. Routine fixes, styling changes and internal refactors are omitted.
 
+## 2026-12-26
+
+- Clowdy waits less on itself: quick reads no longer queue behind slow Git and provider reads, removing a worktree answers before its files are deleted, devices come back faster after a dropped connection, and long chats open and stream with less work (awaiting integration).
+
 ## 2026-12-25
 
 - Use one **Edit folders** list to connect, locate, or clone a Space's folders on this computer or an enrolled device. Open the relevant folder there when chat preparation needs attention (awaiting integration).

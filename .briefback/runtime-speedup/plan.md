@@ -46,29 +46,33 @@ Live daemon log (`tools/slow-routes.ts`), only requests that took over 5 s are l
 
 A change needed in another stage's files goes in the report. The coordinating chat integrates, runs the final gate and opens the pull request.
 
-- [ ] CLO-956 merged: `39f08b6ee`, `84fcae3cb`, `48ff26d23`. Rerun by the coordinating chat on the merged code, 12 slow reads of 3 s open: cheap
-  read starts after 8,900 ms before, 1.2-1.4 ms after. Badge reads leave one slow permit free. Independent review open; ask it about four
-  cold agent or model reads at once (about 5 s each), which still share the cheap permits.
-- [ ] CLO-957 merged: `43129d3c7`, `073fd0346`, `072f16e54`, `f8b7c8581`, `72c99a220`, integration `a4965980f`. Measured by the coordinating chat
+- [x] CLO-956 merged: `39f08b6ee`, `84fcae3cb`, `48ff26d23`. Rerun by the coordinating chat on the merged code, 12 slow reads of 3 s open: cheap
+  read starts after 8,900 ms before, 1.2-1.4 ms after. Badge reads leave one slow permit free. Left as it is: four
+  cold agent or model reads at once (about 5 s each) still share the cheap permits.
+- [x] CLO-957 merged: `43129d3c7`, `073fd0346`, `072f16e54`, `f8b7c8581`, `72c99a220`, integration `a4965980f`. Measured by the coordinating chat
   on the merged code, two interleaved rounds, output identical in all six projects. Largest project (13 worktrees, 68,000 files): list
-  after anything changed 5,512 to 2,790 ms, kept 245 to 27 ms, first ever 6,090 to 6,076 ms;
-  `placeStatus` 325 to 101 ms; git wrapper of agents 17.5 to 9.0 ms. Worse: the first count of a big tree with submodules after its
+  after anything changed 5,512 to 2,790 ms, kept 254 to 24 ms, first ever 6,263 to 5,950 ms;
+  `placeStatus` 315 to 99 ms; git wrapper of agents 16.5 to 7.5 ms (final code, one more round). Worse: the first count of a big tree with submodules after its
   index changed, 291-941 to 449-1,207 ms, once (then 92-95 ms). Dropped at integration: answering an old count or pull request while a
   new one is read (the app does that itself, and the old one stayed until its next ask)
-- [ ] CLO-958
-- [ ] CLO-959 merged: `181a5f7c8`, `d0cd5a849`, `1c368c6be`, `a8579c19d`. About 2-3x, not 10x. Rerun on the merged code, one sample: recovery after a
+- [x] CLO-958 merged: `4baa0d63c`, then `9c3bf3458`, `88b6e8d22`, `24700bf92`, `eaf0be6c9` by the coordinating chat. Rerun on the final build, three interleaved
+  pairs: opening another chat 1,076 to 204 ms, input while an answer streams 92 to 41 ms, frames while streaming 32 to 84 a second. While an agent
+  works the renderer uses 42 to 20 % of a core and the GPU process 50 to 16 %. Part of it is production React in `./clowdy dev`. Looks: endless
+  animations move at 24 steps a second. Worse: with nothing running, main-thread work
+  rises from about 72 to 94 ms a second, though the GPU process falls from 22 to 14 % and the renderer stays about the same
+- [x] CLO-959 merged: `181a5f7c8`, `d0cd5a849`, `1c368c6be`, `a8579c19d`. About 2-3x, not 10x. Rerun on the merged code, one sample: recovery after a
   drop 827 -> 306 ms at 80 ms of latency and 2,052 -> 765 ms at 250 ms, requests 4 -> 0, bytes 27.8 -> 2.2 KB. App startup did not get faster.
-  Independent review open. Not exercised: real SSH and TLS, system sleep, the packaged app. Raw JSON (about 9,000 lines) leaves the tree
+  Not exercised: real SSH and TLS, system sleep, the packaged app. Raw JSON (about 9,000 lines) leaves the tree
   before the pull request; the notes keep the tables.
-- [ ] CLO-960 merged: `a08d76568`, `139ae2eaa`, `68186554e`. Adds migration 76. Checked on the merged code: 315 daemon tests, types, lint, and a
+- [x] CLO-960 merged: `a08d76568`, `139ae2eaa`, `68186554e`. Adds migration 76. Checked on the merged code: 315 daemon tests, types, lint, and a
   backup made after a kill with 25 MB in the WAL (5,000 of 5,000 rows, integrity ok, with and without another reader). Measured by the
   stage, not rerun: removal answers in 0.4-1.4 s instead of about 5 s, backup 17.2 s to under 0.1 s, p99 of paced writes 19-25 to
   1.1-1.7 ms. Worse: the longest write of an unpaced burst, 55-65 to 94-278 ms, about once per 64 MB written
-- [ ] First independent review, of the three merged stages at `6f748fb8e`: one valid finding (a resumed device showed its last state before
+- [x] First independent review, of the three merged stages at `6f748fb8e`: one valid finding (a resumed device showed its last state before
   the replay), fixed. Not changed: the item query reads `kind` from the start of the body and misses an escaped name (`us\u0065r`); the two
   writers use `JSON.stringify`, which never writes one. Seven app tests fail with and without this work (`Screen.test.tsx` 6,
   `CloudOnlyMode.test.tsx` 1)
-- [ ] Second independent review, of the git stage at `a4965980f`: one valid finding (after a repository changed to the App, its access read
+- [x] Second independent review, of the git stage at `a4965980f`: one valid finding (after a repository changed to the App, its access read
   as fine for up to 15 s though its configuration is refused; runs were never affected), fixed. Accepted: a resumed device shows its last
   state when it answers, not when the last missed event is in; they follow in the same stream, and the local feed resumes the same way.
   A second reviewer took the index races, the git wrapper, kept counts and list equality. Fixed: a shared index
@@ -76,7 +80,14 @@ A change needed in another stage's files goes in the report. The coordinating ch
   a base named by a remote's `HEAD`, a base whose commit is gone, a `HEAD` that is a link. Two findings came from forgetting one tree at a time, which only helped a few
   buttons within 10 seconds: it is gone, and every change forgets every tree. A run of the switch tests also found two that stalled `status` through `core.fsmonitor`, which
   the reads turn off: they stall `git status` itself now, and still fail when the guard reads the runs too early
-- [ ] Integrated comparison, independent review, visual review, final gate
+- [x] Interface review, by a second reviewer in a window and by the review thread. Fixed: a jump right after a chat opened was undone, a resize during an answer
+  moved the reading position, focus rings were clipped, the corner mascot left the shared clock. Left: a text shimmer could lose its animation if its tag changed
+  while it runs, which no screen does. Not tested: the real clipboard, a minimised window, screen readers, touch, Windows
+- [x] Final gate: types and lint clean. Components, file-manager, i18n, icons, lib, protocol, system-skills and desktop pass. The app, web and daemon suites fail only
+  tests that also fail on `c545b5c3f`: app 44 (`Screen` 6, `ComposerQuote`, `ComposerRenderCount`, `useFolderRepository`, `ProjectsPage`, `ManageLabelsDialog`, `TitleBand`,
+  `CloudOnlyMode`, `subagents`), web 5 (session sign-out), daemon 18. One daemon and one web test timed out once under load and pass alone.
+  Two app stand-ins lacked browser methods the animation clock calls; completed
+- [ ] Pull request into `next`
 
 ## Rules for every stage
 
