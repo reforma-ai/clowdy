@@ -13,6 +13,7 @@ import { GitHubRepositoryModes } from '../../github/repositoryModes';
 import { inheritedEnv } from '../../process/env';
 import { runProgram } from '../../process/run';
 import { ProvisionError, WorkspaceProvisioner } from '../../workspace-provisioning';
+import { isEmptyFolder } from './folderSetup';
 
 import type { WorkerMembership, WorkerStore } from './store';
 
@@ -254,7 +255,14 @@ export class WorkerSpaceEnsurer {
                         ? appClone
                         : undefined;
             const prepareFolder = (clone?: (cwd: string, url: string, destination: string) => Promise<void>) =>
-                new WorkspaceProvisioner(this.managedRoot, this.worker.folderLinks(backendId, spaceId), clone).prepare({
+                new WorkspaceProvisioner(
+                    this.managedRoot,
+                    // An empty folder made for one without a repository says nothing of where its files are.
+                    this.worker
+                        .folderLinks(backendId, spaceId)
+                        .filter(link => link.origin !== 'placed' || folder.git || !isEmptyFolder(link.rootPath)),
+                    clone
+                ).prepare({
                     backendId,
                     spaceId,
                     folders: [{ id: folder.id, ...(folder.git && { git: folder.git }) }],

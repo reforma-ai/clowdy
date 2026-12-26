@@ -402,6 +402,33 @@ describe('POST /v1/git/clone', () => {
         expect(readFileSync(join(dir, 'file.txt'), 'utf8')).toBe('f');
     });
 
+    test('moves the files of a folder aside when asked, puts them back when the clone fails, and never moves a repository', async () => {
+        const h = await start();
+        const dir = tempDir('git-clone');
+        const full = join(dir, 'full');
+        const send = async (url: string) => {
+            const body = JSON.stringify({ url, path: full, moveAside: true });
+            return last(eventsOf(await (await h.fetch('/v1/git/clone', { method: 'POST', body })).text()));
+        };
+
+        mkdirSync(full);
+        writeFileSync(join(full, 'x.txt'), 'x');
+
+        expect(await send(join(dir, 'nowhere'))).toMatchObject({ type: 'error' });
+        expect(readdirSync(dir)).toEqual(['full']);
+        expect(readdirSync(full)).toEqual(['x.txt']);
+
+        expect(await send(origin())).toMatchObject({ type: 'result' });
+        expect(readdirSync(dir).sort()).toEqual(['full', 'full-old']);
+        expect(readdirSync(join(dir, 'full-old'))).toEqual(['x.txt']);
+
+        expect(await send(origin())).toEqual({
+            type: 'error',
+            status: 409,
+            message: `${full} is already a repository`,
+        });
+    });
+
     test('refuses an address that starts with a dash, has a control character, is blank, is the ext transport or is not a full address, and a path that is not absolute', async () => {
         const h = await start();
         const dir = tempDir('git-clone');

@@ -704,8 +704,18 @@ export interface ProjectFolderInfo {
     branch?: string;
     /** `branch` is a short commit hash, since HEAD points at a commit and not at a branch. */
     detached?: true;
+    /** The folder came with the Space and has nothing to work with here yet; absent once it does. */
+    setup?: FolderSetupState;
     /** How many chats work in this folder by choice (`Chat.folderId`): they go back to the main folder when the folder leaves the project. */
     chats: number;
+}
+
+/** What a Space folder still needs on this machine: a clone of its repository, or, without one, the user to say where its files are. */
+export interface FolderSetupState {
+    /** The repository to clone into the folder. */
+    cloneUrl?: string;
+    /** The folder has other files in it, which a clone has to move aside first (`GitCloneRequest.moveAside`). */
+    hasFiles?: true;
 }
 
 /** What `GET /v1/projects/info` reads of one workspace (a worktree a chat works in, or a new-chat page opened): whether it is there and the branch it has checked out now. */

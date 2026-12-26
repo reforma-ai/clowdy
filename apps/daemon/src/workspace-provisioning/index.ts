@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 
+import { clearJunk, hasOnlyJunk } from '../fs/junk';
 import { inheritedEnv } from '../process/env';
 import { runProgram } from '../process/run';
 import { isRemoteGitUrl } from './gitRemote';
@@ -203,6 +204,17 @@ export class WorkspaceProvisioner {
             rootPath = await realpath(links[0].rootPath);
             if (!(await lstat(rootPath)).isDirectory())
                 throw new ProvisionError('invalid', 'Linked root is not a folder');
+            // A folder of the Space that has no files here yet is an empty one. Git takes away what it made when it fails.
+            if (folder.git && hasOnlyJunk(await readdir(rootPath))) {
+                clearJunk(rootPath);
+                if (this.clone) await this.clone(rootPath, folder.git.url, rootPath);
+                else
+                    await this.git(
+                        rootPath,
+                        ['clone', '--', folder.git.url, rootPath],
+                        'Git could not clone this repository on this machine'
+                    );
+            }
         } else {
             if (!folder.git) throw new ProvisionError('unmapped', 'This folder needs an explicit machine mapping');
             await managedDirectory(join(this.root, 'folders'));

@@ -25,6 +25,14 @@ export interface WorkerMembership {
     ca: string | null;
     createdAt: number;
 }
+
+export interface SpaceFolderLink extends FolderLink {
+    /** How the path came about, until the user chooses one: a checkout found on the disk, or an empty folder made for it. */
+    origin: 'found' | 'placed' | null;
+    /** The repository that belongs in the folder; none for a folder without one, and for a link older than the column. */
+    gitUrl: string | null;
+}
+
 export interface WorkerReceipt {
     backendId: BackendId;
     id: string;
@@ -92,7 +100,7 @@ export class WorkerStore {
                 state TEXT NOT NULL CHECK(state IN ('accepted','completed','failed')), result TEXT, resultAcked INTEGER NOT NULL DEFAULT 0,
                 createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, PRIMARY KEY(backendId, id));
             CREATE TABLE IF NOT EXISTS folder_links (backendId TEXT NOT NULL REFERENCES memberships(backendId) ON DELETE CASCADE, spaceId TEXT NOT NULL,
-                folderId TEXT NOT NULL, rootPath TEXT NOT NULL, PRIMARY KEY(backendId, spaceId, folderId));
+                folderId TEXT NOT NULL, rootPath TEXT NOT NULL, origin TEXT, gitUrl TEXT, PRIMARY KEY(backendId, spaceId, folderId));
             CREATE TABLE IF NOT EXISTS local_task_chats (backendId TEXT NOT NULL REFERENCES memberships(backendId) ON DELETE CASCADE, spaceId TEXT NOT NULL,
                 localChatId TEXT NOT NULL, taskId TEXT NOT NULL, PRIMARY KEY(backendId, localChatId, taskId));
             CREATE TABLE IF NOT EXISTS task_cache (backendId TEXT NOT NULL REFERENCES memberships(backendId) ON DELETE CASCADE,
@@ -112,6 +120,10 @@ export class WorkerStore {
                 method TEXT NOT NULL, path TEXT NOT NULL, body TEXT NOT NULL, execution TEXT NOT NULL, optimistic TEXT NOT NULL,
                 state TEXT NOT NULL DEFAULT 'pending', error TEXT, UNIQUE(backendId, scope, actor, idempotencyKey));
         `);
+        const linkColumns = this.db.query('PRAGMA table_info(folder_links)').all() as { name: string }[];
+        for (const column of ['origin', 'gitUrl'])
+            if (!linkColumns.some(({ name }) => name === column))
+                this.db.run(`ALTER TABLE folder_links ADD COLUMN ${column} TEXT`);
         for (const file of [path, `${path}-wal`, `${path}-shm`]) if (existsSync(file)) chmodSync(file, 0o600);
         for (const table of ['transcript_outbox', 'pending_authors', 'chat_links']) {
             this.db.run(`DROP TABLE IF EXISTS ${table}`);
@@ -393,11 +405,18 @@ export class WorkerStore {
     }
 
     /** Owner configuration: an existing checkout on this machine stands for a Space folder (never taken from a request). */
-    mapFolder(backendId: string, spaceId: string, folderId: string, rootPath: string): void {
+    mapFolder(
+        backendId: string,
+        spaceId: string,
+        folderId: string,
+        rootPath: string,
+        { origin = null, gitUrl = null }: Partial<Pick<SpaceFolderLink, 'origin' | 'gitUrl'>> = {}
+    ): void {
         if (!this.membership(backendId)) throw new Error('This machine is not paired with that backend');
         this.db.run(
-            'INSERT INTO folder_links VALUES (?,?,?,?) ON CONFLICT(backendId, spaceId, folderId) DO UPDATE SET rootPath=excluded.rootPath',
-            [backendId, spaceId, folderId, rootPath]
+            `INSERT INTO folder_links (backendId, spaceId, folderId, rootPath, origin, gitUrl) VALUES (?,?,?,?,?,?)
+            ON CONFLICT(backendId, spaceId, folderId) DO UPDATE SET rootPath=excluded.rootPath, origin=excluded.origin, gitUrl=excluded.gitUrl`,
+            [backendId, spaceId, folderId, rootPath, origin, gitUrl]
         );
     }
 
@@ -409,10 +428,10 @@ export class WorkerStore {
         return rows.map(row => row.rootPath);
     }
 
-    folderLinks(backendId: string, spaceId: string): FolderLink[] {
+    folderLinks(backendId: string, spaceId: string): SpaceFolderLink[] {
         return this.db
             .query('SELECT * FROM folder_links WHERE backendId=? AND spaceId=?')
-            .all(backendId, spaceId) as FolderLink[];
+            .all(backendId, spaceId) as SpaceFolderLink[];
     }
 
     /** An ordinary local chat recorded its work on a backend task: only its run status follows it there. */

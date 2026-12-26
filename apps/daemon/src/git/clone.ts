@@ -1,10 +1,20 @@
-import { existsSync, mkdirSync, opendirSync, readdirSync, realpathSync, rmdirSync, statSync } from 'node:fs';
+import {
+    existsSync,
+    mkdirSync,
+    opendirSync,
+    readdirSync,
+    realpathSync,
+    renameSync,
+    rmdirSync,
+    statSync,
+} from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 
 import { pathKey, placeOf } from '../domain/workspaces';
 import { conflict, invalid, unavailable } from '../errors';
+import { clearJunk, isJunk } from '../fs/junk';
 import { isBelow } from '../fs/paths';
 import { disconnectedTransport } from '../github/gitTransport';
 import { printedLines } from './commit';
@@ -76,12 +86,14 @@ export function repositoryName(address: string): string | undefined {
     return name === '' || name === '.' || name === '..' || NOT_A_NAME.test(name) ? undefined : name;
 }
 
-/** Whether a folder has nothing in it: one entry is read, not the whole listing of a folder with thousands. */
+/** Whether a folder has nothing of the person's in it: reading stops at the first such entry, not after the whole listing of a folder with thousands. */
 function isEmpty(path: string): boolean {
     const folder = opendirSync(path);
 
     try {
-        return folder.readSync() === null;
+        for (let entry = folder.readSync(); entry; entry = folder.readSync()) if (!isJunk(entry.name)) return false;
+
+        return true;
     } finally {
         folder.closeSync();
     }
@@ -264,6 +276,23 @@ async function undo(path: string, made: string[]): Promise<void> {
     removeMade(made);
 }
 
+/** Renames a folder with files in it out of the way of a clone, to the first free `<path>-old`, `<path>-old-2`…; answers the new place. */
+function moveAside(path: string): string {
+    for (let count = 1; ; count++) {
+        const aside = count === 1 ? `${path}-old` : `${path}-old-${count}`;
+
+        if (existsSync(aside)) continue;
+
+        try {
+            renameSync(path, aside);
+        } catch {
+            throw conflict(`Couldn't move the files in ${path} aside`);
+        }
+
+        return aside;
+    }
+}
+
 /**
  * What an address carries that must not be shown: the credential of `scheme://user:token@host/...`, as written and as it is percent-decoded, which ssh and git print in their own forms (`user:token@host: Permission
  * denied`). Nothing for the short ssh form and a path, which carry none.
@@ -316,7 +345,7 @@ export interface GitCloneOptions {
  * character, is not a full address or an absolute path, or is the `ext::` transport is `invalid`; so is a path that is not absolute.
  *
  * The folder is settled before git runs and git is given a folder that is there: a path that is not an empty folder is `conflict` (nothing is touched), a path that is not there is made, with
- * the parents it needs, by the clone itself. What the clone made is exactly what it takes away when it fails, when the request is closed (`signal`), when the daemon stops and at
+ * the parents it needs, by the clone itself. With `moveAside` a folder with files is renamed first and put back when the clone fails. What the clone made is exactly what it takes away when it fails, when the request is closed (`signal`), when the daemon stops and at
  * `CLONE_TIMEOUT_MS`: the folders it made, or the contents of the empty folder it was given (the folder stays), and only once git is gone. A path that is being cloned into, or is
  * above or below one that is, is `conflict`. A credential in the address (`user:token@`) is never in a step, an error or a log: the failure is git's first useful line without it (`shownLine`).
  */
@@ -410,13 +439,18 @@ export class GitClone {
                 throw conflict(`${path} is already being cloned into`);
         }
 
-        const problemWithPath = refusal(path, look(path));
+        const found = look(path);
+        const movesAside = found === 'holds' && request.moveAside === true;
+        const problemWithPath = movesAside ? undefined : refusal(path, found);
 
         if (problemWithPath !== undefined) throw conflict(problemWithPath);
 
+        // A repository is never what is in the way: the folder is in use, and its history may be nowhere else.
+        if (movesAside && existsSync(join(path, '.git'))) throw conflict(`${path} is already a repository`);
+
         this.#running.add(key);
 
-        const work = this.#cloneInto(address, path, progress, signal);
+        const work = this.#cloneInto(address, path, movesAside, progress, signal);
 
         this.#active.add(work);
 
@@ -432,13 +466,19 @@ export class GitClone {
     async #cloneInto(
         address: string,
         path: string,
+        movesAside: boolean,
         progress: (step: CloneStep) => void,
         signal: AbortSignal
     ): Promise<string> {
-        const made = makeFolders(path);
+        const aside = movesAside ? moveAside(path) : undefined;
+        let made: string[] = [];
         let kept = false;
 
         try {
+            made = makeFolders(path);
+
+            clearJunk(path);
+
             const output = new CloneOutput();
             const stopped = AbortSignal.any([signal, this.#stopper.signal]);
             const environment = await this.environment.of(tmpdir(), address);
@@ -511,7 +551,11 @@ export class GitClone {
 
             throw conflict('git could not clone the repository');
         } finally {
-            if (!kept) await undo(path, made);
+            if (!kept) {
+                await undo(path, made);
+
+                if (aside !== undefined && look(path) === 'missing') renameSync(aside, path);
+            }
         }
     }
 }

@@ -746,6 +746,8 @@ export interface GitCloneTarget {
 export interface GitCloneRequest {
     url: string;
     path: string;
+    /** Renames a folder that has files in it (`app` to `app-old`) and clones into a new one, instead of refusing. A clone that fails puts it back. */
+    moveAside?: true;
 }
 
 /** SSE messages from `POST /v1/git/clone`. `progress` is git's own line (`Receiving objects`) with its percent when it gave one. Closing the request cancels the clone and removes what it made. */
