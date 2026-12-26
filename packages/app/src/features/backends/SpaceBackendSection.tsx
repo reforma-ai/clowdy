@@ -3,7 +3,7 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { CLOUD_BACKEND_NAME } from '../../bridge/backends';
 import { reasonOf } from '../remote/remoteActions';
@@ -11,8 +11,6 @@ import { discardSpace, linkProjectToBackend, prepareRemoteSpace } from './backen
 import { type Backends, backends } from './backendsStore';
 import { connectionName, isConnected } from './backendsView';
 import { openCloudSignInDialog } from './RemoteControlDialogs';
-
-import type { BackendSpace } from '@clowdy/protocol';
 
 function isLoopbackUrl(url: string): boolean {
     try {
@@ -57,31 +55,7 @@ export function spaceSyncStatus(store: Backends, projectId: string) {
     };
 }
 
-/** The name of the backend Space a link points at, once the backend answers; undefined until then. */
-function useSpaceName(connectionId: string | undefined, spaceId: string | undefined): string | undefined {
-    const [name, setName] = useState<string>();
-
-    useEffect(() => {
-        setName(undefined);
-
-        if (!connectionId || !spaceId) return;
-
-        let current = true;
-
-        backends.request<BackendSpace>(connectionId, 'GET', `/v1/spaces/${encodeURIComponent(spaceId)}`).then(
-            space => current && setName(space.name),
-            () => undefined
-        );
-
-        return () => {
-            current = false;
-        };
-    }, [connectionId, spaceId]);
-
-    return name;
-}
-
-/** The backend a Space syncs with, with the way back when it needs a sign-in or does not answer. */
+/** Why a Space does not sync with its backend, with the way back. Nothing while it syncs: there is nothing to do about it. */
 export const SpaceSyncRow = observer(function SpaceSyncRow({
     projectId,
     projectName,
@@ -97,27 +71,14 @@ export const SpaceSyncRow = observer(function SpaceSyncRow({
     );
     const active = backends.activeRemote;
     const canConnect =
-        !isSyncedRemote &&
-        !needsSignIn &&
-        !isAccountMismatch &&
-        (!link || !connection) &&
-        Boolean(active && isConnected(active));
-    const spaceName = useSpaceName(
-        isSyncedRemote ? connection?.id : undefined,
-        isSyncedRemote ? link?.spaceId : undefined
-    );
+        !needsSignIn && !isAccountMismatch && (!link || !connection) && Boolean(active && isConnected(active));
 
-    if (!backends.available) return null;
+    if (!backends.available || isSyncedRemote) return null;
 
     const signInHint = m.desktop_connections_sign_in_to_access_synced_space({ v0: targetName });
     const canRetry = connection?.status === 'unreachable' && !connection.ssh;
 
     const describe = () => {
-        if (isSyncedRemote)
-            return spaceName && spaceName !== projectName
-                ? m.desktop_connections_synced_as_v0_on_v1({ v0: spaceName, v1: targetName })
-                : m.desktop_connections_synced_with_v0_desc({ v0: targetName });
-
         if (!link && backends.workerStatus === 'ready') return m.desktop_space_only_here_description();
 
         if (needsSignIn) return signInHint;

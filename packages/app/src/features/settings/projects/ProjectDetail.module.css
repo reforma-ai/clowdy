@@ -98,3 +98,7 @@
     gap: var(--spacing-sm);
     min-width: 0;
 }
+
+.spaceId {
+    color: var(--color-secondary-muted-text);
+}

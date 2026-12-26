@@ -16,7 +16,7 @@ import { useRef, useState } from 'react';
 
 import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { useProjectIcon, useRootStore } from '../../../stores';
-import { backends, SpaceSyncRow } from '../../backends';
+import { backends, SpaceSyncRow, spaceSyncStatus } from '../../backends';
 import { LinkedPreferences } from '../../backends/LinkedPreferences';
 import { SharedPreferences } from '../../backends/SharedPreferences';
 import { SpaceTaskStorage, TaskStorageSettings } from '../../backends/SpaceTaskStorage';
@@ -64,24 +64,26 @@ export const ProjectDetail = observer(function ProjectDetail({
     const root = useRootStore();
     const local = root.projects.some(candidate => candidate.id === project.id);
     const onlyHere = local && !choice && isOnlyHere(root, project);
+    const isUnsynced = local && backends.available && !spaceSyncStatus(backends, project.id).isSyncedRemote;
     const movable = admin && choice && !project.personal && admin.organizations.length > 1;
 
     return (
         <>
-            {(!project.personal || choice || backends.available) && (
-                <SettingsLayout.Section title="Space">
-                    <SettingsLayout.Card divided>
-                        {!project.personal &&
-                            (local ? (
-                                <LocalNameRow project={project} />
-                            ) : (
-                                <SharedNameRow project={project} choice={choice} admin={admin} />
-                            ))}
-                        {movable && <OrganizationRow choice={choice} admin={admin} />}
-                        {local && <SpaceSyncRow projectId={project.id} projectName={project.name} />}
-                        {!project.personal && <ShownHereRow project={project} />}
-                        {choice && <SpaceIdRow id={choice.space.id} />}
-                    </SettingsLayout.Card>
+            {(!project.personal || choice || isUnsynced) && (
+                <SettingsLayout.Section title="Space" action={choice && <SpaceId id={choice.space.id} />}>
+                    {(!project.personal || isUnsynced) && (
+                        <SettingsLayout.Card divided>
+                            {!project.personal &&
+                                (local ? (
+                                    <LocalNameRow project={project} />
+                                ) : (
+                                    <SharedNameRow project={project} choice={choice} admin={admin} />
+                                ))}
+                            {movable && <OrganizationRow choice={choice} admin={admin} />}
+                            {isUnsynced && <SpaceSyncRow projectId={project.id} projectName={project.name} />}
+                            {!project.personal && <ShownHereRow project={project} />}
+                        </SettingsLayout.Card>
+                    )}
                 </SettingsLayout.Section>
             )}
 
@@ -226,16 +228,15 @@ function OrganizationRow({ choice: { space }, admin }: { choice: SharedSpace; ad
     );
 }
 
-function SpaceIdRow({ id }: { id: string }) {
+/** The Space's ID, for the command line and support. */
+function SpaceId({ id }: { id: string }) {
     return (
-        <SettingsLayout.Row title={m.web_space_id()} description={m.desktop_space_id_description()}>
-            <span className={styles.spaceId}>
-                <Text variant="code" color="secondary" truncate>
-                    {id}
-                </Text>
-                <CopyButton value={id} variant="filling" color="secondary" size="sm" aria-label={m.web_space_id()} />
-            </span>
-        </SettingsLayout.Row>
+        <span className={styles.spaceId}>
+            <Text variant="code" color="secondary" truncate>
+                {m.desktop_space_id_value({ id })}
+            </Text>
+            <CopyButton value={id} variant="transparent" size="xs" aria-label={m.web_space_id()} />
+        </span>
     );
 }
 

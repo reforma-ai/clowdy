@@ -110,11 +110,10 @@ describe('Space backend section', () => {
         expect(text()).toContain('only on this device');
     });
 
-    it('names the backend Space a synced Space goes by', async () => {
+    it('draws nothing for a Space that syncs', async () => {
         await draw([TEAM_BACKEND], [{ projectId: 'p1', backendId: 'backend_team', spaceId: 's1' }]);
 
-        expect(text()).toContain('Sync with Design team');
-        expect(text()).toContain('Synced as Marketing site on Design team');
+        expect(text()).toBe('');
     });
 
     it('ignores the link of another Space', async () => {
