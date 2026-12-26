@@ -4407,7 +4407,7 @@
     "desktop_first_space_description": "Un espacio puede reunir un producto con una carpeta o varios repositorios relacionados, o una colección como proyectos personales. Comparte todo el espacio con tu equipo y gestionen tareas compartidas. Personal siempre está disponible para tu propio trabajo.",
     "desktop_first_space_create": "Crear espacio",
     "desktop_first_space_dismiss": "Seguir en Personal",
-    "desktop_space_folders_loading": "Cargando carpetas del Space",
+    "desktop_space_folders_loading": "Cargando carpetas…",
     "desktop_space_folders_read_failed": "No se pudieron leer las carpetas del Space",
     "desktop_space_folders_empty": "Este Space no tiene carpetas",
     "desktop_space_folders_empty_hint": "Añade una carpeta o clona un repositorio para empezar un chat aquí",

@@ -4406,7 +4406,7 @@
     "desktop_first_space_description": "A Space can hold one product with one folder or several related repositories, or a collection such as pet projects. Share the whole Space with teammates and manage shared tasks together. Personal is always available for your own work.",
     "desktop_first_space_create": "Create Space",
     "desktop_first_space_dismiss": "Keep using Personal",
-    "desktop_space_folders_loading": "Loading Space folders",
+    "desktop_space_folders_loading": "Loading folders…",
     "desktop_space_folders_read_failed": "Couldn't read Space folders",
     "desktop_space_folders_empty": "This Space has no folders",
     "desktop_space_folders_empty_hint": "Add a folder or clone a repository to start a chat here",

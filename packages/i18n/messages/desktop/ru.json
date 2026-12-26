@@ -4545,7 +4545,7 @@
     "desktop_first_space_description": "Пространство может объединять один продукт с одной папкой или несколькими связанными репозиториями, либо коллекцию, например пет-проекты. Делитесь всем пространством с командой и ведите общие задачи. Личное пространство всегда доступно для вашей работы.",
     "desktop_first_space_create": "Создать пространство",
     "desktop_first_space_dismiss": "Продолжить в личном",
-    "desktop_space_folders_loading": "Загрузка папок Space",
+    "desktop_space_folders_loading": "Загружаем папки…",
     "desktop_space_folders_read_failed": "Не удалось прочитать папки Space",
     "desktop_space_folders_empty": "В этом Space нет папок",
     "desktop_space_folders_empty_hint": "Добавьте папку или клонируйте репозиторий, чтобы начать здесь чат",
