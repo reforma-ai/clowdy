@@ -613,7 +613,7 @@ const BranchMergeDialog = observer(function BranchMergeDialog({
     };
 
     const blocked =
-        preview && !protectedDestination
+        preview && !checkingDestination && !protectedDestination
             ? mergeBlock(preview, direction, hasOrigin ? forgeWords(remote.facts.provider).request : undefined)
             : undefined;
     const upToDate = preview?.mode === 'up-to-date';
