@@ -7,7 +7,7 @@ import { overrideTransport } from '../daemon/testing';
 import { Backends } from '../features/backends/backendsStore';
 import { keyOf } from '../features/backends/sharedSpaceDirectory';
 import { mockBackends, ok, TEAM_BACKEND } from '../features/backends/testing';
-import { RootStore, WAKE_DEBOUNCE_MS } from './RootStore';
+import { ENROLLED_OFFLINE_STALE_MS, RootStore, WAKE_DEBOUNCE_MS } from './RootStore';
 
 import type { BackendResponse } from '../bridge/backends';
 import type { FeedStatus, Transport } from '../daemon/transport';
@@ -187,8 +187,8 @@ describe('RootStore shared Spaces on a flaky network', () => {
 describe('RootStore device recovery', () => {
     async function setup() {
         const remoteBase = new FixtureTransport();
-        const remoteRootSnap = await remoteBase.getRootSnapshot();
         const feeds: Array<(status: FeedStatus) => void> = [];
+        let expireFeed = false;
         let snapshots = 0;
         let gate: Promise<void> | undefined;
         let failing = false;
@@ -199,7 +199,7 @@ describe('RootStore device recovery', () => {
                 await gate;
                 if (failing) throw new Error('The tunnel dropped');
                 return {
-                    ...remoteRootSnap,
+                    ...(await remoteBase.getRootSnapshot()),
                     spaceLinks: [
                         { projectId: FIXTURE_PROJECT_ID, backendId: TEAM_BACKEND.backendId!, spaceId: 'spc_1' },
                     ],
@@ -207,6 +207,11 @@ describe('RootStore device recovery', () => {
             },
             subscribe: (cursor, onEvent, onStatus) => {
                 feeds.push(onStatus);
+                if (expireFeed) {
+                    expireFeed = false;
+                    queueMicrotask(() => onStatus('resync'));
+                    return () => undefined;
+                }
                 return remoteBase.subscribe(cursor, onEvent, onStatus);
             },
             wake: wakes,
@@ -261,6 +266,10 @@ describe('RootStore device recovery', () => {
             feeds,
             wakes,
             ensures,
+            remoteBase,
+            expireNextFeed: () => {
+                expireFeed = true;
+            },
             snapshots: () => snapshots,
             failSnapshots: (value: boolean) => {
                 failing = value;
@@ -296,6 +305,72 @@ describe('RootStore device recovery', () => {
             await settle();
             expect(peer.phase).toBe('ready');
             expect(snapshots()).toBe(before + 1);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('resumes a short outage from its feed cursor without replacing cached chats', async () => {
+        const { root, peer, remoteBase, snapshots } = await setup();
+        try {
+            const state = peer.states.get(FIXTURE_PROJECT_ID)!;
+            const chats = state.chats;
+            const before = snapshots();
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'offline' });
+            const result = await remoteBase.command({
+                type: 'chat.create',
+                projectId: FIXTURE_PROJECT_ID,
+                title: 'Created during the outage',
+            });
+            expect(result.ok).toBe(true);
+
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'connected' });
+            await settle();
+
+            expect(peer.phase).toBe('ready');
+            expect(snapshots()).toBe(before);
+            expect(state.chats).toBe(chats);
+            expect([...state.chats.values()].filter(chat => chat.title === 'Created during the outage')).toHaveLength(
+                1
+            );
+            expect(
+                [...root.activity.chats.values()].filter(chat => chat.title === 'Created during the outage')
+            ).toHaveLength(1);
+
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'offline' });
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'connected' });
+            await settle();
+            expect([...state.chats.values()].filter(chat => chat.title === 'Created during the outage')).toHaveLength(
+                1
+            );
+            expect(snapshots()).toBe(before);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('reloads authoritative state when the resumed feed has discarded its cursor', async () => {
+        const { root, peer, remoteBase, snapshots, expireNextFeed } = await setup();
+        try {
+            const before = snapshots();
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'offline' });
+            await remoteBase.command({
+                type: 'chat.create',
+                projectId: FIXTURE_PROJECT_ID,
+                title: 'Created beyond the retained feed',
+            });
+            expireNextFeed();
+
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'connected' });
+            await settle();
+
+            expect(peer.phase).toBe('ready');
+            expect(snapshots()).toBe(before + 1);
+            const chats = [...peer.states.get(FIXTURE_PROJECT_ID)!.chats.values()];
+            expect(chats.filter(chat => chat.title === 'Created beyond the retained feed')).toHaveLength(1);
+            expect(
+                [...root.activity.chats.values()].filter(chat => chat.title === 'Created beyond the retained feed')
+            ).toHaveLength(1);
         } finally {
             root.dispose();
         }
@@ -371,11 +446,12 @@ describe('RootStore device recovery', () => {
         }
     });
 
-    it('retries a resync that joined an open which then failed', async () => {
+    it('retries a resync that joined an expired-state open which then failed', async () => {
         const { root, peer, snapshots, hold, failSnapshots } = await setup();
         try {
             root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'offline', error: 'down' });
             expect(peer.phase).toBe('unreachable');
+            await vi.advanceTimersByTimeAsync(ENROLLED_OFFLINE_STALE_MS);
             const release = hold();
             failSnapshots(true);
             const opening = root.openEnrolledDaemon({
