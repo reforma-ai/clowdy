@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { CommandError, unavailable } from '../errors';
 import { inheritedEnv } from '../process/env';
 
-import type { Loaded, StaleWhileRevalidateOptions, TtlCache } from '../lib/cache';
+import type { Loaded, TtlCache } from '../lib/cache';
 
 const run = promisify(execFile);
 const readSignal = new AsyncLocalStorage<AbortSignal>();
@@ -26,21 +26,6 @@ export async function cachedGitRead<V>(cache: TtlCache<V>, key: string, load: ()
     return signal
         ? cache.getIsolated(key, sharedSignal => withGitReadSignal(sharedSignal, load), signal)
         : cache.get(key, load);
-}
-
-/** Shares git loads with stale-while-revalidate; background refreshes run outside the caller's request abort scope. */
-export async function cachedGitReadSwr<V>(
-    cache: TtlCache<V>,
-    key: string,
-    load: () => Promise<Loaded<V>>,
-    options: Omit<StaleWhileRevalidateOptions<V>, 'signal'>
-): Promise<V> {
-    const signal = readSignal.getStore();
-    return cache.getStaleWhileRevalidate(
-        key,
-        sharedSignal => (sharedSignal ? withGitReadSignal(sharedSignal, load) : load()),
-        { ...options, ...(signal && { signal }) }
-    );
 }
 
 /** A read on a person's folder that takes longer than this is given up: the folder may be on a disk that does not answer. */

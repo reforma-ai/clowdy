@@ -1,19 +1,6 @@
 import { createHash } from 'node:crypto';
-import { unlinkSync } from 'node:fs';
-import {
-    copyFile,
-    lstat,
-    mkdir,
-    open,
-    readdir,
-    readFile,
-    realpath,
-    rename,
-    rm,
-    stat,
-    unlink,
-    utimes,
-} from 'node:fs/promises';
+import { renameSync, unlinkSync } from 'node:fs';
+import { copyFile, lstat, mkdir, open, readdir, readFile, realpath, rm, stat, unlink, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -151,6 +138,8 @@ export async function readHeadFast(
     if (!dirs) return undefined;
     try {
         const content = (await readFile(join(dirs.gitDir, 'HEAD'), 'utf8')).trim();
+        // A repository that keeps its refs in a reftable has this in the file, whatever is checked out.
+        if (content === 'ref: refs/heads/.invalid') return undefined;
         if (content.startsWith('ref: refs/heads/')) {
             return { kind: 'branch', branch: content.slice('ref: refs/heads/'.length) };
         }
@@ -327,8 +316,16 @@ async function prepareCopy(
             }
         }
 
-        await rename(tmp, privatePath);
+        // Checked and moved in one step: a git that writes this copy read the old index, and would put it back over the new one.
+        if (activeWriters.has(privatePath)) {
+            await unlink(tmp).catch(() => undefined);
+            return undefined;
+        }
+
+        renameSync(tmp, privatePath);
     } catch {
+        // The folder may have been removed under the daemon: the next copy makes it again.
+        ensuredDir = undefined;
         await unlink(`${tmp}.lock`).catch(() => undefined);
         await unlink(tmp).catch(() => undefined);
         return undefined;

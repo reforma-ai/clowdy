@@ -2,21 +2,8 @@
 export interface Loaded<V> {
     value: V;
     keepMs: number;
-    /** Optional extra duration past `keepMs` during which stale-while-revalidate may serve the kept value while refreshing. */
+    /** How long past `keepMs` the value is held for `peekStale`: nobody is given it, but a conditional request (`If-None-Match`) can find it is still the answer. */
     staleMs?: number;
-}
-
-export interface StaleWhileRevalidateOptions<V> {
-    /** How long past `keepMs` a kept value may still be returned while one background refresh runs. */
-    staleMs: number;
-    /** Optional caller abort signal, honored only when waiting on a cold miss (never cancels a background refresh). */
-    signal?: AbortSignal;
-    /** Optional retry backoff after a failed background refresh so offline/rate-limited calls do not hammer on every read. */
-    retryDelayMs?: number;
-    /** Called when a background refresh finishes and updates the cache. */
-    onRefresh?: (value: V) => void;
-    /** Called when a background refresh produces a value that should evict the stale entry (e.g. `keepMs === 0`). */
-    evictOnZeroKeep?: boolean;
 }
 
 interface KeptEntry<V> {
@@ -32,15 +19,12 @@ interface KeptEntry<V> {
 export class TtlCache<V> {
     readonly #kept = new Map<string, KeptEntry<V>>();
     readonly #pending = new Map<string, Promise<V>>();
-    readonly #refreshing = new Map<string, { generation: number; promise: Promise<void> }>();
-    readonly #retryAfter = new Map<string, number>();
     readonly #isolated = new Map<
         string,
         { controller: AbortController; promise: Promise<V>; waiters: number; settled: boolean }
     >();
     readonly #limit: number;
     readonly #now: () => number;
-    #generation = 0;
 
     constructor({ limit = 256, now = Date.now }: { limit?: number; now?: () => number } = {}) {
         this.#limit = limit;
@@ -123,79 +107,12 @@ export class TtlCache<V> {
         });
     }
 
-    /**
-     * Returns a fresh value at once; returns a stale value (within `staleMs`) at once while running at most one shared
-     * background refresh; otherwise loads synchronously (sharing across concurrent callers). Any explicit `delete`/`clear`
-     * drops both fresh and stale values and prevents an in-flight background refresh from writing back.
-     */
-    getStaleWhileRevalidate(
-        key: string,
-        load: (signal?: AbortSignal) => Promise<Loaded<V>>,
-        options: StaleWhileRevalidateOptions<V>
-    ): Promise<V> {
-        const now = this.#now();
-        const entry = this.#kept.get(key);
-
-        if (entry !== undefined) {
-            if (entry.until > now) return Promise.resolve(entry.value);
-
-            if (entry.staleUntil > now) {
-                const retryAt = this.#retryAfter.get(key) ?? 0;
-                if (!this.#refreshing.has(key) && retryAt <= now) {
-                    const generation = this.#generation;
-                    const token = {
-                        generation,
-                        promise: Promise.resolve()
-                            .then(() => load(undefined))
-                            .then(loaded => {
-                                if (this.#refreshing.get(key) !== token || this.#generation !== generation) return;
-                                this.#retryAfter.delete(key);
-                                if (loaded.keepMs > 0) {
-                                    this.set(key, loaded.value, loaded.keepMs, loaded.staleMs ?? options.staleMs);
-                                    options.onRefresh?.(loaded.value);
-                                } else if (options.evictOnZeroKeep) {
-                                    this.#kept.delete(key);
-                                }
-                            })
-                            .catch(() => {
-                                if (this.#refreshing.get(key) === token && this.#generation === generation) {
-                                    const delay = options.retryDelayMs ?? 10_000;
-                                    if (delay > 0) this.#retryAfter.set(key, this.#now() + delay);
-                                }
-                            })
-                            .finally(() => {
-                                if (this.#refreshing.get(key) === token) this.#refreshing.delete(key);
-                            }),
-                    };
-                    this.#refreshing.set(key, token);
-                }
-                return Promise.resolve(entry.value);
-            }
-
-            this.#kept.delete(key);
-        }
-
-        const withStale = async (signal?: AbortSignal): Promise<Loaded<V>> => {
-            const loaded = await load(signal);
-            return loaded.keepMs > 0 ? { ...loaded, staleMs: loaded.staleMs ?? options.staleMs } : loaded;
-        };
-
-        return options.signal
-            ? this.getIsolated(key, signal => withStale(signal), options.signal)
-            : this.get(key, () => withStale(undefined));
-    }
-
-    /** Waits for an in-flight background refresh for `key`, if any (useful in tests and benchmarks). */
-    refreshing(key: string): Promise<void> | undefined {
-        return this.#refreshing.get(key)?.promise;
-    }
-
     /** The value kept for `key`, if it is still fresh. */
     peek(key: string): V | undefined {
         return this.#fresh(key)?.value;
     }
 
-    /** The value kept for `key`, whether fresh or still within its stale window. */
+    /** The value kept for `key`, whether fresh or only held for a conditional request. */
     peekStale(key: string): V | undefined {
         const entry = this.#kept.get(key);
         if (entry === undefined) return undefined;
@@ -206,7 +123,6 @@ export class TtlCache<V> {
 
     set(key: string, value: V, keepMs: number, staleMs = 0): void {
         this.#kept.delete(key);
-        this.#retryAfter.delete(key);
 
         while (this.#kept.size >= this.#limit) this.#kept.delete(this.#kept.keys().next().value as string);
 
@@ -218,28 +134,22 @@ export class TtlCache<V> {
     delete(key: string): void {
         this.#kept.delete(key);
         this.#pending.delete(key);
-        this.#refreshing.delete(key);
-        this.#retryAfter.delete(key);
         this.#isolated.delete(key);
     }
 
-    /** All keys currently tracked (kept, in-flight, or refreshing). */
+    /** All keys currently tracked (kept or in flight). */
     keys(): Set<string> {
         const all = new Set<string>();
         for (const key of this.#kept.keys()) all.add(key);
         for (const key of this.#pending.keys()) all.add(key);
-        for (const key of this.#refreshing.keys()) all.add(key);
         for (const key of this.#isolated.keys()) all.add(key);
         return all;
     }
 
     /** Forgets every value and every load in flight: a load that was started before is not kept when it ends, so the next ask loads again. */
     clear(): void {
-        this.#generation++;
         this.#kept.clear();
         this.#pending.clear();
-        this.#refreshing.clear();
-        this.#retryAfter.clear();
         this.#isolated.clear();
     }
 

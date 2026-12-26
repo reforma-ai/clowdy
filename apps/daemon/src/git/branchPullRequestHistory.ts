@@ -27,17 +27,13 @@ const isLive = (pr: GitPullRequestSummary) => pr.state === 'open' || pr.state ==
 export const branchPullRequestKey = (repo: GitHubRepo, branch: string, view: GitBranchPullRequestView = 'history') =>
     JSON.stringify([repositoryKey(repo), branch, view]);
 
-/** How long a ready branch PR history stays servable while one shared background refresh runs. */
-export const HISTORY_STALE_MS = 10 * 60_000;
-
-/** A ready history can answer a badge, and kept ready results answer immediately while one shared refresh runs. */
+/** A ready history can answer a badge, but a slow history read must leave the badge free to start. */
 export async function cachedBranchPullRequests(
     cache: TtlCache<GitBranchPullRequests>,
     repo: GitHubRepo,
     branch: string,
     view: GitBranchPullRequestView,
-    load: () => Promise<Loaded<GitBranchPullRequests>>,
-    staleMs = HISTORY_STALE_MS
+    load: () => Promise<Loaded<GitBranchPullRequests>>
 ): Promise<GitBranchPullRequests> {
     const key = branchPullRequestKey(repo, branch, view);
     if (view === 'badge') {
@@ -45,17 +41,6 @@ export async function cachedBranchPullRequests(
         if (badge && !badge.stale) return badge;
         const history = cache.peek(branchPullRequestKey(repo, branch));
         if (history && !history.stale) return history;
-    }
-    if (staleMs > 0) {
-        return cache.getStaleWhileRevalidate(
-            key,
-            async () => {
-                const loaded = await load();
-                // Failed/stale fallbacks expire after their short keepMs instead of being served stale for 10 minutes.
-                return loaded.value.stale ? { ...loaded, staleMs: 0 } : loaded;
-            },
-            { staleMs, retryDelayMs: 10_000 }
-        );
     }
     return cache.get(key, load);
 }

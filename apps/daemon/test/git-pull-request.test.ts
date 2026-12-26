@@ -632,7 +632,7 @@ withStandIn('PullRequests', () => {
                 gh.reply('feature', { body: graphql([node()]) });
                 expect((await pullRequestOf(place))?.number).toBe(7);
                 gh.signOut();
-                now += 6 * 60_000;
+                now += 60_000;
                 expect(ready(await pullRequests.read(place)).access).toBe('grant_required');
             } finally {
                 process.env.PATH = path;
@@ -748,13 +748,13 @@ withStandIn('PullRequests', () => {
             expect(await pullRequestOf(place)).toMatchObject({ state: 'draft', checks: { state: 'none' } });
             expect((await pullRequestOf(place))?.mergeability).toBeUndefined();
 
-            now += 6 * 60_000;
+            now += 20_000;
             gh.reply('feature', {
                 body: graphql([node({ isDraft: true, mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' })]),
             });
             expect(await pullRequestOf(place)).toMatchObject({ state: 'draft', mergeability: 'conflicts' });
 
-            now += 6 * 60_000;
+            now += 20_000;
             gh.reply('feature', {
                 body: graphql(
                     [node({ mergeable: 'UNKNOWN', mergeStateStatus: 'UNKNOWN', reviewDecision: 'APPROVED' })],
@@ -764,7 +764,7 @@ withStandIn('PullRequests', () => {
             expect(await pullRequestOf(place)).toMatchObject({ state: 'open', reviewDecision: 'approved' });
             expect((await pullRequestOf(place))?.mergeability).toBeUndefined();
 
-            now += 6 * 60_000;
+            now += 20_000;
             gh.reply('feature', {
                 body: graphql([
                     node({ mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY', reviewDecision: 'CHANGES_REQUESTED' }),
@@ -776,7 +776,7 @@ withStandIn('PullRequests', () => {
                 reviewDecision: 'changes_requested',
             });
 
-            now += 6 * 60_000;
+            now += 20_000;
             gh.reply('feature', { body: graphql([node({ mergeStateStatus: 'CLEAN' })]) });
             expect(await pullRequestOf(place)).toMatchObject({ mergeability: 'mergeable' });
         });
@@ -864,17 +864,17 @@ withStandIn('PullRequests', () => {
             expect(await pullRequestOf(place)).toMatchObject({ state: 'merged' });
 
             // The place has never fetched what the pull request's branch is at: it cannot say, and keeps it.
-            now += 6 * 60_000;
+            now += 20_000;
             gh.reply('feature', { body: graphql([node({ state: 'MERGED', headRefOid: 'a'.repeat(40) })]) });
             expect(await pullRequestOf(place)).toMatchObject({ state: 'merged' });
 
             // A hash that is none is not given to git at all.
-            now += 6 * 60_000;
+            now += 20_000;
             gh.reply('feature', { body: graphql([node({ state: 'MERGED', headRefOid: '--all' })]) });
             expect(await pullRequestOf(place)).toMatchObject({ state: 'merged' });
 
             // A branch that diverged from the pull request's branch has commits it lacks.
-            now += 6 * 60_000;
+            now += 20_000;
             git(path, 'checkout', '-q', '-b', 'other', head);
             gh.reply('other', { body: graphql([node({ state: 'MERGED', headRefOid: ahead, headRefName: 'other' })]) });
             commitMore(path, 'other.txt');
@@ -953,7 +953,7 @@ withStandIn('PullRequests', () => {
             });
             expect(await pullRequestOf(place)).toBeUndefined();
 
-            now += 6 * 60_000;
+            now += 20_000;
             gh.reply('feature', {
                 body: graphql([
                     node({ number: 12, isCrossRepository: true, headRepositoryOwner: { login: 'stranger' } }),
@@ -970,7 +970,7 @@ withStandIn('PullRequests', () => {
             gh.reply('main', { body: graphql([node({ number: 3, state: 'MERGED', headRefName: 'main' })], 'main') });
             expect(await pullRequestOf(place)).toBeUndefined();
 
-            now += 6 * 60_000;
+            now += 20_000;
             gh.reply('main', {
                 body: graphql(
                     [
@@ -983,7 +983,7 @@ withStandIn('PullRequests', () => {
             expect(await pullRequestOf(place)).toMatchObject({ number: 4 });
 
             // Another branch is not the default one: its merged pull request counts.
-            now += 6 * 60_000;
+            now += 20_000;
             git(path, 'checkout', '-q', 'feature');
             gh.reply('feature', {
                 body: graphql([node({ state: 'MERGED', headRefOid: git(path, 'rev-parse', 'HEAD') })], 'main'),
@@ -1194,20 +1194,15 @@ withStandIn('PullRequests', () => {
 
             now += 2000;
             gh.reply('feature', { body: graphql([node({ title: 'Updated title' })]) });
-            // Past 15s (within SWR window): serves the kept answer immediately while running one shared background refresh.
-            const swr = await pullRequests.read(place);
-            expect(swr.isRepository && swr.pullRequest?.title).toBe('Add the weekend rate');
-            expect(gh.reads()).toHaveLength(2);
-            // Once the shared background refresh completes, subsequent reads see the refreshed answer with no extra call.
-            await Bun.sleep(10);
-            const after = await pullRequests.read(place);
-            expect(after.isRepository && after.pullRequest?.title).toBe('Updated title');
+            // The first ask past its time is given the new answer, not the old one with a promise of a newer.
+            const next = await pullRequests.read(place);
+            expect(next.isRepository && next.pullRequest?.title).toBe('Updated title');
             expect(gh.reads()).toHaveLength(2);
 
-            // A fresh read (e.g. post-turn PR discovery) bypasses SWR and reads present GitHub state immediately.
-            gh.reply('feature', { body: graphql([node({ title: 'Brand new PR' })]) });
+            // A turn that ended may have opened the pull request a moment ago: its read takes no kept answer.
+            gh.reply('feature', { body: graphql([node({ title: 'Brand new' })]) });
             const freshRead = await pullRequests.read(place, false, undefined, false, true);
-            expect(freshRead.isRepository && freshRead.pullRequest?.title).toBe('Brand new PR');
+            expect(freshRead.isRepository && freshRead.pullRequest?.title).toBe('Brand new');
             expect(gh.reads()).toHaveLength(3);
         });
 
@@ -1238,7 +1233,7 @@ withStandIn('PullRequests', () => {
             ).toEqual({ protection: 'protected' });
             expect(seenEtags).toEqual([undefined, undefined]);
 
-            // 4. Past the full stale window (11 min): ETag is also dropped so it asks unconditionally and never returns undefined.
+            // 4. Past the time it is held (11 min): ETag is also dropped so it asks unconditionally and never returns undefined.
             clock += 11 * 60_000;
             const afterExpiryEtags: Array<string | undefined> = [];
             expect(
@@ -1250,16 +1245,15 @@ withStandIn('PullRequests', () => {
             ).toEqual({ protection: 'unprotected' });
             expect(afterExpiryEtags).toEqual([undefined]);
 
-            // 5. Within SWR window (31 s): sends ETag and reuses the kept value on 304 even if evicted mid-flight.
+            // 5. Past its own time (31 s) but still held: asks with the ETag, and a 304 gives the held value.
             clock += 31_000;
-            const swrEtags: Array<string | undefined> = [];
-            const swrAnswer = await reads.read(repo, 'main', async (_b, _f, etag) => {
-                swrEtags.push(etag);
+            const heldEtags: Array<string | undefined> = [];
+            const held = await reads.read(repo, 'main', async (_b, _f, etag) => {
+                heldEtags.push(etag);
                 return { value: undefined, notModified: true };
             });
-            await Bun.sleep(10);
-            expect(swrAnswer).toEqual({ protection: 'unprotected' });
-            expect(swrEtags).toEqual(['"e-main-2"']);
+            expect(held).toEqual({ protection: 'unprotected' });
+            expect(heldEtags).toEqual(['"e-main-2"']);
         });
 
         test('asks again when the commit the place is at has changed, and for another branch', async () => {
@@ -1392,7 +1386,7 @@ withStandIn('PullRequests', () => {
             expect(await pullRequests.baseHint(placeAt(join(path, '..', 'elsewhere')))).toBeUndefined();
 
             // A merged pull request is the branch's own too, while the branch has nothing new.
-            now += 6 * 60_000;
+            now += 20_000;
             gh.reply('feature', {
                 body: graphql([node({ baseRefName: 'release', state: 'MERGED', headRefOid: head })]),
             });
@@ -1420,7 +1414,7 @@ withStandIn('PullRequests', () => {
             expect(await pullRequests.baseHint(place)).toBe('dev');
 
             gh.signOut();
-            now += 6 * 60_000;
+            now += 70_000;
             await pullRequests.read(place);
             expect(await pullRequests.baseHint(place)).toBeUndefined();
         });
@@ -1488,7 +1482,7 @@ withStandIn('PullRequests', () => {
             expect(gh.text()).not.toContain(token);
             expect(gh.text()).not.toContain('octocat');
 
-            now += 6 * 60_000;
+            now += 20_000;
             gh.reply('feature', 'network');
 
             const failure = await pullRequests.read(place).then(
@@ -1857,7 +1851,7 @@ withStandIn('Branch pull request history', () => {
         // A failure on page two must not leave a partial list as the last good answer.
         gh.reply('feature', { body: historyPage([historyNode(4)], 'missing-page') });
         gh.reply('feature', { status: 502, body: {} }, 'missing-page');
-        now += 11 * 60_000;
+        now += 31_000;
         expect(await read(place)).toMatchObject({
             access: 'ready',
             stale: true,
@@ -1884,7 +1878,7 @@ withStandIn('Branch pull request history', () => {
         expect((await read(place)).pullRequests).toHaveLength(1);
 
         gh.revoke('acme/app');
-        now += 11 * 60_000;
+        now += 31_000;
         expect(await read(place)).toMatchObject({
             access: 'grant_required',
             stale: true,
@@ -1893,7 +1887,7 @@ withStandIn('Branch pull request history', () => {
 
         gh.grant('acme/app');
         gh.signOut();
-        now += 11 * 60_000;
+        now += 31_000;
         expect(await read(place)).toMatchObject({
             access: 'grant_required',
             stale: true,
@@ -1911,11 +1905,11 @@ withStandIn('Branch pull request history', () => {
         await archive(place, 2, true);
         await expect(archive(place, 1, true)).rejects.toThrow('Only closed or merged');
 
-        now += 11 * 60_000;
+        now += 31_000;
         gh.reply('feature', { body: historyPage([historyNode(2), historyNode(1, 'OPEN', { isDraft: true })]) });
         expect((await read(place)).pullRequests.find(pr => pr.number === 2)).toMatchObject({ state: 'open' });
         expect((await read(place)).pullRequests.find(pr => pr.number === 2)?.archived).toBeUndefined();
-        now += 11 * 60_000;
+        now += 31_000;
         gh.reply('feature', { body: historyPage([historyNode(2, 'MERGED')]) });
         expect((await read(place)).pullRequests[0]?.archived).toBeUndefined();
     });
@@ -1952,7 +1946,7 @@ withStandIn('Branch pull request history', () => {
         gh.reply('feature', { body: historyPage([historyNode(1)]) });
         const original = await read(place);
 
-        now += 11 * 60_000;
+        now += 31_000;
         gh.reply('feature', {
             body: historyPage([historyNode(2, 'OPEN', { url: 'https://user:secret@github.com/acme/app/pull/2' })]),
         });

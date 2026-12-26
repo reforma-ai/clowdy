@@ -9,7 +9,7 @@ import {
     withPullRequestArchives,
     writePullRequestHistory,
 } from '../db/pullRequests';
-import { cachedGitReadSwr, gitAnswer, gitLine, gitRead, gitReadSignal } from '../domain/git';
+import { cachedGitRead, gitAnswer, gitLine, gitRead, gitReadSignal } from '../domain/git';
 import { CommandError, conflict, invalid, unavailable } from '../errors';
 import { accessProblemOf, GitHubApi, graphql, NO_ANSWER, NOT_VISIBLE, RATE_LIMIT, UNREADABLE } from '../github/api';
 import { TtlCache } from '../lib/cache';
@@ -20,7 +20,6 @@ import {
     cachedBranchPullRequests,
     githubHistoryPage,
     githubHistoryQuery,
-    HISTORY_STALE_MS,
     readRecentBranchPullRequests,
 } from './branchPullRequestHistory';
 import { ForgeBranchReads, forgeBranchOf, PROTECTION_TIMEOUT_MS, withBranchInfo } from './comparisonBranch';
@@ -52,9 +51,8 @@ import type { GitHubTokens } from '../github/access';
 import type { Store } from '../store';
 import type { PullRequests as NativePullRequests } from './nativePullRequest';
 
-/** How long one answer about a branch is fresh, and how long it may still be returned while one shared background refresh runs. */
+/** How long one answer about a branch is kept: windows that ask within it share it, and a check that finishes shows within it. */
 const ANSWER_TTL_MS = 15_000;
-const ANSWER_STALE_MS = 5 * 60_000;
 
 /** How long whether a repository is granted is kept for a branch that is not read (a detached HEAD, no commit yet): a yes for a minute, a no for a few seconds. */
 const ACCESS_TTL_MS = 60_000;
@@ -352,44 +350,38 @@ export class PullRequests {
                 pullRequests: await this.#withMovedPast(place.path, branch, pullRequests),
             };
         }
-        const history = await cachedBranchPullRequests(
-            this.#historyAnswers,
-            repo,
-            branch,
-            view,
-            () =>
-                this.#withHistorySlot(view, async () => {
-                    const stale = (access: GitHubAccess) => {
-                        if (this.#stopper.signal.aborted) throw unavailable('The daemon is stopping');
+        const history = await cachedBranchPullRequests(this.#historyAnswers, repo, branch, view, () =>
+            this.#withHistorySlot(view, async () => {
+                const stale = (access: GitHubAccess) => {
+                    if (this.#stopper.signal.aborted) throw unavailable('The daemon is stopping');
 
-                        return {
-                            value: {
-                                branch,
-                                repo,
-                                access,
-                                pullRequests: readPullRequestHistory(store.db, repository, branch) ?? [],
-                                stale: true as const,
-                            },
-                            keepMs: ACCESS_MISS_TTL_MS,
-                        };
+                    return {
+                        value: {
+                            branch,
+                            repo,
+                            access,
+                            pullRequests: readPullRequestHistory(store.db, repository, branch) ?? [],
+                            stale: true as const,
+                        },
+                        keepMs: ACCESS_MISS_TTL_MS,
                     };
-                    try {
-                        const pullRequests = await this.#findHistory(repo, branch, view);
+                };
+                try {
+                    const pullRequests = await this.#findHistory(repo, branch, view);
 
-                        if (this.#stopper.signal.aborted) throw unavailable('The daemon is stopping');
-                        if (view === 'history')
-                            store.tx(() => writePullRequestHistory(store.db, repository, branch, pullRequests));
+                    if (this.#stopper.signal.aborted) throw unavailable('The daemon is stopping');
+                    if (view === 'history')
+                        store.tx(() => writePullRequestHistory(store.db, repository, branch, pullRequests));
 
-                        return {
-                            value: { branch, repo, access: 'ready' as const, pullRequests },
-                            keepMs: HISTORY_TTL_MS,
-                        };
-                    } catch (error) {
-                        if (!(error instanceof CommandError) || this.#stopper.signal.aborted) throw error;
-                        return stale(accessOfFailure(error) ?? 'ready');
-                    }
-                }),
-            HISTORY_STALE_MS
+                    return {
+                        value: { branch, repo, access: 'ready' as const, pullRequests },
+                        keepMs: HISTORY_TTL_MS,
+                    };
+                } catch (error) {
+                    if (!(error instanceof CommandError) || this.#stopper.signal.aborted) throw error;
+                    return stale(accessOfFailure(error) ?? 'ready');
+                }
+            })
         );
 
         if (this.#stopper.signal.aborted) throw unavailable('The daemon is stopping');
@@ -553,42 +545,30 @@ export class PullRequests {
         const key = answerKey(repo, branch, commit);
         if (fresh) this.#answers.delete(key);
 
-        const info = await cachedGitReadSwr<GitPullRequestInfo>(
-            this.#answers,
-            key,
-            async () => {
-                let found: Found;
-                try {
-                    found = await this.#findSlots.run(() => this.#find(repo, branch));
-                } catch (error) {
-                    const access = accessOfFailure(error);
-                    // No account or no grant is an answer, never kept: connecting or granting shows at the next read.
-                    if (access) return { value: { isRepository: true, access, repo }, keepMs: 0 };
-                    throw error;
-                }
-
-                const pullRequest = await this.#choose(cwd, repo, branch, found);
-
-                return {
-                    value: {
-                        isRepository: true,
-                        access: 'ready',
-                        repo,
-                        ...(found.defaultBranch && { defaultBranch: found.defaultBranch }),
-                        ...(pullRequest && { pullRequest }),
-                    },
-                    keepMs: ANSWER_TTL_MS,
-                };
-            },
-            {
-                staleMs: ANSWER_STALE_MS,
-                retryDelayMs: 10_000,
-                evictOnZeroKeep: true,
-                onRefresh: refreshed => {
-                    if (generation === this.#modeGeneration) this.#answer(cwd, refreshed, branch);
-                },
+        const info = await cachedGitRead<GitPullRequestInfo>(this.#answers, key, async () => {
+            let found: Found;
+            try {
+                found = await this.#findSlots.run(() => this.#find(repo, branch));
+            } catch (error) {
+                const access = accessOfFailure(error);
+                // No account or no grant is an answer, never kept: connecting or granting shows at the next read.
+                if (access) return { value: { isRepository: true, access, repo }, keepMs: 0 };
+                throw error;
             }
-        );
+
+            const pullRequest = await this.#choose(cwd, repo, branch, found);
+
+            return {
+                value: {
+                    isRepository: true,
+                    access: 'ready',
+                    repo,
+                    ...(found.defaultBranch && { defaultBranch: found.defaultBranch }),
+                    ...(pullRequest && { pullRequest }),
+                },
+                keepMs: ANSWER_TTL_MS,
+            };
+        });
 
         return withBranchInfo(
             answer(cwd, { ...info, ...(info.isRepository && info.access === 'ready' && browser) }, branch),

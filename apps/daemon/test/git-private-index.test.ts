@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { gitOutput } from '../src/domain/git';
 import { acquirePrivateIndex, resetPrivateIndexes, setPrivateIndexDir } from '../src/git/privateIndex';
-import { countChanges } from '../src/git/state';
+import { countChanges, folderHead } from '../src/git/state';
 import { placeStatus } from '../src/git/status';
 import { cleanTempDirs, git, makeRepo, tempDir } from './helpers';
 
@@ -338,6 +338,31 @@ describe('private index copy', () => {
             { path: 'nested_repo/', untracked: true },
             { path: 'z_dir/three.txt', untracked: true },
         ]);
+    });
+
+    test('placeStatus lists the files of new folders whose names are patterns to git', async () => {
+        const repo = makeRepo(tempDir('git-index-names'), 'app');
+
+        for (const folder of [':x', '[ab]', 'a']) {
+            mkdirSync(join(repo, folder));
+            writeFileSync(join(repo, folder, 'new.txt'), '1');
+        }
+
+        const status = await placeStatus(placeOf(repo));
+
+        expect(status.isRepository && status.entries.map(entry => entry.path).sort()).toEqual([
+            ':x/new.txt',
+            '[ab]/new.txt',
+            'a/new.txt',
+        ]);
+    });
+
+    test('names the branch of a repository that keeps its refs in a reftable', async () => {
+        const repo = join(tempDir('git-index-reftable'), 'app');
+        mkdirSync(repo);
+        git(repo, 'init', '-q', '-b', 'trunk', '--ref-format=reftable');
+
+        expect(await folderHead(repo)).toEqual({ branch: 'trunk' });
     });
 
     test('cleans up stale private lock and recovers if a private index is corrupted', async () => {

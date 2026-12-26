@@ -572,7 +572,8 @@ async function readStatusRecords(cwd: string) {
     const remaining = Math.max(1, MAX_GIT_STATUS_ENTRIES + 1 - baseEntries);
     const expanded = await gitRecords(
         cwd,
-        ['ls-files', '--others', '--exclude-standard', '-z', '--', ...untrackedDirs],
+        // The names are taken as they are: a folder may be called `:x` or `[a]`, which is a pattern to git.
+        ['--literal-pathspecs', 'ls-files', '--others', '--exclude-standard', '-z', '--', ...untrackedDirs],
         {
             maxRecords: remaining,
             timeoutMs: STATUS_TIMEOUT_MS,

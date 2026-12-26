@@ -1,4 +1,4 @@
-import { cachedGitReadSwr, gitLine } from '../domain/git';
+import { cachedGitRead, gitLine } from '../domain/git';
 import { TtlCache } from '../lib/cache';
 import { Slots } from '../lib/slots';
 import { asObject } from './pullRequestRollup';
@@ -25,7 +25,8 @@ type ReadForgeBranch = (
 type RepositoryInfo = Extract<GitPullRequestInfo, { isRepository: true }>;
 
 export const PROTECTION_TIMEOUT_MS = 5000;
-const FORGE_BRANCH_STALE_MS = 10 * 60_000;
+/** How long an answer is held for GitHub to confirm with a 304, which costs none of the rate limit. */
+const FORGE_BRANCH_HELD_MS = 10 * 60_000;
 
 /** A branch-specific 404 is evidence it is absent. Generic 404s can hide a permission problem. */
 export function forgeBranchOf(branch: string, status: number | undefined, body: unknown): ForgeBranch | undefined {
@@ -45,7 +46,7 @@ function isLoadResult(raw: ForgeBranch | ForgeBranchLoadResult | undefined): raw
     return raw !== undefined && ('value' in raw || 'notModified' in raw || 'etag' in raw);
 }
 
-/** The same branch's protection is shared across all checkouts of its repository, with SWR and conditional ETag support. */
+/** The same branch's protection is shared across all checkouts of its repository, and asked again with its ETag. */
 export class ForgeBranchReads {
     readonly #answers: TtlCache<ForgeBranch | undefined>;
     readonly #etags = new Map<string, string>();
@@ -101,24 +102,19 @@ export class ForgeBranchReads {
 
         if (fresh) {
             return fetchOnce(false).then(value => {
-                if (value !== undefined) this.#answers.set(key, value, 30_000, FORGE_BRANCH_STALE_MS);
+                if (value !== undefined) this.#answers.set(key, value, 30_000, FORGE_BRANCH_HELD_MS);
                 return value;
             });
         }
 
-        return cachedGitReadSwr(
-            this.#answers,
-            key,
-            async () => {
-                const value = await fetchOnce(true);
-                return {
-                    value,
-                    keepMs: value === undefined ? 5000 : 30_000,
-                    staleMs: value === undefined ? 0 : FORGE_BRANCH_STALE_MS,
-                };
-            },
-            { staleMs: FORGE_BRANCH_STALE_MS, retryDelayMs: 10_000 }
-        );
+        return cachedGitRead(this.#answers, key, async () => {
+            const value = await fetchOnce(true);
+            return {
+                value,
+                keepMs: value === undefined ? 5000 : 30_000,
+                staleMs: value === undefined ? 0 : FORGE_BRANCH_HELD_MS,
+            };
+        });
     }
 }
 

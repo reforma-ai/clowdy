@@ -3,7 +3,7 @@ import { realpath, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { isBusyRunStatus, MAX_GIT_BRANCHES } from '@clowdy/protocol';
 
-import { cachedGitRead, cachedGitReadSwr, gitAnswer, gitLine, gitOutput, gitRead } from '../domain/git';
+import { cachedGitRead, gitAnswer, gitLine, gitOutput, gitRead } from '../domain/git';
 import { CommandError, conflict, invalid, notFound, unavailable } from '../errors';
 import { isBelow } from '../fs/paths';
 import { TtlCache } from '../lib/cache';
@@ -348,13 +348,13 @@ export async function countChanges(path: string): Promise<number | undefined> {
 }
 
 /**
- * How long what the lists of worktrees read of a tree (`changedFiles`, which `isDirty` reads too, and `keptCheckedOutSubmodules`) is considered fresh.
- * Past `TREE_KEEP_MS` (up to `TREE_STALE_MS`), the kept value is served immediately while one shared background refresh runs.
- * Explicit invalidation (`forgetTreeReads`: a git write, a run coming to rest, `fresh=1`) drops both fresh and stale values so the next read asks git directly.
- * Nothing that removes, discards, switches or merges reads from here: those ask git themselves.
+ * How long what the lists of worktrees read of a tree (`changedFiles`, which `isDirty` reads too, and `keptCheckedOutSubmodules`) is kept. The lists ask for every worktree of a repository (a hundred of them
+ * are a hundred `git status`), each time a window is focused or a chat opens, and several views ask at once: kept, a burst of asks is one read. A change made through the daemon (a write that
+ * may touch a tree, `http/treeWrites.ts`, a git write when it ends, a chat's turn that ends) forgets what is kept (`forgetTreeReads`); one made outside shows after this time. An answer past
+ * it is never given while a new one is read: the app shows its last list meanwhile, and would keep an old one until it asks again. Nothing that removes, discards, switches or merges reads
+ * from here: those ask git themselves.
  */
-const TREE_KEEP_MS = 30_000;
-const TREE_STALE_MS = 120_000;
+const TREE_KEEP_MS = 10_000;
 
 const changeReads = new TtlCache<number>({ limit: 2048 });
 const submoduleReads = new TtlCache<boolean | undefined>({ limit: 2048 });
@@ -432,19 +432,14 @@ export function treeReadsAfterRest(
 
 /**
  * `countChanges`, where a `status` git could not give counts as one: the answer is a reason to keep a tree, so it errs toward "changed" and never says clean on a guess. Kept for
- * `TREE_KEEP_MS` with stale-while-revalidate up to `TREE_STALE_MS` (a count git could not give is not kept), so it is for a list of worktrees: a caller that acts on the answer asks `countChanges`.
+ * `TREE_KEEP_MS` (a count git could not give is not kept), so it is for a list of worktrees: a caller that acts on the answer asks `countChanges`.
  */
 export function changedFiles(path: string): Promise<number> {
-    return cachedGitReadSwr(
-        changeReads,
-        path,
-        async () => {
-            const count = await countChanges(path);
+    return cachedGitRead(changeReads, path, async () => {
+        const count = await countChanges(path);
 
-            return { value: count ?? 1, keepMs: count === undefined ? 0 : TREE_KEEP_MS };
-        },
-        { staleMs: TREE_STALE_MS, retryDelayMs: 5000 }
-    );
+        return { value: count ?? 1, keepMs: count === undefined ? 0 : TREE_KEEP_MS };
+    });
 }
 
 /**
@@ -466,21 +461,16 @@ export async function hasCheckedOutSubmodules(path: string): Promise<boolean | u
 }
 
 /**
- * `hasCheckedOutSubmodules`, kept for `TREE_KEEP_MS` with stale-while-revalidate up to `TREE_STALE_MS` (an answer git did not give is not kept), for a list of worktrees: a caller that acts on the answer asks `hasCheckedOutSubmodules`.
+ * `hasCheckedOutSubmodules`, kept for `TREE_KEEP_MS` (an answer git did not give is not kept), for a list of worktrees: a caller that acts on the answer asks `hasCheckedOutSubmodules`.
  * A tree with no `.gitmodules` has no submodule to check out, and git is not asked: `git submodule status` is a shell script that starts several processes, the dearest read of a
  * worktree (about 100 ms each, a list of a hundred worktrees spent most of its processes on it).
  */
 export function keptCheckedOutSubmodules(path: string): Promise<boolean | undefined> {
-    return cachedGitReadSwr(
-        submoduleReads,
-        path,
-        async () => {
-            const value = (await isOnDisk(join(path, '.gitmodules'))) ? await hasCheckedOutSubmodules(path) : false;
+    return cachedGitRead(submoduleReads, path, async () => {
+        const value = (await isOnDisk(join(path, '.gitmodules'))) ? await hasCheckedOutSubmodules(path) : false;
 
-            return { value, keepMs: value === undefined ? 0 : TREE_KEEP_MS };
-        },
-        { staleMs: TREE_STALE_MS, retryDelayMs: 5000 }
-    );
+        return { value, keepMs: value === undefined ? 0 : TREE_KEEP_MS };
+    });
 }
 
 /** How long immutable commit-graph answers (`is-ancestor`, `merge-base`, `rev-list --count`) are kept: they never change for the same full commit OIDs. */

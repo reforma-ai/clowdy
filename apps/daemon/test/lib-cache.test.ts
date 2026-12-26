@@ -67,81 +67,20 @@ describe('TtlCache', () => {
         ]);
     });
 
-    test('getStaleWhileRevalidate returns kept value immediately while running one shared background refresh', async () => {
+    test('a value held past its time is only for peekStale, and goes with clear', async () => {
         let now = 0;
-        let loads = 0;
-        let finish!: (value: { value: string; keepMs: number }) => void;
         const cache = new TtlCache<string>({ now: () => now });
+        await cache.get('k', async () => ({ value: 'v1', keepMs: 1000, staleMs: 5000 }));
 
-        expect(
-            await cache.getStaleWhileRevalidate(
-                'k',
-                async () => {
-                    loads++;
-                    return { value: 'v1', keepMs: 1000 };
-                },
-                { staleMs: 5000 }
-            )
-        ).toBe('v1');
-
-        // Past fresh window (1000), within stale window (6000): returns v1 immediately and starts one refresh.
         now = 1500;
-        const load2 = () => {
-            loads++;
-            return new Promise<{ value: string; keepMs: number }>(resolve => {
-                finish = resolve;
-            });
-        };
-        const [a, b] = await Promise.all([
-            cache.getStaleWhileRevalidate('k', load2, { staleMs: 5000 }),
-            cache.getStaleWhileRevalidate('k', load2, { staleMs: 5000 }),
-        ]);
-        expect([a, b, loads]).toEqual(['v1', 'v1', 2]);
+        expect([cache.peek('k'), cache.peekStale('k')]).toEqual([undefined, 'v1']);
+        expect(await cache.get('k', async () => ({ value: 'v2', keepMs: 1000, staleMs: 5000 }))).toBe('v2');
 
-        finish({ value: 'v2', keepMs: 1000 });
-        await cache.refreshing('k');
+        now = 8000;
+        expect(cache.peekStale('k')).toBeUndefined();
 
-        expect(
-            await cache.getStaleWhileRevalidate(
-                'k',
-                async () => {
-                    loads++;
-                    return { value: 'v3', keepMs: 1000 };
-                },
-                { staleMs: 5000 }
-            )
-        ).toBe('v2');
-        expect(loads).toBe(2);
-    });
-
-    test('getStaleWhileRevalidate respects explicit staleMs: 0 and drops stale values on clear/delete', async () => {
-        let now = 0;
-        let loads = 0;
-        const cache = new TtlCache<string>({ now: () => now });
-
-        await cache.getStaleWhileRevalidate(
-            'no-stale',
-            async () => {
-                loads++;
-                return { value: 'err', keepMs: 500, staleMs: 0 };
-            },
-            { staleMs: 5000 }
-        );
-        now = 600;
-        expect(
-            await cache.getStaleWhileRevalidate(
-                'no-stale',
-                async () => {
-                    loads++;
-                    return { value: 'ok', keepMs: 1000 };
-                },
-                { staleMs: 5000 }
-            )
-        ).toBe('ok');
-        expect(loads).toBe(2);
-
-        // Explicit clear drops both fresh and stale entries.
+        await cache.get('k', async () => ({ value: 'v3', keepMs: 1000, staleMs: 5000 }));
         cache.clear();
-        expect(cache.peekStale('no-stale')).toBeUndefined();
+        expect(cache.peekStale('k')).toBeUndefined();
     });
 });

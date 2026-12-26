@@ -1,3 +1,4 @@
+import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { isTerminalRunStatus, PROTOCOL_VERSION } from '@clowdy/protocol';
 
@@ -16,6 +17,7 @@ import { installShimOrWarn } from './cli/shim';
 import { Checkpointer } from './db/checkpointer';
 import { openDatabase } from './db/connection';
 import { getPersonalProject, listProjects } from './db/projects';
+import { getRunWork } from './db/runs';
 import { discoverChatPullRequest } from './domain/chatPullRequests';
 import { ensurePersonalProject } from './domain/projects';
 import { deleteRemovedTrees, recoverRemovedTrees, stopDeletingTrees } from './domain/removedTrees';
@@ -35,6 +37,7 @@ import { CommitMessages } from './git/message';
 import { CreatePullRequests as NativeCreatePullRequests } from './git/nativeCreatePullRequest';
 import { GitPublish as NativeGitPublish } from './git/nativePublish';
 import { PullRequests as NativePullRequests } from './git/nativePullRequest';
+import { setPrivateIndexDir } from './git/privateIndex';
 import { PullRequests } from './git/pullRequest';
 import { GitRemote } from './git/remote';
 import { treeReadsAfterRest } from './git/state';
@@ -163,6 +166,10 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         const startedAt = Date.now();
         const store = new Store(openDatabase(join(config.dataDir, 'clowdy.db')));
         const checkpointer = new Checkpointer(store.db);
+        // The copies of a daemon before this one are never read again (`git/privateIndex.ts` knows them only in memory), and some are of worktrees that are gone.
+        const gitIndexes = join(config.dataDir, 'git-indexes');
+        rmSync(gitIndexes, { recursive: true, force: true });
+        setPrivateIndexDir(gitIndexes);
         // Before the engines: runs read `config.systemSkillsDir` when they start.
         const skills = new SkillsService(store, config);
         const agents =
@@ -578,7 +585,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 if (event.data.type === 'run.upserted' && isTerminalRunStatus(event.data.run.status))
                     browser.closeRun(event.data.run.id);
             }
-            treeReadsAfterRest(events, atRest);
+            treeReadsAfterRest(events, atRest, runId => getRunWork(store.db, runId).cwd);
             if (events.some(event => ['run.upserted', 'chat.deleted', 'project.deleted'].includes(event.data.type)))
                 power.refresh();
         });
