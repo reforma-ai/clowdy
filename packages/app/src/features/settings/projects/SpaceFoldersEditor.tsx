@@ -35,7 +35,7 @@ import { type FolderView, folderViews, missingFolderNote, type RemoteLink, siteN
 import { mergeSpaceFolderRows } from './spaceFolderRows';
 import { useProjectsInfo } from './useProjectsInfo';
 
-import type { Project, ProjectFolder, ProjectInfo } from '@clowdy/protocol';
+import type { BackendScope, Project, ProjectFolder, ProjectInfo } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 import type { Transport } from '../../../daemon/transport';
 import type { CloneJob } from '../../../shell/cloneJob';
@@ -482,7 +482,8 @@ const FolderEditorSession = observer(function FolderEditorSession({
 });
 
 /** The user belongs to the organization of the Space without administering it. An unknown role counts as an administrator: the server has the last word. */
-function isMemberOnly(root: RootStore, { backendId, spaceId }: SpaceFolderSetup): boolean {
+/** Whether the user can only read the folders of the Space. */
+export function isMemberOnly(root: RootStore, { backendId, spaceId }: BackendScope): boolean {
     const teamId = root.allSharedSpaces.find(
         ({ connection, space }) => connection.backendId === backendId && space.id === spaceId
     )?.space.teamId;

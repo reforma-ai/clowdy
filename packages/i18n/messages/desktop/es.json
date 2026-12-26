@@ -4450,6 +4450,8 @@
     "desktop_space_folders_loading": "Cargando carpetas del Space",
     "desktop_space_folders_read_failed": "No se pudieron leer las carpetas del Space",
     "desktop_space_folders_empty": "Este Space no tiene carpetas",
+    "desktop_space_folders_empty_hint": "Añade una carpeta o clona un repositorio para empezar un chat aquí",
+    "desktop_space_folders_empty_member_hint": "Pide a un administrador de la organización que añada una",
     "desktop_space_folders_choose_path": "Elegir una carpeta existente",
     "desktop_space_folders_relay_unavailable": "Clowdy Cloud no pudo conectar con {device} para vincular carpetas",
     "desktop_space_folders_update_device": "Actualiza Clowdy aquí y en {device} para vincular carpetas",

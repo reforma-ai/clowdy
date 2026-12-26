@@ -4449,6 +4449,8 @@
     "desktop_space_folders_loading": "Loading Space folders",
     "desktop_space_folders_read_failed": "Couldn't read Space folders",
     "desktop_space_folders_empty": "This Space has no folders",
+    "desktop_space_folders_empty_hint": "Add a folder or clone a repository to start a chat here",
+    "desktop_space_folders_empty_member_hint": "Ask an organization administrator to add one",
     "desktop_space_folders_choose_path": "Choose an existing folder",
     "desktop_space_folders_relay_unavailable": "Clowdy Cloud couldn’t reach {device} to connect folders",
     "desktop_space_folders_update_device": "Update Clowdy here and on {device} to connect folders",

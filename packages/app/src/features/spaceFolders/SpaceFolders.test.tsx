@@ -508,6 +508,25 @@ it.each([true, false])('distinguishes a failed catalog read from zero folders: %
     await vi.waitFor(() => expect(Boolean(container.querySelector('[role="alert"]'))).toBe(failed));
     expect(container.textContent?.includes(m.desktop_space_folders_empty())).toBe(!failed);
 });
+it('says the same everywhere in the window of a Space with no folders, and offers to add one', async () => {
+    await open({ folders: [], shell: true });
+    await vi.waitFor(() => expect(container.textContent).toContain(m.desktop_space_folders_empty()));
+
+    expect(container.textContent).toContain(m.desktop_space_folders_empty_hint());
+    expect(container.textContent).toContain(m.desktop_workspace_no_chats_yet());
+    expect(container.textContent).not.toContain(m.desktop_space_not_here());
+    expect(byLabel(m.desktop_conversation_new_chat(), container)?.disabled).toBe(true);
+    await press(addFolders());
+    expect(Modal.opened).toHaveLength(1);
+
+    // A member cannot add one.
+    await act(async () => {
+        for (const modal of [...Modal.opened]) modal.close(false);
+        root.organizations = [{ id: 'team', shortId: 'team', name: 'Team', role: 'member' }];
+    });
+    expect(container.textContent).toContain(m.desktop_space_folders_empty_member_hint());
+    expect(addFolders()).toBeNull();
+});
 it('adds a folder to a Space that has none, as a new folder of the Space', async () => {
     const { attach } = await open({ folders: [] });
     await vi.waitFor(() => expect(container.textContent).toContain(m.desktop_space_folders_empty()));

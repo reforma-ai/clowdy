@@ -90,6 +90,7 @@ import { ProviderIcon } from '../settings/providers/ProviderIcon';
 import { isSideChat } from '../sideChats/sideChatsStore';
 import { spaceFolderSetupConnection } from '../spaceFolders/SpaceFolders';
 import { spaceClones } from '../spaceFolders/spaceClones';
+import { spacePlacementsOf } from '../spaceFolders/spacePlacement';
 import { taskDraftDoc } from '../tasks/commands';
 import styles from './AgentList.module.css';
 import { WorktreeArchiveButton } from './ArchiveButton';
@@ -1140,6 +1141,8 @@ export function AgentList({
     ];
     const canSetUpHere =
         project.backendOnly && Boolean(spaceFolderSetupConnection(root, root.spaceForUiProject(project.id)));
+    // There is nothing to set up, and nowhere to chat, before the Space gets a folder.
+    const hasNoFolders = canSetUpHere && spacePlacementsOf(root).obstacle === 'empty';
     const hasReadyDevice = loadedBindings.some(
         binding => binding.status === 'connected' && binding.state.status === 'ready'
     );
@@ -2014,7 +2017,7 @@ export function AgentList({
                     fullWidth
                     aria-label={m.desktop_conversation_new_chat()}
                     className={styles.newChat}
-                    isDisabled={root.remoteDevicesPaused && project.backendOnly}
+                    isDisabled={(root.remoteDevicesPaused && project.backendOnly) || hasNoFolders}
                     onPress={() => {
                         const candidateState = activeBinding ? activeBinding.state : defaultBinding.state;
                         const targetState =
@@ -2048,7 +2051,7 @@ export function AgentList({
                         renderEmptyState={() =>
                             isSyncing ? null : (
                                 <PanelEmptyRow>
-                                    {hasReadyDevice
+                                    {hasReadyDevice || hasNoFolders
                                         ? m.desktop_workspace_no_chats_yet()
                                         : canSetUpHere
                                           ? m.desktop_space_not_here()
