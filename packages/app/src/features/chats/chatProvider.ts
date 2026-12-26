@@ -45,6 +45,17 @@ export function chatEngine(
     return chat && chatProvider(chat, chat.orchestratorRunId ? runs.get(chat.orchestratorRunId) : undefined);
 }
 
+/** The started provider of the chat with this id, matching `NoticeCard` (`startedChatProvider`): none for an unstarted or missing chat. */
+export function startedChatEngine(
+    chats: { get(id: string): Chat | undefined },
+    runs: { get(id: string): Run | undefined },
+    chatId: string
+): EngineId | undefined {
+    const chat = chats.get(chatId);
+
+    return chat && startedChatProvider(chat, chat.orchestratorRunId ? runs.get(chat.orchestratorRunId) : undefined);
+}
+
 /**
  * The agents a conversation can be handed to from a chat: the ones a new chat can start on (switched on and installed, the cards of the Providers page) that are
  * not signed out (`unknown` or no reading is no reason, as in `chatWritability`), without the chat's own. In the order of the Providers page.
