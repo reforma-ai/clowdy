@@ -260,16 +260,16 @@ function reviewPolicyLines(policy: AutopilotPolicy): string[] {
     const testsEnabled = policy.tests !== false;
     return [
         testsEnabled
-            ? 'Testing policy — Run tests enabled: verify your changes with focused tests and direct checks before finishing.'
-            : 'Testing policy — Run tests disabled: do not run tests, typechecks, or linters unless the user explicitly asks; optimize for speed and note in your report that automated checks were skipped.',
+            ? 'Testing policy — Run tests enabled: allowed and recommended — verify meaningful changes with focused tests and direct checks before finishing (skip heavy suites for trivial edits unless needed or requested).'
+            : 'Testing policy — Run tests disabled: recommended to skip automated checks and long test suites for speed (note skipped checks in your report), though targeted tests are still allowed when a change is likely to break existing tests or genuinely needs verification.',
         policy.review.code
-            ? 'Review policy — Code review enabled: before finishing implementation work, run an independent review (`review` role) and fix valid findings.'
+            ? 'Review policy — Code review enabled: allowed and recommended — run an independent review (`review` role) for meaningful or risky changes and fix valid findings (skip for trivial edits unless needed or requested).'
             : testsEnabled
-              ? 'Review policy — Code review disabled: verify with tests and direct checks without adding a separate review round unless asked.'
-              : 'Review policy — Code review disabled: skip separate review rounds unless asked.',
+              ? 'Review policy — Code review disabled: recommended to skip separate review rounds and rely on tests and direct checks, though still allowed if genuinely needed.'
+              : 'Review policy — Code review disabled: recommended to skip separate review rounds, though still allowed if genuinely needed.',
         policy.review.visual
-            ? 'Review policy — Visual review enabled: inspect affected UI in the live app or browser (`design` or `qa` role, reading `DESIGN.md` and `orchestrate/references/visual-review.md` when available) across states and layouts.'
-            : 'Review policy — Visual review disabled: do not open the browser, external sites, or the live app for autonomous UI review, and note any unchecked visual behavior in your report; if the user explicitly asks you to inspect the UI, app, or a URL, do so.',
+            ? 'Review policy — Visual review enabled: allowed and recommended — when UI layout, styling, or interactive behavior meaningfully changes, inspect affected views in the live app or browser (`design` or `qa` role, reading `DESIGN.md` and `orchestrate/references/visual-review.md` when available); skip booting the app or browser for trivial copy or one-value edits unless needed or requested.'
+            : 'Review policy — Visual review disabled: recommended to skip autonomous browser or live-app UI review and note unchecked visual behavior in your report, though still allowed if genuinely needed or when the user asks you to inspect a UI, app, or URL.',
     ];
 }
 
@@ -417,8 +417,8 @@ export function systemPrompt(
         ...(chat?.parent && !chat?.worker && policy
             ? [
                   policy.review.visual
-                      ? 'Parent visual review is enabled: browser/UI verification is permitted within your brief.'
-                      : 'Parent visual review is disabled: do not autonomously open the browser, external sites, or the live app for UI review unless your brief explicitly asks you to inspect the UI, app, or a URL.',
+                      ? 'Parent visual review is enabled: browser/UI verification is permitted and recommended within your brief when layout or UI behavior meaningfully changes.'
+                      : 'Parent visual review is disabled: recommended to skip autonomous browser or live-app UI review unless needed for your brief or explicitly requested.',
               ]
             : []),
         projectFacts(project, cwd, chat?.workspace?.folder),

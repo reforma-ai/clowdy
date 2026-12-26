@@ -388,8 +388,9 @@ describe('AutopilotToggle', () => {
         const modal = document.body.querySelector('[role="dialog"]')!;
         expect(modal).not.toBeNull();
         expect(modal.textContent).toContain('Agent permissions');
-        expect(modal.textContent).toContain('Automatically check changes with a review agent');
-        expect(modal.textContent).toContain('Automatically inspect UI in live app or browser');
+        expect(modal.textContent).toContain('Allow and prefer tests and checks for meaningful changes');
+        expect(modal.textContent).toContain('Allow and prefer checking meaningful changes with a review agent');
+        expect(modal.textContent).toContain('Allow and prefer live app or browser UI checks when needed');
         expect(modal.textContent).toContain('Deliver');
         expect(modal.textContent!.indexOf('Deliver')).toBeLessThan(modal.textContent!.indexOf('Agent permissions'));
         expect([...modal.querySelectorAll('button')].some(button => button.textContent?.trim() === 'Done')).toBe(false);
@@ -550,13 +551,13 @@ describe('AutopilotToggle', () => {
         });
         await reach();
         expect(tooltip()).toBe(
-            'Manual modeGrills decisions with you, skips tests, auto-reviews code, and commits to current branch'
+            'Manual modeGrills decisions with you, prefers skipping tests, reviews code, and commits to current branch'
         );
 
         await draw(defaultAutopilotPolicy('full'));
         await reach();
         expect(tooltip()).toBe(
-            "Autopilot modeDoesn't ask about decisions, auto-reviews code and UI, and opens PR to main with full triage and auto-reply"
+            "Autopilot modeDoesn't ask about decisions, reviews code and UI, and opens PR to main with full triage and auto-reply"
         );
 
         // Stale per-chat fields on an existing chat are overridden by global profiles.
