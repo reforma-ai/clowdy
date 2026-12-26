@@ -1,22 +1,13 @@
-import {
-    existsSync,
-    mkdirSync,
-    opendirSync,
-    readdirSync,
-    realpathSync,
-    renameSync,
-    rmdirSync,
-    statSync,
-} from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { existsSync, lstatSync, mkdirSync, opendirSync, realpathSync, renameSync, rmdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 
 import { pathKey, placeOf } from '../domain/workspaces';
 import { conflict, invalid, unavailable } from '../errors';
-import { clearJunk, isJunk } from '../fs/junk';
+import { isJunk } from '../fs/junk';
 import { isBelow } from '../fs/paths';
 import { disconnectedTransport } from '../github/gitTransport';
+import { cloneThrough } from './cloneThrough';
 import { printedLines } from './commit';
 import { checkGitWrite, runGitWrite } from './remote';
 import { WriteEnvironment } from './writeEnv';
@@ -258,26 +249,6 @@ function makeFolders(path: string): string[] {
     return made;
 }
 
-/**
- * Takes away what a clone made at `path`, once git is gone. Git removes its own half-made repository when it is stopped with `SIGTERM` or fails, so what is left to take is what a git
- * that was killed leaves: a `.git` and the files of the checkout in the folder, which is the clone's and no one else's (the folder was empty when the clone took it, or the clone made it).
- * A folder with no `.git` in it is left as it is, since whatever is in it now was put there by somebody else while the clone ran (an empty folder the person gave may be written to at once).
- * Then the folders the clone made, deepest first and only while each is empty. An empty folder the person gave stays. Nothing here throws: a clone that is being given up on has no use
- * for a second failure.
- */
-async function undo(path: string, made: string[]): Promise<void> {
-    if (existsSync(join(path, '.git'))) {
-        try {
-            for (const name of readdirSync(path))
-                await rm(join(path, name), { recursive: true, force: true, maxRetries: 3 });
-        } catch {
-            // The folder is gone, or something in it could not be removed: the folders below are removed only if they came to be empty.
-        }
-    }
-
-    removeMade(made);
-}
-
 /** Renames a folder with files in it out of the way of a clone, to the first free `<path>-old`, `<path>-old-2`…; answers the new place. */
 function moveAside(path: string): string {
     for (let count = 1; ; count++) {
@@ -355,12 +326,12 @@ export interface GitCloneOptions {
 /**
  * Clones a repository into a new folder (`POST /v1/git/clone`, with `GET /v1/git/clone-target` to say where first). It is the person's own `git` with their configuration and the write
  * environment (`WriteEnvironment`: no prompt for a password or for an ssh host key), as the fetch and the push are, no shell and the address after `--`: `git -c protocol.ext.allow=never
- * clone --progress --no-recurse-submodules -- <address> <path>`, so the default branch is checked out, with no submodules and no shallow clone. An address that starts with `-`, has a control
+ * clone --progress --no-recurse-submodules -- <address> <a folder of its own in path>`, so the default branch is checked out, with no submodules and no shallow clone. An address that starts with `-`, has a control
  * character, is not a full address or an absolute path, or is the `ext::` transport is `invalid`; so is a path that is not absolute.
  *
  * The folder is settled before git runs and git is given a folder that is there: a path that is not an empty folder is `conflict` (nothing is touched), a path that is not there is made, with
- * the parents it needs, by the clone itself. With `moveAside` a folder with files is renamed first and put back when the clone fails. What the clone made is exactly what it takes away when it fails, when the request is closed (`signal`), when the daemon stops and at
- * `CLONE_TIMEOUT_MS`: the folders it made, or the contents of the empty folder it was given (the folder stays), and only once git is gone. A path that is being cloned into, or is
+ * the parents it needs, by the clone itself. With `moveAside` a folder with files is renamed first and put back when the clone fails. Git works in a folder of its own inside it (`cloneThrough`), so what the clone made is exactly what it takes away when it fails, when the request is closed (`signal`), when the daemon stops and at
+ * `CLONE_TIMEOUT_MS`: its own folder and the ones it made on the way, never an empty folder it was given or what came into it meanwhile, and only once git is gone. A path that is being cloned into, or is
  * above or below one that is, is `conflict`. A credential in the address (`user:token@`) is never in a step, an error or a log: the failure is git's first useful line without it (`shownLine`).
  */
 export class GitClone {
@@ -461,6 +432,10 @@ export class GitClone {
         // A repository is never what is in the way: the folder is in use, and its history may be nowhere else.
         if (movesAside && existsSync(join(path, '.git'))) throw conflict(`${path} is already a repository`);
 
+        // Only the link would move, and the clone would go beside the folder it leads to.
+        if (movesAside && lstatSync(path).isSymbolicLink())
+            throw conflict(`${path} is a link. Choose the folder it leads to`);
+
         const release = this.#reserve(path, { movesAside });
 
         this.#running.add(key);
@@ -496,54 +471,66 @@ export class GitClone {
         try {
             made = makeFolders(path);
 
-            clearJunk(path);
+            await cloneThrough(path, async temporary => {
+                const output = new CloneOutput();
+                const stopped = AbortSignal.any([signal, this.#stopper.signal]);
+                const environment = await this.environment.of(tmpdir(), address);
+                let cloned = address;
+                const run = await this.#network.run(
+                    { cwd: tmpdir(), address },
+                    'read',
+                    environment,
+                    (config, env, remote) => {
+                        // A GitHub.com address is cloned from the verified HTTPS address the transport gives; `origin` is set back to the person's after.
+                        cloned = remote;
+                        return runGitWrite(
+                            tmpdir(),
+                            [
+                                '-c',
+                                'protocol.ext.allow=never',
+                                ...config,
+                                'clone',
+                                '--progress',
+                                '--no-recurse-submodules',
+                                '--',
+                                remote,
+                                temporary,
+                            ],
+                            env,
+                            stopped,
+                            this.#timeoutMs,
+                            {
+                                untilGone: true,
+                                onStderr: text => {
+                                    for (const step of output.feed(text)) progress(step);
+                                },
+                            }
+                        );
+                    }
+                );
+                const lines = output.finish();
 
-            const output = new CloneOutput();
-            const stopped = AbortSignal.any([signal, this.#stopper.signal]);
-            const environment = await this.environment.of(tmpdir(), address);
-            let cloned = address;
-            const run = await this.#network.run(
-                { cwd: tmpdir(), address },
-                'read',
-                environment,
-                (config, env, remote) => {
-                    // A GitHub.com address is cloned from the verified HTTPS address the transport gives; `origin` is set back to the person's after.
-                    cloned = remote;
-                    return runGitWrite(
-                        tmpdir(),
-                        [
-                            '-c',
-                            'protocol.ext.allow=never',
-                            ...config,
-                            'clone',
-                            '--progress',
-                            '--no-recurse-submodules',
-                            '--',
-                            remote,
-                            path,
-                        ],
-                        env,
-                        stopped,
-                        this.#timeoutMs,
-                        {
-                            untilGone: true,
-                            onStderr: text => {
-                                for (const step of output.feed(text)) progress(step);
-                            },
-                        }
+                if (this.#stopper.signal.aborted) throw unavailable('The daemon is stopping');
+
+                if (signal.aborted) throw unavailable('The clone was cancelled');
+
+                if (run.code !== 0 || run.error !== undefined) {
+                    const credentials = credentialsOf(address);
+                    const shown = lines.map(line => withoutCredentials(line, credentials).split(temporary).join(path));
+
+                    checkGitWrite(
+                        { ...run, stderr: shown.join('\n'), stdout: '' },
+                        this.environment,
+                        'clone',
+                        'clone the repository'
                     );
+
+                    throw conflict('git could not clone the repository');
                 }
-            );
-            const lines = output.finish();
 
-            if (this.#stopper.signal.aborted) throw unavailable('The daemon is stopping');
-
-            if (signal.aborted) throw unavailable('The clone was cancelled');
-
-            if (run.code === 0 && run.error === undefined) {
                 if (cloned !== address) {
                     const restored = await runGitWrite(
-                        path,
+                        temporary,
                         ['config', '--local', '--replace-all', '--', 'remote.origin.url', address],
                         environment,
                         stopped,
@@ -551,27 +538,16 @@ export class GitClone {
                     );
                     checkGitWrite(restored, this.environment, 'clone', 'set the address of origin');
                 }
+            });
 
-                const real = realpathSync(path);
+            const real = realpathSync(path);
 
-                kept = true;
+            kept = true;
 
-                return real;
-            }
-
-            const credentials = credentialsOf(address);
-
-            checkGitWrite(
-                { ...run, stderr: lines.map(line => withoutCredentials(line, credentials)).join('\n'), stdout: '' },
-                this.environment,
-                'clone',
-                'clone the repository'
-            );
-
-            throw conflict('git could not clone the repository');
+            return real;
         } finally {
             if (!kept) {
-                await undo(path, made);
+                removeMade(made);
 
                 if (aside !== undefined) putBack(aside, path);
             }

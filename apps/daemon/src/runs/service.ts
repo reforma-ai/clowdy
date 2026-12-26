@@ -253,7 +253,7 @@ export class RunService {
         return engine;
     }
 
-    /** A clone takes away everything in its folder when it fails, so no agent starts there before it ends. */
+    /** The files of a repository that is being cloned are not in its folder yet, so no agent starts there before it ends. */
     private assertPlaceReady(run: Pick<Run, 'projectId' | 'chatId'>, cwd: string | undefined): void {
         const place = runPlace(this.store, run, cwd);
         if (place !== undefined) assertNotBeingCloned(this.store, place);

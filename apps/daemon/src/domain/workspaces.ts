@@ -229,7 +229,7 @@ export function assertWorkspaceAvailable(store: Store, path: string): void {
     }
 }
 
-/** The folders a repository is being cloned into. What is in one belongs to the clone, which takes all of it away when it fails, so nothing else may work there until it ends. */
+/** The folders a repository is being cloned into. Its files come in when the clone is done and nothing may be in their way, so nothing else starts to work there until it ends. */
 const clonePlaces = new WeakMap<Store, Set<string>>();
 
 /** Whether `path` is a folder that is being cloned into, or is inside one. */
@@ -261,8 +261,14 @@ export function runPlace(store: Store, run: Pick<Run, 'projectId' | 'chatId'>, c
 export function reserveClone(store: Store, path: string, { movesAside = false } = {}): () => void {
     assertWorkspaceAvailable(store, path);
     const place = placeOf(path);
+    const places = clonePlaces.get(store) ?? new Set();
+
+    if ([...places].some(other => reserves(other, place) || isBelow(place, other)))
+        throw conflict(`${path} is already being cloned into`);
 
     for (const run of listActiveRuns(store.db)) {
+        // A sub-agent works where its parent does, which is in the list itself.
+        if (run.origin === 'native') continue;
         const cwd = runPlace(store, run, getRunWork(store.db, run.id).cwd);
         if (cwd !== undefined && reserves(place, cwd)) throw conflict(`An agent is working in ${path}. Stop it first`);
     }
@@ -274,7 +280,6 @@ export function reserveClone(store: Store, path: string, { movesAside = false } 
         if (inside) throw conflict(`${path} can't be moved: ${inside.path} is in it`);
     }
 
-    const places = clonePlaces.get(store) ?? new Set();
     places.add(place);
     clonePlaces.set(store, places);
 

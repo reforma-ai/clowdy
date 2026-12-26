@@ -9,10 +9,11 @@ import {
     rmSync,
     writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 import { CommandError } from '../src/errors';
 import { CloneOutput, GitClone, repositoryName } from '../src/git/clone';
+import { cloneThrough } from '../src/git/cloneThrough';
 import { isolated } from './gitRepos';
 import { cleanTempDirs, git, makeRepo, REAL_GIT, startHarness, tempDir, waitFor } from './helpers';
 
@@ -207,6 +208,36 @@ describe('CloneOutput', () => {
             'fatal: 128 is not a phase',
             'fatal: early EOF',
         ]);
+    });
+});
+
+describe('cloneThrough', () => {
+    test('moves the repository in when it is done, keeps other files, and clears what a killed clone left', async () => {
+        const folder = tempDir('git-clone');
+        mkdirSync(join(folder, '.clowdy-clone-old'));
+        writeFileSync(join(folder, '.DS_Store'), '');
+
+        await cloneThrough(folder, async temporary => {
+            expect(readdirSync(folder)).toEqual([basename(temporary)]);
+            mkdirSync(join(temporary, '.git'));
+            writeFileSync(join(temporary, 'a.txt'), 'a');
+            writeFileSync(join(folder, 'mine.txt'), 'mine');
+        });
+
+        expect(readdirSync(folder).sort()).toEqual(['.git', 'a.txt', 'mine.txt']);
+    });
+
+    test('gives up when a file of the repository was made meanwhile, and touches nothing', async () => {
+        const folder = tempDir('git-clone');
+        const clone = cloneThrough(folder, async temporary => {
+            mkdirSync(join(temporary, '.git'));
+            writeFileSync(join(temporary, 'a.txt'), 'theirs');
+            writeFileSync(join(folder, 'a.txt'), 'mine');
+        });
+
+        await expect(clone).rejects.toMatchObject({ code: 'conflict' });
+        expect(readdirSync(folder)).toEqual(['a.txt']);
+        expect(readFileSync(join(folder, 'a.txt'), 'utf8')).toBe('mine');
     });
 });
 
@@ -545,7 +576,11 @@ describe('POST /v1/git/clone', () => {
             response.catch(() => undefined);
 
             await waitFor(() => existsSync(hold.started), 'the clone to reach the remote');
-            await waitFor(() => existsSync(join(path, '.git')), 'git to have made the repository');
+            await waitFor(
+                () => existsSync(path) && readdirSync(path).some(name => existsSync(join(path, name, '.git'))),
+                'git to have made the repository'
+            );
+            expect(existsSync(join(path, '.git'))).toBe(false);
 
             return { h, hold, close: () => closing.abort(), response };
         }
@@ -727,7 +762,7 @@ withScripts('what git is run with', () => {
                 '--no-recurse-submodules',
                 '--',
                 `file://${bare}`,
-                path,
+                expect.stringContaining(join(path, '.clowdy-clone-')),
             ],
         ]);
 
@@ -860,6 +895,15 @@ withScripts('what git is run with', () => {
             await cancelled(leaves, given);
 
             expect(readdirSync(given)).toEqual([]);
+        });
+
+        test('is told apart from what somebody else put in the empty folder', async () => {
+            const given = join(tempDir('git-clone'), 'given');
+
+            mkdirSync(given);
+            await cancelled(leaves, given, () => writeFileSync(join(given, 'notes.md'), 'mine'));
+
+            expect(readdirSync(given)).toEqual(['notes.md']);
         });
 
         test('leaves what somebody else put in the empty folder, when git left nothing of its own', async () => {

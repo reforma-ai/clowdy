@@ -17,6 +17,7 @@ import { materializeSpaceProject, WorkerSpaceEnsurer, withSpaceProvisionLock } f
 import { WorkerSpaceFolders } from '../src/backend/worker/spaceFolders';
 import { WorkerStore } from '../src/backend/worker/store';
 import { requireProject } from '../src/domain/projects';
+import { isBeingCloned, reserveClone } from '../src/domain/workspaces';
 import { WorkspaceProvisioner } from '../src/workspace-provisioning';
 import { cleanTempDirs, GateEngine, gateEngines, git, makeRepo, startHarness, tempDir, waitFor } from './helpers';
 
@@ -517,10 +518,15 @@ test('placing offers several checkouts instead of taking one, and never uses a f
 
 test('a checkout another Space works in is offered and never taken by itself', async () => {
     const f = await placeFixture();
-    f.h.ok('project.add', { name: 'Mine', folders: [f.repo] });
+    const mine = f.h.ok('project.add', { name: 'Mine', folders: [f.repo, makeRepo(f.home, 'more')] }).project;
 
     expect((await f.place([f.cloud])).folders).toEqual([
         { folderId: 'cloud', path: join(f.projects, 'repo'), origin: 'placed', candidates: [f.repo] },
+    ]);
+    // The Space would have the very folders the other one has, which is refused.
+    f.h.ok('project.update', { projectId: mine.id, folders: [{ id: mine.folders[0].id }] });
+    expect((await f.place([f.cloud])).folders).toEqual([
+        { folderId: 'cloud', path: join(f.projects, 'repo'), origin: 'placed' },
     ]);
     // The other copy is nobody's, so there is nothing to ask.
     const free = makeRepo(f.home, 'separate');
@@ -622,6 +628,36 @@ test('the state of a folder says what it still needs', async () => {
     // Git makes the repository first and fills it after: until it is done the folder is not ready.
     const link = f.worker.folderLinks('backend', 'space').find(item => item.folderId === 'cloud')!;
     expect(folderSetupState(link, link.rootPath, true, true)).toEqual({ cloneUrl: f.cloud.git.url, cloning: true });
+});
+
+test('one clone at a time goes into a folder, whoever asks for it', async () => {
+    const f = await placeFixture();
+    await f.place([f.other]);
+    const { store } = f.h.daemon.services;
+    const path = join(f.projects, 'other');
+    const release = reserveClone(store, path);
+    const prepare = () =>
+        new WorkspaceProvisioner(
+            tempDir('space-folder-managed'),
+            f.worker.folderLinks('backend', 'space'),
+            async (_cwd, _url, destination) => void git(destination, 'init', '-q'),
+            root => reserveClone(store, root)
+        ).prepare({
+            backendId: 'backend',
+            spaceId: 'space',
+            folders: [{ id: 'other', git: f.other.git }],
+            workspace: { mode: 'root' },
+        });
+
+    await expect(prepare()).rejects.toMatchObject({ code: 'conflict' });
+    expect(readdirSync(path)).toEqual([]);
+    expect(isBeingCloned(store, path)).toBe(true);
+    release();
+    await prepare();
+    expect({ files: readdirSync(path), isCloning: isBeingCloned(store, path) }).toEqual({
+        files: ['.git'],
+        isCloning: false,
+    });
 });
 
 test('a remote run clones into the empty folder of the Space', async () => {

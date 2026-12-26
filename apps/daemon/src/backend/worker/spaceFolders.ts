@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { DIFFERENT_REPOSITORY, folderNames } from '@clowdy/protocol';
 
-import { getProject, listProjects } from '../../db/projects';
+import { getProject, getProjectByFolders, listProjects } from '../../db/projects';
 import { canonicalMissingAware } from '../../domain/projects';
 import { conflict, invalid } from '../../errors';
 import { repositoryName } from '../../git/clone';
@@ -472,12 +472,22 @@ export class WorkerSpaceFolders {
                 }
             }
 
+            // No two projects have the same set of folders, so a copy that would make this one the twin of another cannot be chosen.
+            const connected = connectedTo ? getProject(this.services.store.db, connectedTo) : undefined;
+            const canChoose = (path: string | undefined, candidate: string) => {
+                const roots = (connected?.folders ?? []).map(item => item.path);
+                const own = path && realPath(path);
+                const next = [...roots.filter(root => realPath(root) !== own), candidate];
+                const twin = getProjectByFolders(this.services.store.db, next);
+                return !twin || twin.id === connected?.id;
+            };
+            for (const [id, { candidates, ...place }] of result) {
+                const choices = candidates?.filter(candidate => canChoose(place.path, candidate));
+                result.set(id, { ...place, ...(choices?.length && { candidates: choices }) });
+            }
+
             // The client finds the folder in the project by its path, which a project may keep with the links of the file system in it.
-            const registered = new Map(
-                (connectedTo ? getProject(this.services.store.db, connectedTo) : undefined)?.folders.map(
-                    ({ path }) => [realPath(path), path] as const
-                )
-            );
+            const registered = new Map(connected?.folders.map(({ path }) => [realPath(path), path] as const));
             return {
                 ...(connectedTo && { projectId: connectedTo }),
                 folders: input.folders.map(folder => {
