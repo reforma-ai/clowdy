@@ -177,6 +177,9 @@ export interface GitHubGitTransportOptions {
     server?: string;
 }
 
+/** How long the address of a remote is kept for the reads that only ask where it goes. */
+const ROUTE_KEEP_MS = 15_000;
+
 /**
  * The transport of the daemon's built-in Git network commands (fetch, pull, push, clone, the merge's push, the branch deletion on `origin`).
  *
@@ -222,22 +225,18 @@ export class GitHubGitTransport implements GitNetwork {
     /**
      * The GitHub.com repository a target goes to, or nothing when it goes elsewhere, judged as a run judges it (no token, no network): `conflict` for a remote
      * that mixes it with other addresses or a configuration the binding cannot hold against.
-     * For remote-name targets, results are briefly cached keyed on `.git/config` mtime/size so repeated read-path checks (`useApp`, `github-access`) avoid spawning 2-3 git processes each time.
+     * Where a remote goes is kept for a few seconds, since every read of a pull request asks and each answer costs two or three gits. What the configuration may not hold is judged
+     * at every call: the repository's mode can change meanwhile. A run (`run`) takes nothing from here.
      */
     async route(target: GitNetworkTarget, env: Env, validateAppBinding = true): Promise<GitHubRoute | undefined> {
-        const cacheKey = await this.#routeCacheKey(target, env, validateAppBinding);
-        if (cacheKey !== undefined) {
-            return this.#routeCache.get(cacheKey, async () => {
-                const route = await this.#resolve(target, env);
-
-                if (route && validateAppBinding && this.#modes?.read(route.owner, route.name) === 'app')
-                    await this.#unsupported(target.cwd, route, transportedEnv(env, protocolOf(route)));
-
-                return { value: route, keepMs: 15_000 };
-            });
-        }
-
-        const route = await this.#resolve(target, env);
+        const cacheKey = await this.#routeCacheKey(target, env);
+        const route =
+            cacheKey === undefined
+                ? await this.#resolve(target, env)
+                : await this.#routeCache.get(cacheKey, async () => ({
+                      value: await this.#resolve(target, env),
+                      keepMs: ROUTE_KEEP_MS,
+                  }));
 
         if (route && validateAppBinding && this.#modes?.read(route.owner, route.name) === 'app')
             await this.#unsupported(target.cwd, route, transportedEnv(env, protocolOf(route)));
@@ -245,9 +244,9 @@ export class GitHubGitTransport implements GitNetwork {
         return route;
     }
 
-    async #routeCacheKey(target: GitNetworkTarget, env: Env, validateAppBinding: boolean): Promise<string | undefined> {
+    /** What the kept route depends on: the place, the remote and the repository's own configuration files. Nothing for an environment that brings a configuration of its own. */
+    async #routeCacheKey(target: GitNetworkTarget, env: Env): Promise<string | undefined> {
         if (!('remote' in target)) return undefined;
-        // Skip caching when custom git config env variables are supplied.
         if (
             env.GIT_CONFIG_GLOBAL ||
             env.GIT_CONFIG_SYSTEM ||
@@ -271,8 +270,7 @@ export class GitHubGitTransport implements GitNetwork {
             configStat(join(dirs.commonDir, 'config')),
             dirs.gitDir === dirs.commonDir ? '' : configStat(join(dirs.gitDir, 'config')),
         ]);
-        const modeTag = this.#modes ? 'm' : 'n';
-        return `${target.cwd}\0${target.remote}\0${validateAppBinding ? '1' : '0'}\0${modeTag}\0${commonTag}\0${gitTag}`;
+        return `${target.cwd}\0${target.remote}\0${commonTag}\0${gitTag}`;
     }
 
     async run<T>(

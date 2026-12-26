@@ -68,6 +68,10 @@ A change needed in another stage's files goes in the report. The coordinating ch
   the replay), fixed. Not changed: the item query reads `kind` from the start of the body and misses an escaped name (`us\u0065r`); the two
   writers use `JSON.stringify`, which never writes one. Seven app tests fail with and without this work (`Screen.test.tsx` 6,
   `CloudOnlyMode.test.tsx` 1)
+- [ ] Second independent review, of the git stage at `a4965980f`: one valid finding (after a repository changed to the App, its access read
+  as fine for up to 15 s though its configuration is refused; runs were never affected), fixed. Accepted: a resumed device shows its last
+  state when it answers, not when the last missed event is in; they follow in the same stream, and the local feed resumes the same way.
+  The reviewer left index races, the git wrapper, kept counts and list equality open: a second reviewer has them
 - [ ] Integrated comparison, independent review, visual review, final gate
 
 ## Rules for every stage
