@@ -189,6 +189,7 @@ describe('RootStore device recovery', () => {
         const remoteBase = new FixtureTransport();
         const feeds: Array<(status: FeedStatus) => void> = [];
         let expireFeed = false;
+        let holdFeed = false;
         let snapshots = 0;
         let gate: Promise<void> | undefined;
         let failing = false;
@@ -208,6 +209,8 @@ describe('RootStore device recovery', () => {
             },
             subscribe: (cursor, onEvent, onStatus) => {
                 feeds.push(onStatus);
+                // A device that has not answered the subscription yet.
+                if (holdFeed) return () => undefined;
                 if (expireFeed) {
                     expireFeed = false;
                     queueMicrotask(() => onStatus('resync'));
@@ -272,6 +275,9 @@ describe('RootStore device recovery', () => {
             wakes,
             ensures,
             remoteBase,
+            holdFeeds: (value: boolean) => {
+                holdFeed = value;
+            },
             expireNextFeed: () => {
                 expireFeed = true;
             },
@@ -356,6 +362,59 @@ describe('RootStore device recovery', () => {
                 1
             );
             expect(snapshots()).toBe(before);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('shows the last state only once the device answers the resumed feed', async () => {
+        const { root, peer, feeds, holdFeeds, snapshots } = await setup();
+        try {
+            const before = snapshots();
+            const shown = root.activity.chats.size;
+            expect(shown).toBeGreaterThan(0);
+            holdFeeds(true);
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'offline' });
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'connected' });
+            await settle();
+            expect([peer.phase, root.activity.chats.size]).toEqual(['unreachable', 0]);
+
+            // The link drops again before the answer: the next try goes on from the same place, once.
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'offline' });
+            const subscribed = feeds.length;
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'connected' });
+            const opened = root.openEnrolledDaemon({
+                connectionId: TEAM_BACKEND.id,
+                machineId: 'mach_remote',
+                backendId: TEAM_BACKEND.backendId!,
+            });
+            await settle();
+            expect(feeds).toHaveLength(subscribed + 1);
+
+            feeds.at(-1)!('connected');
+            expect((await opened).phase).toBe('ready');
+            expect(root.activity.chats.size).toBe(shown);
+            expect(snapshots()).toBe(before);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('never shows the last state when the device has discarded the cursor', async () => {
+        const { root, peer, feeds, holdFeeds, hold } = await setup();
+        try {
+            holdFeeds(true);
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'offline' });
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'connected' });
+            const release = hold();
+            feeds.at(-1)!('resync');
+            await settle();
+            expect([peer.phase, root.activity.chats.size]).toEqual(['unreachable', 0]);
+
+            release();
+            await settle();
+            expect(peer.phase).toBe('ready');
+            expect(root.activity.chats.size).toBeGreaterThan(0);
         } finally {
             root.dispose();
         }

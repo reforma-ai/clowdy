@@ -59,6 +59,10 @@ A change needed in another stage's files goes in the report. The coordinating ch
   backup made after a kill with 25 MB in the WAL (5,000 of 5,000 rows, integrity ok, with and without another reader). Measured by the
   stage, not rerun: removal answers in 0.4-1.4 s instead of about 5 s, backup 17.2 s to under 0.1 s, p99 of paced writes 19-25 to
   1.1-1.7 ms. Worse: the longest write of an unpaced burst, 55-65 to 94-278 ms, about once per 64 MB written
+- [ ] First independent review, of the three merged stages at `6f748fb8e`: one valid finding (a resumed device showed its last state before
+  the replay), fixed. Not changed: the item query reads `kind` from the start of the body and misses an escaped name (`us\u0065r`); the two
+  writers use `JSON.stringify`, which never writes one. Seven app tests fail with and without this work (`Screen.test.tsx` 6,
+  `CloudOnlyMode.test.tsx` 1)
 - [ ] Integrated comparison, independent review, visual review, final gate
 
 ## Rules for every stage

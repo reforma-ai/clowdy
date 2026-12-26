@@ -77,3 +77,7 @@ snapshots), `1c368c6be` (interrupted metadata retry and asynchronous reopen regr
 are delivered separately so the parent can audit them without mixing them into the production diff.
 
 The raw samples the notes name (`remote-*.json`, 9,000 lines) are in history only: `git show b243c6d50:.briefback/runtime-speedup/research/<file>`.
+
+After the independent review: a resumed device's last state stays hidden until the device answers the subscription, so a chat
+deleted during the outage is not shown for a round trip, and never when the cursor was discarded. One-sample rerun of
+`remote-live-run.ts`: 11 / 246 / 760 / 1,391 ms, zero reload requests, as before.
