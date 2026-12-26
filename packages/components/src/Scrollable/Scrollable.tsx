@@ -46,7 +46,7 @@ export type ScrollableProps = {
     gap?: number;
     /**
      * Stick-to-bottom for the scrollport.
-     * The hook always mounts; refs are always attached. Activity is controlled by `enabled`:
+     * The hook always mounts; its refs attach only when configured. Activity is controlled by `enabled`:
      * - `false` — inert (`enabled: false`), `useScrollable().stickToBottom` is `null`
      * - `true` / options — active; pause with `enabled: false` or `setEnabled(false)` without tearing down refs
      */
@@ -117,8 +117,8 @@ export function Scrollable({
         alwaysShowScrollbar,
     });
 
-    // Hook always runs (Rules of Hooks). Behavior is gated by `enabled`, not by omitting refs:
-    // - `false` → enabled: false (inert listeners, no pin, context null)
+    // Hook always runs (Rules of Hooks). An unconfigured scrollport needs no stick measurements or listeners:
+    // - `false` → no stick refs, context null
     // - `true` / options → active (options.enabled can still pause at runtime)
     const stickConfigured = stickToBottom !== false;
     const stickToBottomHookOptions = useMemo((): StickToBottomOptions => {
@@ -173,13 +173,13 @@ export function Scrollable({
     // mergeRefs() returns a new callback every call — memoize so React does not
     // detach/reattach stick listeners on every parent render (e.g. isAtBottom flips).
     const containerMergedRef = useMemo(
-        () => mergeRefs<HTMLDivElement>(scrollContainerRef, containerRef, stickScrollRef),
-        [containerRef, stickScrollRef]
+        () => mergeRefs<HTMLDivElement>(scrollContainerRef, containerRef, stickConfigured ? stickScrollRef : undefined),
+        [containerRef, stickConfigured, stickScrollRef]
     );
 
     const contentMergedRef = useMemo(
-        () => mergeRefs<HTMLDivElement>(contentRef, stickContentRef),
-        [contentRef, stickContentRef]
+        () => mergeRefs<HTMLDivElement>(contentRef, stickConfigured ? stickContentRef : undefined),
+        [contentRef, stickConfigured, stickContentRef]
     );
 
     return (

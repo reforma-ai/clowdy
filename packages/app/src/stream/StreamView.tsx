@@ -245,6 +245,18 @@ export const StreamView = observer(function StreamView({
     const surfaceInsetRef = useRef(surfaceInset);
     surfaceInsetRef.current = surfaceInset;
     const [initialPosition] = useState(() => scrollMemory?.read());
+    const readingPosition = useRef(initialPosition);
+    const readingPositionRecorded = useRef(false);
+    useEffect(() => {
+        const scroll = scroller.current;
+        if (!scroll || !scrollMemory) return;
+        const remember = () => {
+            readingPosition.current = captureScrollPosition(scroll, surfaceInsetRef.current);
+            readingPositionRecorded.current = true;
+        };
+        scroll.addEventListener('scroll', remember, { passive: true });
+        return () => scroll.removeEventListener('scroll', remember);
+    }, [scrollMemory]);
     const openQuestionId = openQuestion(items)?.questionId;
     const hasOpenQuestion = Boolean(
         questionOpen || (openQuestionId !== undefined && (onAnswer !== undefined || onAnswerQuestions !== undefined))
@@ -381,7 +393,13 @@ export const StreamView = observer(function StreamView({
             const previous = scroller.current;
 
             if (previous && !node && previous.clientHeight > 0) {
-                scrollMemory?.write(captureScrollPosition(previous, surfaceInsetRef.current));
+                // React may already have removed code/text descendants when the container ref detaches.
+                // Use the last intact layout rather than measuring that partially dismantled conversation.
+                scrollMemory?.write(
+                    readingPositionRecorded.current
+                        ? readingPosition.current
+                        : captureScrollPosition(previous, surfaceInsetRef.current)
+                );
             }
             if (node && initialPosition) restoreScrollPosition(node, initialPosition);
             scroller.current = node;
@@ -389,6 +407,38 @@ export const StreamView = observer(function StreamView({
         },
         [initialPosition, scrollMemory, stickScrollRef]
     );
+    useLayoutEffect(() => {
+        const scroll = scroller.current;
+        if (!scroll || !initialPosition) return;
+        let cancelled = false;
+        let timer: number | undefined;
+        const align = () => {
+            if (!cancelled) restoreScrollPosition(scroll, initialPosition);
+        };
+        const observer = new ResizeObserver(align);
+        const cancel = () => {
+            cancelled = true;
+            observer.disconnect();
+            window.clearTimeout(timer);
+        };
+        // Lazy syntax highlighting can change earlier code heights after the container ref first restores its anchor.
+        // Keep that anchor through initial layout, and hand control back immediately on any user gesture.
+        observer.observe(scroll);
+        if (scroll.firstElementChild) observer.observe(scroll.firstElementChild);
+        scroll.addEventListener('wheel', cancel, { passive: true });
+        scroll.addEventListener('touchstart', cancel, { passive: true });
+        scroll.addEventListener('pointerdown', cancel, { passive: true });
+        window.addEventListener('keydown', cancel);
+        align();
+        timer = window.setTimeout(cancel, 300);
+        return () => {
+            cancel();
+            scroll.removeEventListener('wheel', cancel);
+            scroll.removeEventListener('touchstart', cancel);
+            scroll.removeEventListener('pointerdown', cancel);
+            window.removeEventListener('keydown', cancel);
+        };
+    }, [initialPosition]);
     const olderPosition = useRef<ReturnType<typeof captureScrollPosition>>(undefined);
     useLayoutEffect(() => {
         if (!history?.loading && olderPosition.current && scroller.current) {

@@ -63,13 +63,13 @@ import {
     Vsc,
     WorktreeFolder,
 } from '@clowdy/icons/14';
-import { ProgressLoader } from '@clowdy/icons/assets';
 import { cn } from '@clowdy/lib';
 import { Fragment, use, useCallback, useEffect, useState } from 'react';
 
 import { usePlaceTransport } from '../daemon/usePlaceTransport';
 import { i18nDaemon } from '../shared/i18nDaemon';
 import { NativeSurface } from '../shared/NativeSurface';
+import { WorkingIndicator as ProgressLoader } from '../shared/WorkingIndicator';
 import { useRevokeBlobUrl } from './blobUrlRetention';
 import { browserNavigationUrl, isVisualAction } from './browserTool';
 import { type ClowdyActivity, type ClowdyCommand, clowdyActivity, clowdyCommand } from './clowdyActivity';

@@ -27,26 +27,59 @@ export function startComposerRing(): () => void {
 
     const cards = document.getElementsByClassName(styles.surface);
     let timer: number | undefined;
+    const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    const visible = new WeakMap<Element, boolean>();
+    const observed = new Set<Element>();
+    const intersection =
+        typeof IntersectionObserver === 'undefined'
+            ? undefined
+            : new IntersectionObserver(entries => {
+                  for (const entry of entries) visible.set(entry.target, entry.isIntersecting);
+              });
 
     const turn = () => {
         let delay = WAIT_MS;
 
         // A hidden window draws nothing, so there is no ring to move.
-        if (cards.length > 0 && document.visibilityState !== 'hidden') {
+        if (motion?.matches || document.visibilityState === 'hidden') return;
+
+        for (const card of observed) {
+            if (card.isConnected) continue;
+            intersection?.unobserve(card);
+            observed.delete(card);
+        }
+
+        if (cards.length > 0) {
             delay = STEP_MS;
             const angle = `${(Math.floor(performance.now() / STEP_MS) % STEPS) * STEP_DEGREES}deg`;
 
             for (const card of cards) {
+                if (intersection && !observed.has(card)) {
+                    observed.add(card);
+                    intersection.observe(card);
+                }
+                if (intersection && visible.get(card) !== true) continue;
                 // The box of a sub-agent, which nobody can write to, has a ring that stands still.
                 if (card.hasAttribute('data-disabled')) card.removeAttribute(ANGLE);
                 else if (card.getAttribute(ANGLE) !== angle) card.setAttribute(ANGLE, angle);
             }
         }
 
-        timer = window.setTimeout(turn, delay);
+        timer = window.setTimeout(turn, delay === STEP_MS ? Math.ceil(STEP_MS - (performance.now() % STEP_MS)) : delay);
     };
 
+    const resume = () => {
+        window.clearTimeout(timer);
+        turn();
+    };
+    document.addEventListener('visibilitychange', resume);
+    motion?.addEventListener('change', resume);
     turn();
 
-    return () => window.clearTimeout(timer);
+    return () => {
+        window.clearTimeout(timer);
+        intersection?.disconnect();
+        document.removeEventListener('visibilitychange', resume);
+        motion?.removeEventListener('change', resume);
+    };
 }
