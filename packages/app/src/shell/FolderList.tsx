@@ -21,7 +21,9 @@ export interface FolderListProps<T> {
     items: readonly T[];
     getKey: (item: T) => string;
     getPath: (item: T) => string;
-    /** A mark beside a folder's name: it was found on the disk. */
+    /** A small button right after a folder's name: Rename. */
+    renderNameAction?: (item: T) => ReactNode;
+    /** A mark beside a folder's path: it was found on the disk. */
     renderMark?: (item: T) => ReactNode;
     getSpaceFolderId?: (item: T) => string | undefined;
     isMain?: (item: T) => boolean;
@@ -67,6 +69,7 @@ export function FolderList<T>({
     items,
     getKey,
     getPath,
+    renderNameAction,
     renderMark,
     getSpaceFolderId,
     isMain,
@@ -121,6 +124,7 @@ export function FolderList<T>({
             removeBusy={isBusy}
             name={getName(item)}
             path={getPath(item)}
+            nameAction={renderNameAction?.(item)}
             mark={renderMark?.(item)}
             isMain={isMain ? isMain(item) : index === 0}
             spaceFolderId={getSpaceFolderId?.(item)}

@@ -29,11 +29,30 @@
     min-width: 0;
 }
 
-.title {
+.title,
+.place {
     display: flex;
     align-items: center;
-    gap: var(--spacing-md);
     min-width: 0;
+}
+
+.title {
+    gap: var(--spacing-xs);
+}
+
+.place {
+    gap: var(--spacing-md);
+}
+
+/* The button and the marks are taller than the lines they stand on. They reach over them, so a row with one is as tall as a row without. */
+.nameAction {
+    flex-shrink: 0;
+    margin-block: calc((var(--leading-md) - var(--spacing-24)) / 2);
+}
+
+.place > :not(:first-child) {
+    flex-shrink: 0;
+    margin-block: calc((var(--leading-sm) - var(--spacing-20)) / 2);
 }
 
 .actions {
@@ -49,7 +68,7 @@
 }
 
 /* The row is the drag handle. These stay a pointer, or a grab cursor sits on Remove and Open in GitHub. */
-.row .actions :is(button, a) {
+.row :is(.actions, .nameAction) :is(button, a) {
     cursor: pointer;
 }
 

@@ -14,7 +14,9 @@ export interface FolderRowProps {
     /** The short name `folderNames` gives it among the project's folders. */
     name: string;
     path: string;
-    /** After the name and the Main mark. */
+    /** A small button right after the name: Rename. */
+    nameAction?: ReactNode;
+    /** After the path and the Main mark. */
     mark?: ReactNode;
     spaceFolderId?: string;
     /** The first folder of a project, where its agents work. */
@@ -30,13 +32,14 @@ export interface FolderRowProps {
 }
 
 /**
- * One folder inside the project's folder card (`FolderList`): its name with the Main mark, its path, and a quiet Remove at the end of the
+ * One folder inside the project's folder card (`FolderList`): its name with what renames it, its path with the Main mark, and a quiet Remove at the end of the
  * row. The sizes are the list row's, as `ProjectRow` and the worktrees' rows have them: the name body (`md`) medium, the path `sm` and dim, the mark `xs`; a bare `Text` would
  * take the page's 16px, which the row's height (`--folder-row-min`, from `--leading-md`) does not count on. `data-folder-path` lets a list find the row of a folder, to move the focus there.
  */
 export function FolderRow({
     name,
     path,
+    nameAction,
     mark,
     spaceFolderId,
     isMain = false,
@@ -75,12 +78,6 @@ export function FolderRow({
             )}
         </>
     );
-    const details = (
-        <>
-            {path && <PathText path={path} variant="sm" color="secondary" />}
-            {children}
-        </>
-    );
 
     return (
         <div
@@ -95,10 +92,16 @@ export function FolderRow({
             <div className={styles.text}>
                 <span className={styles.title}>
                     {title}
-                    {mainMark}
-                    {mark}
+                    {nameAction && <RowControls className={styles.nameAction}>{nameAction}</RowControls>}
                 </span>
-                {details}
+                {(path || mainMark || mark) && (
+                    <span className={styles.place}>
+                        {path && <PathText path={path} variant="sm" color="secondary" />}
+                        {mainMark}
+                        {mark}
+                    </span>
+                )}
+                {children}
             </div>
             {controls && <RowControls className={styles.actions}>{controls}</RowControls>}
         </div>

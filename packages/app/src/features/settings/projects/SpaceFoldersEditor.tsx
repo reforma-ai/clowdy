@@ -7,7 +7,8 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
-import { ArrowUpRight, Edit, Laptop, Server } from '@clowdy/icons/14';
+import { Edit } from '@clowdy/icons/12';
+import { ArrowUpRight, Laptop, Server } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 import { folderNames } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
@@ -338,6 +339,11 @@ const FolderEditorSession = observer(function FolderEditorSession({
                 getSpaceFolderId={entry => entry.row?.folder.id}
                 isMain={entry => entry.view?.isMain ?? false}
                 getPath={entry => entry.path}
+                renderNameAction={({ view, name }) =>
+                    view &&
+                    edit &&
+                    !edit.personal && <RenameFolderButton root={root} project={edit} view={view} name={name} />
+                }
                 renderMark={({ row, view }) =>
                     row?.origin === 'found' &&
                     !view?.setup && (
@@ -365,7 +371,7 @@ const FolderEditorSession = observer(function FolderEditorSession({
                         {job && <CloneProgress job={job} />}
                     </>
                 )}
-                renderActions={({ view, name, row, clone }) => (
+                renderActions={({ view, row, clone }) => (
                     <>
                         {row && setup ? (
                             <FolderSetupActions
@@ -388,9 +394,6 @@ const FolderEditorSession = observer(function FolderEditorSession({
                             )
                         )}
                         {view?.remote && <RemoteButton remote={view.remote} />}
-                        {view && edit && !edit.personal && (
-                            <RenameFolderButton root={root} project={edit} view={view} name={name} />
-                        )}
                     </>
                 )}
                 canRemove={({ job, view, clone }) =>
@@ -575,9 +578,9 @@ function RenameFolderButton({
     return (
         <Tooltip content={m.desktop_settings_project_folder_rename()}>
             <Button
-                variant="filling"
+                variant="transparent"
                 color="secondary"
-                size="sm"
+                size="xs"
                 iconOnly
                 data-folder-rename
                 aria-label={m.desktop_settings_project_rename_named_folder({ name })}
