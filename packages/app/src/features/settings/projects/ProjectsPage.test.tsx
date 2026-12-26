@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
 import { NO_PROJECT_ICON } from '@clowdy/protocol';
+import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -18,12 +19,15 @@ import { overrideTransport } from '../../../daemon/testing';
 import { hotkeys } from '../../../hotkeys';
 import { shellCommands } from '../../../shell/shellCommands';
 import { RootStore, RootStoreProvider } from '../../../stores';
+import { Backends } from '../../backends/backendsStore';
+import { fixtureBackends } from '../../backends/fixtureBackends';
 import { named as labelled } from '../accessibleName';
 import { SettingsWindow } from '../SettingsWindow';
 
 import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
 import type { SortableList as SortableListComponent } from '@clowdy/components/SortableList';
 import type { FolderSettings, ProjectId } from '@clowdy/protocol';
+import type { WebAuthBridge } from '../../../bridge/webAuth';
 import type { Transport } from '../../../daemon/transport';
 
 const confirm = vi.hoisted(() => vi.fn());
@@ -483,6 +487,80 @@ describe('ProjectsPage project', () => {
         expect(store.ui.settingsProjectId).toBeNull();
         expect(row(FIXTURE_PROJECT_ID)).not.toBeNull();
         expect(row(FIXTURE_EMPTY_PROJECT_ID)).toBeNull();
+    });
+
+    it('offers Delete Space for a Space connected to the cloud after Settings read the account', async () => {
+        const base = new FixtureTransport({ data: createFixtureData() });
+        const bridge = fixtureBackends();
+        const backends = new Backends();
+        const started = backends.start(bridge, base);
+        await started.loaded;
+        const connection = backends.connectionOfBackend('backend_team')!;
+        const userId = connection.user!.id;
+        let spaces: object[] = [];
+        const request = vi.fn(async (path: string) => {
+            if (path !== 'directory') throw new Error(`Unexpected auth path: ${path}`);
+
+            return {
+                account: { id: userId, name: 'Ada' },
+                organizations: [{ id: 'team_design', name: 'Design team', role: 'admin' }],
+                spaces,
+                invitations: [],
+            };
+        });
+
+        store = new RootStore(base, {
+            storage: memoryStorage(),
+            backends,
+            webAuth: {
+                session: { backendId: 'backend_team', userId, csrf: 'csrf', expiresAt: Date.now() + 3_600_000 },
+                capabilities: {
+                    providers: [],
+                    emailVerification: false,
+                    passwordRecovery: false,
+                    canCreateOrganization: true,
+                },
+                onSignedOut: vi.fn(),
+                onAccountChange: vi.fn(),
+                request: request as unknown as WebAuthBridge['request'],
+            },
+        });
+        await store.load();
+        store.ui.openProjectSettings(FIXTURE_PROJECT_ID);
+        act(() =>
+            reactRoot.render(
+                <RootStoreProvider value={store}>
+                    <SettingsWindow />
+                </RootStoreProvider>
+            )
+        );
+        await flush();
+        const before = request.mock.calls.length;
+
+        spaces = [{ id: 'space_new', teamId: 'team_design', name: 'New', createdAt: 1 }];
+        await act(async () =>
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [
+                        {
+                            backendId: 'backend_team',
+                            url: 'https://backend.example:8443',
+                            machineId: 'm_mac',
+                            pinnedCa: false,
+                        },
+                    ],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_new' }],
+                };
+                backends.workerStatus = 'ready';
+            })
+        );
+        await flush();
+        await flush();
+
+        expect(named('Delete Space')).toBeDefined();
+        // One more read, not one per draw.
+        expect(request.mock.calls.length).toBe(before + 1);
+        started.stop();
     });
 
     it('adds folders directly from Settings, skipping folders already listed', async () => {

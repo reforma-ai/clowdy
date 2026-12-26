@@ -84,6 +84,14 @@ export const ProjectsPage = observer(function ProjectsPage() {
                 ({ connection, space }) => connection.backendId === link.backendId && space.id === link.spaceId
             ));
     const selected = local ?? (opened && root.sharedProject(opened)) ?? (openId ? root.projectById(openId) : undefined);
+    // The account was read when the page opened, so a Space connected since then is not in it: without another read its page has no rights to go by, and no Delete Space.
+    const unreadSpaceId =
+        !choice && directory && link?.backendId === root.webAuth?.session.backendId ? link?.spaceId : undefined;
+
+    useEffect(() => {
+        if (unreadSpaceId) reload();
+    }, [unreadSpaceId, reload]);
+
     const admin = useSpaceAdmin(choice, directory, reload);
     const spaceKey = choice ? keyOf(choice) : selected?.id;
 
