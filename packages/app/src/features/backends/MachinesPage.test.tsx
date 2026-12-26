@@ -1026,11 +1026,26 @@ describe('Machines page', () => {
         expect(patchCalls).toHaveLength(2);
 
         resolvePatch?.();
+        bridge.request.mockImplementation(baseRequest);
         await settle();
 
         expect(document.body.querySelector('[role="dialog"]')).toBeNull();
         expect(container.querySelector('[role="listitem"] [aria-label="clowdy-linux-2"]')).toBeNull();
         expect(container.querySelector('[role="listitem"] [aria-label="Docker 2"]')).not.toBeNull();
+
+        // Renaming from the actions menu opens the same dialog.
+        const renamedRow = container.querySelector<HTMLElement>('[role="listitem"] [aria-label="Docker 2"]')!;
+        await press(buttonNamed(renamedRow, 'Docker 2 actions'));
+        await settle();
+        await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="rename"]'));
+        await settle();
+        dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+        input = dialog.querySelector<HTMLInputElement>('input[type="text"]')!;
+        expect(input.value).toBe('Docker 2');
+        type(input, 'Docker 2 Cloud');
+        await press(buttonNamed(dialog, m.common_save()));
+        await settle();
+        expect(container.querySelector('[role="listitem"] [aria-label="Docker 2 Cloud"]')).not.toBeNull();
     });
 
     it('pauses and resumes outgoing connections through the remote devices switch', async () => {
@@ -1852,6 +1867,17 @@ describe('Machines page', () => {
         await settle();
         expect(ssh.save).toHaveBeenCalledExactlyOnceWith({ ...BUILD, name: 'Compiler' });
         expect(ssh.connect).not.toHaveBeenCalled();
+
+        // Rename is also available from the SSH actions menu.
+        await press(buttonNamed(row, 'Build server actions'));
+        await settle();
+        await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="rename"]'));
+        await settle();
+        const menuDialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+        type(menuDialog.querySelector<HTMLInputElement>('input[type="text"]')!, 'Compiler Menu');
+        await press(buttonNamed(menuDialog, m.common_save()));
+        await settle();
+        expect(ssh.save).toHaveBeenLastCalledWith({ ...BUILD, name: 'Compiler Menu' });
     });
 
     it('merges SSH and Paired rows via remoteMachineIds, hides Scoped sharing, renames both, and removes all paired registrations', async () => {
@@ -1924,7 +1950,7 @@ describe('Machines page', () => {
 
         await press(buttonNamed(section.querySelector('[role="listitem"]')!, 'Docker 2 Renamed actions'));
         await settle();
-        expect(document.body.querySelector('[role="menuitem"][data-key="rename"]')).toBeNull();
+        expect(document.body.querySelector('[role="menuitem"][data-key="rename"]')).not.toBeNull();
         await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="remove"]'));
         await settle();
         const dialog = document.body.querySelector('[role="alertdialog"]')!;
