@@ -4565,6 +4565,7 @@
     "desktop_space_folders_update_device": "Обнови Clowdy на этом устройстве и на {device}, чтобы подключить папки",
     "desktop_space_folders_device_access": "У Clowdy нет доступа к подключению папок на {device}",
     "desktop_space_folders_found": "Найдена",
+    "desktop_space_folders_looking": "Ищем её на этом устройстве",
     "desktop_space_folders_not_cloned": "Ещё не клонирована",
     "desktop_space_folders_needs_files": "Пустая папка. Если её файлы уже есть на этом устройстве, укажите, где они.",
     "desktop_space_folders_has_files": "Сюда нельзя клонировать: в папке есть другие файлы. Перенесите их в папку рядом или укажите, где репозиторий.",

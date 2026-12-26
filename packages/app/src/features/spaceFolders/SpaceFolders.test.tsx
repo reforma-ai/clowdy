@@ -492,6 +492,32 @@ it('takes a located path at once, as a new place only for a folder with nothing 
         ],
     });
 });
+it('says that it looks for a folder with nothing in it, until the device has answered', async () => {
+    const { place } = await open({ folders: [folders[1]!], shell: true });
+    await vi.waitFor(() => expect(listRow(needsSetup('Docs'))).not.toBeNull());
+    let answer = () => {};
+    const held = new Promise<void>(resolve => {
+        answer = resolve;
+    });
+    const original = place.getMockImplementation() ?? FixtureTransport.prototype.placeSpaceFolders;
+    place.mockImplementation(async function (this: FixtureTransport, request) {
+        await held;
+        return original.call(this, request);
+    });
+
+    const project = root.navigationProjects.find(item => root.spaceForUiProject(item.id)?.spaceId === 's1')!;
+    await act(async () =>
+        reactRoot.render(
+            <RootStoreProvider value={root}>
+                <SpaceFoldersEditor root={root} project={project} />
+            </RootStoreProvider>
+        )
+    );
+    await vi.waitFor(() => expect(container.textContent).toContain(m.desktop_space_folders_looking()));
+    await act(async () => answer());
+    await vi.waitFor(() => expect(container.textContent).toContain(m.desktop_space_folders_not_cloned()));
+    expect(container.textContent).not.toContain(m.desktop_space_folders_looking());
+});
 it('asks which copy to use when the device has several', async () => {
     const { attach } = await open({
         folders: [folders[1]!],

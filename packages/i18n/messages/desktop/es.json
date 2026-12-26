@@ -4427,6 +4427,7 @@
     "desktop_space_folders_update_device": "Actualiza Clowdy aquí y en {device} para vincular carpetas",
     "desktop_space_folders_device_access": "Clowdy no tiene acceso para vincular carpetas en {device}",
     "desktop_space_folders_found": "Encontrada",
+    "desktop_space_folders_looking": "Buscándola en este dispositivo",
     "desktop_space_folders_not_cloned": "Aún sin clonar",
     "desktop_space_folders_needs_files": "Carpeta vacía. Si sus archivos ya están en este dispositivo, indica dónde.",
     "desktop_space_folders_has_files": "No se puede clonar aquí: la carpeta tiene otros archivos. Muévelos a una carpeta contigua o indica dónde está el repositorio.",

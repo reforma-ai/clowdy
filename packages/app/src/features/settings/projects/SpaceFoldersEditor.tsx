@@ -356,6 +356,11 @@ const FolderEditorSession = observer(function FolderEditorSession({
                 renderDetails={({ view, row, clone, job }) => (
                     <>
                         {view && project && <FolderState project={project} view={view} />}
+                        {view?.setup && !view.setup.cloning && !row && setup?.status === 'loading' && (
+                            <Text role="status" variant="sm" color="warning">
+                                {m.desktop_space_folders_looking()}
+                            </Text>
+                        )}
                         {row && setup && (
                             <FolderSetupDetails
                                 row={row}

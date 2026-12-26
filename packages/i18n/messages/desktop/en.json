@@ -4426,6 +4426,7 @@
     "desktop_space_folders_update_device": "Update Clowdy here and on {device} to connect folders",
     "desktop_space_folders_device_access": "Clowdy doesn’t have access to connect folders on {device}",
     "desktop_space_folders_found": "Found",
+    "desktop_space_folders_looking": "Looking for it on this device",
     "desktop_space_folders_not_cloned": "Not cloned yet",
     "desktop_space_folders_needs_files": "Empty folder. If its files are already on this device, locate them.",
     "desktop_space_folders_has_files": "Can’t clone here: the folder has other files. Move them to a folder beside it, or locate the repository.",
