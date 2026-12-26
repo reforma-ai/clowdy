@@ -7,7 +7,7 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
-import { ArrowUpRight, Edit } from '@clowdy/icons/14';
+import { ArrowUpRight, Edit, Laptop, Server } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 import { folderNames } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
@@ -134,10 +134,20 @@ export const SpaceFoldersEditor = observer(function SpaceFoldersEditor({
                     gap="md"
                     className={title ? styles.folderDialogHeading : undefined}
                 >
-                    {title && <Text variant="heading-3">{title}</Text>}
+                    {title && (
+                        <Text variant="heading-3" truncate>
+                            {title}
+                        </Text>
+                    )}
                     {deviceOptions.length > 1 ? (
                         <Select
                             aria-label={m.desktop_settings_target_device()}
+                            className={styles.folderDevice}
+                            popoverClassName={styles.folderDevicePopover}
+                            size="sm"
+                            variant="filling"
+                            placement="bottom end"
+                            icon={local ? <Laptop aria-hidden="true" /> : <Server aria-hidden="true" />}
                             items={deviceOptions}
                             selectedKey={daemonId}
                             onSelectionChange={(key: unknown) => {
@@ -149,12 +159,14 @@ export const SpaceFoldersEditor = observer(function SpaceFoldersEditor({
                         >
                             {item => (
                                 <ListBoxItem id={item.id} textValue={item.name}>
-                                    {item.name}
+                                    <Text slot="label" whitespace="normal" wrap="anywhere">
+                                        {item.name}
+                                    </Text>
                                 </ListBoxItem>
                             )}
                         </Select>
                     ) : (
-                        <Text variant="sm" color="secondary">
+                        <Text variant="sm" color="secondary" className={styles.folderDevice} truncate>
                             {targetName}
                         </Text>
                     )}
@@ -236,7 +248,7 @@ const FolderEditorSession = observer(function FolderEditorSession({
     const views = folderViews({ folders }, info);
     const rows = mergeSpaceFolderRows(views, setup?.rows ?? []).map(({ view, setup: row }) => {
         const currentPath = view && !view.missing ? view.folder.path : undefined;
-        const path = currentPath ?? row?.path ?? row?.target?.path ?? view?.folder.path ?? '';
+        const path = currentPath ?? (row?.destination || row?.path) ?? row?.target?.path ?? view?.folder.path ?? '';
         return { path, view, row, currentPath, job: jobByPath.get(path) };
     });
     for (const job of clones) {
@@ -300,6 +312,8 @@ const FolderEditorSession = observer(function FolderEditorSession({
         (setup?.rows.find(row => row.folder.id === preparation.folderId) ??
             (namedPreparationRows?.length === 1 ? namedPreparationRows[0] : undefined));
     const edit = canEditProject && project;
+    const canFindFolders =
+        setup?.status === 'ready' && entries.some(entry => entry.row && !entry.currentPath && !entry.row.linked);
     return (
         <PlaceTransportProvider value={transport}>
             <FolderList
@@ -319,7 +333,9 @@ const FolderEditorSession = observer(function FolderEditorSession({
                                 row={row}
                                 setup={setup}
                                 currentPath={currentPath}
-                                preparationError={row === preparationRow ? preparation?.message : undefined}
+                                preparationError={
+                                    row === preparationRow && !setup.error ? preparation?.message : undefined
+                                }
                             />
                         )}
                         {row && setup && !currentPath && <FolderCandidates row={row} setup={setup} />}
@@ -392,33 +408,53 @@ const FolderEditorSession = observer(function FolderEditorSession({
                           : undefined
                 }
             />
-            {setup?.discovering && <ProgressBar aria-label={m.desktop_space_folders_find()} isIndeterminate />}
-            {setup?.status === 'ready' &&
-                entries.some(entry => entry.row && !entry.currentPath && !entry.row.linked) && (
+            {setup?.error ? (
+                <Box direction="row" align="center" justify="between" gap="sm" wrap>
+                    <Text role="alert" variant="sm" color="danger" wrap="anywhere">
+                        {setup.error}
+                    </Text>
                     <Button
                         size="sm"
-                        variant="inline"
+                        variant="bordered"
                         isDisabled={setup.busy}
-                        onPress={() => (setup.discovering ? setup.cancelDiscovery() : void setup.find())}
+                        onPress={() => void (setup.status === 'failed' ? setup.load() : setup.find())}
                     >
-                        {setup.discovering ? m.common_cancel() : m.desktop_space_folders_find()}
+                        {m.common_retry()}
                     </Button>
-                )}
-            {setup?.error && (
-                <Text role="alert" color="danger">
-                    {setup.error}
-                </Text>
-            )}
-            {preparation && !preparationRow && <Text role="status">{preparation.message}</Text>}
-            {setup?.status === 'failed' && (
-                <Button size="sm" onPress={() => void setup.load()}>
-                    {m.common_retry()}
-                </Button>
-            )}
-            {preparation?.retry && (
-                <Button size="sm" onPress={preparation.retry} isDisabled={setup?.busy}>
-                    {m.common_retry()}
-                </Button>
+                </Box>
+            ) : (
+                <>
+                    {setup?.discovering && <ProgressBar aria-label={m.desktop_space_folders_find()} isIndeterminate />}
+                    {(canFindFolders || preparation?.retry) && (
+                        <Box direction="row" align="center" gap="sm" wrap>
+                            {canFindFolders && (
+                                <Button
+                                    size="sm"
+                                    variant="bordered"
+                                    isDisabled={setup.busy}
+                                    onPress={() => (setup.discovering ? setup.cancelDiscovery() : void setup.find())}
+                                >
+                                    {setup.discovering ? m.common_cancel() : m.desktop_space_folders_find()}
+                                </Button>
+                            )}
+                            {preparation?.retry && (
+                                <Button
+                                    size="sm"
+                                    variant="bordered"
+                                    onPress={preparation.retry}
+                                    isDisabled={setup?.busy}
+                                >
+                                    {m.common_retry()}
+                                </Button>
+                            )}
+                        </Box>
+                    )}
+                    {preparation && !preparationRow && (
+                        <Text role="status" variant="sm">
+                            {preparation.message}
+                        </Text>
+                    )}
+                </>
             )}
         </PlaceTransportProvider>
     );
@@ -465,6 +501,7 @@ function LocateButton({
                 color="secondary"
                 size="sm"
                 aria-label={m.desktop_settings_project_locate_folder({ name: view.name })}
+                data-folder-locate={!view.missing || undefined}
                 isDisabled={isDisabled}
                 onPress={onLocate}
             >

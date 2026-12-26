@@ -1,6 +1,7 @@
 import * as m from '@clowdy/i18n/messages';
 import { makeAutoObservable, observableRef, runInAction } from 'mobx';
 
+import { TransportError } from '../../daemon/transport';
 import { type CloneFailure, CloneJob, reasonOf } from '../../shell/cloneJob';
 import { pairThisComputer } from '../backends/backendActions';
 import { isConnected } from '../backends/backendsView';
@@ -101,10 +102,38 @@ export class SpaceFolderSetup {
         return Boolean(this.transport.isLocal) || this.checkedDevice;
     }
 
+    private connectionMessage(error: unknown): string | undefined {
+        if (this.transport.isLocal || !(error instanceof TransportError)) return undefined;
+        const device = this.root.daemonLabel(this.daemonId);
+        switch (error.status) {
+            case 501:
+                return m.desktop_space_folders_update_device({ device });
+            case 502:
+            case 503:
+            case 504:
+                return m.desktop_space_folders_relay_unavailable({ device });
+            case 401:
+            case 403:
+                return m.desktop_space_folders_device_access({ device });
+            default:
+                return undefined;
+        }
+    }
+
+    private attachFailure(id: string, error: unknown): void {
+        const message = this.connectionMessage(error);
+        if (message) {
+            this.checkedDevice = false;
+            this.error = message;
+        } else {
+            this.update(id, { failure: reasonOf(error) });
+        }
+    }
+
     chooseCandidate(id: string, path: string): void {
         const row = this.rows.find(item => item.folder.id === id);
         if (this.isCurrent() && !this.busy && row && !row.linked && row.candidates.includes(path)) {
-            this.update(id, { path, failure: undefined });
+            this.update(id, { path, destination: '', target: undefined, targetError: undefined, failure: undefined });
         }
     }
 
@@ -194,7 +223,7 @@ export class SpaceFolderSetup {
             if (this.isCurrent() && !controller.signal.aborted)
                 runInAction(() => {
                     this.checkedDevice = false;
-                    this.error = reasonOf(error).message;
+                    this.error = this.connectionMessage(error) ?? reasonOf(error).message;
                 });
         } finally {
             if (this.discovery === controller)
@@ -209,8 +238,8 @@ export class SpaceFolderSetup {
         this.discovering = false;
     }
 
-    async destination(id: string, destination: string): Promise<void> {
-        if (this.busy || !this.isCurrent()) return;
+    async choosePath(id: string, destination: string): Promise<void> {
+        if (this.busy || !this.canAttach || !this.isCurrent()) return;
         this.update(id, { destination, target: undefined, targetError: undefined, failure: undefined });
         await this.refreshTargets();
     }
@@ -222,7 +251,7 @@ export class SpaceFolderSetup {
         // Bounded work: at most one target read or clone per setup at a time.
         for (const row of this.rows) {
             if (!this.isCurrent() || controller.signal.aborted) return;
-            if (row.path || !row.folder.git) continue;
+            if (row.linked || (row.path && !row.destination) || !row.folder.git) continue;
             try {
                 const target = await this.transport.getGitCloneTarget(
                     row.folder.git.url,
@@ -264,7 +293,7 @@ export class SpaceFolderSetup {
             });
         }
         if (!this.isCurrent() || operation !== this.operation) return;
-        runInAction(() => this.update(id, { path, linked: true, failure: undefined }));
+        runInAction(() => this.update(id, { path, linked: true, destination: '', failure: undefined }));
         // A chosen alias can resolve to the actual folder path on the device.
         const project = this.root.spaceFolderDeviceProject(this, this.daemonId);
         if (project?.folders.some(folder => folder.path === path)) return;
@@ -293,7 +322,7 @@ export class SpaceFolderSetup {
             await this.attach(row, chosen, operation, previousPath);
         } catch (error) {
             if (this.isCurrent() && operation === this.operation) {
-                runInAction(() => this.update(id, { failure: reasonOf(error) }));
+                runInAction(() => this.attachFailure(id, error));
             }
         } finally {
             runInAction(() => {
@@ -302,18 +331,18 @@ export class SpaceFolderSetup {
         }
     }
 
-    async clone(id: string, previousPath?: string): Promise<void> {
+    async clone(id: string, approved: string, previousPath?: string): Promise<void> {
         const row = this.rows.find(item => item.folder.id === id);
         const url = row?.folder.git?.url;
-        const approved = row?.target?.path;
         if (
             !this.isCurrent() ||
             !this.canAttach ||
             this.busy ||
             !row ||
-            row.path ||
+            row.linked ||
+            (row.path && !row.destination) ||
             !url ||
-            !approved ||
+            row.target?.path !== approved ||
             row.target?.blocked ||
             row.targetError
         )
@@ -338,14 +367,14 @@ export class SpaceFolderSetup {
             const path = await job.result;
             if (!this.isCurrent() || operation !== this.operation) return;
             if (path) {
-                runInAction(() => this.update(id, { path }));
+                runInAction(() => this.update(id, { path, destination: '' }));
                 await this.attach(row, path, operation, previousPath);
             } else {
                 runInAction(() => this.update(id, { failure: job.failure }));
             }
         } catch (error) {
             if (this.isCurrent() && operation === this.operation) {
-                runInAction(() => this.update(id, { failure: reasonOf(error) }));
+                runInAction(() => this.attachFailure(id, error));
             }
         } finally {
             this.activeJob = undefined;

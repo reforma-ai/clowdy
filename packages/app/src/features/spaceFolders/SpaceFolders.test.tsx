@@ -205,6 +205,9 @@ it('preserves a saved path and connects only the chosen ambiguous checkout', asy
         saved: row('f_app').textContent?.includes('/kept/app'),
         choices: row('f_docs').querySelectorAll('[aria-haspopup="listbox"]').length,
     }).toEqual({ attached: [], connectApp: null, connectDocs: null, saved: true, choices: 1 });
+    choose.mockResolvedValueOnce(['/picked/docs']);
+    await press(byLabel(m.desktop_space_folders_pick_path({ name: 'Docs' }), row('f_docs')));
+    expect(row('f_docs').getAttribute('data-folder-path')).toBe('/picked/docs');
     await press(row('f_docs').querySelector('[aria-haspopup="listbox"]'));
     await press(document.querySelector('[role="option"][data-key="/two/docs"]'));
     expect(attach).not.toHaveBeenCalled();
@@ -237,12 +240,19 @@ it('clones each requested folder into its approved destination and retains a suc
         return input.path;
     });
     await vi.waitFor(() => expect(row('f_docs')?.textContent).toContain('/docs'));
-    choose.mockResolvedValueOnce(['/chosen']);
-    await press(byLabel(m.desktop_space_folders_change_destination(), row('f_app')));
-    const target = await transport.getGitCloneTarget(folders[0]!.git!.url, '/chosen');
-    await vi.waitFor(() => expect(row('f_app')?.textContent).toContain(target.path));
+    choose.mockResolvedValueOnce(['/Users/dev/code']);
+    await press(byLabel(m.desktop_space_folders_pick_path({ name: 'App' }), row('f_app')));
+    const target = await transport.getGitCloneTarget(folders[0]!.git!.url, '/Users/dev/code');
+    await vi.waitFor(() => expect(cloneIn('f_app')?.disabled).toBe(false));
+    expect({
+        picks: choose.mock.calls.length,
+        connect: Boolean(byLabel(m.desktop_connections_connect(), row('f_app'))),
+        attached: attach.mock.calls.length,
+    }).toEqual({ picks: 1, connect: true, attached: 0 });
     await press(cloneIn('f_app'));
-    await vi.waitFor(() => expect(row('f_app')?.textContent).toContain(target.path));
+    await vi.waitFor(() => expect(Modal.opened.at(-1)?.windowEl?.textContent).toContain(target.path));
+    expect(clone).not.toHaveBeenCalled();
+    await press(byLabel(m.desktop_settings_clone_submit(), Modal.opened.at(-1)!.windowEl!));
     await vi.waitFor(() => expect(cloneIn('f_app')).toBeNull());
     await vi.waitFor(() => expect(cloneIn('f_docs')?.disabled).toBe(false));
     await press(cloneIn('f_docs'));
@@ -253,11 +263,11 @@ it('clones each requested folder into its approved destination and retains a suc
         workingPath: root.selectedProject?.project.folders[0]?.path,
     }).toEqual({
         clones: [
-            { url: 'https://example.com/org/app.git', path: '/chosen' },
+            { url: 'https://example.com/org/app.git', path: '/Users/dev/code/app' },
             { url: 'https://example.com/org/docs.git', path: '/Users/dev/Clowdy/Projects/docs' },
         ],
         attached: [['f_app']],
-        workingPath: '/chosen',
+        workingPath: '/Users/dev/code/app',
     });
     clone.mockResolvedValue('/retry/docs');
     await vi.waitFor(() => expect(cloneIn('f_docs')?.disabled).toBe(false));
@@ -450,7 +460,12 @@ it.each([{ git: null }, { git: { url: 'https://example.com/shared/original.git' 
         const catalog = [{ ...folders[2]!, git }];
         const first = await open({ folders: catalog });
         await vi.waitFor(() => expect(row('f_plain')).not.toBeNull());
-        await press(locate('Notes', row('f_plain')));
+        if (git) {
+            await press(byLabel(m.desktop_space_folders_pick_path({ name: 'Notes' }), row('f_plain')));
+            await press(byLabel(m.desktop_connections_connect(), row('f_plain')));
+        } else {
+            await press(locate('Notes', row('f_plain')));
+        }
         await vi.waitFor(() => expect(root.selectedProject?.backendOnly).toBe(false));
         await act(async () => reactRoot.render(null));
         root.dispose();

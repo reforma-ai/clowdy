@@ -161,6 +161,7 @@ export class WorkspaceConnection {
     #server?: Server;
     #address?: DaemonAddress;
     #target?: BackendTarget;
+    #targetIncompatible = false;
     #direct?: DaemonAddress;
     #timer?: ReturnType<typeof setTimeout>;
     #offlineAttempts = 0;
@@ -414,6 +415,7 @@ export class WorkspaceConnection {
         nextDirect: DaemonAddress | undefined
     ): void {
         if (this.#stopped) return;
+        this.#targetIncompatible = targetOutcome.kind === 'unavailable' && targetOutcome.reason === 'incompatible';
 
         // Access revocation or machine removal on the backend fails closed across all routes.
         if (targetOutcome.kind === 'unavailable' && targetOutcome.reason === 'revoked') {
@@ -520,6 +522,7 @@ export class WorkspaceConnection {
 
     #lose(status: 'offline' | 'revoked' | 'incompatible'): void {
         this.#target = undefined;
+        this.#targetIncompatible = status === 'incompatible';
         this.#direct = undefined;
         this.#operations = new Set();
         if (status !== 'incompatible') this.#capabilities = undefined;
@@ -610,17 +613,47 @@ export class WorkspaceConnection {
         }
         const spaceFolderSetup = isBackendWorkspaceSpaceFolderOperation(route.operation);
         // These operations need the backend's current Space authorization as well as the machine owner credential.
-        const direct = spaceFolderSetup ? undefined : this.#direct;
-        const target = this.#target;
-        if (!direct && !target) {
-            sendFailure(res, 503, 'unavailable', 'The workspace is currently unavailable');
+        if (
+            spaceFolderSetup &&
+            this.#status !== 'revoked' &&
+            (!this.#target || !this.#capabilities || !this.#operations.has(route.operation))
+        ) {
+            await (this.#maintenance ?? this.#opening ?? this.#revalidate());
+            if (res.destroyed || this.#stopped) return;
+        }
+        if (spaceFolderSetup && this.#status === 'revoked') {
+            sendFailure(res, 403, 'unauthorized', 'Access to this device was revoked');
             return;
         }
+        const direct = spaceFolderSetup ? undefined : this.#direct;
+        const target = this.#target;
         const viaDirect = direct !== undefined;
-        if (!viaDirect && (!this.#operations.has(route.operation) || (spaceFolderSetup && !this.#capabilities))) {
-            sendFailure(res, 501, 'unavailable', 'This workspace does not support this operation', {
-                reason: 'unsupported',
-            });
+        const unsupportedSpaceFolderSetup =
+            spaceFolderSetup && (this.#targetIncompatible || (target && !this.#capabilities));
+        if (unsupportedSpaceFolderSetup || (!viaDirect && target && !this.#operations.has(route.operation))) {
+            sendFailure(
+                res,
+                501,
+                'unavailable',
+                spaceFolderSetup
+                    ? 'This device does not support folder setup'
+                    : 'This workspace does not support this operation',
+                {
+                    reason: 'unsupported',
+                }
+            );
+            return;
+        }
+        if (!direct && !target) {
+            sendFailure(
+                res,
+                503,
+                'unavailable',
+                spaceFolderSetup
+                    ? 'The Cloud connection for folder setup is unavailable'
+                    : 'The workspace is currently unavailable',
+                spaceFolderSetup ? { reason: 'device_unavailable' } : undefined
+            );
             return;
         }
         const persistent = route.transport === 'sse';

@@ -1,6 +1,7 @@
 import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
 import { ListBoxItem } from '@clowdy/components/List';
+import { openConfirmModal } from '@clowdy/components/modals';
 import { Select } from '@clowdy/components/Select';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
@@ -96,15 +97,19 @@ export const FolderSetupDetails = observer(function FolderSetupDetails({
     currentPath?: string;
     preparationError?: string;
 }) {
-    const clonePath = !currentPath && !row.path && row.folder.git;
-    const destination = clonePath && folderPicker(setup, path => void setup.destination(row.folder.id, path));
-    const found = !currentPath && row.path && !row.linked && row.candidates.includes(row.path);
+    const clonePath = !currentPath && !row.linked && (!row.path || row.destination) && row.folder.git;
+    const found = !currentPath && row.path && !row.destination && !row.linked && row.candidates.includes(row.path);
     const git = setup.root.githubFor(setup.transport).setup?.git;
+    const gitHelp =
+        (clonePath && git?.installed === false) ||
+        /\b(?:ssh|git authentication|git is not installed|host key|credentials|publickey)\b/i.test(
+            row.failure?.message ?? preparationError ?? ''
+        );
     const error = row.failure
         ? [row.failure.message, row.failure.hint].filter(Boolean).join(' — ')
         : (preparationError ??
           row.targetError ??
-          row.target?.blocked ??
+          (row.destination ? undefined : row.target?.blocked) ??
           (clonePath && git?.installed === false ? m.desktop_git_not_installed() : undefined));
     return (
         <>
@@ -117,11 +122,6 @@ export const FolderSetupDetails = observer(function FolderSetupDetails({
                 <Text variant="sm" color="secondary">
                     {m.desktop_space_folders_choose_path()}
                 </Text>
-            )}
-            {clonePath && destination && (
-                <Button variant="inline" size="sm" isDisabled={setup.busy} onPress={destination}>
-                    {m.desktop_space_folders_change_destination()}
-                </Button>
             )}
             {row.job && <CloneProgress job={row.job} />}
             {error && (
@@ -140,7 +140,7 @@ export const FolderSetupDetails = observer(function FolderSetupDetails({
                             {m.common_retry()}
                         </Button>
                     )}
-                    {(preparationError || row.failure || git?.installed === false) && (
+                    {gitHelp && (
                         <Button
                             variant="inline"
                             size="sm"
@@ -173,11 +173,31 @@ export const FolderSetupActions = observer(function FolderSetupActions({
 }) {
     const { id, name } = row.folder;
     const blocked = disabled || setup.busy || !setup.canAttach;
+    const choosePath = !currentPath && !row.linked && Boolean(row.folder.git);
+    const selectedPath = row.destination || row.path;
     const locate = folderPicker(setup, path => {
-        if (setup.isCurrent() && (!row.linked || path !== row.path || (currentPath && currentPath !== path))) {
+        if (!setup.isCurrent()) return;
+        if (choosePath) {
+            void setup.choosePath(id, path);
+        } else if (!row.linked || path !== row.path || (currentPath && currentPath !== path)) {
             void setup.connect(id, path, previousPath);
         }
     });
+    const clone = () => {
+        const path = row.target?.path;
+        if (!path) return;
+        const start = () => void setup.clone(id, path, previousPath);
+        if (row.destination && row.destination !== path) {
+            openConfirmModal({
+                title: m.desktop_settings_copy_clone_repository(),
+                message: <Text wrap="anywhere">{m.desktop_space_folders_clone_into({ path })}</Text>,
+                confirmLabel: m.desktop_settings_clone_submit(),
+                onConfirm: start,
+            });
+        } else {
+            start();
+        }
+    };
     if (row.job)
         return (
             <Button size="sm" onPress={setup.cancel} isDisabled={setup.attaching}>
@@ -191,23 +211,33 @@ export const FolderSetupActions = observer(function FolderSetupActions({
                     size="sm"
                     variant="filling"
                     color="secondary"
-                    aria-label={m.desktop_settings_project_locate_folder({ name })}
+                    aria-label={
+                        choosePath
+                            ? m.desktop_space_folders_pick_path({ name })
+                            : m.desktop_settings_project_locate_folder({ name })
+                    }
+                    data-folder-locate={Boolean(currentPath || (row.linked && !previousPath)) || undefined}
                     onPress={locate}
                     isDisabled={blocked}
                 >
-                    {m.desktop_connections_locate()}
+                    {choosePath ? m.desktop_settings_copy_choose_folder() : m.desktop_connections_locate()}
                 </Button>
             )}
-            {!row.linked && row.path && (!currentPath || row.path === currentPath) && (
-                <Button size="sm" isDisabled={blocked} onPress={() => void setup.connect(id, row.path, previousPath)}>
+            {!row.linked && selectedPath && (!currentPath || selectedPath === currentPath) && (
+                <Button
+                    size="sm"
+                    isDisabled={blocked}
+                    onPress={() => void setup.connect(id, selectedPath, previousPath)}
+                >
                     {m.desktop_connections_connect()}
                 </Button>
             )}
-            {!row.linked && !row.path && !currentPath && row.folder.git && (
+            {choosePath && (!row.path || row.destination) && (
                 <Button
                     size="sm"
                     isDisabled={blocked || !row.target?.path || Boolean(row.target?.blocked || row.targetError)}
-                    onPress={() => void setup.clone(id, previousPath)}
+                    disabledReason={blocked ? undefined : (row.targetError ?? row.target?.blocked)}
+                    onPress={clone}
                 >
                     {m.desktop_settings_clone_submit()}
                 </Button>
@@ -227,12 +257,13 @@ export const FolderCandidates = observer(function FolderCandidates({
     return (
         <Select
             aria-label={m.desktop_space_folders_choose_path()}
+            size="sm"
             items={row.candidates.map(path => ({ id: path, name: path }))}
-            selectedKey={row.path ?? null}
+            selectedKey={row.destination ? null : (row.path ?? null)}
             onSelectionChange={(key: unknown) => {
                 if (key) setup.chooseCandidate(row.folder.id, String(key));
             }}
-            isDisabled={setup.busy}
+            isDisabled={setup.busy || !setup.canAttach}
         >
             {item => (
                 <ListBoxItem id={item.id} textValue={item.name}>

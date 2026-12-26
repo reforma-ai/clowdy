@@ -29,6 +29,7 @@ async function fixture(
     let nativeForbidden = false;
     let searchStarted = false;
     let searchClosed = false;
+    let workspace = options.workspace;
     const server: Server = createServer(async (req, res) => {
         if (req.headers.authorization !== 'Bearer backend-only') {
             res.writeHead(401).end();
@@ -52,7 +53,7 @@ async function fixture(
         }
         if (req.url?.endsWith('/health')) {
             if (options.incompatibleHealth) res.writeHead(409).end(JSON.stringify({ error: 'incompatible' }));
-            else res.end(JSON.stringify({ ok: true, workspace: options.workspace }));
+            else res.end(JSON.stringify({ ok: true, workspace }));
         } else if (req.url?.includes('/events')) {
             res.writeHead(200, { 'content-type': 'text/event-stream', 'set-cookie': 'private=secret' });
             res.write(`id: 5\ndata: ${req.headers['last-event-id'] ?? 'none'}\n\n`);
@@ -138,6 +139,9 @@ async function fixture(
         },
         revoke: () => {
             authorized = false;
+        },
+        setWorkspace: (value: unknown) => {
+            workspace = value;
         },
     };
 }
@@ -557,12 +561,21 @@ it('coalesces concurrent reconnect() calls onto a single #open() probe', async (
     expect(connection.status).toBe('connected');
 });
 
-it('prefers a healthy direct loopback SSH tunnel over backend relay and falls back seamlessly', async () => {
+it('recovers the relay for Space folders while preferring direct SSH for standard requests', async () => {
     const relayCalls: string[] = [];
     const directCalls: { url: string; auth?: string; protocol?: string }[] = [];
+    let relayOnline = false;
 
     const relayServer: Server = createServer((req, res) => {
         relayCalls.push(req.url ?? '');
+        if (req.headers.authorization !== 'Bearer cloud-tok') {
+            res.writeHead(401).end();
+            return;
+        }
+        if (!relayOnline) {
+            res.writeHead(503).end();
+            return;
+        }
         if (req.url?.endsWith('/health')) {
             res.end(
                 JSON.stringify({
@@ -638,14 +651,28 @@ it('prefers a healthy direct loopback SSH tunnel over backend relay and falls ba
     });
     expect(relayCalls).toEqual(['/v1/machines/m_ssh/daemon/v1/health']);
 
+    // Folder setup immediately retries the authorized relay while other requests continue over SSH.
+    relayOnline = true;
     const folderSetup = '/v1/backend-worker/space-folders/discover';
     const discovery = await fetch(`${local.url}${folderSetup}`, {
         method: 'POST',
         headers: { authorization: `Bearer ${local.token}`, origin: 'app://clowdy' },
         body: JSON.stringify({ backendId: 'b_cloud', spaceId: 'space', folders: [] }),
     });
-    expect(await discovery.json()).toEqual({ via: 'relay' });
-    expect(relayCalls).toContain(`/v1/machines/m_ssh/daemon${folderSetup}`);
+    expect({ status: discovery.status, body: await discovery.json(), relayCalls }).toEqual({
+        status: 200,
+        body: { via: 'relay' },
+        relayCalls: [
+            '/v1/machines/m_ssh/daemon/v1/health',
+            '/v1/machines/m_ssh/daemon/v1/health',
+            `/v1/machines/m_ssh/daemon${folderSetup}`,
+        ],
+    });
+    expect(directCalls.map(call => call.url)).not.toContain(folderSetup);
+    const next = await fetch(`${local.url}/v1/snapshot`, {
+        headers: { authorization: `Bearer ${local.token}`, origin: 'app://clowdy' },
+    });
+    expect(await next.json()).toEqual({ via: 'direct-ssh' });
 
     // Disconnecting the direct SSH tunnel triggers seamless fallback to the Cloud relay.
     directAddress = undefined;
@@ -660,21 +687,91 @@ it('prefers a healthy direct loopback SSH tunnel over backend relay and falls ba
 });
 
 it.each([undefined, { operations: ['health', 'snapshot', 'interactive', 'workspace-command'], revision: 1 }])(
-    'does not send Space folder paths when the peer has not advertised attachment %j',
+    'retries Space folder attachment when the connected peer enables the operation %j',
     async workspace => {
-        const { request } = await fixture({ workspace });
-        const response = await request('/v1/backend-worker/space-folders/attach', {
+        const { request, setWorkspace } = await fixture({ workspace });
+        const attachment = {
+            backendId: 'backend',
+            spaceId: 'space',
+            spaceName: 'Space',
+            folders: [{ id: 'folder', name: 'Folder', git: null, path: '/existing' }],
+        };
+        const attach = () =>
+            request('/v1/backend-worker/space-folders/attach', {
+                method: 'POST',
+                body: JSON.stringify(attachment),
+            });
+        const response = await attach();
+        expect({ status: response.status, body: await response.json() }).toMatchObject({
+            status: 501,
+            body: { error: { code: 'unavailable', details: { reason: 'unsupported' } } },
+        });
+        setWorkspace({
+            operations: ['health', 'snapshot', 'interactive', 'workspace-command', 'space-folders-attach'],
+            revision: 1,
+        });
+        const retried = await attach();
+        expect({ status: retried.status, body: await retried.json() }).toMatchObject({
+            status: 201,
+            body: { body: attachment },
+        });
+    }
+);
+
+it.each([
+    { probe: 503, error: 'unavailable', status: 503, reason: 'device_unavailable' },
+    { probe: 409, error: 'incompatible', status: 501, reason: 'unsupported' },
+    { probe: 403, error: 'forbidden', status: 403, reason: undefined },
+])(
+    'does not forward Space folder attachment if the relay probe returns $probe',
+    async ({ probe, error, status, reason }) => {
+        const writes: string[] = [];
+        const direct = createServer((req, res) => {
+            if (req.method === 'POST') writes.push(req.url ?? '');
+            res.end(JSON.stringify(req.url === '/v1/health' ? { ok: true, protocol: PROTOCOL_VERSION } : { ok: true }));
+        });
+        await new Promise<void>(resolve => direct.listen(0, '127.0.0.1', resolve));
+        cleanup.push(async () => {
+            direct.closeAllConnections();
+            await new Promise<void>(resolve => direct.close(() => resolve()));
+        });
+        const { port } = direct.address() as { port: number };
+        const url = `http://127.0.0.1:${port}`;
+        let reply = { ok: false as const, status: 503, error: 'unavailable' };
+        const connection = new WorkspaceConnection({
+            selection: { connectionId: 'cloud', backendId: 'b_cloud', userId: 'u1', machineId: 'm_ssh' },
+            resolve: async () => ({ url, token: 'cloud-tok' }),
+            probeBackend: async () => reply,
+            resolveDirect: () => ({ url, token: 'ssh-tok' }),
+        });
+        cleanup.push(() => connection.stop());
+        await connection.start();
+        expect(connection.status).toBe('connected');
+        reply = { ok: false, status: probe, error };
+
+        const local = connection.address!;
+        const path = '/v1/backend-worker/space-folders/attach';
+        const response = await fetch(`${local.url}${path}`, {
             method: 'POST',
+            headers: { authorization: `Bearer ${local.token}`, origin: 'app://clowdy' },
             body: JSON.stringify({
-                backendId: 'backend',
+                backendId: 'b_cloud',
                 spaceId: 'space',
                 spaceName: 'Space',
                 folders: [{ id: 'folder', name: 'Folder', git: null, path: '/existing' }],
             }),
         });
-        expect({ status: response.status, body: await response.json() }).toMatchObject({
-            status: 501,
-            body: { error: { code: 'unavailable', details: { reason: 'unsupported' } } },
+        const body = await response.json();
+        expect({
+            status: response.status,
+            code: body.error?.code,
+            reason: body.error?.details?.reason,
+            writes,
+        }).toEqual({
+            status,
+            code: status === 403 ? 'unauthorized' : 'unavailable',
+            reason,
+            writes: [],
         });
     }
 );

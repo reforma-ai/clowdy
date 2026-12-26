@@ -83,3 +83,14 @@
 .folderDialogHeading {
     padding-inline-end: var(--spacing-28);
 }
+
+.folderDevice {
+    --clowdy-select-width: fit-content;
+
+    min-inline-size: 0;
+    max-inline-size: min(45%, 11rem);
+}
+
+.folderDevicePopover {
+    min-inline-size: min(12rem, calc(100vw - var(--spacing-24)));
+}
