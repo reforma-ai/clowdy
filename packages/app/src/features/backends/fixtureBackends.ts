@@ -1,7 +1,6 @@
 import { MEMORY_LIMITS, MEMORY_NAME_PATTERN, MEMORY_NOTE_TYPES, MEMORY_RESERVED_NAMES } from '@clowdy/protocol';
 
 import type {
-    AiMember,
     BackendActor,
     BackendMachineView,
     BackendResolvedSettings,
@@ -118,7 +117,6 @@ function fixtureTask(number: number, title: string, statusId: string, patch: Par
 /** The tasks of the fixture Space `space_site`, with the routes of the backend that read and write them. Answers `undefined` for a path it has no route for. */
 function fixtureBoard() {
     let revision = 1;
-    const aiMembers: AiMember[] = [];
     const labels = [{ id: 'label_design', name: 'Design', color: '#5e6ad2' }];
     const tasks: BackendTask[] = [
         fixtureTask(1, 'Redesign the landing page', 'st_doing', {
@@ -199,20 +197,10 @@ function fixtureBoard() {
         if (method === 'GET' && path === `${base}/folders`)
             return [{ id: 'folder_site', spaceId: 'space_site', name: 'website', git: null }];
 
-        if (method === 'GET' && path === `${base}/ai-members`) return aiMembers;
-        if (method === 'POST' && path === `${base}/ai-members`) {
-            const member = body as AiMember;
-            const index = aiMembers.findIndex(item => item.id === member.id);
-            if (index === -1) aiMembers.push(member);
-            else aiMembers[index] = member;
-            revision++;
-            return member;
-        }
         if (method === 'GET' && path === `${base}/assignees`)
             return [
                 { id: 'user_max', name: 'Max' },
                 { id: 'user_ana', name: 'Ana' },
-                ...aiMembers.map(({ id, name, archived }) => ({ id, name, kind: 'ai', ...(archived && { archived }) })),
             ];
 
         if (method === 'POST' && path === `${base}/tasks`) {

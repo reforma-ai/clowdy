@@ -1,8 +1,10 @@
 import { Button } from '@clowdy/components/Button';
 import { CopyButton } from '@clowdy/components/CopyButton';
+import { FormField } from '@clowdy/components/FormField';
 import { Input } from '@clowdy/components/Input';
 import { ListBoxItem } from '@clowdy/components/List';
-import { openConfirmModal } from '@clowdy/components/modals';
+import { useModalContext } from '@clowdy/components/Modal';
+import { DialogLayout, openConfirmModal, openFormDialog } from '@clowdy/components/modals';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Spinner } from '@clowdy/components/Spinner';
@@ -19,7 +21,6 @@ import { useProjectIcon, useRootStore } from '../../../stores';
 import { backends, SpaceSyncRow, spaceSyncStatus } from '../../backends';
 import { SpaceTaskStorage, TaskStorageSettings } from '../../backends/SpaceTaskStorage';
 import { useDraftField } from '../useDraftField';
-import { SharedAiMembers, SpaceAiMembers } from './AiMembersSection';
 import { deleteSpace } from './deleteSpace';
 import styles from './ProjectDetail.module.css';
 import { ProjectFolders } from './ProjectFolders';
@@ -27,7 +28,7 @@ import { isOnlyHere, removeProjectIcon, renameProject, restoreFolderIcon, upload
 
 import type { Project, ProjectInfo } from '@clowdy/protocol';
 import type { SharedSpace } from '../../backends/sharedSpaceDirectory';
-import type { SpaceAdmin } from './useSpaceAdmin';
+import type { CreateOrganizationAndMoveResult, SpaceAdmin } from './useSpaceAdmin';
 
 export interface ProjectDetailProps {
     project: Project;
@@ -57,7 +58,7 @@ export const ProjectDetail = observer(function ProjectDetail({
     const local = root.projects.some(candidate => candidate.id === project.id);
     const onlyHere = local && !choice && isOnlyHere(root, project);
     const isUnsynced = local && backends.available && !spaceSyncStatus(backends, project.id).isSyncedRemote;
-    const movable = admin && choice && !project.personal && admin.organizations.length > 1;
+    const showOrganization = Boolean(admin && choice && !project.personal);
 
     return (
         <>
@@ -71,7 +72,7 @@ export const ProjectDetail = observer(function ProjectDetail({
                                 ) : (
                                     <SharedNameRow project={project} choice={choice} admin={admin} />
                                 ))}
-                            {movable && <OrganizationRow choice={choice} admin={admin} />}
+                            {showOrganization && choice && admin && <OrganizationRow choice={choice} admin={admin} />}
                             {isUnsynced && <SpaceSyncRow projectId={project.id} projectName={project.name} />}
                             {!project.personal && <ShownHereRow project={project} />}
                         </SettingsLayout.Card>
@@ -83,11 +84,6 @@ export const ProjectDetail = observer(function ProjectDetail({
                 <ProjectFolders spaceKey={spaceKey} project={project} info={info} infoFailed={infoFailed} />
             )}
 
-            {choice ? (
-                <SharedAiMembers connection={choice.connection} spaceId={choice.space.id} />
-            ) : (
-                <SpaceAiMembers project={project} />
-            )}
             {local ? (
                 <SpaceTaskStorage projectId={project.id} />
             ) : (
@@ -185,36 +181,125 @@ function NameRow({ project, onRename, onUpload, onReset }: { project: Project } 
 }
 
 function OrganizationRow({ choice: { space }, admin }: { choice: SharedSpace; admin: SpaceAdmin }) {
+    const currentOrg = admin.organizations.find(org => org.id === space.teamId);
+
+    const openCreateAndMove = () => {
+        openFormDialog({
+            width: 440,
+            component: (
+                <CreateOrganizationAndMoveDialog
+                    spaceName={space.name}
+                    onSubmit={(name, existingOrganizationId) =>
+                        admin.createOrganizationAndMove(name, existingOrganizationId)
+                    }
+                />
+            ),
+        });
+    };
+
     return (
         <SettingsLayout.Row
             title={m.desktop_connections_team()}
-            description={m.desktop_space_organization_description()}
-            controlWidth
+            description={
+                currentOrg?.personal
+                    ? m.desktop_space_personal_organization_description()
+                    : m.desktop_space_organization_description()
+            }
+            controlWidth={admin.canCreateOrganization ? undefined : true}
         >
-            <Select
-                aria-label={m.desktop_connections_team()}
-                selectedKey={space.teamId}
-                items={admin.organizations}
-                isDisabled={admin.pending}
-                onSelectionChange={(key: unknown) => {
-                    const target = admin.organizations.find(org => org.id === key);
-                    if (!target || target.id === space.teamId) return;
-                    openConfirmModal({
-                        title: m.desktop_space_move_title({ name: space.name, organization: target.name }),
-                        message: m.desktop_space_move_message({ organization: target.name }),
-                        confirmLabel: m.desktop_space_move_confirm(),
-                        destructive: true,
-                        onConfirm: async () => void (await admin.update({ targetTeamId: target.id })),
-                    });
-                }}
-            >
-                {org => (
-                    <ListBoxItem id={org.id} textValue={org.name}>
-                        {org.name}
-                    </ListBoxItem>
+            <div className={styles.orgControls}>
+                {admin.organizations.length > 1 ? (
+                    <Select
+                        aria-label={m.desktop_connections_team()}
+                        selectedKey={space.teamId}
+                        items={admin.organizations}
+                        isDisabled={admin.pending}
+                        onSelectionChange={(key: unknown) => {
+                            const target = admin.organizations.find(org => org.id === key);
+                            if (!target || target.id === space.teamId) return;
+                            openConfirmModal({
+                                title: m.desktop_space_move_title({ name: space.name, organization: target.name }),
+                                message: m.desktop_space_move_message({ organization: target.name }),
+                                confirmLabel: m.desktop_space_move_confirm(),
+                                destructive: true,
+                                onConfirm: async () => void (await admin.update({ targetTeamId: target.id })),
+                            });
+                        }}
+                    >
+                        {org => (
+                            <ListBoxItem id={org.id} textValue={org.name}>
+                                {org.name}
+                            </ListBoxItem>
+                        )}
+                    </Select>
+                ) : (
+                    currentOrg && <Text color="secondary">{currentOrg.name}</Text>
                 )}
-            </Select>
+                {admin.canCreateOrganization && (
+                    <Button variant="bordered" size="sm" isDisabled={admin.pending} onPress={openCreateAndMove}>
+                        {m.desktop_space_create_organization_and_move()}
+                    </Button>
+                )}
+            </div>
         </SettingsLayout.Row>
+    );
+}
+
+function CreateOrganizationAndMoveDialog({
+    spaceName,
+    onSubmit,
+}: {
+    spaceName: string;
+    onSubmit: (name: string, existingOrganizationId?: string) => Promise<CreateOrganizationAndMoveResult>;
+}) {
+    const { modal } = useModalContext();
+    const [name, setName] = useState('');
+    const [createdOrganizationId, setCreatedOrganizationId] = useState<string>();
+    const [pending, setPending] = useState(false);
+
+    const submit = async () => {
+        if ((!name.trim() && !createdOrganizationId) || pending) return;
+        setPending(true);
+        const result = await onSubmit(name, createdOrganizationId);
+        if (result.ok) modal.cancel();
+        else {
+            if (result.createdOrganizationId) setCreatedOrganizationId(result.createdOrganizationId);
+            setPending(false);
+        }
+    };
+
+    return (
+        <DialogLayout
+            title={m.desktop_space_create_organization_and_move_title({ name: spaceName })}
+            onSubmit={() => void submit()}
+            actions={
+                <Button
+                    type="submit"
+                    color="contrast"
+                    isDisabled={!name.trim() && !createdOrganizationId}
+                    isPending={pending}
+                >
+                    {m.desktop_space_create_organization_and_move()}
+                </Button>
+            }
+        >
+            <FormField layout="vertical">
+                <FormField.Label>{m.web_organization_name()}</FormField.Label>
+                <Input
+                    type="text"
+                    aria-label={m.web_organization_name()}
+                    placeholder={m.web_organization_name()}
+                    value={name}
+                    onChange={setName}
+                    maxLength={200}
+                    isDisabled={pending || createdOrganizationId !== undefined}
+                    autoFocus
+                />
+            </FormField>
+            {name.trim() && (
+                <Text color="secondary">{m.desktop_space_move_message({ organization: name.trim() })}</Text>
+            )}
+        </DialogLayout>
     );
 }
 

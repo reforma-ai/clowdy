@@ -359,7 +359,6 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
                 nextNumber: 10,
                 statuses: [{ id: 'status', name: 'To do', category: 'todo', position: 0 }],
                 labels: [],
-                aiMembers: [],
                 tasks: [
                     {
                         id: 'a',
@@ -550,14 +549,6 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             });
             const worker = { kind: 'worker' as const, backendId: store.backendId, machineId: 'machine_h' };
             await store.db.write(tx => tasks.registerMachineChat(tx, worker, spaceId, 'chat_h', {}, {}));
-            const ai = await store.db.write(tx =>
-                tasks.saveAiMember(tx, boot.client.principal, spaceId, {
-                    id: `ai_${crypto.randomUUID()}`,
-                    name: 'Ada',
-                    role: 'Reviewer',
-                    instructions: 'Check carefully',
-                })
-            );
             const depB = await store.db.write(tx =>
                 tasks.create(tx, boot.client.principal, spaceId, { title: 'Dep B' })
             );
@@ -570,7 +561,7 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
                     description: 'Full relations',
                     priority: 'high',
                     estimate: 'm',
-                    assigneeUserId: ai.id,
+                    assigneeUserId: boot.user.id,
                     dependsOn: [depB.id, depA.id],
                     labels: ['zebra', 'alpha'],
                     references: [
@@ -642,7 +633,7 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
                 { kind: 'url', url: 'https://github.com/o/r/pull/2' },
             ]);
             expect(boardLive.locations.map(l => l.path)).toEqual(['/tmp/loc-2', '/tmp/loc-1']);
-            expect(boardLive.assigneeUserId).toBe(ai.id);
+            expect(boardLive.assigneeUserId).toBe(boot.user.id);
             expect(boardLive.claim).toMatchObject({ id: activeClaim.id, state: 'accepted', runId: 'run_2' });
             expect(boardLive.archivedAt).toBeNull();
 

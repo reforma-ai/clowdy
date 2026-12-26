@@ -157,7 +157,7 @@ Clowdy records every call and shows workflow activity in chat. If the daemon res
 
 The shared task board makes the task-driven process visible and editable for both you and your agents.
 
-Follow a Kanban board or filtered list, assign work to people or AI members, set priorities and estimates, and attach files to tasks. Agents claim, update, and complete tasks in independent chats with optional worktrees using `clowdy task`.
+Follow a Kanban board or filtered list, assign work to people, set priorities and estimates, and attach files to tasks. Agents claim, update, and complete tasks in independent chats with optional worktrees using `clowdy task`.
 
 The Docs view keeps research, plans and specifications beside the work. Clowdy integrates with Briefback and recognizes Spec Kit, OpenSpec and Kiro documents.
 

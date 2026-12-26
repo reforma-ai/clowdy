@@ -92,11 +92,17 @@
 }
 
 .sharedName,
-.spaceId {
+.spaceId,
+.orgControls {
     display: flex;
     align-items: center;
     gap: var(--spacing-sm);
     min-width: 0;
+}
+
+.orgControls {
+    flex-wrap: wrap;
+    justify-content: flex-end;
 }
 
 .spaceId {

@@ -181,6 +181,13 @@ export async function setTeamMembership(
             });
     }
     if (!(await queryOne(tx, 'SELECT id FROM teams WHERE id=$1', [teamId]))) throw new BackendError('not_found');
+    const personalOwner = await queryOne<{ userId: string }>(
+        tx,
+        'SELECT "userId" FROM personal_organizations WHERE "teamId"=$1',
+        [teamId]
+    );
+    if (personalOwner && (personalOwner.userId !== userId || change === null))
+        throw new BackendError('invalid', 'Personal organizations cannot have other members');
     const current = await queryOne<{ role: BackendRole; spaceAccess: BackendSpaceAccess }>(
         tx,
         'SELECT role, "spaceAccess" FROM memberships WHERE "teamId"=$1 AND "userId"=$2',

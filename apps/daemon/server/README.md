@@ -248,9 +248,7 @@ After signing in at the backend address:
 2. Create a Space from the Organization page. Organization administrators create
    shared Spaces and edit Organization policy; members cannot create them. Selected
    access includes only the named Spaces, including when another Space is created later.
-3. Open the Space to edit its policy overrides and AI members. Add a Marketing
-   profile with its role and instructions. Another authorized member can assign it
-   from the desktop Tasks UI; assignment does not start an agent.
+3. Open the Space to edit its policy overrides.
 4. Remove a membership from People to withdraw that Organization's access. The
    account and memberships in other Organizations remain. Delete a
    Space on its page once nobody needs it: everything the server keeps for it goes,

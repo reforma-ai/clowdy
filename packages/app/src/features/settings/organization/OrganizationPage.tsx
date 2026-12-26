@@ -193,7 +193,25 @@ export const OrganizationPage = observer(function OrganizationPage({
 
             {organization && (
                 <SettingsLayout.Section title={m.web_people()}>
-                    {!admin ? (
+                    {organization.personal ? (
+                        <SettingsLayout.EmptyCard
+                            label={m.desktop_personal_organization_people_note()}
+                            action={
+                                webAuth.capabilities.canCreateOrganization ? (
+                                    <Button
+                                        variant="bordered"
+                                        size="sm"
+                                        onPress={() => {
+                                            setShowCreateOrg(true);
+                                            setOrgError('');
+                                        }}
+                                    >
+                                        {m.web_create_organization()}
+                                    </Button>
+                                ) : undefined
+                            }
+                        />
+                    ) : !admin ? (
                         <SettingsLayout.EmptyCard label={m.web_only_organization_administrators_can_manage_people()} />
                     ) : (
                         <PeopleTeamContent

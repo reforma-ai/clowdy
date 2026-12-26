@@ -1,5 +1,6 @@
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
+import { runInAction } from 'mobx';
 import { useState } from 'react';
 
 import { useRootStore } from '../../../stores';
@@ -15,12 +16,22 @@ export interface SpaceChange {
     targetTeamId?: string;
 }
 
+export interface CreateOrganizationAndMoveResult {
+    ok: boolean;
+    createdOrganizationId?: string;
+}
+
 /** What an administrator of the Space's organization may change about it. Every action says on its own why it failed and resolves to whether it worked. */
 export interface SpaceAdmin {
     /** The organizations the user administers: where the Space can move. */
     organizations: readonly BackendBrowserOrganization[];
+    canCreateOrganization: boolean;
     pending: boolean;
     update: (change: SpaceChange) => Promise<boolean>;
+    createOrganizationAndMove: (
+        name: string,
+        existingOrganizationId?: string
+    ) => Promise<CreateOrganizationAndMoveResult>;
     uploadIcon: (file: File) => Promise<boolean>;
     resetIcon: () => Promise<boolean>;
     /** Where the Space is kept, for the desktop, which deletes it there by itself. */
@@ -75,6 +86,7 @@ export function useSpaceAdmin(
 
     return {
         organizations: directory.organizations.filter(org => org.role === 'admin'),
+        canCreateOrganization: Boolean(webAuth.capabilities.canCreateOrganization),
         pending,
         update: async change => {
             const saved = await run(
@@ -85,6 +97,41 @@ export function useSpaceAdmin(
             if (saved && change.name && root.ui.settingsProjectId === keyOf(choice))
                 root.ui.setSettingsProject(root.ui.settingsProjectId, change.name);
             return saved;
+        },
+        createOrganizationAndMove: async (orgName, existingOrganizationId) => {
+            const trimmed = orgName.trim();
+            if ((!trimmed && !existingOrganizationId) || pending) return { ok: false };
+            setPending(true);
+            let created: BackendBrowserOrganization | undefined;
+            let targetTeamId = existingOrganizationId;
+            try {
+                if (!targetTeamId) {
+                    created = await webAuth.request<BackendBrowserOrganization>('organizations', { name: trimmed });
+                    targetTeamId = created.id;
+                }
+                await webAuth.request('spaces/update', {
+                    teamId: space.teamId,
+                    spaceId: space.id,
+                    targetTeamId,
+                });
+                await Promise.allSettled([backends.refresh(), root.refreshSharedSpaces(true)]);
+                if (created && !root.organizations.some(org => org.id === created!.id)) {
+                    runInAction(() => {
+                        root.organizations = [...root.organizations, created!];
+                    });
+                }
+                root.setActiveOrganization(targetTeamId);
+                return { ok: true, createdOrganizationId: targetTeamId };
+            } catch (error) {
+                if (webAuth.statusOfError?.(error) === 401) webAuth.onAccountChange();
+                toast.error({
+                    message: error instanceof Error ? error.message : m.desktop_space_update_failed(),
+                });
+                return { ok: false, ...(targetTeamId && { createdOrganizationId: targetTeamId }) };
+            } finally {
+                setPending(false);
+                reload(true);
+            }
         },
         uploadIcon: async file => {
             if (file.size > MAX_ICON_SOURCE_BYTES) {

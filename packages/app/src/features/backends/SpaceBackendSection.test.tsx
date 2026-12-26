@@ -303,4 +303,52 @@ describe('Space backend section', () => {
             spaceId: 's_new',
         });
     });
+
+    it('asks which organization to connect into when the backend has multiple admin organizations', async () => {
+        await draw([TEAM_BACKEND], []);
+        bridge.request.mockImplementation(async sent => {
+            if (sent.path === '/v1/teams')
+                return ok([
+                    { id: 't_per', name: 'Personal', role: 'admin' },
+                    { id: 't_ref', name: 'Reforma', role: 'admin' },
+                ]);
+            if (sent.path === '/v1/spaces' && sent.method === 'POST') {
+                const body = sent.body as { teamId: string; name: string };
+                return ok({ id: 's_ref_connected', teamId: body.teamId, name: body.name });
+            }
+            if (sent.path === '/v1/machines') return ok([]);
+            if (sent.path === '/v1/pairings') return ok({ code: 'CODE', expiresAt: Date.now() + 60_000 });
+            return ok([]);
+        });
+
+        const connectButton = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Connect');
+        await press(connectButton);
+
+        const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+        expect(dialog).not.toBeNull();
+        const selectTrigger = dialog.querySelector<HTMLButtonElement>('button[aria-label="Organization"]')!;
+        await press(selectTrigger);
+        const reformaOption = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(
+            item => item.textContent?.trim() === 'Reforma'
+        );
+        expect(reformaOption).toBeDefined();
+        await press(reformaOption);
+
+        const confirmBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(
+            b => b.textContent?.trim() === 'Connect'
+        );
+        await press(confirmBtn);
+
+        expect(bridge.request).toHaveBeenCalledWith(
+            expect.objectContaining({
+                method: 'POST',
+                path: '/v1/spaces',
+                body: { teamId: 't_ref', name: 'Website' },
+            })
+        );
+        expect(daemon.linkProjectToBackend).toHaveBeenCalledWith('p1', {
+            backendId: 'backend_team',
+            spaceId: 's_ref_connected',
+        });
+    });
 });

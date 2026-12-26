@@ -45,6 +45,10 @@ export class BackendInvitations {
                 { id: row.id }
             );
     }
+    private async assertNotPersonalOrganization(tx: BackendTransaction, teamId: string) {
+        if (await tx.one(`SELECT 1 FROM personal_organizations WHERE "teamId"=$1`, [teamId]))
+            throw new BackendError('invalid', 'Personal organizations cannot invite people');
+    }
     async list(tx: BackendTransaction, actor: BackendPrincipal, teamId: string) {
         await this.store.assertTeamAdmin(tx, actor, teamId);
         await this.expire(tx);
@@ -59,6 +63,7 @@ export class BackendInvitations {
         if (!input || typeof input.teamId !== 'string') throw new BackendError('invalid');
         await this.store.assertTeamAdmin(tx, actor, input.teamId);
         if (!(await tx.one(`SELECT 1 FROM teams WHERE id=$1`, [input.teamId]))) throw new BackendError('not_found');
+        await this.assertNotPersonalOrganization(tx, input.teamId);
         if (
             !['admin', 'member'].includes(input.role) ||
             !['all', 'selected'].includes(input.spaceAccess) ||
@@ -247,6 +252,7 @@ export class BackendInvitations {
         };
     }
     private async grantMembership(tx: BackendTransaction, userId: string, row: Row) {
+        await this.assertNotPersonalOrganization(tx, row.teamId);
         if (await this.store.access.membership(tx, row.teamId, userId)) throw new BackendError('conflict');
         // Only this consumed, scoped capability can add a membership for a signed-in account.
         await this.store.setMembership(tx, { kind: 'admin', backendId: this.store.backendId }, row.teamId, userId, {

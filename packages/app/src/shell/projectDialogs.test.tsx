@@ -557,7 +557,7 @@ describe('the Add space form', () => {
             const started = backends.start(bridge, transport);
             try {
                 await started.loaded;
-                await backends.refreshWorker();
+                await backends.refresh();
 
                 store = new RootStore(transport, { storage: memoryStorage(), backends });
                 await store.load();
@@ -600,6 +600,69 @@ describe('the Add space form', () => {
                 expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
                 expect(alert()).toBe(m.desktop_connections_backend_unavailable());
                 expect(command).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'project.add' }));
+            } finally {
+                started.stop();
+            }
+        });
+
+        it('asks which organization to create the Space in when the account administers multiple organizations', async () => {
+            const bridge = mockBackends([CLOUD_IN], {
+                'GET /v1/teams': ok([
+                    { id: 't_per', name: 'Personal', role: 'admin' },
+                    { id: 't_ref', name: 'Reforma', role: 'admin' },
+                ]),
+                'POST /v1/spaces': req => {
+                    const body = req.body as { teamId: string; name: string };
+                    return ok({ id: 's_ref_new', teamId: body.teamId, name: body.name });
+                },
+                'GET /v1/machines': ok([machine({ id: 'm_mac', name: 'Mac', ownerUserId: 'user_max' })]),
+            });
+            const daemon = mockDaemon({
+                memberships: [
+                    { backendId: CLOUD_IN.backendId!, url: CLOUD_IN.url, machineId: 'm_mac', pinnedCa: false },
+                ],
+                links: [],
+            });
+            const base = new FixtureTransport();
+            const transport = overrideTransport(base, {
+                command: vi.fn(input => base.command(input)),
+                getBackendWorker: daemon.transport.getBackendWorker,
+                linkProjectToBackend: daemon.transport.linkProjectToBackend,
+            });
+            const started = backends.start(bridge, transport);
+            try {
+                await started.loaded;
+                await backends.refresh();
+
+                store = new RootStore(transport, { storage: memoryStorage(), backends });
+                await store.load();
+                act(() => openAddProject(store));
+                await settle();
+
+                const orgTrigger = document.body.querySelector<HTMLButtonElement>(
+                    `button[aria-label="${m.desktop_space_organization_label()}"]`
+                );
+                expect(orgTrigger).not.toBeNull();
+                await press(orgTrigger!);
+                await settle();
+
+                const reformaOption = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(
+                    item => item.textContent?.trim() === 'Reforma'
+                );
+                expect(reformaOption).toBeDefined();
+                await press(reformaOption);
+                await settle();
+
+                type(input('Name'), 'Team Project');
+                await press(button('Add space'));
+
+                expect(bridge.request).toHaveBeenCalledWith(
+                    expect.objectContaining({
+                        method: 'POST',
+                        path: '/v1/spaces',
+                        body: { teamId: 't_ref', name: 'Team Project' },
+                    })
+                );
             } finally {
                 started.stop();
             }

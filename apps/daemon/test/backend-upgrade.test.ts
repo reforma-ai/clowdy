@@ -57,7 +57,7 @@ const V9_CORE = `
     CREATE TABLE credentials (hash TEXT PRIMARY KEY, principal TEXT NOT NULL);
 `;
 
-/** A populated, disposable v9 database: two members of one Organization, a Space with a task, an AI profile and a private chat. */
+/** A populated, disposable v9 database: two members of one Organization, a Space with a task and a private chat. */
 function v9Fixture(prepare?: (db: Database) => void) {
     const directory = mkdtempSync(join(tmpdir(), 'clowdy-backend-v9-'));
     cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
@@ -83,9 +83,6 @@ function v9Fixture(prepare?: (db: Database) => void) {
     db.run(
         `INSERT INTO tasks VALUES ('tsk_1','space_web',1,'Launch','Old task','sts_todo',NULL,'usr_bob',?,1,1,NULL,3)`,
         [JSON.stringify({ kind: 'user', userId: 'usr_ada' })]
-    );
-    db.run(
-        "INSERT INTO space_ai_members VALUES ('space_web','ai_00000000-0000-0000-0000-000000000009','Writer','Marketing','Write',0)"
     );
     db.run(
         `INSERT INTO machines (id, machineKey, name, ownerUserId, platform, arch, createdAt) VALUES ('mch_bob','key','Box','usr_bob','linux','x64',0)`
@@ -184,9 +181,6 @@ test('a populated v9 database upgrades with a backup and keeps identities, data 
         ['WEB-1', 'Launch', 'usr_bob'],
     ]);
     expect((await store.db.write(tx => tasks.create(tx, ada, 'space_web', { title: 'Next' }))).key).toBe('WEB-2');
-    expect((await store.db.read(tx => tasks.aiMembers(tx, bob, 'space_web'))).map(member => member.name)).toEqual([
-        'Writer',
-    ]);
     expect(
         withSqlite(store, db =>
             db.query("SELECT id, spaceId, machineId, ownerUserId FROM machine_chats WHERE spaceId='space_web'").all()
@@ -317,6 +311,11 @@ test('a populated v9 database upgrades with a backup and keeps identities, data 
             actor: { kind: 'system' },
             detail: { from: 38, to: 39, backup: expect.stringMatching(/^backend\.v38-/) },
         }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            actor: { kind: 'system' },
+            detail: { from: 39, to: 40, backup: expect.stringMatching(/^backend\.v39-/) },
+        }),
     ]);
 
     // A second start opens cleanly: no second backup.
@@ -438,9 +437,6 @@ test('populated v12 preserves Space identity history profiles and settings with 
     const tasks = new BackendTasks(store);
     expect((await store.db.read(tx => tasks.board(tx, ada, 'space_web'))).tasks.map(task => task.title)).toEqual([
         'Launch',
-    ]);
-    expect((await store.db.read(tx => tasks.aiMembers(tx, ada, 'space_web'))).map(member => member.name)).toEqual([
-        'Writer',
     ]);
     expect(
         withSqlite(store, db =>
@@ -790,6 +786,7 @@ test('v36 upgrades cleanly through v37 with persistent idempotency_keys table an
         { detail: expect.stringContaining('"from":36,"to":37') },
         { detail: expect.stringContaining('"from":37,"to":38') },
         { detail: expect.stringContaining('"from":38,"to":39') },
+        { detail: expect.stringContaining('"from":39,"to":40') },
     ]);
 
     const actual = withSqlite(
@@ -862,4 +859,38 @@ test('v38 preserves ordered file outputs and accepts URL outputs after reopening
         { folderId: 'app', path: 'README.md' },
         { kind: 'url', url: 'https://example.com/build', title: 'Build' },
     ]);
+});
+
+test('populated v39 drops AI member tables while preserving human task assignments', async () => {
+    const { directory } = v9Fixture();
+    const current = await BackendStore.openSqlite(directory);
+    await current.close();
+    const path = join(directory, 'backend.sqlite');
+    withSqlite(current, db =>
+        db.exec(`
+        CREATE TABLE space_ai_members (spaceId TEXT NOT NULL REFERENCES spaces(id), id TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL, instructions TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(spaceId,id));
+        CREATE TABLE task_ai_assignees (taskId TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE, spaceId TEXT NOT NULL, memberId TEXT NOT NULL, FOREIGN KEY(spaceId,memberId) REFERENCES space_ai_members(spaceId,id));
+        INSERT INTO space_ai_members VALUES ('space_web','ai_1','Writer','Marketing','Write',0);
+        INSERT INTO task_ai_assignees VALUES ('tsk_1','space_web','ai_1');
+        PRAGMA user_version=39;
+    `)
+    );
+    const upgraded = await BackendStore.openSqlite(directory);
+    cleanup.push(() => upgraded.close());
+    expect(versionOf(upgraded.upgradeBackup!)).toBe(39);
+    expect(versionOf(path)).toBe(SCHEMA_VERSION);
+    expect(
+        withSqlite(upgraded, db =>
+            db
+                .query(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('space_ai_members','task_ai_assignees')"
+                )
+                .all()
+        )
+    ).toEqual([]);
+    const ada = await upgraded.db.read(tx => upgraded.authenticate(tx, 'ada-token'));
+    expect(
+        (await upgraded.db.read(tx => new BackendTasks(upgraded).detail(tx, ada, 'space_web', 'tsk_1'))).task
+            .assigneeUserId
+    ).toBe('usr_bob');
 });

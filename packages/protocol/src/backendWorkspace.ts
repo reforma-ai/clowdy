@@ -156,7 +156,7 @@ const workspaceCommandSchema = commandSchema.refine(command => {
     if (!(BACKEND_WORKSPACE_COMMAND_TYPES as readonly string[]).includes(command.type)) return false;
     const value = command as unknown as Record<string, unknown>;
     return (
-        ['backend', 'aiMember', 'assigneeUserId'].every(key => value[key] === undefined) &&
+        ['backend', 'assigneeUserId'].every(key => value[key] === undefined) &&
         !(command.type === 'chat.delete' && command.removeWorkspace) &&
         !(command.type === 'workspace.remove' && command.chatDisposition && !command.expectedChatIds)
     );

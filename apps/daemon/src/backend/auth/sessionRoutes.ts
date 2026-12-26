@@ -11,10 +11,8 @@ import {
 } from '../http/validation';
 import { BackendProfiles } from '../profiles';
 import { BackendSettingsService } from '../settings';
-import { BackendTasks } from '../tasks';
 import {
     authAcceptInvitationSchema,
-    authAiMemberSchema,
     authConfirmEmailSchema,
     authCreateSpaceSchema,
     authDeleteSpaceSchema,
@@ -58,12 +56,6 @@ export interface SessionAuthRouteContext {
 
 export async function handleSessionAuthGet(ctx: SessionAuthRouteContext): Promise<Response> {
     const { auth, accounts, social, invitations, url, path, session, actor, reply, write, read } = ctx;
-    if (path === '/auth/ai-members')
-        return reply(
-            await read(async tx =>
-                new BackendTasks(auth.store).aiMembers(tx, actor, url.searchParams.get('spaceId') ?? '')
-            )
-        );
     if (path === '/auth/profile')
         return reply(await read(async tx => new BackendProfiles(auth.store).get(tx, session.userId)));
     if (path === '/auth/directory') {
@@ -157,10 +149,6 @@ export async function handleSessionAuthPost(ctx: SessionAuthRouteContext): Promi
     if (path === '/auth/profile') {
         const input = parseJson(body, profileUpdateSchema);
         return reply(await write(async tx => new BackendProfiles(auth.store).update(tx, session.userId, input)));
-    }
-    if (path === '/auth/ai-members') {
-        const { spaceId, profile } = parseJson(body, authAiMemberSchema);
-        return reply(await write(async tx => new BackendTasks(auth.store).saveAiMember(tx, actor, spaceId, profile)));
     }
     if (path === '/auth/spaces') {
         const { teamId, name, personal } = parseJson(body, authCreateSpaceSchema);

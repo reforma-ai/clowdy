@@ -7,7 +7,6 @@ import type {
     BackendTaskRetentionSettings,
 } from './backendSettings';
 import type {
-    AiMember,
     Run,
     TaskAssignee,
     TaskEstimate,
@@ -502,7 +501,6 @@ export interface BackendSpaceImport {
     nextNumber: number;
     statuses: { id: string; name: string; category: TaskStatusCategory; position: number }[];
     labels: { id: string; name: string; color: string }[];
-    aiMembers: AiMember[];
     tasks: {
         id: string;
         number: number;
@@ -512,7 +510,6 @@ export interface BackendSpaceImport {
         priority?: TaskPriority | null;
         estimate?: TaskEstimate | null;
         parentId?: string | null;
-        aiMemberId?: string | null;
         createdAt: number;
         updatedAt: number;
         closedAt?: number | null;
@@ -578,8 +575,6 @@ export interface BackendTaskRoutes {
     'PUT /v1/spaces/:id/icon': { response: { iconUpdatedAt: number } };
     'DELETE /v1/spaces/:id/icon': { response: { ok: true } };
     'GET /v1/spaces/:space/assignees': { response: TaskAssignee[] };
-    'GET /v1/spaces/:space/ai-members': { response: AiMember[] };
-    'POST /v1/spaces/:space/ai-members': { body: AiMember; response: AiMember };
     'GET /v1/spaces/:space/revision': { response: { revision: number } };
     'GET /v1/spaces/:space/task-retention': { response: BackendTaskRetentionSettings };
     'PUT /v1/spaces/:space/task-retention': {
@@ -1135,8 +1130,6 @@ export interface BackendAuthRoutes {
     /** Needs a session of the account that asked. */
     'POST /auth/email/confirm': { body: { token: string; locale?: 'en' | 'es' | 'ru' }; response: { ok: true } };
     'POST /auth/organizations': { body: { name: string }; response: BackendBrowserOrganization };
-    'GET /auth/ai-members': { query: { spaceId: string }; response: AiMember[] };
-    'POST /auth/ai-members': { body: { spaceId: string; profile: AiMember }; response: AiMember };
     'POST /auth/spaces': { body: { teamId: string; name: string; personal?: boolean }; response: BackendSpace };
     'POST /auth/spaces/update': {
         body: { teamId: string; spaceId: string; name?: string; targetTeamId?: string };

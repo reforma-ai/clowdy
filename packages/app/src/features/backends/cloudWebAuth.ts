@@ -87,10 +87,6 @@ export function createCloudWebAuth(store: Backends, connection: BackendConnectio
             if (route === 'social/identities') return { password: true, identities: [] } as unknown as T;
             if (route === 'members') return call('GET', `/v1/members${query}`);
             if (route === 'invitations') return call('GET', `/v1/invitations${query}`);
-            if (route === 'ai-members') {
-                const spaceId = requireParam(url.searchParams.get('spaceId'), 'spaceId');
-                return call('GET', `/v1/spaces/${encodeURIComponent(spaceId)}/ai-members`);
-            }
             throw new CloudWebAuthError(`Unsupported cloud GET route: ${path}`, 404);
         }
 
@@ -107,10 +103,6 @@ export function createCloudWebAuth(store: Backends, connection: BackendConnectio
         }
         if (route === 'spaces/delete')
             return call('DELETE', `/v1/spaces/${encodeURIComponent(requireParam(payload.spaceId, 'spaceId'))}`);
-        if (route === 'ai-members') {
-            const spaceId = requireParam(payload.spaceId, 'spaceId');
-            return call('POST', `/v1/spaces/${encodeURIComponent(spaceId)}/ai-members`, payload.profile as object);
-        }
         if (route === 'members') return call('POST', '/v1/members', payload);
         if (route === 'invitations') return call('POST', '/v1/invitations', payload);
         if (route === 'invitations/revoke') return call('POST', '/v1/invitations/revoke', payload);

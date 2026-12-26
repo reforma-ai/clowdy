@@ -112,9 +112,7 @@ async function fullSpace(f: Fixture, name: string) {
     const worker = machine.credential.token;
     const inChat = { 'x-clowdy-chat': `cht_${name}` };
 
-    const ai = { id: `ai_${crypto.randomUUID()}`, name: 'Ada', role: 'Writer', instructions: 'Write' };
     const folder = await ok(alice.token, 'POST', `${path}/folders`, { name: 'web' });
-    await ok(alice.token, 'POST', `${path}/ai-members`, ai);
     const label = await ok(alice.token, 'POST', `${path}/labels`, { name: 'Bug' });
     const first = await ok(alice.token, 'POST', `${path}/tasks`, { title: 'First', idempotencyKey: `key-${name}` });
     const task = await ok(alice.token, 'POST', `${path}/tasks`, {
@@ -122,7 +120,7 @@ async function fullSpace(f: Fixture, name: string) {
         parent: first.id,
         dependsOn: [first.id],
         labels: ['Bug'],
-        assigneeUserId: ai.id,
+        assigneeUserId: f.user.id,
         references: [{ folderId: folder.id, path: 'README.md' }],
     });
     const closed = await ok(alice.token, 'POST', `${path}/tasks`, { title: 'Closed', status: 'done' });
@@ -193,17 +191,7 @@ async function fullSpace(f: Fixture, name: string) {
             space.id,
         ]);
     });
-    const ids: string[] = [
-        space.id,
-        first.id,
-        task.id,
-        closed.id,
-        restored.id,
-        comment.id,
-        attachment.id,
-        label.id,
-        ai.id,
-    ];
+    const ids: string[] = [space.id, first.id, task.id, closed.id, restored.id, comment.id, attachment.id, label.id];
     return { space, ids, attachment };
 }
 

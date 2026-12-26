@@ -215,7 +215,6 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                         <AssigneeProperty
                             task={task}
                             source={source}
-                            settings={project.project.settings}
                             onChange={assigneeUserId => update({ assigneeUserId })}
                         />
                         <EstimateProperty estimate={task.estimate} onChange={estimate => void update({ estimate })} />

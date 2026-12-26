@@ -387,11 +387,18 @@ export async function discardSpace(
     spaces.set(accountKey(connection), spaceId);
 }
 
+/** Reads current admin-level teams for a connected backend directly from the server. */
+export async function adminTeamsForConnection(store: Backends, connection: BackendConnection): Promise<BackendTeam[]> {
+    const teams = await store.request<BackendTeam[]>(connection.id, 'GET', '/v1/teams');
+    return teams.filter(team => team.role !== 'member');
+}
+
 /** Provisions a Space on a connected backend. */
 export async function prepareSpaceForMachine(
     store: Backends,
     connectionId: string,
-    name: string
+    name: string,
+    teamId?: string
 ): Promise<{ backendId: string; spaceId: string }> {
     const connection = store.connectionOf(connectionId);
     const backendId = connection?.backendId;
@@ -402,9 +409,10 @@ export async function prepareSpaceForMachine(
     const teams = (await store.request<BackendTeam[]>(connection.id, 'GET', '/v1/teams')).filter(
         team => team.role !== 'member'
     );
-    if (teams.length !== 1) throw new Error('Choose an authorized Space in Settings');
+    const chosenTeam = teamId ? teams.find(team => team.id === teamId) : teams.length === 1 ? teams[0] : undefined;
+    if (!chosenTeam) throw new Error('Choose an authorized Space in Settings');
     assertCurrentConnection(store, connection);
-    const space = await makeSpace(store, connection, teams[0]!.id, name);
+    const space = await makeSpace(store, connection, chosenTeam.id, name);
     assertCurrentConnection(store, connection);
     return { backendId, spaceId: space.id };
 }
@@ -413,14 +421,17 @@ export async function prepareSpaceForMachine(
 export async function prepareRemoteSpace(
     store: Backends,
     connection: BackendConnection,
-    name: string
+    name: string,
+    teamId?: string
 ): Promise<{ backendId: string; spaceId: string }> {
     const backendId = connection.backendId;
     if (!backendId || !isConnected(connection)) throw new Error('Backend connection unavailable');
     const teams = (await store.request<BackendTeam[]>(connection.id, 'GET', '/v1/teams')).filter(
         team => team.role !== 'member'
     );
-    const chosenTeam = teams.find(team => team.name === 'Personal') ?? teams[0];
+    const chosenTeam = teamId
+        ? teams.find(team => team.id === teamId)
+        : (teams.find(team => team.name === 'Personal') ?? teams[0]);
     if (!chosenTeam) throw new Error('No team is available to host this Space');
     assertCurrentConnection(store, connection);
     // Before the Space: a computer that cannot be paired leaves none behind.

@@ -195,56 +195,6 @@ test('two clients share one task board, Spaces stay isolated, and assignees are 
             .assigneeUserId
     ).toBeNull();
 });
-test('AI member assignment is shared, Space-scoped, and retained after archive', async () => {
-    const { call, alice, bob, eve, space, other, machine, url, raw } = await fixture();
-    const member = { id: `ai_${crypto.randomUUID()}`, name: 'Maya', role: 'Marketing', instructions: 'Write a draft' };
-    const path = `spaces/${space.id}`;
-    expect((await call(eve.credential.token, 'POST', `${path}/ai-members`, member)).status).toBe(403);
-    expect((await call(alice.token, 'POST', `${path}/ai-members`, member)).body).toEqual(member);
-    expect((await call(bob.credential.token, 'GET', `${path}/ai-members`)).body).toEqual([member]);
-    expect(
-        (await call(machine.credential.token, 'POST', `${path}/ai-members`, { ...member, role: 'Different' })).status
-    ).toBe(403);
-    expect((await call(alice.token, 'GET', `spaces/${other.id}/ai-members`)).body).toEqual([]);
-    expect(
-        (await call(alice.token, 'POST', `spaces/${other.id}/tasks`, { title: 'Other', assigneeUserId: member.id }))
-            .status
-    ).toBe(400);
-    const task = (
-        await call(bob.credential.token, 'POST', `${path}/tasks`, { title: 'Campaign', assigneeUserId: member.id })
-    ).body as BackendTask;
-    expect(task.assigneeUserId).toBe(member.id);
-    const revised = (await call(alice.token, 'PATCH', `${path}/tasks/${task.id}`, { title: 'Campaign draft' })).body;
-    expect(revised.assigneeUserId).toBe(member.id);
-    expect(
-        (await call(alice.token, 'POST', `${path}/ai-members`, { ...member, name: 'Maya Chen', archived: true })).status
-    ).toBe(200);
-    expect((await call(bob.credential.token, 'GET', `${path}/assignees`)).body).toContainEqual({
-        id: member.id,
-        name: 'Maya Chen',
-        kind: 'ai',
-        archived: true,
-    });
-    expect((await call(alice.token, 'GET', `${path}/tasks/${task.id}`)).body.task.assigneeUserId).toBe(member.id);
-    const tools = backendTaskTools(
-        new BackendTaskClient(
-            { projectId: 'prj_local', url, token: machine.credential.token, spaceId: space.id },
-            { chatId: 'cht_1', runId: 'run_1' }
-        ),
-        run('cht_1', 'run_1')
-    );
-    expect(await tool(tools, 'task_get').execute({ taskId: task.key }, signal)).toMatchObject({
-        task: { assignee: { id: member.id, name: 'Maya Chen', kind: 'ai', archived: true } },
-    });
-    expect((await call(alice.token, 'POST', `${path}/tasks`, { title: 'New', assigneeUserId: member.id })).status).toBe(
-        400
-    );
-    expect(
-        (await call(alice.token, 'PATCH', `${path}/tasks/${task.id}`, { assigneeUserId: null })).body.assigneeUserId
-    ).toBeNull();
-    expect((await call(alice.token, 'GET', `${path}/assignees`)).body).toHaveLength(3);
-    expect(raw.query('SELECT id FROM users WHERE id=?').get(member.id)).toBeNull();
-});
 test('graph rules hold on the backend: no cycles, no self parent, depth limit', async () => {
     const { call, alice, space } = await fixture();
     const make = async (title: string, extra = {}) =>
@@ -1322,7 +1272,6 @@ test('importSpace preserves prefix, numbering, custom statuses, comments, archiv
             { id: 'sts_custom_2', name: 'Shipped', category: 'done', position: 1 },
         ],
         labels: [{ id: 'lbl_1', name: 'Urgent', color: '#eb5757' }],
-        aiMembers: [],
         tasks: [
             {
                 id: 'tsk_41',
@@ -1364,7 +1313,6 @@ test('importSpace preserves prefix, numbering, custom statuses, comments, archiv
         nextNumber: 1,
         statuses: [{ id: 'sts_x', name: 'X', category: 'todo', position: 0 }],
         labels: [],
-        aiMembers: [],
         tasks: [],
         comments: [],
         locations: [],
@@ -1404,7 +1352,6 @@ test('importSpace preserves prefix, numbering, custom statuses, comments, archiv
         nextNumber: 2,
         statuses: [{ id: 'sts_big_1', name: 'Todo', category: 'todo', position: 0 }],
         labels: [],
-        aiMembers: [],
         tasks: [
             {
                 id: 'tsk_big_1',
@@ -1588,11 +1535,10 @@ test('GET task endpoints run in read transactions without write locks and lazily
     expect(writeCount).toBe(0);
     expect(readCount).toBeGreaterThan(0);
 
-    // Folders, assignees, and AI members never need task_spaces init even on a brand-new Space.
+    // Folders and assignees never need task_spaces init even on a brand-new Space.
     resetCounts();
     expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/folders`)).status).toBe(200);
     expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/assignees`)).status).toBe(200);
-    expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/ai-members`)).status).toBe(200);
     expect(writeCount).toBe(0);
 
     // Concurrent first GET /tasks initializes task_spaces cleanly and both succeed.
@@ -1638,7 +1584,6 @@ test('GET task endpoints run in read transactions without write locks and lazily
     expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/tasks/${created.key}/chats`)).status).toBe(200);
     expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/folders`)).status).toBe(200);
     expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/assignees`)).status).toBe(200);
-    expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/ai-members`)).status).toBe(200);
     const attRes = await fetch(`${url}/v1/spaces/${freshSpace.id}/tasks/${created.key}/attachments/${uploaded.id}`, {
         headers: { authorization: `Bearer ${alice.token}`, 'x-clowdy-backend-protocol': '1' },
     });

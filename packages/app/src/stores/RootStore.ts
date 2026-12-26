@@ -3756,7 +3756,7 @@ export class RootStore {
      * With `select: false` the window stays where it is, for a project that is added long after the person asked for it (the end of a clone).
      */
     async addProject(
-        input: { name?: string; folders: string[] },
+        input: { name?: string; folders: string[]; teamId?: string },
         { select = true, daemonId }: { select?: boolean; daemonId?: string } = {}
     ): Promise<CommandResult<AddedProject>> {
         const enrolled = daemonId && daemonId !== LOCAL_DAEMON_ID ? parseEnrolledDaemonId(daemonId) : undefined;
@@ -3791,7 +3791,12 @@ export class RootStore {
                 try {
                     const name = input.name || input.folders[0]?.split(/[\\/]/).filter(Boolean).at(-1);
                     if (!name) throw new Error('Enter a Space name');
-                    remoteBackend = await prepareSpaceForMachine(this.#backends, enrolled.connectionId, name);
+                    remoteBackend = await prepareSpaceForMachine(
+                        this.#backends,
+                        enrolled.connectionId,
+                        name,
+                        input.teamId
+                    );
                 } catch (error) {
                     return {
                         ok: false,
@@ -3850,7 +3855,7 @@ export class RootStore {
             ) {
                 const name = input.name || known.name;
                 try {
-                    const linked = await prepareRemoteSpace(this.#backends, remote, name);
+                    const linked = await prepareRemoteSpace(this.#backends, remote, name, input.teamId);
                     try {
                         await this.transport.linkProjectToBackend(known.id, linked);
                     } catch (error) {
@@ -3879,7 +3884,7 @@ export class RootStore {
                 if (!name) throw new Error('Enter a Space name');
                 const remote = this.#backends.activeRemote;
                 if (!remote || !isConnected(remote)) throw new Error(m.desktop_connections_backend_unavailable());
-                backend = await prepareRemoteSpace(this.#backends, remote, name);
+                backend = await prepareRemoteSpace(this.#backends, remote, name, input.teamId);
             } catch (error) {
                 return {
                     ok: false,
