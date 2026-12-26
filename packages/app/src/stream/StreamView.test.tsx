@@ -332,11 +332,28 @@ describe('chat reading position', () => {
             await close();
             expect(saved).toEqual({ top: 350 });
             height = 1800;
+            const before = observers.length;
+            const resizeAll = () => act(() => observers.slice(before).forEach(run => run([], {} as ResizeObserver)));
             await draw();
             expect(scroll().scrollTop).toBe(350);
             height = 2000;
             resize();
             expect(scroll().scrollTop).toBe(350);
+
+            // Content that is shorter for a moment pulls the end up, and the place comes back with it.
+            height = 700;
+            scroll().scrollTop = 350;
+            resizeAll();
+            expect(scroll().scrollTop).toBe(300);
+            height = 2000;
+            resizeAll();
+            expect(scroll().scrollTop).toBe(350);
+
+            // A jump to a prompt or a search result right after the chat opened stays where it went.
+            scroll().scrollTop = 120;
+            height = 2200;
+            resizeAll();
+            expect(scroll().scrollTop).toBe(120);
             await close();
         } finally {
             scrollHeight.mockRestore();

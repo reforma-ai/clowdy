@@ -412,15 +412,27 @@ export const StreamView = observer(function StreamView({
         if (!scroll || !initialPosition) return;
         let cancelled = false;
         let timer: number | undefined;
-        const align = () => {
-            if (!cancelled) restoreScrollPosition(scroll, initialPosition);
-        };
-        const observer = new ResizeObserver(align);
+        let left: number | undefined;
         const cancel = () => {
             cancelled = true;
             observer.disconnect();
             window.clearTimeout(timer);
         };
+        const align = () => {
+            if (cancelled) return;
+            if (left !== undefined) {
+                const moved = scroll.scrollTop - left;
+                const atEnd = scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 1;
+                // Something else scrolls now (a jump to a prompt, a search result, the latest message): the place is its own. Content that got shorter only pulls the end up.
+                if (moved > 1 || (moved < -1 && !atEnd)) {
+                    cancel();
+                    return;
+                }
+            }
+            restoreScrollPosition(scroll, initialPosition);
+            left = scroll.scrollTop;
+        };
+        const observer = new ResizeObserver(align);
         // Lazy syntax highlighting can change earlier code heights after the container ref first restores its anchor.
         // Keep that anchor through initial layout, and hand control back immediately on any user gesture.
         observer.observe(scroll);
