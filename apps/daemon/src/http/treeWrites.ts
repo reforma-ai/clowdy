@@ -23,9 +23,6 @@ const HARMLESS_ROUTES = [
     /^\/v1\/power$/,
 ];
 
-/** Git writes in one tree, which forget that tree themselves when they end (`gitOperation` with a path): the other worktrees of the repository did not change. */
-const ONE_TREE_ROUTES = /^\/v1\/projects\/[^/]+\/git\/(?:commit|discard|stash|switch|branch-create)$/;
-
 /** What a turn does to its tree is not the command's: the run that comes to rest forgets it (`treeReadsAfterRest`). */
 const HARMLESS_COMMANDS: ReadonlySet<Command['type']> = new Set<Command['type']>([
     'project.reorder',
@@ -53,12 +50,7 @@ export const COMMANDS_PATH = '/v1/commands';
 
 /** Whether the server forgets the kept reads around this request. The commands' own route does it for them, once it knows which command came. */
 export function routeChangesTrees(method: string, pathname: string): boolean {
-    return (
-        method !== 'GET' &&
-        pathname !== COMMANDS_PATH &&
-        !ONE_TREE_ROUTES.test(pathname) &&
-        !HARMLESS_ROUTES.some(route => route.test(pathname))
-    );
+    return method !== 'GET' && pathname !== COMMANDS_PATH && !HARMLESS_ROUTES.some(route => route.test(pathname));
 }
 
 export function commandChangesTrees(type: Command['type']): boolean {

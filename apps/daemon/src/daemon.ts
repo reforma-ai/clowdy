@@ -17,7 +17,6 @@ import { installShimOrWarn } from './cli/shim';
 import { Checkpointer } from './db/checkpointer';
 import { openDatabase } from './db/connection';
 import { getPersonalProject, listProjects } from './db/projects';
-import { getRunWork } from './db/runs';
 import { discoverChatPullRequest } from './domain/chatPullRequests';
 import { ensurePersonalProject } from './domain/projects';
 import { deleteRemovedTrees, recoverRemovedTrees, stopDeletingTrees } from './domain/removedTrees';
@@ -585,7 +584,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 if (event.data.type === 'run.upserted' && isTerminalRunStatus(event.data.run.status))
                     browser.closeRun(event.data.run.id);
             }
-            treeReadsAfterRest(events, atRest, runId => getRunWork(store.db, runId).cwd);
+            treeReadsAfterRest(events, atRest);
             if (events.some(event => ['run.upserted', 'chat.deleted', 'project.deleted'].includes(event.data.type)))
                 power.refresh();
         });

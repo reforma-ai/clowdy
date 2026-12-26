@@ -15,7 +15,7 @@ import { gitRead, gitRecords } from '../src/domain/git';
 import { CommandError } from '../src/errors';
 import { parseDiff, placeChanges, placeFile } from '../src/git/changes';
 import { snapshotTree } from '../src/git/snapshot';
-import { folderGit } from '../src/git/state';
+import { folderGit, readRefsSnapshot } from '../src/git/state';
 import { mergeBaseOf, parseStatus, placeStatus, readBase, resolveRef } from '../src/git/status';
 import { cleanTempDirs, GIT_IDENTITY, git, makeRepo, REAL_GIT, restartHarness, startHarness, tempDir } from './helpers';
 
@@ -815,6 +815,17 @@ describe('the base', () => {
         expect(await readBase(place, { base: 'main' })).toMatchObject({ state: 'ready', name: 'origin/dev', ahead: 2 });
         git(path, 'update-ref', '-d', 'refs/remotes/origin/dev');
         expect(await readBase(place, { base: 'main' })).toEqual({ state: 'no_base', name: 'origin/dev' });
+    });
+
+    test("takes a remote's HEAD for a base, and a branch whose commit is gone for none", async () => {
+        const { work: path } = clone();
+        const refs = await readRefsSnapshot(path);
+
+        expect(refs.branches.some(branch => branch.name === 'origin/HEAD')).toBe(false);
+        expect((await resolveRef(path, 'origin/HEAD', refs))?.commit).toBe(git(path, 'rev-parse', 'origin/HEAD'));
+
+        writeFileSync(join(path, '.git/refs/remotes/origin/lost'), `${'1'.repeat(40)}\n`);
+        expect(await mergeBaseOf(placeAt(path, 'origin/lost'))).toEqual({ state: 'no_base', name: 'origin/lost' });
     });
 
     test('says there is no merge base for a branch with no history in common', async () => {

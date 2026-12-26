@@ -181,14 +181,18 @@ export async function mergeBaseOf(
         return resolve(options.syncBase ? branch : name);
     };
     const sharedCommit = (commit: string) => (commit === head ? head : keptMergeBase(cwd, commit, head));
+    const withMergeBase = async (base: ResolvedRef): Promise<MergeBase> => {
+        const mergeBase = await sharedCommit(base.commit);
+        if (mergeBase) return { state: 'ready', ...base, mergeBase, head };
+        // The list of refs names a commit without looking whether the repository has it.
+        if (!(await commitAt(cwd, base.commit))) return { state: 'no_base', name: base.name };
+        return { state: 'no_merge_base', name: base.name, commit: base.commit };
+    };
     const explicit = place.workspace?.comparisonBase;
     if (explicit) {
         const base = await resolveBase(explicit);
         if (!base) return { state: 'no_base', name: explicit };
-        const mergeBase = await sharedCommit(base.commit);
-        return mergeBase
-            ? { state: 'ready', ...base, mergeBase, head }
-            : { state: 'no_merge_base', name: base.name, commit: base.commit };
+        return withMergeBase(base);
     }
     const asked = [options.base, place.workspace?.base].filter(
         (name): name is string => name !== undefined && name !== ''
@@ -216,11 +220,7 @@ export async function mergeBaseOf(
         }
     }
 
-    const mergeBase = await sharedCommit(base.commit);
-
-    return mergeBase
-        ? { state: 'ready', ...base, mergeBase, head }
-        : { state: 'no_merge_base', name: base.name, commit: base.commit };
+    return withMergeBase(base);
 }
 
 /** A read of git that must have an answer to go on: where git said nothing, it did not answer. */
@@ -519,9 +519,9 @@ async function readStatusRecords(cwd: string) {
                 parsed: true,
                 env: lease.env,
             });
-            if (!read.ok) {
+            if (!read.ok || !lease.intact()) {
                 failed = true;
-                if (read.reason !== 'failed') return read;
+                if (!read.ok && read.reason !== 'failed') return read;
                 read = undefined;
             }
         } finally {

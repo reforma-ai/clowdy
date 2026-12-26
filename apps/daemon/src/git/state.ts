@@ -1,11 +1,9 @@
-import { realpathSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { isBusyRunStatus, MAX_GIT_BRANCHES } from '@clowdy/protocol';
 
 import { cachedGitRead, gitAnswer, gitLine, gitOutput, gitRead } from '../domain/git';
 import { CommandError, conflict, invalid, notFound, unavailable } from '../errors';
-import { isBelow } from '../fs/paths';
 import { TtlCache } from '../lib/cache';
 import { acquirePrivateIndex, readHeadFast, resolveGitDirsFast } from './privateIndex';
 
@@ -138,15 +136,15 @@ export function parseRefsSnapshot(output: string, clean = true): RefsSnapshot {
         const [ref = '', oid = '', symref = ''] = line.split('\0');
         if (ref === 'refs/remotes/origin/HEAD') {
             if (symref) originHead = symref;
-            continue;
         }
         if (ref.startsWith('refs/heads/')) {
             const name = ref.slice('refs/heads/'.length);
             branches.push({ name, remote: false });
             if (COMMIT_OID.test(oid)) heads.set(name, oid);
-        } else if (ref.startsWith('refs/remotes/') && !/^refs\/remotes\/[^/]+\/HEAD$/.test(ref)) {
+        } else if (ref.startsWith('refs/remotes/')) {
             const name = ref.slice('refs/remotes/'.length);
-            branches.push({ name, remote: true });
+            // A remote's `HEAD` is no branch to list, but it is a base a worktree may have been made from.
+            if (!/^[^/]+\/HEAD$/.test(name)) branches.push({ name, remote: true });
             if (COMMIT_OID.test(oid)) remotes.set(name, oid);
         }
     }
@@ -328,17 +326,17 @@ export async function countChanges(path: string): Promise<number | undefined> {
                 timeoutMs: STATUS_TIMEOUT_MS,
                 env: lease.env,
             });
-            if (read.ok) {
+            if (read.ok && lease.intact()) {
                 return read.stdout.split('\n').filter(line => line !== '').length;
             }
             failed = true;
-            if (read.reason !== 'failed') {
+            if (!read.ok && read.reason !== 'failed') {
                 return undefined;
             }
         } finally {
             lease.release(failed);
         }
-        // If git failed against the private index copy, drop it and fall back once to the real index.
+        // If git failed against the private index copy, or the copy went away under it, drop it and fall back once to the real index.
         await lease.invalidate();
     }
 
@@ -359,46 +357,10 @@ const TREE_KEEP_MS = 10_000;
 const changeReads = new TtlCache<number>({ limit: 2048 });
 const submoduleReads = new TtlCache<boolean | undefined>({ limit: 2048 });
 
-const normalizedRealPath = (path: string): string | undefined => {
-    try {
-        const real = realpathSync.native(resolve(path));
-        return process.platform === 'win32' ? real.toLowerCase() : real;
-    } catch {
-        return undefined;
-    }
-};
-
-/**
- * Forgets what the lists of worktrees kept of the trees, and the reads still under way: what is read next is read after the change that called for this.
- * When `path` is given, drops every kept tree that contains `path` or lies inside it (compared by real path, so subfolders and symlinks like `/tmp` or `/var` match).
- * If `path`'s real path cannot be read (e.g. deleted folder or broken symlink), drops all kept entries so nothing stays stale.
- */
-export function forgetTreeReads(path?: string): void {
-    if (path === undefined) {
-        changeReads.clear();
-        submoduleReads.clear();
-        return;
-    }
-
-    const targetReal = normalizedRealPath(path);
-    if (targetReal === undefined) {
-        changeReads.clear();
-        submoduleReads.clear();
-        return;
-    }
-
-    const keys = new Set<string>([...changeReads.keys(), ...submoduleReads.keys()]);
-    for (const key of keys) {
-        const keyReal = normalizedRealPath(key);
-        if (
-            keyReal === undefined ||
-            isBelow(keyReal, targetReal, { allowSelf: true }) ||
-            isBelow(targetReal, keyReal, { allowSelf: true })
-        ) {
-            changeReads.delete(key);
-            submoduleReads.delete(key);
-        }
-    }
+/** Forgets what the lists of worktrees kept of the trees, and the reads still under way: what is read next is read after the change that called for this. */
+export function forgetTreeReads(): void {
+    changeReads.clear();
+    submoduleReads.clear();
 }
 
 /**
@@ -406,13 +368,8 @@ export function forgetTreeReads(path?: string): void {
  * lists again when a chat's turn ends, so it is shown the tree as the turn left it. `atRest` holds the runs already seen at rest, so a run that stays at rest (archived, renamed)
  * forgets nothing; a run that works again leaves it.
  */
-export function treeReadsAfterRest(
-    events: readonly ClowdyEvent[],
-    atRest: Set<string>,
-    cwdOf?: (runId: string) => string | undefined
-): void {
-    let restedAll = false;
-    const restedPaths = new Set<string>();
+export function treeReadsAfterRest(events: readonly ClowdyEvent[], atRest: Set<string>): void {
+    let rested = false;
 
     for (const { data } of events) {
         if (data.type !== 'run.upserted') continue;
@@ -420,14 +377,11 @@ export function treeReadsAfterRest(
         if (isBusyRunStatus(data.run.status)) atRest.delete(data.run.id);
         else if (!atRest.has(data.run.id)) {
             atRest.add(data.run.id);
-            const cwd = cwdOf?.(data.run.id);
-            if (cwd) restedPaths.add(cwd);
-            else restedAll = true;
+            rested = true;
         }
     }
 
-    if (restedAll) forgetTreeReads();
-    else for (const cwd of restedPaths) forgetTreeReads(cwd);
+    if (rested) forgetTreeReads();
 }
 
 /**

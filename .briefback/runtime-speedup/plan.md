@@ -51,7 +51,7 @@ A change needed in another stage's files goes in the report. The coordinating ch
   cold agent or model reads at once (about 5 s each), which still share the cheap permits.
 - [ ] CLO-957 merged: `43129d3c7`, `073fd0346`, `072f16e54`, `f8b7c8581`, `72c99a220`, integration `a4965980f`. Measured by the coordinating chat
   on the merged code, two interleaved rounds, output identical in all six projects. Largest project (13 worktrees, 68,000 files): list
-  after one tree changed 5,557 to 334 ms, after all are forgotten 5,674 to 2,580 ms, kept 245 to 27 ms, first ever 6,090 to 6,076 ms;
+  after anything changed 5,512 to 2,790 ms, kept 245 to 27 ms, first ever 6,090 to 6,076 ms;
   `placeStatus` 325 to 101 ms; git wrapper of agents 17.5 to 9.0 ms. Worse: the first count of a big tree with submodules after its
   index changed, 291-941 to 449-1,207 ms, once (then 92-95 ms). Dropped at integration: answering an old count or pull request while a
   new one is read (the app does that itself, and the old one stayed until its next ask)
@@ -71,7 +71,11 @@ A change needed in another stage's files goes in the report. The coordinating ch
 - [ ] Second independent review, of the git stage at `a4965980f`: one valid finding (after a repository changed to the App, its access read
   as fine for up to 15 s though its configuration is refused; runs were never affected), fixed. Accepted: a resumed device shows its last
   state when it answers, not when the last missed event is in; they follow in the same stream, and the local feed resumes the same way.
-  The reviewer left index races, the git wrapper, kept counts and list equality open: a second reviewer has them
+  A second reviewer took the index races, the git wrapper, kept counts and list equality. Fixed: a shared index
+  written beside the person's own with `core.splitIndex` on, a repository added inside between the look at the index and its copy, a copy that goes away under a read,
+  a base named by a remote's `HEAD`, a base whose commit is gone, a `HEAD` that is a link. Two findings came from forgetting one tree at a time, which only helped a few
+  buttons within 10 seconds: it is gone, and every change forgets every tree. A run of the switch tests also found two that stalled `status` through `core.fsmonitor`, which
+  the reads turn off: they stall `git status` itself now, and still fail when the guard reads the runs too early
 - [ ] Integrated comparison, independent review, visual review, final gate
 
 ## Rules for every stage

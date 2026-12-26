@@ -29,9 +29,24 @@ const withScripts = posix ? describe : describe.skip;
 
 const harnesses: Harness[] = [];
 
+const searchPath = process.env.PATH;
+
 afterEach(async () => {
+    process.env.PATH = searchPath;
     await Promise.all(harnesses.splice(0).map(h => h.stop().catch(() => undefined)));
 });
+
+/** Puts a `git` ahead of the real one on the PATH of the daemon's reads that runs the shell `script` before every `status`, until the test ends. */
+function stallStatus(script: string): void {
+    const bin = tempDir('git-stall');
+
+    writeFileSync(
+        join(bin, 'git'),
+        `#!/bin/sh\ncase " $* " in *" status "*) ${script};; esac\nexec '${REAL_GIT}' "$@"\n`
+    );
+    chmodSync(join(bin, 'git'), 0o755);
+    process.env.PATH = `${bin}:${searchPath}`;
+}
 
 /** A `git` ahead of the real one on the PATH of the daemon's writes that logs what it is asked, so a test can read the arguments of a switch (and see that none ran). */
 function recording() {
@@ -946,12 +961,9 @@ describe('POST /v1/projects/:id/git/switch: runs working in the place', () => {
     test('reads the runs after it has looked at the tree, so a message that starts a run while git reads the tree is not missed', async () => {
         const { h, gate, path, project, failure } = await working();
         const ready = join(tempDir('git-switch'), 'status-ready');
-        const stall = join(tempDir('git-switch'), 'stall.sh');
 
-        // A `git status` that takes a couple of seconds (the hook runs when git asks what changed), long enough for a message to come in.
-        writeFileSync(stall, ['#!/bin/sh', `touch '${ready}'`, 'sleep 1', 'exit 1'].join('\n'));
-        chmodSync(stall, 0o755);
-        git(path, 'config', 'core.fsmonitor', stall);
+        // A `git status` that takes a couple of seconds, long enough for a message to come in.
+        stallStatus(`touch '${ready}'; sleep 1`);
 
         const refused = failure(409, 'other');
 
@@ -1313,13 +1325,7 @@ withScripts('managed stash final run guards', () => {
         const barrier = tempDir('save-guard');
         const ready = join(barrier, 'ready');
         const first = join(barrier, 'first');
-        const stall = join(barrier, 'stall.sh');
-        writeFileSync(
-            stall,
-            `#!/bin/sh\nif test -e '${first}'; then touch '${ready}'; sleep 1; else touch '${first}'; fi\nexit 1\n`
-        );
-        chmodSync(stall, 0o755);
-        git(path, 'config', 'core.fsmonitor', stall);
+        stallStatus(`if test -e '${first}'; then touch '${ready}'; sleep 1; else touch '${first}'; fi`);
         const response = api.call('other', { dirtyPolicy: 'leave' });
         await waitFor(() => existsSync(ready) || undefined, 'final save check');
         const chat = h.ok('chat.create', { projectId: api.project.id }).chat.id as string;

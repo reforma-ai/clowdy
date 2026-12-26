@@ -59,7 +59,7 @@ Output equality verified across all 6 projects, `placeStatus`, and `folderGit` (
 
 2. **Scoped `forgetTreeReads(path)` real-path containment (`apps/daemon/src/git/state.ts`, `apps/daemon/src/lib/cache.ts`)**:
    - Resolves `realpathSync.native` on `path` and every tracked key in `changeReads`/`submoduleReads` (`TtlCache.keys()`); drops any kept tree containing `path` or contained in `path` (handles subfolders and symlinks like `/tmp`, `/var`), and drops all kept entries if `path`'s real path cannot be read.
-   - Verified with `.briefback/runtime-speedup/tools/checks/rested-run-paths.ts` (`root 0 -> 1`, `subfolder 1 -> 2`, `symlink 2 -> 3`) and `test/git-state.test.ts`.
+   - Verified then with a script and `test/git-state.test.ts`; removed after the second review, below.
 
 3. **PR freshness for action callers**:
    - `merge` (`gitBranchMerge.run` + `PullRequests.mergePullRequest`), `triage` & `merge when ready` (`prTriage.ts` -> `readTriageDetails`), `create` (`createPullRequest.ts` / `nativeCreatePullRequest.ts`, plus `destinationFresh=1` bypassing SWR), and `branch delete` (`gitSwitch.deleteBranch`) all bypass SWR caches and read live state (and call `pullRequests.forget(place)` around writes).
@@ -168,3 +168,12 @@ Pass `place.path` into `gitOperation` / `forgetTreeReads(place.path)` when mutat
 What this note says of stale-while-revalidate no longer holds: counts, pull request answers, histories and branch protection are kept
 for their own time (10, 15, 30 and 30 s) and then read again before anything is answered. Only a branch's protection is held longer, for
 GitHub to confirm with a 304. The "SWR" rows of `tools/benchmark-git-reads.ts` therefore wait for GitHub again.
+
+## After the second review
+
+- A list read again costs what the files cost. macOS keeps 263,168 files in its cache (`kern.maxvnodes`), and the 13 worktrees of the largest project hold about 900,000, so each round
+  reads them from the disk's own structures again: 228 ms a tree against 72 ms for the same tree read twice in a row. One `status` at a time takes 2,968 ms and eight 2,711 ms, so more
+  at once gives nothing. Only knowing which trees did not change would (a file watcher), and a missed event there is a wrong count.
+- Forgetting one tree at a time was removed (its numbers above, 326 and 334 ms after an edit, no longer apply). One round on the fixed code, output identical in all six projects, largest
+  project: after a change 5,512 to 2,790 ms, kept 254 to 24 ms, first ever 6,263 to 5,950 ms, `placeStatus` 315 to 99 ms, the agents' `git` 16.5 to 7.5 ms (git alone 4.8 ms).
+- The race of the gitlink check: 9 of 600 rounds before, 0 of 600 after, with the index swapped about 0.2 ms into the read.

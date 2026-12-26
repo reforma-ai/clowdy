@@ -1,13 +1,24 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+    chmodSync,
+    mkdirSync,
+    readdirSync,
+    readFileSync,
+    renameSync,
+    rmSync,
+    statSync,
+    symlinkSync,
+    utimesSync,
+    writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 
 import { gitOutput } from '../src/domain/git';
-import { acquirePrivateIndex, resetPrivateIndexes, setPrivateIndexDir } from '../src/git/privateIndex';
+import { acquirePrivateIndex, readHeadFast, resetPrivateIndexes, setPrivateIndexDir } from '../src/git/privateIndex';
 import { countChanges, folderHead } from '../src/git/state';
 import { placeStatus } from '../src/git/status';
-import { cleanTempDirs, git, makeRepo, tempDir } from './helpers';
+import { cleanTempDirs, git, makeRepo, REAL_GIT, tempDir } from './helpers';
 
 afterAll(cleanTempDirs);
 
@@ -150,6 +161,75 @@ describe('private index copy', () => {
         ]);
         const gitFilesAfter = readdirSync(join(repo, '.git')).sort();
         expect(gitFilesAfter).toEqual(gitFilesBefore);
+    });
+
+    test('puts no shared index in the repository when split indexes are on and its index is still an ordinary one', async () => {
+        setPrivateIndexDir(tempDir('priv-idx'));
+        const repo = makeRepo(tempDir('repo'));
+        git(repo, 'config', 'core.splitIndex', 'true');
+        writeFileSync(join(repo, 'extra.txt'), 'extra\n');
+
+        const before = readdirSync(join(repo, '.git')).sort();
+        expect(before.some(name => name.startsWith('sharedindex.'))).toBe(false);
+        expect(await countChanges(repo)).toBe(1);
+        await placeStatus(placeOf(repo));
+        expect(readdirSync(join(repo, '.git')).sort()).toEqual(before);
+    });
+
+    test('never writes a copy that has a repository inside, whenever the index gets it', async () => {
+        setPrivateIndexDir(tempDir('priv-idx'));
+        const repo = makeRepo(tempDir('repo'));
+        const index = join(repo, '.git/index');
+        // Enough files for a look at the index to take a while.
+        for (let n = 0; n < 3000; n++) writeFileSync(join(repo, `file-${n}.txt`), '');
+        git(repo, 'add', '.');
+        const plain = readFileSync(index);
+        makeRepo(repo, 'inner');
+        git(repo, '-c', 'advice.addEmbeddedRepo=false', 'add', 'inner');
+        const withInner = readFileSync(index);
+        const swap = (bytes: Buffer) => {
+            writeFileSync(`${index}.next`, bytes);
+            renameSync(`${index}.next`, index);
+        };
+
+        for (let round = 0; round < 240; round++) {
+            swap(plain);
+            const first = acquirePrivateIndex(repo);
+            // The index changes a little later in each round, so it changes at every step of the first read.
+            const at = performance.now() + (round % 60) * 0.03;
+            while (performance.now() < at) await new Promise(resolve => setImmediate(resolve));
+            swap(withInner);
+            const leases = await Promise.all([first, acquirePrivateIndex(repo)]);
+
+            for (const lease of leases) {
+                if (!lease) continue;
+                const hasInner = readFileSync(lease.env.GIT_INDEX_FILE!).includes(Buffer.from([0, 0, 0xe0, 0]));
+                if (hasInner) expect(lease.env.GIT_OPTIONAL_LOCKS).toBe('0');
+            }
+            for (const lease of leases) lease?.release();
+        }
+    });
+
+    test('asks the real index when the copy goes away under a read, and never takes every file for a change', async () => {
+        const priv = tempDir('priv-idx');
+        setPrivateIndexDir(priv);
+        const repo = makeRepo(tempDir('repo'));
+        const bin = tempDir('git-that-loses-the-copy');
+        writeFileSync(
+            join(bin, 'git'),
+            `#!/bin/sh\n[ -n "$GIT_INDEX_FILE" ] && rm -f "$GIT_INDEX_FILE"\nexec '${REAL_GIT}' "$@"\n`
+        );
+        chmodSync(join(bin, 'git'), 0o755);
+
+        const path = process.env.PATH;
+        process.env.PATH = `${bin}:${path}`;
+        try {
+            expect(await countChanges(repo)).toBe(0);
+            const status = await placeStatus(placeOf(repo));
+            expect(status.isRepository && status.entries).toEqual([]);
+        } finally {
+            process.env.PATH = path;
+        }
     });
 
     test('handles sparse checkout and sparse index accurately including pattern updates', async () => {
@@ -363,6 +443,16 @@ describe('private index copy', () => {
         git(repo, 'init', '-q', '-b', 'trunk', '--ref-format=reftable');
 
         expect(await folderHead(repo)).toEqual({ branch: 'trunk' });
+    });
+
+    test('names the branch of a repository whose HEAD is a link to it', async () => {
+        const repo = makeRepo(tempDir('repo'));
+        const head = join(repo, '.git/HEAD');
+        renameSync(head, `${head}.old`);
+        symlinkSync('refs/heads/main', head);
+
+        expect(await readHeadFast(repo)).toBeUndefined();
+        expect(await folderHead(repo)).toEqual({ branch: 'main' });
     });
 
     test('cleans up stale private lock and recovers if a private index is corrupted', async () => {

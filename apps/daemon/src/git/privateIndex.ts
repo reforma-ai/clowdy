@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { renameSync, unlinkSync } from 'node:fs';
+import { existsSync, renameSync, unlinkSync } from 'node:fs';
 import { copyFile, lstat, mkdir, open, readdir, readFile, realpath, rm, stat, unlink, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -33,9 +33,14 @@ const WARMUP_CONFIG = [
 
 /**
  * Config flags passed on actual status reads against a private index copy: uses the untracked cache and never starts fsmonitor.
- * `core.splitIndex` is intentionally omitted here so it is never inherited by submodule status child processes.
  */
-export const PRIVATE_INDEX_CONFIG = ['-c', 'core.untrackedCache=true', '-c', 'core.fsmonitor=false'] as const;
+const PRIVATE_INDEX_CONFIG = ['-c', 'core.untrackedCache=true', '-c', 'core.fsmonitor=false'] as const;
+
+/**
+ * The flags of a read that may write its copy. With the person's `core.splitIndex=true` git would put a `sharedindex.<hash>` beside the real index, in their repository, so it is off here.
+ * A read that never writes leaves it out: the flag would pass to the `status` git runs in each submodule.
+ */
+const WRITABLE_INDEX_CONFIG = [...PRIVATE_INDEX_CONFIG, '-c', 'core.splitIndex=false'] as const;
 
 export interface GitDirs {
     gitDir: string;
@@ -52,6 +57,9 @@ interface IndexEntry {
 let configuredDir: string | undefined;
 let ensuredDir: string | undefined;
 let copySequence = 0;
+/** How many times each copy was removed. A git that starts with its copy gone takes the index for an empty one and counts every file as a change, with no error (`PrivateIndexLease.intact`). */
+const removals = new Map<string, number>();
+const countRemoval = (copy: string) => void removals.set(copy, (removals.get(copy) ?? 0) + 1);
 
 const entries = new Map<string, IndexEntry>();
 const activeWriters = new Set<string>();
@@ -137,7 +145,10 @@ export async function readHeadFast(
     const dirs = await resolveGitDirsFast(cwd);
     if (!dirs) return undefined;
     try {
-        const content = (await readFile(join(dirs.gitDir, 'HEAD'), 'utf8')).trim();
+        const file = join(dirs.gitDir, 'HEAD');
+        // An old repository may have a link to the branch's file in its place: git reads the branch from the link.
+        if ((await lstat(file)).isSymbolicLink()) return undefined;
+        const content = (await readFile(file, 'utf8')).trim();
         // A repository that keeps its refs in a reftable has this in the file, whatever is checked out.
         if (content === 'ref: refs/heads/.invalid') return undefined;
         if (content.startsWith('ref: refs/heads/')) {
@@ -181,9 +192,9 @@ async function pathExists(path: string): Promise<boolean> {
  * Conservatively checks whether `cwd` may contain any submodule, nested submodule, orphan 160000 gitlink, or split index.
  * False positives are safe (they simply take the isolated `--ignore-submodules=all` warmup + `GIT_OPTIONAL_LOCKS=0` path);
  * false negatives are impossible for tracked gitlinks across Git index v2, v3, and v4 (every gitlink entry stores exact
- * big-endian `0x0000e000` mode bytes) and split indexes (`sharedindex.*` in `gitDir`).
+ * big-endian `0x0000e000` mode bytes) and split indexes (`sharedindex.*` in `gitDir`). It looks at the copy, not at the real index, which may get a gitlink between the look and the copy.
  */
-async function requiresIsolatedWarmup(cwd: string, dirs: GitDirs, realIndex: string): Promise<boolean> {
+async function requiresIsolatedWarmup(cwd: string, dirs: GitDirs, copy: string): Promise<boolean> {
     const [hasGitmodules, hasGitModulesDir, hasCommonModulesDir, gitDirEntries] = await Promise.all([
         pathExists(join(cwd, '.gitmodules')),
         pathExists(join(dirs.gitDir, 'modules')),
@@ -194,7 +205,7 @@ async function requiresIsolatedWarmup(cwd: string, dirs: GitDirs, realIndex: str
     if (gitDirEntries.some(name => name.startsWith('sharedindex.'))) return true;
 
     try {
-        const bytes = await readFile(realIndex);
+        const bytes = await readFile(copy);
         return bytes.includes(GITLINK_MODE_BYTES);
     } catch {
         return true;
@@ -228,6 +239,7 @@ function pruneOverflow(): void {
         const removed = entries.get(oldestKey);
         entries.delete(oldestKey);
         if (removed && !activeWriters.has(removed.privatePath)) {
+            countRemoval(removed.privatePath);
             void unlink(removed.privatePath).catch(() => undefined);
             void unlink(`${removed.privatePath}.lock`).catch(() => undefined);
         }
@@ -265,7 +277,8 @@ async function prepareCopy(
             entries.set(key, existing);
             return existing;
         } catch {
-            // Re-copy below.
+            // Someone else removed the copy, maybe under a read: copied again below.
+            countRemoval(privatePath);
         }
     }
 
@@ -275,10 +288,11 @@ async function prepareCopy(
     const dir = privateIndexDir();
     if (!(await ensureDir(dir))) return undefined;
 
-    const readOnly = await requiresIsolatedWarmup(cwd, dirs, realIndex);
+    let readOnly: boolean;
     const tmp = `${privatePath}.${process.pid}.${++copySequence}.tmp`;
     try {
         await copyFile(realIndex, tmp);
+        readOnly = await requiresIsolatedWarmup(cwd, dirs, tmp);
         // Preserve the real index's mtime (floored to whole seconds so rounding can never make the copy appear newer
         // than the real index and mask a racy-git edit made in the same second as the last real index write).
         const mtimeSec = Math.floor(Number(mtimeNs / 1_000_000_000n));
@@ -345,6 +359,8 @@ export interface PrivateIndexLease {
     env: Record<string, string>;
     /** Releases the writer slot and cleans up any lock left behind by a killed git process. */
     release: (cleanupLock?: boolean) => void;
+    /** Whether the copy was there all through the read. When it was not, what git answered is thrown away: `invalidate` and ask the real index. */
+    intact: () => boolean;
     /** Drops the private index file if git returned an error, so a fallback/next call starts fresh. */
     invalidate: () => Promise<void>;
 }
@@ -382,6 +398,7 @@ export async function acquirePrivateIndex(cwd: string): Promise<PrivateIndexLeas
     const hash = createHash('sha256').update(canonicalIndex).digest('hex').slice(0, 32);
     const privatePath = join(privateIndexDir(), `${hash}.index`);
 
+    const removalsBefore = removals.get(privatePath);
     let pending = copyInFlight.get(canonicalIndex);
     if (!pending) {
         pending = prepareCopy(
@@ -420,7 +437,8 @@ export async function acquirePrivateIndex(cwd: string): Promise<PrivateIndexLeas
     let isWriter = false;
     if (!ready.readOnly && !activeWriters.has(readyPath)) {
         await clearStaleLock(readyPath);
-        if (!activeWriters.has(readyPath)) {
+        // The copy may have been replaced meanwhile by one that must not be written.
+        if (!activeWriters.has(readyPath) && entries.get(canonicalIndex) === ready) {
             activeWriters.add(readyPath);
             isWriter = true;
         }
@@ -428,7 +446,7 @@ export async function acquirePrivateIndex(cwd: string): Promise<PrivateIndexLeas
 
     let released = false;
     return {
-        configArgs: PRIVATE_INDEX_CONFIG,
+        configArgs: isWriter ? WRITABLE_INDEX_CONFIG : PRIVATE_INDEX_CONFIG,
         env: {
             GIT_INDEX_FILE: readyPath,
             GIT_OPTIONAL_LOCKS: isWriter ? '1' : '0',
@@ -447,9 +465,11 @@ export async function acquirePrivateIndex(cwd: string): Promise<PrivateIndexLeas
                 activeWriters.delete(readyPath);
             }
         },
+        intact: () => removals.get(readyPath) === removalsBefore && existsSync(readyPath),
         invalidate: async () => {
             entries.delete(canonicalIndex);
             if (isWriter || !activeWriters.has(readyPath)) {
+                countRemoval(readyPath);
                 await unlink(readyPath).catch(() => undefined);
                 await unlink(`${readyPath}.lock`).catch(() => undefined);
             }

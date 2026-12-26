@@ -381,8 +381,7 @@ export function createRoutes(context: RouteContext): Route[] {
 
     // A merge or a commit can be followed by a second request to sync. Allow it to arrive before replacing the daemon.
     const gitBusy = () => gitOperations > 0 || Date.now() - gitFinishedAt < 1000;
-    /** `path` for a write that changes the tree there and no other: the others keep what was read of them (`treeWrites.ts` leaves these routes to it). */
-    const gitOperation = async <T>(work: () => Promise<T>, path?: string): Promise<T> => {
+    const gitOperation = async <T>(work: () => Promise<T>): Promise<T> => {
         if (shuttingDown)
             throw unavailable('Clowdy is restarting. Try again', undefined, { key: 'daemon_e94671e1d0b2' });
 
@@ -393,7 +392,7 @@ export function createRoutes(context: RouteContext): Route[] {
             gitOperations--;
             gitFinishedAt = Date.now();
             // A sync answers with a stream at once and changes the tree after the request is over: what the lists of worktrees kept is forgotten when the write ends too.
-            forgetTreeReads(path);
+            forgetTreeReads();
         }
     };
     /** The worktree a request of the documents or the file names asks for (`workspaceId`), in place of its folder's own checkout; none when it names no workspace. */
@@ -1237,7 +1236,7 @@ export function createRoutes(context: RouteContext): Route[] {
                 // A commit may wait for a fingerprint (a signing key that asks for one), longer than the connection's idle timeout.
                 context.keepOpen(request);
 
-                return gitOperation(async () => json(await services.gitWrites.commit(place, body)), place.path);
+                return gitOperation(async () => json(await services.gitWrites.commit(place, body)));
             },
         },
         {
@@ -1251,7 +1250,7 @@ export function createRoutes(context: RouteContext): Route[] {
                 // A restore is usually quick, but a filter that has to fetch (Git LFS) may take longer than the connection's idle timeout.
                 context.keepOpen(request);
 
-                return gitOperation(async () => json(await services.gitDiscard.discard(place, body.paths)), place.path);
+                return gitOperation(async () => json(await services.gitDiscard.discard(place, body.paths)));
             },
         },
         {
@@ -1678,7 +1677,7 @@ export function createRoutes(context: RouteContext): Route[] {
                 const project = requireProject(store, id);
                 const place = resolvePlace(store, project, body.folderId, body.workspaceId, actorOf(request));
                 context.keepOpen(request);
-                return gitOperation(async () => json(await services.gitSwitch.stash(project, place, body)), place.path);
+                return gitOperation(async () => json(await services.gitSwitch.stash(project, place, body)));
             },
         },
         {
@@ -1692,10 +1691,7 @@ export function createRoutes(context: RouteContext): Route[] {
                 // A `post-checkout` hook of the person's may take a while, longer than the connection's idle timeout.
                 context.keepOpen(request);
 
-                return gitOperation(
-                    async () => json(await services.gitSwitch.switch(project, place, body)),
-                    place.path
-                );
+                return gitOperation(async () => json(await services.gitSwitch.switch(project, place, body)));
             },
         },
         {
@@ -1708,9 +1704,8 @@ export function createRoutes(context: RouteContext): Route[] {
                 if (!body.create)
                     throw invalid('Choose where the branch starts', undefined, { key: 'daemon_bf512511c985' });
                 context.keepOpen(request);
-                return gitOperation(
-                    async () => json(await services.gitSwitch.createBranch(place, body.branch, body.create!)),
-                    place.path
+                return gitOperation(async () =>
+                    json(await services.gitSwitch.createBranch(place, body.branch, body.create!))
                 );
             },
         },
