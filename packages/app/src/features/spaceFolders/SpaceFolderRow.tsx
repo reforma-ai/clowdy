@@ -169,6 +169,7 @@ export const SpaceFolderAction = observer(function SpaceFolderAction({
     if (jobOf(entry) || isCloning(entry))
         return (
             <Button
+                variant="ghost"
                 size="sm"
                 onPress={clone && !entry.job ? () => spaceClones.cancel(clone.projectId, clone.folderId) : onCancel}
                 isDisabled={(!clone || Boolean(entry.job)) && !onCancel}
@@ -235,13 +236,14 @@ export const SpaceFolderAction = observer(function SpaceFolderAction({
         );
     if (clone)
         return (
-            <Button size="sm" isDisabled={isDisabled} onPress={() => startClone()}>
+            <Button variant="ghost" size="sm" isDisabled={isDisabled} onPress={() => startClone()}>
                 {spaceClones.failureOf(clone) ? m.common_retry() : m.desktop_settings_clone_submit()}
             </Button>
         );
     if (onCloneFromGit)
         return (
             <Button
+                variant="ghost"
                 size="sm"
                 aria-label={`${m.desktop_space_folders_clone_from_git()}: ${name}`}
                 isDisabled={isDisabled}
@@ -253,6 +255,7 @@ export const SpaceFolderAction = observer(function SpaceFolderAction({
     return (
         onPick && (
             <Button
+                variant="ghost"
                 size="sm"
                 aria-label={m.desktop_settings_project_locate_folder({ name })}
                 isDisabled={isDisabled}
@@ -277,7 +280,7 @@ function FolderStepMenu({
 }) {
     return (
         <MenuTrigger>
-            <Button size="sm" aria-label={`${label}: ${name}`} isDisabled={isDisabled}>
+            <Button variant="ghost" size="sm" aria-label={`${label}: ${name}`} isDisabled={isDisabled}>
                 {label}
                 <ChevronDown />
             </Button>
