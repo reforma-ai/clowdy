@@ -482,7 +482,13 @@ async function placeFixture() {
         const id = f.worker.projectOf('backend', 'space');
         return id ? requireProject(f.h.daemon.services.store, id).folders.map(folder => folder.path) : [];
     };
-    return { ...f, projects, cloud, other, notes, place, paths };
+    /** The daemon starts again: what it only kept in memory is gone. */
+    const restart = () => {
+        const worker = new WorkerStore(f.data);
+        cleanup.push(() => worker.close());
+        f.folders = new WorkerSpaceFolders(f.h.daemon.services, worker, { home: f.home });
+    };
+    return { ...f, projects, cloud, other, notes, place, paths, restart };
 }
 
 test('placing links the checkout that is on the disk and makes an empty folder for each of the others', async () => {
@@ -548,6 +554,7 @@ test('a checkout another Space works in is offered and never taken by itself', a
     // The other copy is nobody's, so there is nothing to ask.
     const free = makeRepo(f.home, 'separate');
     git(free, 'remote', 'add', 'origin', source.url);
+    f.restart();
     expect((await f.place([f.cloud])).folders).toEqual([{ folderId: 'cloud', path: free, origin: 'found' }]);
 });
 
@@ -558,12 +565,50 @@ test('an empty folder gives way to a checkout that turns up, and goes away; one 
     const late = makeRepo(f.home, 'late');
     git(late, 'remote', 'add', 'origin', f.other.git.url);
 
+    f.restart();
     expect((await f.place([f.other, f.notes])).folders).toEqual([
         { folderId: 'other', path: late, origin: 'found' },
         { folderId: 'notes', path: join(f.projects, 'Notes'), origin: 'placed' },
     ]);
     expect(f.paths()).toEqual([late, join(f.projects, 'Notes')]);
     expect(existsSync(join(f.projects, 'other'))).toBe(false);
+});
+
+test('the disk is walked once for a folder that is not there; later only the known folders are read', async () => {
+    const f = await placeFixture();
+    const empty = { folderId: 'other', path: join(f.projects, 'other'), origin: 'placed' as const };
+    await f.place([f.other]);
+    const late = makeRepo(f.home, 'late');
+    git(late, 'remote', 'add', 'origin', f.other.git.url);
+    expect((await f.place([f.other])).folders).toEqual([empty]);
+
+    // Another folder that is new to this machine is worth a walk, which serves this one too.
+    const known = await f.place([f.other, f.cloud]);
+    expect(known.folders).toEqual([
+        { folderId: 'other', path: late, origin: 'found' },
+        { folderId: 'cloud', path: f.repo, origin: 'found' },
+    ]);
+});
+
+test('a checkout the walk found is taken without another walk once the Space that has it is gone', async () => {
+    const f = await placeFixture();
+    const mine = f.h.ok('project.add', { name: 'Mine', folders: [f.repo, makeRepo(f.home, 'more')] }).project;
+    expect((await f.place([f.cloud])).folders[0]).toMatchObject({ origin: 'placed', candidates: [f.repo] });
+
+    f.h.ok('project.delete', { projectId: mine.id });
+    expect((await f.place([f.cloud])).folders).toEqual([{ folderId: 'cloud', path: f.repo, origin: 'found' }]);
+});
+
+test('a checkout that another Space brings to this machine is offered without a walk', async () => {
+    const f = await placeFixture();
+    await f.place([f.other]);
+    const late = makeRepo(f.home, 'late');
+    git(late, 'remote', 'add', 'origin', f.other.git.url);
+    f.h.ok('project.add', { name: 'Mine', folders: [late, makeRepo(f.home, 'more')] });
+
+    expect((await f.place([f.other])).folders).toEqual([
+        { folderId: 'other', path: join(f.projects, 'other'), origin: 'placed', candidates: [late] },
+    ]);
 });
 
 test('a folder the user took out of the Space stays out, also when another one is placed', async () => {

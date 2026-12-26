@@ -129,6 +129,9 @@ export interface SpaceFolderDiscoveryOptions {
     machineId?: string;
 }
 
+/** What the walk over the disk found for each folder since the daemon started, often nothing. Every request has its own `WorkerSpaceFolders`, so the answers go with the store. */
+const walked = new WeakMap<WorkerStore, Map<string, readonly string[]>>();
+
 export class WorkerSpaceFolders {
     constructor(
         private readonly services: Services,
@@ -174,10 +177,14 @@ export class WorkerSpaceFolders {
         return { folders };
     }
 
-    /** The checkouts of each folder's repository on this machine, by folder ID, the last used one first. Folders without a repository are not looked for. */
+    /**
+     * The checkouts of each folder's repository on this machine, by folder ID, the last used one first. Folders without a repository are not looked for. Without `walksHome` only the
+     * folders this machine knows already and `paths` are read, which takes no time.
+     */
     private async search(
         folders: WorkerSpaceFolderDiscoveryRequest['folders'],
-        signal?: AbortSignal
+        signal?: AbortSignal,
+        { walksHome = true, paths = [] }: { walksHome?: boolean; paths?: readonly string[] } = {}
     ): Promise<Map<string, string[]>> {
         const identities = new Map(
             folders.flatMap(folder => (folder.git ? [[folder.id, repositoryIdentity(folder.git.url)!] as const] : []))
@@ -203,6 +210,7 @@ export class WorkerSpaceFolders {
             found.set(repo.identity, candidates);
         };
         const knownRoots = new Set([
+            ...paths,
             ...this.worker.knownFolderRoots(),
             ...listProjects(this.services.store.db).flatMap(project => project.folders.map(folder => folder.path)),
         ]);
@@ -210,7 +218,7 @@ export class WorkerSpaceFolders {
             const path = await directory(root);
             if (path) await inspect(path);
         }
-        const home = await directory(this.options.home ?? homedir());
+        const home = walksHome ? await directory(this.options.home ?? homedir()) : undefined;
         const queue = home ? [{ path: home, depth: 0 }] : [];
         const deadline = Date.now() + (this.options.maxMilliseconds ?? 5000);
         let entries = 0;
@@ -399,8 +407,22 @@ export class WorkerSpaceFolders {
                     (link.origin === 'placed' && !isCloning(link.rootPath) && isEmptyFolder(link.rootPath) === true)
                 );
             });
-        // The search takes seconds, so it runs before the lock; what it says is checked again under it.
-        const found = await this.search(open(this.worker.folderLinks(backendId, spaceId)), signal);
+        const answers = walked.get(this.worker) ?? new Map<string, readonly string[]>();
+        walked.set(this.worker, answers);
+        const searchKey = ({ id, git }: (typeof input.folders)[number]) =>
+            JSON.stringify([backendId, spaceId, id, git && repositoryIdentity(git.url)]);
+        const placedIn = this.worker.projectOf(backendId, spaceId);
+        const isSetUp = Boolean(placedIn && getProject(this.services.store.db, placedIn));
+        const known = this.worker.folderLinks(backendId, spaceId);
+        const wanted = open(known);
+        const isSearched = (folder: (typeof input.folders)[number]) =>
+            isSetUp && known.some(link => link.folderId === folder.id) && answers.has(searchKey(folder));
+        // One walk over the disk is enough for a folder. A Space that was taken off this machine and comes back is looked for again.
+        const walksHome = wanted.some(folder => folder.git && !isSearched(folder));
+        // The walk takes seconds, so it runs before the lock; what it says is checked again under it.
+        const paths = wanted.flatMap(folder => answers.get(searchKey(folder)) ?? []);
+        const found = await this.search(wanted, signal, { walksHome, paths });
+        if (walksHome) for (const folder of wanted) answers.set(searchKey(folder), found.get(folder.id) ?? []);
 
         return withSpaceProvisionLock(backendId, machineId, spaceId, async () => {
             signal?.throwIfAborted();

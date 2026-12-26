@@ -582,6 +582,19 @@ it('says that it looks for a folder with nothing in it, until the device has ans
     await act(async () => answer());
     await vi.waitFor(() => expect(container.textContent).toContain(m.desktop_space_folders_not_cloned()));
     expect(container.textContent).not.toContain(m.desktop_space_folders_looking());
+
+    // Opened again, it says what it knows at once, while the device answers anew.
+    place.mockImplementation(() => new Promise(() => {}));
+    await act(async () => reactRoot.render(null));
+    await act(async () =>
+        reactRoot.render(
+            <RootStoreProvider value={root}>
+                <SpaceFoldersEditor root={root} project={project} />
+            </RootStoreProvider>
+        )
+    );
+    expect(container.textContent).toContain(m.desktop_space_folders_not_cloned());
+    expect(cloneIn('f_docs')?.disabled).toBe(false);
 });
 it('asks which copy to use when the device has several', async () => {
     const { attach } = await open({

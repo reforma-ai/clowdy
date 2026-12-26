@@ -27,6 +27,9 @@ export interface FolderSetupRow {
     failure?: CloneFailure;
 }
 
+/** What the devices answered last, so a window that opens again shows it at once and not a search. */
+const lastRows = new WeakMap<RootStore, Map<string, FolderSetupRow[]>>();
+
 /**
  * The folders of one Space on one device, for the window that edits them. Opening it gives every folder a place (`placeSpaceFolders`), so each row has a path from the start and a
  * change of one is saved as it is made. Local paths never go to the backend's folder catalog.
@@ -57,11 +60,33 @@ export class SpaceFolderSetup {
     ) {
         this.account = spaceFolderSetupAccount(connection);
         this.followsSelection = this.isSelectedSpace();
+        const last = lastRows.get(root)?.get(this.key);
+        const paths = new Set(root.spaceFolderDeviceProject(this, daemonId)?.folders.map(folder => folder.path));
+        // A folder that moved since then is not where the last answer says.
+        if (last?.every(row => !row.path || paths.has(row.path))) {
+            this.rows = last;
+            this.status = 'ready';
+        }
         makeAutoObservable<this, 'root' | 'connection' | 'transport'>(
             this,
             { root: false, connection: false, transport: false, rows: observableRef },
             { autoBind: true }
         );
+    }
+
+    private get key(): string {
+        return JSON.stringify([this.account, this.backendId, this.spaceId, this.daemonId]);
+    }
+
+    private remember(): void {
+        const answers = lastRows.get(this.root) ?? new Map<string, FolderSetupRow[]>();
+        lastRows.set(this.root, answers);
+        if (this.unpaired) answers.delete(this.key);
+        else
+            answers.set(
+                this.key,
+                this.rows.map(({ failure: _, ...row }) => row)
+            );
     }
 
     private isSelectedSpace(): boolean {
@@ -154,6 +179,7 @@ export class SpaceFolderSetup {
                     };
                 });
                 this.status = 'ready';
+                this.remember();
             });
         } catch (error) {
             if (!isLatest()) return;
@@ -169,7 +195,7 @@ export class SpaceFolderSetup {
         if (this.rows.some(row => row.failure)) this.rows = this.rows.map(row => ({ ...row, failure: undefined }));
     }
 
-    /** Looks again when the window gets the focus: a repository may have been cloned or moved outside the app. */
+    /** Reads again when the window gets the focus: a folder may have been filled, moved or removed outside the app. */
     refresh(): void {
         if (!this.busy && this.status !== 'loading') void this.load();
     }
