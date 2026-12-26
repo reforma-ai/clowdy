@@ -4487,7 +4487,7 @@
     "desktop_space_folders_unpaired": "Este equipo aún no está conectado a tu cuenta",
     "desktop_space_folders_pair": "Conectar este equipo",
     "desktop_space_setup_required": "Primero configura este Space en este equipo",
-    "desktop_space_not_here": "Sin configurar en este equipo",
+    "desktop_space_not_here": "Carpetas sin configurar en este equipo",
     "desktop_space_id_description": "Para la línea de comandos y el soporte",
     "desktop_space_update_failed": "No se pudo actualizar el Space. Comprueba tu acceso e inténtalo de nuevo.",
     "desktop_space_move_title": "¿Mover «{name}» a {organization}?",

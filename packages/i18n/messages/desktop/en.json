@@ -4485,7 +4485,7 @@
     "desktop_space_folders_unpaired": "This computer isn’t connected to your account yet",
     "desktop_space_folders_pair": "Connect this computer",
     "desktop_space_setup_required": "Set up this Space on this computer first",
-    "desktop_space_not_here": "Not set up on this computer",
+    "desktop_space_not_here": "Folders not set up on this computer",
     "desktop_space_id_description": "For the command line and support",
     "desktop_space_update_failed": "Couldn’t update the Space. Check your access and try again.",
     "desktop_space_move_title": "Move “{name}” to {organization}?",

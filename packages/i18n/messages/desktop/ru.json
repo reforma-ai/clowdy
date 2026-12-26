@@ -4637,7 +4637,7 @@
     "desktop_space_folders_unpaired": "Этот компьютер ещё не подключён к вашему аккаунту",
     "desktop_space_folders_pair": "Подключить этот компьютер",
     "desktop_space_setup_required": "Сначала настройте этот Space на этом компьютере",
-    "desktop_space_not_here": "Не настроен на этом компьютере",
+    "desktop_space_not_here": "Папки не настроены на этом компьютере",
     "desktop_space_id_description": "Для командной строки и поддержки",
     "desktop_space_update_failed": "Не удалось изменить Space. Проверьте доступ и попробуйте ещё раз.",
     "desktop_space_move_title": "Перенести «{name}» в {organization}?",
