@@ -46,14 +46,17 @@ export function folderLinksOf(dataDir: string, projectId: string): Map<string, S
 }
 
 /**
- * What a folder of a Space still needs here. `isRepository` is what git says of the path; an empty folder is never one, even when a repository is above it.
+ * What a folder of a Space still needs here. `isRepository` is what git says of the path; an empty folder is never one, even when a repository is above it, and neither is one that is
+ * still being cloned into.
  */
 export function folderSetupState(
     link: SpaceFolderLink | undefined,
     path: string,
-    isRepository: boolean
+    isRepository: boolean,
+    isCloning = false
 ): FolderSetupState | undefined {
     if (!link) return undefined;
+    if (link.gitUrl && isCloning) return { cloneUrl: link.gitUrl, cloning: true };
     const isEmpty = isEmptyFolder(path);
     if (link.gitUrl) {
         if (isEmpty === false && isRepository) return undefined;

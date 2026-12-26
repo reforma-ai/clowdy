@@ -750,9 +750,9 @@ export interface GitCloneRequest {
     moveAside?: true;
 }
 
-/** SSE messages from `POST /v1/git/clone`. `progress` is git's own line (`Receiving objects`) with its percent when it gave one. Closing the request cancels the clone and removes what it made. */
+/** SSE messages from `POST /v1/git/clone`. `progress` is git's own line (`Receiving objects`) with its percent when it gave one; `movedTo` is where the files that were in the folder went (`moveAside`). Closing the request cancels the clone and removes what it made. */
 export type GitCloneEvent =
-    | { type: 'progress'; label: string; percent?: number }
+    | { type: 'progress'; label: string; percent?: number; movedTo?: string }
     | { type: 'result'; path: string }
     | { type: 'error'; status: number; message: string; hint?: string };
 

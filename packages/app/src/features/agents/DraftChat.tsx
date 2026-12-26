@@ -16,6 +16,7 @@ import { dropDraft, hasDraftWords, newChatDraftKey, saveDraft } from '../chats/c
 import { pendingDraftSend, useDraftSending } from '../chats/draftSending';
 import { newChatDefaults, startingChoice } from '../chats/newChatDefaults';
 import { refreshFolderGit, useFolderGit } from '../openWith';
+import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog';
 import { currentPlace } from '../sidePanel/currentPlace';
 import { spaceClones } from '../spaceFolders/spaceClones';
 import { useFolderClone, useFolderSetupState } from '../spaceFolders/useFolderSetupState';
@@ -198,6 +199,8 @@ export function DraftChat({
     const placeTransport = usePlaceTransport({ projectId: project.id });
     const setupState = useFolderSetupState(placeTransport, project.id, targetFolderId);
     const clone = useFolderClone(placeTransport, project.id, target?.folder);
+    // A clone that this window started is waited for; one that something else started ends without telling.
+    const isCloning = spaceClones.isRunning(project.id, targetFolderId ?? '');
     const workspace = setupState
         ? undefined
         : (effectiveChoice(selected, repository) ??
@@ -260,7 +263,9 @@ export function DraftChat({
 
     // The branch or base for a new worktree comes from the Git listing. An existing checkout is validated by path.
     const waiting = setupState
-        ? undefined
+        ? setupState.cloning && !isCloning
+            ? m.desktop_settings_clone_pending()
+            : undefined
         : selected?.mode === 'new' && repository.status !== 'loading' && !effectiveChoice(selected, repository)
           ? "Couldn't use a new worktree in this folder"
           : selected !== null && selected.mode !== 'existing' && repository.status === 'loading'
@@ -504,10 +509,23 @@ export function DraftChat({
                                         })()}
                                     {target && placeReady && setupState && (
                                         <Text variant="sm" color="secondary">
-                                            {clone && !clone.hasFiles
-                                                ? m.desktop_space_folders_clones_first()
-                                                : m.desktop_conversation_not_a_repository()}
+                                            {!clone
+                                                ? m.desktop_conversation_not_a_repository()
+                                                : clone.hasFiles
+                                                  ? m.desktop_space_folders_starts_without_clone()
+                                                  : isCloning || clone.cloning
+                                                    ? m.desktop_settings_clone_pending()
+                                                    : m.desktop_space_folders_clones_first()}
                                         </Text>
+                                    )}
+                                    {target && placeReady && clone?.hasFiles && (
+                                        <Button
+                                            variant="inline"
+                                            size="sm"
+                                            onPress={() => openSpaceFoldersDialog({ root, project: project.project })}
+                                        >
+                                            {m.desktop_settings_edit_space_folders_action()}
+                                        </Button>
                                     )}
                                     {target && placeReady && !setupState && (
                                         <WorkspaceChips

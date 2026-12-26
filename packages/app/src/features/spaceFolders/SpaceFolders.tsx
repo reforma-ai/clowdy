@@ -99,10 +99,14 @@ function folderPicker(setup: SpaceFolderSetup, picked: (path: string) => void): 
     return undefined;
 }
 
+/** What the relay, and a machine behind it, answer to a request they are too old to know. It is an ordinary refusal, told apart by its words alone. */
+const UNKNOWN_REQUEST = /^This (?:daemon request is not supported|machine does not support this daemon request)$/;
+
 /** Why the folders of a Space could not get their places on a device. */
 export function placementFailure(root: RootStore, error: unknown, daemonId = root.daemons.primaryId): string {
     if (daemonId !== root.daemons.primaryId && error instanceof TransportError) {
         const device = root.daemonLabel(daemonId);
+        if (UNKNOWN_REQUEST.test(error.message)) return m.desktop_space_folders_update_device({ device });
         switch (error.status) {
             case 501:
                 return m.desktop_space_folders_update_device({ device });
@@ -138,7 +142,7 @@ export const FolderSetupDetails = observer(function FolderSetupDetails({
     if (job) return <CloneProgress job={job} />;
 
     const state = view?.setup;
-    const failure = row.failure ?? (clone && spaceClones.failureOf(clone.projectId, clone.folderId));
+    const failure = row.failure ?? (clone && spaceClones.failureOf(clone));
     const gitMissing =
         Boolean(state?.cloneUrl) && setup.root.githubFor(setup.transport).setup?.git?.installed === false;
     const error = failure
@@ -153,13 +157,17 @@ export const FolderSetupDetails = observer(function FolderSetupDetails({
             : m.desktop_space_folders_not_on_device()
         : !state
           ? undefined
-          : row.candidates.length > 1
-            ? m.desktop_space_folders_several_found()
-            : state.hasFiles
-              ? m.desktop_space_folders_has_files()
-              : state.cloneUrl
-                ? m.desktop_space_folders_not_cloned()
-                : m.desktop_space_folders_needs_files();
+          : state.cloning
+            ? m.desktop_settings_clone_pending()
+            : row.candidates.length > 0
+              ? row.candidates.length > 1
+                  ? m.desktop_space_folders_several_found()
+                  : m.desktop_space_folders_used_elsewhere()
+              : state.hasFiles
+                ? m.desktop_space_folders_has_files()
+                : state.cloneUrl
+                  ? m.desktop_space_folders_not_cloned()
+                  : m.desktop_space_folders_needs_files();
 
     return (
         <>
@@ -194,7 +202,10 @@ export const FolderSetupDetails = observer(function FolderSetupDetails({
                         size="sm"
                         variant="bordered"
                         isDisabled={setup.busy || gitMissing}
-                        onPress={() => void spaceClones.clone({ ...clone, moveAside: true })}
+                        onPress={() => {
+                            setup.forgetFailures();
+                            void spaceClones.clone({ ...clone, moveAside: true });
+                        }}
                     >
                         {m.desktop_space_folders_move_aside()}
                     </Button>
@@ -226,7 +237,7 @@ export const FolderSetupActions = observer(function FolderSetupActions({
         );
 
     const isReady = Boolean(view && !view.setup && !view.missing);
-    const blocked = isDisabled || setup.busy || setup.unpaired;
+    const blocked = isDisabled || setup.busy || setup.unpaired || Boolean(view?.setup?.cloning);
     const previousPath = view?.folder.path;
     const pick = folderPicker(setup, path => {
         if (setup.isCurrent() && path !== previousPath)
@@ -250,7 +261,15 @@ export const FolderSetupActions = observer(function FolderSetupActions({
                 </Button>
             )}
             {clone && !view?.setup?.hasFiles && (
-                <Button size="sm" data-folder-setup isDisabled={blocked} onPress={() => void spaceClones.clone(clone)}>
+                <Button
+                    size="sm"
+                    data-folder-setup
+                    isDisabled={blocked}
+                    onPress={() => {
+                        setup.forgetFailures();
+                        void spaceClones.clone(clone);
+                    }}
+                >
                     {m.desktop_settings_clone_submit()}
                 </Button>
             )}
@@ -268,7 +287,7 @@ export const FolderCandidates = observer(function FolderCandidates({
     setup: SpaceFolderSetup;
     view?: FolderView;
 }) {
-    if ((view && !view.setup) || row.candidates.length < 2) return null;
+    if ((view && !view.setup) || view?.setup?.cloning || !row.candidates.length) return null;
     return (
         <Select
             aria-label={m.desktop_space_folders_choose_path()}

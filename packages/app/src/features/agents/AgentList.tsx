@@ -871,13 +871,12 @@ export function AgentList({
     for (const list of archivedByCard.values()) list.sort((a, b) => b.archivedAt - a.archivedAt);
     const showDeviceHeader = (binding: DaemonProjectBinding) => Boolean(root.cloudOnly) || !binding.isLocal;
     const needsSetup = (binding: DaemonProjectBinding, folderId: FolderId) => {
-        const info = binding.isLocal
-            ? (infoByDaemon?.get(binding.daemonId) ?? projectInfo)
-            : infoByDaemon?.get(binding.daemonId);
-        return (
-            spaceClones.isRunning(binding.project.id, folderId) ||
-            Boolean(info?.folders.find(folder => folder.folderId === folderId)?.setup)
-        );
+        // Another device is set up in the folders window, and says nothing of what is missing here.
+        if (!binding.isLocal) return undefined;
+        const info = infoByDaemon?.get(binding.daemonId) ?? projectInfo;
+        const setup = info?.folders.find(folder => folder.folderId === folderId)?.setup;
+        const isCloning = spaceClones.isRunning(binding.project.id, folderId) || Boolean(setup?.cloning);
+        return setup || isCloning ? { isCloning } : undefined;
     };
     const loadedDevices: DeviceSection[] = [];
     const deviceDrafts = new Set<NewChatDraft>();
@@ -1018,18 +1017,19 @@ export function AgentList({
             totalSimpleRows += simpleRowEntries.length;
             const names = folderNames(bFolders);
             bEntries = [
-                ...(binding.isLocal ? bFolders : []).flatMap((folder, index) =>
-                    needsSetup(binding, folder.id)
+                ...bFolders.flatMap((folder, index) => {
+                    const setup = needsSetup(binding, folder.id);
+                    return setup
                         ? [
                               {
                                   kind: 'setup' as const,
                                   key: `${SETUP_PREFIX}${folder.id}`,
                                   name: names[index] ?? folder.path,
-                                  isCloning: spaceClones.isRunning(bState.id, folder.id),
+                                  isCloning: setup.isCloning,
                               },
                           ]
-                        : []
-                ),
+                        : [];
+                }),
                 ...bDrafts.map(draft => ({ kind: 'draft' as const, draft })),
                 ...simpleRowEntries,
             ];
@@ -1428,11 +1428,7 @@ export function AgentList({
                     }
                   : undefined;
         if (entry?.kind === 'setup' || (place?.binding && needsSetup(place.binding, place.folderId))) {
-            openSpaceFoldersDialog({
-                root,
-                project: project.project,
-                ...(place?.binding && !place.binding.isLocal && { initialDaemonId: place.binding.daemonId }),
-            });
+            openSpaceFoldersDialog({ root, project: project.project });
             return;
         }
         if (entry?.kind === 'group' || entry?.kind === 'worktree') {

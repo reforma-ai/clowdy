@@ -89,7 +89,9 @@ export class WorkspaceProvisioner {
     constructor(
         managedRoot: string,
         private readonly links: readonly FolderLink[] = [],
-        private readonly clone?: (cwd: string, url: string, destination: string) => Promise<void>
+        private readonly clone?: (cwd: string, url: string, destination: string) => Promise<void>,
+        /** Keeps everything else out of a linked folder while it is cloned into; the answer lets it go. */
+        private readonly reserve: (path: string) => () => void = () => () => undefined
     ) {
         if (!isAbsolute(managedRoot)) throw new ProvisionError('invalid', 'Managed root must be absolute');
         this.root = resolve(managedRoot);
@@ -206,14 +208,19 @@ export class WorkspaceProvisioner {
                 throw new ProvisionError('invalid', 'Linked root is not a folder');
             // A folder of the Space that has no files here yet is an empty one. Git takes away what it made when it fails.
             if (folder.git && hasOnlyJunk(await readdir(rootPath))) {
-                clearJunk(rootPath);
-                if (this.clone) await this.clone(rootPath, folder.git.url, rootPath);
-                else
-                    await this.git(
-                        rootPath,
-                        ['clone', '--', folder.git.url, rootPath],
-                        'Git could not clone this repository on this machine'
-                    );
+                const release = this.reserve(rootPath);
+                try {
+                    clearJunk(rootPath);
+                    if (this.clone) await this.clone(rootPath, folder.git.url, rootPath);
+                    else
+                        await this.git(
+                            rootPath,
+                            ['clone', '--', folder.git.url, rootPath],
+                            'Git could not clone this repository on this machine'
+                        );
+                } finally {
+                    release();
+                }
             }
         } else {
             if (!folder.git) throw new ProvisionError('unmapped', 'This folder needs an explicit machine mapping');

@@ -22,8 +22,16 @@ import { Backends } from '../backends/backendsStore';
 import { CLOUD_IN, mockBackends, ok, refused } from '../backends/testing';
 import { press } from '../remote/testing';
 import { SpaceFoldersEditor } from '../settings/projects/SpaceFoldersEditor';
+import { placementFailure } from './SpaceFolders';
+import { SpaceClones } from './spaceClones';
 
-import type { BackendFolder, WorkerSpaceFolderPlace, WorkerSpaceFolderPlaceRequest } from '@clowdy/protocol';
+import type {
+    BackendFolder,
+    FolderId,
+    ProjectId,
+    WorkerSpaceFolderPlace,
+    WorkerSpaceFolderPlaceRequest,
+} from '@clowdy/protocol';
 import type { Editor } from '@tiptap/core';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -63,6 +71,8 @@ async function open(
         places?: Record<string, Partial<WorkerSpaceFolderPlace>>;
         /** Refuses to place the folders this many times. */
         refusals?: number;
+        /** What this computer is connected to cannot be read. */
+        failedWorker?: boolean;
         shell?: boolean;
         transport?: import('../../daemon/transport').Transport;
         connectionUrl?: string;
@@ -90,6 +100,7 @@ async function open(
         'GET /v1/teams': ok([{ id: 'team', name: 'Team', role: 'admin' }]),
         'GET /v1/machines': ok([]),
     });
+    if (options.failedWorker) vi.spyOn(transport, 'getBackendWorker').mockRejectedValue(new Error('No answer'));
     const started = backends.start(bridge, transport);
     stop = started.stop;
     await started.loaded;
@@ -317,6 +328,77 @@ it('cancels one clone from its row and leaves the other running', async () => {
     }).toEqual({ aborted: [true, false], alert: null, docs: true });
     await held.finish(DOCS);
     await vi.waitFor(() => expect(byLabel(m.common_cancel(), row('f_docs'))).toBeNull(), 5000);
+});
+it('starts a clone again that was cancelled while it waited for its turn, once', async () => {
+    const { transport } = await open({ folders: [] });
+    const clones = new SpaceClones();
+    const clone = vi.spyOn(transport, 'cloneGit');
+    const held = heldClones(clone);
+    const item = (name: string) => ({
+        transport,
+        projectId: 'p-queue' as ProjectId,
+        folderId: name as FolderId,
+        name,
+        url: `https://example.com/org/${name}.git`,
+        path: `/Users/dev/Clowdy/Projects/${name}`,
+    });
+    const items = ['a', 'b', 'c', 'd'].map(item);
+    const last = items[3]!;
+    const isRunning = () => clones.isRunning(last.projectId, last.folderId);
+    const first = clones.cloneAll(items);
+    clones.cancel(last.projectId, last.folderId);
+    expect(isRunning()).toBe(false);
+    const again = clones.clone(last);
+    await vi.waitFor(() => expect(clone).toHaveBeenCalledTimes(4));
+    for (const { path } of items.slice(0, 3)) await held.finish(path);
+    expect(await first).toEqual([true, true, true, false]);
+    // The first start is over, and the clone of the second one is not touched by it.
+    expect({ calls: clone.mock.calls.length, isRunning: isRunning() }).toEqual({ calls: 4, isRunning: true });
+    await held.finish(last.path);
+    expect(await again).toBe(true);
+    expect(isRunning()).toBe(false);
+}, 20_000);
+it('leaves a folder alone that something else on the device clones', async () => {
+    const { transport } = await open({ folders: [folders[0]!] });
+    const info = transport.getProjectsInfo.bind(transport);
+    vi.spyOn(transport, 'getProjectsInfo').mockImplementation(async id =>
+        (await info(id)).map(project => ({
+            ...project,
+            folders: project.folders.map(folder => ({
+                ...folder,
+                ...(folder.setup && { setup: { ...folder.setup, cloning: true as const } }),
+            })),
+        }))
+    );
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    await vi.waitFor(() => expect(row('f_app').textContent).toContain(m.desktop_settings_clone_pending()));
+    expect({ clone: cloneIn('f_app')?.disabled, all: cloneAll() }).toEqual({ clone: true, all: null });
+});
+it('offers the copy another Space works in, and a clone beside it', async () => {
+    await open({ folders: [folders[1]!], places: { f_docs: { candidates: ['/one/docs'] } } });
+    await vi.waitFor(() => expect(row('f_docs')?.querySelector('[aria-haspopup="listbox"]')).not.toBeNull());
+    expect({
+        note: row('f_docs').textContent?.includes(m.desktop_space_folders_used_elsewhere()),
+        clone: cloneIn('f_docs')?.disabled,
+    }).toEqual({ note: true, clone: false });
+});
+it.each([
+    ['This daemon request is not supported', true],
+    ['This machine does not support this daemon request', true],
+    ['The disk is full', false],
+])('asks to update a device that is too old to place folders: %s', async (message, isOld) => {
+    await open({ folders: [] });
+    const failure = placementFailure(root, new TransportError(message, 400), 'other-device');
+    const update = m.desktop_space_folders_update_device({ device: root.daemonLabel('other-device') });
+    expect(failure).toBe(isOld ? update : message);
+});
+it('says that the state of this computer could not be read, and reads it again when asked', async () => {
+    const { backends, place } = await open({ shell: true, failedWorker: true });
+    await vi.waitFor(() => expect(container.textContent).toContain(m.desktop_space_folders_read_failed()));
+    expect({ status: backends.workerStatus, place: place.mock.calls.length }).toEqual({ status: 'failed', place: 0 });
+    vi.mocked(root.transport.getBackendWorker).mockRestore();
+    await press(byLabel(m.common_retry(), container));
+    await vi.waitFor(() => expect(root.selectedProject?.backendOnly).toBe(false));
 });
 it('says that other files are in the way and moves them aside only when asked', async () => {
     const { transport, clone } = await open({ folders: [folders[0]!] });

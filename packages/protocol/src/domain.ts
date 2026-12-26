@@ -716,6 +716,8 @@ export interface FolderSetupState {
     cloneUrl?: string;
     /** The folder has other files in it, which a clone has to move aside first (`GitCloneRequest.moveAside`). */
     hasFiles?: true;
+    /** It is being cloned into the folder now, by whoever asked: nothing works in it until that ends. */
+    cloning?: true;
 }
 
 /** What `GET /v1/projects/info` reads of one workspace (a worktree a chat works in, or a new-chat page opened): whether it is there and the branch it has checked out now. */

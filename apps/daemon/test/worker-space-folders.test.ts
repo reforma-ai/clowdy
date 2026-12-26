@@ -515,6 +515,19 @@ test('placing offers several checkouts instead of taking one, and never uses a f
     ]);
 });
 
+test('a checkout another Space works in is offered and never taken by itself', async () => {
+    const f = await placeFixture();
+    f.h.ok('project.add', { name: 'Mine', folders: [f.repo] });
+
+    expect((await f.place([f.cloud])).folders).toEqual([
+        { folderId: 'cloud', path: join(f.projects, 'repo'), origin: 'placed', candidates: [f.repo] },
+    ]);
+    // The other copy is nobody's, so there is nothing to ask.
+    const free = makeRepo(f.home, 'separate');
+    git(free, 'remote', 'add', 'origin', source.url);
+    expect((await f.place([f.cloud])).folders).toEqual([{ folderId: 'cloud', path: free, origin: 'found' }]);
+});
+
 test('an empty folder gives way to a checkout that turns up, and goes away; one with files stays', async () => {
     const f = await placeFixture();
     await f.place([f.other, f.notes]);
@@ -606,6 +619,9 @@ test('the state of a folder says what it still needs', async () => {
     writeFileSync(join(f.projects, 'Notes', 'x'), '');
     expect(state('other')).toEqual({ cloneUrl: f.other.git.url, hasFiles: true });
     expect(state('notes')).toBeUndefined();
+    // Git makes the repository first and fills it after: until it is done the folder is not ready.
+    const link = f.worker.folderLinks('backend', 'space').find(item => item.folderId === 'cloud')!;
+    expect(folderSetupState(link, link.rootPath, true, true)).toEqual({ cloneUrl: f.cloud.git.url, cloning: true });
 });
 
 test('a remote run clones into the empty folder of the Space', async () => {

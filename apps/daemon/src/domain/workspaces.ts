@@ -14,8 +14,8 @@ import {
 import { getWorkspaceOwner, sameChatOwner } from '../actor';
 import { chatIsBeingEmptied, readWorktreeStart } from '../db/appSettings';
 import { getChat, listChats } from '../db/chats';
-import { getProject } from '../db/projects';
-import { getRunWork } from '../db/runs';
+import { getProject, listProjects } from '../db/projects';
+import { getRunWork, listActiveRuns } from '../db/runs';
 import {
     chatsOfWorkspace,
     deleteWorkspace,
@@ -45,6 +45,7 @@ import type {
     CreatedWorktree,
     Project,
     ProjectFolder,
+    Run,
     StreamItemBody,
 } from '@clowdy/protocol';
 import type { ChatOwner } from '../actor';
@@ -226,6 +227,58 @@ export function assertWorkspaceAvailable(store: Store, path: string): void {
     ) {
         throw conflict('The worktree is being removed');
     }
+}
+
+/** The folders a repository is being cloned into. What is in one belongs to the clone, which takes all of it away when it fails, so nothing else may work there until it ends. */
+const clonePlaces = new WeakMap<Store, Set<string>>();
+
+/** Whether `path` is a folder that is being cloned into, or is inside one. */
+export function isBeingCloned(store: Store, path: string): boolean {
+    return [...(clonePlaces.get(store) ?? [])].some(place => reserves(place, path));
+}
+
+/** For whatever starts to work in a folder. One that is only added to a Space may still be cloned into. */
+export function assertNotBeingCloned(store: Store, path: string): void {
+    if (isBeingCloned(store, path)) throw conflict('The repository is still being cloned into this folder');
+}
+
+/** Where a run works: where its last turn did, else the worktree of its chat, else the folder of the chat. */
+export function runPlace(store: Store, run: Pick<Run, 'projectId' | 'chatId'>, cwd?: string): string | undefined {
+    if (cwd !== undefined) return cwd;
+    const chat = run.chatId === undefined ? undefined : getChat(store.db, run.chatId);
+    const project = getProject(store.db, run.projectId);
+
+    return (
+        chat?.workspace?.path ??
+        (project && (project.folders.find(folder => folder.id === chat?.folderId) ?? mainFolder(project)).path)
+    );
+}
+
+/**
+ * Takes a folder for a clone until the answer is called. An agent that works in it refuses the clone; with `movesAside`, so does a folder of a Space or a worktree inside it, whose
+ * path would change.
+ */
+export function reserveClone(store: Store, path: string, { movesAside = false } = {}): () => void {
+    assertWorkspaceAvailable(store, path);
+    const place = placeOf(path);
+
+    for (const run of listActiveRuns(store.db)) {
+        const cwd = runPlace(store, run, getRunWork(store.db, run.id).cwd);
+        if (cwd !== undefined && reserves(place, cwd)) throw conflict(`An agent is working in ${path}. Stop it first`);
+    }
+
+    if (movesAside) {
+        const inside = listProjects(store.db)
+            .flatMap(project => [...project.folders, ...listWorkspacesOfProject(store.db, project.id)])
+            .find(item => isBelow(place, placeOf(item.path)));
+        if (inside) throw conflict(`${path} can't be moved: ${inside.path} is in it`);
+    }
+
+    const places = clonePlaces.get(store) ?? new Set();
+    places.add(place);
+    clonePlaces.set(store, places);
+
+    return () => void places.delete(place);
 }
 
 /** Why the chat may not be touched: its archived tree is being deleted, or it is, or its worktree is, being removed. */

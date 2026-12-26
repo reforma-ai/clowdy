@@ -164,6 +164,11 @@ export class SpaceFolderSetup {
         }
     }
 
+    /** A clone that starts makes what went wrong before out of date. */
+    forgetFailures(): void {
+        if (this.rows.some(row => row.failure)) this.rows = this.rows.map(row => ({ ...row, failure: undefined }));
+    }
+
     /** Looks again when the window gets the focus: a repository may have been cloned or moved outside the app. */
     refresh(): void {
         if (!this.busy && this.status !== 'loading') void this.load();

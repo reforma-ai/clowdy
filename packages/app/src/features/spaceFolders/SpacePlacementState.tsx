@@ -23,9 +23,10 @@ export const SpacePlacementState = observer(function SpacePlacementState({
     const root = useRootStore();
     const placements = spacePlacementsOf(root);
     const placement = placements.of(space);
-    const { obstacle } = placements;
+    const { obstacle, unreadable } = placements;
+    const failure = unreadable ?? (placement?.status === 'failed' ? placement.error : undefined);
 
-    if (placement?.status !== 'failed' && !obstacle) return <ScreenLoader label={m.desktop_space_folders_placing()} />;
+    if (!failure && !obstacle) return <ScreenLoader label={m.desktop_space_folders_placing()} />;
 
     return (
         <PanelEmptyState
@@ -36,7 +37,7 @@ export const SpacePlacementState = observer(function SpacePlacementState({
                       ? m.desktop_space_folders_empty()
                       : m.desktop_space_folders_place_failed()
             }
-            description={!obstacle && placement?.status === 'failed' ? placement.error : undefined}
+            description={obstacle ? undefined : failure}
             action={
                 <Box direction="row" justify="center" gap="sm" wrap>
                     {!obstacle && (

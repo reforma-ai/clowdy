@@ -404,7 +404,7 @@ describe('POST /v1/git/clone', () => {
 
     test('moves the files of a folder aside when asked, puts them back when the clone fails, and never moves a repository', async () => {
         const h = await start();
-        const dir = tempDir('git-clone');
+        const dir = realpathSync(tempDir('git-clone'));
         const full = join(dir, 'full');
         const send = async (url: string) => {
             const body = JSON.stringify({ url, path: full, moveAside: true });
@@ -421,6 +421,17 @@ describe('POST /v1/git/clone', () => {
         expect(await send(origin())).toMatchObject({ type: 'result' });
         expect(readdirSync(dir).sort()).toEqual(['full', 'full-old']);
         expect(readdirSync(join(dir, 'full-old'))).toEqual(['x.txt']);
+
+        // A folder that holds the folder of a Space keeps its place.
+        const outer = join(dir, 'outer');
+        mkdirSync(join(outer, 'inner'), { recursive: true });
+        h.ok('project.add', { name: 'Inner', folders: [join(outer, 'inner')] });
+        const body = JSON.stringify({ url: origin(), path: outer, moveAside: true });
+        expect(last(eventsOf(await (await h.fetch('/v1/git/clone', { method: 'POST', body })).text()))).toEqual({
+            type: 'error',
+            status: 409,
+            message: `${outer} can't be moved: ${join(outer, 'inner')} is in it`,
+        });
 
         expect(await send(origin())).toEqual({
             type: 'error',
@@ -544,6 +555,31 @@ describe('POST /v1/git/clone', () => {
 
             await waitFor(() => !alive(pid), 'the remote side of the clone to be gone');
         };
+
+        test('lets no agent start in the folder until it ends', async () => {
+            const path = join(realpathSync(tempDir('git-clone')), 'app');
+            mkdirSync(path);
+            const { h, hold, response, close } = await running(path);
+            const project = h.ok('project.add', { name: 'App', folders: [path] }).project;
+            const { chat } = h.ok('chat.create', { projectId: project.id });
+            const send = () => h.send('chat.send', { chatId: chat.id, text: 'hello' });
+
+            try {
+                expect(send()).toMatchObject({ ok: false, error: { code: 'conflict' } });
+            } finally {
+                close();
+                hold.release();
+                await response.catch(() => undefined);
+            }
+
+            await waitFor(() => h.daemon.services.gitClone.activePaths.length === 0, 'the clone to be gone');
+            expect(readdirSync(path)).toEqual([]);
+            expect(send()).toMatchObject({ ok: true });
+            // And the other way round: an agent works there now, so nothing is cloned over it.
+            expect(await clone(h, `file://${origin()}`, path)).toEqual([
+                { type: 'error', status: 409, message: `An agent is working in ${path}. Stop it first` },
+            ]);
+        });
 
         test('refuses to trash a space folder with a clone running inside it', async () => {
             const dir = tempDir('git-clone');

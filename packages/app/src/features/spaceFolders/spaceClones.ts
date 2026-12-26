@@ -29,6 +29,7 @@ interface Running {
     job?: CloneJob;
     isCancelled?: boolean;
     done: Promise<boolean>;
+    finish: (made: boolean) => void;
 }
 
 const AT_ONCE = 3;
@@ -41,7 +42,7 @@ const keyOf = (projectId: ProjectId, folderId: FolderId) => `${projectId}/${fold
  */
 export class SpaceClones {
     private readonly running = observable.map<string, Running>({}, { deep: false });
-    private readonly failures = observable.map<string, CloneFailure>({}, { deep: false });
+    private readonly failures = observable.map<string, CloneFailure & { path: string }>({}, { deep: false });
 
     constructor() {
         makeAutoObservable(this, {}, { autoBind: true });
@@ -55,8 +56,10 @@ export class SpaceClones {
         return this.running.get(keyOf(projectId, folderId))?.job;
     }
 
-    failureOf(projectId: ProjectId, folderId: FolderId): CloneFailure | undefined {
-        return this.failures.get(keyOf(projectId, folderId));
+    /** Why the last clone of a folder failed; nothing once the folder is somewhere else. */
+    failureOf({ projectId, folderId, path }: FolderClone): CloneFailure | undefined {
+        const failure = this.failures.get(keyOf(projectId, folderId));
+        return failure?.path === path ? failure : undefined;
     }
 
     cancel(projectId: ProjectId, folderId: FolderId): void {
@@ -65,7 +68,10 @@ export class SpaceClones {
         if (!entry) return;
         entry.isCancelled = true;
         if (entry.job) entry.job.cancel();
-        else this.running.delete(key);
+        else {
+            this.running.delete(key);
+            entry.finish(false);
+        }
     }
 
     /** Clones one folder, or waits for its clone that runs already. Answers whether the repository is there. */
@@ -85,16 +91,20 @@ export class SpaceClones {
 
     private start(items: readonly FolderClone[]): void {
         const queue = [...items];
-        const waiting = new Map<FolderClone, (made: boolean) => void>();
+        /** The entries of this start: a folder whose clone was cancelled while it waited may have been started again since. */
+        const entries = new Map<FolderClone, Running>();
         const failed: { item: FolderClone; failure: CloneFailure }[] = [];
         const active = new Map<FolderClone, CloneJob>();
-        const made: string[] = [];
+        const made: { path: string; movedTo?: string }[] = [];
         let ended = 0;
 
         for (const item of items) {
             const key = keyOf(item.projectId, item.folderId);
             this.failures.delete(key);
-            this.running.set(key, { done: new Promise(resolve => waiting.set(item, resolve)) });
+            const { promise: done, resolve: finish } = Promise.withResolvers<boolean>();
+            const entry: Running = { done, finish };
+            entries.set(item, entry);
+            this.running.set(key, entry);
         }
 
         const progress = toast.progress({
@@ -113,7 +123,10 @@ export class SpaceClones {
             cancel: {
                 label: m.common_cancel(),
                 onPress: () => {
-                    for (const item of items) this.cancel(item.projectId, item.folderId);
+                    for (const item of items) {
+                        const key = keyOf(item.projectId, item.folderId);
+                        if (this.running.get(key) === entries.get(item)) this.cancel(item.projectId, item.folderId);
+                    }
                 },
             },
         });
@@ -127,17 +140,19 @@ export class SpaceClones {
         const run = async (item: FolderClone) => {
             const { projectId, folderId, transport } = item;
             const key = keyOf(projectId, folderId);
-            const entry = this.running.get(key);
+            const entry = entries.get(item)!;
             let path: string | undefined;
 
-            if (entry && !entry.isCancelled) {
+            if (!entry.isCancelled) {
                 const job = new CloneJob(
                     transport,
                     { url: item.url, path: item.path, ...(item.moveAside && { moveAside: true as const }) },
                     { isQuiet: true }
                 );
                 active.set(item, job);
-                runInAction(() => this.running.set(key, { ...entry, job }));
+                const started = { ...entry, job };
+                entries.set(item, started);
+                runInAction(() => this.running.set(key, started));
                 const stop = job.subscribe(show);
                 path = await job.result;
                 stop();
@@ -145,9 +160,9 @@ export class SpaceClones {
                 const { failure } = job;
                 if (failure) {
                     failed.push({ item, failure });
-                    runInAction(() => this.failures.set(key, failure));
+                    runInAction(() => this.failures.set(key, { ...failure, path: item.path }));
                 }
-                if (path !== undefined) made.push(path);
+                if (path !== undefined) made.push({ path, movedTo: job.movedTo });
                 // The folder says what it needs until it is read again, so the clone shows as running until then.
                 await projectsInfoOf(transport).refreshProject(projectId, { coalesce: false });
                 gitFactsOf(transport).refresh({ projectId, folderId });
@@ -155,8 +170,10 @@ export class SpaceClones {
             }
             ended++;
             show();
-            runInAction(() => this.running.delete(key));
-            waiting.get(item)?.(path !== undefined);
+            runInAction(() => {
+                if (this.running.get(key) === entries.get(item)) this.running.delete(key);
+            });
+            entry.finish(path !== undefined);
         };
         const work = async () => {
             for (let item = queue.shift(); item; item = queue.shift()) await run(item);
@@ -164,13 +181,18 @@ export class SpaceClones {
 
         void Promise.all(Array.from({ length: Math.min(AT_ONCE, items.length) }, work)).then(() => {
             progress.close();
+            const moved = made.flatMap(({ movedTo }) => movedTo ?? []);
             if (made.length)
                 toast.success({
                     title:
                         made.length === 1
                             ? m.desktop_settings_clone_succeeded()
                             : m.desktop_space_folders_cloned({ count: made.length }),
-                    message: made.length === 1 ? made[0] : undefined,
+                    message: moved.length
+                        ? m.desktop_space_folders_moved_to({ path: moved.join(', ') })
+                        : made.length === 1
+                          ? made[0]!.path
+                          : undefined,
                 });
             for (const { item, failure } of failed) {
                 if (items.length === 1 && gitHubAccessDetails(failure.details))

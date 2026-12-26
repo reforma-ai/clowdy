@@ -4631,6 +4631,9 @@
         }
     ],
     "desktop_space_folders_several_found": "Найдена в нескольких местах, выберите одно",
+    "desktop_space_folders_moved_to": "Остальные файлы теперь в {path}",
+    "desktop_space_folders_used_elsewhere": "Копия этого репозитория уже есть в другом спейсе. Выберите её или клонируйте новую.",
+    "desktop_space_folders_starts_without_clone": "В папке есть другие файлы, поэтому репозиторий не клонирован",
     "desktop_space_folders_unpaired": "Этот компьютер ещё не подключён к вашему аккаунту",
     "desktop_space_folders_pair": "Подключить этот компьютер",
     "desktop_space_setup_required": "Сначала настройте этот Space на этом компьютере",

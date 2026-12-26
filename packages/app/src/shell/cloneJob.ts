@@ -36,6 +36,8 @@ export interface CloneProgress {
  */
 export class CloneJob {
     failure?: CloneFailure;
+    /** Where the daemon moved the files that were in the folder (`moveAside`). */
+    movedTo?: string;
     readonly url: string;
     /** Where the repository is cloned to, as the daemon said before the clone: the real folder may be written differently (`result`). */
     readonly path: string;
@@ -96,6 +98,8 @@ export class CloneJob {
                 next => {
                     const percent =
                         next.percent === undefined ? undefined : Math.min(100, Math.max(0, Math.round(next.percent)));
+
+                    if (next.movedTo) this.movedTo = next.movedTo;
 
                     this.#progress = { label: next.label, ...(percent !== undefined && { percent }) };
                     progress?.update(percent ?? null);

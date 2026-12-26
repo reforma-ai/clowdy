@@ -394,6 +394,11 @@ export class WorkerSpaceFolders {
             const project = projectId ? getProject(this.services.store.db, projectId) : undefined;
             const matched = await this.match(input, links, project);
             const movable = new Set(open(links).map(folder => folder.id));
+            /** The folders this Space has already: another copy of the same repository is no choice for its other folders. */
+            const own = new Set([
+                ...links.map(link => realPath(link.rootPath)),
+                ...(project?.folders ?? []).map(({ path }) => realPath(path)),
+            ]);
             const taken = new Set([
                 ...this.worker.knownFolderRoots().map(realPath),
                 ...listProjects(this.services.store.db).flatMap(item => item.folders.map(({ path }) => realPath(path))),
@@ -407,11 +412,13 @@ export class WorkerSpaceFolders {
             for (const folder of input.folders) {
                 const gitUrl = folder.git?.url ?? null;
                 const link = links.find(item => item.folderId === folder.id);
-                const own = link && realPath(link.rootPath);
+                const linked = link && realPath(link.rootPath);
                 const path = matched.get(folder.id);
-                const candidates = (found.get(folder.id) ?? []).filter(item => !taken.has(item));
-                const only = candidates.length === 1 ? candidates[0] : undefined;
-                const choices = candidates.length > 1 && { candidates };
+                // A copy that another Space works in is offered and never taken without asking.
+                const candidates = (found.get(folder.id) ?? []).filter(item => !own.has(item));
+                const free = candidates.filter(item => !taken.has(item));
+                const only = free.length === 1 ? free[0] : undefined;
+                const choices = !only && candidates.length > 0 && { candidates };
                 const origin = link?.origin && { origin: link.origin };
 
                 if (path !== undefined) {
@@ -419,9 +426,10 @@ export class WorkerSpaceFolders {
                     if (link && movable.has(folder.id) && only) {
                         moved.push({ ...folder, path: only, origin: 'found' });
                         taken.add(only);
+                        own.add(only);
                     }
                     // The repository of a link follows the Space, and a link follows a folder the user moved by other means. A folder that is gone gets one, to clone it again.
-                    else if (link ? link.gitUrl !== gitUrl || own !== path : gitUrl && !(await directory(path)))
+                    else if (link ? link.gitUrl !== gitUrl || linked !== path : gitUrl && !(await directory(path)))
                         this.worker.mapFolder(backendId, spaceId, folder.id, path, { origin: link?.origin, gitUrl });
                     continue;
                 }
@@ -441,6 +449,7 @@ export class WorkerSpaceFolders {
                             create: true as const,
                         };
                 taken.add(next.path);
+                own.add(next.path);
                 added.push({ ...folder, ...next });
                 result.set(folder.id, {
                     folderId: folder.id,

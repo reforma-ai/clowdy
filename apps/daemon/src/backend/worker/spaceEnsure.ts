@@ -6,6 +6,7 @@ import { LOCAL_OWNER_ACTOR } from '../../actor';
 import { executeCommandAsync, type Services } from '../../commands';
 import { getProject, getProjectByFolders } from '../../db/projects';
 import { requireProject } from '../../domain/projects';
+import { reserveClone } from '../../domain/workspaces';
 import { CommandError, conflict } from '../../errors';
 import { isGitHubComRemote, parseRemote } from '../../git/githubRemote';
 import { GitHubGitTransport } from '../../github/gitTransport';
@@ -261,7 +262,8 @@ export class WorkerSpaceEnsurer {
                     this.worker
                         .folderLinks(backendId, spaceId)
                         .filter(link => link.origin !== 'placed' || folder.git || !isEmptyFolder(link.rootPath)),
-                    clone
+                    clone,
+                    path => reserveClone(this.services.store, path)
                 ).prepare({
                     backendId,
                     spaceId,

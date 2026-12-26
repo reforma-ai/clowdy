@@ -4479,6 +4479,9 @@
         }
     ],
     "desktop_space_folders_several_found": "Found in several places, choose one",
+    "desktop_space_folders_moved_to": "The other files are in {path}",
+    "desktop_space_folders_used_elsewhere": "Another Space already uses a copy of this repository. Choose it or clone a new one.",
+    "desktop_space_folders_starts_without_clone": "The folder has other files, so the repository isn’t cloned",
     "desktop_space_folders_unpaired": "This computer isn’t connected to your account yet",
     "desktop_space_folders_pair": "Connect this computer",
     "desktop_space_setup_required": "Set up this Space on this computer first",

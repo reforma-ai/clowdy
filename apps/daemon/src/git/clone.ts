@@ -132,6 +132,8 @@ function refusal(path: string, found: Look): string | undefined {
 export interface CloneStep {
     label: string;
     percent?: number;
+    /** Where the files that were in the folder went (`moveAside`). */
+    movedTo?: string;
 }
 
 /**
@@ -293,6 +295,17 @@ function moveAside(path: string): string {
     }
 }
 
+/** Puts back what `moveAside` moved. When something else is in its place by now, the person is told where the files are, whatever ended the clone. */
+function putBack(aside: string, path: string): void {
+    try {
+        if (look(path) === 'missing') return renameSync(aside, path);
+    } catch {
+        // Told below.
+    }
+
+    throw conflict(`The clone didn't finish, and the files of ${path} are in ${aside}`);
+}
+
 /**
  * What an address carries that must not be shown: the credential of `scheme://user:token@host/...`, as written and as it is percent-decoded, which ssh and git print in their own forms (`user:token@host: Permission
  * denied`). Nothing for the short ssh form and a path, which carry none.
@@ -333,7 +346,8 @@ export interface GitCloneOptions {
     projectsDir: string;
     environment?: WriteEnvironment;
     timeoutMs?: number;
-    assertAvailable?: (path: string) => void;
+    /** Takes the folder for the clone, or refuses it, right before the clone starts; the answer lets it go. */
+    reserve?: (path: string, options: { movesAside: boolean }) => () => void;
     /** The transport of the clone: a GitHub.com address clones with the GitHub App's access to that repository only. */
     network?: GitNetwork;
 }
@@ -354,7 +368,7 @@ export class GitClone {
     readonly #projectsDir: string;
     readonly #timeoutMs: number;
     readonly #network: GitNetwork;
-    readonly #assertAvailable: (path: string) => void;
+    readonly #reserve: NonNullable<GitCloneOptions['reserve']>;
     readonly #stopper = new AbortController();
     /** The real places of the clones that are going on. */
     readonly #running = new Set<string>();
@@ -365,13 +379,13 @@ export class GitClone {
         environment = new WriteEnvironment(),
         timeoutMs = CLONE_TIMEOUT_MS,
         network = disconnectedTransport(),
-        assertAvailable = () => undefined,
+        reserve = () => () => undefined,
     }: GitCloneOptions) {
         this.#projectsDir = projectsDir;
         this.environment = environment;
         this.#timeoutMs = timeoutMs;
         this.#network = network;
-        this.#assertAvailable = assertAvailable;
+        this.#reserve = reserve;
     }
 
     get activePaths(): readonly string[] {
@@ -431,7 +445,6 @@ export class GitClone {
         const path = resolve(request.path);
 
         // Nothing awaits between the checks and the claim, so two clones to one path cannot both pass.
-        this.#assertAvailable(path);
         const key = pathKey(placeOf(path));
 
         for (const other of this.#running) {
@@ -448,6 +461,8 @@ export class GitClone {
         // A repository is never what is in the way: the folder is in use, and its history may be nowhere else.
         if (movesAside && existsSync(join(path, '.git'))) throw conflict(`${path} is already a repository`);
 
+        const release = this.#reserve(path, { movesAside });
+
         this.#running.add(key);
 
         const work = this.#cloneInto(address, path, movesAside, progress, signal);
@@ -459,6 +474,7 @@ export class GitClone {
         } finally {
             this.#active.delete(work);
             this.#running.delete(key);
+            release();
         }
     }
 
@@ -471,6 +487,9 @@ export class GitClone {
         signal: AbortSignal
     ): Promise<string> {
         const aside = movesAside ? moveAside(path) : undefined;
+
+        if (aside !== undefined) progress({ label: 'Moved the other files', movedTo: aside });
+
         let made: string[] = [];
         let kept = false;
 
@@ -554,7 +573,7 @@ export class GitClone {
             if (!kept) {
                 await undo(path, made);
 
-                if (aside !== undefined && look(path) === 'missing') renameSync(aside, path);
+                if (aside !== undefined) putBack(aside, path);
             }
         }
     }

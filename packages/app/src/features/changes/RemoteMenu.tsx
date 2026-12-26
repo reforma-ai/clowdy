@@ -243,7 +243,7 @@ export function RemoteMenu({
     const { project } = useProjectState();
     const { projectId, folderId, workspaceId } = facts.key;
     const clone = useFolderClone(transport, projectId, workspaceId ? undefined : { id: folderId, path: folderPath });
-    const isCloning = !workspaceId && spaceClones.isRunning(projectId, folderId);
+    const isCloning = !workspaceId && (spaceClones.isRunning(projectId, folderId) || Boolean(clone?.cloning));
     const now = useNow();
     const mergeRequest = useRef<AbortController | undefined>(undefined);
     const detailId = useId();

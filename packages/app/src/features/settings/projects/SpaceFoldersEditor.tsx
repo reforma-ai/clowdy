@@ -321,8 +321,12 @@ const FolderEditorSession = observer(function FolderEditorSession({
     const memberOnly = Boolean(setup && !project && isMemberOnly(root, setup));
     const canAdd =
         Boolean(edit) || (!project && canEditProject && setup?.status === 'ready' && !setup.unpaired && !memberOnly);
-    const toClone = entries.flatMap(({ clone, view }) => (clone && !view?.setup?.hasFiles ? [clone] : []));
-    const isCloning = toClone.some(({ projectId, folderId }) => spaceClones.isRunning(projectId, folderId));
+    // One that something else on the device clones is not for this window to start or to wait for.
+    const isRunning = ({ projectId, folderId }: FolderClone) => spaceClones.isRunning(projectId, folderId);
+    const toClone = entries.flatMap(({ clone, view }) =>
+        clone && !view?.setup?.hasFiles && (!view?.setup?.cloning || isRunning(clone)) ? [clone] : []
+    );
+    const isCloning = toClone.some(isRunning);
     const isGitMissing = root.githubFor(transport).setup?.git?.installed === false;
     return (
         <PlaceTransportProvider value={transport}>
@@ -464,7 +468,10 @@ const FolderEditorSession = observer(function FolderEditorSession({
                         color="contrast"
                         isPending={isCloning}
                         isDisabled={pending || setup?.busy || isGitMissing}
-                        onPress={() => void spaceClones.cloneAll(toClone)}
+                        onPress={() => {
+                            setup?.forgetFailures();
+                            void spaceClones.cloneAll(toClone);
+                        }}
                     >
                         {m.desktop_space_folders_clone_all()}
                     </Button>

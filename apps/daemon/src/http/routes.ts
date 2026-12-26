@@ -78,6 +78,7 @@ import { previewFolderRemoval, projectsInfo, requireProject } from '../domain/pr
 import { projectSnapshot, rootSnapshot } from '../domain/snapshots';
 import { workflowRunDetail, workflowRunsPage } from '../domain/workflowRuns';
 import { workspaceRemoval } from '../domain/workspaceRemoval';
+import { isBeingCloned } from '../domain/workspaces';
 import { projectWorktrees } from '../domain/worktrees';
 import { CommandError, conflict, invalid, notFound, unavailable } from '../errors';
 import { GitAvatarCache } from '../git/avatar';
@@ -691,7 +692,8 @@ export function createRoutes(context: RouteContext): Route[] {
                 json(
                     await projectsInfo(store, url.searchParams.get('project') ?? undefined, actorOf(request), id => {
                         const links = folderLinksOf(services.config.dataDir, id);
-                        return (path, isRepository) => folderSetupState(links.get(realPath(path)), path, isRepository);
+                        return (path, isRepository) =>
+                            folderSetupState(links.get(realPath(path)), path, isRepository, isBeingCloned(store, path));
                     })
                 ),
         },

@@ -32,7 +32,7 @@ export function useFolderClone(
     transport: Transport,
     projectId: ProjectId,
     folder: Pick<ProjectFolder, 'id' | 'path'> | undefined
-): (FolderClone & { hasFiles?: true }) | undefined {
+): (FolderClone & { hasFiles?: true; cloning?: true }) | undefined {
     const setup = useFolderSetupState(transport, projectId, folder?.id);
     if (!folder || !setup?.cloneUrl) return undefined;
     return {
@@ -43,5 +43,6 @@ export function useFolderClone(
         url: setup.cloneUrl,
         path: folder.path,
         ...(setup.hasFiles && { hasFiles: true }),
+        ...(setup.cloning && { cloning: true }),
     };
 }

@@ -7,7 +7,7 @@ import { type ActorContext, actorKey, LOCAL_OWNER_ACTOR } from '../actor';
 import { getWorkspace } from '../db/workspaces';
 import { resolvePlace } from '../domain/places';
 import { requireProject } from '../domain/projects';
-import { assertWorkspaceAvailable } from '../domain/workspaces';
+import { assertNotBeingCloned, assertWorkspaceAvailable } from '../domain/workspaces';
 import { CommandError, conflict, invalid } from '../errors';
 import { killTree, processGroupAlive } from '../process/kill';
 import { shellFamily, typedCommand } from '../terminals/commandLine';
@@ -265,6 +265,7 @@ export class ServerService {
             if (port !== null && (await this.#answers(port, 0)))
                 throw conflict(`Port ${port} is already in use`, { reason: 'external', port });
         }
+        assertNotBeingCloned(this.#store, place.path);
         assertWorkspaceAvailable(this.#store, place.path);
         assertWorkspaceAvailable(this.#store, join(place.path, entry.cwd));
         validate?.();

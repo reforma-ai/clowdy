@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { makeAutoObservable, observable, runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { useEffect } from 'react';
@@ -32,9 +33,17 @@ class SpacePlacements {
     /** Why the folders of the open Space get no places here before the user does something. */
     get obstacle(): 'unpaired' | 'empty' | undefined {
         const { selectedProject: project, backends } = this.root;
-        if (!project?.source?.loaded || backends?.workerStatus !== 'ready') return undefined;
+        if (this.unreadable || !project?.source?.loaded || backends?.workerStatus !== 'ready') return undefined;
         if (!project.source.folders.size) return 'empty';
         return this.isPaired ? undefined : 'unpaired';
+    }
+
+    /** What keeps the folders of the open Space, or what this computer is connected to, from being read at all. */
+    get unreadable(): string | undefined {
+        const { selectedProject: project, backends } = this.root;
+        if (!project?.source || project.source.loaded)
+            return backends?.workerStatus === 'failed' ? m.desktop_space_folders_read_failed() : undefined;
+        return project.source.unavailable;
     }
 
     private get isPaired(): boolean {
@@ -86,6 +95,10 @@ class SpacePlacements {
 
     retry(): void {
         const { request } = this;
+        if (this.unreadable) {
+            void this.root.selectedProject?.source?.ensureLoaded();
+            void this.root.backends?.refreshWorker();
+        }
         if (request && this.of(request)?.status === 'failed') void this.place(request);
     }
 }
