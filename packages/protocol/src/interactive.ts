@@ -47,6 +47,8 @@ export const MAX_INTERACTIVE_PENDING = 64;
 export const MAX_INTERACTIVE_FOREGROUND = 8;
 /** Routes one session runs at once on the `background` lane. It has its own permits, so background work neither waits for nor holds up foreground work. */
 export const MAX_INTERACTIVE_BACKGROUND = 4;
+/** Slow reads (`isSlowRead`) one session runs at once on the `background` lane, beside `MAX_INTERACTIVE_BACKGROUND`: a cheap read never waits for one. */
+export const MAX_INTERACTIVE_SLOW = 4;
 /** Subscriptions one session holds at once. */
 export const MAX_INTERACTIVE_SUBSCRIPTIONS = 4;
 /** How long a request may take from its arrival when it names no `timeoutMs`, and the most it may name. */
@@ -67,6 +69,20 @@ export const MAX_INTERACTIVE_BUFFERED_BYTES = 12 * 1024 * 1024;
  */
 export const INTERACTIVE_LANES = ['control', 'interactive', 'background'] as const;
 export type InteractiveLane = (typeof INTERACTIVE_LANES)[number];
+
+const SLOW_READ =
+    /^\/v1\/(?:projects\/[^/]+\/(?:worktrees|worktree-removal-options|chats\/[^/]+\/pull-requests|git(?:\/(?:pull-requests?|github-access))?)|github(?:\/app)?|gitlab|git\/(?:github|gitlab)\/account|skills\/briefback\/update)$/;
+const MODELS_READ = /^\/v1\/agents\/[^/]+\/models$/;
+
+/**
+ * The daemon's reads that take seconds: git over every worktree of a project, GitHub, GitLab and their tools, and a models read that starts the
+ * agent (`probe=1`). On the `background` lane the daemon runs them on permits of their own, and the client keeps them from filling the session's
+ * `maxPending`. The route alone decides, so neither side sends anything about it.
+ */
+export function isSlowRead(method: string, pathname: string, search = ''): boolean {
+    if (method !== 'GET') return false;
+    return SLOW_READ.test(pathname) || (MODELS_READ.test(pathname) && new URLSearchParams(search).get('probe') === '1');
+}
 
 export const INTERACTIVE_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
 export type InteractiveMethod = (typeof INTERACTIVE_METHODS)[number];
@@ -143,6 +159,8 @@ export interface InteractiveLimits {
     maxPending: number;
     maxForeground: number;
     maxBackground: number;
+    /** Permits of the slow reads. Absent from a target that runs them on `maxBackground`, as every daemon before them did. */
+    maxSlow?: number;
     maxSubscriptions: number;
     defaultTimeoutMs: number;
     maxTimeoutMs: number;

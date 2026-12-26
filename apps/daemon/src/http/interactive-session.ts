@@ -6,6 +6,7 @@ import {
     interactiveClientFrameSchema,
     interactiveError,
     MAX_INTERACTIVE_BUFFERED_BYTES,
+    MAX_INTERACTIVE_SLOW,
 } from '@clowdy/protocol';
 
 import type {
@@ -57,11 +58,54 @@ export interface InteractiveFeed {
     wait(ms: number, signal: AbortSignal): Promise<void>;
 }
 
+/**
+ * Bounds the slow reads of every session that shares it, so more windows and devices do not mean more git processes without end. A session it
+ * turns away is woken in the order it came, one permit at a time, so none keeps the others out.
+ */
+export class SlowReadGate {
+    private running = 0;
+    private readonly waiting = new Set<() => void>();
+
+    constructor(readonly limit: number) {}
+
+    get active(): number {
+        return this.running;
+    }
+
+    /** Takes a permit, or keeps `wake` to call once when one is free. */
+    take(wake: () => void): boolean {
+        if (this.running >= this.limit) {
+            this.waiting.add(wake);
+            return false;
+        }
+        this.running++;
+        return true;
+    }
+
+    release(): void {
+        this.running--;
+        for (const wake of [...this.waiting]) {
+            if (this.running >= this.limit) return;
+            this.waiting.delete(wake);
+            wake();
+        }
+    }
+
+    forget(wake: () => void): void {
+        this.waiting.delete(wake);
+    }
+}
+
 export interface InteractiveHost {
     /** The target's HTTP contract major, for `ready`. */
     protocol: number;
     /** The lanes the target runs this route on over the socket; `undefined` for a route it serves only over HTTP, or not at all. */
     admit(method: InteractiveMethod, pathname: string): readonly InteractiveLane[] | undefined;
+    /** The slow reads: on the `background` lane they run on `maxSlow` permits of their own, within `gate`. Absent: every background route shares one pool. */
+    slow?: {
+        is(method: InteractiveMethod, pathname: string, search: string): boolean;
+        gate: SlowReadGate;
+    };
     /** Runs the request as its HTTP twin would, authenticated as the socket is. */
     dispatch(request: Request): Promise<Response>;
     /** Whether the socket's credential is still good; asked before each route starts. A session whose credential stopped being good closes. */
@@ -77,11 +121,13 @@ export interface InteractiveHost {
     origin?: string;
 }
 
+type Pool = 'foreground' | 'background' | 'slow';
+
 interface Pending {
     id: string;
     frame: InteractiveRequest;
     url: URL;
-    pool: 'foreground' | 'background';
+    pool: Pool;
     controller: AbortController;
     timer: ReturnType<typeof setTimeout>;
     admittedAt: number;
@@ -130,8 +176,14 @@ export class InteractiveSession {
     private readonly origin: string;
     private readonly requests = new Map<string, Pending>();
     private readonly subscriptions = new Map<string, Subscription>();
-    private readonly queues: Record<InteractiveLane, Pending[]> = { control: [], interactive: [], background: [] };
-    private readonly running = { foreground: 0, background: 0 };
+    private readonly queues: Record<InteractiveLane | 'slow', Pending[]> = {
+        control: [],
+        interactive: [],
+        background: [],
+        slow: [],
+    };
+    private readonly running: Record<Pool, number> = { foreground: 0, background: 0, slow: 0 };
+    private readonly wake = () => this.pump();
     // A timed-out or canceled handler keeps its permit until it really returns, even after its id leaves requests.
     private readonly executing = new Set<Pending>();
     private readonly drained = new Set<() => void>();
@@ -147,7 +199,11 @@ export class InteractiveSession {
         readonly id: string = crypto.randomUUID(),
         private readonly transport: 'local-loopback' | 'backend-tunnel' | 'backend-socket' | 'unknown' = 'unknown'
     ) {
-        this.limits = { ...INTERACTIVE_LIMITS, ...host.limits };
+        this.limits = {
+            ...INTERACTIVE_LIMITS,
+            ...(host.slow && { maxSlow: MAX_INTERACTIVE_SLOW }),
+            ...host.limits,
+        };
         this.origin = host.origin ?? 'http://127.0.0.1';
     }
 
@@ -241,6 +297,7 @@ export class InteractiveSession {
         }
         this.requests.clear();
         for (const queue of Object.values(this.queues)) queue.length = 0;
+        this.host.slow?.gate.forget(this.wake);
         for (const subscription of this.subscriptions.values()) subscription.controller.abort();
         this.subscriptions.clear();
         for (const wake of [...this.drained]) wake();
@@ -343,7 +400,12 @@ export class InteractiveSession {
             id: frame.id,
             frame,
             url,
-            pool: frame.lane === 'background' ? 'background' : 'foreground',
+            pool:
+                frame.lane !== 'background'
+                    ? 'foreground'
+                    : this.host.slow?.is(frame.method, url.pathname, url.search)
+                      ? 'slow'
+                      : 'background',
             controller: new AbortController(),
             timer: setTimeout(() => this.expire(pending), timeoutMs),
             admittedAt: performance.now(),
@@ -357,7 +419,7 @@ export class InteractiveSession {
             }, this.host.diagnostics.slowAfterMs ?? SLOW_REQUEST_MS);
         }
         this.requests.set(frame.id, pending);
-        this.queues[frame.lane].push(pending);
+        this.queueOf(pending).push(pending);
         if (this.canSendBackground()) {
             if (
                 !this.send(
@@ -367,6 +429,15 @@ export class InteractiveSession {
                 return;
         }
         this.pump();
+    }
+
+    private queueOf(pending: Pending): Pending[] {
+        return this.queues[pending.pool === 'slow' ? 'slow' : pending.frame.lane];
+    }
+
+    private permits(pool: Pool): number {
+        if (pool === 'slow') return this.limits.maxSlow ?? MAX_INTERACTIVE_SLOW;
+        return pool === 'background' ? this.limits.maxBackground : this.limits.maxForeground;
     }
 
     private expire(pending: Pending): void {
@@ -383,7 +454,7 @@ export class InteractiveSession {
     /** Ends an open request without its answer: taken out of its queue when it waits, told through its signal when it runs. */
     private end(pending: Pending, code: 'timeout' | 'canceled', message: string): void {
         if (pending.startedAt === undefined) {
-            const queue = this.queues[pending.frame.lane];
+            const queue = this.queueOf(pending);
             const index = queue.indexOf(pending);
             if (index >= 0) queue.splice(index, 1);
         } else {
@@ -428,12 +499,19 @@ export class InteractiveSession {
                         ...(blockers && {
                             blockers,
                             running: this.running[pending.pool],
-                            permits:
-                                pending.pool === 'background' ? this.limits.maxBackground : this.limits.maxForeground,
+                            permits: this.permits(pending.pool),
+                            ...(pending.pool === 'slow' &&
+                                this.host.slow && {
+                                    allSessions: {
+                                        running: this.host.slow.gate.active,
+                                        permits: this.host.slow.gate.limit,
+                                    },
+                                }),
                             queued: {
                                 control: this.queues.control.length,
                                 interactive: this.queues.interactive.length,
                                 background: this.queues.background.length,
+                                slow: this.queues.slow.length,
                             },
                             bufferedBytes: this.socket.bufferedAmount(),
                         }),
@@ -467,8 +545,16 @@ export class InteractiveSession {
             const pending = this.queues.control.shift() ?? this.queues.interactive.shift();
             if (pending) return pending;
         }
-        if (allowBackground && this.running.background < this.limits.maxBackground)
+        if (!allowBackground) return undefined;
+        if (this.queues.background.length > 0 && this.running.background < this.limits.maxBackground)
             return this.queues.background.shift();
+        // The gate's permit is taken here and given back when the route returns (`run`).
+        if (
+            this.queues.slow.length > 0 &&
+            this.running.slow < this.permits('slow') &&
+            this.host.slow?.gate.take(this.wake)
+        )
+            return this.queues.slow.shift();
         return undefined;
     }
 
@@ -574,6 +660,7 @@ export class InteractiveSession {
         } finally {
             this.executing.delete(pending);
             this.running[pending.pool]--;
+            if (pending.pool === 'slow') this.host.slow?.gate.release();
             if (this.host.diagnostics && pending.controller.signal.aborted && this.isSlow(pending))
                 this.logRequest(pending, 'released');
             this.pump();

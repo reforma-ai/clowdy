@@ -4,6 +4,7 @@ import {
     INTERACTIVE_SOCKET_PATH,
     INTERACTIVE_SUBPROTOCOL,
     INTERACTIVE_VERSION,
+    isSlowRead,
     PROTOCOL_VERSION,
     terminalTokenProtocol,
 } from '@clowdy/protocol';
@@ -132,6 +133,8 @@ interface Pending {
     onState?: InteractiveRequestInit['onState'];
     id: string;
     lane: InteractiveLane;
+    /** A slow read on the `background` lane: only so many go out at once (`slowSlots`). */
+    slow: boolean;
     text: string;
     /** UTF-8 bytes of `text`, counted against `MAX_QUEUED_BYTES` while it waits. */
     bytes: number;
@@ -163,6 +166,19 @@ function failure(message: string, failure: TransportFailure, status?: number, de
     return new TransportError(message, status, undefined, details, failure);
 }
 
+function slowRead({ method, path }: InteractiveRequestInit): boolean {
+    const query = path.indexOf('?');
+    return query < 0 ? isSlowRead(method, path) : isSlowRead(method, path.slice(0, query), path.slice(query));
+}
+
+/**
+ * Slow reads the session holds on the socket at once; the rest wait here, where a cheap request passes them. A daemon with permits for them gets
+ * enough to keep those busy, and never the whole of `maxPending`. An older one runs them on its background permits, so one is left free.
+ */
+function slowSlots(limits: InteractiveLimits): number {
+    return Math.max(1, limits.maxSlow === undefined ? limits.maxBackground - 1 : Math.floor(limits.maxPending / 2));
+}
+
 function abortReason(signal: AbortSignal): unknown {
     return signal.reason ?? new DOMException('The request was aborted', 'AbortError');
 }
@@ -172,7 +188,7 @@ function abortReason(signal: AbortSignal): unknown {
  * change feed over one WebSocket, opened when work first needs it and kept open.
  *
  * - At most the session's `maxPending` requests are on the socket; up to `MAX_QUEUED_REQUESTS` more, of `MAX_QUEUED_BYTES` together, wait here,
- *   `control` first, FIFO per lane. No request frame is sent while the socket's send buffer holds over `SEND_HIGH_WATER_BYTES`, nor on a socket
+ *   `control` first, FIFO per lane, with a cheap request passing the slow reads that `slowSlots` holds back. No request frame is sent while the socket's send buffer holds over `SEND_HIGH_WATER_BYTES`, nor on a socket
  *   that is not open; a request that waits past its time limit fails `not_started`.
  * - A request the socket never carried and that cannot be carried now (the daemon is out of reach, the session is refused) fails `not_started`.
  *   A request on a socket that closes fails `unknown`: it may have run. Nothing is sent again by the session, so a mutation is never replayed;
@@ -283,6 +299,7 @@ export class InteractiveSocket {
                 id,
                 onState: init.onState,
                 lane: init.lane,
+                slow: init.lane === 'background' && slowRead(init),
                 text,
                 bytes,
                 timeoutMs,
@@ -591,6 +608,8 @@ export class InteractiveSocket {
      * dropped is reported `unknown` and nothing is sent twice.
      */
     #flush(): void {
+        let slow = 0;
+        for (const pending of this.#inFlight.values()) if (pending.slow) slow++;
         while (this.#ready && this.#queue.length > 0 && this.#inFlight.size < this.#limits.maxPending) {
             const socket = this.#socket;
             if (!socket || socket.readyState !== OPEN) return;
@@ -601,15 +620,18 @@ export class InteractiveSocket {
                 }, DRAIN_POLL_MS);
                 return;
             }
-            const pending = this.#queue[0]!;
+            const index = slow < slowSlots(this.#limits) ? 0 : this.#queue.findIndex(waiting => !waiting.slow);
+            const pending = this.#queue[index];
+            if (!pending) return;
             try {
                 socket.send(pending.text);
             } catch {
-                // Not taken: it stays first in line, and the socket's close ends or carries it.
+                // Not taken: it keeps its place in line, and the socket's close ends or carries it.
                 this.#lost(1006, 'The socket could not send');
                 return;
             }
-            this.#queue.shift();
+            this.#queue.splice(index, 1);
+            if (pending.slow) slow++;
             this.#queuedBytes -= pending.bytes;
             pending.onState?.('sent');
             pending.sent = true;

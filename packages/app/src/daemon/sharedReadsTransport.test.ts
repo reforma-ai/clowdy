@@ -48,6 +48,21 @@ describe('reads several views ask for at once', () => {
         expect(calls).toHaveLength(3);
     });
 
+    it('give a view that changes its answer no way into the answer of another', async () => {
+        const { calls, fetchImpl } = heldFetch();
+        const transport = new TestHttpTransport({ url: 'http://daemon', token: 't', fetch: fetchImpl });
+        const emptied = transport.getProjectsInfo('prj_a').then(answer => answer.splice(0));
+        const others = [transport.getProjectsInfo('prj_a'), transport.getProjectsInfo('prj_a')];
+        await settle();
+        calls[0]?.answer(json([{ projectId: 'prj_a', folders: [] }]));
+
+        expect(await emptied).toHaveLength(1);
+        const [a, b] = await Promise.all(others);
+        expect(a).toEqual([{ projectId: 'prj_a', folders: [] }]);
+        expect(b).toEqual(a);
+        expect(b).not.toBe(a);
+    });
+
     it('do not join a read that started before a write: what is asked after a change is read after it', async () => {
         const { calls, fetchImpl } = heldFetch();
         const transport = new TestHttpTransport({ url: 'http://daemon', token: 't', fetch: fetchImpl });
