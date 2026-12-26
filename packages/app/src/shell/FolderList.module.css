@@ -58,8 +58,10 @@
 /* The same height as a folder row, the words centred in it. */
 .empty {
     display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
+    gap: var(--spacing-md);
     box-sizing: border-box;
     width: 100%;
     min-height: var(--folder-row-min);

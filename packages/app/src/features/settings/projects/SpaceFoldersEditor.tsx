@@ -43,6 +43,25 @@ import type { Transport } from '../../../daemon/transport';
 import type { CloneJob } from '../../../shell/cloneJob';
 import type { RootStore } from '../../../stores';
 
+const EMPTY_KEYS = () => '';
+
+function FolderCardState({ text, isError, action }: { text: string; isError?: boolean; action?: ReactNode }) {
+    return (
+        <>
+            <Text
+                role={isError ? 'alert' : 'status'}
+                variant="sm"
+                color={isError ? 'danger' : 'secondary'}
+                align="center"
+                wrap="anywhere"
+            >
+                {text}
+            </Text>
+            {action}
+        </>
+    );
+}
+
 export interface SpaceFoldersEditorProps {
     root: RootStore;
     project: Project;
@@ -170,18 +189,31 @@ export const SpaceFoldersEditor = observer(function SpaceFoldersEditor({
         device,
         <>
             {(scope && !local && (!connection || !transport)) || (backendOnly && !connection) ? (
-                <Box gap="sm">
-                    <Text role={opening ? 'status' : 'alert'}>
-                        {opening
-                            ? m.desktop_preparing_space_on_name({ name: targetName })
-                            : connectionError || m.desktop_settings_space_remote_unavailable()}
-                    </Text>
-                    {connection && machine && !opening && (
-                        <Button size="sm" onPress={() => setRetry(value => value + 1)}>
-                            {m.common_retry()}
-                        </Button>
-                    )}
-                </Box>
+                <FolderList
+                    items={[]}
+                    getKey={EMPTY_KEYS}
+                    getPath={EMPTY_KEYS}
+                    getName={EMPTY_KEYS}
+                    empty={
+                        <FolderCardState
+                            text={
+                                opening
+                                    ? m.desktop_preparing_space_on_name({ name: targetName })
+                                    : connectionError || m.desktop_settings_space_remote_unavailable()
+                            }
+                            isError={!opening}
+                            action={
+                                connection &&
+                                machine &&
+                                !opening && (
+                                    <Button size="sm" variant="bordered" onPress={() => setRetry(value => value + 1)}>
+                                        {m.common_retry()}
+                                    </Button>
+                                )
+                            }
+                        />
+                    }
+                />
             ) : (
                 <FolderEditorSession
                     key={JSON.stringify([scope?.account, scope?.spaceId, daemonId, Boolean(connection)])}
@@ -367,6 +399,18 @@ const FolderEditorSession = observer(function FolderEditorSession({
     );
     const isCloning = toClone.every(isRunning);
     const isGitMissing = root.githubFor(transport).setup?.git?.installed === false;
+    const emptyError =
+        entries.length === 0 && setup?.error ? (
+            <FolderCardState
+                text={setup.error}
+                isError
+                action={
+                    <Button size="sm" variant="bordered" isDisabled={setup.busy} onPress={() => void setup.load()}>
+                        {m.common_retry()}
+                    </Button>
+                }
+            />
+        ) : undefined;
     return (
         <PlaceTransportProvider value={transport}>
             <FolderList
@@ -468,16 +512,17 @@ const FolderEditorSession = observer(function FolderEditorSession({
                 onClone={job => startClone(job)}
                 transport={transport}
                 empty={
-                    setup?.status === 'loading'
+                    emptyError ??
+                    (setup?.status === 'loading'
                         ? m.desktop_space_folders_loading()
                         : setup?.status === 'ready'
                           ? memberOnly
                               ? m.desktop_space_folders_empty_member()
                               : m.desktop_space_folders_empty()
-                          : undefined
+                          : undefined)
                 }
             />
-            {setup?.error ? (
+            {setup?.error && !emptyError ? (
                 <FolderNotice text={setup.error} isError>
                     <Button size="sm" variant="bordered" isDisabled={setup.busy} onPress={() => void setup.load()}>
                         {m.common_retry()}
