@@ -7,6 +7,7 @@ import { startDaemon } from '../src/daemon';
 import { getPersonalProject, getProject } from '../src/db/projects';
 import { choiceOf, createChat, saveChat, titleFrom } from '../src/domain/chats';
 import { appendItem } from '../src/domain/items';
+import { REMOVED_DIR } from '../src/domain/removedTrees';
 import { Discovery } from '../src/engine/acp/discovery';
 import { AgentRegistry } from '../src/engine/acp/registry';
 import { firstMessage, PULL_REQUEST_ATTRIBUTION_TURN, taskMessage } from '../src/runs/prompts';
@@ -306,6 +307,11 @@ export class Harness {
  * The agent registry of a test daemon: it finds no agent on the machine (no search path, no login shell, no version
  * probe of a program someone installed), so a test sees only the agents it adds itself.
  */
+/** Makes the daemon remove worktrees through git, file by file, as it does when one cannot be moved out of its place: a file stands where they would go. */
+export function removeThroughGit(config: Pick<Config, 'workspacesDir'>): void {
+    writeFileSync(join(config.workspacesDir, REMOVED_DIR), 'not a folder');
+}
+
 export function testAgents(config: Config): AgentRegistry {
     return new AgentRegistry({
         dataDir: config.dataDir,

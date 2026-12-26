@@ -18,6 +18,7 @@ import { openDatabase } from './db/connection';
 import { getPersonalProject, listProjects } from './db/projects';
 import { discoverChatPullRequest } from './domain/chatPullRequests';
 import { ensurePersonalProject } from './domain/projects';
+import { deleteRemovedTrees, recoverRemovedTrees, stopDeletingTrees } from './domain/removedTrees';
 import { assertWorkspaceAvailable } from './domain/workspaces';
 import { createEngines } from './engine';
 import { AgentRegistry } from './engine/acp/registry';
@@ -529,6 +530,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 skills.stop();
                 mcp.stop();
                 closeWorkerStore(config.dataDir);
+                await stopDeletingTrees(store);
                 await checkpointer.stop();
                 store.db.close();
                 removeInfo?.();
@@ -539,6 +541,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         store.committed = () => checkpointer.schedule();
         checkpointer.start();
 
+        // Before anything may start in a worktree whose removal a crash cut short.
+        await recoverRemovedTrees(store);
         await runs.recover();
         attachments.sweep();
         // Before the watchers, so the personal space is watched like any project.
@@ -584,6 +588,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         if (options.prTriage !== false) prTriage.start();
         // Not on the start path: the first sweep waits, and each chunk yields to the event loop.
         eventLog.start();
+        deleteRemovedTrees(store);
         // The machine role: one outgoing connection to each backend this machine is paired with.
         if (machinePlatform()) {
             const workerStore = workerStoreFor(config.dataDir);

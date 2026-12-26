@@ -30,6 +30,7 @@ import {
 import { readWorktreeBase, resolveWorktreeBase } from '../git/worktreeBase';
 import { archiveStoppedChats, deleteChat, parentChain, requireChat, stoppedSubtree } from './chats';
 import { gitRead } from './git';
+import { setTreeAside } from './removedTrees';
 import {
     assertChatAvailable,
     assertWorkspaceAvailable,
@@ -461,7 +462,8 @@ async function failedRemoval(store: Store, verdict: Removable, reason: string, o
 /**
  * Removes a worktree the checks said may go: the tree, then (`afterTree`) whatever the caller drops with it, then the folders it leaves empty, and the branch last. The worktree
  * goes first and a failure of it leaves the branch alone; a failure of the branch says the worktree was removed. `--force` only when the verdict says something is changed and the
- * person agreed (`force`): otherwise git itself still says no to a tree that changed since the check. A worktree whose folder is gone has git forget that one record
+ * person agreed (`force`): otherwise a tree that changed since the check is still refused, by git itself or by the check `setTreeAside` makes once the tree is moved. The files are
+ * deleted after the answer (`removedTrees.ts`). A worktree whose folder is gone has git forget that one record
  * (`git worktree remove <path>`; `git worktree prune` would forget every stale record of the repository, which are not ours to touch).
  */
 async function removeWorktreeAndBranch(
@@ -479,27 +481,31 @@ async function removeWorktreeAndBranch(
 
     const validateTreeRemoval = await beforeTree?.();
     if (typeof validateTreeRemoval === 'function') validateTreeRemoval();
-    try {
-        // `core.longpaths` as the checkout has it: a deep `node_modules` made by the setup is still removable on Windows.
-        await mustGit(
-            verdict.folder,
-            [
-                '-c',
-                'core.longpaths=true',
-                'worktree',
-                'remove',
-                ...(verdict.force ? ['--force'] : []),
-                verdict.listedPath,
-            ],
-            step,
-            REMOVE_TIMEOUT_MS,
-            'remove the worktree'
-        );
-    } catch (error) {
-        if (error instanceof WorkspaceError) {
-            await failedRemoval(store, verdict, error.message, original);
-        } else {
-            throw error;
+
+    // Nearly always the tree is moved away and its files are deleted later. One that cannot be moved, or whose folder is gone, is removed by git itself.
+    if (verdict.missing || !(await setTreeAside(store, config, verdict))) {
+        try {
+            // `core.longpaths` as the checkout has it: a deep `node_modules` made by the setup is still removable on Windows.
+            await mustGit(
+                verdict.folder,
+                [
+                    '-c',
+                    'core.longpaths=true',
+                    'worktree',
+                    'remove',
+                    ...(verdict.force ? ['--force'] : []),
+                    verdict.listedPath,
+                ],
+                step,
+                REMOVE_TIMEOUT_MS,
+                'remove the worktree'
+            );
+        } catch (error) {
+            if (error instanceof WorkspaceError) {
+                await failedRemoval(store, verdict, error.message, original);
+            } else {
+                throw error;
+            }
         }
     }
 
