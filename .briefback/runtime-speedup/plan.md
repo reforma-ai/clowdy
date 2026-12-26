@@ -49,7 +49,12 @@ A change needed in another stage's files goes in the report. The coordinating ch
 - [ ] CLO-956 merged: `39f08b6ee`, `84fcae3cb`, `48ff26d23`. Rerun by the coordinating chat on the merged code, 12 slow reads of 3 s open: cheap
   read starts after 8,900 ms before, 1.2-1.4 ms after. Badge reads leave one slow permit free. Independent review open; ask it about four
   cold agent or model reads at once (about 5 s each), which still share the cheap permits.
-- [ ] CLO-957
+- [ ] CLO-957 merged: `43129d3c7`, `073fd0346`, `072f16e54`, `f8b7c8581`, `72c99a220`, integration `a4965980f`. Measured by the coordinating chat
+  on the merged code, two interleaved rounds, output identical in all six projects. Largest project (13 worktrees, 68,000 files): list
+  after one tree changed 5,557 to 334 ms, after all are forgotten 5,674 to 2,580 ms, kept 245 to 27 ms, first ever 6,090 to 6,076 ms;
+  `placeStatus` 325 to 101 ms; git wrapper of agents 17.5 to 9.0 ms. Worse: the first count of a big tree with submodules after its
+  index changed, 291-941 to 449-1,207 ms, once (then 92-95 ms). Dropped at integration: answering an old count or pull request while a
+  new one is read (the app does that itself, and the old one stayed until its next ask)
 - [ ] CLO-958
 - [ ] CLO-959 merged: `181a5f7c8`, `d0cd5a849`, `1c368c6be`, `a8579c19d`. About 2-3x, not 10x. Rerun on the merged code, one sample: recovery after a
   drop 827 -> 306 ms at 80 ms of latency and 2,052 -> 765 ms at 250 ms, requests 4 -> 0, bytes 27.8 -> 2.2 KB. App startup did not get faster.

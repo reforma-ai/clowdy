@@ -162,3 +162,9 @@ Pass `place.path` into `gitOperation` / `forgetTreeReads(place.path)` when mutat
          }
      };
 ```
+
+## Changed at integration (`a4965980f`)
+
+What this note says of stale-while-revalidate no longer holds: counts, pull request answers, histories and branch protection are kept
+for their own time (10, 15, 30 and 30 s) and then read again before anything is answered. Only a branch's protection is held longer, for
+GitHub to confirm with a 304. The "SWR" rows of `tools/benchmark-git-reads.ts` therefore wait for GitHub again.
