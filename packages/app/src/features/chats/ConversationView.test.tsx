@@ -237,6 +237,8 @@ describe('ConversationView, the live line', () => {
         expect(working()).not.toBeNull();
 
         await draw({ run: { ...run, workPlan: { steps: [first, second] } }, stream });
+        const composer = container.querySelector('[data-testid="bottom"]');
+        expect(composer && group()?.compareDocumentPosition(composer)).toBe(Node.DOCUMENT_POSITION_PRECEDING);
         const toggle = group()?.querySelector<HTMLButtonElement>('button[aria-expanded]');
         expect(toggle?.getAttribute('aria-expanded')).toBe('false');
         expect(toggle?.textContent).toContain(first.title);
