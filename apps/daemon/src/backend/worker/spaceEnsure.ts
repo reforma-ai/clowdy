@@ -9,6 +9,7 @@ import { requireProject } from '../../domain/projects';
 import { reserveClone } from '../../domain/workspaces';
 import { CommandError, conflict } from '../../errors';
 import { isGitHubComRemote, parseRemote } from '../../git/githubRemote';
+import { GitHubApi, LOGIN, REPOSITORY_NAME } from '../../github/api';
 import { GitHubGitTransport } from '../../github/gitTransport';
 import { GitHubRepositoryModes } from '../../github/repositoryModes';
 import { inheritedEnv } from '../../process/env';
@@ -16,6 +17,7 @@ import { runProgram } from '../../process/run';
 import { ProvisionError, WorkspaceProvisioner } from '../../workspace-provisioning';
 import { isEmptyFolder } from './folderSetup';
 
+import type { GitHubRepo } from '@clowdy/protocol';
 import type { WorkerSpaceFolders } from './spaceFolders';
 import type { WorkerMembership, WorkerStore } from './store';
 
@@ -134,6 +136,7 @@ export async function materializeSpaceProject(
  * serialized per `(backendId, machineId, spaceId)` and idempotent on `project_links`.
  */
 export class WorkerSpaceEnsurer {
+    private readonly githubApi: GitHubApi;
     private readonly appTransport: GitHubGitTransport;
 
     constructor(
@@ -142,6 +145,7 @@ export class WorkerSpaceEnsurer {
         private readonly managedRoot: string,
         private readonly folders: Pick<WorkerSpaceFolders, 'placeForRun'>
     ) {
+        this.githubApi = new GitHubApi({ tokens: services.githubApp, timeoutMs: 5_000 });
         this.appTransport = new GitHubGitTransport({
             modes: { read: () => 'app', write: () => {} },
             tokens: {
@@ -152,6 +156,16 @@ export class WorkerSpaceEnsurer {
             },
             directory: join(this.managedRoot, 'github-git'),
         });
+    }
+
+    private async isPublicGitHubRepository({ owner, name }: GitHubRepo): Promise<boolean> {
+        if (!LOGIN.test(owner) || !REPOSITORY_NAME.test(name)) return false;
+
+        const response = await this.githubApi
+            .anonymous(call => call('GET', `/repos/${owner}/${name}`))
+            .catch(() => undefined);
+        const repository = response?.body as { visibility?: unknown } | undefined;
+        return response?.status === 200 && repository?.visibility === 'public';
     }
 
     async ensure(membership: WorkerMembership, payload: SpaceEnsurePayload): Promise<BackendSpaceEnsureResult> {
@@ -273,7 +287,8 @@ export class WorkerSpaceEnsurer {
                         .folderLinks(backendId, spaceId)
                         .filter(link => link.origin !== 'placed' || folder.git || !isEmptyFolder(link.rootPath)),
                     clone,
-                    path => reserveClone(this.services.store, path)
+                    path => reserveClone(this.services.store, path),
+                    repo => this.isPublicGitHubRepository(repo)
                 ).prepare({
                     backendId,
                     spaceId,
