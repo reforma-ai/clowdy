@@ -45,7 +45,7 @@ export async function createSpaceFolder(
     }
     const { space } = await actorOf(ctx, tx, actor, spaceId);
     await ctx.store.assertTeamAdmin(tx, actor, space.teamId);
-    await ctx.store.assertSpaceWritable(tx, spaceId);
+    await ctx.store.assertSpaceExists(tx, spaceId);
     const row = { id: newId('fld'), spaceId, name, gitUrl };
     await tx.execute('INSERT INTO space_folders (id,"spaceId",name,"gitUrl","createdAt") VALUES ($1,$2,$3,$4,$5)', [
         row.id,
@@ -72,7 +72,7 @@ export async function updateSpaceFolder(
 ): Promise<BackendFolder> {
     const { space } = await actorOf(ctx, tx, actor, spaceId);
     await ctx.store.assertTeamAdmin(tx, actor, space.teamId);
-    await ctx.store.assertSpaceWritable(tx, spaceId);
+    await ctx.store.assertSpaceExists(tx, spaceId);
     const row = await queryOne<{ id: string; spaceId: string; name: string; gitUrl: string | null }>(
         tx,
         'SELECT id, "spaceId", name, "gitUrl" FROM space_folders WHERE id=$1 AND "spaceId"=$2',
@@ -114,7 +114,7 @@ export async function deleteSpaceFolder(
 }> {
     const { space } = await actorOf(ctx, tx, actor, spaceId);
     await ctx.store.assertTeamAdmin(tx, actor, space.teamId);
-    await ctx.store.assertSpaceWritable(tx, spaceId);
+    await ctx.store.assertSpaceExists(tx, spaceId);
     const deleted = await tx.execute('DELETE FROM space_folders WHERE id=$1 AND "spaceId"=$2', [folderId, spaceId]);
     if (deleted === 0) throw new BackendError('not_found', 'Folder not found');
     return { folderId };

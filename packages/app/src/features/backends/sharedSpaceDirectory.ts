@@ -60,7 +60,7 @@ export function retainSharedReads(
     return kept;
 }
 
-/** The navigation view of the connection reads: unarchived Spaces not linked to a local project, organizations and invitations. */
+/** The navigation view of the connection reads: Spaces not linked to a local project, organizations and invitations. */
 export function flattenSharedReads(
     store: Pick<Directory, 'worker'>,
     reads: ReadonlyMap<string, SharedConnectionRead>
@@ -73,7 +73,6 @@ export function flattenSharedReads(
     for (const { connection, rawSpaces, organizations, pendingInvitations } of reads.values()) {
         for (const raw of rawSpaces) {
             if (connection.backendId) allSpaces.set(`${connection.backendId}:${raw.id}`, raw);
-            if (raw.archivedAt) continue;
             if (store.worker.links.some(link => link.backendId === connection.backendId && link.spaceId === raw.id)) {
                 continue;
             }

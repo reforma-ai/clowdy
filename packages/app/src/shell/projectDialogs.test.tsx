@@ -99,11 +99,6 @@ const button = (text: string) =>
 const input = (label: string) => document.body.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
 const rows = () => [...document.body.querySelectorAll<HTMLElement>('[data-folder-path]')];
 const paths = () => rows().map(row => row.dataset.folderPath);
-/** The folders marked Main: there is one, the first, whenever there are folders. */
-const marked = () =>
-    rows()
-        .filter(row => row.textContent?.includes('Main'))
-        .map(row => row.dataset.folderPath);
 const alert = () => document.body.querySelector('[role="alert"]')?.textContent;
 
 async function press(element: HTMLElement | undefined) {
@@ -178,7 +173,6 @@ describe('the Add space form', () => {
 
         expect(choose).toHaveBeenCalledTimes(2);
         expect(paths()).toEqual(['/Users/dev/web', '/Users/dev/api', '/Users/dev/docs']);
-        expect(marked()).toEqual(['/Users/dev/web']);
         expect(form()?.textContent).not.toContain('Without folders');
 
         // A dialog closed without a choice changes nothing.
@@ -208,18 +202,16 @@ describe('the Add space form', () => {
         expect(button('Add space')?.disabled).toBe(false);
     });
 
-    it('reorders and removes folders, keeps the first one marked Main, and adds them in that order', async () => {
+    it('reorders and removes folders, and adds them in that order', async () => {
         desktop(['/Users/dev/web', '/Users/dev/api', '/Users/dev/docs']);
         await open();
         await press(button('Add folders…'));
 
         move(2, 0);
         expect(paths()).toEqual(['/Users/dev/docs', '/Users/dev/web', '/Users/dev/api']);
-        expect(marked()).toEqual(['/Users/dev/docs']);
 
         await press(button('Remove docs'));
         expect(paths()).toEqual(['/Users/dev/web', '/Users/dev/api']);
-        expect(marked()).toEqual(['/Users/dev/web']);
 
         await press(button('Add space'));
 
@@ -313,7 +305,7 @@ describe('the Add space form', () => {
         await press(button('Add folder'));
         expect(paths()).toEqual(['/Users/dev/web', '/Users/dev/api', 'D:\\']);
     });
-    describe('Clone repository…', () => {
+    describe('Add from Git…', () => {
         const cloneAddress = () => document.body.querySelector<HTMLInputElement>('input[aria-label="Repository URL"]')!;
         const afterDelay = () => act(async () => void (await new Promise(resolve => setTimeout(resolve, 450))));
 
@@ -330,14 +322,14 @@ describe('the Add space form', () => {
             await open();
 
             expect(button('Add folders…')).not.toBeUndefined();
-            expect(button('Clone repository…')).not.toBeUndefined();
-            expect(button('Clone repository…')!.parentElement).toBe(button('Add folders…')!.parentElement);
+            expect(button('Add from Git…')).not.toBeUndefined();
+            expect(button('Add from Git…')!.parentElement).toBe(button('Add folders…')!.parentElement);
 
             delete (window as { desktop?: unknown }).desktop;
             await open();
 
             expect(input('Folder path')).not.toBeNull();
-            expect(button('Clone repository…')).not.toBeUndefined();
+            expect(button('Add from Git…')).not.toBeUndefined();
         });
 
         it('keeps the cloned folder location available when the new space form was closed', async () => {
@@ -348,7 +340,7 @@ describe('the Add space form', () => {
                 });
             desktop([]);
             await open({ cloneGit });
-            await press(button('Clone repository…'));
+            await press(button('Add from Git…'));
             type(cloneAddress(), 'https://github.com/acme/booking-api.git');
             await afterDelay();
             await press(button('Clone'));
@@ -370,7 +362,7 @@ describe('the Add space form', () => {
             const cloneGit = vi.fn(async (request: { path: string }) => request.path);
 
             await open({ cloneGit: cloneGit as Transport['cloneGit'] });
-            await press(button('Clone repository…'));
+            await press(button('Add from Git…'));
 
             expect(document.body.querySelectorAll('form')).toHaveLength(2);
 
@@ -385,7 +377,6 @@ describe('the Add space form', () => {
                 expect.any(AbortSignal)
             );
             expect(paths()).toEqual(['/Users/dev/code/booking-api']);
-            expect(marked()).toEqual(['/Users/dev/code/booking-api']);
             // Only the clone dialog went; the form is where it was, with the folder in its list.
             expect(document.body.querySelectorAll('form')).toHaveLength(1);
             expect(button('Add space')!.disabled).toBe(false);
@@ -404,7 +395,7 @@ describe('the Add space form', () => {
             return { cloneGit, finish: (path: string) => act(async () => settleClone(path)) };
         };
         const startClone = async () => {
-            await press(button('Clone repository…'));
+            await press(button('Add from Git…'));
             type(cloneAddress(), 'https://github.com/acme/booking-api.git');
             await afterDelay();
             await press(button('Clone'));
@@ -557,7 +548,7 @@ describe('the Add space form', () => {
             const started = backends.start(bridge, transport);
             try {
                 await started.loaded;
-                await backends.refreshWorker();
+                await backends.refresh();
 
                 store = new RootStore(transport, { storage: memoryStorage(), backends });
                 await store.load();
@@ -600,6 +591,69 @@ describe('the Add space form', () => {
                 expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
                 expect(alert()).toBe(m.desktop_connections_backend_unavailable());
                 expect(command).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'project.add' }));
+            } finally {
+                started.stop();
+            }
+        });
+
+        it('asks which organization to create the Space in when the account administers multiple organizations', async () => {
+            const bridge = mockBackends([CLOUD_IN], {
+                'GET /v1/teams': ok([
+                    { id: 't_per', name: 'Personal', role: 'admin' },
+                    { id: 't_ref', name: 'Reforma', role: 'admin' },
+                ]),
+                'POST /v1/spaces': req => {
+                    const body = req.body as { teamId: string; name: string };
+                    return ok({ id: 's_ref_new', teamId: body.teamId, name: body.name });
+                },
+                'GET /v1/machines': ok([machine({ id: 'm_mac', name: 'Mac', ownerUserId: 'user_max' })]),
+            });
+            const daemon = mockDaemon({
+                memberships: [
+                    { backendId: CLOUD_IN.backendId!, url: CLOUD_IN.url, machineId: 'm_mac', pinnedCa: false },
+                ],
+                links: [],
+            });
+            const base = new FixtureTransport();
+            const transport = overrideTransport(base, {
+                command: vi.fn(input => base.command(input)),
+                getBackendWorker: daemon.transport.getBackendWorker,
+                linkProjectToBackend: daemon.transport.linkProjectToBackend,
+            });
+            const started = backends.start(bridge, transport);
+            try {
+                await started.loaded;
+                await backends.refresh();
+
+                store = new RootStore(transport, { storage: memoryStorage(), backends });
+                await store.load();
+                act(() => openAddProject(store));
+                await settle();
+
+                const orgTrigger = document.body.querySelector<HTMLButtonElement>(
+                    `button[aria-label="${m.desktop_space_organization_label()}"]`
+                );
+                expect(orgTrigger).not.toBeNull();
+                await press(orgTrigger!);
+                await settle();
+
+                const reformaOption = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(
+                    item => item.textContent?.trim() === 'Reforma'
+                );
+                expect(reformaOption).toBeDefined();
+                await press(reformaOption);
+                await settle();
+
+                type(input('Name'), 'Team Project');
+                await press(button('Add space'));
+
+                expect(bridge.request).toHaveBeenCalledWith(
+                    expect.objectContaining({
+                        method: 'POST',
+                        path: '/v1/spaces',
+                        body: { teamId: 't_ref', name: 'Team Project' },
+                    })
+                );
             } finally {
                 started.stop();
             }

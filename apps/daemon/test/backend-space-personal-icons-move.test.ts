@@ -107,21 +107,6 @@ test('canonical Personal Space is unique per account, requires Personal organiza
     expect(secondRes.status).toBe(200);
     expect((await secondRes.json()).id).toBe(created.id);
 
-    // Even if archived, canonical Personal lookup unarchives and returns it.
-    await store.db.write(tx =>
-        store.updateSpace(tx, local.client.principal, local.team.id, created.id, { archived: true })
-    );
-    const restoredRes = await api(local.client.token, 'POST', 'spaces', {
-        teamId: local.team.id,
-        name: 'Personal',
-        personal: true,
-    });
-    expect(restoredRes.status).toBe(200);
-    const restored = (await restoredRes.json()) as { id: string; archivedAt: number | null; personal?: boolean };
-    expect(restored.id).toBe(created.id);
-    expect(restored.archivedAt).toBeNull();
-    expect(restored.personal).toBe(true);
-
     const firstImport = await api(local.client.token, 'POST', `spaces/${created.id}/import`, {
         mode: 'merge',
         prefix: 'PER',

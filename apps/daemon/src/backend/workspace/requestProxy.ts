@@ -204,9 +204,7 @@ export class TunnelRequestProxy {
                         peer,
                         policy
                     );
-                    return (await this.host.store.access.spacesOf(tx, access.userId))
-                        .filter(space => !space.archivedAt)
-                        .map(space => space.id);
+                    return (await this.host.store.access.spacesOf(tx, access.userId)).map(space => space.id);
                 });
                 if (this.validationEpoch === validationEpoch) pending.lastValidatedAt = Date.now();
                 if (

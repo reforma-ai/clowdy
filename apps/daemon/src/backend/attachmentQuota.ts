@@ -105,6 +105,17 @@ export class BackendAttachmentQuota {
         );
     }
 
+    /** Like `enqueueTaskDeletion`, for every task of a Space that is deleted. */
+    async enqueueSpaceDeletion(tx: BackendTransaction, spaceId: string): Promise<void> {
+        await tx.execute(
+            `INSERT INTO task_attachment_deletions (id,"teamId",size,"retryAt")
+            SELECT a.id,s."teamId",a.size,0 FROM task_attachments a JOIN tasks t ON t.id=a."taskId"
+            JOIN spaces s ON s.id=t."spaceId" WHERE s.id=$1
+            ON CONFLICT (id) DO NOTHING`,
+            [spaceId]
+        );
+    }
+
     /** Clean up the specified queued attachments under the write lock, after their task deletions committed. */
     async cleanupRemoved(tx: BackendTransaction, ids: readonly string[]): Promise<{ removed: number; failed: number }> {
         const result = { removed: 0, failed: 0 };

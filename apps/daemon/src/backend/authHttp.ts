@@ -92,9 +92,7 @@ export class BackendAuthHttp {
 
         let body: JsonObject = {};
         if (request.method === 'POST') {
-            const limit = ['/auth/ai-members', '/auth/profile'].includes(url.pathname)
-                ? MAX_AUTH_LARGE_JSON_BODY
-                : MAX_AUTH_JSON_BODY;
+            const limit = url.pathname === '/auth/profile' ? MAX_AUTH_LARGE_JSON_BODY : MAX_AUTH_JSON_BODY;
             body = await readJson(request, {
                 limit,
                 emptyAsObject: false,

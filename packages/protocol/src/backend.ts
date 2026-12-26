@@ -7,7 +7,6 @@ import type {
     BackendTaskRetentionSettings,
 } from './backendSettings';
 import type {
-    AiMember,
     Run,
     TaskAssignee,
     TaskEstimate,
@@ -125,6 +124,7 @@ export type BackendAuditAction =
     | 'invitation.expired'
     | 'space.created'
     | 'space.updated'
+    | 'space.deleted'
     | 'space.moved'
     | 'organization.created'
     | 'membership.set'
@@ -163,12 +163,19 @@ export interface BackendAuditEvent {
     detail: Record<string, unknown>;
 }
 export interface BackendSpace {
-    archivedAt?: number | null;
     id: BackendSpaceId;
     teamId: BackendTeamId;
     name: string;
     personal?: boolean;
     iconUpdatedAt?: number | null;
+    /** The place of the Space in the person's own order. Absent for the Personal Space, before the person has an order, and on an older backend. */
+    position?: number;
+}
+export interface BackendSpaceOrderInput {
+    /** The Spaces in the order asked for. Those left out keep their places, or follow the named ones with `onlyIfUnset`. */
+    spaceIds: BackendSpaceId[];
+    /** Does nothing when the person has an order already: how a device offers the one it had before accounts kept it. */
+    onlyIfUnset?: boolean;
 }
 export type BackendPrincipal =
     | { backendId: BackendId; kind: 'client'; userId: BackendUserId }
@@ -494,7 +501,6 @@ export interface BackendSpaceImport {
     nextNumber: number;
     statuses: { id: string; name: string; category: TaskStatusCategory; position: number }[];
     labels: { id: string; name: string; color: string }[];
-    aiMembers: AiMember[];
     tasks: {
         id: string;
         number: number;
@@ -504,7 +510,6 @@ export interface BackendSpaceImport {
         priority?: TaskPriority | null;
         estimate?: TaskEstimate | null;
         parentId?: string | null;
-        aiMemberId?: string | null;
         createdAt: number;
         updatedAt: number;
         closedAt?: number | null;
@@ -556,17 +561,20 @@ export interface BackendTaskInput {
  * returns the original response; reusing a key for a different route or payload returns `409 conflict`.
  */
 export interface BackendTaskRoutes {
-    'GET /v1/spaces': { query?: { archived?: string }; response: BackendSpace[] };
+    /** In the person's own order. */
+    'GET /v1/spaces': { response: BackendSpace[] };
+    /** Saves the person's own order of their Spaces, for all their devices. */
+    'PUT /v1/space-order': { body: BackendSpaceOrderInput; response: BackendSpace[] };
     'POST /v1/spaces/transfer': {
         body: { teamId: BackendTeamId; name: string; sourceBackendId: BackendId; sourceSpaceId: BackendSpaceId };
         response: BackendSpace;
     };
+    /** Organization administrators only; the Personal Space is refused (409). Erases the Space with its tasks, attachments, notes and settings for everyone. */
+    'DELETE /v1/spaces/:id': { response: { spaceId: BackendSpaceId } };
     'GET /v1/spaces/:id/icon': { response: Uint8Array };
     'PUT /v1/spaces/:id/icon': { response: { iconUpdatedAt: number } };
     'DELETE /v1/spaces/:id/icon': { response: { ok: true } };
     'GET /v1/spaces/:space/assignees': { response: TaskAssignee[] };
-    'GET /v1/spaces/:space/ai-members': { response: AiMember[] };
-    'POST /v1/spaces/:space/ai-members': { body: AiMember; response: AiMember };
     'GET /v1/spaces/:space/revision': { response: { revision: number } };
     'GET /v1/spaces/:space/task-retention': { response: BackendTaskRetentionSettings };
     'PUT /v1/spaces/:space/task-retention': {
@@ -736,8 +744,8 @@ export interface MemoryNoteInput {
 }
 
 /**
- * Agent memory. Space notes: anyone with access to the Space reads, members who can write the Space and granted workers write (an
- * archived Space refuses writes). Personal notes: a client is its own user; a worker acts for the chat owner it names in
+ * Agent memory. Space notes: anyone with access to the Space reads, members who can write the Space and granted workers write.
+ * Personal notes: a client is its own user; a worker acts for the chat owner it names in
  * `x-clowdy-chat-owner` when the backend accepts it, else for the machine's owner. Lists are sorted by type, then name. A taken name
  * or a stale `expectedRevision` is `conflict`; a scope at `MEMORY_LIMITS.notes` refuses a new note with `invalid`.
  * Write routes accept an optional `idempotencyKey` in the JSON body (on `POST`/`PATCH`) and/or via the `Idempotency-Key`
@@ -1122,13 +1130,12 @@ export interface BackendAuthRoutes {
     /** Needs a session of the account that asked. */
     'POST /auth/email/confirm': { body: { token: string; locale?: 'en' | 'es' | 'ru' }; response: { ok: true } };
     'POST /auth/organizations': { body: { name: string }; response: BackendBrowserOrganization };
-    'GET /auth/ai-members': { query: { spaceId: string }; response: AiMember[] };
-    'POST /auth/ai-members': { body: { spaceId: string; profile: AiMember }; response: AiMember };
     'POST /auth/spaces': { body: { teamId: string; name: string; personal?: boolean }; response: BackendSpace };
     'POST /auth/spaces/update': {
-        body: { teamId: string; spaceId: string; name?: string; archived?: boolean; targetTeamId?: string };
+        body: { teamId: string; spaceId: string; name?: string; targetTeamId?: string };
         response: BackendSpace;
     };
+    'POST /auth/spaces/delete': { body: { spaceId: string }; response: { spaceId: string } };
     'GET /auth/space-settings': { query: { spaceId: string }; response: BackendResolvedSettings };
     'POST /auth/space-settings': {
         body: BackendSettingsDocument & { spaceId: string };

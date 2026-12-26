@@ -86,14 +86,12 @@ export function useProjectRow(isOpen: boolean): HTMLElement | null {
  */
 export function ProjectCard({
     project,
-    name = project.name,
     slot,
     row,
     anchor,
     placement = 'right',
 }: {
     project: Project;
-    name?: string;
     slot: number | undefined;
     row: HTMLElement;
     anchor?: HTMLElement;
@@ -118,7 +116,7 @@ export function ProjectCard({
         const frame = anchor ?? row.closest<HTMLElement>(FRAME);
 
         if (card && frame) placeCard(card, frame, row, placement, true);
-    }, [row, project, name, anchor, placement, label]);
+    }, [row, project, anchor, placement, label]);
 
     // A menu with many projects scrolls, and the row goes with it.
     useEffect(() => {
@@ -162,7 +160,7 @@ export function ProjectCard({
             <div className={styles.head}>
                 <Text as="p" variant="sm" weight="medium" className={styles.name}>
                     {placement === 'top' && <ProjectIcon project={project} />}
-                    {name}
+                    {project.name}
                 </Text>
                 {slot !== undefined && <CommandHotkey id={projectSwitchCommand(slot)} />}
             </div>

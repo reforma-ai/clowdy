@@ -8,3 +8,15 @@
 .more {
     flex-shrink: 0;
 }
+
+.note {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+    min-width: 0;
+}
+
+.noteIcon {
+    flex-shrink: 0;
+    color: var(--color-warning);
+}

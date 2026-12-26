@@ -7,7 +7,7 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown, ChevronRight } from '@clowdy/icons/8';
-import { Archive, Close, Copy, Folder, NewChat, Search, WorktreeFolder } from '@clowdy/icons/14';
+import { Archive, ArrowDown, Close, Copy, Folder, NewChat, Search, WorktreeFolder } from '@clowdy/icons/14';
 import { folderNames } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
@@ -33,6 +33,8 @@ import {
 import { openQuickSearch } from '../quickSearch/openQuickSearch';
 import { isSideChat } from '../sideChats/sideChatsStore';
 import { type CheckoutSelection, isPlaceReady, type Place, placePath } from '../sidePanel/currentPlace';
+import { spaceClones } from '../spaceFolders/spaceClones';
+import { useFolderClone, useIsFolderGone } from '../spaceFolders/useFolderSetupState';
 import { openInTerminal } from '../terminal/openInTerminal';
 import { worktreeMenuExtras } from '../worktrees/worktreeMenuExtras';
 import { ArchiveList } from './ArchiveButton';
@@ -95,20 +97,27 @@ export const CheckoutOverview = observer(function CheckoutOverview({
         );
     const git = useFolderGit(project.id, folder.id, workspace, !!currentFolder);
     const apps = useOpenApps();
-    const repair = useFolderRepair(folder, !!currentFolder && !workspace && missing);
+    // The page can be open while its folder disappears from the disk.
+    const setup = useFolderClone(transport, project.id, workspace ? undefined : currentFolder);
+    const clone = setup?.hasFiles ? undefined : setup;
+    const isCloning = Boolean(clone && (clone.cloning || spaceClones.isRunning(project.id, folder.id)));
+    const repair = useFolderRepair(folder, !!currentFolder && !workspace && !isCloning && (missing || !!clone));
 
-    const unavailable = missing || !currentFolder || !!actual?.missing || !!git?.gone;
+    const isFolderGone = useIsFolderGone(transport, project.id, folder.id) && !workspace;
+    const unavailable = missing || isFolderGone || !currentFolder || !!actual?.missing || !!git?.gone;
     const pending = !isPlaceReady(place);
     const facts = useGitFacts(project.id, unavailable ? undefined : place, transport);
     const status = facts?.status.value;
     const gitHead = status?.isRepository ? status.head : undefined;
-    const description = unavailable
-        ? workspace
-            ? m.desktop_conversation_this_worktree_no_longer_exists()
-            : m.desktop_conversation_this_folder_no_longer_exists()
-        : pending
-          ? m.desktop_conversation_worktree_not_prepared_yet()
-          : undefined;
+    const description = clone
+        ? m.desktop_space_folders_not_cloned()
+        : unavailable
+          ? workspace
+              ? m.desktop_conversation_this_worktree_no_longer_exists()
+              : m.desktop_conversation_this_folder_no_longer_exists()
+          : pending
+            ? m.desktop_conversation_worktree_not_prepared_yet()
+            : undefined;
     const name = folderNames(currentFolder ? folders : [folder])[Math.max(0, folderIndex)] ?? path;
     const branch =
         gitHead && gitHead.kind !== 'detached' ? gitHead.name : (git?.branch ?? actual?.branch ?? workspace?.branch);
@@ -226,7 +235,7 @@ export const CheckoutOverview = observer(function CheckoutOverview({
                         variant="bordered"
                         fullWidth
                         truncate
-                        isDisabled={unavailable || pending}
+                        isDisabled={(unavailable && !clone) || pending}
                         onPress={() => openNewChatIn(project, ui, folder, workspace, checkout.daemonId)}
                     >
                         <NewChat aria-hidden="true" />
@@ -274,6 +283,19 @@ export const CheckoutOverview = observer(function CheckoutOverview({
                         <Search aria-hidden="true" />
                         <Text truncate>{m.desktop_workspace_search()}</Text>
                     </Button>
+                    {clone && (
+                        <Button
+                            className={styles.checkoutButton}
+                            variant="bordered"
+                            fullWidth
+                            truncate
+                            isPending={isCloning}
+                            onPress={() => void spaceClones.clone(clone)}
+                        >
+                            <ArrowDown aria-hidden="true" />
+                            <Text truncate>{m.desktop_settings_clone_submit()}</Text>
+                        </Button>
+                    )}
                     {repair?.locate && (
                         <Button
                             className={styles.checkoutButton}

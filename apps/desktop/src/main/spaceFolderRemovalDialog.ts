@@ -8,19 +8,57 @@ import { localeSnapshot } from './locale';
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import type {
     AppliedSpaceFolderEdit,
+    SpaceDeletionChoice,
     SpaceFolderRemovalDialog,
-    SpaceFolderRemovalResult,
+    SpaceFolderRemovalReply,
 } from '../shared/spaceFolders';
-import type { prepareSpaceFolderRemoval } from './trashSpaceFolders';
+import type { PreparedFolderRemoval } from './trashSpaceFolders';
 
-type PreparedRemoval = Awaited<ReturnType<typeof prepareSpaceFolderRemoval>>;
+interface Applied<T> {
+    reply: SpaceFolderRemovalReply;
+    /** What is done so far, for whoever asked for the dialog. A deletion can be done in part. */
+    result?: T;
+}
 
-interface Dialog {
-    window: BrowserWindow;
+export interface PreparedRemoval<T> {
     model: SpaceFolderRemovalDialog;
-    apply: PreparedRemoval['apply'];
-    working?: Promise<AppliedSpaceFolderEdit>;
-    result?: AppliedSpaceFolderEdit;
+    apply: (choice: SpaceDeletionChoice) => Promise<Applied<T>>;
+}
+
+interface Dialog extends PreparedRemoval<unknown> {
+    window: BrowserWindow;
+    working?: Promise<Applied<unknown>>;
+    applied?: Applied<unknown>;
+}
+
+function parseChoice(value: unknown): SpaceDeletionChoice {
+    const { local, trash } = (value ?? {}) as Record<string, unknown>;
+    if (typeof local !== 'boolean' || typeof trash !== 'boolean') {
+        throw new Error(m.desktop_settings_trash_verify_failed());
+    }
+    return { local, trash };
+}
+
+/** The dialog that takes one folder out of its Space. */
+export function folderRemovalDialog(removal: PreparedFolderRemoval): PreparedRemoval<AppliedSpaceFolderEdit> {
+    const { name, message, home, folders } = removal;
+    const { path, worktrees, canTrash } = folders[0]!;
+    return {
+        model: {
+            type: 'edit',
+            title: m.desktop_remove_name({ name }),
+            message,
+            folderPath: path,
+            home,
+            paths: canTrash ? [path, ...worktrees] : [],
+        },
+        apply: async ({ trash }) => {
+            const applied = await removal.apply(trash);
+            return applied.result.ok
+                ? { reply: { ok: true }, result: applied }
+                : { reply: { ok: false, error: applied.result.error } };
+        },
+    };
 }
 
 /** Only the isolated window can confirm. The app renderer can request a dialog but cannot act through it. */
@@ -45,22 +83,24 @@ export function registerSpaceFolderRemovalDialogs(ipc: Pick<IpcMain, 'handle'>, 
         const { window } = requireDialog(event);
         if (typeof height !== 'number' || !Number.isFinite(height)) return;
         const [width, currentHeight] = window.getContentSize();
-        const next = Math.min(600, Math.max(160, Math.ceil(height)));
+        const next = Math.min(720, Math.max(160, Math.ceil(height)));
         if (next !== currentHeight) window.setContentSize(width, next);
         if (!window.isVisible()) window.show();
     });
-    ipc.handle(channels.apply, async (event, trash: unknown) => {
+    ipc.handle(channels.apply, async (event, value: unknown) => {
         const dialog = requireDialog(event);
-        if (!dialog.window.isFocused() || dialog.working || dialog.result || typeof trash !== 'boolean') {
+        const choice = parseChoice(value);
+        if (!dialog.window.isFocused() || dialog.working || dialog.applied?.reply.ok) {
             throw new Error(m.desktop_settings_trash_verify_failed());
         }
 
-        const operation = dialog.apply(trash);
+        const operation = dialog.apply(choice);
         dialog.working = operation;
         try {
             const applied = await operation;
-            if (applied.result.ok) dialog.result = applied;
-            return applied.result;
+            // A failed try must not take back what an earlier one did.
+            dialog.applied = applied.result ? applied : { ...dialog.applied, reply: applied.reply };
+            return applied.reply;
         } finally {
             dialog.working = undefined;
         }
@@ -71,7 +111,7 @@ export function registerSpaceFolderRemovalDialogs(ipc: Pick<IpcMain, 'handle'>, 
     });
 
     return {
-        open(parent: BrowserWindow, { apply, ...model }: PreparedRemoval): Promise<SpaceFolderRemovalResult> {
+        open<T>(parent: BrowserWindow, { model, apply }: PreparedRemoval<T>): Promise<T | { canceled: true }> {
             return new Promise((resolve, reject) => {
                 const window = new BrowserWindow({
                     parent,
@@ -109,11 +149,13 @@ export function registerSpaceFolderRemovalDialogs(ipc: Pick<IpcMain, 'handle'>, 
                 window.once('closed', () => {
                     clearTimeout(timeout);
                     dialogs.delete(id);
+                    const settle = (applied?: Applied<unknown>) =>
+                        resolve((applied?.result as T | undefined) ?? { canceled: true });
                     if (dialog.working) {
                         // A renderer crash after confirmation cannot turn an in-flight edit into a cancellation.
-                        void dialog.working.then(resolve, reject);
+                        void dialog.working.then(applied => settle(applied.result ? applied : dialog.applied), reject);
                     } else {
-                        resolve(dialog.result ?? { canceled: true });
+                        settle(dialog.applied);
                     }
                 });
                 contents.once('render-process-gone', fail);

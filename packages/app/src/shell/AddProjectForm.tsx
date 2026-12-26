@@ -13,6 +13,8 @@ import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 
 import { LOCAL_DAEMON_ID } from '../bridge/daemons';
 import { backends } from '../features/backends';
+import { adminTeamsForConnection } from '../features/backends/backendActions';
+import { isConnected } from '../features/backends/backendsView';
 import { keyOf } from '../features/backends/sharedSpaceDirectory';
 import { useOrganizationDirectory } from '../features/settings/organization/useDirectory';
 import { addFolders } from '../features/settings/projects/projectActions';
@@ -22,7 +24,7 @@ import { CloneProgress } from './CloneProgress';
 import { FolderList } from './FolderList';
 import { useDraftFolders } from './useDraftFolders';
 
-import type { BackendSpace, Project } from '@clowdy/protocol';
+import type { BackendSpace, BackendTeam, Project } from '@clowdy/protocol';
 import type { Transport } from '../daemon/transport';
 import type { RootStore } from '../stores';
 
@@ -197,6 +199,9 @@ const MachineAddProjectForm = observer(function MachineAddProjectForm({
         };
     }, []);
     const [typedName, setTypedName] = useState<string | null>(null);
+    const [selectedTeamId, setSelectedTeamId] = useState<string | null>(null);
+    const [loadedTeams, setLoadedTeams] = useState<{ connectionId: string; teams: BackendTeam[] }>();
+    const [loadingTeams, setLoadingTeams] = useState(false);
     const [error, setError] = useState<{ error: unknown }>();
     const [isPending, setIsPending] = useState(false);
     const initialMachine =
@@ -207,6 +212,56 @@ const MachineAddProjectForm = observer(function MachineAddProjectForm({
     const [targetTransport, setTargetTransport] = useState<Transport>(root.transport);
     const [loadingMachine, setLoadingMachine] = useState(initialMachine !== LOCAL_DAEMON_ID);
     const selectedDaemonRef = useRef(initialMachine);
+    const selectedMachine = machines.find(machine => machine.daemonId === selectedDaemonId) ?? machines[0];
+    const targetConnection =
+        selectedMachine?.isLocal === false && selectedMachine.connectionId
+            ? root.backends?.connectionOf(selectedMachine.connectionId)
+            : root.backends?.available
+              ? root.backends.activeRemote
+              : undefined;
+    const connectedTarget = targetConnection && isConnected(targetConnection) ? targetConnection : undefined;
+    const fetchedTeams =
+        connectedTarget && loadedTeams?.connectionId === connectedTarget.id ? loadedTeams.teams : undefined;
+    const dirTeams = connectedTarget
+        ? (fetchedTeams ??
+          root.backends?.directories.get(connectedTarget.id)?.teams.filter(team => team.role !== 'member') ??
+          [])
+        : [];
+    const adminTeams =
+        dirTeams.length > 0
+            ? dirTeams
+            : connectedTarget && root.webAuth && connectedTarget.backendId === root.webAuth.session.backendId
+              ? root.organizations.filter(org => org.role === 'admin')
+              : [];
+    const targetTeam =
+        adminTeams.find(team => team.id === selectedTeamId) ??
+        (root.activeOrganizationId ? adminTeams.find(team => team.id === root.activeOrganizationId) : undefined) ??
+        adminTeams.find(team => team.name === 'Personal') ??
+        adminTeams[0];
+    const targetTeamRef = useRef<string | undefined>(undefined);
+    targetTeamRef.current = targetTeam?.id;
+
+    useEffect(() => {
+        const backendsStore = root.backends;
+        if (!backendsStore || !connectedTarget) {
+            setLoadingTeams(false);
+            return;
+        }
+        let cancelled = false;
+        setLoadingTeams(true);
+        void adminTeamsForConnection(backendsStore, connectedTarget)
+            .then(teams => {
+                if (!cancelled) setLoadedTeams({ connectionId: connectedTarget.id, teams });
+            })
+            .catch(() => undefined)
+            .finally(() => {
+                if (!cancelled) setLoadingTeams(false);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [root.backends, connectedTarget?.id, connectedTarget?.backendId, connectedTarget?.user?.id]);
+
     // What a clone that ends later does needs the name as it is by then, and the space this form has made: both are kept outside the render.
     const space = useRef<{ project?: Project; tail: Promise<unknown> }>({ tail: Promise.resolve() });
     const latestName = useRef('');
@@ -230,7 +285,11 @@ const MachineAddProjectForm = observer(function MachineAddProjectForm({
 
             // The window stays where it is: the person is likely in the middle of something else by the time a clone ends.
             const result = await root.addProject(
-                { ...(latestName.current && { name: latestName.current }), folders: [folder] },
+                {
+                    ...(latestName.current && { name: latestName.current }),
+                    folders: [folder],
+                    ...(targetTeamRef.current && { teamId: targetTeamRef.current }),
+                },
                 { select: false, daemonId: selectedDaemonRef.current }
             );
 
@@ -284,7 +343,7 @@ const MachineAddProjectForm = observer(function MachineAddProjectForm({
 
         const result = await inOrder(async () => {
             const added = await root.addProject(
-                { ...(name && { name }), folders: ready },
+                { ...(name && { name }), folders: ready, ...(targetTeam?.id && { teamId: targetTeam.id }) },
                 { daemonId: selectedDaemonRef.current }
             );
 
@@ -363,11 +422,30 @@ const MachineAddProjectForm = observer(function MachineAddProjectForm({
             });
     }, []);
 
-    const selectedMachine = machines.find(machine => machine.daemonId === selectedDaemonId) ?? machines[0];
     const SelectedMachineIcon = selectedMachine?.isLocal !== false ? Laptop : Server;
     return (
         <form className={styles.form} onSubmit={event => void submit(event)}>
             <Text variant="heading-3">{m.desktop_settings_copy_add_space()}</Text>
+
+            {adminTeams.length > 1 && targetTeam && (
+                <FormField layout="vertical">
+                    <FormField.Label>{m.desktop_space_organization_label()}</FormField.Label>
+                    <Select
+                        aria-label={m.desktop_space_organization_label()}
+                        selectedKey={targetTeam.id}
+                        items={adminTeams}
+                        onSelectionChange={(key: unknown) => {
+                            if (typeof key === 'string') setSelectedTeamId(key);
+                        }}
+                    >
+                        {team => (
+                            <ListBoxItem id={team.id} textValue={team.name}>
+                                {team.name}
+                            </ListBoxItem>
+                        )}
+                    </Select>
+                </FormField>
+            )}
 
             <FormField layout="vertical">
                 <FormField.Label>{m.desktop_settings_copy_name()}</FormField.Label>
@@ -418,7 +496,7 @@ const MachineAddProjectForm = observer(function MachineAddProjectForm({
                     getKey={entry => entry.path}
                     getPath={entry => entry.path}
                     getName={entry => entry.name}
-                    renderDetails={entry => entry.job && <CloneProgress job={entry.job} />}
+                    renderStatus={entry => entry.job && <CloneProgress job={entry.job} />}
                     // The focus moves on from a removed row by itself, so it stays in the dialog, where Escape closes it.
                     onRemove={draft.remove}
                     onReorder={next => draft.reorder(next.map(entry => entry.path))}
@@ -442,8 +520,8 @@ const MachineAddProjectForm = observer(function MachineAddProjectForm({
                 type="submit"
                 color="contrast"
                 fullWidth
-                isDisabled={!canSubmit || loadingMachine}
-                isPending={isPending || loadingMachine}
+                isDisabled={!canSubmit || loadingMachine || loadingTeams}
+                isPending={isPending || loadingMachine || loadingTeams}
             >
                 {m.desktop_settings_copy_add_space()}
             </Button>

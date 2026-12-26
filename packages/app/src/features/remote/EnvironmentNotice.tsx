@@ -7,7 +7,7 @@ import { AttentionCircle, AttentionTriangle } from '@clowdy/icons/14';
 import { CopyField } from './CopyField';
 import { Elapsed } from './Elapsed';
 import styles from './EnvironmentNotice.module.css';
-import { failureAdvice, fingerprintCommand } from './remoteView';
+import { failureAdvice } from './remoteView';
 
 import type { RemoteEnvironment, RemoteStatus } from '../../bridge/remote';
 
@@ -34,15 +34,6 @@ export function EnvironmentNotice({ environment, status, isBusy, onTrust, onCanc
                             {m.desktop_connections_server_fingerprint_v0({ v0: status.keyType })}
                         </Text>
                         <CopyField label={m.desktop_connections_fingerprint()} value={status.fingerprint} />
-                    </div>
-                    <div className={styles.fieldGroup}>
-                        <Text variant="xs" color="secondary">
-                            {m.desktop_connections_to_verify_on_the_server_run_this_command()}
-                        </Text>
-                        <CopyField
-                            label={m.desktop_settings_copy_command()}
-                            value={fingerprintCommand(status.keyType)}
-                        />
                     </div>
                     <Alert color="warning">
                         <AlertIcon>

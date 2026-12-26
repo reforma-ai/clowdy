@@ -13,6 +13,7 @@ import { BackendTasks } from '../src/backend/tasks';
 import { workerGitResolver } from '../src/backend/worker/github';
 import { pairWithBackend } from '../src/backend/worker/pair';
 import { WorkerSpaceEnsurer } from '../src/backend/worker/spaceEnsure';
+import { WorkerSpaceFolders } from '../src/backend/worker/spaceFolders';
 import { WorkerStore } from '../src/backend/worker/store';
 import { createWorkerTunnelHandler } from '../src/backend/worker/tunnel';
 import { BackendWorker } from '../src/backend/worker/worker';
@@ -38,7 +39,12 @@ test('team repository onboarding through space ensure uses scoped clone lease cl
     const h = await startHarness();
     const origin = makeRepo(tempDir('first-team-source'), 'repo');
     const managed = join(dir, 'managed');
-    const ensurer = new WorkerSpaceEnsurer(h.daemon.services, local, managed);
+    const ensurer = new WorkerSpaceEnsurer(
+        h.daemon.services,
+        local,
+        managed,
+        new WorkerSpaceFolders(h.daemon.services, local, { home: dir })
+    );
     const resolve = workerGitResolver(
         h.daemon.services,
         local,

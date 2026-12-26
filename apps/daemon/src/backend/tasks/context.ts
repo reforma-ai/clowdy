@@ -269,10 +269,9 @@ export async function withSpaceWrite<T>(
     ctx: TaskContext,
     tx: BackendTransaction,
     spaceId: string,
-    work: () => Promise<T> | T,
-    completion = false
+    work: () => Promise<T> | T
 ): Promise<T> {
-    if (!completion) await ctx.store.assertSpaceWritable(tx, spaceId);
+    await ctx.store.assertSpaceExists(tx, spaceId);
     const result = await work();
     await tx.execute('UPDATE task_spaces SET revision=revision+1 WHERE "spaceId"=$1', [spaceId]);
     return result;

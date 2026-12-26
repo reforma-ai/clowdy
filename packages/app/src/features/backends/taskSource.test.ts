@@ -401,20 +401,18 @@ describe('BackendTaskSource board', () => {
 });
 
 describe('BackendTaskSource polling', () => {
-    it('refreshes web-renamed and archived profile labels without a task revision change after the side-list TTL', async () => {
+    it('refreshes renamed member labels without a task revision change after the side-list TTL', async () => {
         await setup();
         const answer = bridge.request.getMockImplementation()!;
         bridge.request.mockImplementation(async request =>
-            request.path === `${SPACE}/assignees`
-                ? ok([{ id: 'ai_marketing', name: 'Renamed profile', kind: 'ai', archived: true }])
-                : answer(request)
+            request.path === `${SPACE}/assignees` ? ok([{ id: 'user_ana', name: 'Ana Updated' }]) : answer(request)
         );
 
         await vi.advanceTimersByTimeAsync(SIDE_LIST_TTL_MS);
         await source.poll();
 
-        expect(assigneeName('ai_marketing', source)).toBe('Renamed profile');
-        expect(assigneeOptions(source).map(option => option.id)).toEqual(['__unassigned']);
+        expect(assigneeName('user_ana', source)).toBe('Ana Updated');
+        expect(assigneeOptions(source).map(option => option.id)).toEqual(['__unassigned', 'user_ana']);
         expect(state.tasks.size).toBe(2);
         expect(calls('GET', `${SPACE}/tasks`)).toHaveLength(1);
     });

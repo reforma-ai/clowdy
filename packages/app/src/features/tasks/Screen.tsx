@@ -129,7 +129,13 @@ export function Screen() {
     } = useTasksScope({ cursor, filter });
 
     // The panel's task is the board's, or an archived one (read from the daemon when the window does not know it, a task that is archived or deleted meanwhile follows the events).
-    const unavailable = source?.unavailable;
+    const isOnlyHere =
+        !source &&
+        !root.transport.hasLocalTasks &&
+        !!root.backends?.available &&
+        root.backends.workerStatus === 'ready' &&
+        !root.backends.linkOf(project.id);
+    const unavailable = isOnlyHere ? m.desktop_space_only_here_tasks() : source?.unavailable;
     const waiting = !!source && !source.loaded && !unavailable;
     const selected = ui.taskId ? project.tasks.get(ui.taskId) : undefined;
     const { reading: opened, retry: retryOpened } = useTaskById(selected ? null : ui.taskId);
@@ -489,15 +495,20 @@ export function Screen() {
                         <TasksUnavailable
                             reason={unavailable ?? m.desktop_workspace_loading_tasks_action()}
                             action={
-                                !waiting && source?.authIssue
+                                isOnlyHere
                                     ? {
-                                          label:
-                                              source.authIssue === 'signed_out'
-                                                  ? m.desktop_connections_sign_in()
-                                                  : m.desktop_machines(),
-                                          onPress: () => root.ui.openSettings('machines'),
+                                          label: m.desktop_space_settings_open(),
+                                          onPress: () => root.ui.openProjectSettings(project.id),
                                       }
-                                    : undefined
+                                    : !waiting && source?.authIssue
+                                      ? {
+                                            label:
+                                                source.authIssue === 'signed_out'
+                                                    ? m.desktop_connections_sign_in()
+                                                    : m.desktop_machines(),
+                                            onPress: () => root.ui.openSettings('machines'),
+                                        }
+                                      : undefined
                             }
                         />
                     )}

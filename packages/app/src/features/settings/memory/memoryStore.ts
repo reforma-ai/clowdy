@@ -70,7 +70,7 @@ export function memoryScopes(root: RootStore): MemoryScope[] {
         const backendId = choice.connection.backendId;
         const key = `${backendId}:${choice.space.id}`;
 
-        if (!backendId || seen.has(key) || choice.space.archivedAt != null) continue;
+        if (!backendId || seen.has(key)) continue;
 
         seen.add(key);
         scopes.push({

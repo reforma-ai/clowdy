@@ -2,7 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { ListBox, ListBoxHeader, ListBoxItem, ListBoxSection } from '@clowdy/components/List';
 import { Popover, PopoverScroll, PopoverTrigger } from '@clowdy/components/Popover';
 import * as m from '@clowdy/i18n/messages';
-import { Check, Robot2, Sliders, User } from '@clowdy/icons/14';
+import { Check, Sliders, User } from '@clowdy/icons/14';
 import { useMemo } from 'react';
 
 import { commandTooltip } from '../../hotkeys';
@@ -73,7 +73,7 @@ export function FilterPopover({
     labelClassName,
 }: FilterPopoverProps) {
     const facets = facetCount(filter);
-    const { source, project, taskList, labels } = useProjectState();
+    const { source, taskList, labels } = useProjectState();
     const counts = useMemo(() => facetCounts(taskList), [taskList]);
     const selected = useMemo(
         () =>
@@ -86,7 +86,7 @@ export function FilterPopover({
     );
 
     // Me first, then nobody, then the Space's other members: a local project has only the first two.
-    const people = assigneeOptions(source, project.settings, true);
+    const people = assigneeOptions(source);
     const me = currentAssigneeId(source);
     const isMe = (person: (typeof people)[number]) => person.id === me;
     const assignees: Option[] = [
@@ -96,12 +96,7 @@ export function FilterPopover({
     ].map(person => ({
         key: keyOf('assignee', person.id),
         name: person.label,
-        icon:
-            person.kind === 'ai' ? (
-                <Robot2 />
-            ) : (
-                <User className={person.id === UNASSIGNED_ID ? styles.nobody : undefined} />
-            ),
+        icon: <User className={person.id === UNASSIGNED_ID ? styles.nobody : undefined} />,
         count: counts.assignees.get(person.id) ?? 0,
     }));
 

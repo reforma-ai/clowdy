@@ -15,6 +15,8 @@ describe('spaceSync', () => {
         expect(isPortableGitUrl('/Users/max/work/clowdy')).toBe(false);
         expect(portableGitUrl('git@github.com:acme/app.git')).toBe('git@github.com:acme/app.git');
         expect(portableGitUrl('/local/path')).toBeNull();
+        expect(portableGitUrl('https://user:secret@github.com/org/repo.git')).toBe('https://github.com/org/repo.git');
+        expect(portableGitUrl('https://token@github.com/org/repo.git')).toBe('https://github.com/org/repo.git');
     });
 
     it('resolves local folder IDs to backend folder IDs by git URL first and then name', () => {
@@ -86,12 +88,17 @@ describe('spaceSync', () => {
                 folders: [
                     { id: 'fld_1', path: '/Users/max/work/web' },
                     { id: 'fld_2', path: '/Users/max/work/docs' },
+                    { id: 'fld_gone', path: '/Users/max/work/gone' },
+                    { id: 'fld_gone_renamed', path: '/Users/max/work/before' },
                 ],
             },
             folderRemoteUrls: new Map<string, string | null>([
                 ['fld_1', 'git@github.com:acme/web.git'],
                 ['fld_2', null],
+                ['fld_gone', null],
+                ['fld_gone_renamed', null],
             ]),
+            goneFolderIds: new Set(['fld_gone', 'fld_gone_renamed']),
             removedFolderNames: ['legacy'],
             refreshSource,
         });
@@ -113,6 +120,55 @@ describe('spaceSync', () => {
             },
         ]);
         expect(refreshSource).toHaveBeenCalledTimes(1);
+        stop();
+    });
+
+    it('gives a linked folder an address only when the Space has none', async () => {
+        const patched: unknown[] = [];
+        const bridge = mockBackends([TEAM_BACKEND], {
+            'GET /v1/spaces/s_team/folders': ok([
+                { id: 'bf_new', spaceId: 's_team', name: 'renamed', git: null },
+                { id: 'bf_known', spaceId: 's_team', name: 'known', git: { url: 'https://github.com/acme/known.git' } },
+            ]),
+            'PATCH /v1/spaces/s_team/folders/bf_new': req => {
+                patched.push(req.body);
+                return ok({ id: 'bf_new', spaceId: 's_team', name: 'renamed', git: null });
+            },
+        });
+        const daemon = mockDaemon({
+            memberships: [
+                { backendId: TEAM_BACKEND.backendId!, url: TEAM_BACKEND.url, machineId: 'm_mac', pinnedCa: false },
+            ],
+            links: [{ projectId: 'p1', backendId: TEAM_BACKEND.backendId!, spaceId: 's_team' }],
+        });
+        Object.assign(daemon.transport, {
+            isLocal: true,
+            discoverSpaceFolders: async () => ({
+                folders: [
+                    { folderId: 'bf_new', linkedPath: '/work/new', candidates: [] },
+                    { folderId: 'bf_known', linkedPath: '/work/known', candidates: [] },
+                ],
+            }),
+        });
+        const store = new Backends();
+        const { stop, loaded } = store.start(bridge, daemon.transport);
+        await loaded;
+        await store.refreshWorker();
+        await syncLocalSpaceFolders({
+            backends: store,
+            project: {
+                id: 'p1',
+                folders: [
+                    { id: 'fld_new', path: '/work/new' },
+                    { id: 'fld_known', path: '/work/known' },
+                ],
+            },
+            folderRemoteUrls: new Map([
+                ['fld_new', 'https://github.com/acme/new.git'],
+                ['fld_known', 'https://github.com/fork/known.git'],
+            ]),
+        });
+        expect(patched).toEqual([{ gitUrl: 'https://github.com/acme/new.git' }]);
         stop();
     });
 });

@@ -2,7 +2,7 @@ import { folderNames } from '@clowdy/protocol';
 
 import { isConnected } from './backendsView';
 
-import type { BackendFolder, Project, ProjectFolder } from '@clowdy/protocol';
+import type { BackendFolder, Project, ProjectFolder, ProjectInfo } from '@clowdy/protocol';
 import type { Backends } from './backendsStore';
 
 const syncQueues = new Map<string, Promise<void>>();
@@ -24,9 +24,14 @@ export function isPortableGitUrl(value: unknown): value is string {
     }
 }
 
+/** The address without the login or the token of this computer, which an older clone may have in it and the Space must never get. */
 export function portableGitUrl(value: string | undefined): string | null {
-    return isPortableGitUrl(value) ? value : null;
+    const address = value?.replace(/^(https:\/\/)[^/?#]*@/i, '$1');
+    return isPortableGitUrl(address) ? address : null;
 }
+
+export const goneFolderIds = (info: ProjectInfo | undefined): Set<string> =>
+    new Set(info?.folders.filter(folder => folder.exists === false).map(folder => folder.folderId));
 
 /** Matches a local folder ID or git remote URL to its corresponding backend `space_folders` record. */
 export function resolveBackendFolderId(
@@ -89,12 +94,15 @@ export function syncLocalSpaceFolders({
     backends,
     project,
     folderRemoteUrls,
+    goneFolderIds,
     removedFolderNames,
     refreshSource,
 }: {
     backends: Backends;
     project: Pick<Project, 'id' | 'folders' | 'personal'>;
     folderRemoteUrls?: ReadonlyMap<string, string | null>;
+    /** Folders that are not on the disk now. They say nothing of their repository, and the Space keeps what it has. */
+    goneFolderIds?: ReadonlySet<string>;
     removedFolderNames?: readonly string[];
     refreshSource?: () => void;
 }): Promise<void> {
@@ -126,10 +134,25 @@ export function syncLocalSpaceFolders({
             let changed = false;
 
             for (const [index, folder] of project.folders.entries()) {
-                if (bindings.has(folder.path)) continue;
+                if (goneFolderIds?.has(folder.id)) continue;
                 const name = names[index] ?? folder.path;
                 const hasCheckedRemote = folderRemoteUrls?.has(folder.id) ?? false;
                 const gitUrl = hasCheckedRemote ? (folderRemoteUrls?.get(folder.id) ?? null) : null;
+                const boundId = bindings.get(folder.path);
+                if (boundId) {
+                    // A linked folder follows the Space, which learns only an address it does not have.
+                    const bound = existing.findIndex(candidate => candidate.id === boundId);
+                    if (gitUrl && bound !== -1 && !existing[bound]!.git) {
+                        existing[bound] = await backends.request<BackendFolder>(
+                            connection.id,
+                            'PATCH',
+                            `/v1/spaces/${encodeURIComponent(link.spaceId)}/folders/${encodeURIComponent(boundId)}`,
+                            { gitUrl }
+                        );
+                        changed = true;
+                    }
+                    continue;
+                }
                 const match =
                     (gitUrl ? existing.find(candidate => candidate.git?.url === gitUrl) : undefined) ??
                     existing.find(candidate => candidate.name === name);

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
 import { NO_PROJECT_ICON } from '@clowdy/protocol';
+import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -18,12 +19,15 @@ import { overrideTransport } from '../../../daemon/testing';
 import { hotkeys } from '../../../hotkeys';
 import { shellCommands } from '../../../shell/shellCommands';
 import { RootStore, RootStoreProvider } from '../../../stores';
+import { Backends } from '../../backends/backendsStore';
+import { fixtureBackends } from '../../backends/fixtureBackends';
 import { named as labelled } from '../accessibleName';
 import { SettingsWindow } from '../SettingsWindow';
 
 import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
 import type { SortableList as SortableListComponent } from '@clowdy/components/SortableList';
 import type { FolderSettings, ProjectId } from '@clowdy/protocol';
+import type { WebAuthBridge } from '../../../bridge/webAuth';
 import type { Transport } from '../../../daemon/transport';
 
 const confirm = vi.hoisted(() => vi.fn());
@@ -162,11 +166,14 @@ const folderPaths = (projectId: ProjectId) =>
     store.projects.find(project => project.id === projectId)!.folders.map(folder => folder.path);
 const rows = () => [...container.querySelectorAll<HTMLElement>('[data-folder-path]')];
 const rowPaths = () => rows().map(item => item.dataset.folderPath);
-/** The rows marked Main: there is one, the first, in a project of its own. */
-const marked = () =>
-    rows()
-        .filter(item => item.textContent?.includes('Main'))
-        .map(item => item.dataset.folderPath);
+/** Opens the menu of a folder's row and answers its items by their words. */
+async function folderMenu(name: string) {
+    await act(async () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    await click(button(`More actions for ${name}`));
+    await flush();
+    const items = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    return new Map(items.map(item => [item.textContent!, item]));
+}
 
 /** Drops the folder at `from` at `to`. */
 async function move(from: number, to: number) {
@@ -327,14 +334,13 @@ describe('ProjectsPage list', () => {
         await click(button('Clowdy actions'));
         await click(
             [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-                item => item.textContent === 'Remove…'
+                item => item.textContent === 'Delete Space'
             )!
         );
 
-        expect(lastConfirm()).toMatchObject({ title: 'Remove Clowdy?', destructive: true });
-        expect(lastConfirm().message).toContain('/Users/dev/clowdy');
-
-        await act(async () => lastConfirm().onConfirm());
+        const dialog = document.body.querySelector<HTMLElement>('[role="alertdialog"]')!;
+        expect(dialog.textContent).toContain('Delete Clowdy?');
+        await click([...dialog.querySelectorAll('button')].find(button => button.textContent === 'Delete Space')!);
         await flush();
 
         expect(store.projects.map(project => project.name)).toEqual(['Personal', 'Car Rental']);
@@ -358,7 +364,7 @@ describe('ProjectsPage list', () => {
         await click(button('Car Rental actions'));
 
         const remove = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-            item => item.textContent === 'Remove…'
+            item => item.textContent === 'Delete Space'
         )!;
 
         expect(remove.getAttribute('aria-disabled')).toBe('true');
@@ -366,19 +372,41 @@ describe('ProjectsPage list', () => {
 });
 
 describe('ProjectsPage project', () => {
-    it('shows the folders, the first marked Main, each with a button that opens its git remote', async () => {
+    it('shows the folders with their paths, and what can be done to one in its menu', async () => {
         await open(FIXTURE_PROJECT_ID, {}, withFolders(FIXTURE_PROJECT_ID, '/Users/dev/car-rental-api'));
 
-        expect(rowPaths()).toEqual(['/Users/dev/car-rental', '/Users/dev/car-rental-api']);
-        expect(marked()).toEqual(['/Users/dev/car-rental']);
-        expect(
-            rows()[0]!.querySelector<HTMLAnchorElement>('a[href="https://github.com/acme/car-rental"]')?.textContent
-        ).toBe('Open in GitHub');
-        expect(
-            rows()[1]!.querySelector<HTMLAnchorElement>('a[href="https://github.com/acme/car-rental-api"]')?.textContent
-        ).toBe('Open in GitHub');
+        expect(rows().map(item => item.textContent)).toEqual([
+            'car-rental~/car-rental',
+            'car-rental-api~/car-rental-api',
+        ]);
+        const menu = await folderMenu('car-rental-api');
+        expect([...menu.keys()]).toEqual(['Rename', 'Open in GitHub', 'Remove…']);
+        expect(menu.get('Open in GitHub')!.getAttribute('href')).toBe('https://github.com/acme/car-rental-api');
         expect(container.textContent).not.toContain('Branch');
         expect(container.textContent).not.toContain('Change folder');
+    });
+
+    it('opens a folder in the programs of the computer from its menu', async () => {
+        const openPath = vi.fn(async () => {});
+        vi.stubGlobal('desktop', {
+            openPath,
+            getOpenApps: async () => ({
+                editors: [{ id: 'zed', name: 'Zed' }],
+                terminals: [],
+                fileManagers: [{ id: 'finder', name: 'Finder' }],
+            }),
+        });
+        await open(FIXTURE_PROJECT_ID, {}, withFolders(FIXTURE_PROJECT_ID, '/Users/dev/car-rental-api'));
+
+        const menu = await folderMenu('car-rental-api');
+        expect([...menu.keys()]).toEqual(['Rename', 'Open in…', 'Open in GitHub', 'Remove…']);
+        await click(menu.get('Open in…')!);
+        await flush();
+        const programs = [...document.body.querySelectorAll<HTMLElement>('[aria-label="Open in"] [role="menuitem"]')];
+        expect(programs.map(item => item.textContent)).toEqual(['Open in Zed', 'Open in Finder']);
+        await click(programs[1]!);
+        expect(openPath).toHaveBeenCalledWith('/Users/dev/car-rental-api', { kind: 'fileManager', id: 'finder' });
+        vi.unstubAllGlobals();
     });
 
     it('lists worktrees inline for the space selected in Worktrees settings', async () => {
@@ -393,36 +421,13 @@ describe('ProjectsPage project', () => {
         expect(Modal.opened).toHaveLength(0);
     });
 
-    it('creates an AI member with a named role and instructions from Space settings', async () => {
-        await open(FIXTURE_PROJECT_ID);
-        await click(named('Add member'));
-        await flush();
-        const form = document.body.querySelector<HTMLInputElement>('input[placeholder="Maya"]')!.closest('form')!;
-        type(form.querySelector<HTMLInputElement>('input[placeholder="Maya"]')!, 'Maya Chen');
-        type(form.querySelector<HTMLInputElement>('input[placeholder="Marketing"]')!, 'Marketing');
-        const instructions = form.querySelector<HTMLTextAreaElement>('textarea')!;
-        act(() => {
-            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
-                instructions,
-                'Prepare campaign drafts'
-            );
-            instructions.dispatchEvent(new Event('input', { bubbles: true }));
-        });
-        await act(async () => form.requestSubmit());
-        await flush();
-        expect(store.projects.find(project => project.id === FIXTURE_PROJECT_ID)?.settings.aiMembers).toMatchObject([
-            { name: 'Maya Chen', role: 'Marketing', instructions: 'Prepare campaign drafts' },
-        ]);
-        expect(container.textContent).toContain('Maya Chen');
-    });
-
     it('leaves archived-chat cleanup to the global setting', async () => {
         const data = createFixtureData();
         const old = data.chats.find(chat => chat.id === 'c-2')!;
         old.archivedAt = Date.now() - 40 * 24 * 60 * 60 * 1000;
         await open(FIXTURE_PROJECT_ID, undefined, data);
         expect(container.textContent).not.toContain('Delete chats');
-        expect(named('Remove space').closest('section')?.querySelector('h2')?.textContent).toBe('Danger zone');
+        expect(named('Delete Space').closest('section')?.querySelector('h2')?.textContent).toBe('Danger zone');
     });
 
     it('renames on blur, and puts the name back on Escape', async () => {
@@ -468,22 +473,195 @@ describe('ProjectsPage project', () => {
         expect(labelled(container, 'button', 'Autopilot')).toBeNull();
     });
 
-    it('confirms with the counts before removing, and leaves the page when the project is gone', async () => {
+    it('asks before deleting, and leaves the page when the project is gone', async () => {
         await open(FIXTURE_EMPTY_PROJECT_ID);
-        await click(named('Remove space'));
+        await click(named('Delete Space'));
+        const dialog = document.body.querySelector<HTMLElement>('[role="alertdialog"]')!;
 
-        expect(lastConfirm()).toMatchObject({
-            title: 'Remove Clowdy?',
-            confirmLabel: 'Remove space',
-            destructive: true,
-        });
+        expect(dialog.textContent).toContain('Delete Clowdy?');
+        expect(dialog.textContent).toContain('~/clowdy');
+        // It is nowhere else, so there is nothing to choose and no name to type.
+        expect(dialog.querySelector('input')).toBeNull();
 
-        await act(async () => lastConfirm().onConfirm());
+        await click([...dialog.querySelectorAll('button')].find(button => button.textContent === 'Delete Space')!);
         await flush();
 
         expect(store.ui.settingsProjectId).toBeNull();
         expect(row(FIXTURE_PROJECT_ID)).not.toBeNull();
         expect(row(FIXTURE_EMPTY_PROJECT_ID)).toBeNull();
+    });
+
+    it('offers Delete Space for a Space connected to the cloud after Settings read the account', async () => {
+        const base = new FixtureTransport({ data: createFixtureData() });
+        const bridge = fixtureBackends();
+        const backends = new Backends();
+        const started = backends.start(bridge, base);
+        await started.loaded;
+        const connection = backends.connectionOfBackend('backend_team')!;
+        const userId = connection.user!.id;
+        let spaces: object[] = [];
+        const request = vi.fn(async (path: string) => {
+            if (path !== 'directory') throw new Error(`Unexpected auth path: ${path}`);
+
+            return {
+                account: { id: userId, name: 'Ada' },
+                organizations: [{ id: 'team_design', name: 'Design team', role: 'admin' }],
+                spaces,
+                invitations: [],
+            };
+        });
+
+        store = new RootStore(base, {
+            storage: memoryStorage(),
+            backends,
+            webAuth: {
+                session: { backendId: 'backend_team', userId, csrf: 'csrf', expiresAt: Date.now() + 3_600_000 },
+                capabilities: {
+                    providers: [],
+                    emailVerification: false,
+                    passwordRecovery: false,
+                    canCreateOrganization: true,
+                },
+                onSignedOut: vi.fn(),
+                onAccountChange: vi.fn(),
+                request: request as unknown as WebAuthBridge['request'],
+            },
+        });
+        await store.load();
+        store.ui.openProjectSettings(FIXTURE_PROJECT_ID);
+        act(() =>
+            reactRoot.render(
+                <RootStoreProvider value={store}>
+                    <SettingsWindow />
+                </RootStoreProvider>
+            )
+        );
+        await flush();
+        const before = request.mock.calls.length;
+
+        spaces = [{ id: 'space_new', teamId: 'team_design', name: 'New', createdAt: 1 }];
+        await act(async () =>
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [
+                        {
+                            backendId: 'backend_team',
+                            url: 'https://backend.example:8443',
+                            machineId: 'm_mac',
+                            pinnedCa: false,
+                        },
+                    ],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_new' }],
+                };
+                backends.workerStatus = 'ready';
+            })
+        );
+        await flush();
+        await flush();
+
+        expect(named('Delete Space')).toBeDefined();
+        // One more read, not one per draw.
+        expect(request.mock.calls.length).toBe(before + 1);
+        started.stop();
+    });
+
+    /** Settings on the page of a cloud Space that has a folder here, with the read of the account that the page makes left to the test. */
+    async function openCloudSpace({ isKnown }: { isKnown: boolean }) {
+        const base = new FixtureTransport({ data: createFixtureData() });
+        const bridge = fixtureBackends();
+        const request = bridge.request.bind(bridge);
+        const team = { id: 'team_design', name: 'Design team', role: 'admin' };
+        bridge.request = (async call =>
+            call.path === '/v1/teams' ? { ok: true, status: 200, body: [team] } : request(call)) as typeof request;
+        const backends = new Backends();
+        const started = backends.start(bridge, base);
+        await started.loaded;
+        const userId = backends.connectionOfBackend('backend_team')!.user!.id;
+        const account = Promise.withResolvers<object>();
+
+        store = new RootStore(base, {
+            storage: memoryStorage(),
+            backends,
+            webAuth: {
+                session: { backendId: 'backend_team', userId, csrf: 'csrf', expiresAt: Date.now() + 3_600_000 },
+                capabilities: {
+                    providers: [],
+                    emailVerification: false,
+                    passwordRecovery: false,
+                    canCreateOrganization: true,
+                },
+                onSignedOut: vi.fn(),
+                onAccountChange: vi.fn(),
+                request: (() => account.promise) as unknown as WebAuthBridge['request'],
+            },
+        });
+        await store.load();
+        if (isKnown) await store.refreshSharedSpaces(true);
+        runInAction(() => {
+            backends.worker = {
+                memberships: [
+                    {
+                        backendId: 'backend_team',
+                        url: 'https://backend.example:8443',
+                        machineId: 'm_mac',
+                        pinnedCa: false,
+                    },
+                ],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+            };
+            backends.workerStatus = 'ready';
+        });
+        store.ui.openProjectSettings(FIXTURE_PROJECT_ID);
+        act(() =>
+            reactRoot.render(
+                <RootStoreProvider value={store}>
+                    <SettingsWindow />
+                </RootStoreProvider>
+            )
+        );
+
+        const answer = () =>
+            act(async () =>
+                account.resolve({
+                    account: { id: userId, name: 'Ada' },
+                    organizations: [team],
+                    spaces: [{ id: 'space_site', teamId: 'team_design', name: 'Website' }],
+                })
+            );
+
+        return { answer, stop: started.stop };
+    }
+
+    it('draws the whole page of a cloud Space at once when the window knows the account', async () => {
+        const { answer, stop } = await openCloudSpace({ isKnown: true });
+
+        expect(named('Delete Space')).toBeDefined();
+        expect(container.textContent).toContain('ID: space_site');
+        expect(container.querySelector('button[aria-haspopup="listbox"]')?.textContent).toContain('Design team');
+        // The folders and the counts of the list under the page.
+        await flush();
+        const text = container.textContent;
+
+        await answer();
+
+        expect(container.textContent).toBe(text);
+        stop();
+    });
+
+    it('keeps the page in place when the account is read after it opened', async () => {
+        const { answer, stop } = await openCloudSpace({ isKnown: false });
+        const showHere = () => [...container.querySelectorAll('input[role="switch"]')];
+        const before = showHere();
+
+        expect(before).toHaveLength(1);
+        expect(container.textContent).not.toContain('ID: space_site');
+        await answer();
+
+        expect(container.textContent).toContain('ID: space_site');
+        // The same switch: the page did not come in again over itself.
+        expect(showHere()).toHaveLength(1);
+        expect(showHere()[0]).toBe(before[0]);
+        stop();
     });
 
     it('adds folders directly from Settings, skipping folders already listed', async () => {
@@ -498,7 +676,7 @@ describe('ProjectsPage project', () => {
         await open(FIXTURE_EMPTY_PROJECT_ID);
 
         // One folder: nothing to remove, it is the project's only one.
-        expect(container.querySelector('button[aria-label^="Remove "]')).toBeNull();
+        expect((await folderMenu('clowdy')).has('Remove…')).toBe(false);
 
         await click(named('Add folders…'));
         await flush();
@@ -510,9 +688,10 @@ describe('ProjectsPage project', () => {
             '/Users/dev/notes',
         ]);
         expect(rowPaths()).toEqual(['/Users/dev/clowdy', '/Users/dev/car-rental-api', '/Users/dev/notes']);
-        expect(marked()).toEqual(['/Users/dev/clowdy']);
         // The page reads the folders again when the project changes: the new folder's remote shows.
-        expect(rows()[1]!.querySelector('a[href="https://github.com/acme/car-rental-api"]')).not.toBeNull();
+        expect((await folderMenu('car-rental-api')).get('Open in GitHub')?.getAttribute('href')).toBe(
+            'https://github.com/acme/car-rental-api'
+        );
     });
 
     it('clones a repository from Settings and adds it when cloning completes', async () => {
@@ -527,7 +706,7 @@ describe('ProjectsPage project', () => {
         const cloneGit = vi.fn(async (request: { path: string }) => request.path);
 
         await open(FIXTURE_EMPTY_PROJECT_ID, { cloneGit: cloneGit as Transport['cloneGit'] });
-        await click(named('Clone repository…'));
+        await click(named('Add from Git…'));
         await flush();
         type(
             document.body.querySelector<HTMLInputElement>('input[aria-label="Repository URL"]')!,
@@ -572,7 +751,7 @@ describe('ProjectsPage project', () => {
         const created = await store.command({ type: 'chat.create', projectId: FIXTURE_EMPTY_PROJECT_ID, folderId });
         if (!created.ok) throw new Error('Could not create the test chat');
         const { chat } = created.data as { chat: { id: string } };
-        await click(container.querySelector<HTMLButtonElement>('button[aria-label="Remove car-rental-api"]')!);
+        await click((await folderMenu('car-rental-api')).get('Remove…')!);
         await flush();
 
         expect(rowPaths()).toEqual(['/Users/dev/clowdy', '/Users/dev/car-rental-api', '/Users/dev/notes']);
@@ -631,13 +810,13 @@ describe('ProjectsPage project', () => {
         expect(folderPaths(FIXTURE_PROJECT_ID)).toEqual(['/Users/dev/car-rental', '/Users/dev/car-rental-api']);
     });
 
-    it('keeps Remove space off while agents work, and says why on the disabled button', async () => {
+    it('keeps Delete Space off while agents work, and says why on the disabled button', async () => {
         await open(FIXTURE_PROJECT_ID);
 
-        expect(named('Remove space').disabled).toBe(true);
+        expect(named('Delete Space').disabled).toBe(true);
         expect(container.textContent).not.toContain('Agents are working in this space');
         const trigger = container.querySelector<HTMLElement>(
-            '[role="button"][aria-disabled="true"][aria-label="Remove space"]'
+            '[role="button"][aria-disabled="true"][aria-label="Delete Space"]'
         )!;
         await act(async () => trigger.focus());
         expect(document.body.querySelector('[role="tooltip"]')?.textContent).toContain(
@@ -650,10 +829,9 @@ describe('ProjectsPage project', () => {
 
         expect(labelled(container, 'input', 'Name')).toBeNull();
         expect(rowPaths()).toEqual(['/Users/dev/Clowdy/Personal']);
-        expect(marked()).toEqual(['/Users/dev/Clowdy/Personal']);
         expect(container.querySelector('button[aria-label^="Remove "]')).toBeNull();
-        expect(container.textContent).toContain('Clone repository…');
-        expect(container.textContent).not.toContain('Remove space');
+        expect(container.textContent).toContain('Add from Git…');
+        expect(container.textContent).not.toContain('Delete Space');
         expect(container.textContent).not.toContain('Delete chats');
         expect(container.textContent).not.toContain('Danger zone');
         expect(container.textContent).not.toContain('Upload');
@@ -685,16 +863,23 @@ describe('ProjectsPage project', () => {
             withFolders(FIXTURE_EMPTY_PROJECT_ID, '/Users/dev/car-rental-api', '/Users/dev/notes')
         );
 
-        expect(rows()[0]!.textContent).toContain(
-            'This folder no longer exists, so the agents of this space cannot work.'
-        );
-        expect(rows()[1]!.textContent).toContain('This folder no longer exists, so the agents leave it out');
-        expect(rows()[2]!.textContent).not.toContain('no longer exists');
-        expect(rows()[2]!.querySelector('a[href="https://github.com/acme/notes"]')).not.toBeNull();
+        expect(rows().map(item => item.textContent)).toEqual([
+            'clowdyNot found: ~/clowdyClone again',
+            'car-rental-apiNot found: ~/car-rental-apiClone again',
+            'notes~/notes',
+        ]);
     });
 });
 
 describe('ProjectsPage, a folder that is gone', () => {
+    const chooseFolder = async () => {
+        await click(button('More actions for car-rental-api'));
+        await click(
+            [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+                item => item.textContent === 'Choose folder…'
+            )!
+        );
+    };
     const info = {
         projectId: FIXTURE_EMPTY_PROJECT_ID,
         folders: [
@@ -710,7 +895,7 @@ describe('ProjectsPage, a folder that is gone', () => {
         (window as { desktop?: unknown }).desktop = undefined;
     });
 
-    it('has a Locate… button on it, which moves the folder to the place that is picked, in its place in the order', async () => {
+    it('moves to the place that is picked in its menu, in its place in the order', async () => {
         const choose = vi.fn(async () => ['/Users/dev/api-moved']);
 
         (window as { desktop?: unknown }).desktop = { chooseDirectories: choose };
@@ -720,10 +905,7 @@ describe('ProjectsPage, a folder that is gone', () => {
             withFolders(FIXTURE_EMPTY_PROJECT_ID, '/Users/dev/car-rental-api')
         );
 
-        // Only the folder that is gone shows it all the time: on the others it comes with the pointer or the focus.
-        expect(container.querySelectorAll('button[aria-label^="Locate "]:not([data-folder-locate])')).toHaveLength(1);
-
-        await click(button('Locate car-rental-api'));
+        await chooseFolder();
         await flush();
 
         expect(choose).toHaveBeenCalledOnce();
@@ -733,14 +915,72 @@ describe('ProjectsPage, a folder that is gone', () => {
         );
     });
 
-    it('moves nothing when the dialog is closed, and has no button where the window has no dialog', async () => {
+    it.each([
+        ['and tells the Space its address', false],
+        ['and leaves out one that was removed meanwhile', true],
+    ])('clones a repository back into its place %s', async (_, isRemoved) => {
+        let isThere = false;
+        const cloneGit = vi.fn(async ({ path }: { path: string }) => {
+            isThere = true;
+            if (isRemoved)
+                await store.command({
+                    type: 'project.update',
+                    projectId: FIXTURE_EMPTY_PROJECT_ID,
+                    folders: [{ id: 'fld_clowdy' }],
+                });
+            // The daemon answers the real path, which is not always the one the Space has.
+            return `/private${path}`;
+        });
+        const path = '/Users/dev/car-rental-api';
+        await open(
+            FIXTURE_EMPTY_PROJECT_ID,
+            {
+                cloneGit,
+                getProjectsInfo: async () => [
+                    { ...info, folders: info.folders.map(folder => ({ ...folder, exists: folder.exists || isThere })) },
+                ],
+            },
+            withFolders(FIXTURE_EMPTY_PROJECT_ID, path)
+        );
+        const sync = vi.spyOn(store, 'syncProjectFolders');
+        const cloneName = 'Clone again: car-rental-api';
+        expect(container.querySelectorAll('button[aria-label^="Clone again"]')).toHaveLength(1);
+
+        await click(button(cloneName));
+        await vi.waitFor(() => expect(document.querySelector('input[aria-label="Repository URL"]')).not.toBeNull());
+        const form = document.querySelector('input[aria-label="Repository URL"]')!.closest('form')!;
+        expect(form.textContent).toContain('~/car-rental-api');
+        expect(form.textContent).not.toContain('Browse…');
+        const url = 'https://github.com/acme/other-name.git';
+        await act(async () => {
+            const field = form.querySelector('input')!;
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, url);
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        const submit = () => form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+        await vi.waitFor(() => expect(submit().disabled).toBe(false));
+        await click(submit());
+
+        await vi.waitFor(() => expect(container.querySelector('button[aria-label^="Clone again"]')).toBeNull());
+        expect(cloneGit.mock.calls[0]![0]).toEqual({ url, path });
+        await vi.waitFor(() =>
+            expect(rows().map(item => item.textContent)).toEqual([
+                'clowdy~/clowdy',
+                ...(isRemoved ? [] : ['car-rental-api~/car-rental-api']),
+            ])
+        );
+        expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual(['/Users/dev/clowdy', ...(isRemoved ? [] : [path])]);
+        expect(sync).toHaveBeenCalledTimes(isRemoved ? 0 : 1);
+    });
+
+    it('moves nothing when the dialog is closed, and offers no choice where the window has no dialog', async () => {
         (window as { desktop?: unknown }).desktop = { chooseDirectories: async () => [] };
         await open(
             FIXTURE_EMPTY_PROJECT_ID,
             { getProjectsInfo: async () => [info] },
             withFolders(FIXTURE_EMPTY_PROJECT_ID, '/Users/dev/car-rental-api')
         );
-        await click(button('Locate car-rental-api'));
+        await chooseFolder();
         await flush();
 
         expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual(['/Users/dev/clowdy', '/Users/dev/car-rental-api']);
@@ -752,7 +992,8 @@ describe('ProjectsPage, a folder that is gone', () => {
             withFolders(FIXTURE_EMPTY_PROJECT_ID, '/Users/dev/car-rental-api')
         );
 
-        expect(container.querySelector('button[aria-label^="Locate "]')).toBeNull();
+        await click(button('More actions for car-rental-api'));
+        expect(document.body.querySelector('[role="menu"]')?.textContent).not.toContain('Choose folder…');
     });
 });
 
@@ -855,8 +1096,6 @@ describe('Worktrees settings and folder names', () => {
     const settingsOf = (projectId: ProjectId, folderId: string) =>
         store.projects.find(project => project.id === projectId)?.folders.find(folder => folder.id === folderId)
             ?.settings;
-    const renameButton = (name: string) =>
-        container.querySelector<HTMLButtonElement>(`button[aria-label="Rename folder: ${name}"]`);
     const form = () =>
         document.body.querySelector<HTMLInputElement>('input[aria-label="Base branch"]')?.closest('form') ?? null;
     const field = (label: string) =>
@@ -910,15 +1149,12 @@ describe('Worktrees settings and folder names', () => {
     it('lets you rename each folder of a project from Spaces', async () => {
         await open(FIXTURE_PROJECT_ID, {}, folders());
 
-        expect(
-            rows().map(item => item.querySelector('button[aria-label^="Rename folder:"]')?.getAttribute('aria-label'))
-        ).toEqual(['Rename folder: car-rental', 'Rename folder: car-rental-api', 'Rename folder: notes']);
-        // Beside Open in GitHub, which a folder with a remote has.
-        expect(rows()[0]!.querySelector('a[href="https://github.com/acme/car-rental"]')).not.toBeNull();
+        for (const name of ['car-rental', 'car-rental-api', 'notes'])
+            expect((await folderMenu(name)).has('Rename')).toBe(true);
 
         await open(FIXTURE_PERSONAL_PROJECT_ID);
 
-        expect(container.querySelector('button[aria-label^="Rename folder:"]')).toBeNull();
+        expect(button('More actions for Personal')).toBeNull();
     });
 
     it("opens with what the folder has set, and with the repository's default branch as the placeholder of the base branch", async () => {
@@ -942,15 +1178,14 @@ describe('Worktrees settings and folder names', () => {
 
     it('saves a custom folder name and clears it back to the automatic name', async () => {
         await open(FIXTURE_PROJECT_ID, {}, folders(SETTINGS));
-        await click(renameButton('car-rental-api')!);
+        await click((await folderMenu('car-rental-api')).get('Rename')!);
         const nameInput = () => document.body.querySelector<HTMLInputElement>('input[aria-label="Folder name"]')!;
         expect(nameInput().value).toBe('');
         typeInto(nameInput(), '  Backend  ');
         await act(async () => nameInput().closest('form')!.requestSubmit());
         await flush();
         expect(settingsOf(FIXTURE_PROJECT_ID, API)).toMatchObject({ name: 'Backend', baseBranch: 'dev' });
-        expect(renameButton('Backend')).not.toBeNull();
-        await click(renameButton('Backend')!);
+        await click((await folderMenu('Backend')).get('Rename')!);
         await flush();
         expect(nameInput().value).toBe('Backend');
         expect(nameInput().placeholder).toBe('car-rental-api');
@@ -958,7 +1193,7 @@ describe('Worktrees settings and folder names', () => {
         await act(async () => nameInput().closest('form')!.requestSubmit());
         await flush();
         expect(settingsOf(FIXTURE_PROJECT_ID, API)).toEqual(SETTINGS);
-        expect(renameButton('car-rental-api')).not.toBeNull();
+        expect(button('More actions for car-rental-api')).not.toBeNull();
     });
 
     it('saves the three fields for that folder with one command, closes, and the folder keeps them', async () => {

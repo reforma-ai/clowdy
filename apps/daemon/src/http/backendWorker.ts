@@ -7,6 +7,7 @@ import { z } from 'zod';
 
 import { assertMachineOwner, requestActor } from '../actor';
 import { BackendPhysicalClientTrust, workerStoreFor } from '../backend/client';
+import { releaseDeletedSpaces } from '../backend/worker/deletedSpaces';
 import { pairWithBackend } from '../backend/worker/pair';
 import { WorkerSpaceFolders } from '../backend/worker/spaceFolders';
 import { getProject } from '../db/projects';
@@ -177,6 +178,15 @@ export function backendWorkerRoutes(context: RouteContext): Route[] {
                 workerStore().removeMembership(backendId);
 
                 return json({ ok: true });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/backend-worker\/links\/verify$/,
+            handle: async () => {
+                await releaseDeletedSpaces(workerStore());
+
+                return json(state());
             },
         },
         {

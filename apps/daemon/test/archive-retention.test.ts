@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { defaultAutopilotPolicy, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
 
 import { workerStoreFor } from '../src/backend/client';
-import { eventsNeedPurge, setEventsNeedPurge } from '../src/db/appSettings';
+import { eventsNeedPurge, setEventsNeedPurge, writeArchiveRetention } from '../src/db/appSettings';
 import { insertAttachment } from '../src/db/attachments';
 import { getChat } from '../src/db/chats';
 import { upsertRun } from '../src/db/runs';
@@ -16,7 +16,7 @@ import { reserveRemoval } from '../src/domain/workspaces';
 import { type ArchiveRetentionOptions, ArchiveRetentionService, type RetentionClock } from '../src/retention';
 import { cleanTempDirs, git, type Harness, restartHarness, startHarness, waitFor } from './helpers';
 
-import type { Chat, Run, WorkflowRun } from '@clowdy/protocol';
+import type { ArchiveRetention, Chat, Run, WorkflowRun } from '@clowdy/protocol';
 
 afterAll(cleanTempDirs);
 
@@ -269,6 +269,30 @@ describe('what a sweep deletes', () => {
 
         expect(exists(old)).toBe(false);
         expect(exists(fresh)).toBe(true);
+    });
+
+    test('a project whose Space was deleted keeps its chats for as long as the Space did, or longer when the person says so', async () => {
+        const { h, project, retention, archived, exists } = await setup();
+        let least: ArchiveRetention = 30;
+        retention.usePolicies({
+            of: () => undefined,
+            atLeast: id => (id === project.id ? least : undefined),
+            all: () => [],
+        });
+        const [recent, old] = [archived(20 * DAY_MS), archived(31 * DAY_MS)];
+
+        await retention.sweep();
+        expect([exists(recent), exists(old)]).toEqual([true, false]);
+
+        const older = archived(100 * DAY_MS);
+        least = 'never';
+        await retention.sweep();
+        expect(exists(older)).toBe(true);
+
+        least = 3;
+        writeArchiveRetention(h.store.db, 'never');
+        await retention.sweep();
+        expect([exists(recent), exists(older)]).toEqual([true, true]);
     });
 
     test('never deletes nothing, however old', async () => {

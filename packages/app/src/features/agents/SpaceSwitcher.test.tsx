@@ -147,7 +147,7 @@ describe('Space switcher', () => {
             tooltip: document.body.querySelector('[role="tooltip"]'),
             description: space.getAttribute('aria-describedby'),
         }).toEqual({
-            card: expect.stringContaining('Shared project — Clowdy Cloud'),
+            card: 'Shared project',
             tooltip: null,
             description: null,
         });
@@ -254,6 +254,7 @@ describe('Space switcher', () => {
                 'Space settings…',
                 'Manage worktrees',
                 'Archived chats',
+                'Hide on this device',
             ]);
 
             const settings = menuItems().find(item => item.textContent?.includes('Space settings'))!;

@@ -730,36 +730,16 @@ export interface ProjectWorkspaceInfo {
     detached?: true;
 }
 
-/** A persistent Space member profile; it has no credentials or execution authority. */
-export interface AiMember {
-    id: string;
-    name: string;
-    role: string;
-    instructions: string;
-    archived?: boolean;
-}
-
 export interface TaskAssignee {
     id: string;
     name: string;
-    kind?: 'ai';
-    archived?: boolean;
 }
 
-export function localTaskAssignees(settings?: ProjectSettings): TaskAssignee[] {
-    return [
-        { id: LOCAL_TASK_ASSIGNEE_ID, name: 'Me' },
-        ...(settings?.aiMembers ?? []).map(({ id, name, archived }) => ({
-            id,
-            name,
-            kind: 'ai' as const,
-            ...(archived && { archived }),
-        })),
-    ];
+export function localTaskAssignees(): TaskAssignee[] {
+    return [{ id: LOCAL_TASK_ASSIGNEE_ID, name: 'Me' }];
 }
 
 export interface ProjectSettings {
-    aiMembers?: AiMember[];
     /** Concurrent runs for this project; the daemon also applies a global cap. */
     maxParallelRuns?: number;
     /** @deprecated Legacy space default; new chats use the app-wide or daemon default. */

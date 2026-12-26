@@ -52,7 +52,7 @@ export function createCloudWebAuth(store: Backends, connection: BackendConnectio
         const url = new URL(`http://local/${path}`);
         const route = url.pathname.replace(/^\/+/, '');
         const query = url.search;
-        const call = async <R>(method: 'GET' | 'POST' | 'PATCH', endpoint: string, payload?: object) => {
+        const call = async <R>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', endpoint: string, payload?: object) => {
             const response = await store.request<R>(connectionId, method, endpoint, payload);
             assertActive();
             return response as unknown as T;
@@ -87,10 +87,6 @@ export function createCloudWebAuth(store: Backends, connection: BackendConnectio
             if (route === 'social/identities') return { password: true, identities: [] } as unknown as T;
             if (route === 'members') return call('GET', `/v1/members${query}`);
             if (route === 'invitations') return call('GET', `/v1/invitations${query}`);
-            if (route === 'ai-members') {
-                const spaceId = requireParam(url.searchParams.get('spaceId'), 'spaceId');
-                return call('GET', `/v1/spaces/${encodeURIComponent(spaceId)}/ai-members`);
-            }
             throw new CloudWebAuthError(`Unsupported cloud GET route: ${path}`, 404);
         }
 
@@ -102,14 +98,11 @@ export function createCloudWebAuth(store: Backends, connection: BackendConnectio
             const spaceId = requireParam(payload.spaceId, 'spaceId');
             const patch: Record<string, unknown> = {};
             if (payload.name !== undefined) patch.name = payload.name;
-            if (payload.archived !== undefined) patch.archived = payload.archived;
             if (payload.targetTeamId !== undefined) patch.teamId = payload.targetTeamId;
             return call('PATCH', `/v1/spaces/${encodeURIComponent(spaceId)}`, patch);
         }
-        if (route === 'ai-members') {
-            const spaceId = requireParam(payload.spaceId, 'spaceId');
-            return call('POST', `/v1/spaces/${encodeURIComponent(spaceId)}/ai-members`, payload.profile as object);
-        }
+        if (route === 'spaces/delete')
+            return call('DELETE', `/v1/spaces/${encodeURIComponent(requireParam(payload.spaceId, 'spaceId'))}`);
         if (route === 'members') return call('POST', '/v1/members', payload);
         if (route === 'invitations') return call('POST', '/v1/invitations', payload);
         if (route === 'invitations/revoke') return call('POST', '/v1/invitations/revoke', payload);

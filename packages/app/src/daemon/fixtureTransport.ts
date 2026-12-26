@@ -387,6 +387,7 @@ function fixtureFolderArchiveKey(projectId: string, removed: ReadonlySet<string>
 
 export class FixtureTransport implements Transport {
     isLocal = true;
+    readonly hasLocalTasks = true;
     readonly #data: FixtureData;
     readonly #folderRemovalTokens = new Map<string, { key: string; token: string }>();
     #systemSkillsEnabled = true;
@@ -3275,6 +3276,11 @@ export class FixtureTransport implements Transport {
         return structuredClone(this.#backendWorker);
     }
 
+    /** The fixture has no backend to ask: every Space it is linked to is there. */
+    async verifyBackendWorkerLinks(): Promise<WorkerBackendState> {
+        return this.getBackendWorker();
+    }
+
     async listPhysicalClientTrustRequests(): Promise<WorkerPhysicalClientTrustRequests> {
         return { requests: [] };
     }
@@ -3956,12 +3962,6 @@ export class FixtureTransport implements Transport {
                     else if (value !== undefined) Object.assign(settings, { [key]: value });
                 }
 
-                if (command.aiMember) {
-                    settings.aiMembers = [
-                        ...(settings.aiMembers ?? []).filter(member => member.id !== command.aiMember?.id),
-                        command.aiMember,
-                    ];
-                }
                 Object.assign(project, { name: command.name ?? project.name, folders: nextFolders, settings });
                 this.#emit(project.id, {
                     type: 'project.upserted',
@@ -4060,6 +4060,11 @@ export class FixtureTransport implements Transport {
                 runIds.forEach(runId => delete data.items[runId]);
                 delete data.statuses[project.id];
                 data.labels = data.labels.filter(label => label.projectId !== project.id);
+                for (const { backendId, spaceId } of this.#backendWorker.links.filter(
+                    link => link.projectId === project.id
+                ))
+                    this.#spaceFolderPaths.delete(JSON.stringify([backendId, spaceId]));
+                this.#backendWorker.links = this.#backendWorker.links.filter(link => link.projectId !== project.id);
                 // Not the documents and files: as with the daemon, they live in the folders, which stay (and another project may have them).
                 this.#emit(project.id, { type: 'project.deleted' });
 

@@ -97,15 +97,7 @@ async function checkRequestAllowed(
 ): Promise<string | null> {
     if (!(await canUseMachine(tx, ctx.store, machine, userId))) return 'not_found';
     if (BACKEND_MACHINE_OPS[op].access === 'owner' && machine.ownerUserId !== userId) return 'forbidden';
-    if (spaceId) {
-        if (!(await ctx.store.access.canUseSpace(tx, spaceId, userId))) return 'not_found';
-        const space = (await queryOne<{ archivedAt: number | null }>(
-            tx,
-            'SELECT "archivedAt" FROM spaces WHERE id=$1',
-            [spaceId]
-        ))!;
-        if (space.archivedAt !== null) return 'conflict';
-    }
+    if (spaceId && !(await ctx.store.access.canUseSpace(tx, spaceId, userId))) return 'not_found';
     return null;
 }
 

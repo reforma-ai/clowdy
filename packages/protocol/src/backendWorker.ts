@@ -128,7 +128,7 @@ export interface WorkerSpaceFolderPlace {
     path?: string;
     /** `found`: the checkout was on the disk. `placed`: an empty folder made for it. Absent once the user chose the path. */
     origin?: 'found' | 'placed';
-    /** The checkouts of the repository, when there are several to choose from. */
+    /** The checkouts of the repository, when each is in use by another Space and the user has to choose. */
     candidates?: string[];
 }
 

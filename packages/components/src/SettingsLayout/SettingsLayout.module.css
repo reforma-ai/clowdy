@@ -90,6 +90,11 @@
         inset: 0;
     }
 
+    .scroll[data-exiting],
+    .overlay[data-exiting] {
+        pointer-events: none;
+    }
+
     /* The inner container scrolls; focus must not scroll the outer Scrollable root. */
     .scroll.scroll,
     .overlay.overlay {

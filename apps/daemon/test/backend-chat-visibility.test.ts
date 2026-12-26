@@ -143,23 +143,9 @@ test('only a worker whose owner reaches the Space records a native chat, for a v
     expect(f.raw.query('SELECT COUNT(*) AS n FROM machine_chat_tasks').get()).toEqual({ n: 0 });
     expect(f.raw.query('SELECT COUNT(*) AS n FROM task_local_chats').get()).toEqual({ n: 0 });
 });
-test('an archived Space takes no new local chat record, and revoking a machine hides its activity', async () => {
+test('revoking a machine hides the activity of its local chats', async () => {
     const f = await fixture();
     const task = (await f.call(f.alice.token, 'POST', `spaces/${f.space.id}/tasks`, { title: 'Shared work' })).body;
-    await f.store.db.write(async tx =>
-        f.store.updateSpace(tx, f.alice.principal, f.team.id, f.space.id, { archived: true })
-    );
-    const refused = await f.call(
-        f.machine.credential.token,
-        'POST',
-        `spaces/${f.space.id}/tasks/${task.key}/local-chats`,
-        { runStatus: 'running' },
-        { 'x-clowdy-chat': 'cht_local1' }
-    );
-    expect(refused.status).toBe(409);
-    await f.store.db.write(async tx =>
-        f.store.updateSpace(tx, f.alice.principal, f.team.id, f.space.id, { archived: false })
-    );
     await f.call(
         f.machine.credential.token,
         'POST',

@@ -179,7 +179,7 @@ test("the people directory of an Organization follows the caller's Spaces; admin
         disabled: true,
     });
 });
-test('assignees and AI profiles follow exact Space access and keep historical attribution', async () => {
+test('assignees follow exact Space access and keep historical attribution', async () => {
     const { store, ada, sam, al, acme, web, ops, tasks, as } = await fixture();
     const names = async (spaceId: string) =>
         (await store.db.write(tx => tasks.assignees(tx, as(ada), spaceId))).map(item => item.name);
@@ -217,37 +217,6 @@ test('assignees and AI profiles follow exact Space access and keep historical at
                 await store.db.write(tx => tasks.update(tx, as(ada), ops.id, task.id, { assigneeUserId: al.user.id }))
         )
     ).toBe('invalid');
-    // Shared AI profiles: administrators manage, members read and assign.
-    const profile = {
-        id: 'ai_00000000-0000-0000-0000-000000000001',
-        name: 'Writer',
-        role: 'Marketing',
-        instructions: 'Write',
-    };
-    expect(await code(async () => await store.db.write(tx => tasks.saveAiMember(tx, as(sam), web.id, profile)))).toBe(
-        'forbidden'
-    );
-    await store.db.write(tx => tasks.saveAiMember(tx, as(ada), web.id, profile));
-    expect((await store.db.write(tx => tasks.aiMembers(tx, as(sam), web.id))).map(member => member.id)).toEqual([
-        'ai_00000000-0000-0000-0000-000000000001',
-    ]);
-    const draft = await store.db.write(tx =>
-        tasks.create(tx, as(sam), web.id, {
-            title: 'Post',
-            assigneeUserId: 'ai_00000000-0000-0000-0000-000000000001',
-        })
-    );
-    expect(draft.assigneeUserId).toBe('ai_00000000-0000-0000-0000-000000000001');
-    // An edit that sends the whole task back, its current AI assignee included, keeps that assignee.
-    await store.db.write(tx =>
-        tasks.update(tx, as(sam), web.id, draft.id, {
-            title: 'Post v2',
-            assigneeUserId: 'ai_00000000-0000-0000-0000-000000000001',
-        })
-    );
-    expect((await store.db.write(tx => tasks.detail(tx, as(ada), web.id, draft.id))).task.assigneeUserId).toBe(
-        'ai_00000000-0000-0000-0000-000000000001'
-    );
 });
 test('an administrator reads no private chat tasks of another person and settings follow the role', async () => {
     const { ada, sam, web, tasks, worker, as, acme, store } = await fixture();

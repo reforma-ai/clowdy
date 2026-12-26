@@ -105,6 +105,8 @@ export interface SweepResult {
  */
 export interface RetentionPolicies {
     of(projectId: string): ArchiveRetention | undefined;
+    /** The least a project the person's own choice governs again is kept for: the promise of its Space, which was deleted. */
+    atLeast(projectId: string): ArchiveRetention | undefined;
     all(): ArchiveRetention[];
 }
 
@@ -348,7 +350,14 @@ export class ArchiveRetentionService {
     /** The retention of the project a tree belongs to. */
     #daysOf(rootId: string): ArchiveRetention {
         const projectId = getChat(this.#store.db, rootId)?.projectId;
-        return (projectId !== undefined && this.#policies?.of(projectId)) || this.#days();
+        const policy = projectId !== undefined && this.#policies?.of(projectId);
+        if (policy) return policy;
+
+        const days = this.#days();
+        const least = projectId !== undefined && this.#policies?.atLeast(projectId);
+        if (!least || days === 'never') return days;
+
+        return least === 'never' || least > days ? least : days;
     }
 
     /** The choice in force, read again at every delete: a person who picks Never stops the sweep at the next one. A value that cannot be read deletes nothing. */

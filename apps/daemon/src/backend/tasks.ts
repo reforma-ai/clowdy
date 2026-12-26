@@ -1,5 +1,4 @@
 import { BackendMachines } from './machines';
-import { listSpaceAssignees, readAiMembers, saveSpaceAiMember } from './tasks/aiMembers';
 import {
     archiveTask,
     archiveTaskBatch,
@@ -8,6 +7,7 @@ import {
     removeTasksForRetention,
     unarchiveTask,
 } from './tasks/archive';
+import { listSpaceAssignees } from './tasks/assignees';
 import {
     attachTaskAttachment,
     BackendTaskFileEffects,
@@ -51,7 +51,6 @@ import {
 import { createTask, removeTask, updateTask } from './tasks/mutations';
 
 import type {
-    AiMember,
     BackendActor,
     BackendChatActivityEntry,
     BackendFolder,
@@ -177,20 +176,7 @@ export class BackendTasks {
         return removeTask(this.ctx, tx, files, principal, spaceId, reference);
     }
 
-    // --- AI members & assignees ---
-
-    aiMembers(tx: BackendTransaction, principal: BackendPrincipal, spaceId: string): Promise<AiMember[]> {
-        return readAiMembers(this.ctx, tx, principal, spaceId);
-    }
-
-    saveAiMember(
-        tx: BackendTransaction,
-        principal: BackendPrincipal,
-        spaceId: string,
-        input: unknown
-    ): Promise<AiMember> {
-        return saveSpaceAiMember(this.ctx, tx, principal, spaceId, input);
-    }
+    // --- Assignees ---
 
     assignees(tx: BackendTransaction, principal: BackendPrincipal, spaceId: string): Promise<TaskAssignee[]> {
         return listSpaceAssignees(this.ctx, tx, principal, spaceId);

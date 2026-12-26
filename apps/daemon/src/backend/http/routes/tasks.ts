@@ -1,5 +1,4 @@
 import {
-    aiMemberSchema,
     isSafeTaskOutputUrl,
     MAX_TASK_OUTPUT_TITLE,
     MAX_TASK_OUTPUT_URL,
@@ -169,7 +168,6 @@ const spaceImportSchema = z.strictObject({
             })
         )
         .optional(),
-    aiMembers: z.array(aiMemberSchema).optional(),
     tasks: z
         .array(
             z.strictObject({
@@ -181,7 +179,6 @@ const spaceImportSchema = z.strictObject({
                 priority: taskPriority.nullable().optional(),
                 estimate: taskEstimate.nullable().optional(),
                 parentId: z.string().nullable().optional(),
-                aiMemberId: z.string().nullable().optional(),
                 createdAt: z.number(),
                 updatedAt: z.number(),
                 closedAt: z.number().nullable().optional(),
@@ -264,7 +261,7 @@ export function taskRoutes(services: BackendRouteServices): RouteEntry[] {
                 options.space
             );
         }
-        await store.assertSpaceWritable(options.tx, options.space);
+        await store.assertSpaceExists(options.tx, options.space);
         return idempotency.run(options.tx, {
             scope: `space:${options.space}`,
             actor: options.actor,
@@ -295,7 +292,7 @@ export function taskRoutes(services: BackendRouteServices): RouteEntry[] {
             async ({ tx, actor, params: [space], body }) => {
                 const current = await store.space(tx, actor, space!);
                 await store.assertTeamAdmin(tx, actor, current.teamId);
-                await store.assertSpaceWritable(tx, space!);
+                await store.assertSpaceExists(tx, space!);
                 return retention.put(tx, actor, space!, parseJson(body, taskRetentionPutSchema));
             },
         ],
@@ -305,7 +302,7 @@ export function taskRoutes(services: BackendRouteServices): RouteEntry[] {
             async ({ tx, actor, params: [space], body }) => {
                 const current = await store.space(tx, actor, space!);
                 await store.assertTeamAdmin(tx, actor, current.teamId);
-                await store.assertSpaceWritable(tx, space!);
+                await store.assertSpaceExists(tx, space!);
                 return retention.preview(tx, actor, space!, parseJson(body, taskRetentionPreviewSchema));
             },
         ],
@@ -574,16 +571,6 @@ export function taskRoutes(services: BackendRouteServices): RouteEntry[] {
                     work: () => tasks.updateLocation(tx, actor, space!, task!, location!, input, execution),
                 });
             },
-        ],
-        [
-            'GET',
-            /^\/v1\/spaces\/([^/]+)\/ai-members$/,
-            ({ tx, actor, params: [space] }) => tasks.aiMembers(tx, actor, space!),
-        ],
-        [
-            'POST',
-            /^\/v1\/spaces\/([^/]+)\/ai-members$/,
-            ({ tx, actor, params: [space], body }) => tasks.saveAiMember(tx, actor, space!, body),
         ],
         [
             'GET',

@@ -85,11 +85,13 @@ import { hasQuestionDraftForChat } from '../chats/existingChatJournal';
 import { forkChat } from '../chats/forkChat';
 import { startHandoff } from '../chats/handoff';
 import { workspaceHead } from '../openWith/workspaceHead';
+import { isFolderMissing } from '../settings/projects/projectView';
 import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog';
 import { ProviderIcon } from '../settings/providers/ProviderIcon';
 import { isSideChat } from '../sideChats/sideChatsStore';
 import { spaceFolderSetupConnection } from '../spaceFolders/SpaceFolders';
 import { spaceClones } from '../spaceFolders/spaceClones';
+import { spacePlacementsOf } from '../spaceFolders/spacePlacement';
 import { taskDraftDoc } from '../tasks/commands';
 import styles from './AgentList.module.css';
 import { WorktreeArchiveButton } from './ArchiveButton';
@@ -874,9 +876,12 @@ export function AgentList({
         // Another device is set up in the folders window, and says nothing of what is missing here.
         if (!binding.isLocal) return undefined;
         const info = infoByDaemon?.get(binding.daemonId) ?? projectInfo;
-        const setup = info?.folders.find(folder => folder.folderId === folderId)?.setup;
+        const read = info?.folders.find(folder => folder.folderId === folderId);
+        const setup = read?.setup;
         const isCloning = spaceClones.isRunning(binding.project.id, folderId) || Boolean(setup?.cloning);
-        return setup || isCloning ? { isCloning } : undefined;
+        // The personal Space makes its folder again by itself.
+        const isGone = isFolderMissing(read) && !binding.project.personal;
+        return setup || isCloning || isGone ? { isCloning } : undefined;
     };
     const loadedDevices: DeviceSection[] = [];
     const deviceDrafts = new Set<NewChatDraft>();
@@ -1140,6 +1145,8 @@ export function AgentList({
     ];
     const canSetUpHere =
         project.backendOnly && Boolean(spaceFolderSetupConnection(root, root.spaceForUiProject(project.id)));
+    // There is nothing to set up, and nowhere to chat, before the Space gets a folder.
+    const hasNoFolders = canSetUpHere && spacePlacementsOf(root).obstacle === 'empty';
     const hasReadyDevice = loadedBindings.some(
         binding => binding.status === 'connected' && binding.state.status === 'ready'
     );
@@ -1417,7 +1424,7 @@ export function AgentList({
 
     const select = (id: string) => {
         const entry = entries.find(candidate => entryKey(candidate) === id);
-        // A folder with nothing in it yet has no page worth opening: the window with the Space's folders gets it ready.
+        // A folder with nothing in it yet, or gone from the disk, has no page worth opening: the window with the Space's folders gets it ready.
         const place =
             entry?.kind === 'group'
                 ? { folderId: entry.group.folder.id, binding: entry.binding }
@@ -2014,7 +2021,7 @@ export function AgentList({
                     fullWidth
                     aria-label={m.desktop_conversation_new_chat()}
                     className={styles.newChat}
-                    isDisabled={root.remoteDevicesPaused && project.backendOnly}
+                    isDisabled={(root.remoteDevicesPaused && project.backendOnly) || hasNoFolders}
                     onPress={() => {
                         const candidateState = activeBinding ? activeBinding.state : defaultBinding.state;
                         const targetState =
@@ -2048,7 +2055,7 @@ export function AgentList({
                         renderEmptyState={() =>
                             isSyncing ? null : (
                                 <PanelEmptyRow>
-                                    {hasReadyDevice
+                                    {hasReadyDevice || hasNoFolders
                                         ? m.desktop_workspace_no_chats_yet()
                                         : canSetUpHere
                                           ? m.desktop_space_not_here()

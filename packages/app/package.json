@@ -25,6 +25,7 @@
         "./shared/homeFolder": "./src/shared/homeFolder.ts",
         "./shared/i18nDaemon": "./src/shared/i18nDaemon.ts",
         "./shared/PathText": "./src/shared/PathText.tsx",
+        "./shared/SpaceDeletionForm": "./src/shared/SpaceDeletionForm.tsx",
         "./shared/ScreenLoader": "./src/shared/ScreenLoader.tsx",
         "./shared/NativeSurface": "./src/shared/NativeSurface.tsx",
         "./stream/composerRing": "./src/stream/composerRing.ts",

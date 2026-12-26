@@ -485,6 +485,16 @@ test('relinking a project never carries branch prefixes or retention from the pr
     expect(cachedSpaceBranchPrefix(f.dataDir, 'project')).toBeUndefined();
     expect(policies.of('project')).toBeUndefined();
     expect(policies.all()).toEqual([]);
+    expect(policies.atLeast('project')).toBeUndefined();
+
+    // Deleted on the backend: its archived chats stay as long as the Space kept them, or for good when that was never read.
+    store.link('project', 'backend', 'space');
+    store.releaseSpace('backend', 'space');
+    expect(policies.of('project')).toBeUndefined();
+    expect(policies.atLeast('project')).toBe(30);
+    store.link('project', 'backend', 'new-space');
+    store.releaseSpace('backend', 'new-space');
+    expect(policies.atLeast('project')).toBe('never');
 });
 
 test('an agent write waits at most one deadline while a slow older FIFO batch continues flushing', async () => {

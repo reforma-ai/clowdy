@@ -124,7 +124,7 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
                     const { machine } = await store.spaceFor(tx, actor, spaceId);
                     if (machine || actor.kind !== 'client')
                         throw new BackendError('forbidden', 'Only a member can do this');
-                    await store.assertSpaceWritable(tx, spaceId);
+                    await store.assertSpaceExists(tx, spaceId);
                     return services.idempotency.run(tx, {
                         scope: `space:${spaceId}`,
                         actor,

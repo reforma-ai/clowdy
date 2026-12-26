@@ -295,6 +295,20 @@ export class Backends {
         }
     }
 
+    /** Has this computer let go of the Spaces that were deleted. A daemon that cannot say it now finds them out by itself later. */
+    async verifyLinks(): Promise<void> {
+        const { transport } = this;
+
+        if (!transport) return;
+
+        try {
+            await transport.verifyBackendWorkerLinks();
+        } catch {
+            return;
+        }
+        await this.refreshWorker();
+    }
+
     /**
      * Reads the machines and the teams of one connected backend. A failed read keeps what was shown and says why; the teams failing
      * alone still lets the machines in. An answer that comes after a newer read, or after the connection changed, is dropped.

@@ -460,29 +460,26 @@ test('a worker restart fails the request it was running, and stale or revoked re
         error: 'The worker restarted before the request finished',
     });
     expect(g.runs()).toBe(1);
-    // Offline: a request that outlives its time expires, and a Space-scoped request whose Space is archived fails; neither runs.
+    // Offline: a request that outlives its time expires, and one of a deleted Space goes with it; neither runs.
     restarted.stop();
     await until(
         async () => (await machineOf(b, b.alice.token, machine.id)).body.online,
         online => !online
     );
     await b.call(b.alice.token, 'POST', path, { requestId: 'short', op: 'machine.ping', ttlMs: 1000 });
-    await b.call(b.alice.token, 'POST', path, { requestId: 'archived', op: 'machine.ping', spaceId: b.space.id });
+    await b.call(b.alice.token, 'POST', path, { requestId: 'deleted', op: 'machine.ping', spaceId: b.space.id });
     const alicePrincipal = (await b.store.db.read(tx => b.store.authenticate(tx, b.alice.token)))!;
-    await b.store.db.write(tx => b.store.updateSpace(tx, alicePrincipal, b.team.id, b.space.id, { archived: true }));
+    await b.store.db.write(tx => b.store.deleteSpace(tx, alicePrincipal, b.space.id));
     await Bun.sleep(1100);
     expect((await b.call(b.alice.token, 'GET', `${path}/short`)).body.state).toBe('expired');
     g.release();
     const again = worker(g.ops, dataDir);
     again.start();
     await until(
-        () =>
-            b.store.db.read(tx =>
-                tx.one<{ state: string }>('SELECT state FROM machine_requests WHERE id=$1', ['archived'])
-            ),
-        row => row?.state === 'failed'
+        async () => (await machineOf(b, b.alice.token, machine.id)).body.online,
+        online => online
     );
-    expect((await b.call(b.alice.token, 'GET', `${path}/archived`)).status).toBe(404);
+    expect((await b.call(b.alice.token, 'GET', `${path}/deleted`)).status).toBe(404);
     expect(g.runs()).toBe(1);
 });
 test('the execution daemon connects to the backends its machine is paired with', async () => {

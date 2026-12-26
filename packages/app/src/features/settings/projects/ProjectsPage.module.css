@@ -3,8 +3,3 @@
     flex-direction: column;
     gap: var(--spacing-md);
 }
-
-.archived {
-    align-self: flex-start;
-    padding-block: var(--spacing-xs);
-}

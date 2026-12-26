@@ -391,7 +391,7 @@ export const SettingsWindow = observer(function SettingsWindow() {
             <SettingsLayout.Content
                 headerRight={
                     page.id === 'worktrees' || page.id === 'organization' ? (
-                        <div ref={setHeaderTarget} />
+                        <div key={page.id} ref={setHeaderTarget} />
                     ) : (
                         headerAction(
                             page.id,
@@ -399,7 +399,7 @@ export const SettingsWindow = observer(function SettingsWindow() {
                         )
                     )
                 }
-                footer={page.id === 'worktrees' && <div ref={setFooterTarget} />}
+                footer={page.id === 'worktrees' && <div key={page.id} ref={setFooterTarget} />}
             >
                 {MACHINE_SCOPED_SETTINGS_PAGES.has(page.id) ? (
                     <SettingsDaemonScope>{page.render(slots)}</SettingsDaemonScope>

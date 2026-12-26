@@ -118,7 +118,7 @@
     border-inline-start: 1px solid var(--color-secondary-muted-border);
 }
 
-/* In a plain browser Clone repository… is a row under the path field. */
+/* In a plain browser Add from Git… is a row under the path field. */
 .path + .add {
     border-top: 1px solid var(--color-secondary-muted-border);
 }

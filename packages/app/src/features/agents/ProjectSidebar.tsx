@@ -18,7 +18,7 @@ import type { ReactNode } from 'react';
 import type { ProjectState, RootStore } from '../../stores';
 
 function orderedProjects(root: RootStore) {
-    const list = root.navigationProjects ?? root.projects;
+    const list = root.shownProjects ?? root.projects;
     return [...list.filter(project => project.personal), ...list.filter(project => !project.personal)];
 }
 
@@ -107,7 +107,7 @@ export function ProjectSidebar({
 }) {
     const root = useRootStore();
     const current = useProjectState();
-    const navList = root.navigationProjects ?? root.projects;
+    const navList = root.shownProjects ?? root.projects;
     const currentNavId = navList.some(project => project.id === current.id)
         ? current.id
         : (root.selectedProjectId ?? current.id);
@@ -205,7 +205,7 @@ export function ProjectSidebar({
                         direction &&
                         id &&
                         root.selectedProjectId === from &&
-                        (root.navigationProjects ?? root.projects).some(project => project.id === id)
+                        (root.shownProjects ?? root.projects).some(project => project.id === id)
                     ) {
                         own.current = id;
                         // The list is already in place: it comes to rest with the switch, which the window may apply a
@@ -228,7 +228,7 @@ export function ProjectSidebar({
                 settle.current = undefined;
                 const at = visible();
                 const { direction, target: id } = interrupted;
-                if (direction && id && (root.navigationProjects ?? root.projects).some(project => project.id === id)) {
+                if (direction && id && (root.shownProjects ?? root.projects).some(project => project.id === id)) {
                     own.current = id;
                     shown.current = undefined;
                     // The fingers are already moving the new project's list: no frame may pass before it is drawn.

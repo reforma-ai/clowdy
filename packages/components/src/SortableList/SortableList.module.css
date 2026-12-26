@@ -84,7 +84,7 @@
     }
 
     .dragHandle[data-alignment='top'] {
-        top: var(--spacing-20);
+        top: var(--clowdy-sortable-list-handle-top, var(--spacing-20));
     }
 
     .item:hover:not(:has(.item:hover)) > .dragHandle,

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { Dialog } from '@clowdy/components/Modal';
+import { Dialog, Modal } from '@clowdy/components/Modal';
 import * as m from '@clowdy/i18n/messages';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -56,7 +56,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         archivedAt?: number;
         personal?: boolean;
     }>;
-    let orgsState: Array<{ id: string; shortId: string; name: string; role: 'admin' | 'member' }>;
+    let orgsState: Array<{ id: string; shortId: string; name: string; role: 'admin' | 'member'; personal?: true }>;
     let onSignedOut: () => void;
     let onAccountChange: () => void;
     let orgRole: 'admin' | 'member';
@@ -72,7 +72,6 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         identitiesFixture = { password: true, identities: [{ provider: 'github', email: 'ada@github.test' }] };
         let profileName = 'Ada Lovelace';
         let otherSessionsSignedOut = false;
-        let aiMembers: Array<{ id: string; name: string; role: string; instructions: string; archived?: boolean }> = [];
         spacesState = [{ id: 'spc_1', teamId: 'org_1', name: 'Core Cloud', createdAt: 1 }];
         orgsState = [{ id: 'org_1', shortId: 'org001', name: 'Acme', role: 'admin' }];
         let memberships = [{ userId: 'usr_1', role: 'admin', spaceAccess: 'all', spaceIds: [] as string[] }];
@@ -154,6 +153,17 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
                               spaces: spacesState,
                           };
                       }
+                      if (path === 'organizations' && body) {
+                          const payload = body as { name: string };
+                          const created = {
+                              id: `org_${orgsState.length + 1}`,
+                              shortId: `org00${orgsState.length + 1}`,
+                              name: payload.name,
+                              role: 'admin' as const,
+                          };
+                          orgsState = [...orgsState, created];
+                          return created;
+                      }
                       if (path === 'spaces' && body) {
                           const payload = body as { teamId: string; name: string };
                           const created = {
@@ -169,7 +179,6 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
                           const payload = body as {
                               spaceId: string;
                               name?: string;
-                              archived?: boolean;
                               targetTeamId?: string;
                           };
                           spacesState = spacesState.map(space =>
@@ -178,19 +187,15 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
                                         ...space,
                                         ...(payload.name ? { name: payload.name } : {}),
                                         ...(payload.targetTeamId ? { teamId: payload.targetTeamId } : {}),
-                                        ...(payload.archived !== undefined
-                                            ? { archivedAt: payload.archived ? Date.now() : undefined }
-                                            : {}),
                                     }
                                   : space
                           );
                           return { ok: true };
                       }
-                      if (path.startsWith('ai-members?')) return aiMembers;
-                      if (path === 'ai-members' && body) {
-                          const { profile } = body as { profile: (typeof aiMembers)[number] };
-                          aiMembers = [...aiMembers.filter(m => m.id !== profile.id), profile];
-                          return profile;
+                      if (path === 'spaces/delete' && body) {
+                          const { spaceId } = body as { spaceId: string };
+                          spacesState = spacesState.filter(space => space.id !== spaceId);
+                          return { spaceId };
                       }
                       if (path.startsWith('members?')) {
                           return {
@@ -272,13 +277,18 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         container = document.createElement('div');
         document.body.append(container);
         reactRoot = createRoot(container);
+        const create = Modal.create.bind(Modal);
+        vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
     });
 
-    afterEach(() => {
+    afterEach(async () => {
+        for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
         act(() => reactRoot.unmount());
         container.remove();
         root?.dispose();
         backends?.start(undefined, undefined);
+        vi.restoreAllMocks();
+        document.body.innerHTML = '';
     });
 
     it('shows Account, Organization, and People tabs in SettingsWindow when webAuth is present and omits them otherwise', async () => {
@@ -543,7 +553,6 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         spacesState = [
             { id: 'spc_personal', teamId: 'org_1', name: 'Personal', createdAt: 1, personal: true },
             { id: 'spc_reforma', teamId: 'org_1', name: 'Reforma', createdAt: 2 },
-            { id: 'spc_old', teamId: 'org_1', name: 'Legacy', createdAt: 3, archivedAt: 1234 },
         ];
         await root.refreshSharedSpaces(true);
 
@@ -563,13 +572,11 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
             await flush();
             await flush();
         });
-        expect(container.textContent).toContain('Show archived');
 
         const spaceRow = (name: string) =>
             [...container.querySelectorAll<HTMLElement>('[data-project-id]')].find(row =>
                 row.textContent?.startsWith(name)
             );
-        expect(spaceRow('Legacy')).toBeUndefined();
         const configureReforma = spaceRow('Reforma');
         await act(async () => {
             configureReforma!.click();
@@ -578,16 +585,35 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         const rowTitles = () => [...container.querySelectorAll('h2')].map(title => title.textContent);
         expect(container.textContent).toContain(m.desktop_space_organization_description());
         // One page: every section once.
-        await vi.waitFor(() => expect(rowTitles()).toContain(m.desktop_settings_copy_ai_members()));
+        expect(rowTitles()).toContain('Space');
         expect(rowTitles()).toEqual([...new Set(rowTitles())]);
-        expect(container.textContent).toContain(m.web_archive_space());
-        // It has no project on a computer to remove.
-        expect(container.textContent).not.toContain(m.desktop_settings_copy_remove_space());
-
+        // It is deleted only once its name is typed.
+        const button = (scope: ParentNode) =>
+            [...scope.querySelectorAll<HTMLButtonElement>('button')].find(
+                candidate => candidate.textContent?.trim() === m.desktop_space_delete()
+            )!;
         await act(async () => {
-            root.ui.setSettingsProject(null);
+            button(container).click();
+            await new Promise(resolve => setTimeout(resolve, 120));
+        });
+        const dialog = document.querySelector('[role="alertdialog"]')!;
+        const field = dialog.querySelector('input')!;
+        // It is on no device here, so the account is all there is to delete.
+        expect(dialog.querySelector('[role="switch"]')).toBeNull();
+        expect(button(dialog).disabled).toBe(true);
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'Reforma');
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        expect(button(dialog).disabled).toBe(false);
+        await act(async () => {
+            button(dialog).click();
+            await flush();
             await flush();
         });
+        expect(spacesState.map(space => space.id)).toEqual(['spc_personal']);
+        expect(root.ui.settingsProjectId).toBeNull();
+        await vi.waitFor(() => expect(spaceRow('Reforma')).toBeUndefined());
 
         const openPersonal = spaceRow('Personal');
         await act(async () => {
@@ -724,5 +750,169 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
                     (call.body as { email?: string })?.email === 'teammate@example.test'
             )
         ).toBe(true);
+    });
+
+    /** The last row of the organization select, which makes a new organization for the Space instead of being chosen. */
+    async function openCreateOrganization() {
+        const select = [...container.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="listbox"]')].find(
+            button => button.textContent?.includes('Personal')
+        );
+        // The arrows and typing choose on a closed select, which must not run its action.
+        for (const key of ['ArrowRight', 'c']) {
+            await act(async () => {
+                select!.focus();
+                select!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+                await flush();
+            });
+            expect(document.body.querySelector(`input[aria-label="${m.web_organization_name()}"]`)).toBeNull();
+        }
+        await act(async () => {
+            select!.click();
+            await flush();
+        });
+        const list = [...document.body.querySelectorAll<HTMLElement>('[role="listbox"]')].at(-1)!;
+        const options = [...list.querySelectorAll<HTMLElement>('[role="option"]')];
+        expect(options.map(option => option.textContent)).toEqual(['Personal', m.desktop_space_create_organization()]);
+        await act(async () => {
+            options.at(-1)!.click();
+            await flush();
+        });
+        expect(requests.some(request => request.path === 'spaces/update')).toBe(false);
+    }
+
+    it('blocks People invitations in a personal organization and offers Create organization and move in Space settings', async () => {
+        await createFixture(true);
+        orgsState = [{ id: 'org_per', shortId: 'per001', name: 'Personal', role: 'admin', personal: true }];
+        spacesState = [{ id: 'spc_site', teamId: 'org_per', name: 'Website', createdAt: 1 }];
+        await root.refreshSharedSpaces(true);
+
+        await act(async () => {
+            root.ui.openSettings('organization');
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <SettingsWindow />
+                </RootStoreProvider>
+            );
+            await flush();
+        });
+
+        expect(container.textContent).toContain(m.desktop_personal_organization_people_note());
+        expect(container.textContent).not.toContain('Invite person');
+
+        await act(async () => {
+            root.ui.showSettingsPage('projects');
+            await flush();
+            await flush();
+        });
+
+        const spaceRow = [...container.querySelectorAll<HTMLElement>('[data-project-id]')].find(row =>
+            row.textContent?.startsWith('Website')
+        );
+        await act(async () => {
+            spaceRow!.click();
+            await flush();
+        });
+
+        expect(container.textContent).toContain(m.desktop_space_personal_organization_description());
+        await openCreateOrganization();
+
+        const dialog = await vi.waitFor(() => {
+            const el = document.body.querySelector<HTMLElement>('[role="dialog"]');
+            expect(el).not.toBeNull();
+            return el!;
+        });
+        const orgInput = dialog.querySelector<HTMLInputElement>(`input[aria-label="${m.web_organization_name()}"]`)!;
+        await act(async () => {
+            setInputValue(orgInput, 'Reforma');
+            await flush();
+        });
+        await act(async () => {
+            dialog.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+            await flush();
+        });
+
+        await vi.waitFor(() => {
+            expect(requests).toContainEqual({ path: 'organizations', body: { name: 'Reforma' } });
+            expect(requests).toContainEqual({
+                path: 'spaces/update',
+                body: { teamId: 'org_per', spaceId: 'spc_site', targetTeamId: 'org_2' },
+            });
+            expect(spacesState.find(s => s.id === 'spc_site')?.teamId).toBe('org_2');
+            expect(root.activeOrganizationId).toBe('org_2');
+        });
+    });
+
+    it('reuses the created organization without duplicating it when retrying a failed move', async () => {
+        await createFixture(true);
+        const webAuth = root.webAuth!;
+        orgsState = [{ id: 'org_per', shortId: 'per001', name: 'Personal', role: 'admin', personal: true }];
+        spacesState = [{ id: 'spc_site', teamId: 'org_per', name: 'Website', createdAt: 1 }];
+        await root.refreshSharedSpaces(true);
+
+        const baseRequest = webAuth.request;
+        let failOnce = true;
+        webAuth.request = vi.fn(async (path: string, body?: object) => {
+            if (path === 'spaces/update' && failOnce) {
+                failOnce = false;
+                throw new Error('Temporary failure');
+            }
+            return baseRequest(path, body);
+        }) as typeof webAuth.request;
+
+        await act(async () => {
+            root.ui.openSettings('projects');
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <SettingsWindow />
+                </RootStoreProvider>
+            );
+            await flush();
+        });
+
+        const spaceRow = await vi.waitFor(() => {
+            const row = [...container.querySelectorAll<HTMLElement>('[data-project-id]')].find(candidate =>
+                candidate.textContent?.startsWith('Website')
+            );
+            expect(row).toBeDefined();
+            return row!;
+        });
+        await act(async () => {
+            spaceRow.click();
+            await flush();
+        });
+
+        await openCreateOrganization();
+
+        const dialog = await vi.waitFor(() => {
+            const el = document.body.querySelector<HTMLElement>('[role="dialog"]');
+            expect(el).not.toBeNull();
+            return el!;
+        });
+        const orgInput = dialog.querySelector<HTMLInputElement>(`input[aria-label="${m.web_organization_name()}"]`)!;
+        await act(async () => {
+            setInputValue(orgInput, 'Reforma');
+            await flush();
+        });
+        await act(async () => {
+            dialog.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+            await flush();
+        });
+
+        // Dialog stayed open because the move failed, and org creation is not repeated on retry.
+        await vi.waitFor(() => {
+            expect(requests.filter(r => r.path === 'organizations')).toHaveLength(1);
+            expect(orgInput.disabled).toBe(true);
+            expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+        });
+        await act(async () => {
+            dialog.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+            await flush();
+        });
+
+        await vi.waitFor(() => {
+            expect(requests.filter(r => r.path === 'organizations')).toHaveLength(1);
+            expect(spacesState.find(s => s.id === 'spc_site')?.teamId).toBe('org_2');
+            expect(root.activeOrganizationId).toBe('org_2');
+        });
     });
 });

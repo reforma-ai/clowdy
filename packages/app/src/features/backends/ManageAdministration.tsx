@@ -11,7 +11,6 @@ import type { BackendsBridge } from '../../bridge/backends';
 export function ManageAdministration({
     bridge,
     connectionId,
-    scope,
     label,
     iconRight,
     rounded = false,
@@ -20,7 +19,6 @@ export function ManageAdministration({
 }: {
     bridge: BackendsBridge;
     connectionId: string;
-    scope?: { organizationId: string; spaceId?: string };
     label: string;
     iconRight?: ReactNode;
     rounded?: boolean;
@@ -32,7 +30,7 @@ export function ManageAdministration({
     async function open() {
         setPending(true);
         try {
-            await bridge.openAdministration(connectionId, scope);
+            await bridge.openAdministration(connectionId);
         } catch (error) {
             toast.error({ message: reasonOf(error) });
         } finally {

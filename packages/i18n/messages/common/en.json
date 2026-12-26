@@ -281,5 +281,6 @@
     "common_editor_line_range_to": "to",
     "common_editor_control_character": "Control character",
     "common_editor_unchanged_lines": "{count} unchanged lines",
-    "common_toast_source_connector": " in "
+    "common_toast_source_connector": " in ",
+    "common_type_to_confirm": "Type {text} to confirm"
 }

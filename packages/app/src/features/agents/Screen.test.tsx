@@ -1730,8 +1730,8 @@ describe('the heading', () => {
             await press(buttonNamed('Space menu'));
             await vi.waitFor(() => expect(menuItem('Edit folders…')).toBeTruthy());
             await press(menuItem('Edit folders…'));
-            await vi.waitFor(() => expect(inDialog('Clone repository…')).toBeTruthy());
-            await press(inDialog('Clone repository…')!);
+            await vi.waitFor(() => expect(inDialog('Add from Git…')).toBeTruthy());
+            await press(inDialog('Add from Git…')!);
             await vi.waitFor(() =>
                 expect(document.body.querySelector('input[aria-label="Repository URL"]')).not.toBeNull()
             );

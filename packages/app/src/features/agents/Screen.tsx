@@ -12,6 +12,7 @@ import { ProjectProvider, ProjectUiProvider, useProjectState, useProjectUi, useR
 import { WorkspaceBindingProvider, workspaceBinding } from '../../stores/WorkspaceBinding';
 import { connectionName, isConnected } from '../backends/backendsView';
 import {
+    goneFolderIds,
     portableGitUrl,
     resolveBackendFolderId,
     spaceFolderBindings,
@@ -475,6 +476,7 @@ export function Screen() {
                         backends: root.backends,
                         project: spaceProject.project,
                         folderRemoteUrls: effectiveGitUrls,
+                        goneFolderIds: goneFolderIds(localProjectInfo),
                     });
                     await spaceProject.source?.ensureFoldersLoaded({ force: true });
                     if (attempt !== pickAttemptRef.current || !canUsePickedFolder()) return;

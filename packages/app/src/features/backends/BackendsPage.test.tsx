@@ -140,7 +140,7 @@ describe('Cloud section', () => {
         expect(text(row('Design team'))).toContain('https://backend.example:8443');
         expect(text(row('Design team'))).toContain('Connected');
         await press(buttonNamed(row('Design team'), 'Manage server')!);
-        expect(bridge.openAdministration).toHaveBeenCalledWith(TEAM_BACKEND.id, undefined);
+        expect(bridge.openAdministration).toHaveBeenCalledWith(TEAM_BACKEND.id);
     });
 
     it('says Clowdy Cloud is unavailable where the app has no bridge', async () => {

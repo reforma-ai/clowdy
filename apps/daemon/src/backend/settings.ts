@@ -65,7 +65,7 @@ export class BackendSettingsService {
         body: Record<string, unknown>
     ): Promise<BackendSettingsDocument> {
         const subject = await this.subject(tx, actor, scope, id, true);
-        if (scope === 'space') await this.store.assertSpaceWritable(tx, subject);
+        if (scope === 'space') await this.store.assertSpaceExists(tx, subject);
         if (Object.keys(body).some(key => key !== 'values' && key !== 'revision')) throw new BackendError('invalid');
         const parsed = backendSettingsSchema.safeParse(body.values);
         if (!parsed.success || !Number.isSafeInteger(body.revision) || (body.revision as number) < 0)

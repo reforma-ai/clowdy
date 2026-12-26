@@ -202,7 +202,7 @@ interface BackendExecution {
 }
 
 /** One request to a backend with this machine's membership there; a refusal is a `CommandError` with the backend's code and message. */
-async function backendFetch<T>(
+export async function backendFetch<T>(
     target: { url: string; token: string; ca?: string | null },
     path: string,
     execution: BackendExecution,

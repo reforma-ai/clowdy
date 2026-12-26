@@ -23,7 +23,11 @@ import { ChatFolder } from './ChatFolder';
 import type { ChatWorkspace, ProjectInfo } from '@clowdy/protocol';
 import type { OpenApps } from '../../bridge/bridge';
 
-const toasts = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }));
+const toasts = vi.hoisted(() => ({
+    progress: vi.fn(() => ({ update: vi.fn(), close: vi.fn() })),
+    error: vi.fn(),
+    success: vi.fn(),
+}));
 
 vi.mock('@clowdy/components/Toast', () => ({ toast: toasts }));
 vi.mock('../files/openInFiles', () => ({ openInFiles: vi.fn(async () => true) }));
@@ -335,6 +339,35 @@ describe('the folder of a chat', () => {
         await press(outside('Open in Finder'));
 
         expect(openPath).not.toHaveBeenCalled();
+    });
+
+    it('offers to clone a repository that is gone from the disk, and to start a chat that clones it first', async () => {
+        const { transport } = store;
+        const info = await transport.getProjectsInfo();
+        vi.spyOn(transport, 'getProjectsInfo').mockResolvedValue(
+            info.map(project => ({
+                ...project,
+                folders: project.folders.map(folder => ({
+                    ...folder,
+                    exists: false,
+                    setup: { cloneUrl: 'https://example.com/org/web.git' },
+                })),
+            }))
+        );
+        const clone = vi.spyOn(transport, 'cloneGit');
+        await draw({ bridge: { getOpenApps: async () => APPS, openPath: vi.fn(async () => undefined) } });
+        await press(pill()!);
+
+        expect(document.body.textContent).toContain('Not cloned yet');
+        expect(item('New chat').getAttribute('aria-disabled')).toBeNull();
+        expect(item('Open in Files').getAttribute('aria-disabled')).toBe('true');
+        await press(item('Clone'));
+        await vi.waitFor(() =>
+            expect(clone.mock.calls[0]?.[0]).toMatchObject({
+                url: 'https://example.com/org/web.git',
+                path: FOLDER.path,
+            })
+        );
     });
 
     it('offers Locate… for a folder that is gone, which moves the folder where the person picks; no Remove for the only folder of a project, nothing at all for the personal space', async () => {

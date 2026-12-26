@@ -7,7 +7,9 @@ import { join } from 'node:path';
 import { workerStoreFor } from '../src/backend/client';
 import { startBackend } from '../src/backend/server';
 import { BackendStore } from '../src/backend/store';
+import { SpaceSettingsPolicies } from '../src/backend/worker/settings';
 import { WorkerStore } from '../src/backend/worker/store';
+import { getProject } from '../src/db/projects';
 import { cleanTempDirs, startHarness } from './helpers';
 
 import type { WorkerBackendState } from '@clowdy/protocol';
@@ -21,7 +23,7 @@ afterAll(cleanTempDirs);
 async function setup() {
     const dir = mkdtempSync(join(tmpdir(), 'clowdy-bw-backend-'));
     const store = await BackendStore.openSqlite(dir);
-    const { client } = (await store.db.write(tx => store.bootstrap(tx)))!;
+    const { admin, client, team } = (await store.db.write(tx => store.bootstrap(tx)))!;
     const server = startBackend(store);
     const url = `http://127.0.0.1:${server.port}`;
     const harness = await startHarness();
@@ -50,7 +52,7 @@ async function setup() {
             method,
             ...(body !== undefined && { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }),
         });
-    return { store, url, harness, code, call };
+    return { store, admin, client, team, server, url, harness, code, call };
 }
 
 test('pair, state, link, and leave', async () => {
@@ -84,6 +86,53 @@ test('pair, state, link, and leave', async () => {
     await call('PUT', `/links/${project.id}`, { backendId: store.backendId, spaceId: 'space-1' });
     expect((await call('DELETE', `/memberships/${encodeURIComponent(store.backendId)}`)).status).toBe(200);
     expect(await (await call('GET', '')).json()).toEqual({ memberships: [], links: [] });
+});
+
+test('a Space deleted on the backend becomes a local one, and no other answer does that', async () => {
+    const { store, admin, client, team, server, url, harness, code, call } = await setup();
+    const backendId = store.backendId;
+    const create = async (name: string) =>
+        (await store.db.write(tx => store.createSpace(tx, client.principal, team.id, name))).id;
+    const [gone, kept, left] = [await create('Gone'), await create('Kept'), await create('Left')];
+    const project = (name: string): string => harness.ok('project.add', { name, folders: [] }).project.id;
+    const projects = { gone: project('Gone'), kept: project('Kept'), left: project('Left') };
+    await call('POST', '/pair', { url, code: await code() });
+    await call('PUT', `/links/${projects.gone}`, { backendId, spaceId: gone });
+    await call('PUT', `/links/${projects.kept}`, { backendId, spaceId: kept });
+    await call('PUT', `/links/${projects.left}`, { backendId, spaceId: left });
+    const worker = workerStoreFor(harness.config.dataDir);
+    const linked = async () =>
+        ((await (await call('POST', '/links/verify')).json()) as WorkerBackendState).links.map(link => link.spaceId);
+    worker.cacheResponse(backendId, gone, '', `/v1/spaces/${gone}/tasks`, { tasks: [{ title: 'Erased' }] });
+    expect((await linked()).sort()).toEqual([gone, kept, left].sort());
+
+    // This machine's owner may no longer enter it: the Space is there, so it stays linked.
+    const other = await store.db.write(tx => store.createTeam(tx, admin.principal, 'Other'));
+    await store.db.write(tx => tx.execute('UPDATE spaces SET "teamId"=$1 WHERE id=$2', [other.id, left]));
+    await store.db.write(tx => store.deleteSpace(tx, client.principal, gone));
+    // Another backend at the same address knows none of these Spaces, which says nothing about them.
+    const membership = worker.membership(backendId)!;
+    worker.db.run('PRAGMA foreign_keys=OFF');
+    worker.db.run("UPDATE memberships SET backendId='replaced'");
+    worker.db.run("UPDATE project_links SET backendId='replaced'");
+    expect(await linked()).toHaveLength(3);
+    worker.db.run('UPDATE memberships SET backendId=?', [backendId]);
+    worker.db.run('UPDATE project_links SET backendId=?', [backendId]);
+    worker.db.run('PRAGMA foreign_keys=ON');
+    worker.saveMembership({ ...membership, token: 'refused' });
+    expect(await linked()).toHaveLength(3);
+    worker.saveMembership(membership);
+    worker.cacheResponse(backendId, gone, '', `/v1/spaces/${gone}/tasks`, { tasks: [{ title: 'Erased' }] });
+
+    // The timer of the daemon finds it out without the app.
+    await new SpaceSettingsPolicies(harness.config.dataDir).refresh();
+    expect(worker.links().map(link => link.spaceId)).not.toContain(gone);
+    expect((await linked()).sort()).toEqual([kept, left].sort());
+    expect(worker.taskBoard(backendId, gone)).toBeUndefined();
+    expect(getProject(harness.store.db, projects.gone)).toMatchObject({ name: 'Gone' });
+
+    await server.stop(true);
+    expect((await linked()).sort()).toEqual([kept, left].sort());
 });
 
 test('validation errors are 400 and a bad token is refused', async () => {

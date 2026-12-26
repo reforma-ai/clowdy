@@ -105,11 +105,11 @@ async function setup({
 }
 
 test('moves the removed folder to Trash after saving the new folder list', async () => {
-    const { apply, folderPath, message, request, trash, folder } = await setup();
+    const { apply, folders, message, request, trash, folder } = await setup();
 
-    expect(folderPath).toBe(folder.path);
+    expect(folders).toEqual([{ path: folder.path, worktrees: [], canTrash: true }]);
     expect(message).toBe(
-        '1 chat will be archived. Restoring it opens it in the main folder. Archived chats are deleted after 7 days.'
+        '1 chat will be archived. Restoring it opens it in the first folder. Archived chats are deleted after 7 days.'
     );
     expect(await apply(true)).toMatchObject({ result: { ok: true }, notTrashed: [] });
     const post = request.mock.calls.find(([, options]) => options?.method === 'POST');
@@ -125,9 +125,9 @@ test('leaves the folder on disk if the space edit is refused', async () => {
 });
 
 test('excludes a folder from the Trash option if another space uses a path inside it', async () => {
-    const { paths, kept, folder, trash } = await setup({ shared: true });
+    const { folders, folder, trash } = await setup({ shared: true });
 
-    expect({ paths, kept }).toEqual({ paths: [], kept: [folder.path] });
+    expect(folders).toEqual([{ path: folder.path, worktrees: [], canTrash: false }]);
     expect(trash).not.toHaveBeenCalled();
 });
 
@@ -160,10 +160,13 @@ test('leaves a different folder that replaced the one shown in confirmation', as
 });
 
 test('deletes the space and moves only the folders listed for Trash in the confirmation', async () => {
-    const { apply, trash, main, folder, paths, kept, request } = await setup({ deleteSpace: true, shared: true });
+    const { apply, trash, main, folder, folders, request } = await setup({ deleteSpace: true, shared: true });
 
     expect(await apply(true)).toMatchObject({ result: { ok: true, data: { projectId: 'space' } }, notTrashed: [] });
-    expect({ paths, kept }).toEqual({ paths: [main.path], kept: [folder.path] });
+    expect(folders).toMatchObject([
+        { path: main.path, canTrash: true },
+        { path: folder.path, canTrash: false },
+    ]);
     expect(trash).toHaveBeenCalledExactlyOnceWith(main.path);
     const post = request.mock.calls.find(
         ([url, options]) => url.pathname === ROUTES.folderTrash('space') && options?.method === 'POST'
@@ -175,8 +178,8 @@ test('deletes the space and moves only the folders listed for Trash in the confi
 });
 
 test('moves the confirmed linked worktree to Trash before moving its repository', async () => {
-    const { apply, paths, trash, folder, worktree } = await setup({ withWorktree: true });
-    expect(paths).toEqual([folder.path, worktree]);
+    const { apply, folders, trash, folder, worktree } = await setup({ withWorktree: true });
+    expect(folders).toEqual([{ path: folder.path, worktrees: [worktree], canTrash: true }]);
     expect(await apply(true)).toMatchObject({ result: { ok: true }, notTrashed: [] });
     expect(trash.mock.calls).toEqual([[worktree], [folder.path]]);
 });

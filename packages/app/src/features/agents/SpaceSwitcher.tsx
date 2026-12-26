@@ -12,14 +12,13 @@ import { RailItem } from '../../shared/RailItem';
 import { ProjectCard } from '../../shell/ProjectCard';
 import { slotOfProject } from '../../shell/projectSwitch';
 import { useRootStore } from '../../stores';
-import { connectionName } from '../backends/backendsView';
 import { keyOf } from '../backends/sharedSpaceDirectory';
 import { openChat } from '../chats/archiveChat';
 import { railLabels } from '../sidePanel/railLabelsPreference';
 import { archivedChatsOf, SpaceArchivePopover, SpaceMenuItems } from './SpaceMenu';
 import styles from './SpaceSwitcher.module.css';
 
-import type { Project, ProjectId } from '@clowdy/protocol';
+import type { ProjectId } from '@clowdy/protocol';
 
 /** Space navigation stays in the same order as the selector and swipe gesture. */
 export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
@@ -35,8 +34,8 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
     const archiveTriggerRef = useRef<Element | null>(null);
     const restoreMenuFocus = useRef(false);
     const projects = [
-        ...root.navigationProjects.filter(project => project.personal),
-        ...root.navigationProjects.filter(project => !project.personal),
+        ...root.shownProjects.filter(project => project.personal),
+        ...root.shownProjects.filter(project => !project.personal),
     ];
     // The tabs hold one space and nothing says there can be more: a plus after it opens the place where a space is added.
     const offersAdding = !vertical && !projects.some(project => !project.personal);
@@ -47,11 +46,6 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
     const archiveError =
         archiveProject?.status === 'failed' ? archiveProject.error || "Couldn't load archived chats" : undefined;
     const overlayOpen = contextMenu.isOpen || archiveProjectId !== null || root.ui.settingsOpen;
-
-    const spaceName = (project: Project) => {
-        const shared = root.sharedSpaces.find(item => keyOf(item) === project.id);
-        return shared ? `${project.name} — ${connectionName(shared.connection)}` : project.name;
-    };
 
     useEffect(() => closeContextMenu, [closeContextMenu]);
 
@@ -146,7 +140,7 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                             ? root.activity.spaces.find(space => space.projectId === project.id)
                             : undefined;
                     const label = [
-                        spaceName(project),
+                        project.name,
                         activity?.working && m.desktop_conversation_agents_working(),
                         activity?.unread && m.desktop_conversation_unseen_completed_chats(),
                         activity?.attention && m.desktop_conversation_waiting_for_you(),
@@ -238,8 +232,7 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                     return project ? (
                         <ProjectCard
                             project={project}
-                            name={spaceName(project)}
-                            slot={slotOfProject(root.navigationProjects, project)}
+                            slot={slotOfProject(root.shownProjects, project)}
                             row={cardRow}
                             anchor={rail.current}
                             placement={vertical ? 'right' : 'bottom'}

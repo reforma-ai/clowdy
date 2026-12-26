@@ -29,7 +29,12 @@ import { readComputerInfo as defaultReadComputerInfo } from './computerInfo';
 import { changeLocale, localeSnapshot } from './locale';
 import { nativeScrollAvailable, nativeScrollSnapshot } from './nativeScroll';
 import { isTrustedUrl } from './security';
-import { registerSpaceFolderRemovalDialogs } from './spaceFolderRemovalDialog';
+import { prepareSpaceDeletion } from './spaceDeletion';
+import {
+    folderRemovalDialog,
+    type PreparedRemoval,
+    registerSpaceFolderRemovalDialogs,
+} from './spaceFolderRemovalDialog';
 import { registerSpeechIpc, type SpeechIpcService } from './speech/ipc';
 import { prepareSpaceFolderRemoval } from './trashSpaceFolders';
 
@@ -530,21 +535,37 @@ export function registerIpc(
     });
 
     const folderRemovalDialogs = registerSpaceFolderRemovalDialogs(ipcMain, trustedOrigin);
-    ipcMain.handle(IPC_CHANNELS.confirmSpaceFolderRemoval, async (event, edit: unknown) => {
+    const confirmRemoval = async <T>(
+        event: IpcMainInvokeEvent,
+        prepare: (daemon: NonNullable<DesktopBridge['daemon']>) => Promise<PreparedRemoval<T>>
+    ) => {
         assertTrustedSender(event, trustedOrigin);
         const window = BrowserWindow.fromWebContents(event.sender);
         if (!window?.isFocused()) throw new Error(m.desktop_settings_trash_verify_failed());
         const daemon = await getDaemon();
         if (!daemon) throw new Error(m.desktop_settings_trash_verify_failed());
-        const prepared = await prepareSpaceFolderRemoval(
-            edit,
-            daemon,
-            path => shell.trashItem(path),
-            app.getPath('userData')
-        );
+        const prepared = await prepare(daemon);
         if (window.isDestroyed() || !window.isFocused()) return { canceled: true };
         return folderRemovalDialogs.open(window, prepared);
-    });
+    };
+    const moveToTrash = (path: string) => shell.trashItem(path);
+    ipcMain.handle(IPC_CHANNELS.confirmSpaceFolderRemoval, (event, edit: unknown) =>
+        confirmRemoval(event, async daemon =>
+            folderRemovalDialog(
+                await prepareSpaceFolderRemoval(
+                    { ...(edit as object), type: 'edit' },
+                    daemon,
+                    moveToTrash,
+                    app.getPath('userData')
+                )
+            )
+        )
+    );
+    ipcMain.handle(IPC_CHANNELS.confirmSpaceDeletion, (event, space: unknown) =>
+        confirmRemoval(event, daemon =>
+            prepareSpaceDeletion(space, daemon, moveToTrash, app.getPath('userData'), backends)
+        )
+    );
 
     ipcMain.handle(IPC_CHANNELS.clipboardFiles, event => {
         assertTrustedSender(event, trustedOrigin);

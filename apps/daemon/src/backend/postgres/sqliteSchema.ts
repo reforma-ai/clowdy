@@ -1,4 +1,4 @@
-/** Schema 39 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
+/** Schema 40 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
 export const SQLITE_SCHEMA = [
     {
         type: 'table',
@@ -434,12 +434,6 @@ export const SQLITE_SCHEMA = [
     },
     {
         type: 'table',
-        name: 'space_ai_members',
-        tbl_name: 'space_ai_members',
-        sql: 'CREATE TABLE space_ai_members (spaceId TEXT NOT NULL REFERENCES spaces(id), id TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL, instructions TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(spaceId,id))',
-    },
-    {
-        type: 'table',
         name: 'space_folders',
         tbl_name: 'space_folders',
         sql: 'CREATE TABLE space_folders (id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), name TEXT NOT NULL, gitUrl TEXT, createdAt INTEGER NOT NULL)',
@@ -455,12 +449,6 @@ export const SQLITE_SCHEMA = [
         name: 'spaces',
         tbl_name: 'spaces',
         sql: 'CREATE TABLE spaces (id TEXT PRIMARY KEY, teamId TEXT NOT NULL REFERENCES teams(id), name TEXT NOT NULL, archivedAt INTEGER)',
-    },
-    {
-        type: 'table',
-        name: 'task_ai_assignees',
-        tbl_name: 'task_ai_assignees',
-        sql: 'CREATE TABLE task_ai_assignees (taskId TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE, spaceId TEXT NOT NULL, memberId TEXT NOT NULL, FOREIGN KEY(spaceId,memberId) REFERENCES space_ai_members(spaceId,id))',
     },
     {
         type: 'table',
@@ -1807,41 +1795,6 @@ export const TABLES: {
         ],
     },
     {
-        name: 'space_ai_members',
-        columns: [
-            {
-                name: 'spaceId',
-                type: 'TEXT',
-                pk: 1,
-            },
-            {
-                name: 'id',
-                type: 'TEXT',
-                pk: 2,
-            },
-            {
-                name: 'name',
-                type: 'TEXT',
-                pk: 0,
-            },
-            {
-                name: 'role',
-                type: 'TEXT',
-                pk: 0,
-            },
-            {
-                name: 'instructions',
-                type: 'TEXT',
-                pk: 0,
-            },
-            {
-                name: 'archived',
-                type: 'INTEGER',
-                pk: 0,
-            },
-        ],
-    },
-    {
         name: 'space_folders',
         columns: [
             {
@@ -1912,26 +1865,6 @@ export const TABLES: {
             {
                 name: 'archivedAt',
                 type: 'INTEGER',
-                pk: 0,
-            },
-        ],
-    },
-    {
-        name: 'task_ai_assignees',
-        columns: [
-            {
-                name: 'taskId',
-                type: 'TEXT',
-                pk: 1,
-            },
-            {
-                name: 'spaceId',
-                type: 'TEXT',
-                pk: 0,
-            },
-            {
-                name: 'memberId',
-                type: 'TEXT',
                 pk: 0,
             },
         ],

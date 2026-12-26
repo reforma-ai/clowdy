@@ -14,11 +14,10 @@ const cacheKeys = (bridge: MockBackends): Set<string> =>
 it('selects same-named backend Spaces without local writes and refuses a revoked captured selection', async () => {
     const backends = new Backends();
     let teamAccess = true;
-    let archived = false;
+    let deleted = false;
     const space = { id: 'space_site', teamId: 'team', name: 'Website' };
     const bridge = mockBackends([CLOUD_IN, TEAM_BACKEND], {
-        'GET /v1/spaces': request =>
-            ok(request.connectionId === 'team' && !teamAccess ? [] : [{ ...space, archivedAt: archived ? 100 : null }]),
+        'GET /v1/spaces': request => ok(deleted || (request.connectionId === 'team' && !teamAccess) ? [] : [space]),
         'GET /v1/spaces/space_site/tasks': ok({
             space,
             prefix: 'WEB',
@@ -70,7 +69,7 @@ it('selects same-named backend Spaces without local writes and refuses a revoked
             ).toHaveLength(1);
         });
         expect(teamTaskCalls()).toHaveLength(1);
-        archived = true;
+        deleted = true;
         await root.refreshSharedSpaces();
         expect(root.navigationProjects).toHaveLength(0);
         expect(root.projectState(selected.id)).toBeUndefined();
@@ -79,11 +78,11 @@ it('selects same-named backend Spaces without local writes and refuses a revoked
                 await root.commandForProject(selected, {
                     type: 'task.create',
                     projectId: selected.id,
-                    title: 'Archived Space must not accept work',
+                    title: 'A deleted Space must not accept work',
                 })
             ).ok
         ).toBe(false);
-        archived = false;
+        deleted = false;
         await root.refreshSharedSpaces();
         expect(root.navigationProjects.map(project => project.id)).toEqual([keyOf(cloud), keyOf(team)]);
         teamAccess = false;

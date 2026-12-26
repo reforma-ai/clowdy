@@ -131,32 +131,26 @@ export async function settleTaskClaim(
         throw invalid('A claim becomes accepted, failed or released');
     const why = reason === undefined ? null : text(reason, 'The reason', 2000).trim() || null;
     if (state === 'failed' && !why) throw invalid('A failed claim needs its reason');
-    return await withSpaceWrite(
-        ctx,
-        tx,
-        spaceId,
-        async () => {
-            const claim = await queryOne<ClaimRow>(
-                tx,
-                'SELECT task_claims.* FROM task_claims JOIN tasks ON tasks.id=task_claims."taskId" WHERE task_claims.id=$1 AND tasks."spaceId"=$2',
-                [claimId, spaceId]
-            );
-            if (!claim || claim.machineId !== machine.id) throw new BackendError('not_found', 'Claim not found');
-            if (claim.state === state) return formatClaim(ctx.store.backendId, claim, spaceId);
-            if (claim.state === 'failed' || claim.state === 'released')
-                throw new BackendError('conflict', `The claim is already ${claim.state}`);
-            if (state === 'accepted') await findStartableTask(tx, spaceId, claim.taskId);
-            const now = Date.now();
-            await tx.execute('UPDATE task_claims SET state=$1, reason=$2, "updatedAt"=$3 WHERE id=$4', [
-                state,
-                why,
-                now,
-                claim.id,
-            ]);
-            return formatClaim(ctx.store.backendId, { ...claim, state, reason: why, updatedAt: now }, spaceId);
-        },
-        state !== 'accepted'
-    );
+    return await withSpaceWrite(ctx, tx, spaceId, async () => {
+        const claim = await queryOne<ClaimRow>(
+            tx,
+            'SELECT task_claims.* FROM task_claims JOIN tasks ON tasks.id=task_claims."taskId" WHERE task_claims.id=$1 AND tasks."spaceId"=$2',
+            [claimId, spaceId]
+        );
+        if (!claim || claim.machineId !== machine.id) throw new BackendError('not_found', 'Claim not found');
+        if (claim.state === state) return formatClaim(ctx.store.backendId, claim, spaceId);
+        if (claim.state === 'failed' || claim.state === 'released')
+            throw new BackendError('conflict', `The claim is already ${claim.state}`);
+        if (state === 'accepted') await findStartableTask(tx, spaceId, claim.taskId);
+        const now = Date.now();
+        await tx.execute('UPDATE task_claims SET state=$1, reason=$2, "updatedAt"=$3 WHERE id=$4', [
+            state,
+            why,
+            now,
+            claim.id,
+        ]);
+        return formatClaim(ctx.store.backendId, { ...claim, state, reason: why, updatedAt: now }, spaceId);
+    });
 }
 
 export async function addTaskLocation(

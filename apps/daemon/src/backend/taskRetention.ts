@@ -228,17 +228,14 @@ export class BackendTaskRetention {
 
     async get(tx: BackendTransaction, actor: BackendPrincipal, spaceId: string): Promise<BackendTaskRetentionSettings> {
         const { space } = await this.store.spaceFor(tx, actor, spaceId);
-        const canEdit =
-            actor.kind === 'client' &&
-            space.archivedAt === null &&
-            (await this.store.access.isAdmin(tx, space.teamId, actor.userId));
+        const canEdit = actor.kind === 'client' && (await this.store.access.isAdmin(tx, space.teamId, actor.userId));
         return this.snapshot(await this.readPolicy(tx, spaceId), canEdit);
     }
 
     private async assertCanEdit(tx: BackendTransaction, actor: BackendPrincipal, spaceId: string): Promise<void> {
         const space = await this.store.space(tx, actor, spaceId);
         await this.store.assertTeamAdmin(tx, actor, space.teamId);
-        await this.store.assertSpaceWritable(tx, spaceId);
+        await this.store.assertSpaceExists(tx, spaceId);
     }
 
     async put(
@@ -298,11 +295,7 @@ export class BackendTaskRetention {
     }
 
     private async sweepSpace(tx: BackendTransaction, files: BackendTaskFileEffects, spaceId: string): Promise<boolean> {
-        const space = await tx.one<{ archivedAt: number | bigint | null }>(
-            'SELECT "archivedAt" FROM spaces WHERE id=$1',
-            [spaceId]
-        );
-        if (!space || space.archivedAt !== null) return false;
+        if (!(await tx.one('SELECT 1 FROM spaces WHERE id=$1', [spaceId]))) return false;
         const { policy } = await this.readPolicy(tx, spaceId);
         const now = this.clock();
         const mayDelete = policy.deleteAfterDays !== 'never' && now >= (policy.deleteNotBefore ?? 0);
@@ -333,10 +326,7 @@ export class BackendTaskRetention {
 
     async sweep(write: TaskFileWrite, isStopped: () => boolean = () => false): Promise<boolean> {
         const spaces = await this.store.db.read(tx =>
-            tx.all<{ id: string }>(
-                `SELECT s.id FROM spaces s JOIN task_spaces t ON t."spaceId"=s.id
-                  WHERE s."archivedAt" IS NULL ORDER BY s.id`
-            )
+            tx.all<{ id: string }>('SELECT s.id FROM spaces s JOIN task_spaces t ON t."spaceId"=s.id ORDER BY s.id')
         );
         let more = false;
         for (const { id } of spaces) {

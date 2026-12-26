@@ -1,11 +1,10 @@
 import { Button } from '@clowdy/components/Button';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { SortableList } from '@clowdy/components/SortableList';
-import { Switch } from '@clowdy/components/Switch';
 import * as m from '@clowdy/i18n/messages';
 import { Plus } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo } from 'react';
 
 import { openAddProject } from '../../../shell/projectDialogs';
 import { slotOfProject } from '../../../shell/projectSwitch';
@@ -13,38 +12,31 @@ import { useRootStore } from '../../../stores';
 import { connectionName } from '../../backends/backendsView';
 import { keyOf, type SharedSpace } from '../../backends/sharedSpaceDirectory';
 import { useOrganizationDirectory } from '../organization/useDirectory';
+import { deleteSpace } from './deleteSpace';
 import { ProjectDetail } from './ProjectDetail';
 import { ProjectRow } from './ProjectRow';
 import styles from './ProjectsPage.module.css';
-import { openProject, removeProject, reorderProjects } from './projectActions';
-import { projectNote } from './projectView';
+import { isOnlyHere, openProject, reorderSpaces } from './projectActions';
 import { useProjectsInfo } from './useProjectsInfo';
 import { useSpaceAdmin } from './useSpaceAdmin';
 
+import type { Project, ProjectInfo } from '@clowdy/protocol';
+
 /**
- * Settings > Spaces: one list of every Space of the user, those with folders on this computer first, and the page of the one that is open over it.
+ * Settings > Spaces: one list of every Space of the user in their own order, which they drag, and the page of the one that is open over it.
  */
 export const ProjectsPage = observer(function ProjectsPage() {
     const root = useRootStore();
     const { info, failed } = useProjectsInfo();
-    const { data: directory, reload } = useOrganizationDirectory(root.webAuth);
-    const [showArchived, setShowArchived] = useState(false);
+    const { data: freshDirectory, reload } = useOrganizationDirectory(root.webAuth);
+    // The account is read each time the page opens. Until it is, the page shows what the window knew already, so no row of it comes in late and moves the others.
+    const directory =
+        freshDirectory ??
+        (root.webAuth && root.lastAccountRead(root.webAuth.session.backendId, root.webAuth.session.userId));
 
     const cloudConnection = root.webAuth
         ? root.backends?.connectionOfBackend(root.webAuth.session.backendId)
         : undefined;
-    const archivedCloudChoices: SharedSpace[] =
-        directory && cloudConnection
-            ? directory.spaces
-                  .filter(
-                      space =>
-                          space.archivedAt != null &&
-                          (root.organizations.length < 2 ||
-                              !root.activeOrganizationId ||
-                              space.teamId === root.activeOrganizationId)
-                  )
-                  .map(space => ({ connection: cloudConnection, space }))
-            : [];
 
     useEffect(() => {
         const targetSpaceId = root.ui.settingsOrganizationSpaceId;
@@ -60,7 +52,6 @@ export const ProjectsPage = observer(function ProjectsPage() {
                 : undefined);
         if (match) {
             root.ui.setSettingsOrganizationSpace(null);
-            if (match.space.archivedAt != null) setShowArchived(true);
             root.ui.openProjectSettings(keyOf(match), match.space.name);
         }
     }, [
@@ -96,15 +87,19 @@ export const ProjectsPage = observer(function ProjectsPage() {
                 ({ connection, space }) => connection.backendId === link.backendId && space.id === link.spaceId
             ));
     const selected = local ?? (opened && root.sharedProject(opened)) ?? (openId ? root.projectById(openId) : undefined);
+    // The account was read when the page opened, so a Space connected since then is not in it: without another read its page has no rights to go by, and no Delete Space.
+    const unreadSpaceId =
+        !choice && freshDirectory && link?.backendId === root.webAuth?.session.backendId ? link?.spaceId : undefined;
+
+    useEffect(() => {
+        if (unreadSpaceId) reload();
+    }, [unreadSpaceId, reload]);
+
     const admin = useSpaceAdmin(choice, directory, reload);
     const spaceKey = choice ? keyOf(choice) : selected?.id;
-    const personal = root.projects.find(project => project.personal);
-    const own = useMemo(() => root.projects.filter(project => !project.personal), [root.projects]);
-
-    const note =
-        choice?.space.archivedAt != null
-            ? m.web_history_is_kept_new_work_is_paused_until_the_space_is_restored()
-            : selected && projectNote(selected, info.get(selected.id));
+    // The page itself goes by the id it was opened with, as the title's path does: `spaceKey` changes when the account is read or the Space is connected, and a page with a new key
+    // slides in again over itself.
+    const pageKey = selected && openId ? openId : undefined;
 
     const remotes = (root.backends?.connected ?? []).filter(connection => !connection.ssh);
     const sharedNote = ({ connection, space }: SharedSpace) => {
@@ -112,34 +107,26 @@ export const ProjectsPage = observer(function ProjectsPage() {
         return [
             teams.length > 1 && !space.personal && teams.find(team => team.id === space.teamId)?.name,
             remotes.length > 1 && connectionName(connection),
-            !root.cloudOnly && space.archivedAt == null && m.desktop_space_not_here(),
+            !root.cloudOnly && m.desktop_space_not_here(),
         ]
             .filter(Boolean)
             .join(', ');
     };
-    const sharedRow = (choice: SharedSpace) => {
-        const project = root.sharedProject(choice);
-        const isArchived = choice.space.archivedAt != null;
-        return (
-            <ProjectRow
-                key={project.id}
-                project={project}
-                info={undefined}
-                note={sharedNote(choice)}
-                isArchived={isArchived}
-                slot={isArchived ? undefined : slotOfProject(root.navigationProjects, project)}
-                onManage={() => root.ui.openProjectSettings(project.id, project.name)}
-                onOpen={isArchived ? undefined : () => openProject(root, project)}
-            />
-        );
-    };
+    // Read here and not in a row's render: the list draws the rows, and it does not follow the stores.
+    const shared = new Map(root.sharedSpaces.map(choice => [root.sharedProject(choice), sharedNote(choice)]));
+    const spaces = root.inSpaceOrder([...root.projects, ...shared.keys()]);
+    const row = (project: Project) => (
+        <SpaceRow key={project.id} project={project} info={info.get(project.id)} sharedNote={shared.get(project)} />
+    );
 
     return (
         <>
-            <SettingsLayout.Pane paneKey={spaceKey}>
+            <SettingsLayout.Pane paneKey={pageKey}>
                 {selected && spaceKey && (
                     <>
-                        {note && <SettingsLayout.Intro>{note}</SettingsLayout.Intro>}
+                        {selected.personal && (
+                            <SettingsLayout.Intro>{m.desktop_settings_project_personal_note()}</SettingsLayout.Intro>
+                        )}
                         <ProjectDetail
                             project={selected}
                             spaceKey={spaceKey}
@@ -153,57 +140,58 @@ export const ProjectsPage = observer(function ProjectsPage() {
             </SettingsLayout.Pane>
             <SettingsLayout.Page description={m.desktop_settings_extra_organize_related_work_and_repositories()}>
                 <div className={styles.list}>
-                    {personal && (
-                        <ProjectRow
-                            project={personal}
-                            info={info.get(personal.id)}
-                            slot={slotOfProject(root.navigationProjects, personal)}
-                            onManage={() => root.ui.openProjectSettings(personal.id)}
-                            onOpen={() => openProject(root, personal)}
+                    {spaces.length === 0 && (
+                        <SettingsLayout.EmptyCard
+                            label={m.desktop_settings_extra_no_spaces_yet()}
+                            action={<AddProjectButton />}
                         />
                     )}
-
-                    {own.length === 0 ? (
-                        !personal &&
-                        root.sharedSpaces.length === 0 && (
-                            <SettingsLayout.EmptyCard
-                                label={m.desktop_settings_extra_no_spaces_yet()}
-                                action={<AddProjectButton />}
-                            />
-                        )
-                    ) : (
-                        <SortableList
-                            aria-label="Spaces"
-                            items={own}
-                            getKey={project => project.id}
-                            getTextValue={project => project.name}
-                            getDragHandleOptions={() => ({ variant: 'surface', edgeOffset: '10' })}
-                            onChange={projects => void reorderProjects(root, projects)}
-                        >
-                            {project => (
-                                <ProjectRow
-                                    project={project}
-                                    info={info.get(project.id)}
-                                    slot={slotOfProject(root.navigationProjects, project)}
-                                    onManage={() => root.ui.openProjectSettings(project.id)}
-                                    onOpen={() => openProject(root, project)}
-                                    onRemove={() => removeProject(root, project, info.get(project.id))}
-                                />
-                            )}
-                        </SortableList>
-                    )}
-                    {root.sharedSpaces.map(sharedRow)}
-                    {archivedCloudChoices.length > 0 && (
-                        <>
-                            <Switch className={styles.archived} isSelected={showArchived} onChange={setShowArchived}>
-                                {m.web_show_archived()}
-                            </Switch>
-                            {showArchived && archivedCloudChoices.map(sharedRow)}
-                        </>
-                    )}
+                    {spaces.filter(project => project.personal).map(row)}
+                    <SortableList
+                        aria-label="Spaces"
+                        items={spaces.filter(project => !project.personal)}
+                        getKey={project => project.id}
+                        getTextValue={project => project.name}
+                        getDragHandleOptions={() => ({ variant: 'surface', edgeOffset: '10' })}
+                        onChange={projects => void reorderSpaces(root, projects)}
+                    >
+                        {row}
+                    </SortableList>
                 </div>
             </SettingsLayout.Page>
         </>
+    );
+});
+
+interface SpaceRowProps {
+    project: Project;
+    info: ProjectInfo | undefined;
+    /** Where the Space is, for one that is only in the account. */
+    sharedNote: string | undefined;
+}
+
+const SpaceRow = observer(function SpaceRow({ project, info, sharedNote }: SpaceRowProps) {
+    const root = useRootStore();
+    const isShared = sharedNote !== undefined;
+    const isHidden = root.isSpaceHidden(project);
+
+    return (
+        <ProjectRow
+            project={project}
+            info={info}
+            note={sharedNote}
+            isNotHere={isShared && !root.cloudOnly}
+            isHidden={isHidden}
+            onToggleHidden={project.personal ? undefined : () => root.setSpaceHidden(project, !isHidden)}
+            slot={slotOfProject(root.shownProjects, project)}
+            onManage={() => root.ui.openProjectSettings(project.id, isShared ? project.name : undefined)}
+            onOpen={() => openProject(root, project)}
+            onRemove={
+                !isShared && !project.personal && isOnlyHere(root, project)
+                    ? () => deleteSpace(root, project, { info })
+                    : undefined
+            }
+        />
     );
 });
 

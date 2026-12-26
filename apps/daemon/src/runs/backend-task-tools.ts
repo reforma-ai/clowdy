@@ -431,7 +431,7 @@ export function backendTaskTools(
         ),
         defineTool(
             'task_assignees',
-            'Lists the human and AI members of the Space.',
+            'Lists the members of the Space.',
             z.strictObject({}),
             async () => ({ users: await assignees() }),
             { cli: {} }

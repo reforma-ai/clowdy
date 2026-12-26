@@ -1,5 +1,3 @@
-import { aiMemberSchema } from '@clowdy/protocol';
-
 import { queryAll, queryOne } from '../database';
 import { BackendError } from '../errors';
 import { eachAsync, invalid, newId, requireMember, text, withSpaceWrite } from './context';
@@ -81,13 +79,6 @@ async function mergeIntoExistingSpace(
             }
         }
     }
-    for (const aiMember of payload.aiMembers ?? []) {
-        const parsed = aiMemberSchema.parse(aiMember);
-        await tx.execute(
-            'INSERT INTO space_ai_members ("spaceId", id, name, role, instructions, archived) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT("spaceId",id) DO UPDATE SET name=excluded.name,role=excluded.role,instructions=excluded.instructions,archived=excluded.archived',
-            [spaceId, parsed.id, parsed.name, parsed.role, parsed.instructions, parsed.archived ? 1 : 0]
-        );
-    }
     const spaceRow = await queryOne<{ nextNumber: number }>(
         tx,
         'SELECT "nextNumber" FROM task_spaces WHERE "spaceId"=$1',
@@ -142,12 +133,6 @@ async function mergeIntoExistingSpace(
                 item.estimate ?? null,
             ]
         );
-        if (item.aiMemberId) {
-            await tx.execute(
-                'INSERT INTO task_ai_assignees ("taskId","spaceId","memberId") VALUES ($1,$2,$3) ON CONFLICT("taskId") DO UPDATE SET "spaceId"=excluded."spaceId","memberId"=excluded."memberId"',
-                [item.id, spaceId, item.aiMemberId]
-            );
-        }
         if (item.archivedAt != null) {
             await tx.execute('INSERT INTO task_archive ("taskId","archivedAt") VALUES ($1,$2) ON CONFLICT DO NOTHING', [
                 item.id,
@@ -260,13 +245,6 @@ async function importIntoEmptySpace(
             [label.id, spaceId, label.name, label.color]
         );
     }
-    for (const aiMember of payload.aiMembers ?? []) {
-        const parsed = aiMemberSchema.parse(aiMember);
-        await tx.execute(
-            'INSERT INTO space_ai_members ("spaceId", id, name, role, instructions, archived) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT("spaceId",id) DO UPDATE SET name=excluded.name,role=excluded.role,instructions=excluded.instructions,archived=excluded.archived',
-            [spaceId, parsed.id, parsed.name, parsed.role, parsed.instructions, parsed.archived ? 1 : 0]
-        );
-    }
     const tasks = payload.tasks ?? [];
     const actorJson = JSON.stringify(actor);
     // Insert parents before children so foreign key self-reference holds cleanly.
@@ -296,12 +274,6 @@ async function importIntoEmptySpace(
                 item.estimate ?? null,
             ]
         );
-        if (item.aiMemberId) {
-            await tx.execute(
-                'INSERT INTO task_ai_assignees ("taskId","spaceId","memberId") VALUES ($1,$2,$3) ON CONFLICT("taskId") DO UPDATE SET "spaceId"=excluded."spaceId","memberId"=excluded."memberId"',
-                [item.id, spaceId, item.aiMemberId]
-            );
-        }
         if (item.archivedAt != null) {
             await tx.execute('INSERT INTO task_archive ("taskId","archivedAt") VALUES ($1,$2) ON CONFLICT DO NOTHING', [
                 item.id,

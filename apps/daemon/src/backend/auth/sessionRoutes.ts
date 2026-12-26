@@ -11,12 +11,11 @@ import {
 } from '../http/validation';
 import { BackendProfiles } from '../profiles';
 import { BackendSettingsService } from '../settings';
-import { BackendTasks } from '../tasks';
 import {
     authAcceptInvitationSchema,
-    authAiMemberSchema,
     authConfirmEmailSchema,
     authCreateSpaceSchema,
+    authDeleteSpaceSchema,
     authDesktopAuthorizeSchema,
     authDesktopGrantSchema,
     authIdSchema,
@@ -57,12 +56,6 @@ export interface SessionAuthRouteContext {
 
 export async function handleSessionAuthGet(ctx: SessionAuthRouteContext): Promise<Response> {
     const { auth, accounts, social, invitations, url, path, session, actor, reply, write, read } = ctx;
-    if (path === '/auth/ai-members')
-        return reply(
-            await read(async tx =>
-                new BackendTasks(auth.store).aiMembers(tx, actor, url.searchParams.get('spaceId') ?? '')
-            )
-        );
     if (path === '/auth/profile')
         return reply(await read(async tx => new BackendProfiles(auth.store).get(tx, session.userId)));
     if (path === '/auth/directory') {
@@ -77,7 +70,7 @@ export async function handleSessionAuthGet(ctx: SessionAuthRouteContext): Promis
             account,
             personalOrganizationId,
             organizations,
-            spaces: await read(async tx => auth.store.spaces(tx, actor, true)),
+            spaces: await read(async tx => auth.store.spaces(tx, actor)),
             ...(pendingInvitations.length > 0 && { pendingInvitations }),
         });
     }
@@ -157,10 +150,6 @@ export async function handleSessionAuthPost(ctx: SessionAuthRouteContext): Promi
         const input = parseJson(body, profileUpdateSchema);
         return reply(await write(async tx => new BackendProfiles(auth.store).update(tx, session.userId, input)));
     }
-    if (path === '/auth/ai-members') {
-        const { spaceId, profile } = parseJson(body, authAiMemberSchema);
-        return reply(await write(async tx => new BackendTasks(auth.store).saveAiMember(tx, actor, spaceId, profile)));
-    }
     if (path === '/auth/spaces') {
         const { teamId, name, personal } = parseJson(body, authCreateSpaceSchema);
         return reply(
@@ -174,6 +163,11 @@ export async function handleSessionAuthPost(ctx: SessionAuthRouteContext): Promi
     if (path === '/auth/spaces/update') {
         const { teamId, spaceId, ...changes } = parseJson(body, authUpdateSpaceSchema);
         return reply(await write(async tx => auth.store.updateSpace(tx, actor, teamId, spaceId, changes)));
+    }
+    if (path === '/auth/spaces/delete') {
+        const { spaceId } = parseJson(body, authDeleteSpaceSchema);
+        const finish = await write(async tx => auth.store.deleteSpace(tx, actor, spaceId));
+        return reply(await finish());
     }
     if (path === '/auth/preferences') {
         const { values, revision } = parseJson(body, authPreferencesSchema);

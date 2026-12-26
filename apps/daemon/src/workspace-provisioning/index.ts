@@ -4,11 +4,15 @@ import { isAbsolute, join, resolve } from 'node:path';
 
 import { hasOnlyJunk } from '../fs/junk';
 import { cloneThrough } from '../git/cloneThrough';
+import { isGitHubComRemote, parseRemote } from '../git/githubRemote';
 import { inheritedEnv } from '../process/env';
 import { runProgram } from '../process/run';
 import { isRemoteGitUrl } from './gitRemote';
 
-import type { BackendScope } from '@clowdy/protocol';
+import type { BackendScope, GitHubRepo } from '@clowdy/protocol';
+
+const GIT_TIMEOUT_MS = 120_000;
+const SSH_FALLBACK_BUDGET_MS = 30_000;
 
 export interface PortableFolder {
     id: string;
@@ -92,7 +96,8 @@ export class WorkspaceProvisioner {
         private readonly links: readonly FolderLink[] = [],
         private readonly clone?: (cwd: string, url: string, destination: string) => Promise<void>,
         /** Keeps everything else out of a linked folder while it is cloned into; the answer lets it go. */
-        private readonly reserve: (path: string) => () => void = () => () => undefined
+        private readonly reserve: (path: string) => () => void = () => () => undefined,
+        private readonly isPublicGitHubRepository?: (repo: GitHubRepo) => Promise<boolean>
     ) {
         if (!isAbsolute(managedRoot)) throw new ProvisionError('invalid', 'Managed root must be absolute');
         this.root = resolve(managedRoot);
@@ -101,14 +106,19 @@ export class WorkspaceProvisioner {
     private async git(
         cwd: string,
         args: string[],
-        failureMessage = 'Git could not prepare the workspace'
+        failureMessage = 'Git could not prepare the workspace',
+        {
+            allowNoMatch = false,
+            config = [],
+            deadline,
+        }: { allowNoMatch?: boolean; config?: string[]; deadline?: number } = {}
     ): Promise<string> {
         const env = inheritedEnv();
         const useAcceptNew = (args[0] === 'clone' || args[0] === 'fetch') && !env.GIT_SSH_COMMAND;
         if (useAcceptNew && env.HOME) {
             await mkdir(join(env.HOME, '.ssh'), { recursive: true, mode: 0o700 }).catch(() => undefined);
         }
-        const result = await runProgram('git', ['-c', 'core.hooksPath=', ...args], {
+        const result = await runProgram('git', ['-c', 'core.hooksPath=', ...config, ...args], {
             cwd,
             env: {
                 ...env,
@@ -120,13 +130,14 @@ export class WorkspaceProvisioner {
                 GCM_INTERACTIVE: 'never',
                 LC_ALL: 'C',
             },
-            timeoutMs: 120_000,
+            timeoutMs: deadline === undefined ? GIT_TIMEOUT_MS : Math.max(1, deadline - Date.now()),
             untilGone: true,
             stopSignal: 'SIGTERM',
         });
         // Do not expose remote URLs, credentials or Git's raw output in routed errors.
         if (result.error && !Bun.which('git', { PATH: env.PATH ?? '' }))
             throw new ProvisionError('git_failed', 'Install Git on this machine and try again');
+        if (allowNoMatch && result.code === 1 && !result.stderr) return '';
         if (args[0] === 'clone' && result.code !== null && result.code !== 0) {
             if (/^Host key verification failed\./m.test(result.stderr))
                 throw new ProvisionError(
@@ -147,6 +158,60 @@ export class WorkspaceProvisioner {
         if (result.code !== 0 || result.error || result.timedOut)
             throw new ProvisionError('git_failed', failureMessage);
         return result.stdout.trimEnd();
+    }
+
+    private async cloneFolder(cwd: string, url: string, destination: string): Promise<void> {
+        if (this.clone) return this.clone(cwd, url, destination);
+
+        const failure = 'Git could not clone this repository on this machine';
+        const repo = !url.startsWith('https://') && isGitHubComRemote(url) ? parseRemote(url) : undefined;
+        const deadline = Date.now() + GIT_TIMEOUT_MS;
+        if (repo && this.isPublicGitHubRepository) {
+            const https = `https://github.com/${repo.owner}/${repo.name}.git`;
+            const effectiveUrl = (address: string) =>
+                this.git(cwd, ['ls-remote', '--get-url', '--', address], undefined, { deadline });
+            const remoteRules = await this.git(
+                cwd,
+                [
+                    'config',
+                    '--get-regexp',
+                    '--null',
+                    '^url\\..*\\.pushinsteadof$|^remote\\.origin\\.(url|pushurl)$|^clone\\.defaultremotename$|^includeif\\.',
+                ],
+                undefined,
+                { allowNoMatch: true, deadline }
+            );
+            // Keep native Git in charge when configuration may choose a different fetch or push route for the new clone.
+            const hasRemoteOverride = remoteRules.split('\0').some(entry => {
+                if (!entry.startsWith('url.')) return entry !== '';
+                const separator = entry.indexOf('\n');
+                return separator !== -1 && url.startsWith(entry.slice(separator + 1));
+            });
+            if (
+                !hasRemoteOverride &&
+                (await effectiveUrl(url)) === url &&
+                (await effectiveUrl(https)) === https &&
+                (await this.isPublicGitHubRepository(repo))
+            ) {
+                try {
+                    // Public reads use HTTPS. Pushes still use the SSH address configured for this Space.
+                    await this.git(
+                        cwd,
+                        ['clone', '--config', `remote.origin.pushurl=${url}`, '--', https, destination],
+                        failure,
+                        {
+                            config: ['-c', 'http.lowSpeedLimit=1', '-c', 'http.lowSpeedTime=10'],
+                            deadline: deadline - SSH_FALLBACK_BUDGET_MS,
+                        }
+                    );
+                    return;
+                } catch (error) {
+                    if (Date.now() >= deadline) throw error;
+                    await rm(destination, { recursive: true, force: true });
+                }
+            }
+        }
+        await this.git(cwd, ['clone', '--', url, destination], failure, { deadline });
     }
 
     private async locked<T>(id: string, action: () => Promise<T>): Promise<T> {
@@ -214,15 +279,7 @@ export class WorkspaceProvisioner {
                     const { url } = folder.git;
                     // Another clone may have ended between the look and the claim.
                     if (hasOnlyJunk(await readdir(rootPath)))
-                        await cloneThrough(rootPath, async destination => {
-                            if (this.clone) await this.clone(rootPath, url, destination);
-                            else
-                                await this.git(
-                                    rootPath,
-                                    ['clone', '--', url, destination],
-                                    'Git could not clone this repository on this machine'
-                                );
-                        });
+                        await cloneThrough(rootPath, destination => this.cloneFolder(rootPath, url, destination));
                 } finally {
                     release();
                 }
@@ -240,13 +297,7 @@ export class WorkspaceProvisioner {
             } else {
                 // Git owns only this fresh destination; no existing checkout is ever cleaned or reset.
                 try {
-                    if (this.clone) await this.clone(container, folder.git.url, rootPath);
-                    else
-                        await this.git(
-                            container,
-                            ['clone', '--', folder.git.url, rootPath],
-                            'Git could not clone this repository on this machine'
-                        );
+                    await this.cloneFolder(container, folder.git.url, rootPath);
                 } catch (error) {
                     await rm(rootPath, { recursive: true, force: true });
                     throw error;

@@ -41,7 +41,6 @@ import { folderIdForPath } from './places';
 import { assertNoPendingChatChange, placeOf } from './workspaces';
 
 import type {
-    AiMember,
     Chat,
     FolderRemovalPreview,
     FolderSetupState,
@@ -327,7 +326,6 @@ export interface ProjectPatch {
     expectedFolders?: readonly Pick<ProjectFolder, 'id' | 'path'>[];
     folderArchiveToken?: string;
     settings?: SettingsPatch;
-    aiMember?: AiMember;
 }
 
 /** What a project's removal or move must tell the services that watch its folder. */
@@ -571,10 +569,6 @@ export function updateProject(
             settings: mergeSettings(current.settings, patch.settings),
         };
 
-        if (patch.aiMember) {
-            const members = (current.settings.aiMembers ?? []).filter(member => member.id !== patch.aiMember?.id);
-            next.settings.aiMembers = [...members, patch.aiMember];
-        }
         let resetChatIds: string[] = [];
         if (foldersChanged) {
             const kept = new Set(folders.map(folder => folder.id));

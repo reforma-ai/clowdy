@@ -1,4 +1,5 @@
 import { BackendTaskClient, backendLinkOf, workerStoreFor } from '../client';
+import { releaseDeletedSpaces } from './deletedSpaces';
 
 import type { BackendResolvedSettings } from '@clowdy/protocol';
 import type { RetentionPolicies } from '../../retention';
@@ -28,14 +29,7 @@ export async function spaceBranchPrefix(dataDir: string, projectId: string): Pro
 
 function persistedSettings(dataDir: string, projectId: string): BackendResolvedSettings | undefined {
     const link = workerStoreFor(dataDir).linkOf(projectId);
-    return link
-        ? workerStoreFor(dataDir).cachedResponse(
-              link.membership.backendId,
-              link.spaceId,
-              '',
-              `/v1/spaces/${encodeURIComponent(link.spaceId)}/settings/resolved`
-          )
-        : undefined;
+    return link ? workerStoreFor(dataDir).settingsOf(link.membership.backendId, link.spaceId) : undefined;
 }
 
 /** Synchronous cached Space branch prefix for transaction-bound thread creation; returns `undefined` when unlinked. */
@@ -44,7 +38,9 @@ export function cachedSpaceBranchPrefix(dataDir: string, projectId: string): str
     return persistedSettings(dataDir, projectId)?.values.branchPrefix ?? 'clowdy';
 }
 
-/** Maintains Space-governed archive retention and branch prefixes independently of the legacy backend chat plane. */
+/**
+ * Maintains Space-governed archive retention and branch prefixes independently of the legacy backend chat plane, and lets go of the Spaces that were deleted.
+ */
 export class SpaceSettingsPolicies {
     private timer: ReturnType<typeof setInterval> | undefined;
 
@@ -55,6 +51,7 @@ export class SpaceSettingsPolicies {
             workerStoreFor(this.dataDir).linkOf(projectId)
                 ? (persistedSettings(this.dataDir, projectId)?.values.archiveRetention ?? 'never')
                 : undefined,
+        atLeast: projectId => workerStoreFor(this.dataDir).releasedRetention(projectId),
         all: () =>
             workerStoreFor(this.dataDir)
                 .projectLinks()
@@ -68,7 +65,10 @@ export class SpaceSettingsPolicies {
     }
 
     async refresh(): Promise<void> {
-        const links = workerStoreFor(this.dataDir).projectLinks();
+        const store = workerStoreFor(this.dataDir);
+        await releaseDeletedSpaces(store);
+        if (store.isClosed) return;
+        const links = store.projectLinks();
         await Promise.all(
             links.map(({ projectId }) => settingsForProject(this.dataDir, projectId).catch(() => undefined))
         );

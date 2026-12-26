@@ -28,7 +28,7 @@ import {
 import { MEMORY_SCHEMA } from './memorySchema';
 import { ATTACHMENT_DELETION_SCHEMA, TASK_EVENTS_SCHEMA, TASK_REFERENCES_SCHEMA, TASK_SCHEMA } from './taskSchema';
 
-export const SCHEMA_VERSION = 39;
+export const SCHEMA_VERSION = 40;
 const PROFILE_SCHEMA = `CREATE TABLE user_profiles (userId TEXT PRIMARY KEY REFERENCES users(id), avatar TEXT NOT NULL)`;
 
 /** Identity, Organization and access tables at v10. `teams` are Organizations; their IDs stay stable across the rename. */
@@ -152,6 +152,7 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
     else if (
         existing &&
         version !== SCHEMA_VERSION &&
+        version !== 39 &&
         version !== 38 &&
         version !== 37 &&
         version !== 36 &&
@@ -711,6 +712,24 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
                 JSON.stringify({ from: 38, to: 39, backup: basename(backup) }),
             ]);
             db.exec('PRAGMA user_version=39');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 39) {
+        const backup = join(directory, `backend.v39-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 39) return;
+            db.exec(`DROP TABLE IF EXISTS task_ai_assignees;
+                DROP TABLE IF EXISTS space_ai_members;`);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 39, to: 40, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=40');
         }).immediate();
         upgradeBackup ??= backup;
     }

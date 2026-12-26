@@ -48,7 +48,6 @@ export async function hydrateTasks(
     let depRows: { taskId: string; dependsOnId: string }[];
     let labelRows: { taskId: string; labelId: string }[];
     let refRows: ReferenceRow[];
-    let aiAssigneeRows: { taskId: string; memberId: string }[];
     let locationRows: (Omit<BackendTaskLocation, 'backendId' | 'spaceId'> & {
         runId: string | null;
         prUrl: string | null;
@@ -85,13 +84,6 @@ export async function hydrateTasks(
                 FROM task_references r JOIN tasks t ON t.id = r."taskId"
                 WHERE t."spaceId"=$1${archiveFilter}
                 ORDER BY r.position`,
-            [spaceId]
-        );
-        aiAssigneeRows = await queryAll<{ taskId: string; memberId: string }>(
-            tx,
-            `SELECT a."taskId", a."memberId"
-                FROM task_ai_assignees a JOIN tasks t ON t.id = a."taskId"
-                WHERE t."spaceId"=$1${archiveFilter}`,
             [spaceId]
         );
         locationRows = await queryAll<
@@ -135,11 +127,6 @@ export async function hydrateTasks(
             taskIds,
             placeholders =>
                 `SELECT "taskId", "folderId", path, kind, url, title FROM task_references WHERE "taskId" IN (${placeholders}) ORDER BY position`
-        );
-        aiAssigneeRows = await queryByTaskIds<{ taskId: string; memberId: string }>(
-            tx,
-            taskIds,
-            placeholders => `SELECT "taskId", "memberId" FROM task_ai_assignees WHERE "taskId" IN (${placeholders})`
         );
         locationRows = await queryByTaskIds<
             Omit<BackendTaskLocation, 'backendId' | 'spaceId'> & { runId: string | null; prUrl: string | null }
@@ -191,9 +178,6 @@ export async function hydrateTasks(
         items.push(referenceFromRow(ref));
     }
 
-    const aiAssigneeByTask = new Map<string, string>();
-    for (const assignee of aiAssigneeRows) aiAssigneeByTask.set(assignee.taskId, assignee.memberId);
-
     const locationsByTask = new Map<string, BackendTaskLocation[]>();
     for (const location of locationRows) {
         let items = locationsByTask.get(location.taskId);
@@ -234,7 +218,7 @@ export async function hydrateTasks(
             references: refsByTask.get(row.id) ?? [],
             priority: row.priority ?? undefined,
             estimate: row.estimate ?? undefined,
-            assigneeUserId: aiAssigneeByTask.get(row.id) ?? row.assigneeUserId,
+            assigneeUserId: row.assigneeUserId,
             createdBy: JSON.parse(row.createdBy),
             createdAt: row.createdAt,
             updatedAt: row.updatedAt,

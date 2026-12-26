@@ -64,7 +64,8 @@ export function ProjectSelect() {
     const project = useProjectState();
     const [isOpen, setIsOpen] = useState(false);
     const cardRow = useProjectRow(isOpen);
-    const shared = root.sharedSpaces;
+    const hasManyAccounts = new Set(root.sharedSpaces.map(item => item.connection.id)).size > 1;
+    const shared = new Map(root.sharedSpaces.map(item => [keyOf(item), item]));
     useEffect(() => {
         if (isOpen) void root.refreshSharedSpaces();
     }, [isOpen, root]);
@@ -72,7 +73,7 @@ export function ProjectSelect() {
     const held = useRef(false);
     const selected = project.project;
     const personal = root.projects.find(project => project.personal);
-    const own = root.projects.filter(project => !project.personal);
+    const others = root.shownProjects.filter(project => project.id !== personal?.id);
     const cardProject = root.projects.find(project => project.id === cardRow?.dataset.projectRow);
     const spaceActivity = (project: Project) =>
         root.activity.status === 'ready'
@@ -158,34 +159,41 @@ export function ProjectSelect() {
                                 data-project-row={personal.id}
                             />
                         )}
-                        {personal && (own.length > 0 || shared.length > 0) && <MenuSeparator />}
-                        {own.map(project => (
-                            <MenuItem
-                                key={project.id}
-                                id={project.id}
-                                aria-label={label(project)}
-                                text={project.name}
-                                icon={<ProjectIcon project={project} />}
-                                shouldCloseOnSelect={false}
-                                endAffix={affix(project)}
-                                data-project-row={project.id}
-                            />
-                        ))}
-                        {shared.map(item => (
-                            <MenuItem
-                                key={keyOf(item)}
-                                id={keyOf(item)}
-                                text={item.space.name}
-                                description={connectionName(item.connection)}
-                                icon={<Folder />}
-                            />
-                        ))}
+                        {personal && others.length > 0 && <MenuSeparator />}
+                        {others.map(project => {
+                            const item = shared.get(project.id);
+                            return item ? (
+                                <MenuItem
+                                    key={project.id}
+                                    id={project.id}
+                                    text={project.name}
+                                    // Two accounts can have a Space of the same name: only then does it say whose it is.
+                                    description={hasManyAccounts ? connectionName(item.connection) : undefined}
+                                    icon={<Folder />}
+                                />
+                            ) : (
+                                <MenuItem
+                                    key={project.id}
+                                    id={project.id}
+                                    aria-label={label(project)}
+                                    text={project.name}
+                                    icon={<ProjectIcon project={project} />}
+                                    shouldCloseOnSelect={false}
+                                    endAffix={affix(project)}
+                                    data-project-row={project.id}
+                                />
+                            );
+                        })}
                     </MenuSection>
                     {root.navigationProjects.length > 0 && <MenuSeparator />}
                     <MenuItem id={MANAGE} text={m.desktop_settings_space_manage()} icon={<Sliders />} />
                 </Menu>
                 {cardRow && cardProject && (
-                    <ProjectCard project={cardProject} slot={slotOfProject(root.projects, cardProject)} row={cardRow} />
+                    <ProjectCard
+                        project={cardProject}
+                        slot={slotOfProject(root.shownProjects, cardProject)}
+                        row={cardRow}
+                    />
                 )}
             </Popover>
         </MenuTrigger>

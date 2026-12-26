@@ -318,6 +318,7 @@ const ENDPOINTS = {
     getPullRequestAttribution: { method: 'GET', path: ROUTES.pullRequestAttribution },
     getArchiveRetention: { method: 'GET', path: ROUTES.archiveRetention },
     getBackendWorker: { method: 'GET', path: ROUTES.backendWorker, shared: true },
+    verifyBackendWorkerLinks: { method: 'POST', path: ROUTES.backendWorkerLinksVerify },
     getDatabaseInfo: { method: 'GET', path: ROUTES.database },
     compactDatabase: { method: 'POST', path: ROUTES.databaseCompact },
     getAgents: { method: 'GET', path: ROUTES.agents },
@@ -1633,6 +1634,7 @@ export class HttpTransport implements Transport {
     }
 
     getBackendWorker: Transport['getBackendWorker'] = this.#endpoint('getBackendWorker');
+    verifyBackendWorkerLinks: Transport['verifyBackendWorkerLinks'] = this.#endpoint('verifyBackendWorkerLinks');
 
     async listPhysicalClientTrustRequests(backendId: string): Promise<WorkerPhysicalClientTrustRequests> {
         this.#requireLocalClientTrust();
