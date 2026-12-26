@@ -86,12 +86,17 @@ describe('spaceSync', () => {
                 folders: [
                     { id: 'fld_1', path: '/Users/max/work/web' },
                     { id: 'fld_2', path: '/Users/max/work/docs' },
+                    { id: 'fld_gone', path: '/Users/max/work/gone' },
+                    { id: 'fld_gone_renamed', path: '/Users/max/work/before' },
                 ],
             },
             folderRemoteUrls: new Map<string, string | null>([
                 ['fld_1', 'git@github.com:acme/web.git'],
                 ['fld_2', null],
+                ['fld_gone', null],
+                ['fld_gone_renamed', null],
             ]),
+            goneFolderIds: new Set(['fld_gone', 'fld_gone_renamed']),
             removedFolderNames: ['legacy'],
             refreshSource,
         });

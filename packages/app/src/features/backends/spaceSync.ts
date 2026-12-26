@@ -2,7 +2,7 @@ import { folderNames } from '@clowdy/protocol';
 
 import { isConnected } from './backendsView';
 
-import type { BackendFolder, Project, ProjectFolder } from '@clowdy/protocol';
+import type { BackendFolder, Project, ProjectFolder, ProjectInfo } from '@clowdy/protocol';
 import type { Backends } from './backendsStore';
 
 const syncQueues = new Map<string, Promise<void>>();
@@ -27,6 +27,9 @@ export function isPortableGitUrl(value: unknown): value is string {
 export function portableGitUrl(value: string | undefined): string | null {
     return isPortableGitUrl(value) ? value : null;
 }
+
+export const goneFolderIds = (info: ProjectInfo | undefined): Set<string> =>
+    new Set(info?.folders.filter(folder => folder.exists === false).map(folder => folder.folderId));
 
 /** Matches a local folder ID or git remote URL to its corresponding backend `space_folders` record. */
 export function resolveBackendFolderId(
@@ -89,12 +92,15 @@ export function syncLocalSpaceFolders({
     backends,
     project,
     folderRemoteUrls,
+    goneFolderIds,
     removedFolderNames,
     refreshSource,
 }: {
     backends: Backends;
     project: Pick<Project, 'id' | 'folders' | 'personal'>;
     folderRemoteUrls?: ReadonlyMap<string, string | null>;
+    /** Folders that are not on the disk now. They say nothing of their repository, and the Space keeps what it has. */
+    goneFolderIds?: ReadonlySet<string>;
     removedFolderNames?: readonly string[];
     refreshSource?: () => void;
 }): Promise<void> {
@@ -126,7 +132,7 @@ export function syncLocalSpaceFolders({
             let changed = false;
 
             for (const [index, folder] of project.folders.entries()) {
-                if (bindings.has(folder.path)) continue;
+                if (bindings.has(folder.path) || goneFolderIds?.has(folder.id)) continue;
                 const name = names[index] ?? folder.path;
                 const hasCheckedRemote = folderRemoteUrls?.has(folder.id) ?? false;
                 const gitUrl = hasCheckedRemote ? (folderRemoteUrls?.get(folder.id) ?? null) : null;

@@ -48,7 +48,7 @@ import {
     type SharedSpacesResult,
     sharedConnectionGone,
 } from '../features/backends/sharedSpaceDirectory';
-import { portableGitUrl, syncLocalSpaceFolders } from '../features/backends/spaceSync';
+import { goneFolderIds, portableGitUrl, syncLocalSpaceFolders } from '../features/backends/spaceSync';
 import { BackendTaskSource, isTaskCommand } from '../features/backends/taskSource';
 import { keepEqual } from '../features/changes/keepEqual';
 import { currentPullRequestAttribution, syncGitAutoSync } from '../features/changes/sourceControlPreferences';
@@ -3956,6 +3956,7 @@ export class RootStore {
             backends: this.#backends,
             project,
             folderRemoteUrls,
+            goneFolderIds: goneFolderIds(info),
             removedFolderNames: options?.removedFolderNames,
             refreshSource: () => {
                 const source = this.#states.get(project.id)?.source;
