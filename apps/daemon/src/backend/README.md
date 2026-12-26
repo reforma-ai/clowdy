@@ -185,6 +185,8 @@ Organization administrators create, rename, move and delete their shared Spaces.
 
 Machines keep their own chats, folders and files. A deleted Space answers `404` where a lost access answers `403`, and only that, confirmed by the same `backendId`, makes a machine drop its link and caches (`worker/deletedSpaces.ts`): every ten minutes, and when the app asks with `POST /v1/backend-worker/links/verify`. The project goes on there as a local Space, without tasks and sharing.
 
+Each person has an order of their own for the Spaces they reach. `PUT /v1/space-order` (`{ spaceIds, onlyIfUnset? }`, members only) saves it (`store/spaceOrder.ts`, a row of `scoped_settings`): the named Spaces change places among themselves and the others stay. `GET /v1/spaces` answers in that order, with a `position` on each Space once there is one. A Space the person makes goes to the end; one that others made follows the placed ones, by name. With `onlyIfUnset` a device offers the order it had before accounts kept one: the Spaces it names come first, and nothing changes once there is an order.
+
 Schema 13 added an archive timestamp to Spaces. Archiving is gone and the column is unused: a Space archived by an earlier version is an ordinary one again.
 
 ### Shared worker trust and lifecycle

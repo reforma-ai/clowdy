@@ -26,6 +26,7 @@ import {
     setTeamMembership,
 } from './store/organizations';
 import { deleteSpaceIcon, readSpaceIcon, writeSpaceIcon } from './store/spaceIcons';
+import { saveSpaceOrder } from './store/spaceOrder';
 import {
     assertSpaceExists,
     createSpaceRecord,
@@ -53,6 +54,7 @@ import type {
     BackendRole,
     BackendScope,
     BackendSpace,
+    BackendSpaceOrderInput,
     BackendTeam,
     BackendUser,
 } from '@clowdy/protocol';
@@ -274,6 +276,15 @@ export class BackendStore {
 
     spaces(tx: BackendTransaction, actor: BackendPrincipal): Promise<BackendSpace[]> {
         return listAccessibleSpaces(tx, this.access, this.backendId, actor);
+    }
+
+    /** The person's own order of their Spaces, the same on every device. Answers the Spaces in it. */
+    saveSpaceOrder(
+        tx: BackendTransaction,
+        actor: BackendPrincipal,
+        input: BackendSpaceOrderInput
+    ): Promise<BackendSpace[]> {
+        return saveSpaceOrder(tx, this.access, this.backendId, actor, input);
     }
 
     createSpace(

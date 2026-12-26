@@ -61,6 +61,11 @@ const setMembershipSchema = z.strictObject({
     spaceIds: z.array(z.string()).max(1000).optional(),
 });
 
+const spaceOrderSchema = z.strictObject({
+    spaceIds: z.array(z.string().max(200)).max(2000),
+    onlyIfUnset: z.boolean().optional(),
+});
+
 const createSpaceSchema = z
     .strictObject({
         teamId: z.string(),
@@ -421,6 +426,11 @@ export function organizationsAndSpacesRoutes(services: BackendRouteServices): Ro
                 }),
         ],
         ['GET', /^\/v1\/spaces$/, ({ tx, actor }) => store.spaces(tx, actor)],
+        [
+            'PUT',
+            /^\/v1\/space-order$/,
+            ({ tx, actor, body }) => store.saveSpaceOrder(tx, actor, parseJson(body, spaceOrderSchema)),
+        ],
         [
             'POST',
             /^\/v1\/spaces$/,

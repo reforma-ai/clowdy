@@ -27,5 +27,6 @@ export * from './paths';
 export * from './power';
 export * from './servers';
 export * from './skills';
+export * from './spaceOrder';
 export * from './terminals';
 export * from './workspaceCapabilities';

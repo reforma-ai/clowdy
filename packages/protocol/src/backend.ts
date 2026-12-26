@@ -169,6 +169,14 @@ export interface BackendSpace {
     name: string;
     personal?: boolean;
     iconUpdatedAt?: number | null;
+    /** The place of the Space in the person's own order. Absent for the Personal Space, before the person has an order, and on an older backend. */
+    position?: number;
+}
+export interface BackendSpaceOrderInput {
+    /** The Spaces in the order asked for. Those left out keep their places, or follow the named ones with `onlyIfUnset`. */
+    spaceIds: BackendSpaceId[];
+    /** Does nothing when the person has an order already: how a device offers the one it had before accounts kept it. */
+    onlyIfUnset?: boolean;
 }
 export type BackendPrincipal =
     | { backendId: BackendId; kind: 'client'; userId: BackendUserId }
@@ -556,7 +564,10 @@ export interface BackendTaskInput {
  * returns the original response; reusing a key for a different route or payload returns `409 conflict`.
  */
 export interface BackendTaskRoutes {
+    /** In the person's own order. */
     'GET /v1/spaces': { response: BackendSpace[] };
+    /** Saves the person's own order of their Spaces, for all their devices. */
+    'PUT /v1/space-order': { body: BackendSpaceOrderInput; response: BackendSpace[] };
     'POST /v1/spaces/transfer': {
         body: { teamId: BackendTeamId; name: string; sourceBackendId: BackendId; sourceSpaceId: BackendSpaceId };
         response: BackendSpace;

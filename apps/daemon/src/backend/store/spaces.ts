@@ -4,6 +4,7 @@ import { nameOf } from '../names';
 import { initializeTaskRetention } from '../taskRetention';
 import { recordAuditEvent } from './audit';
 import { assertTeamAdminPrincipal } from './credentials';
+import { orderedSpacesOf, placeNewSpace } from './spaceOrder';
 
 import type { BackendPrincipal, BackendScope, BackendSpace } from '@clowdy/protocol';
 import type { BackendAccess } from '../access';
@@ -86,7 +87,7 @@ export async function readSpace(
     return (await resolveSpaceFor(tx, access, backendId, actor, spaceId)).space;
 }
 
-/** The Spaces the client reaches, in every Organization. */
+/** The Spaces the client reaches, in every Organization, in the person's own order. */
 export async function listAccessibleSpaces(
     tx: BackendTransaction,
     access: BackendAccess,
@@ -94,7 +95,7 @@ export async function listAccessibleSpaces(
     actor: BackendPrincipal
 ): Promise<BackendSpace[]> {
     if (actor.backendId !== backendId || actor.kind !== 'client') throw new BackendError('forbidden');
-    return access.spacesOf(tx, actor.userId);
+    return orderedSpacesOf(tx, access, actor.userId);
 }
 
 /** Organization administrators make shared Spaces; members with All Spaces reach them at once. */
@@ -152,6 +153,7 @@ export async function createSpaceRecord(
         spaceId: space.id,
         ...(options?.personal && { personal: true }),
     });
+    if (!options?.personal) await placeNewSpace(tx, access, actor.userId, space.id);
     return space;
 }
 
