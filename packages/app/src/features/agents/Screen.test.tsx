@@ -2807,6 +2807,9 @@ describe('a chat that works in a worktree', () => {
                         );
                     });
                 }
+                unobserve(target: Element) {
+                    observers.delete(target);
+                }
                 disconnect() {
                     if (this.target) observers.delete(this.target);
                 }

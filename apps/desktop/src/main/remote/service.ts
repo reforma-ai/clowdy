@@ -78,7 +78,7 @@ export class RemoteService implements RemoteActions {
     readonly #pendingChecks = new Map<string, { abort: AbortController; promise: Promise<void> }>();
     readonly #pairedSignatures = new Map<string, string>();
     #queue: Promise<unknown> = Promise.resolve();
-    #pairQueue: Promise<unknown> = Promise.resolve();
+    readonly #pairQueues = new Map<string, Promise<void>>();
     #disposed = false;
     #paused = false;
     #connectionOperations = new AbortController();
@@ -149,7 +149,8 @@ export class RemoteService implements RemoteActions {
     }
 
     save = (input: unknown): Promise<RemoteEnvironment> => {
-        return this.#serial(async () => {
+        let reconnecting: Promise<unknown> | undefined;
+        const saving = this.#serial(async () => {
             const { store, known } = this.#deps;
             const id = typeof input === 'object' && input !== null ? (input as { id?: unknown }).id : undefined;
             const before = isRemoteId(id) ? store.get(id) : undefined;
@@ -214,7 +215,8 @@ export class RemoteService implements RemoteActions {
                     try {
                         if (saved) await store.save(before);
                         if (reconnect && generation === this.#generation(before.id)) {
-                            await this.#connect(before.id).catch(() => undefined);
+                            const pending = await this.#beginConnect(before.id).catch(() => undefined);
+                            reconnecting = pending?.done.catch(() => undefined);
                         }
                     } finally {
                         this.#emit();
@@ -223,7 +225,8 @@ export class RemoteService implements RemoteActions {
                 }
                 if (generation === this.#generation(saved.id)) {
                     this.#bumpGeneration(saved.id);
-                    if (reconnect && saved.autoConnect !== false) await this.#connect(saved.id);
+                    if (reconnect && saved.autoConnect !== false)
+                        reconnecting = (await this.#beginConnect(saved.id)).done;
                 }
                 this.#emit();
                 return saved;
@@ -234,6 +237,16 @@ export class RemoteService implements RemoteActions {
 
             return saved;
         });
+        return saving.then(
+            async saved => {
+                await reconnecting;
+                return saved;
+            },
+            async error => {
+                await reconnecting?.catch(() => undefined);
+                throw error;
+            }
+        );
     };
 
     remove = async (id: unknown): Promise<void> => {
@@ -267,16 +280,17 @@ export class RemoteService implements RemoteActions {
         if (!this.#deps.store.get(environmentId)) throw new RemoteInputError('That environment does not exist');
         this.#clearCheck(environmentId);
 
-        return this.#serial(async () => {
+        const pending = await this.#serial(async () => {
             this.#assertEnabled();
-            if (generation !== this.#generation(environmentId)) return;
+            if (generation !== this.#generation(environmentId)) return undefined;
             const environment = this.#deps.store.get(environmentId);
             if (!environment) throw new RemoteInputError('That environment does not exist');
             if (environment.transport !== 'direct' && environment.autoConnect === false) {
                 await this.#deps.store.save({ ...environment, autoConnect: true });
             }
-            await this.#connect(environmentId);
+            return this.#beginConnect(environmentId);
         });
+        await pending?.done;
     };
 
     /** Connects all saved SSH environments unless they were explicitly disconnected. */
@@ -291,8 +305,10 @@ export class RemoteService implements RemoteActions {
                     const environment = this.#deps.store.get(id);
                     if (!environment || environment.autoConnect === false || this.#connections.has(id)) return;
                     this.#clearCheck(id);
-                    await this.#connect(id);
-                }).catch(() => undefined);
+                    return this.#beginConnect(id);
+                })
+                    .then(pending => pending?.done)
+                    .catch(() => undefined);
             })
         );
     }
@@ -755,7 +771,7 @@ export class RemoteService implements RemoteActions {
         if (!pairDaemon) return;
         const signature = `${address.url}|${address.token}|${environment.name}`;
         if (this.#pairedSignatures.get(environment.id) === signature) return;
-        this.#pairQueue = this.#pairQueue
+        const queued = (this.#pairQueues.get(environment.id) ?? Promise.resolve())
             .then(async () => {
                 if (this.#disposed || this.#connections.get(environment.id) !== connection) return;
                 if (this.#pairedSignatures.get(environment.id) === signature) return;
@@ -767,6 +783,10 @@ export class RemoteService implements RemoteActions {
                 const detail = error instanceof Error ? error.message : String(error);
                 this.#deps.log(`Pairing ${environment.name} with a backend failed: ${detail}`);
             });
+        this.#pairQueues.set(environment.id, queued);
+        void queued.finally(() => {
+            if (this.#pairQueues.get(environment.id) === queued) this.#pairQueues.delete(environment.id);
+        });
     }
 
     /** Records persisted remote backend machine IDs for an SSH environment. */
@@ -788,8 +808,15 @@ export class RemoteService implements RemoteActions {
     }
 
     /** Connects `id` without touching any other connection or the window's primary daemon. */
-    async #connect(id: string, { timeoutMs }: { timeoutMs?: number } = {}): Promise<RemoteStatus> {
-        if (this.#paused) return { state: 'idle' };
+    async #connect(id: string): Promise<RemoteStatus> {
+        const pending = await this.#beginConnect(id);
+        return pending.done;
+    }
+
+    /** Serialize lifecycle changes, then let independent hosts complete their network work concurrently. */
+    async #beginConnect(id: string): Promise<{ done: Promise<RemoteStatus> }> {
+        const idle = () => ({ done: Promise.resolve<RemoteStatus>({ state: 'idle' }) });
+        if (this.#paused) return idle();
         const environment = this.#deps.store.get(id);
 
         if (!environment) throw new RemoteInputError('That environment does not exist');
@@ -798,13 +825,13 @@ export class RemoteService implements RemoteActions {
 
         await this.#end(id);
 
-        if (this.#disposed || this.#paused || generation !== this.#generation(id)) return { state: 'idle' };
+        if (this.#disposed || this.#paused || generation !== this.#generation(id)) return idle();
 
         let connection: RemoteConnection;
         try {
             connection = await this.#create(environment);
         } catch (error) {
-            if (this.#paused || generation !== this.#generation(id)) return { state: 'idle' };
+            if (this.#paused || generation !== this.#generation(id)) return idle();
             const failed: RemoteStatus = {
                 state: 'failed',
                 failure: 'auth',
@@ -812,22 +839,17 @@ export class RemoteService implements RemoteActions {
             };
             this.#statuses.set(id, failed);
             this.#emit();
-            return failed;
+            return { done: Promise.resolve(failed) };
         }
         if (this.#disposed || this.#paused || generation !== this.#generation(id)) {
             connection.dispose();
-            return { state: 'idle' };
+            return idle();
         }
 
         this.#connections.set(id, connection);
         this.#statuses.set(id, { state: 'connecting' });
         this.#emit();
 
-        const started = connection.start();
-
-        if (timeoutMs === undefined) await started;
-        else await Promise.race([started, new Promise(resolve => setTimeout(resolve, timeoutMs).unref())]);
-
-        return connection.status;
+        return { done: connection.start().then(() => connection.status) };
     }
 }

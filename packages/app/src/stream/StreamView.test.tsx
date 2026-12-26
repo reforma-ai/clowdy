@@ -256,6 +256,9 @@ describe('chat reading position', () => {
             scrollHeight: { value: 1200 },
         });
         scroll.scrollTop = 240;
+        await act(async () => void scroll.dispatchEvent(new Event('scroll')));
+        // Unmounting children can change the container's position before its own ref detaches.
+        scroll.scrollTop = 0;
         await act(async () => root.render(null));
         expect(saved).toEqual({ top: 240 });
 
@@ -329,11 +332,36 @@ describe('chat reading position', () => {
             await close();
             expect(saved).toEqual({ top: 350 });
             height = 1800;
+            const before = observers.length;
+            const resizeAll = () => act(() => observers.slice(before).forEach(run => run([], {} as ResizeObserver)));
             await draw();
             expect(scroll().scrollTop).toBe(350);
             height = 2000;
             resize();
             expect(scroll().scrollTop).toBe(350);
+
+            // Content that is shorter for a moment pulls the end up, and the place comes back with it.
+            height = 700;
+            scroll().scrollTop = 350;
+            resizeAll();
+            expect(scroll().scrollTop).toBe(300);
+            height = 2000;
+            resizeAll();
+            expect(scroll().scrollTop).toBe(350);
+
+            // The browser moves the conversation as earlier content grows: that is no jump, and the place is put back.
+            height = 2100;
+            scroll().scrollTop = 450;
+            act(() => void scroll().dispatchEvent(new Event('scroll')));
+            resizeAll();
+            expect(scroll().scrollTop).toBe(350);
+
+            // A jump to a prompt or a search result right after the chat opened stays where it went.
+            scroll().scrollTop = 120;
+            act(() => void scroll().dispatchEvent(new Event('scroll')));
+            height = 2200;
+            resizeAll();
+            expect(scroll().scrollTop).toBe(120);
             await close();
         } finally {
             scrollHeight.mockRestore();

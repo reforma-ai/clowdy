@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 
 import styles from './Scrollable.module.css';
 
-import type { ScrollAxisSource } from './scrollAxisSource';
+import type { ScrollAxisMetrics, ScrollAxisSource } from './scrollAxisSource';
 
 export type ScrollChromeEdges = {
     atVerticalStart: boolean;
@@ -74,20 +74,12 @@ function clearAxisEdges(root: HTMLDivElement | null, edges: ScrollChromeEdges, k
 
 function drawAxis(
     root: HTMLDivElement | null,
-    source: ScrollAxisSource | null | undefined,
+    metrics: ScrollAxisMetrics | null | undefined,
     scrollbar: HTMLDivElement | null,
     edges: ScrollChromeEdges,
     keys: AxisEdgeKeys,
     gap: number
 ) {
-    if (!source) {
-        clearAxisEdges(root, edges, keys);
-
-        return;
-    }
-
-    const metrics = source.getMetrics();
-
     if (!metrics || metrics.clientSize <= 0 || metrics.scrollSize <= 0) {
         clearAxisEdges(root, edges, keys);
 
@@ -116,6 +108,25 @@ function drawAxis(
         root.setAttribute(keys.endAttr, String(atEnd));
         root.setAttribute(keys.showAttr, show ? 'true' : 'false');
     }
+}
+
+type ReadChrome = () => () => void;
+const pendingChrome = new Set<ReadChrome>();
+
+/** Read all newly mounted scrollports before any thumb writes can invalidate the next one's layout. */
+function scheduleInitialChrome(read: ReadChrome): () => void {
+    if (pendingChrome.size === 0) {
+        queueMicrotask(() => {
+            const reads = [...pendingChrome];
+            pendingChrome.clear();
+            const paints = reads.map(measure => measure());
+            for (const paint of paints) paint();
+        });
+    }
+    pendingChrome.add(read);
+    return () => {
+        pendingChrome.delete(read);
+    };
 }
 
 /**
@@ -181,13 +192,18 @@ export function useScrollChrome({
         root.classList.toggle(styles.inDrag, dragging);
     }, [alwaysShowScrollbar]);
 
-    const draw = useCallback(() => {
+    const readChrome = useCallback(() => {
         const root = rootRef.current;
         const edges = edgesRef.current;
+        const vertical = verticalSourceRef.current?.getMetrics();
+        const horizontal = horizontalSourceRef.current?.getMetrics();
 
-        drawAxis(root, verticalSourceRef.current, scrollbarVRef.current, edges, VERTICAL_EDGES, gap);
-        drawAxis(root, horizontalSourceRef.current, scrollbarHRef.current, edges, HORIZONTAL_EDGES, gap);
+        return () => {
+            drawAxis(root, vertical, scrollbarVRef.current, edges, VERTICAL_EDGES, gap);
+            drawAxis(root, horizontal, scrollbarHRef.current, edges, HORIZONTAL_EDGES, gap);
+        };
     }, [gap]);
+    const draw = useCallback(() => readChrome()(), [readChrome]);
 
     const startDrag = useCallback(
         (e: React.PointerEvent, isVertical: boolean) => {
@@ -296,9 +312,7 @@ export function useScrollChrome({
         applyChromeClasses();
     }, [applyChromeClasses]);
 
-    useLayoutEffect(() => {
-        draw();
-    }, [draw, sourceKey, verticalSource, horizontalSource]);
+    useLayoutEffect(() => scheduleInitialChrome(readChrome), [readChrome, sourceKey, verticalSource, horizontalSource]);
 
     useLayoutEffect(() => {
         if (typeof ResizeObserver === 'undefined') {

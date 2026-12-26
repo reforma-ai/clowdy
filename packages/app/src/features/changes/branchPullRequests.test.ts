@@ -136,21 +136,21 @@ it('reserves a read for the latest badge while history waits and skips branches 
     const nextBadge = { ...key, branch: 'next-badge' };
     const stopNextBadge = store.observe(nextBadge, 'badge');
     try {
-        expect(read).toHaveBeenCalledTimes(4);
+        expect(read).toHaveBeenCalledTimes(3);
         expect(read).toHaveBeenLastCalledWith(badge.projectId, badge.folderId, badge.branch, 'badge');
-        expect(requests.has(keys[3]!.branch)).toBe(false);
-        const waiting = store.of(keys[3]!).refresh();
-        stops[3]!();
+        expect(requests.has(keys[2]!.branch)).toBe(false);
+        const waiting = store.of(keys[2]!).refresh();
+        stops[2]!();
         requests.get(keys[0]!.branch)!.resolve(history(keys[0]!.branch));
         await vi.waitFor(() =>
             expect(read).toHaveBeenLastCalledWith(nextBadge.projectId, nextBadge.folderId, nextBadge.branch, 'badge')
         );
-        expect(requests.has(keys[4]!.branch)).toBe(false);
+        expect(requests.has(keys[3]!.branch)).toBe(false);
         requests.get(badge.branch)!.resolve(history(badge.branch));
         await waiting;
-        await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(6));
-        expect(requests.has(keys[3]!.branch)).toBe(false);
-        expect(requests.has(keys[4]!.branch)).toBe(true);
+        await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(5));
+        expect(requests.has(keys[2]!.branch)).toBe(false);
+        expect(requests.has(keys[3]!.branch)).toBe(true);
     } finally {
         stopBadge();
         stopNextBadge();

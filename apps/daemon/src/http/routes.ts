@@ -96,6 +96,7 @@ import { folderTrashRoutes } from './folderTrash';
 import { commandResponse, failure, json } from './responses';
 import { serverRoutes } from './servers';
 import { eventStream, gitCloneStream, gitSyncStream, resumeRefusal } from './sse';
+import { commandChangesTrees } from './treeWrites';
 import { worktreeRemovalRoutes } from './worktreeRemoval';
 
 import type {
@@ -782,7 +783,15 @@ export function createRoutes(context: RouteContext): Route[] {
                     context.keepOpen(request);
                 }
 
-                return commandResponse(await executeCommandAsync(services, parsed.data, actorOf(request)));
+                const changes = commandChangesTrees(parsed.data.type);
+
+                if (changes) forgetTreeReads();
+
+                try {
+                    return commandResponse(await executeCommandAsync(services, parsed.data, actorOf(request)));
+                } finally {
+                    if (changes) forgetTreeReads();
+                }
             },
         },
         {

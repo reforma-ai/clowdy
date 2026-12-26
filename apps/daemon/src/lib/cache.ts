@@ -2,6 +2,14 @@
 export interface Loaded<V> {
     value: V;
     keepMs: number;
+    /** How long past `keepMs` the value is held for `peekStale`: nobody is given it, but a conditional request (`If-None-Match`) can find it is still the answer. */
+    staleMs?: number;
+}
+
+interface KeptEntry<V> {
+    value: V;
+    until: number;
+    staleUntil: number;
 }
 
 /**
@@ -9,7 +17,7 @@ export interface Loaded<V> {
  * ask loads again. At most `limit` values are kept; the oldest goes first.
  */
 export class TtlCache<V> {
-    readonly #kept = new Map<string, { value: V; until: number }>();
+    readonly #kept = new Map<string, KeptEntry<V>>();
     readonly #pending = new Map<string, Promise<V>>();
     readonly #isolated = new Map<
         string,
@@ -34,8 +42,8 @@ export class TtlCache<V> {
 
         if (!pending) {
             pending = load()
-                .then(({ value, keepMs }) => {
-                    if (keepMs > 0 && this.#pending.get(key) === pending) this.set(key, value, keepMs);
+                .then(({ value, keepMs, staleMs }) => {
+                    if (keepMs > 0 && this.#pending.get(key) === pending) this.set(key, value, keepMs, staleMs);
 
                     return value;
                 })
@@ -62,9 +70,9 @@ export class TtlCache<V> {
                     controller.signal.throwIfAborted();
                     return load(controller.signal);
                 })
-                .then(({ value, keepMs }) => {
+                .then(({ value, keepMs, staleMs }) => {
                     controller.signal.throwIfAborted();
-                    if (keepMs > 0 && this.#isolated.get(key) === entry) this.set(key, value, keepMs);
+                    if (keepMs > 0 && this.#isolated.get(key) === entry) this.set(key, value, keepMs, staleMs);
                     return value;
                 })
                 .finally(() => {
@@ -99,23 +107,43 @@ export class TtlCache<V> {
         });
     }
 
-    /** The value kept for `key`, if it is still good. */
+    /** The value kept for `key`, if it is still fresh. */
     peek(key: string): V | undefined {
         return this.#fresh(key)?.value;
     }
 
-    set(key: string, value: V, keepMs: number): void {
+    /** The value kept for `key`, whether fresh or only held for a conditional request. */
+    peekStale(key: string): V | undefined {
+        const entry = this.#kept.get(key);
+        if (entry === undefined) return undefined;
+        if (entry.staleUntil > this.#now()) return entry.value;
+        this.#kept.delete(key);
+        return undefined;
+    }
+
+    set(key: string, value: V, keepMs: number, staleMs = 0): void {
         this.#kept.delete(key);
 
         while (this.#kept.size >= this.#limit) this.#kept.delete(this.#kept.keys().next().value as string);
 
-        this.#kept.set(key, { value, until: this.#now() + keepMs });
+        const now = this.#now();
+        const until = now + keepMs;
+        this.#kept.set(key, { value, until, staleUntil: until + Math.max(0, staleMs) });
     }
 
     delete(key: string): void {
         this.#kept.delete(key);
         this.#pending.delete(key);
         this.#isolated.delete(key);
+    }
+
+    /** All keys currently tracked (kept or in flight). */
+    keys(): Set<string> {
+        const all = new Set<string>();
+        for (const key of this.#kept.keys()) all.add(key);
+        for (const key of this.#pending.keys()) all.add(key);
+        for (const key of this.#isolated.keys()) all.add(key);
+        return all;
     }
 
     /** Forgets every value and every load in flight: a load that was started before is not kept when it ends, so the next ask loads again. */
@@ -125,15 +153,16 @@ export class TtlCache<V> {
         this.#isolated.clear();
     }
 
-    /** The entry kept for `key` while it is good; one that has run out is dropped. */
-    #fresh(key: string): { value: V; until: number } | undefined {
+    /** The entry kept for `key` while it is fresh; one past both fresh and stale windows is dropped. */
+    #fresh(key: string): KeptEntry<V> | undefined {
         const kept = this.#kept.get(key);
 
         if (kept === undefined) return undefined;
 
-        if (kept.until > this.#now()) return kept;
+        const now = this.#now();
+        if (kept.until > now) return kept;
 
-        this.#kept.delete(key);
+        if (kept.staleUntil <= now) this.#kept.delete(key);
 
         return undefined;
     }

@@ -42,7 +42,7 @@ import {
     requireChat,
     stoppedSubtree,
 } from '../domain/chats';
-import { assertChatAvailable, branchNameFor, readRepository } from '../domain/workspaces';
+import { assertChatAvailable, assertWorkspaceAvailable, branchNameFor, readRepository } from '../domain/workspaces';
 import { CommandError, conflict, invalid, notFound, unavailable } from '../errors';
 import { newId } from '../ids';
 import { isFolder } from './driver';
@@ -428,6 +428,9 @@ export class ThreadService {
                     "base and branch say where the thread's own worktree starts and what its branch is called, so they go with worktree"
                 );
             }
+
+            // A worktree on its way out has left its place already, and saying so tells more than that the folder is not there.
+            if (input.cwd !== undefined && isAbsolute(input.cwd)) assertWorkspaceAvailable(store, input.cwd);
 
             if (input.cwd !== undefined && !(isAbsolute(input.cwd) && isFolder(input.cwd))) {
                 throw invalid(`cwd must be the absolute path of an existing folder: ${input.cwd}`);

@@ -1095,6 +1095,109 @@ describe('Activity across spaces', () => {
         root.dispose();
     });
 
+    it('hides paused peer activity and resumes its objects, read state, and feed cursor', async () => {
+        const root = rootWith([], []);
+        await root.load();
+        const daemonId = 'enrolled:c1:m1';
+        const active = run('paused-peer', 'succeeded', { finishedAt: 500 });
+        const target: Chat = {
+            ...chat('chat-paused-peer', active.id),
+            completion: { id: 'paused-generation', at: 500, runId: active.id },
+        };
+        root.activity.applyPeerSnapshot(
+            daemonId,
+            {
+                chats: [target],
+                runs: [active],
+                chatCompletions: true,
+                readStates: { [projectId]: { since: 100, seen: {} } },
+                drafts: [{ key: 'paused-draft', projectId, chatId: target.id, updatedAt: 5 }],
+                newDrafts: [{ id: 'paused-new', projectId, title: 'Draft', hasContent: true, updatedAt: 6 }],
+            },
+            root.projects,
+            10
+        );
+        const saved = {
+            chat: root.activity.chats.get(target.id),
+            run: root.activity.runs.get(active.id),
+            composer: root.activity.remoteComposerDrafts.get('paused-draft'),
+            draft: root.activity.remoteNewChatDrafts.get('paused-new'),
+        };
+        root.activity.pausePeer(daemonId);
+        root.activity.pausePeer(daemonId);
+        expect([
+            root.activity.chats.has(target.id),
+            root.activity.runs.has(active.id),
+            root.activity.remoteComposerDrafts.has('paused-draft'),
+            root.activity.remoteNewChatDrafts.has('paused-new'),
+            root.activity.peerAcceptsEvent(daemonId, 11),
+        ]).toEqual([false, false, false, false, false]);
+        root.activity.recordPeerReadState(daemonId, projectId, {
+            since: 100,
+            seen: { [target.id]: 'paused-generation' },
+        });
+
+        expect(root.activity.resumePeer(daemonId)).toBe(true);
+        root.activity.rehydratePeerReadStates();
+        expect(root.activity.chats.get(target.id)).toBe(saved.chat);
+        expect(root.activity.runs.get(active.id)).toBe(saved.run);
+        expect(root.activity.remoteComposerDrafts.get('paused-draft')).toBe(saved.composer);
+        expect(root.activity.remoteNewChatDrafts.get('paused-new')).toBe(saved.draft);
+        expect([
+            root.activity.peerAcceptsEvent(daemonId, 10),
+            root.activity.peerAcceptsEvent(daemonId, 11),
+            root.projectUi(projectId).hasUnreadChatCompletion(target, active, true),
+            root.activity.resumePeer(daemonId),
+        ]).toEqual([false, true, false, false]);
+        root.dispose();
+    });
+
+    it('cannot restore revoked peer activity from a paused view', async () => {
+        const root = rootWith([], []);
+        await root.load();
+        const daemonId = 'enrolled:revoked:peer';
+        const active = run('revoked-peer', 'running');
+        const target = chat('chat-revoked-peer', active.id);
+        root.activity.applyPeerSnapshot(daemonId, { chats: [target], runs: [active] }, root.projects, 10);
+        root.activity.pausePeer(daemonId);
+        root.activity.dropPeer(daemonId);
+
+        expect([
+            root.activity.resumePeer(daemonId),
+            root.activity.chats.has(target.id),
+            root.activity.runs.has(active.id),
+            root.activity.peerAcceptsEvent(daemonId, 11),
+        ]).toEqual([false, false, false, false]);
+        root.dispose();
+    });
+
+    it('does not restore drafts deleted while peer activity is paused', async () => {
+        const root = rootWith([], []);
+        await root.load();
+        const daemonId = 'enrolled:drafts:peer';
+        root.activity.applyPeerSnapshot(
+            daemonId,
+            {
+                chats: [],
+                runs: [],
+                drafts: [{ key: 'removed-composer', projectId, chatId: 'c1', updatedAt: 5 }],
+                newDrafts: [{ id: 'removed-new', projectId, title: 'Draft', hasContent: true, updatedAt: 6 }],
+            },
+            root.projects,
+            10
+        );
+        root.activity.pausePeer(daemonId);
+        root.activity.clearRemoteComposerDraft('removed-composer');
+        root.activity.clearRemoteNewChatDraft('removed-new');
+        root.activity.resumePeer(daemonId);
+
+        expect([
+            root.activity.remoteComposerDrafts.has('removed-composer'),
+            root.activity.remoteNewChatDrafts.has('removed-new'),
+        ]).toEqual([false, false]);
+        root.dispose();
+    });
+
     it('reflects remote composer, ask_user, and new-chat drafts in ActivityStore before ProjectSnapshot loads and updates live', async () => {
         const finished = run('remote-draft-run', 'succeeded', { finishedAt: 10 });
         const target = chat('chat-remote-draft', finished.id);

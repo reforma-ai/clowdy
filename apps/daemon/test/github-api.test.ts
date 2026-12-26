@@ -134,6 +134,35 @@ describe('GitHubApi', () => {
         expect(gh.requests[0]!.headers['content-type']).toBe('application/json');
     });
 
+    test('forwards safe conditional headers (If-None-Match) and returns ETag + 304 without invalidating grants', async () => {
+        const gh = new FakeGitHub();
+        let calls = 0;
+        gh.on(request => {
+            if (request.path !== '/repos/acme/app/branches/main') return undefined;
+            calls++;
+            if (request.headers['if-none-match'] === '"v1"') {
+                return { status: 304, headers: { etag: '"v1"' } };
+            }
+            return { status: 200, headers: { etag: '"v1"' }, body: { name: 'main', protected: true } };
+        });
+
+        const first = await apiOf(gh).repository('acme', 'app', call => call('GET', '/repos/acme/app/branches/main'));
+        expect(first.status).toBe(200);
+        expect(first.etag).toBe('"v1"');
+
+        const second = await apiOf(gh).repository('acme', 'app', call =>
+            call('GET', '/repos/acme/app/branches/main', undefined, {
+                'If-None-Match': first.etag!,
+                Authorization: 'Bearer spoofed',
+            })
+        );
+        expect(second.status).toBe(304);
+        expect(calls).toBe(2);
+        // Caller-provided Authorization header is ignored; only safe conditional headers pass through.
+        expect(gh.requests[1]!.headers['if-none-match']).toBe('"v1"');
+        expect(gh.requests[1]!.headers.authorization).not.toBe('Bearer spoofed');
+    });
+
     test('refuses requests once stopped', async () => {
         const gh = new FakeGitHub();
         const api = apiOf(gh);

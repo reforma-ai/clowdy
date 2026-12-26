@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, createRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { Scrollable } from './Scrollable';
+import { useScrollable } from './scrollable-context';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -21,7 +22,68 @@ afterEach(() => {
     container.remove();
 });
 
+function ResumeFollowing() {
+    const { stickToBottom } = useScrollable();
+    return <button onClick={() => stickToBottom?.scrollToBottom({ animation: 'instant' })}>Follow</button>;
+}
+
+/** happy-dom has no layout: model a 100px viewport with 500px of content. */
+function measureScrollport(element: HTMLDivElement | null) {
+    if (!element) return;
+    Object.defineProperties(element, {
+        clientHeight: { configurable: true, value: 100 },
+        scrollHeight: { configurable: true, value: 500 },
+    });
+}
+
 describe('Scrollable', () => {
+    it('starts following when stick-to-bottom is configured after mounting', async () => {
+        const scroll = createRef<HTMLDivElement>();
+        const attach = (element: HTMLDivElement | null) => {
+            scroll.current = element;
+            measureScrollport(element);
+        };
+        const draw = (stickToBottom: boolean) =>
+            act(async () =>
+                root.render(
+                    <Scrollable containerRef={attach} stickToBottom={stickToBottom}>
+                        <ResumeFollowing />
+                    </Scrollable>
+                )
+            );
+        await draw(false);
+        await draw(true);
+        await act(async () => container.querySelector('button')!.click());
+        expect(scroll.current?.scrollTop).toBe(500);
+    });
+
+    it('can resume a configured scrollport that starts paused', async () => {
+        const scroll = createRef<HTMLDivElement>();
+        const attach = (element: HTMLDivElement | null) => {
+            scroll.current = element;
+            measureScrollport(element);
+        };
+        await act(async () =>
+            root.render(
+                <Scrollable containerRef={attach} stickToBottom={{ enabled: false }}>
+                    <ResumeFollowing />
+                </Scrollable>
+            )
+        );
+        await act(async () => container.querySelector('button')!.click());
+        expect(scroll.current?.scrollTop).toBe(500);
+    });
+
+    it('reports scroll edges when the initial viewport is measured', async () => {
+        await act(async () => root.render(<Scrollable containerRef={measureScrollport} />));
+        const viewport = container.firstElementChild;
+        expect([
+            viewport?.getAttribute('data-scroll-v-start'),
+            viewport?.getAttribute('data-scroll-v-end'),
+            viewport?.getAttribute('data-scroll-show-v'),
+        ]).toEqual(['true', 'false', 'true']);
+    });
+
     it('draws a thumb, and leaves it out when scrollbar is off', async () => {
         await act(async () =>
             root.render(

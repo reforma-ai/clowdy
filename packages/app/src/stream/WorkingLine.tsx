@@ -1,6 +1,6 @@
 import * as m from '@clowdy/i18n/messages';
-import { ProgressLoader } from '@clowdy/icons/assets';
 
+import { WorkingIndicator as ProgressLoader } from '../shared/WorkingIndicator';
 import { shellActivity, shellActivityLabel } from './shellActivity';
 import styles from './ToolCard.module.css';
 import { describeTool } from './toolView';

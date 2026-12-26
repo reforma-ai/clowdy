@@ -49,6 +49,52 @@ afterEach(() => {
 });
 
 describe('RootStore', () => {
+    it('loads, switches local Spaces and sends while a device never answers', async () => {
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        const root = new RootStore(new FixtureTransport(), {
+            storage: memoryStorage(),
+            ensureWorkspace: async () => {
+                await gate;
+                return {
+                    daemonId: 'enrolled:scratch:absent',
+                    url: 'http://127.0.0.1:1',
+                    token: 'scratch',
+                    status: 'offline',
+                    backendTunnel: true,
+                };
+            },
+        });
+        const connecting = root.openEnrolledDaemon({ connectionId: 'scratch', machineId: 'absent' });
+        try {
+            await root.load();
+            await settle();
+            expect(root.selectedProject?.status).toBe('ready');
+            root.selectProject(FIXTURE_EMPTY_PROJECT_ID, { instant: true });
+            await settle();
+            const made = await root.command({
+                type: 'chat.create',
+                projectId: FIXTURE_EMPTY_PROJECT_ID,
+                title: 'Local work',
+            });
+            await settle();
+            const chat = [...root.selectedProject!.chats.values()].find(chat => chat.title === 'Local work')!;
+            const sent = await root.command({ type: 'chat.send', chatId: chat.id, text: 'Continue locally' });
+            expect({ phase: root.phase, selected: root.selectedProjectId, made: made.ok, sent: sent.ok }).toEqual({
+                phase: 'ready',
+                selected: FIXTURE_EMPTY_PROJECT_ID,
+                made: true,
+                sent: true,
+            });
+        } finally {
+            release();
+            await connecting;
+            root.dispose();
+        }
+    });
+
     it("shows a project's screen only once the projects are loaded, the selected project has arrived, and Settings is shut", async () => {
         const root = new RootStore(new FixtureTransport(), { storage: memoryStorage() });
 

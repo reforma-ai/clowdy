@@ -1323,4 +1323,22 @@ export const MIGRATIONS: Migration[] = [
             `);
         },
     },
+    {
+        version: 76,
+        up(db) {
+            // Worktrees that were moved out of their place to be deleted (`domain/removedTrees.ts`). No reference to a space: its files are still to be deleted when the space is gone.
+            db.run(`
+                CREATE TABLE removed_trees (
+                    id TEXT PRIMARY KEY,
+                    folder TEXT NOT NULL,
+                    path TEXT NOT NULL,
+                    moved_to TEXT NOT NULL UNIQUE,
+                    dev TEXT NOT NULL,
+                    ino TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    at INTEGER NOT NULL
+                );
+            `);
+        },
+    },
 ];

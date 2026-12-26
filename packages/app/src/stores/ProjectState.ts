@@ -2,6 +2,7 @@ import { makeAutoObservable, observable, observableRef, observableShallow, runIn
 
 import { TransportError } from '../daemon/transport';
 import { type BackendTaskExtras, claimRun, type MappedBoard } from '../features/backends/taskMapping';
+import { keepEqual } from '../features/changes/keepEqual';
 import { displayError } from '../shared/i18nDaemon';
 
 import type {
@@ -40,6 +41,17 @@ export const KEY_READS_AT_ONCE = 4;
 
 const chatLinkKey = (link: ChatTaskLink) => `${link.chatId}:${link.taskId}`;
 const runLinkKey = (link: RunTaskLink) => `${link.runId}:${link.taskId}:${link.relation}`;
+
+/** Preserve the collection and its equal rows when a snapshot contains no changes, including its order. */
+function keepMap<K, V>(previous: Map<K, V>, entries: Iterable<readonly [K, V]>): Map<K, V> {
+    const next = new Map<K, V>();
+    for (const [key, value] of entries) next.set(key, keepEqual(previous.get(key), value) as V);
+    const keys = [...previous.keys()];
+    return previous.size === next.size &&
+        [...next].every(([key, value], index) => keys[index] === key && previous.get(key) === value)
+        ? previous
+        : next;
+}
 
 function group<K, V>(items: Iterable<V>, keyOf: (item: V) => K): Map<K, V[]> {
     const groups = new Map<K, V[]>();
@@ -143,6 +155,8 @@ export class ProjectState implements TaskHost {
     #snapshots = 0;
     /** The keys the daemon was asked about and gave nothing to show (no such task, a read that failed, a task that is not archived), so they are not asked again until a snapshot is taken in. Plain, bounded. */
     readonly #unresolvedKeys = new Set<string>();
+    /** Changes when the unresolved keys may be asked again. A snapshot that says nothing new keeps every object the window draws from, so this is what draws those keys again. */
+    keysRevision = 0;
 
     constructor(
         readonly transport: Transport,
@@ -209,14 +223,20 @@ export class ProjectState implements TaskHost {
     }
 
     applySnapshot(snapshot: ProjectSnapshot): void {
-        this.project = snapshot.project;
-        this.chats = new Map(snapshot.chats.map(chat => [chat.id, chat]));
+        this.project = keepEqual(this.project, snapshot.project);
+        this.chats = keepMap(
+            this.chats,
+            snapshot.chats.map(chat => [chat.id, chat] as const)
+        );
 
         // A Space of a backend has its tasks, statuses and labels from the backend's board: the daemon's own are not shown.
         if (!this.source) {
-            this.statuses = snapshot.statuses;
-            this.labels = snapshot.labels;
-            this.tasks = new Map(snapshot.tasks.map(task => [task.id, task]));
+            this.statuses = keepEqual(this.statuses, snapshot.statuses);
+            this.labels = keepEqual(this.labels, snapshot.labels);
+            this.tasks = keepMap(
+                this.tasks,
+                snapshot.tasks.map(task => [task.id, task] as const)
+            );
             // A task that is on the board is not archived any more, whatever the memory says: it was restored while the feed was away.
             snapshot.tasks.forEach(task => this.archivedKnown.delete(task.id));
             this.#taskIdsByKey.replace(
@@ -226,11 +246,21 @@ export class ProjectState implements TaskHost {
 
         this.archiveRevision++;
         // The feed may have missed what makes a key a task now, and a daemon that failed may be back: every key is asked again when something shows it.
+        if (this.#unresolvedKeys.size > 0) this.keysRevision++;
         this.#unresolvedKeys.clear();
         this.#snapshots++;
-        this.runs = new Map(snapshot.runs.map(run => [run.id, run]));
-        this.chatTaskLinks = new Map(snapshot.chatTaskLinks.map(link => [chatLinkKey(link), link]));
-        this.runTaskLinks = new Map(snapshot.runTaskLinks.map(link => [runLinkKey(link), link]));
+        this.runs = keepMap(
+            this.runs,
+            snapshot.runs.map(run => [run.id, run] as const)
+        );
+        this.chatTaskLinks = keepMap(
+            this.chatTaskLinks,
+            snapshot.chatTaskLinks.map(link => [chatLinkKey(link), link] as const)
+        );
+        this.runTaskLinks = keepMap(
+            this.runTaskLinks,
+            snapshot.runTaskLinks.map(link => [runLinkKey(link), link] as const)
+        );
         this.cursor = snapshot.cursor;
         this.status = 'ready';
         this.error = '';
@@ -653,6 +683,9 @@ export class ProjectState implements TaskHost {
         const held = this.#heldTaskOfKey(key);
 
         if (held) return held;
+
+        // Read for the redraw: a key that is text now is asked again once this changes.
+        void this.keysRevision;
 
         if (
             this.#mayBeKey(key) &&

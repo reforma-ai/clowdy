@@ -1,3 +1,4 @@
+import { useSampledAnimation } from '@clowdy/components/hooks';
 import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -414,15 +415,28 @@ export const CornerMascot = observer(function CornerMascot({ placement }: { plac
         return () => animations.forEach(animation => animation.cancel());
     }, [expression]);
 
+    // High load and work start and stop effects of their own within one expression.
+    useSampledAnimation(host, `${expression}:${highLoad}:${working}`);
+
     const blinks = expression === 'curious' || expression === 'waiting';
 
     // An animation that runs for ever draws the page on every frame of the display, so the blink is played when it comes.
     useEffect(() => {
-        if (!blinks || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        if (!blinks) return;
+        const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
         const group = eyes.current;
         let timer: number;
         let blinking: Animation | undefined;
         const blink = () => {
+            if (motion.matches || document.visibilityState === 'hidden') return;
+            const bounds = host.current?.getBoundingClientRect();
+            const offscreen =
+                bounds &&
+                (bounds.right < 0 || bounds.bottom < 0 || bounds.left > innerWidth || bounds.top > innerHeight);
+            if (offscreen) {
+                timer = window.setTimeout(blink, BLINK_EVERY_MS);
+                return;
+            }
             blinking = group?.animate?.(
                 [
                     { transform: 'scaleY(1)', easing: 'ease' },
@@ -433,9 +447,18 @@ export const CornerMascot = observer(function CornerMascot({ placement }: { plac
             );
             timer = window.setTimeout(blink, BLINK_EVERY_MS);
         };
-        timer = window.setTimeout(blink, BLINK_AT_MS);
+        const resumeBlink = () => {
+            window.clearTimeout(timer);
+            blinking?.cancel();
+            if (!motion.matches && document.visibilityState !== 'hidden') timer = window.setTimeout(blink, BLINK_AT_MS);
+        };
+        document.addEventListener('visibilitychange', resumeBlink);
+        motion.addEventListener('change', resumeBlink);
+        resumeBlink();
 
         return () => {
+            document.removeEventListener('visibilitychange', resumeBlink);
+            motion.removeEventListener('change', resumeBlink);
             window.clearTimeout(timer);
             // Only the blink: the eyes' own CSS transition and the reading of the working face start with the expression this cleanup runs for, and `getAnimations()` would cancel them too.
             blinking?.cancel();

@@ -1,5 +1,6 @@
 import { errorMessage } from '../errors';
 
+import type { Checkpointer } from '../db/checkpointer';
 import type { Store } from '../store';
 
 /** How long the event log keeps an event. A client that was away for longer resyncs from a snapshot (`GET /v1/events` answers 410). */
@@ -35,6 +36,8 @@ export interface EventLogPrunerOptions {
     /** Pages one reclaim step returns, and the free pages it leaves in the file. */
     reclaimStepPages?: number;
     keepFreePages?: number;
+    /** Runs the sweep's checkpoints off the event loop; without it, or while it is not active, they run on the store's connection. */
+    checkpointer?: Checkpointer;
     /** Called after each chunk, reclaim step and checkpoint with what it did; tests and measurements read the loop block from it. */
     onChunk?: (chunk: { deleted: number; ms: number; checkpoint?: boolean; reclaimed?: number }) => void;
 }
@@ -52,7 +55,7 @@ export interface PruneResult {
 /**
  * Keeps the event log to its last `EVENT_RETENTION_MS`. A sweep runs once shortly after the daemon starts and then every hour: it finds the newest event older than the cutoff by a binary
  * search over the cursor (the cursor follows time, and `at` has no index), then deletes up to there in chunks of `CHUNK_ROWS` by cursor range, waiting `PAUSE_MS` between them so the event
- * loop serves requests while a backlog is worked off. The WAL is checkpointed by the sweep itself, one checkpoint after each chunk and in a turn of its own, so the copy into the file never
+ * loop serves requests while a backlog is worked off. The WAL is checkpointed by the sweep itself, one checkpoint after each chunk and in a turn of its own (on the worker's thread when the daemon has one, `db/checkpointer.ts`), so the copy into the file never
  * adds to the block of a delete. The newest event is never deleted, so the head cursor never moves back. One failing chunk ends that sweep and is logged; the next sweep
  * runs as usual.
  */
@@ -65,6 +68,7 @@ export class EventLogPruner {
     readonly #pauseMs: number;
     readonly #reclaimStepPages: number;
     readonly #keepFreePages: number;
+    readonly #checkpointer: Checkpointer | undefined;
     readonly #now: () => number;
     readonly #onChunk: EventLogPrunerOptions['onChunk'];
     #timer: ReturnType<typeof setTimeout> | undefined;
@@ -81,6 +85,7 @@ export class EventLogPruner {
         this.#pauseMs = options.pauseMs ?? PAUSE_MS;
         this.#reclaimStepPages = Math.max(1, options.reclaimStepPages ?? RECLAIM_STEP_PAGES);
         this.#keepFreePages = Math.max(0, options.keepFreePages ?? KEEP_FREE_PAGES);
+        this.#checkpointer = options.checkpointer;
         this.#now = options.now ?? Date.now;
         this.#onChunk = options.onChunk;
     }
@@ -209,7 +214,9 @@ export class EventLogPruner {
 
         const started = performance.now();
 
-        this.#store.db.run('PRAGMA wal_checkpoint(PASSIVE)');
+        if (this.#checkpointer?.active) await this.#checkpointer.run();
+        else this.#store.db.run('PRAGMA wal_checkpoint(PASSIVE)');
+
         this.#onChunk?.({ deleted: 0, ms: performance.now() - started, checkpoint: true });
 
         await this.#wait();

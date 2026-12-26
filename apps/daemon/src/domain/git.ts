@@ -184,6 +184,8 @@ export type GitRecords =
 export interface GitRecordsOptions extends GitOptions {
     /** git is killed once it has printed one more record than this: a listing too long to be wanted whole (every file of a tree that is all new) costs no more than this. */
     maxRecords: number;
+    /** Variables added to the read's environment, over the ones every read sets (`GIT_INDEX_FILE`, for a private index copy). */
+    env?: Record<string, string>;
 }
 
 /**
@@ -193,7 +195,7 @@ export interface GitRecordsOptions extends GitOptions {
 export function gitRecords(
     cwd: string,
     args: string[],
-    { maxRecords, timeoutMs = READ_TIMEOUT_MS, parsed, signal = readSignal.getStore() }: GitRecordsOptions
+    { maxRecords, timeoutMs = READ_TIMEOUT_MS, parsed, signal = readSignal.getStore(), env }: GitRecordsOptions
 ): Promise<GitRecords> {
     return new Promise(resolve => {
         const records: string[] = [];
@@ -212,7 +214,7 @@ export function gitRecords(
         try {
             child = spawn('git', withConfig(args, parsed), {
                 cwd,
-                env: readEnvironment(),
+                env: env ? { ...readEnvironment(), ...env } : readEnvironment(),
                 windowsHide: true,
                 stdio: ['ignore', 'pipe', 'ignore'],
                 signal,

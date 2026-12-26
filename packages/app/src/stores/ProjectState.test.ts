@@ -47,6 +47,42 @@ describe('ProjectState', () => {
         expect(state.cursor).toBe(1001);
     });
 
+    it('keeps unchanged snapshot collections and entities so a chat list does not redraw', async () => {
+        const { state, transport } = await loadedProject();
+        const before = [state.project, state.chats, state.tasks, state.runs, state.statuses, state.labels];
+        let listUpdates = 0;
+        const stop = autorun(() => {
+            [...state.chats.values()];
+            listUpdates++;
+        });
+        try {
+            state.applySnapshot(structuredClone(await transport.getProjectSnapshot(state.id)));
+            expect([state.project, state.chats, state.tasks, state.runs, state.statuses, state.labels]).toEqual(before);
+            expect(state.chats).toBe(before[1]);
+            expect(state.tasks).toBe(before[2]);
+            expect(state.runs).toBe(before[3]);
+            expect(listUpdates).toBe(1);
+        } finally {
+            stop();
+        }
+    });
+
+    it('takes changed and removed chats from a snapshot while retaining other chat objects', async () => {
+        const { state, transport } = await loadedProject();
+        const snapshot = structuredClone(await transport.getProjectSnapshot(state.id));
+        const [changed, removed, kept] = snapshot.chats;
+        const previous = state.chats.get(kept!.id);
+        snapshot.chats = snapshot.chats
+            .filter(chat => chat.id !== removed!.id)
+            .map(chat => (chat.id === changed!.id ? { ...chat, title: 'Changed while disconnected' } : chat));
+
+        state.applySnapshot(snapshot);
+
+        expect(state.chats.get(changed!.id)?.title).toBe('Changed while disconnected');
+        expect(state.chats.has(removed!.id)).toBe(false);
+        expect(state.chats.get(kept!.id)).toBe(previous);
+    });
+
     it('skips an event at or before the snapshot cursor, because the snapshot already holds it', async () => {
         const { state } = await loadedProject();
         const stale = { ...state.tasks.get('t-24')!, title: 'Stale' };

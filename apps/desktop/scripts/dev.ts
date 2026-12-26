@@ -110,7 +110,8 @@ watch(rendererDir, { recursive: true }, () => {
     lastWrite = Date.now();
 });
 
-// Development mode (readable class names, React's own warnings) and unminified, so a rebuild takes a moment.
+// Keep the app's development helpers and readable class names, but run production React in the daily app.
+// CLOWDY_REACT_DEV=1 restores React's development warnings when investigating a component. Neither mode minifies.
 const build = Bun.spawn(
     [
         'node',
@@ -124,7 +125,16 @@ const build = Bun.spawn(
         '--emptyOutDir=false',
         '--minify=false',
     ],
-    { cwd: desktopRoot, env: { ...env, NODE_ENV: 'development' }, stdout: 'pipe', stderr: 'inherit' }
+    {
+        cwd: desktopRoot,
+        env: {
+            ...env,
+            CLOWDY_DEV_RENDERER: '1',
+            NODE_ENV: process.env.CLOWDY_REACT_DEV === '1' ? 'development' : 'production',
+        },
+        stdout: 'pipe',
+        stderr: 'inherit',
+    }
 );
 let builds = 0;
 let firstBuilt!: () => void;

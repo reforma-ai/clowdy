@@ -511,9 +511,9 @@ export class BackendService implements BackendsBridge {
         if (this.#closed) return;
         const activeRemoteId = this.activeRemoteConnectionId();
         if (activeRemoteId === connectionId) {
-            for (const entry of this.#sshDaemons.values()) {
-                await this.#pairSshWithRemote(entry, connectionId).catch(() => undefined);
-            }
+            await Promise.allSettled(
+                [...this.#sshDaemons.values()].map(entry => this.#pairSshWithRemote(entry, connectionId))
+            );
         }
     }
 

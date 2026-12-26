@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { openDatabase } from '../src/db/connection';
 import { writePullRequestHistory } from '../src/db/pullRequests';
 import { CommandError } from '../src/errors';
+import { ForgeBranchReads } from '../src/git/comparisonBranch';
 import { parseRemote } from '../src/git/githubRemote';
 import { PullRequests } from '../src/git/pullRequest';
 import { rollupChecks } from '../src/git/pullRequestRollup';
@@ -1192,8 +1193,67 @@ withStandIn('PullRequests', () => {
             expect(gh.reads()).toHaveLength(1);
 
             now += 2000;
-            await pullRequests.read(place);
+            gh.reply('feature', { body: graphql([node({ title: 'Updated title' })]) });
+            // The first ask past its time is given the new answer, not the old one with a promise of a newer.
+            const next = await pullRequests.read(place);
+            expect(next.isRepository && next.pullRequest?.title).toBe('Updated title');
             expect(gh.reads()).toHaveLength(2);
+
+            // A turn that ended may have opened the pull request a moment ago: its read takes no kept answer.
+            gh.reply('feature', { body: graphql([node({ title: 'Brand new' })]) });
+            const freshRead = await pullRequests.read(place, false, undefined, false, true);
+            expect(freshRead.isRepository && freshRead.pullRequest?.title).toBe('Brand new');
+            expect(gh.reads()).toHaveLength(3);
+        });
+
+        test('ForgeBranchReads drops stale ETag after eviction and retries unconditionally on 304 without cached value', async () => {
+            let clock = 1_000_000;
+            const reads = new ForgeBranchReads(() => clock, 1);
+            const repo: GitHubRepo = { host: 'github.com', owner: 'acme', name: 'app' };
+            const seenEtags: Array<string | undefined> = [];
+
+            // 1. Seed `main` with an ETag.
+            expect(
+                await reads.read(repo, 'main', async (_b, _f, etag) => {
+                    seenEtags.push(etag);
+                    return { value: { protection: 'protected' }, etag: '"e-main"' };
+                })
+            ).toEqual({ protection: 'protected' });
+
+            // 2. Evict `main` from the limit-1 cache by reading `dev`.
+            await reads.read(repo, 'dev', async () => ({ value: { protection: 'unprotected' }, etag: '"e-dev"' }));
+
+            // 3. Re-reading `main` must NOT send the evicted ETag (so it never returns undefined on a 304).
+            expect(
+                await reads.read(repo, 'main', async (_b, _f, etag) => {
+                    seenEtags.push(etag);
+                    if (etag) return { value: undefined, notModified: true };
+                    return { value: { protection: 'protected' }, etag: '"e-main"' };
+                })
+            ).toEqual({ protection: 'protected' });
+            expect(seenEtags).toEqual([undefined, undefined]);
+
+            // 4. Past the time it is held (11 min): ETag is also dropped so it asks unconditionally and never returns undefined.
+            clock += 11 * 60_000;
+            const afterExpiryEtags: Array<string | undefined> = [];
+            expect(
+                await reads.read(repo, 'main', async (_b, _f, etag) => {
+                    afterExpiryEtags.push(etag);
+                    if (etag) return { value: undefined, notModified: true };
+                    return { value: { protection: 'unprotected' }, etag: '"e-main-2"' };
+                })
+            ).toEqual({ protection: 'unprotected' });
+            expect(afterExpiryEtags).toEqual([undefined]);
+
+            // 5. Past its own time (31 s) but still held: asks with the ETag, and a 304 gives the held value.
+            clock += 31_000;
+            const heldEtags: Array<string | undefined> = [];
+            const held = await reads.read(repo, 'main', async (_b, _f, etag) => {
+                heldEtags.push(etag);
+                return { value: undefined, notModified: true };
+            });
+            expect(held).toEqual({ protection: 'unprotected' });
+            expect(heldEtags).toEqual(['"e-main-2"']);
         });
 
         test('asks again when the commit the place is at has changed, and for another branch', async () => {

@@ -20,13 +20,21 @@ function addCard(attributes: Record<string, string> = {}) {
 const angleOf = (card: HTMLElement) => card.getAttribute('data-ring-angle');
 /** The angle in degrees, or `NaN` for none. A timer may fire a few milliseconds late, which is one step more or less than the clock says. */
 const degrees = (card: HTMLElement) => Number.parseFloat(angleOf(card) ?? 'NaN');
-const setVisibility = (state: 'hidden' | 'visible') =>
+const setVisibility = (state: 'hidden' | 'visible') => {
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: state });
+    document.dispatchEvent(new Event('visibilitychange'));
+};
 
 beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(0);
     vi.stubGlobal('CSS', { supports: vi.fn(() => true) });
+    vi.stubGlobal('IntersectionObserver', undefined);
+    vi.spyOn(window, 'matchMedia').mockReturnValue({
+        matches: false,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+    } as unknown as MediaQueryList);
 });
 
 afterEach(() => {
@@ -35,6 +43,7 @@ afterEach(() => {
     for (const card of cards.splice(0)) card.remove();
     Reflect.deleteProperty(document, 'visibilityState');
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
     vi.useRealTimers();
 });
 
@@ -115,6 +124,52 @@ describe('the ring of the composer card', () => {
         vi.advanceTimersByTime(3000);
         expect(angleOf(card)).toBeNull();
         expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('leaves the ring still when reduced motion is requested', () => {
+        vi.spyOn(window, 'matchMedia').mockReturnValue({
+            matches: true,
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+        } as unknown as MediaQueryList);
+        const card = addCard();
+        stop = startComposerRing();
+        vi.advanceTimersByTime(3000);
+        expect(angleOf(card)).toBeNull();
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('pauses rings outside their scrollport and resumes them when visible', () => {
+        let changed!: IntersectionObserverCallback;
+        const observer = { observe: vi.fn(), unobserve: vi.fn(), disconnect: vi.fn() };
+        vi.stubGlobal(
+            'IntersectionObserver',
+            class {
+                constructor(callback: IntersectionObserverCallback) {
+                    changed = callback;
+                }
+                observe = observer.observe;
+                unobserve = observer.unobserve;
+                disconnect = observer.disconnect;
+            }
+        );
+        const card = addCard();
+        stop = startComposerRing();
+        vi.advanceTimersByTime(500);
+        expect(angleOf(card)).toBeNull();
+        changed(
+            [{ target: card, isIntersecting: true } as unknown as IntersectionObserverEntry],
+            observer as unknown as IntersectionObserver
+        );
+        vi.advanceTimersByTime(100);
+        expect(angleOf(card)).not.toBeNull();
+        changed(
+            [{ target: card, isIntersecting: false } as unknown as IntersectionObserverEntry],
+            observer as unknown as IntersectionObserver
+        );
+        const seen = angleOf(card);
+        vi.advanceTimersByTime(1000);
+        expect(angleOf(card)).toBe(seen);
     });
 
     it('does nothing more once stopped', () => {
