@@ -415,7 +415,8 @@ export const CornerMascot = observer(function CornerMascot({ placement }: { plac
         return () => animations.forEach(animation => animation.cancel());
     }, [expression]);
 
-    useSampledAnimation(host, expression);
+    // High load and work start and stop effects of their own within one expression.
+    useSampledAnimation(host, `${expression}:${highLoad}:${working}`);
 
     const blinks = expression === 'curious' || expression === 'waiting';
 

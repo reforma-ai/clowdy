@@ -84,7 +84,18 @@ await evaluate(
 );
 await wait(250);
 await compareGeometry('growth while reading above');
-await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 868, deviceScaleFactor: 1, mobile: false });
+// The block being read stays where it is while the column gets narrower and wider under the reader.
+const reading = await evaluate('window.__layoutBench.anchor()');
+for (const width of [1300, 1200, 1100]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 868, deviceScaleFactor: 1, mobile: false });
+    await wait(400);
+    const now = await evaluate(
+        `(()=>{const b=window.__layoutBench;return b.blocks()[${reading.index}].getBoundingClientRect().top-b.scroll.getBoundingClientRect().top})()`
+    );
+    assert(Math.abs(now - reading.y) <= 3, `reading position at ${width}: ${reading.y} became ${now}`);
+}
+summaries.push({ label: 'reading position through a resize', reading });
+// The blocks are contained again once the width has held still.
 await wait(500);
 await compareGeometry('resized');
 await send('Emulation.clearDeviceMetricsOverride');
