@@ -387,6 +387,29 @@ describe('GitHubGitTransport', () => {
         expect(seen).toEqual([]);
     });
 
+    test('judges the configuration again when the repository changes to the App, however recently its address was read', async () => {
+        // No configuration of the environment's own, as the daemon has it: only then is the address kept.
+        const { GIT_CONFIG_GLOBAL: _, ...env } = environment();
+        const path = checkout('https://github.com/acme/app.git', env);
+        git(path, env, 'config', 'url.https://mirror.example/acme/app.git.insteadOf', `${base}/acme/app.git`);
+        let mode: 'app' | 'native' = 'native';
+        const network = new GitHubGitTransport({
+            modes: { read: () => mode, write: () => {} },
+            tokens: tokens(),
+            directory: join(temp('daemon'), 'github-git'),
+            server: base,
+        });
+        const target = { cwd: path, remote: 'origin' };
+
+        expect(await network.route(target, env)).toMatchObject({ owner: 'acme', name: 'app' });
+
+        mode = 'app';
+        const failure = await network.route(target, env).catch(error => error);
+
+        expect(failure.code).toBe('conflict');
+        expect(failure.message).toContain('insteadOf');
+    });
+
     test('uses none of the person’s credential helpers, askpass, extra headers or environment config, and stores nothing', async () => {
         const stored = join(temp('store'), 'credentials');
         const askpass = join(temp('askpass'), 'askpass.sh');

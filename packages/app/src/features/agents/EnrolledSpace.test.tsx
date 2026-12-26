@@ -1894,6 +1894,7 @@ describe('Enrolled machines in one Space', () => {
         let rejectEnsure!: (error: Error) => void;
         let attempts = 0;
         let provisioned = false;
+        let relayReachable = !desktop;
         const baseSnapshot = await remoteWrapped.getRootSnapshot();
         const remotePath = '/home/build/frontend-checkout';
         const listDirectories = vi.fn(async () => ({
@@ -1915,11 +1916,13 @@ describe('Enrolled machines in one Space', () => {
                 ...(await remoteWrapped.getProjectSnapshot(projectId)),
                 project: baseSnapshot.projects[0]!,
             }),
-            discoverSpaceFolders: async () => ({ folders: [{ folderId: 'bf_1', candidates: [] }] }),
-            getGitCloneTarget: async () => ({
-                folder: '/home/build/Clowdy/projects',
-                path: '/home/build/Clowdy/projects/car-rental',
-            }),
+            placeSpaceFolders: async () => {
+                if (!relayReachable) throw new TransportError('The workspace is currently unavailable', 503);
+                return {
+                    projectId: 'prj_remote',
+                    folders: [{ folderId: 'bf_1', ...(provisioned && { path: remotePath }) }],
+                };
+            },
             attachSpaceFolders: attach,
             listDirectories,
         });
@@ -2027,9 +2030,18 @@ describe('Enrolled machines in one Space', () => {
                 await press(buttonNamed(container, m.desktop_settings_edit_space_folders_action()));
                 const editor = Modal.opened.at(-1)!.windowEl!;
                 const row = () => editor.querySelector('[data-space-folder-id="bf_1"]');
+                const choosePath = m.desktop_settings_project_locate_folder({ name: 'car-rental' });
+                await vi.waitFor(() =>
+                    expect(editor.querySelector('[role="alert"]')?.textContent).toBe(
+                        m.desktop_space_folders_relay_unavailable({ device: 'Build box' })
+                    )
+                );
+                expect({ row: row(), reads: listDirectories.mock.calls.length }).toEqual({ row: null, reads: 0 });
+                relayReachable = true;
+                await press(buttonNamed(editor, m.common_retry()));
                 await vi.waitFor(() => expect(row()?.textContent).toContain('SSH could not verify the Git server'));
                 expect(editor.textContent).toContain('Build box');
-                const locate = buttonNamed(row()!, m.desktop_settings_project_locate_folder({ name: 'car-rental' }))!;
+                const locate = buttonNamed(row()!, choosePath)!;
                 await vi.waitFor(() => expect(locate.disabled).toBe(false));
                 await press(locate);
                 await vi.waitFor(() => expect(Modal.opened.at(-1)?.windowEl?.textContent).toContain(remotePath));
@@ -2057,6 +2069,7 @@ describe('Enrolled machines in one Space', () => {
                                 name: 'car-rental',
                                 git: { url: 'git@github.com:acme/car-rental.git' },
                                 path: remotePath,
+                                create: true,
                             },
                         ],
                     ],

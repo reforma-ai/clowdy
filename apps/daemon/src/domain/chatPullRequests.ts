@@ -113,6 +113,8 @@ export async function listHydratedChatPullRequests(
 ): Promise<ChatPullRequestItem[]> {
     const root = rootChatOf(store, requireChat(store, chatId));
     const links = listChatPullRequestLinks(store.db, root.id).map(link => decorateLink(store, link));
+    const readsByPlace = new Map<string, ReturnType<typeof pullRequests.read>>();
+    const historyByKey = new Map<string, ReturnType<typeof pullRequests.readHistory>>();
 
     return Promise.all(
         links.map(async (link): Promise<ChatPullRequestItem> => {
@@ -136,7 +138,12 @@ export async function listHydratedChatPullRequests(
                         normalizeRepo(candidate.repo) === linkRepo
                     );
                 };
-                const info = await pullRequests.read(place);
+                let readPending = readsByPlace.get(place.path);
+                if (!readPending) {
+                    readPending = pullRequests.read(place);
+                    readsByPlace.set(place.path, readPending);
+                }
+                const info = await readPending;
                 if (!info.isRepository || info.access !== 'ready') return { link, stale: true };
                 if (info.pullRequest && matchesLink(info.pullRequest)) {
                     return { link, pr: info.pullRequest };
@@ -149,7 +156,13 @@ export async function listHydratedChatPullRequests(
                     repo.host.toLowerCase() === linkHost &&
                     normalizeRepo(`${repo.owner}/${repo.name}`) === linkRepo
                 ) {
-                    const history = await pullRequests.readHistory(store, place, link.branch, 'badge');
+                    const historyKey = `${place.path}\0${link.branch}`;
+                    let historyPending = historyByKey.get(historyKey);
+                    if (!historyPending) {
+                        historyPending = pullRequests.readHistory(store, place, link.branch, 'badge');
+                        historyByKey.set(historyKey, historyPending);
+                    }
+                    const history = await historyPending;
                     const matched = history.pullRequests.find(matchesLink);
                     if (matched) {
                         return {
@@ -187,7 +200,7 @@ export async function discoverChatPullRequest(
     }
     if (!existsSync(place.path)) return;
 
-    const info = await pullRequests.read(place);
+    const info = await pullRequests.read(place, false, undefined, false, true);
     if (!info.isRepository || info.access !== 'ready' || !info.pullRequest) return;
 
     const pr = info.pullRequest;

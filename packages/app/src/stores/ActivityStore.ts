@@ -106,6 +106,23 @@ interface PeerActivitySource {
     newChatDrafts: Set<string>;
 }
 
+interface PausedPeerActivity {
+    source: PeerActivitySource;
+    chats: Map<string, ActivityChat>;
+    runs: Map<string, ActivityRun>;
+    composerDrafts: Map<string, ActivityComposerDraft>;
+    newChatDrafts: Map<string, ActivityNewChatDraft>;
+}
+
+function keepEntries<T>(ids: ReadonlySet<string>, entries: ReadonlyMap<string, T>): Map<string, T> {
+    const kept = new Map<string, T>();
+    for (const id of ids) {
+        const entry = entries.get(id);
+        if (entry !== undefined) kept.set(id, entry);
+    }
+    return kept;
+}
+
 /** A compact view of work in every space. The cursor belongs to the root snapshot and feed. */
 export class ActivityStore {
     readonly chats = new Map<string, ActivityChat>();
@@ -126,6 +143,7 @@ export class ActivityStore {
     readonly #primaryComposerDrafts = new Set<string>();
     readonly #primaryNewChatDrafts = new Set<string>();
     readonly #peers = observable.map<string, PeerActivitySource>({}, { deep: false });
+    readonly #pausedPeers = new Map<string, PausedPeerActivity>();
     readonly #unsubscribeDrafts: () => void;
     readonly #unsubscribeFiles: () => void;
     readonly #unsubscribeQuotes: () => void;
@@ -176,9 +194,11 @@ export class ActivityStore {
 
     /** Updates the cached remote composer-draft summary after a local push succeeds. */
     recordRemoteComposerDraft(daemonId: string | undefined, draft: SyncedComposerDraft): void {
-        const targetSet = daemonId ? this.#peers.get(daemonId)?.composerDrafts : this.#primaryComposerDrafts;
+        const paused = daemonId ? this.#pausedPeers.get(daemonId) : undefined;
+        const source = daemonId ? (this.#peers.get(daemonId) ?? paused?.source) : undefined;
+        const targetSet = daemonId ? source?.composerDrafts : this.#primaryComposerDrafts;
         if (syncedComposerDocHasContent(draft.doc) || draft.files.length > 0 || draft.reply !== undefined) {
-            this.remoteComposerDrafts.set(draft.key, {
+            (paused?.composerDrafts ?? this.remoteComposerDrafts).set(draft.key, {
                 projectId: draft.projectId,
                 chatId: draft.chatId,
                 key: draft.key,
@@ -195,12 +215,18 @@ export class ActivityStore {
         this.remoteComposerDrafts.delete(key);
         this.#primaryComposerDrafts.delete(key);
         for (const peer of this.#peers.values()) peer.composerDrafts.delete(key);
+        for (const paused of this.#pausedPeers.values()) {
+            paused.source.composerDrafts.delete(key);
+            paused.composerDrafts.delete(key);
+        }
     }
 
     /** Updates the cached remote new-chat-draft summary after a local push succeeds. */
     recordRemoteNewChatDraft(daemonId: string | undefined, draft: SyncedNewChatDraft): void {
-        const targetSet = daemonId ? this.#peers.get(daemonId)?.newChatDrafts : this.#primaryNewChatDrafts;
-        this.remoteNewChatDrafts.set(draft.id, {
+        const paused = daemonId ? this.#pausedPeers.get(daemonId) : undefined;
+        const source = daemonId ? (this.#peers.get(daemonId) ?? paused?.source) : undefined;
+        const targetSet = daemonId ? source?.newChatDrafts : this.#primaryNewChatDrafts;
+        (paused?.newChatDrafts ?? this.remoteNewChatDrafts).set(draft.id, {
             id: draft.id,
             projectId: draft.projectId,
             title: activityDraftTitle(draft.doc),
@@ -219,6 +245,10 @@ export class ActivityStore {
         this.remoteNewChatDrafts.delete(draftId);
         this.#primaryNewChatDrafts.delete(draftId);
         for (const peer of this.#peers.values()) peer.newChatDrafts.delete(draftId);
+        for (const paused of this.#pausedPeers.values()) {
+            paused.source.newChatDrafts.delete(draftId);
+            paused.newChatDrafts.delete(draftId);
+        }
     }
 
     /** Re-applies cached enrolled-peer read states after `uiProjectIdFor` resolves shared Spaces. */
@@ -232,7 +262,8 @@ export class ActivityStore {
 
     /** Records an updated peer read state returned from `PUT /chat-read` so later rehydration stays current. */
     recordPeerReadState(daemonId: string, projectId: ProjectId, readState: ChatReadState): void {
-        this.#peers.get(daemonId)?.readStates.set(projectId, readState);
+        const source = this.#peers.get(daemonId) ?? this.#pausedPeers.get(daemonId)?.source;
+        source?.readStates.set(projectId, readState);
     }
 
     #uiProjectId(projectId: ProjectId): ProjectId {
@@ -320,8 +351,37 @@ export class ActivityStore {
         );
     }
 
-    /** Removes all activity entries belonging to an enrolled peer (when it disconnects, is revoked, or is replaced). */
+    /** Hides an offline peer's activity while retaining its feed cursor and cached objects for a resumable reconnect. */
+    pausePeer(daemonId: string): void {
+        const source = this.#peers.get(daemonId);
+        if (!source) return;
+        const paused: PausedPeerActivity = {
+            source,
+            chats: keepEntries(source.chats, this.chats),
+            runs: keepEntries(source.runs, this.runs),
+            composerDrafts: keepEntries(source.composerDrafts, this.remoteComposerDrafts),
+            newChatDrafts: keepEntries(source.newChatDrafts, this.remoteNewChatDrafts),
+        };
+        this.dropPeer(daemonId);
+        this.#pausedPeers.set(daemonId, paused);
+    }
+
+    /** Restores the last good view before the feed replays events newer than the retained cursor. */
+    resumePeer(daemonId: string): boolean {
+        const paused = this.#pausedPeers.get(daemonId);
+        if (!paused) return false;
+        this.#pausedPeers.delete(daemonId);
+        this.#peers.set(daemonId, paused.source);
+        for (const [id, chat] of paused.chats) this.chats.set(id, chat);
+        for (const [id, run] of paused.runs) this.runs.set(id, run);
+        for (const [key, draft] of paused.composerDrafts) this.remoteComposerDrafts.set(key, draft);
+        for (const [id, draft] of paused.newChatDrafts) this.remoteNewChatDrafts.set(id, draft);
+        return true;
+    }
+
+    /** Forgets an enrolled peer's visible and paused activity when it is revoked, replaced, or requires a full resync. */
     dropPeer(daemonId: string): void {
+        this.#pausedPeers.delete(daemonId);
         const previous = this.#peers.get(daemonId);
         if (!previous) return;
         for (const id of previous.chats) this.chats.delete(id);
@@ -1006,6 +1066,7 @@ export class ActivityStore {
     }
 
     dispose(): void {
+        this.#pausedPeers.clear();
         this.#unsubscribeDrafts();
         this.#unsubscribeAnnotations();
         this.#unsubscribeFiles();

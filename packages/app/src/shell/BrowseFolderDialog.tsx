@@ -64,7 +64,8 @@ function BrowseFolderForm({ transport, onAdd }: { transport: Transport; onAdd: (
         if (trimmed) void load(trimmed);
     };
 
-    const chosen = selectedPath ?? listing?.path;
+    // A device that cannot list its folders still takes a path the user types.
+    const chosen = selectedPath ?? (error ? pathInput.trim() || undefined : listing?.path);
 
     const submit = () => {
         if (!chosen) return;

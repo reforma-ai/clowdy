@@ -5,6 +5,7 @@ import { attachHorizontalSwipe } from '../../gestures/horizontalSwipe';
 import { swipeDecision } from '../../gestures/swipeTracker';
 import { Unreachable } from '../../shell/Unreachable';
 import { ProjectProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { isFolderMissing } from '../settings/projects/projectView';
 import { AgentList } from './AgentList';
 import { resolveSelection, visibleChats } from './agentTree';
 import { ProjectDots } from './ProjectDots';
@@ -73,7 +74,7 @@ function Preview({
         ui.draft,
         !!ui.checkout
     );
-    const missing = new Set(info?.folders.filter(folder => !folder.exists).map(folder => folder.folderId));
+    const missing = new Set(info?.folders.filter(isFolderMissing).map(folder => folder.folderId));
 
     return (
         <AgentList

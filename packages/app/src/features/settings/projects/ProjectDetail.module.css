@@ -80,6 +80,21 @@
 .reset:focus-visible {
     @ruleset focus-ring;
 }
-.folderDialogHeading {
-    padding-inline-end: var(--spacing-28);
+.folderDevice {
+    --clowdy-select-width: fit-content;
+
+    min-inline-size: 0;
+    max-inline-size: min(45%, 11rem);
+}
+
+.folderDevicePopover {
+    min-inline-size: min(12rem, calc(100vw - var(--spacing-24)));
+}
+
+.sharedName,
+.spaceId {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    min-width: 0;
 }

@@ -14,6 +14,8 @@ export interface FolderRowProps {
     /** The short name `folderNames` gives it among the project's folders. */
     name: string;
     path: string;
+    /** After the name and the Main mark. */
+    mark?: ReactNode;
     spaceFolderId?: string;
     /** The first folder of a project, where its agents work. */
     isMain?: boolean;
@@ -35,6 +37,7 @@ export interface FolderRowProps {
 export function FolderRow({
     name,
     path,
+    mark,
     spaceFolderId,
     isMain = false,
     children,
@@ -48,7 +51,7 @@ export function FolderRow({
             {name}
         </Text>
     );
-    const mark = isMain && (
+    const mainMark = isMain && (
         <Badge size="xs" textValue={m.desktop_settings_folder_main()}>
             {m.desktop_settings_folder_main()}
         </Badge>
@@ -92,6 +95,7 @@ export function FolderRow({
             <div className={styles.text}>
                 <span className={styles.title}>
                     {title}
+                    {mainMark}
                     {mark}
                 </span>
                 {details}

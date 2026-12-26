@@ -12,6 +12,7 @@ import { CommandHotkey, commandHint } from '../../hotkeys';
 import { useRunLabel } from '../../shared';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { openChat, openRun as openRunInAgents } from '../chats/archiveChat';
+import { noMachineReason } from '../spaceFolders/SpaceFolders';
 import { AssigneeProperty } from './AssigneeProperty';
 import { archiveTasks } from './archiveActions';
 import { archiveWording, openWork } from './archiveRules';
@@ -114,7 +115,7 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
             : project.backendOnly &&
                 (directoryLoaded || machineChoices.length > 0) &&
                 !machineChoices.some(c => c.online && c.status !== 'revoked')
-              ? m.desktop_workspace_no_machine_is_available_for_this_space_yet()
+              ? noMachineReason(root, project.id)
               : undefined
         : undefined;
     const blocked = whyNotStart ?? startBlockedReason(taskRuns, labelOf);

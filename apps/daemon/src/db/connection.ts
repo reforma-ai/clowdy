@@ -1,5 +1,15 @@
 import { Database } from 'bun:sqlite';
-import { mkdirSync, readdirSync, rmSync } from 'node:fs';
+import {
+    closeSync,
+    constants,
+    copyFileSync,
+    fsyncSync,
+    mkdirSync,
+    openSync,
+    readdirSync,
+    rmSync,
+    writeSync,
+} from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
 import { MIGRATIONS } from './migrations';
@@ -63,7 +73,7 @@ function migrate(db: Database, migrations: Migration[], path: string): void {
         backup = `${path}.bak-v${current}`;
 
         rmSync(backup, { force: true });
-        db.run(`VACUUM INTO '${backup.replaceAll("'", "''")}'`);
+        backUp(db, path, backup);
     }
 
     for (const migration of pending) {
@@ -90,6 +100,34 @@ function migrate(db: Database, migrations: Migration[], path: string): void {
     }
 
     if (path !== MEMORY) pruneMigrationBackups(path, backup);
+}
+
+/**
+ * Copies the database to `backup` before anything migrates it. The WAL goes into the file first, so the file alone is the whole database, and nothing else has it open (the daemon holds the
+ * lock of its data folder). A file system that can clone shares the pages (APFS, Btrfs, XFS) and answers at once whatever the size; any other makes a plain copy. `VACUUM INTO` rewrote every
+ * page instead: 17 s for 2.4 GB, longer than the 15 s the app gives a daemon to start. It stays for a WAL that cannot be emptied.
+ */
+function backUp(db: Database, path: string, backup: string): void {
+    const { busy } = db.query('PRAGMA wal_checkpoint(TRUNCATE)').get() as { busy: number };
+
+    if (busy !== 0) {
+        db.run(`VACUUM INTO '${backup.replaceAll("'", "''")}'`);
+
+        return;
+    }
+
+    copyFileSync(path, backup, constants.COPYFILE_FICLONE);
+
+    const file = openSync(backup, 'r+');
+
+    try {
+        // The journal mode is part of the header (bytes 18 and 19, 2 for WAL and 1 for none): a copy marked WAL cannot be opened read-only without the files beside it.
+        writeSync(file, Uint8Array.of(1, 1), 0, 2, 18);
+        // The copy has to outlive a power cut in the middle of the migration it is there for.
+        fsyncSync(file);
+    } finally {
+        closeSync(file);
+    }
 }
 
 /** Deletes every `<path>.bak-v<version>` except `keep`, or except the newest version when `keep` was not written this open. */

@@ -244,7 +244,11 @@ describe('the corner at the top of the rail', () => {
         );
         const previous = Object.getOwnPropertyDescriptor(SVGElement.prototype, 'animate');
         const animate = vi.fn();
-        const media = vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: false } as MediaQueryList);
+        const media = vi.spyOn(window, 'matchMedia').mockReturnValue({
+            matches: false,
+            addEventListener: () => {},
+            removeEventListener: () => {},
+        } as unknown as MediaQueryList);
         Object.defineProperty(SVGElement.prototype, 'animate', { configurable: true, value: animate });
         try {
             await draw(<Rail />);

@@ -17,6 +17,7 @@ import { upsertRun } from '../src/db/runs';
 import { getWorkflowRun } from '../src/db/workflowRuns';
 import { chatsOfWorkspace, insertWorkspace, listWorkspacesOfProject } from '../src/db/workspaces';
 import { createChat } from '../src/domain/chats';
+import { removedTreesDeleted } from '../src/domain/removedTrees';
 import { saveWorkflowCall, saveWorkflowRun } from '../src/domain/workflowRuns';
 import { isBeingRemoved } from '../src/domain/workspaceRemoval';
 import { exclusive, pathKey } from '../src/domain/workspaces';
@@ -28,6 +29,7 @@ import {
     latch,
     makeRepo,
     REAL_GIT,
+    removeThroughGit,
     ScriptEngine,
     scriptEngines,
     startHarness,
@@ -937,6 +939,7 @@ describe('workspace.remove', () => {
             });
             expect(existsSync(path)).toBe(false);
             expect(hasBranch(branch!)).toBe(false);
+            await removedTreesDeleted(h.store);
             expect(readdirSync(target)).toEqual([]);
         });
 
@@ -1172,6 +1175,7 @@ describe('explicit worktree disposition', () => {
             git(path, 'add', 'locked');
             git(path, 'commit', '-qm', 'A folder');
             chmodSync(folder, 0o555);
+            removeThroughGit(h.config);
             try {
                 expect(await remove(path, { chatDisposition: disposition, deleteBranch: true })).toMatchObject({
                     ok: false,

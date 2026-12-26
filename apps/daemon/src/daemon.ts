@@ -1,3 +1,4 @@
+import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { isTerminalRunStatus, PROTOCOL_VERSION } from '@clowdy/protocol';
 
@@ -13,11 +14,13 @@ import { createWorkerTunnelHandler } from './backend/worker/tunnel';
 import { BackendWorker, machinePlatform } from './backend/worker/worker';
 import { BrowserBroker } from './browser/broker';
 import { installShimOrWarn } from './cli/shim';
+import { Checkpointer } from './db/checkpointer';
 import { openDatabase } from './db/connection';
 import { getPersonalProject, listProjects } from './db/projects';
 import { discoverChatPullRequest } from './domain/chatPullRequests';
 import { ensurePersonalProject } from './domain/projects';
-import { assertWorkspaceAvailable } from './domain/workspaces';
+import { deleteRemovedTrees, recoverRemovedTrees, stopDeletingTrees } from './domain/removedTrees';
+import { reserveClone } from './domain/workspaces';
 import { createEngines } from './engine';
 import { AgentRegistry } from './engine/acp/registry';
 import { FilesService } from './files/service';
@@ -33,6 +36,7 @@ import { CommitMessages } from './git/message';
 import { CreatePullRequests as NativeCreatePullRequests } from './git/nativeCreatePullRequest';
 import { GitPublish as NativeGitPublish } from './git/nativePublish';
 import { PullRequests as NativePullRequests } from './git/nativePullRequest';
+import { setPrivateIndexDir } from './git/privateIndex';
 import { PullRequests } from './git/pullRequest';
 import { GitRemote } from './git/remote';
 import { treeReadsAfterRest } from './git/state';
@@ -160,6 +164,11 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
     try {
         const startedAt = Date.now();
         const store = new Store(openDatabase(join(config.dataDir, 'clowdy.db')));
+        const checkpointer = new Checkpointer(store.db);
+        // The copies of a daemon before this one are never read again (`git/privateIndex.ts` knows them only in memory), and some are of worktrees that are gone.
+        const gitIndexes = join(config.dataDir, 'git-indexes');
+        rmSync(gitIndexes, { recursive: true, force: true });
+        setPrivateIndexDir(gitIndexes);
         // Before the engines: runs read `config.systemSkillsDir` when they start.
         const skills = new SkillsService(store, config);
         const agents =
@@ -205,7 +214,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 providers: agents.providerDeclarations(),
             });
         const chatTitles = new ChatTitles({ store, agents, generation: textGeneration });
-        const eventLog = new EventLogPruner(store, options.eventLog);
+        const eventLog = new EventLogPruner(store, { checkpointer, ...options.eventLog });
         // A turn asks for its tools when it starts, by which time the thread service below exists.
         // The one GitHub App connection: the only holder of the user's GitHub token, which reaches built-in source control operations through a callback and nothing else.
         const githubApp =
@@ -442,7 +451,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 projectsDir: config.projectsDir,
                 environment: gitEnvironment,
                 network: gitNetwork,
-                assertAvailable: path => assertWorkspaceAvailable(store, path),
+                reserve: (path, options) => reserveClone(store, path, options),
             }),
             gitBranchMerge: new GitBranchMerge({
                 store,
@@ -527,13 +536,19 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 skills.stop();
                 mcp.stop();
                 closeWorkerStore(config.dataDir);
+                await stopDeletingTrees(store);
+                await checkpointer.stop();
                 store.db.close();
                 removeInfo?.();
                 releaseLock();
             })());
 
         undo = stop;
+        store.committed = () => checkpointer.schedule();
+        checkpointer.start();
 
+        // Before anything may start in a worktree whose removal a crash cut short.
+        await recoverRemovedTrees(store);
         await runs.recover();
         attachments.sweep();
         // Before the watchers, so the personal space is watched like any project.
@@ -579,6 +594,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         if (options.prTriage !== false) prTriage.start();
         // Not on the start path: the first sweep waits, and each chunk yields to the event loop.
         eventLog.start();
+        deleteRemovedTrees(store);
         // The machine role: one outgoing connection to each backend this machine is paired with.
         if (machinePlatform()) {
             const workerStore = workerStoreFor(config.dataDir);

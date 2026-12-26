@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { interactiveClientFrameSchema, interactiveError } from './interactive';
+import { interactiveClientFrameSchema, interactiveError, isSlowRead } from './interactive';
 
 const request = { v: 1, type: 'request', id: 'r1', lane: 'interactive', method: 'GET', path: '/v1/snapshot' };
 
@@ -34,6 +34,45 @@ describe('interactiveClientFrameSchema', () => {
         ['a negative cursor', { v: 1, type: 'subscribe', id: 's', cursor: -1 }],
     ])('refuses %s', (_name, frame) => {
         expect(interactiveClientFrameSchema.safeParse(frame).success).toBe(false);
+    });
+});
+
+describe('isSlowRead', () => {
+    it.each([
+        '/v1/projects/p/worktrees',
+        '/v1/projects/p/worktree-removal-options',
+        '/v1/projects/p/git',
+        '/v1/projects/p/git/pull-request',
+        '/v1/projects/p/git/pull-requests',
+        '/v1/projects/p/git/github-access',
+        '/v1/projects/p/chats/c/pull-requests',
+        '/v1/github',
+        '/v1/github/app',
+        '/v1/gitlab',
+        '/v1/git/github/account',
+        '/v1/git/gitlab/account',
+        '/v1/skills/briefback/update',
+    ])('names %s', path => {
+        expect(isSlowRead('GET', path)).toBe(true);
+        expect(isSlowRead('POST', path)).toBe(false);
+    });
+
+    it.each([
+        '/v1/servers',
+        '/v1/skills',
+        '/v1/skills/briefback',
+        '/v1/agents',
+        '/v1/agents/claude/models',
+        '/v1/mcp',
+        '/v1/projects/info',
+        '/v1/projects/p/git/head',
+        '/v1/projects/worktrees/files',
+        '/v1/projects/p/snapshot',
+    ])('leaves out %s', path => expect(isSlowRead('GET', path)).toBe(false));
+
+    it('names a models read only when it starts the agent', () => {
+        expect(isSlowRead('GET', '/v1/agents/claude/models', '?probe=1')).toBe(true);
+        expect(isSlowRead('GET', '/v1/agents/claude/models', '?probe=0')).toBe(false);
     });
 });
 

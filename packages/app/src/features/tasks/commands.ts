@@ -6,6 +6,7 @@ import * as m from '@clowdy/i18n/messages';
 import { displayError } from '../../shared/i18nDaemon';
 import { isProvisionalId } from '../backends/backendOutbox';
 import { resolveBackendFolderId } from '../backends/spaceSync';
+import { noMachineReason } from '../spaceFolders/SpaceFolders';
 
 import type { CommandResult, Task, TaskId } from '@clowdy/protocol';
 import type { CommandInput } from '../../daemon/transport';
@@ -73,7 +74,17 @@ export function startTask(
     ui: ProjectUi,
     taskId: TaskId,
     root?: Pick<RootStore, 'spaceMachineChoices' | 'backends'> &
-        Partial<Pick<RootStore, 'ensureSpaceMachine' | 'ensureEnrolledSpace' | 'openEnrolledDaemon'>>
+        Partial<
+            Pick<
+                RootStore,
+                | 'ensureSpaceMachine'
+                | 'ensureEnrolledSpace'
+                | 'openEnrolledDaemon'
+                | 'spaceForUiProject'
+                | 'transport'
+                | 'cloudOnly'
+            >
+        >
 ): boolean {
     const task = project.tasks.get(taskId);
 
@@ -120,7 +131,7 @@ export function startTask(
             if (!ready) {
                 toast.error({
                     get message() {
-                        return m.desktop_conversation_no_machine_is_available_for_this_space_yet();
+                        return noMachineReason(root, project.id);
                     },
                 });
                 return false;

@@ -161,6 +161,7 @@ export class WorkspaceConnection {
     #server?: Server;
     #address?: DaemonAddress;
     #target?: BackendTarget;
+    #targetIncompatible = false;
     #direct?: DaemonAddress;
     #timer?: ReturnType<typeof setTimeout>;
     #offlineAttempts = 0;
@@ -283,32 +284,34 @@ export class WorkspaceConnection {
             authorization: `Bearer ${direct.token}`,
             [PROTOCOL_HEADER]: String(PROTOCOL_VERSION),
         };
-        const health = await probeLoopbackJson({
-            host,
-            port,
-            path: '/v1/health',
-            headers,
-            timeoutMs: DIRECT_PROBE_TIMEOUT_MS,
-            signal: this.#abort.signal,
-            maxBytes: DIRECT_PROBE_MAX_BYTES,
-            acceptStatus: status => status >= 200 && status < 300,
-        });
+        // Both reads must pass before using the route; neither response is needed to issue the other.
+        const [health, auth] = await Promise.all([
+            probeLoopbackJson({
+                host,
+                port,
+                path: '/v1/health',
+                headers,
+                timeoutMs: DIRECT_PROBE_TIMEOUT_MS,
+                signal: this.#abort.signal,
+                maxBytes: DIRECT_PROBE_MAX_BYTES,
+                acceptStatus: status => status >= 200 && status < 300,
+            }),
+            // Health is public: the bearer and worker membership still need their own authenticated read.
+            probeLoopbackJson({
+                host,
+                port,
+                path: '/v1/backend-worker',
+                headers,
+                timeoutMs: DIRECT_PROBE_TIMEOUT_MS,
+                signal: this.#abort.signal,
+                maxBytes: DIRECT_AUTH_PROBE_MAX_BYTES,
+                acceptStatus: status => status >= 200 && status < 300,
+            }),
+        ]);
         if (!health || health.ok !== true) return undefined;
         if (health.protocol !== undefined && health.protocol !== PROTOCOL_VERSION) return undefined;
         if (typeof health.machineId === 'string' && health.machineId !== this.#selection.machineId) return undefined;
         if (typeof health.backendId === 'string' && health.backendId !== this.#selection.backendId) return undefined;
-
-        // `/v1/health` is open on the daemon and skips bearer auth; verify the bearer token (and worker membership when returned).
-        const auth = await probeLoopbackJson({
-            host,
-            port,
-            path: '/v1/backend-worker',
-            headers,
-            timeoutMs: DIRECT_PROBE_TIMEOUT_MS,
-            signal: this.#abort.signal,
-            maxBytes: DIRECT_AUTH_PROBE_MAX_BYTES,
-            acceptStatus: status => status >= 200 && status < 300,
-        });
         if (!auth) return undefined;
         if (Array.isArray(auth.memberships)) {
             const matched = auth.memberships.some(
@@ -414,6 +417,7 @@ export class WorkspaceConnection {
         nextDirect: DaemonAddress | undefined
     ): void {
         if (this.#stopped) return;
+        this.#targetIncompatible = targetOutcome.kind === 'unavailable' && targetOutcome.reason === 'incompatible';
 
         // Access revocation or machine removal on the backend fails closed across all routes.
         if (targetOutcome.kind === 'unavailable' && targetOutcome.reason === 'revoked') {
@@ -520,6 +524,7 @@ export class WorkspaceConnection {
 
     #lose(status: 'offline' | 'revoked' | 'incompatible'): void {
         this.#target = undefined;
+        this.#targetIncompatible = status === 'incompatible';
         this.#direct = undefined;
         this.#operations = new Set();
         if (status !== 'incompatible') this.#capabilities = undefined;
@@ -610,17 +615,47 @@ export class WorkspaceConnection {
         }
         const spaceFolderSetup = isBackendWorkspaceSpaceFolderOperation(route.operation);
         // These operations need the backend's current Space authorization as well as the machine owner credential.
-        const direct = spaceFolderSetup ? undefined : this.#direct;
-        const target = this.#target;
-        if (!direct && !target) {
-            sendFailure(res, 503, 'unavailable', 'The workspace is currently unavailable');
+        if (
+            spaceFolderSetup &&
+            this.#status !== 'revoked' &&
+            (!this.#target || !this.#capabilities || !this.#operations.has(route.operation))
+        ) {
+            await (this.#maintenance ?? this.#opening ?? this.#revalidate());
+            if (res.destroyed || this.#stopped) return;
+        }
+        if (spaceFolderSetup && this.#status === 'revoked') {
+            sendFailure(res, 403, 'unauthorized', 'Access to this device was revoked');
             return;
         }
+        const direct = spaceFolderSetup ? undefined : this.#direct;
+        const target = this.#target;
         const viaDirect = direct !== undefined;
-        if (!viaDirect && (!this.#operations.has(route.operation) || (spaceFolderSetup && !this.#capabilities))) {
-            sendFailure(res, 501, 'unavailable', 'This workspace does not support this operation', {
-                reason: 'unsupported',
-            });
+        const unsupportedSpaceFolderSetup =
+            spaceFolderSetup && (this.#targetIncompatible || (target && !this.#capabilities));
+        if (unsupportedSpaceFolderSetup || (!viaDirect && target && !this.#operations.has(route.operation))) {
+            sendFailure(
+                res,
+                501,
+                'unavailable',
+                spaceFolderSetup
+                    ? 'This device does not support folder setup'
+                    : 'This workspace does not support this operation',
+                {
+                    reason: 'unsupported',
+                }
+            );
+            return;
+        }
+        if (!direct && !target) {
+            sendFailure(
+                res,
+                503,
+                'unavailable',
+                spaceFolderSetup
+                    ? 'The Cloud connection for folder setup is unavailable'
+                    : 'The workspace is currently unavailable',
+                spaceFolderSetup ? { reason: 'device_unavailable' } : undefined
+            );
             return;
         }
         const persistent = route.transport === 'sse';

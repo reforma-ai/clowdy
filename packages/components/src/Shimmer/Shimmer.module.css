@@ -175,3 +175,10 @@
         --shimmer-ball-y: 42%;
     }
 }
+
+@media (prefers-reduced-motion: reduce) {
+    .root,
+    .block::after {
+        animation: none;
+    }
+}

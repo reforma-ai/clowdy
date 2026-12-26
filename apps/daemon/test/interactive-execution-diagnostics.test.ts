@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
+import { isSlowRead } from '@clowdy/protocol';
 
 import { HttpTransport } from '../../../packages/app/src/daemon/httpTransport';
-import { InteractiveSession } from '../src/http/interactive-session';
+import { InteractiveSession, SlowReadGate } from '../src/http/interactive-session';
 
 import type {
     GitChanges,
@@ -14,7 +15,7 @@ import type {
 import type { CommunicationStatus } from '../../../packages/app/src/daemon/transport';
 import type { InteractiveHost } from '../src/http/interactive-session';
 
-function controlledServer(host: Pick<InteractiveHost, 'dispatch' | 'limits'>) {
+function controlledServer(host: Pick<InteractiveHost, 'dispatch' | 'limits' | 'slow'>) {
     return Bun.serve<{ session: InteractiveSession }>({
         port: 0,
         fetch(request, server) {
@@ -137,7 +138,8 @@ test('a full metadata lane cannot delay source control, and a full provider lane
     const provider = Promise.withResolvers<void>();
     const providerEntered = Promise.withResolvers<void>();
     const server = controlledServer({
-        limits: { maxBackground: 1 },
+        limits: { maxBackground: 1, maxSlow: 1 },
+        slow: { is: isSlowRead, gate: new SlowReadGate(1) },
         dispatch: async request => {
             const path = new URL(request.url).pathname;
             if (path === '/v1/projects/info') {

@@ -565,28 +565,36 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         });
         expect(container.textContent).toContain('Show archived');
 
-        const configureReforma = Array.from(container.querySelectorAll('button')).find(
-            btn => btn.getAttribute('aria-label') === 'Configure Reforma on Clowdy Cloud'
-        );
+        const spaceRow = (name: string) =>
+            [...container.querySelectorAll<HTMLElement>('[data-project-id]')].find(row =>
+                row.textContent?.startsWith(name)
+            );
+        expect(spaceRow('Legacy')).toBeUndefined();
+        const configureReforma = spaceRow('Reforma');
         await act(async () => {
             configureReforma!.click();
             await flush();
         });
-        expect(container.textContent).toContain('Move this Space and its board to another Organization you administer');
+        const rowTitles = () => [...container.querySelectorAll('h2')].map(title => title.textContent);
+        expect(container.textContent).toContain(m.desktop_space_organization_description());
+        // One page: every section once.
+        await vi.waitFor(() => expect(rowTitles()).toContain(m.desktop_settings_copy_ai_members()));
+        expect(rowTitles()).toEqual([...new Set(rowTitles())]);
+        expect(container.textContent).toContain(m.web_archive_space());
+        // It has no project on a computer to remove.
+        expect(container.textContent).not.toContain(m.desktop_settings_copy_remove_space());
 
         await act(async () => {
             root.ui.setSettingsProject(null);
             await flush();
         });
 
-        const openPersonal = Array.from(container.querySelectorAll('button')).find(
-            btn => btn.getAttribute('aria-label') === 'Configure Personal on Clowdy Cloud'
-        );
+        const openPersonal = spaceRow('Personal');
         await act(async () => {
             openPersonal!.click();
             await flush();
         });
-        expect(container.textContent).not.toContain('Move this Space and its board');
+        expect(container.textContent).not.toContain(m.desktop_space_organization_description());
     });
 
     it('exposes Cloud Settings (Account + Organization) on Desktop via /v1/* and supports targeted email invites', async () => {

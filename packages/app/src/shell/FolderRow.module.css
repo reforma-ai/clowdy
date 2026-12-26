@@ -43,6 +43,11 @@
     gap: var(--spacing-xs);
 }
 
+/* What a folder needs stands at the edge of the row, also while the buttons that show on hover are hidden. */
+.actions [data-folder-setup] {
+    order: 1;
+}
+
 /* The row is the drag handle. These stay a pointer, or a grab cursor sits on Remove and Open in GitHub. */
 .row .actions :is(button, a) {
     cursor: pointer;
@@ -50,7 +55,7 @@
 
 @media (hover: hover) {
     .row[data-reveal-folder-actions]:not(:hover, :has(:focus-visible))
-        :is([data-folder-remote], [data-folder-rename], [data-folder-remove]) {
+        :is([data-folder-locate], [data-folder-remote], [data-folder-rename], [data-folder-remove]) {
         opacity: 0;
         pointer-events: none;
     }

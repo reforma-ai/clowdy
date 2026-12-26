@@ -12,6 +12,7 @@ import {
     latch,
     makeRepo,
     REAL_GIT,
+    removeThroughGit,
     ScriptEngine,
     scriptEngines,
     startHarness,
@@ -553,7 +554,7 @@ describe('chat.delete with removeWorkspace', () => {
             return;
         }
 
-        const { engine, repo, start, send, removal, remove, refusal, exists, chatOf, runOf } = await setup();
+        const { h, engine, repo, start, send, removal, remove, refusal, exists, chatOf, runOf } = await setup();
         const chat = await start();
         const { path, branch } = chat.workspace!;
         const folder = join(path, 'locked');
@@ -567,6 +568,7 @@ describe('chat.delete with removeWorkspace', () => {
 
         // The files of a folder that cannot be written to cannot be deleted: git has forgotten the worktree by then and stops half way.
         chmodSync(folder, 0o555);
+        removeThroughGit(h.config);
 
         try {
             const result = await remove(chat);

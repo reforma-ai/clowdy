@@ -143,6 +143,8 @@ import type {
     WorkerSpaceFolderAttachResult,
     WorkerSpaceFolderDiscoveryRequest,
     WorkerSpaceFolderDiscoveryResult,
+    WorkerSpaceFolderPlaceRequest,
+    WorkerSpaceFolderPlaceResult,
     WorkspaceId,
 } from '@clowdy/protocol';
 import type { TerminalStream, TerminalStreamHandlers } from './terminalStream';
@@ -346,7 +348,7 @@ export class HttpTransport implements Transport {
     readonly #unavailableWatches = new Set<symbol>();
     readonly #watchTimers = new Map<symbol, ReturnType<typeof setTimeout>>();
     /** The bodies of the shared reads under way, by route (`#shared`). */
-    readonly #underWay = new Map<string, Promise<unknown>>();
+    readonly #underWay = new Map<string, { answer: Promise<unknown>; taken: boolean }>();
     #omitTasksSupported = true;
     readonly #foreground: InteractiveSocket;
     readonly #background: InteractiveSocket;
@@ -1616,6 +1618,11 @@ export class HttpTransport implements Transport {
         return this.#write(ROUTES.backendWorkerSpaceFoldersAttach, request);
     }
 
+    async placeSpaceFolders(request: WorkerSpaceFolderPlaceRequest): Promise<WorkerSpaceFolderPlaceResult> {
+        this.#requireSpaceFolderSetup();
+        return this.#write(ROUTES.backendWorkerSpaceFoldersPlace, request);
+    }
+
     #requireSpaceFolderSetup(): void {
         if (!this.capabilities.localFilesystem && !this.#enrolled && this.#channel.kind !== 'cloud-web') {
             throw new TransportError(
@@ -1853,19 +1860,25 @@ export class HttpTransport implements Transport {
         return signal ? this.#rpc('GET', route, { signal }) : this.#shared(route);
     }
 
-    /** Share in-flight reads, giving each caller its own mutable decoded copy. */
+    /** Share in-flight reads, giving each caller its own mutable decoded copy. The copy is only made for the second caller on: a big answer takes longer to copy than to parse. */
     #shared<T>(route: string): Promise<T> {
         let read = this.#underWay.get(route);
         if (!read) {
-            read = this.#rpc('GET', route);
-            this.#underWay.set(route, read);
-            const pending = read;
+            const pending = { answer: this.#rpc<unknown>('GET', route), taken: false };
+            read = pending;
+            this.#underWay.set(route, pending);
             const forget = () => {
                 if (this.#underWay.get(route) === pending) this.#underWay.delete(route);
             };
-            void read.then(forget, forget);
+            void pending.answer.then(forget, forget);
         }
-        return read.then(body => structuredClone(body) as T);
+        const shared = read;
+        return shared.answer.then(body => {
+            // Everyone who joined is answered before any of them goes on, so the one that takes the original cannot change it under a copy.
+            if (shared.taken) return structuredClone(body) as T;
+            shared.taken = true;
+            return body as T;
+        });
     }
 
     #write<T>(route: string, body: unknown, signal?: AbortSignal): Promise<T> {

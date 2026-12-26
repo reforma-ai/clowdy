@@ -1,11 +1,15 @@
 import * as m from '@clowdy/i18n/messages';
-import { makeAutoObservable, observableRef, runInAction } from 'mobx';
+import { folderNames } from '@clowdy/protocol';
+import { makeAutoObservable, observableRef, runInAction, when } from 'mobx';
 
-import { type CloneFailure, CloneJob, reasonOf } from '../../shell/cloneJob';
+import { type CloneFailure, reasonOf } from '../../shell/cloneJob';
 import { pairThisComputer } from '../backends/backendActions';
 import { isConnected } from '../backends/backendsView';
+import { portableGitUrl } from '../backends/spaceSync';
+import { projectsInfoOf } from '../openWith/projectsInfoStore';
+import { placementFailure } from './SpaceFolders';
 
-import type { BackendFolder, GitCloneTarget, WorkerSpaceFolderAttachRequest } from '@clowdy/protocol';
+import type { BackendFolder, WorkerSpaceFolderPlace } from '@clowdy/protocol';
 import type { BackendConnection } from '../../bridge/backends';
 import type { RootStore } from '../../stores/RootStore';
 
@@ -15,31 +19,29 @@ export function spaceFolderSetupAccount(connection: BackendConnection): string {
 
 export interface FolderSetupRow {
     folder: BackendFolder;
+    /** Where it is on the device; absent for a folder the user took out of the Space there. */
     path?: string;
-    linked: boolean;
+    origin?: WorkerSpaceFolderPlace['origin'];
+    /** The copies of its repository on the device, when there are several to choose from. */
     candidates: string[];
-    destination: string;
-    target?: GitCloneTarget;
-    targetError?: string;
     failure?: CloneFailure;
-    job?: CloneJob;
 }
 
-/** One opened Space and account. Local paths never go to the backend's folder catalog. */
+/**
+ * The folders of one Space on one device, for the window that edits them. Opening it gives every folder a place (`placeSpaceFolders`), so each row has a path from the start and a
+ * change of one is saved as it is made. Local paths never go to the backend's folder catalog.
+ */
 export class SpaceFolderSetup {
     rows: FolderSetupRow[] = [];
     status: 'loading' | 'ready' | 'failed' = 'loading';
     error = '';
-    discovering = false;
+    /** This computer is not a machine of the account, so its folders have no place until the user connects it. */
+    unpaired = false;
+    pairing = false;
+    /** A folder is being moved or added. */
     busy = false;
-    attaching = false;
-    private checkedDevice = false;
     private stopped = false;
-    private discovery?: AbortController;
-    private targets?: AbortController;
-    private activeJob?: CloneJob;
-    private operation = 0;
-    private catalogRead = 0;
+    private read = 0;
     private readonly account: string;
     private readonly followsSelection: boolean;
 
@@ -55,17 +57,9 @@ export class SpaceFolderSetup {
     ) {
         this.account = spaceFolderSetupAccount(connection);
         this.followsSelection = this.isSelectedSpace();
-        makeAutoObservable<this, 'root' | 'connection' | 'transport' | 'discovery' | 'targets' | 'activeJob'>(
+        makeAutoObservable<this, 'root' | 'connection' | 'transport'>(
             this,
-            {
-                root: false,
-                connection: false,
-                transport: false,
-                discovery: false,
-                targets: false,
-                activeJob: false,
-                rows: observableRef,
-            },
+            { root: false, connection: false, transport: false, rows: observableRef },
             { autoBind: true }
         );
     }
@@ -93,277 +87,200 @@ export class SpaceFolderSetup {
         );
     }
 
+    private request<T>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path = '', body?: unknown): Promise<T> {
+        return this.root.backends!.request<T>(
+            this.connection.id,
+            method,
+            `/v1/spaces/${encodeURIComponent(this.spaceId)}/folders${path}`,
+            body
+        );
+    }
+
     private update(id: string, patch: Partial<FolderSetupRow>): void {
         this.rows = this.rows.map(row => (row.folder.id === id ? { ...row, ...patch } : row));
     }
 
-    get canAttach(): boolean {
-        return Boolean(this.transport.isLocal) || this.checkedDevice;
-    }
-
-    chooseCandidate(id: string, path: string): void {
-        const row = this.rows.find(item => item.folder.id === id);
-        if (this.isCurrent() && !this.busy && row && !row.linked && row.candidates.includes(path)) {
-            this.update(id, { path, failure: undefined });
-        }
-    }
-
+    /** Reads the folders of the Space and where each is on the device. A change made meanwhile makes what was read out of date, so it is read again. */
     async load(): Promise<void> {
-        if (!this.isCurrent() || this.busy) return;
-        const read = ++this.catalogRead;
-        this.status = 'loading';
+        if (!this.isCurrent()) return;
+        const read = ++this.read;
+        const isLatest = () => this.isCurrent() && read === this.read;
         this.error = '';
-        this.discovery?.abort();
-        this.targets?.abort();
         try {
-            const folders = await this.root.backends!.request<BackendFolder[]>(
-                this.connection.id,
-                'GET',
-                `/v1/spaces/${encodeURIComponent(this.spaceId)}/folders`
-            );
-            if (!this.isCurrent() || read !== this.catalogRead) return;
+            const folders = await this.request<BackendFolder[]>('GET');
+            if (!isLatest()) return;
             if (!Array.isArray(folders) || folders.some(folder => folder.spaceId !== this.spaceId)) {
                 throw new Error(m.desktop_space_folders_read_failed());
             }
+            const { backends } = this.root;
+            if (this.transport.isLocal) await backends!.refreshWorker();
+            if (!isLatest()) return;
+            const unpaired =
+                Boolean(this.transport.isLocal) &&
+                !backends!.worker.memberships.some(
+                    item => item.backendId === this.backendId && item.url === this.connection.url
+                );
+            const places =
+                unpaired || !folders.length
+                    ? []
+                    : (
+                          await this.root.placeSpaceFolders(
+                              {
+                                  backendId: this.backendId,
+                                  spaceId: this.spaceId,
+                                  spaceName: this.spaceName,
+                                  folders: folders.map(({ id, name, git }) => ({
+                                      id,
+                                      name,
+                                      git: git && { url: git.url },
+                                  })),
+                              },
+                              this.daemonId
+                          )
+                      ).folders;
+            if (!isLatest()) return;
+            this.refreshInfo();
             runInAction(() => {
-                this.rows = folders.map(folder => ({
-                    folder,
-                    linked: false,
-                    candidates: [],
-                    destination: '',
-                }));
+                this.unpaired = unpaired;
+                this.rows = folders.map(folder => {
+                    const place = places.find(item => item.folderId === folder.id);
+                    const failure = this.rows.find(row => row.folder.id === folder.id)?.failure;
+                    return {
+                        folder,
+                        path: place?.path,
+                        origin: place?.origin,
+                        candidates: place?.candidates ?? [],
+                        ...(failure && { failure }),
+                    };
+                });
                 this.status = 'ready';
             });
-            if (this.transport.isLocal) await this.root.backends!.refreshWorker();
-            if (!this.isCurrent() || read !== this.catalogRead) return;
-            await this.find(false);
-            await this.refreshTargets();
         } catch (error) {
-            if (!this.isCurrent() || read !== this.catalogRead) return;
+            if (!isLatest()) return;
             runInAction(() => {
                 this.status = 'failed';
-                this.error = reasonOf(error).message;
+                this.error = placementFailure(this.root, error, this.daemonId);
             });
         }
     }
 
-    async find(pair = true): Promise<void> {
-        if (!this.isCurrent() || this.busy || this.status !== 'ready') return;
-        this.discovery?.abort();
-        const controller = new AbortController();
-        this.discovery = controller;
-        this.discovering = true;
+    /** A clone that starts makes what went wrong before out of date. */
+    forgetFailures(): void {
+        if (this.rows.some(row => row.failure)) this.rows = this.rows.map(row => ({ ...row, failure: undefined }));
+    }
+
+    /** Looks again when the window gets the focus: a repository may have been cloned or moved outside the app. */
+    refresh(): void {
+        if (!this.busy && this.status !== 'loading') void this.load();
+    }
+
+    /** What the rows say a folder needs comes with the project info, which is read after its places changed. */
+    private refreshInfo(): void {
+        const project = this.root.spaceFolderDeviceProject(this, this.daemonId);
+        if (project) void projectsInfoOf(this.transport).refreshProject(project.id, { coalesce: false });
+    }
+
+    async pair(): Promise<void> {
+        if (!this.isCurrent() || this.pairing) return;
+        this.pairing = true;
         this.error = '';
         try {
-            const backends = this.root.backends!;
-            const paired = backends.worker.memberships.some(
-                item => item.backendId === this.backendId && item.url === this.connection.url
-            );
-            if (this.transport.isLocal && !paired) {
-                if (!pair) return;
-                await pairThisComputer(backends, this.connection);
-            }
-            if (!this.isCurrent() || controller.signal.aborted) return;
-            const result = await this.transport.discoverSpaceFolders(
-                {
-                    backendId: this.backendId,
-                    spaceId: this.spaceId,
-                    folders: this.rows.map(({ folder }) => ({ id: folder.id, git: folder.git })),
-                },
-                controller.signal
-            );
-            if (!this.isCurrent() || controller.signal.aborted) return;
-            runInAction(() => {
-                this.checkedDevice = true;
-                this.rows = this.rows.map(row => {
-                    const found = result.folders.find(item => item.folderId === row.folder.id);
-                    if (!found) return row;
-                    const path =
-                        found.linkedPath ??
-                        (row.linked ? undefined : row.path) ??
-                        (found.candidates.length === 1 ? found.candidates[0] : undefined);
-                    return {
-                        ...row,
-                        candidates: found.candidates,
-                        path,
-                        linked: Boolean(found.linkedPath),
-                    };
-                });
-            });
+            await pairThisComputer(this.root.backends!, this.connection);
+            await this.load();
         } catch (error) {
-            if (this.isCurrent() && !controller.signal.aborted)
+            if (this.isCurrent())
                 runInAction(() => {
-                    this.checkedDevice = false;
                     this.error = reasonOf(error).message;
                 });
         } finally {
-            if (this.discovery === controller)
-                runInAction(() => {
-                    this.discovering = false;
-                });
-        }
-    }
-
-    cancelDiscovery(): void {
-        this.discovery?.abort();
-        this.discovering = false;
-    }
-
-    async destination(id: string, destination: string): Promise<void> {
-        if (this.busy || !this.isCurrent()) return;
-        this.update(id, { destination, target: undefined, targetError: undefined, failure: undefined });
-        await this.refreshTargets();
-    }
-
-    async refreshTargets(): Promise<void> {
-        this.targets?.abort();
-        const controller = new AbortController();
-        this.targets = controller;
-        // Bounded work: at most one target read or clone per setup at a time.
-        for (const row of this.rows) {
-            if (!this.isCurrent() || controller.signal.aborted) return;
-            if (row.path || !row.folder.git) continue;
-            try {
-                const target = await this.transport.getGitCloneTarget(
-                    row.folder.git.url,
-                    row.destination || undefined,
-                    controller.signal
-                );
-                if (!this.isCurrent() || controller.signal.aborted) return;
-                runInAction(() => this.update(row.folder.id, { target, targetError: undefined }));
-            } catch (error) {
-                if (!this.isCurrent() || controller.signal.aborted) return;
-                runInAction(() =>
-                    this.update(row.folder.id, { target: undefined, targetError: reasonOf(error).message })
-                );
-            }
-        }
-    }
-
-    private async attach(row: FolderSetupRow, path: string, operation: number, previousPath?: string): Promise<void> {
-        if (!this.isCurrent() || operation !== this.operation) return;
-        if (this.transport.isLocal) await pairThisComputer(this.root.backends!, this.connection);
-        if (!this.isCurrent() || operation !== this.operation) return;
-        const { id, name, git } = row.folder;
-        runInAction(() => {
-            this.attaching = true;
-        });
-        try {
-            await this.root.attachSpaceFolders(
-                {
-                    backendId: this.backendId,
-                    spaceId: this.spaceId,
-                    spaceName: this.spaceName,
-                    folders: [{ id, name, git, path, ...(previousPath && { previousPath }) }],
-                },
-                this.daemonId
-            );
-        } finally {
             runInAction(() => {
-                this.attaching = false;
+                this.pairing = false;
             });
         }
-        if (!this.isCurrent() || operation !== this.operation) return;
-        runInAction(() => this.update(id, { path, linked: true, failure: undefined }));
-        // A chosen alias can resolve to the actual folder path on the device.
-        const project = this.root.spaceFolderDeviceProject(this, this.daemonId);
-        if (project?.folders.some(folder => folder.path === path)) return;
-        const result = await this.transport
-            .discoverSpaceFolders({
+    }
+
+    /**
+     * Moves a folder to the path the user picked, at once. `create` is for a folder with no files yet: any place will do for it, also one that is not there. Without it the path has to
+     * hold the folder's repository, and the row says why when it does not.
+     */
+    async choosePath(
+        id: string,
+        path: string,
+        { previousPath, create }: { previousPath?: string; create: boolean }
+    ): Promise<void> {
+        const row = this.rows.find(item => item.folder.id === id);
+        if (this.busy || !this.isCurrent() || !row || !path.trim()) return;
+        this.busy = true;
+        ++this.read;
+        this.update(id, { failure: undefined });
+        try {
+            await this.attach(row.folder, path.trim(), { previousPath, create });
+        } catch (error) {
+            if (this.isCurrent()) runInAction(() => this.update(id, { failure: reasonOf(error) }));
+        } finally {
+            runInAction(() => {
+                this.busy = false;
+            });
+        }
+        await this.load();
+    }
+
+    private attach(
+        { id, name, git }: BackendFolder,
+        path: string,
+        { previousPath, create }: { previousPath?: string; create?: boolean } = {}
+    ): Promise<void> {
+        return this.root.attachSpaceFolders(
+            {
                 backendId: this.backendId,
                 spaceId: this.spaceId,
-                folders: [{ id, git: null }],
-            })
-            .catch(() => undefined);
-        const linkedPath = result?.folders.find(folder => folder.folderId === id)?.linkedPath;
-        if (linkedPath && this.isCurrent() && operation === this.operation) {
-            runInAction(() => this.update(id, { path: linkedPath }));
-        }
+                spaceName: this.spaceName,
+                folders: [
+                    {
+                        id,
+                        name,
+                        git: git && { url: git.url },
+                        path,
+                        ...(previousPath && { previousPath }),
+                        ...(create && { create: true as const }),
+                    },
+                ],
+            },
+            this.daemonId
+        );
     }
 
-    async connect(id: string, path?: string, previousPath?: string): Promise<void> {
-        const row = this.rows.find(item => item.folder.id === id);
-        const chosen = path ?? row?.path;
-        if (!this.isCurrent() || !this.canAttach || this.busy || !row || !chosen?.trim()) return;
-        const operation = ++this.operation;
-        this.cancelDiscovery();
+    /** Adds a folder of this device to a Space that has none: it becomes the first entry of the Space. Throws with the reason when it cannot be added. */
+    async add(path: string): Promise<void> {
+        await when(() => !this.busy || !this.isCurrent());
+        if (!this.isCurrent()) throw new Error(m.desktop_space_folders_add_interrupted());
         this.busy = true;
-        this.update(id, { failure: undefined });
+        ++this.read;
         try {
-            await this.attach(row, chosen, operation, previousPath);
-        } catch (error) {
-            if (this.isCurrent() && operation === this.operation) {
-                runInAction(() => this.update(id, { failure: reasonOf(error) }));
+            if (this.transport.isLocal) await pairThisComputer(this.root.backends!, this.connection);
+            const folder = await this.request<BackendFolder>('POST', '', { name: folderNames([{ path }])[0] ?? path });
+            const entry = `/${encodeURIComponent(folder.id)}`;
+            try {
+                if (!this.isCurrent()) throw new Error(m.desktop_space_folders_add_interrupted());
+                await this.attach(folder, path);
+            } catch (error) {
+                await this.request('DELETE', entry).catch(() => undefined);
+                throw error;
             }
+            // Other devices clone the folder from its repository, which only this device can read.
+            const project = this.root.spaceFolderDeviceProject(this, this.daemonId);
+            const info = project && (await this.transport.getProjectsInfo(project.id).catch(() => undefined));
+            const gitUrl = portableGitUrl(info?.find(item => item.projectId === project?.id)?.folders[0]?.remoteUrl);
+            if (gitUrl) await this.request('PATCH', entry, { name: folder.name, gitUrl }).catch(() => undefined);
         } finally {
             runInAction(() => {
                 this.busy = false;
             });
         }
+        await this.load();
     }
 
-    async clone(id: string, previousPath?: string): Promise<void> {
-        const row = this.rows.find(item => item.folder.id === id);
-        const url = row?.folder.git?.url;
-        const approved = row?.target?.path;
-        if (
-            !this.isCurrent() ||
-            !this.canAttach ||
-            this.busy ||
-            !row ||
-            row.path ||
-            !url ||
-            !approved ||
-            row.target?.blocked ||
-            row.targetError
-        )
-            return;
-        const operation = ++this.operation;
-        this.cancelDiscovery();
-        this.busy = true;
-        this.update(id, { failure: undefined });
-        try {
-            // Settings can change the default destination after the user saw the preview.
-            const target = await this.transport.getGitCloneTarget(url, row.destination || undefined);
-            if (!this.isCurrent() || operation !== this.operation) return;
-            if (target.path !== approved || target.blocked) {
-                runInAction(() =>
-                    this.update(id, { target, targetError: m.desktop_space_folders_destination_changed() })
-                );
-                return;
-            }
-            const job = new CloneJob(this.transport, { url, path: approved });
-            this.activeJob = job;
-            runInAction(() => this.update(id, { job }));
-            const path = await job.result;
-            if (!this.isCurrent() || operation !== this.operation) return;
-            if (path) {
-                runInAction(() => this.update(id, { path }));
-                await this.attach(row, path, operation, previousPath);
-            } else {
-                runInAction(() => this.update(id, { failure: job.failure }));
-            }
-        } catch (error) {
-            if (this.isCurrent() && operation === this.operation) {
-                runInAction(() => this.update(id, { failure: reasonOf(error) }));
-            }
-        } finally {
-            this.activeJob = undefined;
-            runInAction(() => {
-                this.busy = false;
-                this.update(id, { job: undefined });
-            });
-        }
-    }
-
-    cancel(): void {
-        ++this.operation;
-        this.activeJob?.cancel();
-    }
     dispose(): void {
         this.stopped = true;
-        this.cancelDiscovery();
-        this.targets?.abort();
-        this.cancel();
     }
 }

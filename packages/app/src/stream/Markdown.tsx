@@ -10,6 +10,7 @@ import { TableBreakoutContext } from './markdown/components/Table';
 import { PERSON_REHYPE_PLUGINS, STREAMDOWN_OPTIONS } from './markdown/options';
 import { separateOrderedLists } from './markdown/orderedListBreaks';
 import { extractRecap } from './markdown/recap';
+import { useStreamingContainment } from './useStreamingContainment';
 import './markdown/markdown.css';
 
 /** Fade each arriving chunk together without per-character delays that leave inline code pills blank. */
@@ -37,6 +38,7 @@ export function Markdown({
 }: MarkdownProps) {
     const content = useRef<HTMLDivElement>(null);
     useCopyMessageSelection(content);
+    useStreamingContainment(content, streaming && !fromPerson);
     const recap = allowRecap && !fromPerson ? extractRecap(text, streaming) : undefined;
     const showRecap = Boolean(recap?.recap.trim() && recapPreference.enabled);
     const bodyText = recap ? (showRecap ? recap.body : [recap.body, recap.after].filter(Boolean).join('\n\n')) : text;

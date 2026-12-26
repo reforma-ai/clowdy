@@ -87,7 +87,10 @@ const CONTROLS = ['ModelPicker', 'ComposerPill', 'ChatControls', 'AutopilotToggl
 async function mount(minLines?: number) {
     const store = {
         command: vi.fn(async (_input: CommandInput) => accepted),
-        transport: { getPromptSuggestion: vi.fn(async () => undefined) },
+        transport: {
+            getAnnotationDraftState: vi.fn(async () => ({ revision: 0, annotations: [] })),
+            getPromptSuggestion: vi.fn(async () => undefined),
+        },
         skillsRevision: 0,
         selectedProject: {
             project: { id: 'p', folders: [{ id: 'fld_p', path: '/work/p' }] },

@@ -720,8 +720,8 @@ describe('ProjectsPage, a folder that is gone', () => {
             withFolders(FIXTURE_EMPTY_PROJECT_ID, '/Users/dev/car-rental-api')
         );
 
-        // Only the folder that is gone has it.
-        expect(container.querySelectorAll('button[aria-label^="Locate "]')).toHaveLength(1);
+        // Only the folder that is gone shows it all the time: on the others it comes with the pointer or the focus.
+        expect(container.querySelectorAll('button[aria-label^="Locate "]:not([data-folder-locate])')).toHaveLength(1);
 
         await click(button('Locate car-rental-api'));
         await flush();

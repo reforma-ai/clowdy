@@ -27,6 +27,7 @@ import type { Editor } from '@tiptap/core';
  */
 
 const transport = {
+    getAnnotationDraftState: vi.fn(async () => ({ revision: 0, annotations: [] })),
     getDocsTree: vi.fn(async () => []),
     getProjectFiles: vi.fn(async () => []),
     getSkills: vi.fn(async () => ({ entries: [], tokens: 0, warnings: [] })),

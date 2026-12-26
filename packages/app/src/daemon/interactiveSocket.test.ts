@@ -88,6 +88,34 @@ describe('InteractiveSocket requests', () => {
         expect(await answers[0]).toEqual({ status: 200, body: 1 });
     });
 
+    it.each([
+        ['a daemon with permits for them', { maxPending: 6, maxSlow: 4 }, 3],
+        ['an older daemon, which runs them on its background permits', { maxPending: 64 }, 3],
+    ])('holds slow reads back for %s, so cheap reads pass them', async (_name, limits, slots) => {
+        const { socket, at, requests } = session({ lanes: ['interactive', 'background'], name: 'bg' });
+        const ask = (path: string) =>
+            void socket.request({ lane: 'background', method: 'GET', path }).catch(() => undefined);
+        for (let index = 0; index < 5; index++) ask(`/v1/projects/p${index}/worktrees?folderId=f`);
+        at(0).ready(limits);
+        expect(requests()).toHaveLength(slots);
+        ask('/v1/servers');
+        ask('/v1/skills');
+        expect(
+            requests()
+                .slice(slots)
+                .map(frame => frame.path)
+        ).toEqual(['/v1/servers', '/v1/skills']);
+        expect(socket.load).toMatchObject({ inFlight: slots + 2, queued: 5 - slots });
+
+        // A cheap answer frees no slow slot; a slow one sends the next slow read, in the order they were asked.
+        at(0).reply({ type: 'response', id: requests()[slots]!.id, status: 200, body: [] });
+        expect(requests()).toHaveLength(slots + 2);
+        at(0).reply({ type: 'response', id: requests()[1]!.id, status: 200, body: [] });
+        expect(requests().at(-1)!.path).toBe('/v1/projects/p3/worktrees?folderId=f');
+        socket.close();
+        expect(socket.queuedBytes).toBe(0);
+    });
+
     it('refuses a request at once when too many wait, without sending it', async () => {
         const { socket, at } = session();
         const waiting = Array.from({ length: MAX_QUEUED_REQUESTS }, () => socket.request(read()));

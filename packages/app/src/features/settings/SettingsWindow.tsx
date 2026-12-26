@@ -334,10 +334,7 @@ export const SettingsWindow = observer(function SettingsWindow() {
         [root.cloudOnly, hasWebAuth]
     );
     const page = visiblePages.find(candidate => candidate.id === ui.settingsPage) ?? visiblePages[0]!;
-    const project =
-        page.id === 'projects' && ui.settingsProjectId
-            ? projects.find(candidate => candidate.id === ui.settingsProjectId)
-            : undefined;
+    const project = page.id === 'projects' && ui.settingsProjectId ? root.projectById(ui.settingsProjectId) : undefined;
     const projectStack =
         page.id === 'projects'
             ? project

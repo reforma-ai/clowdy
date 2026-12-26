@@ -11,6 +11,7 @@ import { PickerPopover, type PickerRequest } from '../../shared/PickerPopover';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { stableTaskKey } from '../backends/backendOutbox';
 import { openChat } from '../chats/archiveChat';
+import { noMachineReason } from '../spaceFolders/SpaceFolders';
 import { ArchivedPanel } from './ArchivedPanel';
 import { ArchiveView } from './ArchiveView';
 import { archiveTasks } from './archiveActions';
@@ -299,7 +300,7 @@ export function Screen() {
                         (directoryLoaded || choices.length > 0) &&
                         !choices.some(c => c.online && c.status !== 'revoked')
                     ) {
-                        return m.desktop_workspace_no_machine_is_available_for_this_space_yet();
+                        return noMachineReason(root, project.id);
                     }
                 }
                 return startBlockedReason(runsByTask(project.runTaskLinks.values(), project.runs).get(taskId), labelOf);

@@ -140,6 +140,11 @@ describe('auth', () => {
         await h.stop();
         const db = new Database(join(h.config.dataDir, 'clowdy.db'));
         db.run(`
+            DROP TABLE removed_trees;
+            ALTER TABLE chats DROP COLUMN work_pending;
+            ALTER TABLE chats DROP COLUMN run_timing;
+            ALTER TABLE runs DROP COLUMN work_plan;
+            DROP TABLE task_events;
             DROP TABLE history_changes;
             DROP TABLE history_state;
             ALTER TABLE chats DROP COLUMN fast;

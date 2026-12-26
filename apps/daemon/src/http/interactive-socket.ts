@@ -1,8 +1,8 @@
-import { INTERACTIVE_SUBPROTOCOL, PROTOCOL_VERSION, tokenFromTerminalProtocols } from '@clowdy/protocol';
+import { INTERACTIVE_SUBPROTOCOL, isSlowRead, PROTOCOL_VERSION, tokenFromTerminalProtocols } from '@clowdy/protocol';
 
 import { type ActorContext, LOCAL_OWNER_ACTOR } from '../actor';
 import { protocolMismatch, tokenMatches } from './guard';
-import { InteractiveSession } from './interactive-session';
+import { type InteractiveSession, SlowReadGate } from './interactive-session';
 import { failure, unauthorized } from './responses';
 import { resumeRefusal } from './sse';
 
@@ -13,6 +13,21 @@ import type { InteractiveFeed, InteractiveHost } from './interactive-session';
 
 /** Interactive sockets the daemon holds at once; the next upgrade is refused with 503. */
 export const MAX_INTERACTIVE_SOCKETS = 16;
+
+/** Slow reads the daemon runs at once for all its interactive sessions together: three sessions' worth (a window, a browser and a device). */
+export const MAX_SLOW_READS = 12;
+
+/** One gate per daemon: the tunnels of a backend worker make a host each, and all of them share it with the local socket. */
+const slowGates = new WeakMap<Store, SlowReadGate>();
+
+function slowGateOf(store: Store): SlowReadGate {
+    let gate = slowGates.get(store);
+    if (!gate) {
+        gate = new SlowReadGate(MAX_SLOW_READS);
+        slowGates.set(store, gate);
+    }
+    return gate;
+}
 
 export interface InteractiveSocketData {
     interactive: InteractiveSession | undefined;
@@ -185,6 +200,7 @@ export function daemonInteractiveHost(
     return {
         protocol: PROTOCOL_VERSION,
         admit: admitInteractive,
+        slow: { is: isSlowRead, gate: slowGateOf(store) },
         dispatch,
         feed: storeFeed(store, actor),
         diagnostics: { describeRoute: describeInteractiveRoute },

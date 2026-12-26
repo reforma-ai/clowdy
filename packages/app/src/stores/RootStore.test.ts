@@ -21,7 +21,7 @@ import { BUILD, mockBridge } from '../features/remote/testing';
 import { ProjectState } from './ProjectState';
 import { BANNER_DELAY_MS, ENROLLED_OFFLINE_STALE_MS, FEED_RECOVERY_MS, RootStore } from './RootStore';
 
-import type { ClowdyEvent } from '@clowdy/protocol';
+import type { ClowdyEvent, WorkerBackendLink } from '@clowdy/protocol';
 import type { CommunicationStatus, FeedStatus } from '../daemon/transport';
 import type { KeyValueStorage } from './storage';
 
@@ -49,6 +49,52 @@ afterEach(() => {
 });
 
 describe('RootStore', () => {
+    it('loads, switches local Spaces and sends while a device never answers', async () => {
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        const root = new RootStore(new FixtureTransport(), {
+            storage: memoryStorage(),
+            ensureWorkspace: async () => {
+                await gate;
+                return {
+                    daemonId: 'enrolled:scratch:absent',
+                    url: 'http://127.0.0.1:1',
+                    token: 'scratch',
+                    status: 'offline',
+                    backendTunnel: true,
+                };
+            },
+        });
+        const connecting = root.openEnrolledDaemon({ connectionId: 'scratch', machineId: 'absent' });
+        try {
+            await root.load();
+            await settle();
+            expect(root.selectedProject?.status).toBe('ready');
+            root.selectProject(FIXTURE_EMPTY_PROJECT_ID, { instant: true });
+            await settle();
+            const made = await root.command({
+                type: 'chat.create',
+                projectId: FIXTURE_EMPTY_PROJECT_ID,
+                title: 'Local work',
+            });
+            await settle();
+            const chat = [...root.selectedProject!.chats.values()].find(chat => chat.title === 'Local work')!;
+            const sent = await root.command({ type: 'chat.send', chatId: chat.id, text: 'Continue locally' });
+            expect({ phase: root.phase, selected: root.selectedProjectId, made: made.ok, sent: sent.ok }).toEqual({
+                phase: 'ready',
+                selected: FIXTURE_EMPTY_PROJECT_ID,
+                made: true,
+                sent: true,
+            });
+        } finally {
+            release();
+            await connecting;
+            root.dispose();
+        }
+    });
+
     it("shows a project's screen only once the projects are loaded, the selected project has arrived, and Settings is shut", async () => {
         const root = new RootStore(new FixtureTransport(), { storage: memoryStorage() });
 
@@ -284,6 +330,169 @@ describe('RootStore', () => {
         });
         expect(command).not.toHaveBeenCalled();
         root.dispose();
+    });
+
+    describe('adding a Space while one that is only in the account is open', () => {
+        async function openCloudSpace(command: (base: FixtureTransport) => FixtureTransport['command']) {
+            const base = new FixtureTransport();
+            const sent = vi.fn(command(base));
+            const spaces = [{ id: 'cloud', teamId: 'personal', name: 'Cloud', archivedAt: null as number | null }];
+            // What a test changes on the way: links made here, and requests or a daemon that fail.
+            const state = { links: [] as WorkerBackendLink[], daemonDown: false, archiveFails: false, revision: 0 };
+            const backends = new Backends();
+            const bridge = mockBackends([TEAM_BACKEND], {
+                'GET /v1/teams': ok([{ id: 'personal', name: 'Personal' }]),
+                'GET /v1/spaces/new_1': () => ok(spaces[1]),
+                'GET /v1/spaces/new_1/folders': ok([]),
+                'GET /v1/spaces/new_1/revision': () => ok({ revision: state.revision }),
+                'GET /v1/spaces': () => ok(spaces.filter(space => space.archivedAt === null)),
+                'POST /v1/spaces': req => {
+                    const { name } = req.body as { name: string };
+                    const space = { id: `new_${spaces.length}`, teamId: 'personal', name, archivedAt: null };
+                    spaces.push(space);
+                    return ok(space);
+                },
+                'PATCH /v1/spaces/new_1': req => {
+                    const { archived, name } = req.body as { archived: boolean; name?: string };
+                    const space = spaces[1]!;
+                    if (archived && state.archiveFails) throw new Error('offline');
+                    space.archivedAt = archived ? 1 : null;
+                    if (name) space.name = name;
+                    return ok(space);
+                },
+            });
+            const transport = overrideTransport(base, {
+                command: sent,
+                getBackendWorker: async () => {
+                    if (state.daemonDown) throw new Error('fetch failed');
+                    return {
+                        memberships: [
+                            {
+                                backendId: 'backend_team',
+                                url: TEAM_BACKEND.url,
+                                machineId: 'local_machine',
+                                pinnedCa: false,
+                            },
+                        ],
+                        links: state.links,
+                    };
+                },
+            });
+            await backends.start(bridge, transport).loaded;
+            const root = new RootStore(transport, { storage: memoryStorage(), backends });
+            await root.load();
+            // The account's Spaces show once this computer has said which of them it already has.
+            await backends.refreshWorker();
+            await root.refreshSharedSpaces(true);
+            root.selectProject(keyOf(root.sharedSpaces[0]!), { instant: true });
+            expect(root.selectedProjectId).toBe(keyOf(root.sharedSpaces[0]!));
+            return { root, sent, spaces, state };
+        }
+
+        it('adds it on this computer', async () => {
+            const { root, sent, spaces } = await openCloudSpace(base => base.command.bind(base));
+
+            expect(await root.addProject({ name: 'Garden', folders: [] })).toMatchObject({ ok: true });
+            expect(sent).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    type: 'project.add',
+                    backend: { backendId: 'backend_team', spaceId: 'new_1' },
+                })
+            );
+            expect(spaces.map(space => space.name)).toEqual(['Cloud', 'Garden']);
+            root.dispose();
+        });
+
+        it('saves a setting of this computer', async () => {
+            const { root, sent } = await openCloudSpace(() => async () => ({ ok: true, requestId: 'r', data: {} }));
+
+            expect(await root.command({ type: 'settings.setWorkflowConcurrency', value: 3 })).toMatchObject({
+                ok: true,
+            });
+            expect(sent).toHaveBeenCalledWith(
+                expect.objectContaining({ type: 'settings.setWorkflowConcurrency', value: 3 })
+            );
+            root.dispose();
+        });
+
+        it('leaves no Space behind when the folder is refused, and makes one Space however often it is tried', async () => {
+            let refuse = true;
+            const { root, spaces } = await openCloudSpace(base => async input => {
+                if (refuse && input.type === 'project.add')
+                    return { ok: false, requestId: 'r', error: { code: 'invalid', message: 'No such folder' } };
+                return base.command(input);
+            });
+
+            for (const name of ['Garden', 'Garden']) {
+                expect(await root.addProject({ name, folders: [] })).toMatchObject({
+                    ok: false,
+                    error: { message: 'No such folder' },
+                });
+                expect(spaces.filter(space => space.archivedAt === null).map(space => space.name)).toEqual(['Cloud']);
+            }
+            refuse = false;
+            expect(await root.addProject({ name: 'Orchard', folders: [] })).toMatchObject({ ok: true });
+            expect(spaces).toMatchObject([
+                { id: 'cloud', archivedAt: null },
+                { id: 'new_1', name: 'Orchard', archivedAt: null },
+            ]);
+            root.dispose();
+        });
+
+        const refused = () => async () =>
+            ({ ok: false, requestId: 'r', error: { code: 'invalid', message: 'No such folder' } }) as const;
+
+        it.each([
+            [
+                'somebody restored',
+                (_state: { revision: number }, space: { archivedAt: number | null }) => {
+                    space.archivedAt = null;
+                },
+                false,
+            ],
+            [
+                'could not be archived and has tasks by now',
+                (state: { revision: number }) => {
+                    state.revision = 4;
+                },
+                true,
+            ],
+        ] as const)('leaves alone a Space that %s', async (_, use, archiveFails) => {
+            const { root, spaces, state } = await openCloudSpace(refused);
+            state.archiveFails = archiveFails;
+            await root.addProject({ name: 'Garden', folders: [] });
+            use(state, spaces[1]!);
+            state.archiveFails = false;
+
+            await root.addProject({ name: 'Orchard', folders: [] });
+
+            expect(spaces.map(space => space.name)).toEqual(['Cloud', 'Garden', 'Orchard']);
+            root.dispose();
+        });
+
+        it('leaves alone a Space that a project here is linked to', async () => {
+            const { root, spaces, state } = await openCloudSpace(refused);
+            await root.addProject({ name: 'Garden', folders: [] });
+            state.links = [{ projectId: 'p1', backendId: 'backend_team', spaceId: 'new_1' }];
+
+            await root.addProject({ name: 'Orchard', folders: [] });
+
+            expect(spaces.map(space => space.name)).toEqual(['Cloud', 'Garden', 'Orchard']);
+            root.dispose();
+        });
+
+        it('makes one Space however often it is tried while the daemon is away', async () => {
+            const { root, spaces, state } = await openCloudSpace(() => async () => {
+                state.daemonDown = true;
+                throw new Error('fetch failed');
+            });
+
+            for (let tries = 0; tries < 3; tries++)
+                expect(await root.addProject({ name: 'Garden', folders: [] })).toMatchObject({ ok: false });
+
+            expect(spaces.map(space => space.name)).toEqual(['Cloud', 'Garden']);
+            root.dispose();
+        });
     });
 
     it('adds a project of several folders in their order, named after the main one unless a name is given', async () => {

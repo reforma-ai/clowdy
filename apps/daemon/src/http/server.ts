@@ -20,6 +20,7 @@ import { daemonInteractiveHost, openInteractiveSocket } from './interactive-sock
 import { bodyTooLarge, failure, forbidden, unauthorized } from './responses';
 import { createRoutes, type Route } from './routes';
 import { openTerminalStream, terminalRoutes, terminalSocket, terminalStreamId } from './terminals';
+import { routeChangesTrees } from './treeWrites';
 
 import type { Server, ServerWebSocket } from 'bun';
 import type { BrowserConnection } from '../browser/broker';
@@ -107,8 +108,8 @@ export function startServer({
             return forbidden('Client confirmation codes are available only on the enrolled machine');
         }
 
-        // What the lists of worktrees kept of the trees (`forgetTreeReads`) is not good after a request that changes something: the list the person asks for next shows the change.
-        const changes = match.method !== 'GET';
+        // What the lists of worktrees kept of the trees (`forgetTreeReads`) is not good after a request that may change one: the list the person asks for next shows the change.
+        const changes = routeChangesTrees(match.method, url.pathname);
 
         if (changes) forgetTreeReads();
 
@@ -129,7 +130,8 @@ export function startServer({
                 return failure(error.code, error.message, error.details, undefined, undefined, error.messageDescriptor);
             }
 
-            console.error(`[clowdy] ${request.method} ${url.pathname} failed:`, error);
+            // The client went away and took its question back: nobody waits for the answer, and nothing failed.
+            if (!request.signal.aborted) console.error(`[clowdy] ${request.method} ${url.pathname} failed:`, error);
 
             return failure('internal', 'The daemon failed to handle the request');
         } finally {

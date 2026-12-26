@@ -110,6 +110,8 @@ import type {
     WorkerSpaceFolderAttachResult,
     WorkerSpaceFolderDiscoveryRequest,
     WorkerSpaceFolderDiscoveryResult,
+    WorkerSpaceFolderPlaceRequest,
+    WorkerSpaceFolderPlaceResult,
     WorkspaceId,
 } from '@clowdy/protocol';
 import type { TransportCapabilities } from './channelConfig';
@@ -736,6 +738,8 @@ export interface Transport {
         signal?: AbortSignal
     ) => Promise<WorkerSpaceFolderDiscoveryResult>;
     attachSpaceFolders: (request: WorkerSpaceFolderAttachRequest) => Promise<WorkerSpaceFolderAttachResult>;
+    /** Gives every folder of the Space a place there: the checkout it finds, else an empty folder. Looking for them takes seconds. */
+    placeSpaceFolders: (request: WorkerSpaceFolderPlaceRequest) => Promise<WorkerSpaceFolderPlaceResult>;
     getBackendWorker: () => Promise<WorkerBackendState>;
     /** Reads pending client confirmation requests from this computer's saved enrollment. */
     listPhysicalClientTrustRequests: (backendId: string) => Promise<WorkerPhysicalClientTrustRequests>;

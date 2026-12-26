@@ -1,8 +1,8 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import { INTERACTIVE_CLOSE, INTERACTIVE_HIGH_WATER_BYTES, MAX_INTERACTIVE_BUFFERED_BYTES } from '@clowdy/protocol';
 
-import { InteractiveSession } from '../src/http/interactive-session';
-import { admitInteractive, describeInteractiveRoute } from '../src/http/interactive-socket';
+import { InteractiveSession, SlowReadGate } from '../src/http/interactive-session';
+import { admitInteractive, daemonInteractiveHost, describeInteractiveRoute } from '../src/http/interactive-socket';
 
 import type { InteractiveLane, InteractiveLimits } from '@clowdy/protocol';
 import type { InteractiveFeed, InteractiveFeedRow, InteractiveHost } from '../src/http/interactive-session';
@@ -21,6 +21,7 @@ function harness(
         limits?: Partial<InteractiveLimits>;
         admit?: InteractiveHost['admit'];
         diagnostics?: InteractiveHost['diagnostics'];
+        slow?: InteractiveHost['slow'];
         authorize?: InteractiveHost['authorize'];
         feed?: InteractiveFeed;
         /** Runs after each frame is sent; its number is what `send` returns. */
@@ -43,6 +44,7 @@ function harness(
                     : undefined;
             }),
         diagnostics: options.diagnostics,
+        slow: options.slow,
         dispatch: async request => {
             const body = await request.text();
             return new Promise<Response>(resolve =>
@@ -238,6 +240,135 @@ describe('requests', () => {
         h.calls[0].answer(jsonResponse(1));
         await settle();
         expect(h.calls.map(call => call.path)).toEqual(['/v1/read/first', '/v1/read/background', '/v1/read/control']);
+    });
+
+    describe('slow reads', () => {
+        const slow = (gate = new SlowReadGate(100)): InteractiveHost['slow'] => ({
+            is: (_method, pathname) => pathname.startsWith('/v1/read/slow'),
+            gate,
+        });
+        const background = { lane: 'background' };
+        const paths = (h: ReturnType<typeof harness>) => h.calls.map(call => call.path);
+        const answer = async (h: ReturnType<typeof harness>, path: string) => {
+            h.calls.find(call => call.path === path)!.answer(jsonResponse(1));
+            await settle();
+        };
+
+        test('have permits of their own: a cheap read starts at once while every slow one is busy, and so does a command', async () => {
+            const h = harness({ slow: slow() });
+            for (let index = 0; index < 10; index++) h.request(`s${index}`, `/v1/read/slow${index}`, background);
+            h.request('cheap', '/v1/read/cheap', background);
+            h.request('command', '/v1/write', { method: 'POST', lane: 'control' });
+            await settle();
+            expect(paths(h).sort()).toEqual([
+                '/v1/read/cheap',
+                '/v1/read/slow0',
+                '/v1/read/slow1',
+                '/v1/read/slow2',
+                '/v1/read/slow3',
+                '/v1/write',
+            ]);
+            await answer(h, '/v1/read/slow1');
+            expect(paths(h)).toContain('/v1/read/slow4');
+            expect(paths(h)).not.toContain('/v1/read/slow5');
+        });
+
+        test('are announced with their permits, and stay on the foreground permits when a person waits for one', async () => {
+            const h = harness({ slow: slow(), limits: { maxSlow: 1 } });
+            h.session.open();
+            expect(h.frames[0].limits.maxSlow).toBe(1);
+            h.request('a', '/v1/read/slow-a', background);
+            h.request('b', '/v1/read/slow-b', background);
+            h.request('c', '/v1/read/slow-c');
+            await settle();
+            expect(paths(h)).toEqual(['/v1/read/slow-a', '/v1/read/slow-c']);
+        });
+
+        test('keep their permit after a timeout or a cancel until the route returns', async () => {
+            const gate = new SlowReadGate(100);
+            const h = harness({ slow: slow(gate), limits: { maxSlow: 2 } });
+            h.request('canceled', '/v1/read/slow-canceled', background);
+            h.request('late', '/v1/read/slow-late', { ...background, timeoutMs: 10 });
+            h.request('waiting', '/v1/read/slow-waiting', background);
+            h.request('dropped', '/v1/read/slow-dropped', background);
+            await settle();
+            h.cancel('canceled');
+            h.cancel('dropped');
+            await Bun.sleep(25);
+            expect(h.answers().map(frame => [frame.id, frame.code, frame.outcome])).toEqual([
+                ['canceled', 'canceled', 'unknown'],
+                ['dropped', 'canceled', 'not_started'],
+                ['late', 'timeout', 'unknown'],
+            ]);
+            expect(h.calls.every(call => call.signal.aborted)).toBe(true);
+            expect(paths(h)).toEqual(['/v1/read/slow-canceled', '/v1/read/slow-late']);
+            expect(gate.active).toBe(2);
+            await answer(h, '/v1/read/slow-canceled');
+            expect(paths(h)).toEqual(['/v1/read/slow-canceled', '/v1/read/slow-late', '/v1/read/slow-waiting']);
+            await answer(h, '/v1/read/slow-late');
+            await answer(h, '/v1/read/slow-waiting');
+            expect(gate.active).toBe(0);
+        });
+
+        test('are bounded over all sessions, which take turns, and a cheap read of any of them still starts', async () => {
+            const gate = new SlowReadGate(2);
+            const [first, second] = [harness({ slow: slow(gate) }), harness({ slow: slow(gate) })];
+            for (const index of [1, 2, 3, 4]) first.request(`a${index}`, `/v1/read/slow${index}`, background);
+            for (const index of [1, 2]) second.request(`b${index}`, `/v1/read/slow${index}`, background);
+            second.request('cheap', '/v1/read/cheap', background);
+            await settle();
+            expect(paths(first)).toEqual(['/v1/read/slow1', '/v1/read/slow2']);
+            expect(paths(second)).toEqual(['/v1/read/cheap']);
+            await answer(first, '/v1/read/slow1');
+            expect(paths(first)).toHaveLength(3);
+            await answer(first, '/v1/read/slow2');
+            expect(paths(second)).toEqual(['/v1/read/cheap', '/v1/read/slow1']);
+            expect(paths(first)).toHaveLength(3);
+            expect(gate.active).toBe(2);
+        });
+
+        test('give their shared permit back after their session closed, and only when the route returns', async () => {
+            const gate = new SlowReadGate(1);
+            const [closing, waiting, other] = [1, 2, 3].map(() => harness({ slow: slow(gate) }));
+            closing!.request('a', '/v1/read/slow-a', background);
+            waiting!.request('b', '/v1/read/slow-b', background);
+            other!.request('c', '/v1/read/slow-c', background);
+            await settle();
+            closing!.session.closedBySocket();
+            waiting!.session.closedBySocket();
+            await settle();
+            expect(gate.active).toBe(1);
+            expect(paths(other!)).toEqual([]);
+            await answer(closing!, '/v1/read/slow-a');
+            expect(paths(waiting!)).toEqual([]);
+            expect(paths(other!)).toEqual(['/v1/read/slow-c']);
+        });
+
+        test('wait while the client does not read, without a permit, and leave the turn to a session that can go on', async () => {
+            const gate = new SlowReadGate(1);
+            const [busy, stalled, reading] = [1, 2, 3].map(() => harness({ slow: slow(gate) }));
+            busy!.request('a', '/v1/read/slow-a', background);
+            stalled!.request('b', '/v1/read/slow-b', background);
+            reading!.request('c', '/v1/read/slow-c', background);
+            await settle();
+            stalled!.setBuffered(INTERACTIVE_HIGH_WATER_BYTES);
+            await answer(busy!, '/v1/read/slow-a');
+            expect(paths(stalled!)).toEqual([]);
+            expect(paths(reading!)).toEqual(['/v1/read/slow-c']);
+            stalled!.setBuffered(0);
+            stalled!.session.drain();
+            await answer(reading!, '/v1/read/slow-c');
+            expect(paths(stalled!)).toEqual(['/v1/read/slow-b']);
+        });
+
+        test('of the daemon are the git and provider reads, on one gate however many hosts it makes', () => {
+            const store = {} as Parameters<typeof daemonInteractiveHost>[0];
+            const dispatch = async () => jsonResponse(1);
+            const host = daemonInteractiveHost(store, dispatch);
+            expect(daemonInteractiveHost(store, dispatch).slow!.gate).toBe(host.slow!.gate);
+            expect(host.slow!.is('GET', '/v1/projects/p/worktrees', '?fresh=1')).toBe(true);
+            expect(host.slow!.is('GET', '/v1/projects/p/git/head', '')).toBe(false);
+        });
     });
 
     test('slow queue logs identify canceled handlers still holding permits without leaking request data', async () => {

@@ -134,6 +134,8 @@ export class Store {
     beforeCommit: (events: readonly ClowdyEvent[]) => void = () => undefined;
     /** Request a readiness check after a transaction changes internal delivery state. */
     activitySettled: () => void = () => undefined;
+    /** After every committed transaction: the daemon puts its checkpoints here (`db/checkpointer.ts`). */
+    committed: () => void = () => undefined;
     /** Predictions are not persisted or replayed with the transcript or the event log. */
     readonly promptSuggestions = new Map<string, { finishedAt: number; prediction: string | LatePromptSuggestion }>();
 
@@ -198,6 +200,7 @@ export class Store {
         this.callbacks = [];
         this.rollbackCallbacks = [];
         this.keepNewest();
+        this.committed();
 
         for (const callback of callbacks) {
             guarded(callback);

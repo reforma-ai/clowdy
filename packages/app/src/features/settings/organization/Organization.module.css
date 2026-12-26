@@ -26,24 +26,6 @@
     padding: var(--spacing-xxs);
 }
 
-.details {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-md);
-    margin: 0;
-}
-
-.details > div {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-xxs);
-}
-
-.details dt,
-.details dd {
-    margin: 0;
-}
-
 .codeValue {
     word-break: break-all;
 }

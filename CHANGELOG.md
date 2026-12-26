@@ -2,6 +2,11 @@
 
 Major product additions by date, newest first. Dates describe implementation milestones rather than desktop shell releases. Features awaiting integration are marked accordingly. Preview features may have platform or deployment limitations; availability in the latest installer can differ. Routine fixes, styling changes and internal refactors are omitted.
 
+## 2026-12-26
+
+- Open a Space of your account on a new computer and start working right away: Clowdy links the folders it finds and gives every other one a place in the projects folder. A folder that isn't ready yet is yellow in the sidebar and opens **Edit folders**, where you locate it or clone all missing repositories in the background. A first message or **Clone repository** in Changes and Info clones it too. Settings → Spaces shows every Space in one list with one page each (awaiting integration).
+- Clowdy waits less on itself: quick reads no longer queue behind slow Git and provider reads, removing a worktree answers before its files are deleted, devices come back faster after a dropped connection, and long chats open and stream with less work.
+
 ## 2026-12-25
 
 - Use one **Edit folders** list to connect, locate, or clone a Space's folders on this computer or an enrolled device. Open the relevant folder there when chat preparation needs attention (awaiting integration).

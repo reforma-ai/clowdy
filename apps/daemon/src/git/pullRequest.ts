@@ -24,6 +24,7 @@ import {
 } from './branchPullRequestHistory';
 import { ForgeBranchReads, forgeBranchOf, PROTECTION_TIMEOUT_MS, withBranchInfo } from './comparisonBranch';
 import { isGitHubComRemote, parseRemote, remoteAccess } from './githubRemote';
+import { readHeadFast } from './privateIndex';
 import { asObject, asString, assemblePullRequest, choosePullRequest, readPullRequest } from './pullRequestRollup';
 import {
     GITHUB_MERGE_PR_MUTATION,
@@ -126,6 +127,25 @@ export interface PullRequestsOptions {
 const answerKey = (repo: GitHubRepo, branch: string, commit: string): string =>
     `${repo.host}/${repo.owner}/${repo.name}#${branch}@${commit}`;
 
+/** Simple ASCII branch names that are guaranteed valid per `git check-ref-format`, avoiding a subprocess on every history read. */
+const SAFE_BRANCH_CHARS = /^[A-Za-z0-9._/-]+$/;
+
+function isFastValidBranch(branch: string): boolean {
+    if (!SAFE_BRANCH_CHARS.test(branch)) return false;
+    if (
+        branch.startsWith('/') ||
+        branch.endsWith('/') ||
+        branch.endsWith('.') ||
+        branch.includes('//') ||
+        branch.includes('..')
+    )
+        return false;
+    for (const part of branch.split('/')) {
+        if (!part || part.startsWith('.') || part.endsWith('.lock')) return false;
+    }
+    return true;
+}
+
 /** A branch history does not need its ref or checkout to still exist. Only the name must be a valid local branch name. */
 async function checkHistoryBranch(branch: string): Promise<void> {
     if (
@@ -137,6 +157,8 @@ async function checkHistoryBranch(branch: string): Promise<void> {
         branch.includes('\0')
     )
         throw invalid('Choose a branch');
+
+    if (isFastValidBranch(branch)) return;
 
     const read = await gitRead(tmpdir(), ['check-ref-format', `refs/heads/${branch}`]);
 
@@ -267,7 +289,15 @@ export class PullRequests {
         // Most places have none: git is not asked for those.
         if (!hint) return undefined;
 
-        return hint.branch === (await gitLine(place.path, ['branch', '--show-current'])) ? hint.base : undefined;
+        const fast = await readHeadFast(place.path);
+        const currentBranch =
+            fast?.kind === 'branch'
+                ? fast.branch
+                : fast?.kind === 'detached'
+                  ? undefined
+                  : await gitLine(place.path, ['branch', '--show-current']);
+
+        return hint.branch === currentBranch ? hint.base : undefined;
     }
 
     /**
@@ -343,7 +373,10 @@ export class PullRequests {
                     if (view === 'history')
                         store.tx(() => writePullRequestHistory(store.db, repository, branch, pullRequests));
 
-                    return { value: { branch, repo, access: 'ready' as const, pullRequests }, keepMs: HISTORY_TTL_MS };
+                    return {
+                        value: { branch, repo, access: 'ready' as const, pullRequests },
+                        keepMs: HISTORY_TTL_MS,
+                    };
                 } catch (error) {
                     if (!(error instanceof CommandError) || this.#stopper.signal.aborted) throw error;
                     return stale(accessOfFailure(error) ?? 'ready');
@@ -436,9 +469,16 @@ export class PullRequests {
         githubCom: boolean;
         address?: string;
     }> {
+        const fast = await readHeadFast(cwd);
         const [branch, commit, address] = await Promise.all([
-            gitAnswer(cwd, ['branch', '--show-current']),
-            gitAnswer(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']),
+            fast?.kind === 'branch'
+                ? Promise.resolve<string | undefined>(fast.branch)
+                : fast?.kind === 'detached'
+                  ? Promise.resolve<string | undefined>(undefined)
+                  : gitAnswer(cwd, ['branch', '--show-current']),
+            fast?.kind === 'detached'
+                ? Promise.resolve<string | undefined>(fast.oid)
+                : gitAnswer(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']),
             gitAnswer(cwd, ['remote', 'get-url', 'origin']),
         ]);
         const repo = address === undefined ? undefined : parseRemote(address);
@@ -457,10 +497,11 @@ export class PullRequests {
         place: Place,
         includeComparison = false,
         destination?: string,
-        destinationFresh = false
+        destinationFresh = false,
+        fresh = false
     ): Promise<GitPullRequestInfo> {
         if (this.options.native && !(await this.options.useApp!(place)))
-            return this.options.native.read(place, includeComparison, destination, destinationFresh);
+            return this.options.native.read(place, includeComparison, destination, destinationFresh, fresh);
         const cwd = place.path;
         const generation = this.#modeGeneration;
         const answer = (cwd: string, info: GitPullRequestInfo, branch?: string) =>
@@ -501,34 +542,33 @@ export class PullRequests {
             return answer(cwd, { isRepository: true, access, repo, ...(access === 'ready' && browser) });
         }
 
-        const info = await cachedGitRead<GitPullRequestInfo>(
-            this.#answers,
-            answerKey(repo, branch, commit),
-            async () => {
-                let found: Found;
-                try {
-                    found = await this.#findSlots.run(() => this.#find(repo, branch));
-                } catch (error) {
-                    const access = accessOfFailure(error);
-                    // No account or no grant is an answer, never kept: connecting or granting shows at the next read.
-                    if (access) return { value: { isRepository: true, access, repo }, keepMs: 0 };
-                    throw error;
-                }
+        const key = answerKey(repo, branch, commit);
+        if (fresh) this.#answers.delete(key);
 
-                const pullRequest = await this.#choose(cwd, repo, branch, found);
-
-                return {
-                    value: {
-                        isRepository: true,
-                        access: 'ready',
-                        repo,
-                        ...(found.defaultBranch && { defaultBranch: found.defaultBranch }),
-                        ...(pullRequest && { pullRequest }),
-                    },
-                    keepMs: ANSWER_TTL_MS,
-                };
+        const info = await cachedGitRead<GitPullRequestInfo>(this.#answers, key, async () => {
+            let found: Found;
+            try {
+                found = await this.#findSlots.run(() => this.#find(repo, branch));
+            } catch (error) {
+                const access = accessOfFailure(error);
+                // No account or no grant is an answer, never kept: connecting or granting shows at the next read.
+                if (access) return { value: { isRepository: true, access, repo }, keepMs: 0 };
+                throw error;
             }
-        );
+
+            const pullRequest = await this.#choose(cwd, repo, branch, found);
+
+            return {
+                value: {
+                    isRepository: true,
+                    access: 'ready',
+                    repo,
+                    ...(found.defaultBranch && { defaultBranch: found.defaultBranch }),
+                    ...(pullRequest && { pullRequest }),
+                },
+                keepMs: ANSWER_TTL_MS,
+            };
+        });
 
         return withBranchInfo(
             answer(cwd, { ...info, ...(info.isRepository && info.access === 'ready' && browser) }, branch),
@@ -540,7 +580,7 @@ export class PullRequests {
                       this.#forgeBranches.read(
                           repo,
                           name,
-                          branchName => {
+                          (branchName, _fresh, etag) => {
                               const signal = gitReadSignal();
                               const timeout = AbortSignal.timeout(PROTECTION_TIMEOUT_MS);
                               return this.#api.repository(
@@ -548,8 +588,17 @@ export class PullRequests {
                                   repo.name,
                                   async call => {
                                       const path = `/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/branches/${encodeURIComponent(branchName)}`;
-                                      const result = await call('GET', path);
-                                      return forgeBranchOf(branchName, result.status, result.body);
+                                      const result = await call(
+                                          'GET',
+                                          path,
+                                          undefined,
+                                          etag ? { 'If-None-Match': etag } : undefined
+                                      );
+                                      if (result.status === 304) return { value: undefined, notModified: true };
+                                      return {
+                                          value: forgeBranchOf(branchName, result.status, result.body),
+                                          ...(result.etag && { etag: result.etag }),
+                                      };
                                   },
                                   signal ? AbortSignal.any([signal, timeout]) : timeout
                               );

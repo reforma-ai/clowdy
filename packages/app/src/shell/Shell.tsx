@@ -18,6 +18,8 @@ import { SettingsDialog } from '../features/settings';
 import { FloatingSideChats } from '../features/sideChats/FloatingSideChats';
 import { SidePanelLayout, SidePanelRail, useSidePanel, useWindowFitsHalf } from '../features/sidePanel';
 import { railLabels } from '../features/sidePanel/railLabelsPreference';
+import { spaceFolderSetupConnection } from '../features/spaceFolders/SpaceFolders';
+import { SpacePlacement } from '../features/spaceFolders/spacePlacement';
 import { ChordHud, hotkeys, installDispatcher, useCommands } from '../hotkeys';
 import { ScreenLoader } from '../shared';
 import { useRootStore } from '../stores';
@@ -95,6 +97,7 @@ export const Shell = observer(function Shell() {
             <FloatingSideChats />
             <BrowserPreview />
             <SyncBanner />
+            <SpacePlacement />
             <ChordHud />
             <FindBar />
             <SettingsDialog />
@@ -148,6 +151,8 @@ const Outlet = observer(function Outlet() {
         return <NoProject />;
     }
 
+    const space = root.spaceForUiProject(project.id);
+    const canSetUp = Boolean(spaceFolderSetupConnection(root, space));
     if (project.status === 'loading') return <ScreenLoader label={m.desktop_settings_copy_loading()} />;
 
     if (project.status === 'failed') return <Unreachable message={project.error} onRetry={() => void project.load()} />;
@@ -155,7 +160,7 @@ const Outlet = observer(function Outlet() {
     const hasAgentBindings =
         root.projectBindings(project.id).some(binding => !root.isRemovedDevice(binding.daemonId)) ||
         root.spaceMachineChoices(project.id).length > 0;
-    if (!root.cloudOnly && project.backendOnly && !hasAgentBindings) {
+    if (!root.cloudOnly && project.backendOnly && !hasAgentBindings && !canSetUp) {
         return (
             <Suspense fallback={<ScreenLoader />}>
                 <TasksScreen />

@@ -5,6 +5,7 @@ import { isBusyRunStatus, MAX_GIT_BRANCHES } from '@clowdy/protocol';
 import { cachedGitRead, gitAnswer, gitLine, gitOutput, gitRead } from '../domain/git';
 import { CommandError, conflict, invalid, notFound, unavailable } from '../errors';
 import { TtlCache } from '../lib/cache';
+import { acquirePrivateIndex, readHeadFast, resolveGitDirsFast } from './privateIndex';
 
 import type {
     ClowdyEvent,
@@ -99,6 +100,9 @@ export async function placeOf(path: string): Promise<string | undefined> {
  * (git fails), and nothing in one whose HEAD points at no commit and no branch.
  */
 export async function folderHead(folder: string): Promise<Pick<ProjectFolderInfo, 'branch' | 'detached'> | undefined> {
+    const fast = await readHeadFast(folder);
+    if (fast?.kind === 'branch') return { branch: fast.branch };
+
     const branch = await gitLine(folder, ['branch', '--show-current']);
 
     if (branch) return { branch };
@@ -108,9 +112,67 @@ export async function folderHead(folder: string): Promise<Pick<ProjectFolderInfo
     return commit ? { branch: commit, detached: true } : undefined;
 }
 
-/** The branch `origin/HEAD` names (`origin/main`), when the clone or the last fetch left one; `unavailable` when git did not answer, so no other base is picked on a guess. */
-async function originHead(folder: string): Promise<string | undefined> {
-    return gitAnswer(folder, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']);
+/** One batched snapshot of a repository's local and remote refs, plus `origin/HEAD` when present. */
+export interface RefsSnapshot {
+    originHead?: string;
+    branches: GitBranch[];
+    heads: Map<string, string>;
+    remotes: Map<string, string>;
+    /** True when `for-each-ref` ran without stderr warnings (broken refs), so absence in `heads`/`remotes` is authoritative. */
+    clean: boolean;
+}
+
+const COMMIT_OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/** Parses `git for-each-ref --format=%(refname)%00%(objectname)%00%(symref:short) refs/heads refs/remotes`. */
+export function parseRefsSnapshot(output: string, clean = true): RefsSnapshot {
+    const branches: GitBranch[] = [];
+    const heads = new Map<string, string>();
+    const remotes = new Map<string, string>();
+    let originHead: string | undefined;
+
+    for (const line of output.split('\n')) {
+        if (!line) continue;
+        const [ref = '', oid = '', symref = ''] = line.split('\0');
+        if (ref === 'refs/remotes/origin/HEAD') {
+            if (symref) originHead = symref;
+        }
+        if (ref.startsWith('refs/heads/')) {
+            const name = ref.slice('refs/heads/'.length);
+            branches.push({ name, remote: false });
+            if (COMMIT_OID.test(oid)) heads.set(name, oid);
+        } else if (ref.startsWith('refs/remotes/')) {
+            const name = ref.slice('refs/remotes/'.length);
+            // A remote's `HEAD` is no branch to list, but it is a base a worktree may have been made from.
+            if (!/^[^/]+\/HEAD$/.test(name)) branches.push({ name, remote: true });
+            if (COMMIT_OID.test(oid)) remotes.set(name, oid);
+        }
+    }
+
+    return { ...(originHead !== undefined && { originHead }), branches, heads, remotes, clean };
+}
+
+/**
+ * Reads every local and remote branch, its commit OID, and `refs/remotes/origin/HEAD` in a single `for-each-ref` call.
+ * Throws `unavailable` when git cannot answer.
+ */
+export async function readRefsSnapshot(folder: string): Promise<RefsSnapshot> {
+    const args = [
+        'for-each-ref',
+        '--format=%(refname)%00%(objectname)%00%(symref:short)',
+        'refs/heads',
+        'refs/remotes',
+    ];
+    const cleanRead = await gitRead(folder, args, { rejectStderr: true });
+
+    if (cleanRead.ok) return parseRefsSnapshot(cleanRead.stdout, true);
+
+    // Retry without `rejectStderr` to distinguish a broken-ref warning (where git succeeded with stderr) from git being unavailable.
+    const read = await gitRead(folder, args);
+
+    if (!read.ok && read.reason === 'unavailable') throw unavailable('git did not answer');
+
+    return parseRefsSnapshot(read.ok ? read.stdout : '', false);
 }
 
 /** The branches in the output of `git for-each-ref --format=%(refname) refs/heads refs/remotes`: the local ones and each remote's, without a remote's `HEAD`, in git's order. */
@@ -126,15 +188,6 @@ export function parseBranches(output: string): GitBranch[] {
     }
 
     return branches;
-}
-
-/** Every branch of the repository, local ones first and then each remote's (without a remote's `HEAD`); none where git says no (outside a repository), `unavailable` where it does not answer. */
-async function readBranches(folder: string): Promise<GitBranch[]> {
-    const read = await gitRead(folder, ['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes']);
-
-    if (!read.ok && read.reason === 'unavailable') throw unavailable('git did not answer');
-
-    return parseBranches(read.ok ? read.stdout : '');
 }
 
 /**
@@ -170,13 +223,9 @@ export function pickDefaultBranch(
  * always take bare (a tag may be called `main` too): whoever starts a worktree from it spells it `refs/heads/<name>` or `refs/remotes/<name>`.
  */
 export async function defaultBranchOf(folder: string): Promise<string | undefined> {
-    const [remoteHead, branches, head] = await Promise.all([
-        originHead(folder),
-        readBranches(folder),
-        folderHead(folder),
-    ]);
+    const [refs, head] = await Promise.all([readRefsSnapshot(folder), folderHead(folder)]);
 
-    return pickDefaultBranch(remoteHead, branches, head);
+    return pickDefaultBranch(refs.originHead, refs.branches, head);
 }
 
 /**
@@ -198,14 +247,18 @@ export function pickBase(
  * `defaultBranchOf`. Like it, a short name that whoever starts a worktree spells `refs/heads/<name>` or `refs/remotes/<name>`, nothing in a repository with no commit, and
  * no network.
  */
-export async function baseOf(folder: ProjectFolder, { includeHead = true } = {}): Promise<string | undefined> {
-    const [remoteHead, branches, head] = await Promise.all([
-        originHead(folder.path),
-        readBranches(folder.path),
+export async function baseOf(
+    folder: ProjectFolder,
+    { includeHead = true, refs }: { includeHead?: boolean; refs?: RefsSnapshot } = {}
+): Promise<string | undefined> {
+    const [snapshot, head] = await Promise.all([
+        refs ? Promise.resolve(refs) : readRefsSnapshot(folder.path),
         includeHead ? folderHead(folder.path) : undefined,
     ]);
 
-    return pickBase(folder.settings?.baseBranch, branches, () => pickDefaultBranch(remoteHead, branches, head));
+    return pickBase(folder.settings?.baseBranch, snapshot.branches, () =>
+        pickDefaultBranch(snapshot.originHead, snapshot.branches, head)
+    );
 }
 
 /** Whether something is there on the disk, a folder or a file. A path that cannot be looked at is not known to be there, and nothing is removed on a guess. */
@@ -220,6 +273,15 @@ export async function isOnDisk(path: string): Promise<boolean> {
 }
 
 export async function rebaseUnderWay(cwd: string): Promise<boolean> {
+    const dirs = await resolveGitDirsFast(cwd);
+    if (dirs) {
+        const [merge, apply] = await Promise.all([
+            isOnDisk(join(dirs.gitDir, 'rebase-merge')),
+            isOnDisk(join(dirs.gitDir, 'rebase-apply')),
+        ]);
+        return merge || apply;
+    }
+
     const paths = await gitRead(cwd, ['rev-parse', '--git-path', 'rebase-merge', '--git-path', 'rebase-apply']);
     if (!paths.ok) throw unavailable('git did not answer');
 
@@ -252,8 +314,32 @@ const DIRTY_READS = 4;
 /**
  * How many files of a worktree have uncommitted changes, a new file or a changed submodule too, whatever the person's git configuration says of untracked files and of
  * submodules (a renamed file is one, and a new folder is one: `--untracked-files=normal`). Nothing when the `status` fails, is cut short or does not answer in time.
+ * Uses a private index copy in the daemon's data folder (with `core.untrackedCache=true`) so the user's repository and index are never written while status stays fast.
  */
 export async function countChanges(path: string): Promise<number | undefined> {
+    const lease = await acquirePrivateIndex(path);
+
+    if (lease) {
+        let failed = false;
+        try {
+            const read = await gitRead(path, [...lease.configArgs, ...CHANGES_STATUS], {
+                timeoutMs: STATUS_TIMEOUT_MS,
+                env: lease.env,
+            });
+            if (read.ok && lease.intact()) {
+                return read.stdout.split('\n').filter(line => line !== '').length;
+            }
+            failed = true;
+            if (!read.ok && read.reason !== 'failed') {
+                return undefined;
+            }
+        } finally {
+            lease.release(failed);
+        }
+        // If git failed against the private index copy, or the copy went away under it, drop it and fall back once to the real index.
+        await lease.invalidate();
+    }
+
     const output = await gitOutput(path, CHANGES_STATUS, { timeoutMs: STATUS_TIMEOUT_MS });
 
     return output?.split('\n').filter(line => line !== '').length;
@@ -261,9 +347,10 @@ export async function countChanges(path: string): Promise<number | undefined> {
 
 /**
  * How long what the lists of worktrees read of a tree (`changedFiles`, which `isDirty` reads too, and `keptCheckedOutSubmodules`) is kept. The lists ask for every worktree of a repository (a hundred of them
- * are a hundred `git status`), each time a window is focused or a chat opens, and several views ask at once: kept, a burst of asks is one read, so a repository with many worktrees does not
- * hold the daemon, and through it every other request of the app, for seconds. A change made through the daemon (any request that is not a read, a git write when it ends, a chat's turn that
- * ends) forgets what is kept (`forgetTreeReads`); one made outside shows after this time. Nothing that removes, discards, switches or merges reads from here: those ask git themselves.
+ * are a hundred `git status`), each time a window is focused or a chat opens, and several views ask at once: kept, a burst of asks is one read. A change made through the daemon (a write that
+ * may touch a tree, `http/treeWrites.ts`, a git write when it ends, a chat's turn that ends) forgets what is kept (`forgetTreeReads`); one made outside shows after this time. An answer past
+ * it is never given while a new one is read: the app shows its last list meanwhile, and would keep an old one until it asks again. Nothing that removes, discards, switches or merges reads
+ * from here: those ask git themselves.
  */
 const TREE_KEEP_MS = 10_000;
 
@@ -340,21 +427,72 @@ export function keptCheckedOutSubmodules(path: string): Promise<boolean | undefi
     });
 }
 
-/** How long whether one commit holds another is kept: it never changes for the same two commits, so only memory bounds it. */
+/** How long immutable commit-graph answers (`is-ancestor`, `merge-base`, `rev-list --count`) are kept: they never change for the same full commit OIDs. */
 const MERGED_KEEP_MS = 10 * 60_000;
+const NO_MERGE_BASE_KEEP_MS = 30_000;
 
 const mergedReads = new TtlCache<boolean>({ limit: 4096 });
+const mergeBaseReads = new TtlCache<string | null>({ limit: 4096 });
+const revListCountReads = new TtlCache<number | undefined>({ limit: 4096 });
+const aheadBehindReads = new TtlCache<{ behind: number; ahead: number } | undefined>({ limit: 4096 });
 
 /**
  * `isMerged` for two commits named by their full hashes, for a list of worktrees: the answer stays what it is as long as the commits do, so it is kept (`MERGED_KEEP_MS`) and a list
  * asked again does not ask git again for every worktree whose branch and base have not moved. An answer git did not give is not kept.
  */
 export function keptIsMerged(cwd: string, commit: string, base: string): Promise<boolean> {
+    if (commit === base) return Promise.resolve(true);
+
     return cachedGitRead(mergedReads, `${cwd}\0${commit}\0${base}`, async () => {
         const read = await gitRead(cwd, ['merge-base', '--is-ancestor', commit, base]);
 
         return { value: read.ok, keepMs: read.ok || read.reason === 'failed' ? MERGED_KEEP_MS : 0 };
     });
+}
+
+/**
+ * `git merge-base a b` cached by full commit OIDs (`a` and `b` are symmetric). Returns the merge-base OID, `null` when
+ * the commits share no history, or throws `unavailable` if git did not answer.
+ */
+export async function keptMergeBase(cwd: string, a: string, b: string): Promise<string | undefined> {
+    if (a === b) return a;
+    const [first, second] = a < b ? [a, b] : [b, a];
+    const result = await cachedGitRead(mergeBaseReads, `${cwd}\0${first}\0${second}`, async () => {
+        const found = await gitAnswer(cwd, ['merge-base', first, second]);
+        return {
+            value: found ?? null,
+            keepMs: found ? MERGED_KEEP_MS : NO_MERGE_BASE_KEEP_MS,
+        };
+    });
+    return result ?? undefined;
+}
+
+/** `git rev-list --count base..head` cached by full commit OIDs. */
+export async function keptRevListCount(cwd: string, base: string, head: string): Promise<number | undefined> {
+    if (base === head) return 0;
+    return cachedGitRead(revListCountReads, `${cwd}\0${base}\0${head}`, async () => {
+        const line = await gitLine(cwd, ['rev-list', '--count', `${base}..${head}`]);
+        const count = line === undefined ? Number.NaN : Number(line);
+        if (!Number.isSafeInteger(count) || count < 0) return { value: undefined, keepMs: 0 };
+        return { value: count, keepMs: MERGED_KEEP_MS };
+    });
+}
+
+/** `git rev-list --left-right --count base...head` cached by full commit OIDs. Throws `unavailable` when git cannot answer. */
+export async function keptAheadBehind(
+    cwd: string,
+    base: string,
+    head: string
+): Promise<{ behind: number; ahead: number }> {
+    if (base === head) return { behind: 0, ahead: 0 };
+    const result = await cachedGitRead(aheadBehindReads, `${cwd}\0${base}\0${head}`, async () => {
+        const counts = await gitAnswer(cwd, ['rev-list', '--left-right', '--count', `${base}...${head}`]);
+        if (counts === undefined) throw unavailable('git did not answer');
+        const [behind = 0, ahead = 0] = counts.split(/\s+/).map(Number);
+        return { value: { behind, ahead }, keepMs: MERGED_KEEP_MS };
+    });
+    if (result === undefined) throw unavailable('git did not answer');
+    return result;
 }
 
 /** The commit a ref names: `null` when the repository has no such ref, `undefined` when git could not be asked (a caller that would remove too much on a guess refuses on it). */
@@ -477,8 +615,9 @@ export async function folderGit(folder: string, baseBranch?: string): Promise<Fo
 
     if (!root) return { isRepository: false };
 
-    const [head, remoteHead, all] = await Promise.all([folderHead(folder), originHead(folder), readBranches(folder)]);
-    const defaultBranch = pickBase(baseBranch, all, () => pickDefaultBranch(remoteHead, all, head));
+    const [head, refs] = await Promise.all([folderHead(folder), readRefsSnapshot(folder)]);
+    const all = refs.branches;
+    const defaultBranch = pickBase(baseBranch, all, () => pickDefaultBranch(refs.originHead, all, head));
     const worktrees = await worktreesOf(folder, root, head);
 
     return {

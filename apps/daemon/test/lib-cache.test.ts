@@ -66,4 +66,21 @@ describe('TtlCache', () => {
             'created',
         ]);
     });
+
+    test('a value held past its time is only for peekStale, and goes with clear', async () => {
+        let now = 0;
+        const cache = new TtlCache<string>({ now: () => now });
+        await cache.get('k', async () => ({ value: 'v1', keepMs: 1000, staleMs: 5000 }));
+
+        now = 1500;
+        expect([cache.peek('k'), cache.peekStale('k')]).toEqual([undefined, 'v1']);
+        expect(await cache.get('k', async () => ({ value: 'v2', keepMs: 1000, staleMs: 5000 }))).toBe('v2');
+
+        now = 8000;
+        expect(cache.peekStale('k')).toBeUndefined();
+
+        await cache.get('k', async () => ({ value: 'v3', keepMs: 1000, staleMs: 5000 }));
+        cache.clear();
+        expect(cache.peekStale('k')).toBeUndefined();
+    });
 });

@@ -303,7 +303,11 @@ describe('the blink of the eyes', () => {
     beforeEach(() => {
         animate.mockReset();
         Object.defineProperty(SVGElement.prototype, 'animate', { configurable: true, value: animate });
-        vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: false } as MediaQueryList);
+        vi.spyOn(window, 'matchMedia').mockReturnValue({
+            matches: false,
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+        } as unknown as MediaQueryList);
     });
 
     afterEach(() => {
@@ -401,7 +405,11 @@ describe('the blink of the eyes', () => {
         expect(mascot().dataset.expression).toBe('sleeping');
         await pass(20_000);
         expect(blinks()).toBe(0);
-        vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true } as MediaQueryList);
+        vi.spyOn(window, 'matchMedia').mockReturnValue({
+            matches: true,
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+        } as unknown as MediaQueryList);
         act(() => editor.focus());
         expect(mascot().dataset.expression).toBe('curious');
         await pass(20_000);

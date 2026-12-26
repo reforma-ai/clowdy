@@ -288,7 +288,8 @@
     background: var(--color-primary-muted);
 }
 
-.group[data-missing] {
+.group:is([data-missing], [data-setup]),
+.setupFolder {
     color: var(--color-warning-text);
 }
 
@@ -425,7 +426,7 @@
     height: var(--spacing-6);
 }
 
-.worktreeHeader[data-missing] {
+.worktreeHeader:is([data-missing], [data-setup]) {
     color: var(--color-warning-text);
 }
 
