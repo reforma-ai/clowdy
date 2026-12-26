@@ -4514,6 +4514,7 @@
     "desktop_space_only_here_tasks": "This Space is only on this device. Connect it in its settings to use tasks.",
     "desktop_personal_organization_people_note": "Spaces here stay private. Create a team organization to invite people and share Spaces.",
     "desktop_space_personal_organization_description": "This Space is in your personal organization. Move it to a team organization to share with others.",
+    "desktop_space_create_organization": "Create organization…",
     "desktop_space_create_organization_and_move": "Create organization and move",
     "desktop_space_create_organization_and_move_title": "Create organization and move “{name}”",
     "desktop_space_connect_choose_organization": "Choose which organization will host this Space",

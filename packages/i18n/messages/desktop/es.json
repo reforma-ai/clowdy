@@ -4516,6 +4516,7 @@
     "desktop_space_only_here_tasks": "Este Space solo está en este dispositivo. Conéctalo en sus ajustes para usar tareas.",
     "desktop_personal_organization_people_note": "Los Space aquí son privados. Crea una organización de equipo para invitar personas y compartir Space.",
     "desktop_space_personal_organization_description": "Este Space está en tu organización personal. Muévelo a una organización de equipo para compartirlo.",
+    "desktop_space_create_organization": "Crear organización…",
     "desktop_space_create_organization_and_move": "Crear organización y mover",
     "desktop_space_create_organization_and_move_title": "Crear organización y mover «{name}»",
     "desktop_space_connect_choose_organization": "Elige qué organización alojará este Space",
