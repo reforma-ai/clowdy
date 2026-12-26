@@ -1,5 +1,5 @@
 import { errorMessage } from '@clowdy/lib';
-import { BRANCH_PR_ARCHIVE_LIMIT, latestBranchPullRequest, MAX_INTERACTIVE_BACKGROUND } from '@clowdy/protocol';
+import { BRANCH_PR_ARCHIVE_LIMIT, latestBranchPullRequest, MAX_INTERACTIVE_SLOW } from '@clowdy/protocol';
 import { makeAutoObservable, observable, observableRef, runInAction } from 'mobx';
 import { useEffect } from 'react';
 
@@ -26,7 +26,8 @@ export interface BranchPullRequestKey {
 type HistoryTransport = Pick<Transport, 'getGitBranchPullRequests'>;
 const REFRESH_MS = 60_000;
 const COALESCE_MS = 1000;
-const MAX_PENDING = MAX_INTERACTIVE_BACKGROUND;
+/** One slow permit stays free, so a list of worktrees never waits for the badges of its branches. */
+const MAX_PENDING = MAX_INTERACTIVE_SLOW - 1;
 const MAX_IDLE = 32;
 const keyText = ({ projectId, folderId, branch }: BranchPullRequestKey, view: GitBranchPullRequestView) =>
     JSON.stringify([projectId, folderId, branch, view]);

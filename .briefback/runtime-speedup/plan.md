@@ -46,7 +46,9 @@ Live daemon log (`tools/slow-routes.ts`), only requests that took over 5 s are l
 
 A change needed in another stage's files goes in the report. The coordinating chat integrates, runs the final gate and opens the pull request.
 
-- [ ] CLO-956
+- [ ] CLO-956 merged: `39f08b6ee`, `84fcae3cb`, `48ff26d23`. Rerun by the coordinating chat on the merged code, 12 slow reads of 3 s open: cheap
+  read starts after 8,900 ms before, 1.2-1.4 ms after. Badge reads leave one slow permit free. Independent review open; ask it about four
+  cold agent or model reads at once (about 5 s each), which still share the cheap permits.
 - [ ] CLO-957
 - [ ] CLO-958
 - [ ] CLO-959
