@@ -9,8 +9,10 @@ import * as m from '@clowdy/i18n/messages';
 import { Folder } from '@clowdy/icons/14';
 import { useEffect, useRef, useState } from 'react';
 
+import { useOptionalPlaceTransport } from '../daemon/usePlaceTransport';
+import { tildePath } from './displayPath';
+import { homeFolder } from './homeFolder';
 import { displayError } from './i18nDaemon';
-import { PathText } from './PathText';
 import styles from './SpaceDeletionForm.module.css';
 
 import type { DeletedSpaceFolder, SpaceDeletionChoice, SpaceFolderRemovalReply } from '../bridge/spaceFolders';
@@ -50,8 +52,8 @@ export function SpaceDeletionForm({
     const [isWorking, setWorking] = useState(false);
     const [error, setError] = useState<string>();
     const cancel = useRef<HTMLButtonElement>(null);
-    const canTrash = folders.some(folder => folder.canTrash);
-    const hasWorktrees = folders.some(folder => folder.canTrash && folder.worktrees.length > 0);
+    const trashable = folders.filter(folder => folder.canTrash);
+    const hasWorktrees = trashable.some(folder => folder.worktrees.length > 0);
     const isConfirmed = !inCloud || isConfirmTextTyped(name, typed);
 
     // Everything was off while it worked, which drops the focus out of the dialog, and Escape with it.
@@ -109,13 +111,7 @@ export function SpaceDeletionForm({
                 {isHere && isCloudLeft && (
                     <SwitchLine
                         label={m.desktop_space_delete_here()}
-                        hint={
-                            isBusy
-                                ? m.desktop_space_agents_working()
-                                : here
-                                  ? m.desktop_space_delete_here_on()
-                                  : m.desktop_space_delete_here_off()
-                        }
+                        hint={isBusy ? m.desktop_space_agents_working() : undefined}
                         isSelected={here}
                         isDisabled={isBusy || isWorking}
                         onChange={setHere}
@@ -129,16 +125,14 @@ export function SpaceDeletionForm({
                             ))}
                         </ul>
                         <div className={styles.trash}>
-                            {canTrash ? (
+                            {trashable.length > 0 ? (
                                 <SwitchLine
-                                    label={m.desktop_space_delete_trash()}
-                                    hint={
-                                        trash
-                                            ? hasWorktrees
-                                                ? m.desktop_space_delete_worktrees_go()
-                                                : undefined
-                                            : m.desktop_space_delete_folders_stay()
+                                    label={
+                                        trashable.length === 1
+                                            ? m.desktop_space_delete_trash_one()
+                                            : m.desktop_space_delete_trash()
                                     }
+                                    hint={trash && hasWorktrees ? m.desktop_space_delete_worktrees_go() : undefined}
                                     isSelected={trash}
                                     isDisabled={isWorking}
                                     onChange={setTrash}
@@ -177,6 +171,7 @@ function FolderLine({
     folder: DeletedSpaceFolder;
     isTrashing: boolean;
 }) {
+    const home = homeFolder.forTransport(useOptionalPlaceTransport());
     const note =
         isTrashing && !canTrash
             ? m.desktop_space_folder_stays()
@@ -189,9 +184,12 @@ function FolderLine({
             <span className={styles.icon}>
                 <Folder />
             </span>
-            <PathText path={path} variant="sm" color="secondary" className={styles.path} />
+            {/* The whole path, on more lines when it is long: what is deleted is read here and not in a tooltip. */}
+            <Text variant="sm" color="secondary" wrap="anywhere" className={styles.path}>
+                {tildePath(path, home)}
+            </Text>
             {note && (
-                <Text variant="sm" color="secondary" className={styles.note} title={worktrees.join('\n') || undefined}>
+                <Text variant="sm" color="secondary" className={styles.note}>
                     {note}
                 </Text>
             )}

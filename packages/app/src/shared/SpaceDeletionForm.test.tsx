@@ -83,8 +83,9 @@ describe('SpaceDeletionForm', () => {
         expect(text()).toContain('/work/app');
         expect(text()).toContain('2 worktrees');
         expect(text()).not.toContain('Stays on the disk');
+        expect(container.querySelector('li [title]')).toBeNull();
 
-        await press(switchOf('Move the folders to Trash')!);
+        await press(switchOf('Remove folder from this computer')!);
         expect(text()).toContain('Stays on the disk');
         await press(button('Delete Space'));
         expect(onDelete).toHaveBeenCalledExactlyOnceWith({ local: true, trash: true });
@@ -94,7 +95,7 @@ describe('SpaceDeletionForm', () => {
         const { onDelete } = open();
         await type('Garden');
         await press(switchOf('Delete from this device too')!);
-        await press(switchOf('Move the folders to Trash')!);
+        await press(switchOf('Remove folder from this computer')!);
         await press(switchOf('Delete from this device too')!);
         await press(button('Delete Space'));
 
