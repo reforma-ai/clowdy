@@ -96,7 +96,7 @@ export async function registerMachineChat(
     const ownerUserId = actor.kind === 'agent' ? actor.ownerUserId : machine.ownerUserId;
     const projectId = body.projectId === undefined ? '' : text(body.projectId, 'projectId', 200);
     const runStatus = body.runStatus === undefined || body.runStatus === null ? null : localRunStatus(body.runStatus);
-    await ctx.store.assertSpaceWritable(tx, spaceId);
+    await ctx.store.assertSpaceExists(tx, spaceId);
     const existing = await queryOne<{ spaceId: string; machineId: string }>(
         tx,
         'SELECT "spaceId", "machineId" FROM machine_chats WHERE id=$1',
@@ -232,7 +232,7 @@ export async function upsertMachineChats(
              JOIN machine_chats chat ON chat.id=$1 AND chat."spaceId"=space.id
                  AND chat."machineId"=$3 AND chat."ownerUserId"=$4
              WHERE task."spaceId"=$2 AND task.id IN (${placeholders}) AND status.category<>'canceled'
-                 AND space."archivedAt" IS NULL AND NOT EXISTS (SELECT 1 FROM task_archive WHERE "taskId"=task.id)
+                 AND NOT EXISTS (SELECT 1 FROM task_archive WHERE "taskId"=task.id)
              ON CONFLICT DO NOTHING`,
             [chatId, entry.spaceId, machineId, ownerUserId, ...taskIds]
         );

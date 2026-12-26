@@ -434,7 +434,6 @@ test('populated v12 preserves Space identity history profiles and settings with 
     expect(await store.db.read(tx => store.space(tx, ada, 'space_web'))).toMatchObject({
         id: 'space_web',
         teamId: 'team_acme',
-        archivedAt: null,
     });
     const tasks = new BackendTasks(store);
     expect((await store.db.read(tx => tasks.board(tx, ada, 'space_web'))).tasks.map(task => task.title)).toEqual([

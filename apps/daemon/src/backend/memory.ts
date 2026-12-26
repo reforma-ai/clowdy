@@ -128,7 +128,7 @@ const byTypeAndName = (a: MemoryNoteSummary, b: MemoryNoteSummary) =>
 
 /**
  * Agent memory notes of one backend. A Space's notes belong to the Space: anyone who reaches it reads them, and writes follow task
- * writes (refused in an archived Space). Personal notes belong to one user: a client is its own user; a worker acts for the chat
+ * writes. Personal notes belong to one user: a client is its own user; a worker acts for the chat
  * owner it names when the backend accepts that owner on the machine, else for the machine's owner. `spaceId` null means personal.
  */
 export class BackendMemory {
@@ -147,7 +147,7 @@ export class BackendMemory {
         let machine: { id: string; ownerUserId: string } | undefined;
         if (spaceId !== null) {
             machine = (await this.store.spaceFor(tx, principal, spaceId)).machine;
-            if (write) await this.store.assertSpaceWritable(tx, spaceId);
+            if (write) await this.store.assertSpaceExists(tx, spaceId);
         } else if (principal.kind === 'worker') {
             machine =
                 (await tx.one<{ id: string; ownerUserId: string }>(
@@ -384,7 +384,7 @@ export class BackendMemory {
         }
         return { imported, skipped };
     }
-    /** Client only: the caller's personal note count and the count of every Space they reach, archived ones included. */
+    /** Client only: the caller's personal note count and the count of every Space they reach. */
     async summary(
         tx: BackendTransaction,
         principal: BackendPrincipal
@@ -393,7 +393,7 @@ export class BackendMemory {
             throw new BackendError('forbidden');
         const actor: BackendActor = { kind: 'user', userId: principal.userId };
         const personal = await this.count(tx, { scope: 'personal', subjectId: principal.userId, actor });
-        const spaces = await this.store.spaces(tx, principal, true);
+        const spaces = await this.store.spaces(tx, principal);
         const counts = new Map<string, number>();
         if (spaces.length) {
             const rows = await tx.all<{ subjectId: string; count: number | bigint }>(

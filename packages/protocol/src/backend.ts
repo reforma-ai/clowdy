@@ -125,6 +125,7 @@ export type BackendAuditAction =
     | 'invitation.expired'
     | 'space.created'
     | 'space.updated'
+    | 'space.deleted'
     | 'space.moved'
     | 'organization.created'
     | 'membership.set'
@@ -163,7 +164,6 @@ export interface BackendAuditEvent {
     detail: Record<string, unknown>;
 }
 export interface BackendSpace {
-    archivedAt?: number | null;
     id: BackendSpaceId;
     teamId: BackendTeamId;
     name: string;
@@ -556,11 +556,13 @@ export interface BackendTaskInput {
  * returns the original response; reusing a key for a different route or payload returns `409 conflict`.
  */
 export interface BackendTaskRoutes {
-    'GET /v1/spaces': { query?: { archived?: string }; response: BackendSpace[] };
+    'GET /v1/spaces': { response: BackendSpace[] };
     'POST /v1/spaces/transfer': {
         body: { teamId: BackendTeamId; name: string; sourceBackendId: BackendId; sourceSpaceId: BackendSpaceId };
         response: BackendSpace;
     };
+    /** Organization administrators only; the Personal Space is refused (409). Erases the Space with its tasks, attachments, notes and settings for everyone. */
+    'DELETE /v1/spaces/:id': { response: { spaceId: BackendSpaceId } };
     'GET /v1/spaces/:id/icon': { response: Uint8Array };
     'PUT /v1/spaces/:id/icon': { response: { iconUpdatedAt: number } };
     'DELETE /v1/spaces/:id/icon': { response: { ok: true } };
@@ -736,8 +738,8 @@ export interface MemoryNoteInput {
 }
 
 /**
- * Agent memory. Space notes: anyone with access to the Space reads, members who can write the Space and granted workers write (an
- * archived Space refuses writes). Personal notes: a client is its own user; a worker acts for the chat owner it names in
+ * Agent memory. Space notes: anyone with access to the Space reads, members who can write the Space and granted workers write.
+ * Personal notes: a client is its own user; a worker acts for the chat owner it names in
  * `x-clowdy-chat-owner` when the backend accepts it, else for the machine's owner. Lists are sorted by type, then name. A taken name
  * or a stale `expectedRevision` is `conflict`; a scope at `MEMORY_LIMITS.notes` refuses a new note with `invalid`.
  * Write routes accept an optional `idempotencyKey` in the JSON body (on `POST`/`PATCH`) and/or via the `Idempotency-Key`
@@ -1126,9 +1128,10 @@ export interface BackendAuthRoutes {
     'POST /auth/ai-members': { body: { spaceId: string; profile: AiMember }; response: AiMember };
     'POST /auth/spaces': { body: { teamId: string; name: string; personal?: boolean }; response: BackendSpace };
     'POST /auth/spaces/update': {
-        body: { teamId: string; spaceId: string; name?: string; archived?: boolean; targetTeamId?: string };
+        body: { teamId: string; spaceId: string; name?: string; targetTeamId?: string };
         response: BackendSpace;
     };
+    'POST /auth/spaces/delete': { body: { spaceId: string }; response: { spaceId: string } };
     'GET /auth/space-settings': { query: { spaceId: string }; response: BackendResolvedSettings };
     'POST /auth/space-settings': {
         body: BackendSettingsDocument & { spaceId: string };

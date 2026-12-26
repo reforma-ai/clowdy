@@ -15,6 +15,7 @@ import {
     setMemberSchema,
     spaceAccessSchema,
 } from '../validation';
+import { AfterBackendCommit } from './types';
 
 import type { BackendInvitationInput } from '@clowdy/protocol';
 import type { BackendRouteServices, RouteEntry } from './types';
@@ -80,7 +81,6 @@ const transferSpaceSchema = z.strictObject({
 
 const patchSpaceSchema = z.strictObject({
     name: z.string().optional(),
-    archived: z.boolean().optional(),
     teamId: z.string().optional(),
 });
 
@@ -184,7 +184,7 @@ export function organizationsAndSpacesRoutes(services: BackendRouteServices): Ro
             /^\/v1\/spaces\/([^/]+)\/github$/,
             async ({ tx, actor, params: [space], body }) => {
                 const { space: resolved } = await store.spaceFor(tx, actor, space!);
-                await store.assertSpaceWritable(tx, space!);
+                await store.assertSpaceExists(tx, space!);
                 if (actor.kind !== 'client' || !(await store.access.isAdmin(tx, resolved.teamId, actor.userId)))
                     throw new BackendError('forbidden');
                 const input = parseJson(body, putGitHubGrantSchema);
@@ -234,7 +234,7 @@ export function organizationsAndSpacesRoutes(services: BackendRouteServices): Ro
                 await store.assertTeam(tx, actor, space.teamId);
                 if (actor.kind !== 'client' || !(await store.access.isAdmin(tx, space.teamId, actor.userId)))
                     throw new BackendError('forbidden');
-                await store.assertSpaceWritable(tx, id!);
+                await store.assertSpaceExists(tx, id!);
                 return settings.put(tx, actor, 'space', id!, parseJson(body, settingsDocumentSchema));
             },
         ],
@@ -303,7 +303,7 @@ export function organizationsAndSpacesRoutes(services: BackendRouteServices): Ro
                 }
                 organizations.sort((a, b) => Number(Boolean(b.personal)) - Number(Boolean(a.personal)));
                 const personalOrg = organizations.find(org => org.personal);
-                const spaces = await store.spaces(tx, actor, true);
+                const spaces = await store.spaces(tx, actor);
                 const pendingInvitations = await invitations.mine(tx, actor);
                 return {
                     account,
@@ -420,7 +420,7 @@ export function organizationsAndSpacesRoutes(services: BackendRouteServices): Ro
                     limit: query.get('limit'),
                 }),
         ],
-        ['GET', /^\/v1\/spaces$/, ({ tx, actor, query }) => store.spaces(tx, actor, query.get('archived') === '1')],
+        ['GET', /^\/v1\/spaces$/, ({ tx, actor }) => store.spaces(tx, actor)],
         [
             'POST',
             /^\/v1\/spaces$/,
@@ -450,10 +450,15 @@ export function organizationsAndSpacesRoutes(services: BackendRouteServices): Ro
                 const current = await store.space(tx, actor, spaceId!);
                 const changes: Record<string, unknown> = {};
                 if (input.name !== undefined) changes.name = input.name;
-                if (input.archived !== undefined) changes.archived = input.archived;
                 if (input.teamId !== undefined) changes.targetTeamId = input.teamId;
                 return store.updateSpace(tx, actor, current.teamId, spaceId!, changes);
             },
+        ],
+        [
+            'DELETE',
+            /^\/v1\/spaces\/([^/]+)$/,
+            async ({ tx, actor, params: [spaceId] }) =>
+                new AfterBackendCommit(await store.deleteSpace(tx, actor, spaceId!)),
         ],
         [
             'DELETE',

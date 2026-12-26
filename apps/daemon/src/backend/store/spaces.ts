@@ -17,7 +17,6 @@ function formatSpaceRow(
         id: row.id,
         teamId: row.teamId,
         name: row.name,
-        archivedAt: row.archivedAt == null ? null : databaseNumber(row.archivedAt),
         ...(Boolean(row.personal) && { personal: true }),
         ...(row.iconUpdatedAt != null && { iconUpdatedAt: databaseNumber(row.iconUpdatedAt) }),
     };
@@ -43,7 +42,7 @@ export async function resolveSpaceFor(
             BackendSpace & { personal?: boolean | number; iconUpdatedAt?: number | bigint | null }
         >(
             tx,
-            `SELECT spaces.id, spaces."teamId", spaces.name, spaces."archivedAt",
+            `SELECT spaces.id, spaces."teamId", spaces.name,
                 (ps."spaceId" IS NOT NULL) AS personal,
                 si."updatedAt" AS "iconUpdatedAt"
              FROM spaces
@@ -58,7 +57,7 @@ export async function resolveSpaceFor(
     }
     const space = await queryOne<BackendSpace & { iconUpdatedAt?: number | bigint | null }>(
         tx,
-        `SELECT spaces.id, spaces."teamId", spaces.name, spaces."archivedAt",
+        `SELECT spaces.id, spaces."teamId", spaces.name,
             si."updatedAt" AS "iconUpdatedAt"
          FROM spaces
          LEFT JOIN space_icons si ON si."spaceId"=spaces.id
@@ -92,11 +91,10 @@ export async function listAccessibleSpaces(
     tx: BackendTransaction,
     access: BackendAccess,
     backendId: string,
-    actor: BackendPrincipal,
-    includeArchived = false
+    actor: BackendPrincipal
 ): Promise<BackendSpace[]> {
     if (actor.backendId !== backendId || actor.kind !== 'client') throw new BackendError('forbidden');
-    return (await access.spacesOf(tx, actor.userId)).filter(space => includeArchived || !space.archivedAt);
+    return access.spacesOf(tx, actor.userId);
 }
 
 /** Organization administrators make shared Spaces; members with All Spaces reach them at once. */
@@ -119,12 +117,12 @@ export async function createSpaceRecord(
             ['space-transfer', transfer]
         );
         if (saved) {
-            const existing = await queryOne<Pick<BackendSpace, 'id' | 'teamId' | 'archivedAt'>>(
+            const existing = await queryOne<Pick<BackendSpace, 'id' | 'teamId'>>(
                 tx,
-                'SELECT id,"teamId","archivedAt" FROM spaces WHERE id=$1',
+                'SELECT id,"teamId" FROM spaces WHERE id=$1',
                 [saved.value]
             );
-            if (!existing || existing.teamId !== teamId || existing.archivedAt !== null)
+            if (!existing || existing.teamId !== teamId)
                 throw new BackendError('conflict', 'The destination for this Space transfer is no longer active');
             return readSpace(tx, access, backendId, actor, existing.id);
         }
@@ -137,7 +135,6 @@ export async function createSpaceRecord(
         id: crypto.randomUUID(),
         teamId,
         name: nameOf(name),
-        archivedAt: null,
         ...(options?.personal && { personal: true }),
     };
     await tx.execute('INSERT INTO spaces (id,"teamId",name) VALUES ($1,$2,$3)', [space.id, teamId, space.name]);
@@ -193,21 +190,16 @@ async function resolveOrAdoptPersonalSpace(
         [actor.userId]
     );
     if (existingCanonical) {
-        const existingSpace = await queryOne<{ id: string; archivedAt: number | null }>(
-            tx,
-            'SELECT id, "archivedAt" FROM spaces WHERE id=$1',
-            [existingCanonical.spaceId]
-        );
+        const existingSpace = await queryOne<{ id: string }>(tx, 'SELECT id FROM spaces WHERE id=$1', [
+            existingCanonical.spaceId,
+        ]);
         if (existingSpace) {
-            if (existingSpace.archivedAt !== null) {
-                await tx.execute('UPDATE spaces SET "archivedAt"=NULL WHERE id=$1', [existingSpace.id]);
-            }
             return await readSpace(tx, access, backendId, actor, existingSpace.id);
         }
     }
     const legacyPersonal = await queryOne<{ id: string }>(
         tx,
-        'SELECT id FROM spaces WHERE "teamId"=$1 AND name=\'Personal\' AND "archivedAt" IS NULL ORDER BY id LIMIT 1',
+        'SELECT id FROM spaces WHERE "teamId"=$1 AND name=\'Personal\' ORDER BY id LIMIT 1',
         [teamId]
     );
     if (legacyPersonal) {
@@ -230,16 +222,9 @@ async function resolveOrAdoptPersonalSpace(
     return undefined;
 }
 
-/** Archive freezes new work, retaining records and validated tails of work already dispatched. */
-export async function assertSpaceWritable(tx: BackendTransaction, spaceId: string): Promise<void> {
-    const row = await queryOne<{ archivedAt: number | null }>(tx, 'SELECT "archivedAt" FROM spaces WHERE id=$1', [
-        spaceId,
-    ]);
-    if (!row) throw new BackendError('not_found');
-    if (row.archivedAt !== null)
-        throw new BackendError('conflict', 'Restore this Space before making changes', {
-            key: 'daemon_ccb646c87b14',
-        });
+/** A write that names the Space only by its ID checks this first, before it adds rows of its own. */
+export async function assertSpaceExists(tx: BackendTransaction, spaceId: string): Promise<void> {
+    if (!(await queryOne(tx, 'SELECT 1 FROM spaces WHERE id=$1', [spaceId]))) throw new BackendError('not_found');
 }
 
 export async function updateSpaceRecord(
@@ -255,12 +240,8 @@ export async function updateSpaceRecord(
     await assertTeamAdminPrincipal(tx, access, backendId, actor, teamId);
     const space = await readSpace(tx, access, backendId, actor, spaceId);
     if (space.teamId !== teamId) throw new BackendError('forbidden');
-    if (
-        Object.keys(changes).some(key => !['name', 'archived', 'targetTeamId'].includes(key)) ||
-        !Object.keys(changes).length
-    )
+    if (Object.keys(changes).some(key => !['name', 'targetTeamId'].includes(key)) || !Object.keys(changes).length)
         throw new BackendError('invalid');
-    if (changes.archived !== undefined && typeof changes.archived !== 'boolean') throw new BackendError('invalid');
     if (changes.targetTeamId !== undefined && (typeof changes.targetTeamId !== 'string' || !changes.targetTeamId))
         throw new BackendError('invalid');
 
@@ -274,23 +255,12 @@ export async function updateSpaceRecord(
     }
 
     const name = changes.name === undefined ? space.name : nameOf(changes.name as string);
-    const archivedAt =
-        changes.archived === undefined
-            ? (space.archivedAt ?? null)
-            : changes.archived
-              ? (space.archivedAt ?? Date.now())
-              : null;
-    await tx.execute('UPDATE spaces SET "teamId"=$1, name=$2, "archivedAt"=$3 WHERE id=$4', [
-        nextTeamId,
-        name,
-        archivedAt,
-        spaceId,
-    ]);
+    await tx.execute('UPDATE spaces SET "teamId"=$1, name=$2 WHERE id=$3', [nextTeamId, name, spaceId]);
     if (nextTeamId !== space.teamId) {
         await moveSpaceReferences(tx, access, actor, spaceId, space.teamId, nextTeamId);
     }
-    if (changes.name !== undefined || changes.archived !== undefined) {
-        await recordAuditEvent(tx, actor, 'space.updated', nextTeamId, null, { spaceId, name, archivedAt });
+    if (changes.name !== undefined) {
+        await recordAuditEvent(tx, actor, 'space.updated', nextTeamId, null, { spaceId, name });
     }
     return await readSpace(tx, access, backendId, actor, spaceId);
 }

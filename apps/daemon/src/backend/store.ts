@@ -14,6 +14,7 @@ import {
     issueCredential,
     revokeClientTrustEntry,
 } from './store/credentials';
+import { deleteSpaceRecord } from './store/deleteSpace';
 import {
     createClientOrganization,
     createTeamOrganization,
@@ -26,7 +27,7 @@ import {
 } from './store/organizations';
 import { deleteSpaceIcon, readSpaceIcon, writeSpaceIcon } from './store/spaceIcons';
 import {
-    assertSpaceWritable,
+    assertSpaceExists,
     createSpaceRecord,
     listAccessibleSpaces,
     readSpace,
@@ -271,8 +272,8 @@ export class BackendStore {
         return resolveSpaceFor(tx, this.access, this.backendId, actor, spaceId);
     }
 
-    spaces(tx: BackendTransaction, actor: BackendPrincipal, includeArchived = false): Promise<BackendSpace[]> {
-        return listAccessibleSpaces(tx, this.access, this.backendId, actor, includeArchived);
+    spaces(tx: BackendTransaction, actor: BackendPrincipal): Promise<BackendSpace[]> {
+        return listAccessibleSpaces(tx, this.access, this.backendId, actor);
     }
 
     createSpace(
@@ -285,8 +286,37 @@ export class BackendStore {
         return createSpaceRecord(tx, this.access, this.backendId, actor, teamId, name, options);
     }
 
-    assertSpaceWritable(tx: BackendTransaction, spaceId: string): Promise<void> {
-        return assertSpaceWritable(tx, spaceId);
+    assertSpaceExists(tx: BackendTransaction, spaceId: string): Promise<void> {
+        return assertSpaceExists(tx, spaceId);
+    }
+
+    /** Erases a Space for everyone. Run the answer once the write committed: it removes the files of the attachments. */
+    async deleteSpace(
+        tx: BackendTransaction,
+        actor: BackendPrincipal,
+        spaceId: string
+    ): Promise<() => Promise<{ spaceId: string }>> {
+        const { attachmentIds } = await deleteSpaceRecord(
+            tx,
+            this.access,
+            this.attachmentQuota,
+            this.backendId,
+            actor,
+            spaceId
+        );
+        return async () => {
+            if (attachmentIds.length) {
+                // They are queued, so what fails here is tried again later.
+                const failed = await this.db
+                    .write(after => this.attachmentQuota.cleanupRemoved(after, attachmentIds))
+                    .then(
+                        result => result.failed,
+                        () => attachmentIds.length
+                    );
+                if (failed) console.warn('Could not remove some task attachments', failed);
+            }
+            return { spaceId };
+        };
     }
 
     updateSpace(

@@ -252,9 +252,9 @@ After signing in at the backend address:
    profile with its role and instructions. Another authorized member can assign it
    from the desktop Tasks UI; assignment does not start an agent.
 4. Remove a membership from People to withdraw that Organization's access. The
-   account and memberships in other Organizations remain. Archive a Space to hide
-   it from ordinary navigation; turn on Show archived in administration,
-   open it and choose Restore Space to use it again.
+   account and memberships in other Organizations remain. Delete a
+   Space on its page once nobody needs it: everything the server keeps for it goes,
+   and there is no way back except a database backup.
 
 The browser works without a desktop running. Initial administrator provisioning remains a server CLI operation. Verified public accounts can create their own Organizations when public registration is enabled. Each backend has its own
 accounts and sign-in sessions, even when display names match.

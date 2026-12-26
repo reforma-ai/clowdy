@@ -264,7 +264,7 @@ export function taskRoutes(services: BackendRouteServices): RouteEntry[] {
                 options.space
             );
         }
-        await store.assertSpaceWritable(options.tx, options.space);
+        await store.assertSpaceExists(options.tx, options.space);
         return idempotency.run(options.tx, {
             scope: `space:${options.space}`,
             actor: options.actor,
@@ -295,7 +295,7 @@ export function taskRoutes(services: BackendRouteServices): RouteEntry[] {
             async ({ tx, actor, params: [space], body }) => {
                 const current = await store.space(tx, actor, space!);
                 await store.assertTeamAdmin(tx, actor, current.teamId);
-                await store.assertSpaceWritable(tx, space!);
+                await store.assertSpaceExists(tx, space!);
                 return retention.put(tx, actor, space!, parseJson(body, taskRetentionPutSchema));
             },
         ],
@@ -305,7 +305,7 @@ export function taskRoutes(services: BackendRouteServices): RouteEntry[] {
             async ({ tx, actor, params: [space], body }) => {
                 const current = await store.space(tx, actor, space!);
                 await store.assertTeamAdmin(tx, actor, current.teamId);
-                await store.assertSpaceWritable(tx, space!);
+                await store.assertSpaceExists(tx, space!);
                 return retention.preview(tx, actor, space!, parseJson(body, taskRetentionPreviewSchema));
             },
         ],

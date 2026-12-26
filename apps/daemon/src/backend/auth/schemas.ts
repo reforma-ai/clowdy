@@ -165,8 +165,11 @@ export const authUpdateSpaceSchema = z.strictObject({
     teamId: authText,
     spaceId: authText,
     name: z.string().optional(),
-    archived: z.boolean().optional(),
     targetTeamId: z.string().optional(),
+});
+
+export const authDeleteSpaceSchema = z.strictObject({
+    spaceId: authText,
 });
 
 export const authPreferencesSchema = z.strictObject({

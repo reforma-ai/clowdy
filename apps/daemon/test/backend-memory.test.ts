@@ -269,7 +269,7 @@ for (const dialect of ['sqlite', 'postgres'] as const)
             const run = { 'x-clowdy-chat': 'cht_1', 'x-clowdy-run': 'run_1' };
             // A worker cannot reach a Space its owner cannot access.
             expect((await call(worker, 'GET', `spaces/${evesSpace.id}/memory`)).status).toBe(403);
-            // Alice's paired machine automatically works in every unarchived Space Alice can use.
+            // Alice's paired machine automatically works in every Space Alice can use.
             const written = await call(worker, 'POST', path, input('agent-note'), run);
             expect(written.status).toBe(200);
             expect(written.body.author).toEqual({
@@ -320,25 +320,6 @@ for (const dialect of ['sqlite', 'postgres'] as const)
             ).toEqual(['bob-note']);
             expect((await call(bobWorker, 'GET', 'memory', undefined, asBob)).body.notes).toHaveLength(1);
             expect((await call(worker, 'GET', 'memory/summary')).status).toBe(403);
-        });
-
-        test('an archived Space keeps its notes readable and refuses writes', async () => {
-            const { call, store, alice, team, space } = await fixture(dialect);
-            const path = `spaces/${space.id}/memory`;
-            await call(alice.token, 'POST', path, input('kept'));
-            await store.db.write(async tx =>
-                store.updateSpace(tx, alice.principal, team.id, space.id, { archived: true })
-            );
-            expect((await call(alice.token, 'GET', path)).body.notes).toHaveLength(1);
-            expect((await call(alice.token, 'GET', `${path}/kept`)).status).toBe(200);
-            expect((await call(alice.token, 'POST', path, input('new'))).status).toBe(409);
-            expect((await call(alice.token, 'PATCH', `${path}/kept`, { body: 'x' })).status).toBe(409);
-            expect((await call(alice.token, 'DELETE', `${path}/kept`)).status).toBe(409);
-            expect((await call(alice.token, 'POST', `${path}/import`, { notes: [input('more')] })).status).toBe(409);
-            expect((await call(alice.token, 'GET', 'memory/summary')).body.spaces).toContainEqual({
-                spaceId: space.id,
-                count: 1,
-            });
         });
 
         test('import skips names already present, repeated names and notes past the limit', async () => {

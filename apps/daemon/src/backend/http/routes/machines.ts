@@ -156,7 +156,6 @@ export async function handleSpaceEnsure(
         const access = await machines.authorizeWorkspace(tx, current, machineId, await store.credentialId(tx, token));
         if (!(await store.access.canUseSpace(tx, spaceId, access.userId))) throw new BackendError('not_found');
         const { space } = await store.spaceFor(tx, { backendId: store.backendId, kind: 'worker', machineId }, spaceId);
-        if (space.archivedAt !== null) throw new BackendError('conflict', 'Space is archived');
         return { actor: current, access, space };
     };
     await store.db.read(checkAccess);

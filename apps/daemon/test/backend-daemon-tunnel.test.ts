@@ -380,25 +380,6 @@ test('Stage B3: POST /v1/machines/:id/spaces/:spaceId/ensure provisions folders 
     expect(createdBody.data.chat.projectId).toBe(e3.projectId);
 });
 
-test('workspace tunnel drops held access when an owner Space is archived', async () => {
-    const f = await fixture();
-    const linkedProject = openFolder(f.h, { 'a.txt': 'ok' });
-    await f.h.fetch(`/v1/backend-worker/links/${linkedProject.project.id}`, {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ backendId: f.backendId, spaceId: f.space.id }),
-    });
-
-    const held = await openInteractive(f, f.client.token);
-
-    // Archiving an owner Space changes tunnel epochs and closes held interactive streams.
-    await f.store.db.write(tx =>
-        f.store.updateSpace(tx, f.client.principal, f.team.id, f.space.id, { archived: true })
-    );
-
-    await waitFor(() => held.socket.readyState === WebSocket.CLOSED, 'held socket closed on Space archive');
-});
-
 test('interactive tunnel enforces parseBackendWorkspaceBody, delivers >1 MiB responses, and accepts >256 KiB JSON routes', async () => {
     const f = await fixture();
     const { bob } = await setupOtherMember(f);
@@ -553,12 +534,6 @@ test('interactive tunnel enforces parseBackendWorkspaceBody, delivers >1 MiB res
         // Socket remains open and usable after the >1 MiB response.
         const followUp = await sendReq(aliceWs, 'after-big', 'GET', '/v1/health');
         expect(followUp.status).toBe(200);
-
-        // Archiving the Space changes tunnel epochs and closes held interactive sockets.
-        await f.store.db.write(tx =>
-            f.store.updateSpace(tx, f.client.principal, f.team.id, f.space.id, { archived: true })
-        );
-        await waitFor(() => aliceWs.socket.readyState === WebSocket.CLOSED, 'alice socket closed on Space archive');
     } finally {
         aliceWs.socket.close();
     }

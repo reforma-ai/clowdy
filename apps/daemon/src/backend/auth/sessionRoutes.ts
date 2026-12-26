@@ -17,6 +17,7 @@ import {
     authAiMemberSchema,
     authConfirmEmailSchema,
     authCreateSpaceSchema,
+    authDeleteSpaceSchema,
     authDesktopAuthorizeSchema,
     authDesktopGrantSchema,
     authIdSchema,
@@ -77,7 +78,7 @@ export async function handleSessionAuthGet(ctx: SessionAuthRouteContext): Promis
             account,
             personalOrganizationId,
             organizations,
-            spaces: await read(async tx => auth.store.spaces(tx, actor, true)),
+            spaces: await read(async tx => auth.store.spaces(tx, actor)),
             ...(pendingInvitations.length > 0 && { pendingInvitations }),
         });
     }
@@ -174,6 +175,11 @@ export async function handleSessionAuthPost(ctx: SessionAuthRouteContext): Promi
     if (path === '/auth/spaces/update') {
         const { teamId, spaceId, ...changes } = parseJson(body, authUpdateSpaceSchema);
         return reply(await write(async tx => auth.store.updateSpace(tx, actor, teamId, spaceId, changes)));
+    }
+    if (path === '/auth/spaces/delete') {
+        const { spaceId } = parseJson(body, authDeleteSpaceSchema);
+        const finish = await write(async tx => auth.store.deleteSpace(tx, actor, spaceId));
+        return reply(await finish());
     }
     if (path === '/auth/preferences') {
         const { values, revision } = parseJson(body, authPreferencesSchema);

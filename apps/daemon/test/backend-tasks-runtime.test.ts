@@ -638,6 +638,8 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             expect(boardLive.references).toEqual([
                 { folderId: 'fld_2', path: 'b.ts' },
                 { folderId: 'fld_1', path: 'a.ts' },
+                // The pull request of a location is listed with the references.
+                { kind: 'url', url: 'https://github.com/o/r/pull/2' },
             ]);
             expect(boardLive.locations.map(l => l.path)).toEqual(['/tmp/loc-2', '/tmp/loc-1']);
             expect(boardLive.assigneeUserId).toBe(ai.id);

@@ -1,11 +1,14 @@
 import { Database } from 'bun:sqlite';
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
+import { parseArchiveRetention } from '@clowdy/protocol';
 
 import type {
+    ArchiveRetention,
     BackendId,
     BackendMachineId,
     BackendRequestEnvelope,
+    BackendResolvedSettings,
     BackendTask,
     BackendTaskBoard,
     BackendTaskDetail,
@@ -96,6 +99,7 @@ export class WorkerStore {
             CREATE TABLE IF NOT EXISTS machine (id INTEGER PRIMARY KEY CHECK(id=1), machineKey TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS memberships (backendId TEXT PRIMARY KEY, url TEXT NOT NULL, machineId TEXT NOT NULL, token TEXT NOT NULL, ca TEXT, createdAt INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS project_links (projectId TEXT PRIMARY KEY, backendId TEXT NOT NULL REFERENCES memberships(backendId) ON DELETE CASCADE, spaceId TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS released_projects (projectId TEXT PRIMARY KEY, archiveRetention TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS receipts (backendId TEXT NOT NULL, id TEXT NOT NULL, op TEXT NOT NULL,
                 state TEXT NOT NULL CHECK(state IN ('accepted','completed','failed')), result TEXT, resultAcked INTEGER NOT NULL DEFAULT 0,
                 createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, PRIMARY KEY(backendId, id));
@@ -151,6 +155,16 @@ export class WorkerStore {
             .query(`SELECT value FROM ${this.cacheTable(path)} WHERE backendId=? AND scope=? AND actor=? AND path=?`)
             .get(backendId, scope, actor, path) as { value: string } | null;
         return row ? (JSON.parse(row.value) as T) : undefined;
+    }
+
+    /** The settings of a Space as they were read last. */
+    settingsOf(backendId: string, spaceId: string): BackendResolvedSettings | undefined {
+        return this.cachedResponse(
+            backendId,
+            spaceId,
+            '',
+            `/v1/spaces/${encodeURIComponent(spaceId)}/settings/resolved`
+        );
     }
 
     cacheResponse(backendId: string, scope: string, actor: string, path: string, value: unknown): void {
@@ -374,6 +388,33 @@ export class WorkerStore {
 
     unlink(projectId: string): void {
         this.db.run('DELETE FROM project_links WHERE projectId=?', [projectId]);
+    }
+
+    /**
+     * Forgets a Space that its backend no longer has: the link of its project and what was cached of it. The project and its folders stay, and its archived chats are
+     * kept for as long as the Space kept them, whatever this computer keeps its own for.
+     */
+    releaseSpace(backendId: string, spaceId: string): void {
+        this.db.transaction(() => {
+            this.db.run(
+                'INSERT OR REPLACE INTO released_projects SELECT projectId, ? FROM project_links WHERE backendId=? AND spaceId=?',
+                [String(this.settingsOf(backendId, spaceId)?.values.archiveRetention ?? 'never'), backendId, spaceId]
+            );
+            for (const table of ['project_links', 'task_cache', 'local_task_chats'])
+                this.db.run(`DELETE FROM ${table} WHERE backendId=? AND spaceId=?`, [backendId, spaceId]);
+            for (const table of ['task_board_cache', 'memory_cache', 'settings_cache', 'worker_outbox'])
+                this.db.run(`DELETE FROM ${table} WHERE backendId=? AND scope=?`, [backendId, spaceId]);
+        })();
+    }
+
+    /** How long the deleted Space of a project kept archived chats. */
+    releasedRetention(projectId: string): ArchiveRetention | undefined {
+        const row = this.db
+            .query('SELECT archiveRetention FROM released_projects WHERE projectId=?')
+            .get(projectId) as {
+            archiveRetention: string;
+        } | null;
+        return row ? (parseArchiveRetention(row.archiveRetention) ?? 'never') : undefined;
     }
 
     /** The backend Space of a local project, with the membership to reach it. */
