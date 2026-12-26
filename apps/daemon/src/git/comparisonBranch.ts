@@ -49,10 +49,12 @@ function isLoadResult(raw: ForgeBranch | ForgeBranchLoadResult | undefined): raw
 export class ForgeBranchReads {
     readonly #answers: TtlCache<ForgeBranch | undefined>;
     readonly #etags = new Map<string, string>();
+    readonly #limit: number;
     readonly #slots = new Slots(4);
 
     constructor(now: () => number, limit: number) {
         this.#answers = new TtlCache({ now, limit });
+        this.#limit = limit;
     }
 
     clear(): void {
@@ -60,17 +62,37 @@ export class ForgeBranchReads {
         this.#etags.clear();
     }
 
+    #rememberEtag(key: string, etag: string): void {
+        this.#etags.delete(key);
+        while (this.#etags.size >= this.#limit) {
+            const oldest = this.#etags.keys().next().value;
+            if (oldest === undefined) break;
+            this.#etags.delete(oldest);
+        }
+        this.#etags.set(key, etag);
+    }
+
     read(repo: GitHubRepo, branch: string, load: ReadForgeBranch, fresh = false): Promise<ForgeBranch | undefined> {
         const key = JSON.stringify([repo.host, repo.owner, repo.name, branch]);
         const fetchOnce = async (useEtag: boolean): Promise<ForgeBranch | undefined> => {
-            const previousEtag = useEtag ? this.#etags.get(key) : undefined;
+            // Only send If-None-Match when we actually hold a cached value to return on 304.
+            const cached = useEtag ? this.#answers.peekStale(key) : undefined;
+            const previousEtag = cached !== undefined ? this.#etags.get(key) : undefined;
+            if (useEtag && cached === undefined) this.#etags.delete(key);
+
             const raw = await this.#slots.run(() => load(branch, fresh, previousEtag)).catch(() => undefined);
             if (isLoadResult(raw)) {
                 if (raw.notModified) {
-                    return this.#answers.peekStale(key);
+                    const current = this.#answers.peekStale(key) ?? cached;
+                    if (current !== undefined) return current;
+                    // Value was evicted while the conditional request was in flight: drop ETag and ask once unconditionally.
+                    this.#etags.delete(key);
+                    return previousEtag !== undefined ? fetchOnce(false) : undefined;
                 }
-                if (raw.etag) {
-                    this.#etags.set(key, raw.etag);
+                if (raw.etag && raw.value !== undefined) {
+                    this.#rememberEtag(key, raw.etag);
+                } else if (!raw.etag) {
+                    this.#etags.delete(key);
                 }
                 return raw.value;
             }

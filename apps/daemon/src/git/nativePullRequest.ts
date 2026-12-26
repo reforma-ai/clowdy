@@ -628,7 +628,8 @@ export class PullRequests {
         place: Place,
         includeComparison = false,
         destination?: string,
-        destinationFresh = false
+        destinationFresh = false,
+        fresh = false
     ): Promise<GitPullRequestInfo> {
         const cwd = place.path;
         const generation = this.#modeGeneration;
@@ -655,7 +656,7 @@ export class PullRequests {
             });
         const browser = same && githubCom && addresses.every(isGitHubComRemote) ? { gitHubCreate: true as const } : {};
         if (gitlab) {
-            const info = await this.#readGitLab(gitlab, cwd, repo, branch, commit, same);
+            const info = await this.#readGitLab(gitlab, cwd, repo, branch, commit, same, fresh);
             return withBranchInfo(
                 answer(cwd, info, branch),
                 place,
@@ -686,9 +687,12 @@ export class PullRequests {
 
         if (access.kind !== 'ready') return answer(cwd, { isRepository: true, access: access.kind, repo, ...browser });
 
+        const key = answerKey(repo, branch, commit);
+        if (fresh) this.#answers.delete(key);
+
         const info = await cachedGitReadSwr<GitPullRequestInfo>(
             this.#answers,
-            answerKey(repo, branch, commit),
+            key,
             async () => {
                 const found = await this.#findSlots.run(() => this.#find(access.gh, repo, branch));
 
@@ -773,7 +777,8 @@ export class PullRequests {
         repo: GitHubRepo,
         branch: string | undefined,
         commit: string | undefined,
-        same: boolean
+        same: boolean,
+        fresh = false
     ): Promise<GitPullRequestInfo> {
         const base = {
             isRepository: true as const,
@@ -789,9 +794,12 @@ export class PullRequests {
 
         if (access !== 'ready') return { ...base, access };
 
+        const key = answerKey(repo, branch, commit);
+        if (fresh) this.#answers.delete(key);
+
         const info = await cachedGitReadSwr<GitPullRequestInfo>(
             this.#answers,
-            answerKey(repo, branch, commit),
+            key,
             async () => {
                 const found = await this.#findSlots.run(() => gitlab.find(repo, branch));
 

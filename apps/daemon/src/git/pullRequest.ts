@@ -505,10 +505,11 @@ export class PullRequests {
         place: Place,
         includeComparison = false,
         destination?: string,
-        destinationFresh = false
+        destinationFresh = false,
+        fresh = false
     ): Promise<GitPullRequestInfo> {
         if (this.options.native && !(await this.options.useApp!(place)))
-            return this.options.native.read(place, includeComparison, destination, destinationFresh);
+            return this.options.native.read(place, includeComparison, destination, destinationFresh, fresh);
         const cwd = place.path;
         const generation = this.#modeGeneration;
         const answer = (cwd: string, info: GitPullRequestInfo, branch?: string) =>
@@ -549,9 +550,12 @@ export class PullRequests {
             return answer(cwd, { isRepository: true, access, repo, ...(access === 'ready' && browser) });
         }
 
+        const key = answerKey(repo, branch, commit);
+        if (fresh) this.#answers.delete(key);
+
         const info = await cachedGitReadSwr<GitPullRequestInfo>(
             this.#answers,
-            answerKey(repo, branch, commit),
+            key,
             async () => {
                 let found: Found;
                 try {

@@ -49,6 +49,29 @@ Output equality verified across all 6 projects, `placeStatus`, and `folderGit` (
 | `PullRequests.readHistory` past 30s (150 ms API) | 168 ms (1 blocking HTTP) | 12 ms (1 bg HTTP) | 14.0x |
 | Agent `git` wrapper shim p50 (real git 5.64 ms) | 19.36 ms (+13.72 ms) | 9.29 ms (+4.00 ms) | 3.4x less overhead |
 
+## Review follow-up fixes and verification (26 December 2026)
+
+1. **Submodule / nested submodule / orphan gitlink index protection (`apps/daemon/src/git/privateIndex.ts`)**:
+   - Repos that may contain any submodule, nested submodule, orphan `160000` gitlink (detected across index v2/v3/v4 via big-endian `0x0000e000` mode bytes, `.gitmodules`, or `modules/`), or split index (`sharedindex.*`) run a one-time isolated warmup on an unshared temp file with `--ignore-submodules=all`, then run all subsequent `countChanges` and `placeStatus` reads with `GIT_OPTIONAL_LOCKS=0` and without `core.splitIndex=false`.
+   - Verified with `.briefback/runtime-speedup/tools/checks/submodule-index-untouched.sh` and `test/git-private-index.test.ts` (hashing every index under `.git`, `.git/modules/**`, nested `.git/modules/mid/modules/leaf/index`, and embedded `orphan/.git/index`).
+   - Re-measured on largest real project (13 wt, 68k files, median of 3 interleaved): cold `5,383 ms -> 5,708 ms`, warm `230 ms -> 27 ms`, after 1-worktree edit `5,390 ms -> 326 ms`, full forget `5,501 ms -> 2,476 ms`, `placeStatus` warm `305 ms -> 103 ms` (`Largest output identical?: true`).
+   - Measured on a 10k-file repo with nested submodule (`mid` -> `leaf`) and orphan 160000 gitlink (`orphan`) with stale indexes (median of 3): `countChanges` cold `72 ms -> 111 ms` (1-time warmup), `countChanges` warm `72 ms -> 65 ms`, `placeStatus` warm `86 ms -> 78 ms`, all 4 indexes untouched (`ALL indexes untouched?: true`, `submodule output equal?: true`).
+
+2. **Scoped `forgetTreeReads(path)` real-path containment (`apps/daemon/src/git/state.ts`, `apps/daemon/src/lib/cache.ts`)**:
+   - Resolves `realpathSync.native` on `path` and every tracked key in `changeReads`/`submoduleReads` (`TtlCache.keys()`); drops any kept tree containing `path` or contained in `path` (handles subfolders and symlinks like `/tmp`, `/var`), and drops all kept entries if `path`'s real path cannot be read.
+   - Verified with `.briefback/runtime-speedup/tools/checks/rested-run-paths.ts` (`root 0 -> 1`, `subfolder 1 -> 2`, `symlink 2 -> 3`) and `test/git-state.test.ts`.
+
+3. **PR freshness for action callers**:
+   - `merge` (`gitBranchMerge.run` + `PullRequests.mergePullRequest`), `triage` & `merge when ready` (`prTriage.ts` -> `readTriageDetails`), `create` (`createPullRequest.ts` / `nativeCreatePullRequest.ts`, plus `destinationFresh=1` bypassing SWR), and `branch delete` (`gitSwitch.deleteBranch`) all bypass SWR caches and read live state (and call `pullRequests.forget(place)` around writes).
+   - Fixed `discoverChatPullRequest` (`apps/daemon/src/domain/chatPullRequests.ts`), which runs after a worktree turn ends, to call `pullRequests.read(place, false, undefined, false, true)` (`fresh = true`) so it never receives a stale SWR "no PR" answer for a PR opened during the turn.
+
+4. **GitHub grant, repo list, and ETag lifecycle (`apps/daemon/src/github/appAuth.ts`)**:
+   - Added `authGeneration` fencing on `disconnect()`, `authorize()` persistence, and `login_required` so in-flight checks/API calls cannot write back grants or ETags after sign-out or account switch; cleared `etags` on `invalidateRepositoryGrant`. Every `grants` and `etags` entry is also bound to `entry.token === token`.
+   - `checkRepository` always verifies against GitHub via conditional ETag (`If-None-Match` -> 304) with in-flight deduplication (never bypassing GitHub for 3 minutes). Longest window a revoked repository grant still passes: `checkRepository` **0 ms before / 0 ms after** (`PullRequests.#access` for detached HEAD remains 60 s before/after); `withRepositoryToken` **3 minutes before / 3 minutes after** (invalidated immediately on 401/403/404 or `checkRepository` observing revocation).
+
+5. **`ForgeBranchReads` 304 after eviction (`apps/daemon/src/git/comparisonBranch.ts`)**:
+   - Never sends `If-None-Match` unless `this.#answers.peekStale(key)` holds a non-undefined value (dropping stale ETags on miss), bounds `#etags` to `limit`, and retries unconditionally once if a `304` ever arrives without a cached value.
+
 ## Exact patches needed outside `CLO-957` owned paths
 
 ### 1. `apps/daemon/src/daemon.ts` (owned by `CLO-960`)

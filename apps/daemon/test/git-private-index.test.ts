@@ -1,5 +1,6 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
-import { chmodSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { gitOutput } from '../src/domain/git';
@@ -31,6 +32,26 @@ async function baselineCount(cwd: string): Promise<number | undefined> {
         '--ignore-submodules=none',
     ]);
     return out?.split('\n').filter(line => line !== '').length;
+}
+
+/** Recursively hashes and records mtimeNs of every `.git` index file under `root` (including `.git/modules/**` and embedded repos). */
+function snapshotAllIndexes(root: string): Record<string, string> {
+    const found: string[] = [];
+    const walk = (dir: string) => {
+        for (const ent of readdirSync(dir, { withFileTypes: true })) {
+            const p = join(dir, ent.name);
+            if (ent.isDirectory()) walk(p);
+            else if (ent.name === 'index' && p.includes('.git')) found.push(p);
+        }
+    };
+    walk(root);
+    return Object.fromEntries(
+        found.sort().map(p => {
+            const st = statSync(p, { bigint: true });
+            const hash = createHash('sha256').update(readFileSync(p)).digest('hex').slice(0, 16);
+            return [p.slice(root.length + 1), `${hash}:${st.mtimeNs}`];
+        })
+    );
 }
 
 describe('private index copy', () => {
@@ -186,6 +207,65 @@ describe('private index copy', () => {
         git(join(sup, 'sub'), 'commit', '-m', 'sub v2');
         expect(await countChanges(sup)).toBe(await baselineCount(sup));
         expect(await countChanges(sup)).toBe(1);
+    });
+
+    test('never modifies any index under .git, nested submodules, or gitlinks without .gitmodules in countChanges and placeStatus', async () => {
+        setPrivateIndexDir(tempDir('priv-idx'));
+        const leaf = makeRepo(tempDir('leaf'));
+        writeFileSync(join(leaf, 'l1.txt'), 'leaf\n');
+        git(leaf, 'add', 'l1.txt');
+        git(leaf, 'commit', '-m', 'leaf');
+
+        const mid = makeRepo(tempDir('mid'));
+        writeFileSync(join(mid, 'm1.txt'), 'mid\n');
+        git(mid, 'add', 'm1.txt');
+        git(mid, '-c', 'protocol.file.allow=always', 'submodule', 'add', leaf, 'leaf');
+        git(mid, 'commit', '-m', 'mid with leaf');
+
+        const orphanSrc = makeRepo(tempDir('orphan-src'));
+        writeFileSync(join(orphanSrc, 'o1.txt'), 'orphan\n');
+        git(orphanSrc, 'add', 'o1.txt');
+        git(orphanSrc, 'commit', '-m', 'orphan');
+        const orphanOid = git(orphanSrc, 'rev-parse', 'HEAD');
+
+        const app = makeRepo(tempDir('app'));
+        git(app, '-c', 'protocol.file.allow=always', 'submodule', 'add', mid, 'mid');
+        git(app, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init', '--recursive');
+        // Add an embedded git repository tracked as a 160000 gitlink with NO .gitmodules entry.
+        git(app, 'clone', '-q', orphanSrc, 'orphan');
+        git(app, 'update-index', '--add', '--cacheinfo', `160000,${orphanOid},orphan`);
+        git(app, 'commit', '-m', 'app with nested submodule and orphan gitlink');
+
+        // Bump tracked file mtimes forward by 5s so every submodule/gitlink index has stale stat info
+        // (git status would rewrite those real indexes if GIT_OPTIONAL_LOCKS=1 leaked into them).
+        const future = new Date(Date.now() + 5000);
+        utimesSync(join(app, 'mid/m1.txt'), future, future);
+        utimesSync(join(app, 'mid/leaf/l1.txt'), future, future);
+        utimesSync(join(app, 'orphan/o1.txt'), future, future);
+
+        const indexesBefore = snapshotAllIndexes(app);
+        expect(Object.keys(indexesBefore)).toEqual([
+            '.git/index',
+            '.git/modules/mid/index',
+            '.git/modules/mid/modules/leaf/index',
+            'orphan/.git/index',
+        ]);
+
+        // Clean check: both countChanges and placeStatus must match baseline and leave every index untouched.
+        expect(await countChanges(app)).toBe(0);
+        expect(await countChanges(app)).toBe(await baselineCount(app));
+        const cleanStatus = await placeStatus(placeOf(app));
+        expect(cleanStatus.isRepository && cleanStatus.entries).toEqual([]);
+        expect(snapshotAllIndexes(app)).toEqual(indexesBefore);
+
+        // Dirty inside nested leaf submodule and orphan gitlink: both must be detected while every real index stays untouched.
+        writeFileSync(join(app, 'mid/leaf/l1.txt'), 'dirty leaf\n');
+        writeFileSync(join(app, 'orphan/o1.txt'), 'dirty orphan\n');
+        expect(await countChanges(app)).toBe(2);
+        expect(await countChanges(app)).toBe(await baselineCount(app));
+        const dirtyStatus = await placeStatus(placeOf(app));
+        expect(dirtyStatus.isRepository && dirtyStatus.entries.map(e => e.path).sort()).toEqual(['mid', 'orphan']);
+        expect(snapshotAllIndexes(app)).toEqual(indexesBefore);
     });
 
     test('handles intent-to-add (git add -N) and subsequent edits', async () => {

@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MAX_GIT_BRANCHES } from '@clowdy/protocol';
 
@@ -346,6 +346,52 @@ describe('what the lists of worktrees keep of a tree', () => {
         treeReadsAfterRest(upserted('running'), atRest);
         treeReadsAfterRest(upserted('succeeded'), atRest);
         expect(await changedFiles(repo)).toBe(2);
+    });
+
+    test('forgetTreeReads(path) drops containing/contained trees across subfolders and symlinks, keeps siblings, and drops all on unreadable path', async () => {
+        const root = realpathSync(tempDir('git-state-scoped'));
+        const repoA = makeRepo(root, 'repo-a');
+        const repoB = makeRepo(root, 'repo-b');
+        const subA = join(repoA, 'nested/sub');
+        mkdirSync(subA, { recursive: true });
+        const linkA = join(root, 'link-a');
+        const linkSubA = join(root, 'link-sub-a');
+        symlinkSync(repoA, linkA);
+        symlinkSync(subA, linkSubA);
+
+        forgetTreeReads();
+        expect(await changedFiles(repoA)).toBe(0);
+        expect(await changedFiles(repoB)).toBe(0);
+
+        // 1. Subfolder inside repoA invalidates repoA, leaves sibling repoB warm.
+        writeFileSync(join(repoA, 'f1.txt'), '1');
+        writeFileSync(join(repoB, 'b1.txt'), '1');
+        forgetTreeReads(subA);
+        expect(await changedFiles(repoA)).toBe(1);
+        expect(await changedFiles(repoB)).toBe(0);
+
+        // 2. Symlink to repoA invalidates repoA, leaves repoB warm.
+        writeFileSync(join(repoA, 'f2.txt'), '2');
+        forgetTreeReads(linkA);
+        expect(await changedFiles(repoA)).toBe(2);
+        expect(await changedFiles(repoB)).toBe(0);
+
+        // 3. Symlink to subfolder of repoA invalidates repoA.
+        writeFileSync(join(repoA, 'f3.txt'), '3');
+        forgetTreeReads(linkSubA);
+        expect(await changedFiles(repoA)).toBe(3);
+        expect(await changedFiles(repoB)).toBe(0);
+
+        // 4. Parent folder containing both repoA and repoB invalidates both.
+        writeFileSync(join(repoA, 'f4.txt'), '4');
+        forgetTreeReads(root);
+        expect(await changedFiles(repoA)).toBe(4);
+        expect(await changedFiles(repoB)).toBe(1);
+
+        // 5. Unreadable/deleted path falls back to dropping all kept trees.
+        writeFileSync(join(repoB, 'b2.txt'), '2');
+        forgetTreeReads(join(root, 'does-not-exist'));
+        expect(await changedFiles(repoB)).toBe(2);
     });
 
     test('does not keep a read git could not give, and errs toward changed', async () => {

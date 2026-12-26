@@ -1,8 +1,23 @@
 import { createHash } from 'node:crypto';
 import { unlinkSync } from 'node:fs';
-import { copyFile, lstat, mkdir, open, readFile, realpath, rename, rm, stat, unlink, utimes } from 'node:fs/promises';
+import {
+    copyFile,
+    lstat,
+    mkdir,
+    open,
+    readdir,
+    readFile,
+    realpath,
+    rename,
+    rm,
+    stat,
+    unlink,
+    utimes,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+
+import { gitRead } from '../domain/git';
 
 /** Maximum private index copies kept on disk before the oldest are pruned. */
 const MAX_PRIVATE_INDEXES = 256;
@@ -10,8 +25,17 @@ const MAX_PRIVATE_INDEXES = 256;
 /** How old a leftover `<copy>.lock` file must be (when no in-process writer owns it) before we consider it stale from a crashed process. */
 const STALE_LOCK_MS = 30_000;
 
-/** Extra git config flags passed when running status against a private index copy: enable untracked cache, keep the copy flat (never write sharedindex.* into the user's .git), and never spawn fsmonitor. */
-export const PRIVATE_INDEX_CONFIG = [
+/** How long a one-time private index warmup (`status --ignore-submodules=all`) may run before giving up. */
+const WARMUP_TIMEOUT_MS = 15_000;
+
+/** Big-endian 32-bit `S_IFGITLINK` (`0160000` = `0x0000e000`), present in every gitlink entry of Git index v2, v3, and v4. */
+const GITLINK_MODE_BYTES = Buffer.from([0x00, 0x00, 0xe0, 0x00]);
+
+/**
+ * Config flags used during the one-time private index warmup (on an unshared temp file, with `--ignore-submodules=all`):
+ * enables untracked cache, flattens any split index into our private copy, and disables fsmonitor.
+ */
+const WARMUP_CONFIG = [
     '-c',
     'core.untrackedCache=true',
     '-c',
@@ -19,6 +43,12 @@ export const PRIVATE_INDEX_CONFIG = [
     '-c',
     'core.fsmonitor=false',
 ] as const;
+
+/**
+ * Config flags passed on actual status reads against a private index copy: uses the untracked cache and never starts fsmonitor.
+ * `core.splitIndex` is intentionally omitted here so it is never inherited by submodule status child processes.
+ */
+export const PRIVATE_INDEX_CONFIG = ['-c', 'core.untrackedCache=true', '-c', 'core.fsmonitor=false'] as const;
 
 export interface GitDirs {
     gitDir: string;
@@ -28,6 +58,8 @@ export interface GitDirs {
 interface IndexEntry {
     fingerprint: string;
     privatePath: string;
+    /** When true, status reads MUST run with `GIT_OPTIONAL_LOCKS=0` because warmup already populated the copy safely with `--ignore-submodules=all`. */
+    readOnly: boolean;
 }
 
 let configuredDir: string | undefined;
@@ -36,7 +68,7 @@ let copySequence = 0;
 
 const entries = new Map<string, IndexEntry>();
 const activeWriters = new Set<string>();
-const copyInFlight = new Map<string, Promise<string | undefined>>();
+const copyInFlight = new Map<string, Promise<IndexEntry | undefined>>();
 
 /** Configures where private index copies live (e.g. `<dataDir>/git-indexes`). Never inside a user's repository. */
 export function setPrivateIndexDir(dir: string | undefined): void {
@@ -147,6 +179,39 @@ async function readIndexTail(indexPath: string, size: number): Promise<string | 
     }
 }
 
+async function pathExists(path: string): Promise<boolean> {
+    try {
+        await stat(path);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Conservatively checks whether `cwd` may contain any submodule, nested submodule, orphan 160000 gitlink, or split index.
+ * False positives are safe (they simply take the isolated `--ignore-submodules=all` warmup + `GIT_OPTIONAL_LOCKS=0` path);
+ * false negatives are impossible for tracked gitlinks across Git index v2, v3, and v4 (every gitlink entry stores exact
+ * big-endian `0x0000e000` mode bytes) and split indexes (`sharedindex.*` in `gitDir`).
+ */
+async function requiresIsolatedWarmup(cwd: string, dirs: GitDirs, realIndex: string): Promise<boolean> {
+    const [hasGitmodules, hasGitModulesDir, hasCommonModulesDir, gitDirEntries] = await Promise.all([
+        pathExists(join(cwd, '.gitmodules')),
+        pathExists(join(dirs.gitDir, 'modules')),
+        dirs.commonDir === dirs.gitDir ? false : pathExists(join(dirs.commonDir, 'modules')),
+        readdir(dirs.gitDir).catch(() => [] as string[]),
+    ]);
+    if (hasGitmodules || hasGitModulesDir || hasCommonModulesDir) return true;
+    if (gitDirEntries.some(name => name.startsWith('sharedindex.'))) return true;
+
+    try {
+        const bytes = await readFile(realIndex);
+        return bytes.includes(GITLINK_MODE_BYTES);
+    } catch {
+        return true;
+    }
+}
+
 async function optionalStatTag(path: string): Promise<string> {
     try {
         const st = await stat(path, { bigint: true });
@@ -180,54 +245,6 @@ function pruneOverflow(): void {
     }
 }
 
-async function prepareCopy(
-    key: string,
-    realIndex: string,
-    fingerprint: string,
-    privatePath: string,
-    atimeNs: bigint,
-    mtimeNs: bigint
-): Promise<string | undefined> {
-    const existing = entries.get(key);
-    if (existing && existing.fingerprint === fingerprint && existing.privatePath === privatePath) {
-        // Confirm the private copy is still present on disk.
-        try {
-            await stat(privatePath);
-            // Refresh LRU position.
-            entries.delete(key);
-            entries.set(key, existing);
-            return privatePath;
-        } catch {
-            // Re-copy below.
-        }
-    }
-
-    // Never replace a private copy while an active git writer holds its lock; let this caller fall back to the real index.
-    if (activeWriters.has(privatePath)) return undefined;
-
-    const dir = privateIndexDir();
-    if (!(await ensureDir(dir))) return undefined;
-
-    const tmp = `${privatePath}.${process.pid}.${++copySequence}.tmp`;
-    try {
-        await copyFile(realIndex, tmp);
-        // Preserve the real index's mtime (floored to whole seconds so rounding can never make the copy appear newer
-        // than the real index and mask a racy-git edit made in the same second as the last real index write).
-        const mtimeSec = Math.floor(Number(mtimeNs / 1_000_000_000n));
-        const atimeSec = Math.floor(Number(atimeNs / 1_000_000_000n));
-        await utimes(tmp, atimeSec, mtimeSec);
-        await rename(tmp, privatePath);
-    } catch {
-        await unlink(tmp).catch(() => undefined);
-        return undefined;
-    }
-
-    entries.delete(key);
-    entries.set(key, { fingerprint, privatePath });
-    pruneOverflow();
-    return privatePath;
-}
-
 async function clearStaleLock(privatePath: string): Promise<void> {
     if (activeWriters.has(privatePath)) return;
     const lockFile = `${privatePath}.lock`;
@@ -239,6 +256,89 @@ async function clearStaleLock(privatePath: string): Promise<void> {
     } catch {
         // No lock file present.
     }
+}
+
+async function prepareCopy(
+    cwd: string,
+    dirs: GitDirs,
+    key: string,
+    realIndex: string,
+    fingerprint: string,
+    privatePath: string,
+    atimeNs: bigint,
+    mtimeNs: bigint
+): Promise<IndexEntry | undefined> {
+    const existing = entries.get(key);
+    if (existing && existing.fingerprint === fingerprint && existing.privatePath === privatePath) {
+        try {
+            await stat(privatePath);
+            entries.delete(key);
+            entries.set(key, existing);
+            return existing;
+        } catch {
+            // Re-copy below.
+        }
+    }
+
+    // Never replace a private copy while an active git writer holds its lock; let this caller fall back to the real index.
+    if (activeWriters.has(privatePath)) return undefined;
+
+    const dir = privateIndexDir();
+    if (!(await ensureDir(dir))) return undefined;
+
+    const readOnly = await requiresIsolatedWarmup(cwd, dirs, realIndex);
+    const tmp = `${privatePath}.${process.pid}.${++copySequence}.tmp`;
+    try {
+        await copyFile(realIndex, tmp);
+        // Preserve the real index's mtime (floored to whole seconds so rounding can never make the copy appear newer
+        // than the real index and mask a racy-git edit made in the same second as the last real index write).
+        const mtimeSec = Math.floor(Number(mtimeNs / 1_000_000_000n));
+        const atimeSec = Math.floor(Number(atimeNs / 1_000_000_000n));
+        await utimes(tmp, atimeSec, mtimeSec);
+
+        if (readOnly) {
+            // Warm the private copy once on the unshared temp file with `--ignore-submodules=all`:
+            // - refreshes superproject stat info, writes `UNTR`, and flattens any split index into `tmp`
+            // - never descends into submodules, nested submodules, or orphan gitlinks, so no user index is ever written
+            // - subsequent status reads run against `privatePath` with `GIT_OPTIONAL_LOCKS=0`
+            const warmed = await gitRead(
+                cwd,
+                [
+                    ...WARMUP_CONFIG,
+                    '-c',
+                    'core.longpaths=true',
+                    'status',
+                    '--porcelain',
+                    '--untracked-files=normal',
+                    '--ignore-submodules=all',
+                ],
+                {
+                    timeoutMs: WARMUP_TIMEOUT_MS,
+                    env: {
+                        GIT_INDEX_FILE: tmp,
+                        GIT_OPTIONAL_LOCKS: '1',
+                    },
+                }
+            );
+            if (!warmed.ok) {
+                await unlink(`${tmp}.lock`).catch(() => undefined);
+                await unlink(tmp).catch(() => undefined);
+                return undefined;
+            }
+        }
+
+        await rename(tmp, privatePath);
+    } catch {
+        await unlink(`${tmp}.lock`).catch(() => undefined);
+        await unlink(tmp).catch(() => undefined);
+        return undefined;
+    }
+
+    const entry: IndexEntry = { fingerprint, privatePath, readOnly };
+    entries.delete(key);
+    entries.set(key, entry);
+    pruneOverflow();
+    return entry;
 }
 
 export interface PrivateIndexLease {
@@ -254,8 +354,9 @@ export interface PrivateIndexLease {
 
 /**
  * Acquires a private copy of `cwd`'s git index in the daemon's data folder, synchronized whenever the real index
- * (or sparse-checkout rules) changes. The user's repository, real index, and git config are never written to.
- * Returns `undefined` when `cwd` has no index yet or cannot safely use a private copy (caller runs git normally).
+ * (or sparse-checkout rules) changes. When the repository may contain submodules, nested submodules, orphan gitlinks,
+ * or a split index, warmup runs once with `--ignore-submodules=all` and all reads run with `GIT_OPTIONAL_LOCKS=0`,
+ * guaranteeing no user or submodule index is ever locked or written.
  */
 export async function acquirePrivateIndex(cwd: string): Promise<PrivateIndexLease | undefined> {
     const dirs = await resolveGitDirsFast(cwd);
@@ -286,20 +387,28 @@ export async function acquirePrivateIndex(cwd: string): Promise<PrivateIndexLeas
 
     let pending = copyInFlight.get(canonicalIndex);
     if (!pending) {
-        pending = prepareCopy(canonicalIndex, realIndex, fingerprint, privatePath, st.atimeNs, st.mtimeNs).finally(
-            () => {
-                if (copyInFlight.get(canonicalIndex) === pending) copyInFlight.delete(canonicalIndex);
-            }
-        );
+        pending = prepareCopy(
+            cwd,
+            dirs,
+            canonicalIndex,
+            realIndex,
+            fingerprint,
+            privatePath,
+            st.atimeNs,
+            st.mtimeNs
+        ).finally(() => {
+            if (copyInFlight.get(canonicalIndex) === pending) copyInFlight.delete(canonicalIndex);
+        });
         copyInFlight.set(canonicalIndex, pending);
     }
 
-    const readyPath = await pending;
-    if (!readyPath) return undefined;
+    let ready = await pending;
+    if (!ready) return undefined;
 
-    // Re-check that the copy wasn't invalidated while we waited on another copy.
     if (entries.get(canonicalIndex)?.fingerprint !== fingerprint) {
-        const refreshed = await prepareCopy(
+        ready = await prepareCopy(
+            cwd,
+            dirs,
             canonicalIndex,
             realIndex,
             fingerprint,
@@ -307,11 +416,12 @@ export async function acquirePrivateIndex(cwd: string): Promise<PrivateIndexLeas
             st.atimeNs,
             st.mtimeNs
         );
-        if (!refreshed) return undefined;
+        if (!ready) return undefined;
     }
 
+    const readyPath = ready.privatePath;
     let isWriter = false;
-    if (!activeWriters.has(readyPath)) {
+    if (!ready.readOnly && !activeWriters.has(readyPath)) {
         await clearStaleLock(readyPath);
         if (!activeWriters.has(readyPath)) {
             activeWriters.add(readyPath);
@@ -331,7 +441,6 @@ export async function acquirePrivateIndex(cwd: string): Promise<PrivateIndexLeas
             released = true;
             if (isWriter) {
                 if (cleanupLock) {
-                    // Synchronous unlink BEFORE releasing activeWriters prevents racing a newly started writer's lock.
                     try {
                         unlinkSync(`${readyPath}.lock`);
                     } catch {

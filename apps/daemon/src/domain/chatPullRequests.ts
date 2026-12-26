@@ -200,7 +200,7 @@ export async function discoverChatPullRequest(
     }
     if (!existsSync(place.path)) return;
 
-    const info = await pullRequests.read(place);
+    const info = await pullRequests.read(place, false, undefined, false, true);
     if (!info.isRepository || info.access !== 'ready' || !info.pullRequest) return;
 
     const pr = info.pullRequest;

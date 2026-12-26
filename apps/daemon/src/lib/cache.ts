@@ -223,6 +223,16 @@ export class TtlCache<V> {
         this.#isolated.delete(key);
     }
 
+    /** All keys currently tracked (kept, in-flight, or refreshing). */
+    keys(): Set<string> {
+        const all = new Set<string>();
+        for (const key of this.#kept.keys()) all.add(key);
+        for (const key of this.#pending.keys()) all.add(key);
+        for (const key of this.#refreshing.keys()) all.add(key);
+        for (const key of this.#isolated.keys()) all.add(key);
+        return all;
+    }
+
     /** Forgets every value and every load in flight: a load that was started before is not kept when it ends, so the next ask loads again. */
     clear(): void {
         this.#generation++;

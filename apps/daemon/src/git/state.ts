@@ -1,9 +1,11 @@
+import { realpathSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { isBusyRunStatus, MAX_GIT_BRANCHES } from '@clowdy/protocol';
 
 import { cachedGitRead, cachedGitReadSwr, gitAnswer, gitLine, gitOutput, gitRead } from '../domain/git';
 import { CommandError, conflict, invalid, notFound, unavailable } from '../errors';
+import { isBelow } from '../fs/paths';
 import { TtlCache } from '../lib/cache';
 import { acquirePrivateIndex, readHeadFast, resolveGitDirsFast } from './privateIndex';
 
@@ -357,23 +359,46 @@ const TREE_STALE_MS = 120_000;
 const changeReads = new TtlCache<number>({ limit: 2048 });
 const submoduleReads = new TtlCache<boolean | undefined>({ limit: 2048 });
 
+const normalizedRealPath = (path: string): string | undefined => {
+    try {
+        const real = realpathSync.native(resolve(path));
+        return process.platform === 'win32' ? real.toLowerCase() : real;
+    } catch {
+        return undefined;
+    }
+};
+
 /**
  * Forgets what the lists of worktrees kept of the trees, and the reads still under way: what is read next is read after the change that called for this.
- * When `path` is given, only entries for that working tree are dropped so unrelated worktrees (e.g. a dozen other large checkouts) keep their warm counts.
+ * When `path` is given, drops every kept tree that contains `path` or lies inside it (compared by real path, so subfolders and symlinks like `/tmp` or `/var` match).
+ * If `path`'s real path cannot be read (e.g. deleted folder or broken symlink), drops all kept entries so nothing stays stale.
  */
 export function forgetTreeReads(path?: string): void {
-    if (path !== undefined) {
-        changeReads.delete(path);
-        submoduleReads.delete(path);
-        const resolved = resolve(path);
-        if (resolved !== path) {
-            changeReads.delete(resolved);
-            submoduleReads.delete(resolved);
-        }
+    if (path === undefined) {
+        changeReads.clear();
+        submoduleReads.clear();
         return;
     }
-    changeReads.clear();
-    submoduleReads.clear();
+
+    const targetReal = normalizedRealPath(path);
+    if (targetReal === undefined) {
+        changeReads.clear();
+        submoduleReads.clear();
+        return;
+    }
+
+    const keys = new Set<string>([...changeReads.keys(), ...submoduleReads.keys()]);
+    for (const key of keys) {
+        const keyReal = normalizedRealPath(key);
+        if (
+            keyReal === undefined ||
+            isBelow(keyReal, targetReal, { allowSelf: true }) ||
+            isBelow(targetReal, keyReal, { allowSelf: true })
+        ) {
+            changeReads.delete(key);
+            submoduleReads.delete(key);
+        }
+    }
 }
 
 /**
