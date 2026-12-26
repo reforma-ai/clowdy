@@ -2151,6 +2151,7 @@ describe('Machines page', () => {
                 ...container.querySelectorAll<HTMLElement>('[role="list"] [role="listitem"] [aria-label]:not(button)'),
             ].map(el => el.getAttribute('aria-label'));
         expect(rowNames()).toEqual(['Docker 1', 'Macbook Pro', 'Docker 2']);
+        expect(container.querySelectorAll('[role="listitem"] [data-alignment="top"]').length).toBe(3);
 
         const sortable = sortables.get(m.desktop_connections_remote_machines());
         expect(sortable).toBeDefined();

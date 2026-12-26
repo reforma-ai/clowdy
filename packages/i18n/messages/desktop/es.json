@@ -1296,7 +1296,6 @@
     "desktop_connections_retired": "Retirada",
     "desktop_connections_something_went_wrong": "Algo salió mal",
     "desktop_connections_fingerprint": "Huella",
-    "desktop_connections_to_verify_on_the_server_run_this_command": "Ejecuta este comando en el servidor para comprobar la huella",
     "desktop_connections_trust_and_connect": "Aceptar la clave y conectar",
     "desktop_connections_reconnecting_for": "Reconectando durante",
     "desktop_connections_the_server_restarted": "El servidor se reinició",

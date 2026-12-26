@@ -1302,7 +1302,6 @@
     "desktop_connections_retired": "Retired",
     "desktop_connections_something_went_wrong": "Something went wrong",
     "desktop_connections_fingerprint": "Fingerprint",
-    "desktop_connections_to_verify_on_the_server_run_this_command": "To verify on the server, run this command",
     "desktop_connections_trust_and_connect": "Trust and connect",
     "desktop_connections_reconnecting_for": "Reconnecting for",
     "desktop_connections_the_server_restarted": "The server restarted",

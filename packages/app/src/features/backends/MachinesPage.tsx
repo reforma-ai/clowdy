@@ -937,11 +937,16 @@ export const MachinesPage = observer(function MachinesPage() {
                                 {hasMachines &&
                                     (remoteEntries.length > 1 ? (
                                         <SortableList
+                                            className={styles.machinesSortableList}
                                             aria-label={m.desktop_connections_remote_machines()}
                                             items={remoteEntries}
                                             getKey={entry => entry.key}
                                             getTextValue={entry => entry.name}
-                                            getDragHandleOptions={() => ({ variant: 'surface', edgeOffset: '10' })}
+                                            getDragHandleOptions={() => ({
+                                                variant: 'surface',
+                                                edgeOffset: '10',
+                                                alignment: 'top',
+                                            })}
                                             onChange={items =>
                                                 deviceOrder.setOrder(
                                                     items.map(entry => ({

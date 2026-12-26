@@ -301,6 +301,10 @@
     list-style: none;
 }
 
+.machinesSortableList {
+    --clowdy-sortable-list-handle-top: calc(1px + var(--spacing-lg) + var(--spacing-40) / 2);
+}
+
 .sshItem {
     display: flex;
     flex-direction: column;

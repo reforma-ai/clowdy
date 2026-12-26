@@ -1327,7 +1327,6 @@
     "desktop_connections_retired": "Больше не поддерживается",
     "desktop_connections_something_went_wrong": "Что-то пошло не так",
     "desktop_connections_fingerprint": "Отпечаток",
-    "desktop_connections_to_verify_on_the_server_run_this_command": "Чтобы проверить отпечаток, выполните эту команду на сервере",
     "desktop_connections_trust_and_connect": "Подтвердить ключ и подключиться",
     "desktop_connections_reconnecting_for": "Восстанавливаем подключение:",
     "desktop_connections_the_server_restarted": "Сервер перезапущен",

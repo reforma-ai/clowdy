@@ -127,9 +127,7 @@ describe('Environments page', () => {
         expect(text(shown)).toContain('build.example.com');
         expect(text(shown)).toContain('ssh-ed25519');
         expect(shown.querySelector('[aria-label="Fingerprint"]')?.textContent).toContain(FINGERPRINT);
-        expect(shown.querySelector('[aria-label="Command"]')?.textContent).toContain(
-            'ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub'
-        );
+        expect(shown.querySelector('[aria-label="Command"]')).toBeNull();
         expect(buttonNamed(shown, 'Copy fingerprint')).toBeDefined();
         expect(buttonNamed(shown, 'Disconnect')).toBeUndefined();
 
