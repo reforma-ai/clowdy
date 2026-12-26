@@ -80,6 +80,8 @@ export interface FolderView {
     /** How many chats work in it by choice: they go back to the main folder when it leaves the project. Zero until the folders have been read. */
     chats: number;
     remote?: RemoteLink;
+    /** Original spelling for repository identity checks. Use `remote` for display. */
+    remoteUrl?: string;
 }
 
 /** The folders of a project in its order, each with what the daemon read about it (`ProjectInfo.folders`, matched by id). */
@@ -100,6 +102,7 @@ export function folderViews(
             missing: read?.exists === false,
             chats: read?.chats ?? 0,
             ...(remote && { remote }),
+            ...(read?.remoteUrl && { remoteUrl: read.remoteUrl }),
         };
     });
 }

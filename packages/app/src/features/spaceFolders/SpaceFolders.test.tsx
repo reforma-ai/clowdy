@@ -20,8 +20,7 @@ import { SpaceSwitcher } from '../agents/SpaceSwitcher';
 import { Backends } from '../backends/backendsStore';
 import { CLOUD_IN, mockBackends, ok, refused } from '../backends/testing';
 import { press } from '../remote/testing';
-import { spaceFolderSetupAccount } from './SpaceFolderSetup';
-import { SpaceFolders } from './SpaceFolders';
+import { SpaceFoldersEditor } from '../settings/projects/SpaceFoldersEditor';
 
 import type { BackendFolder, WorkerSpaceFolderDiscoveryResult } from '@clowdy/protocol';
 
@@ -60,7 +59,6 @@ async function open(
         shell?: boolean;
         transport?: import('../../daemon/transport').Transport;
         connectionUrl?: string;
-        expectSetup?: boolean;
     } = {}
 ) {
     const data = createFixtureData();
@@ -105,8 +103,6 @@ async function open(
     };
     const selected = root.navigationProjects.find(project => root.spaceForUiProject(project.id)?.spaceId === 's1')!;
     root.selectProject(selected.id, { instant: true });
-    const space = root.spaceForUiProject(selected.id);
-    const scope = space && { ...space, account: spaceFolderSetupAccount(connection) };
     await act(async () =>
         reactRoot.render(
             <RootStoreProvider value={root}>
@@ -116,33 +112,26 @@ async function open(
                         <SpaceSwitcher />
                     </>
                 ) : (
-                    <SpaceFolders scope={scope} projectName={selected.name} />
+                    <SpaceFoldersEditor root={root} project={selected} />
                 )}
             </RootStoreProvider>
         )
     );
-    if (!options.shell && options.expectSetup !== false) {
-        const toggle = container.querySelector('[data-testid="space-folder-toggle"]');
-        if (!toggle)
-            throw new Error(
-                `Setup entry unavailable: ${root.phase}, ${root.loadError}, ${root.selectedProjectId}, ${root.transport.isLocal}`
-            );
-        if (toggle.getAttribute('aria-expanded') !== 'true') await press(toggle);
-    }
     return { transport, bridge, backends, connection, clone, attach, discover };
 }
-const button = (id: string) => container.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!;
-const row = (id: string) => container.querySelector<HTMLElement>(`[role="row"][data-key="${id}"]`)!;
-const check = (name: string) => container.querySelector<HTMLInputElement>(`input[aria-label="${name}"]`)!;
-async function select(name: string) {
-    await act(async () => check(name).click());
-}
-const byLabel = (name: string, within: ParentNode = container) =>
-    [...within.querySelectorAll<HTMLButtonElement>('button')].find(el => el.textContent === name)!;
+const row = (id: string, within: ParentNode = container) =>
+    within.querySelector<HTMLElement>(`[data-space-folder-id="${id}"]`)!;
+const byLabel = (name: string, within: ParentNode) =>
+    [...(within?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
+        el => (el.getAttribute('aria-label') ?? el.textContent) === name
+    ) ?? null;
+const locate = (name: string, within: ParentNode) =>
+    byLabel(m.desktop_settings_project_locate_folder({ name }), within);
+const cloneIn = (id: string) => byLabel(m.desktop_settings_clone_submit(), row(id));
 
 it('keeps the Shell clear and offers local folder setup inside Edit folders', async () => {
     const { clone, attach } = await open({ shell: true });
-    expect(container.querySelector('[data-testid="space-folder-setup"]')).toBeNull();
+    expect(container.querySelector('[data-space-folder-id]')).toBeNull();
 
     const create = Modal.create.bind(Modal);
     vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
@@ -157,36 +146,32 @@ it('keeps the Shell clear and offers local folder setup inside Edit folders', as
     );
     await press(edit ?? null);
     const dialog = Modal.opened.at(-1)?.windowEl;
-    await vi.waitFor(() => expect(dialog?.querySelectorAll('[role="row"][data-key^="f_"]')).toHaveLength(3));
+    await vi.waitFor(() => expect(dialog?.querySelectorAll('[data-space-folder-id]')).toHaveLength(3));
     expect({
         tasks: root.selectedProject?.source?.loaded,
         localFolders: root.selectedProject?.project.folders,
         clone: clone.mock.calls,
         attach: attach.mock.calls,
-        connectDisabled: dialog?.querySelector<HTMLButtonElement>('[data-testid="space-folders-connect"]')?.disabled,
-        cloneDisabled: dialog?.querySelector<HTMLButtonElement>('[data-testid="space-folders-clone"]')?.disabled,
-    }).toEqual({ tasks: true, localFolders: [], clone: [], attach: [], connectDisabled: true, cloneDisabled: true });
+        notesConnect: byLabel(m.desktop_connections_connect(), row('f_plain', dialog!)),
+        notesClone: byLabel(m.desktop_settings_clone_submit(), row('f_plain', dialog!)),
+    }).toEqual({ tasks: true, localFolders: [], clone: [], attach: [], notesConnect: null, notesClone: null });
 
-    await press(byLabel(m.desktop_connections_locate(), dialog!.querySelector('[role="row"][data-key="f_plain"]')!));
-    await press(dialog!.querySelector('[data-testid="space-folders-connect"]'));
+    await press(locate('Notes', row('f_plain', dialog!)));
     await vi.waitFor(() => {
         expect(dialog?.querySelector('[data-folder-path="/existing/notes"]')).not.toBeNull();
-        expect(dialog?.querySelector('[role="row"][data-key="f_app"]')).not.toBeNull();
+        expect(row('f_app', dialog!)).not.toBeNull();
     });
 });
-it.each([
-    { failed: true, empty: false },
-    { failed: false, empty: true },
-])('distinguishes a failed catalog read from zero folders: $failed', async ({ failed, empty }) => {
-    await open({ folders: [], failed });
+it.each([true, false])('distinguishes a failed catalog read from zero folders: %s', async failed => {
+    const { discover } = await open({ folders: [], failed });
+    if (!failed) await vi.waitFor(() => expect(discover).toHaveBeenCalled());
     await vi.waitFor(() => expect(Boolean(container.querySelector('[role="alert"]'))).toBe(failed));
-    await vi.waitFor(() => expect(Boolean(container.querySelector('[data-testid="space-folders-empty"]'))).toBe(empty));
+    expect(container.textContent?.includes(m.desktop_space_folders_empty())).toBe(!failed);
 });
 it('connects a manually located non-Git folder and preserves the selected Space without publishing the catalog', async () => {
     const { clone, attach, bridge, connection } = await open();
     await vi.waitFor(() => expect(row('f_plain')).not.toBeNull());
-    await press(byLabel(m.desktop_connections_locate(), row('f_plain')));
-    await press(button('space-folders-connect'));
+    await press(locate('Notes', row('f_plain')));
     await vi.waitFor(() => expect(root.selectedProject?.backendOnly).toBe(false));
     expect({
         space: root.spaceForUiProject(root.selectedProjectId!),
@@ -212,23 +197,40 @@ it('preserves a saved path and connects only the chosen ambiguous checkout', asy
             ],
         }),
     });
-    await vi.waitFor(() => expect(check('App').disabled).toBe(true));
+    await vi.waitFor(() => expect(row('f_app').textContent).toContain('/kept/app'));
     expect({
-        connectDisabled: button('space-folders-connect').disabled,
-        selected: check('Docs').checked,
+        attached: attach.mock.calls,
+        connectApp: byLabel(m.desktop_connections_connect(), row('f_app')),
+        connectDocs: byLabel(m.desktop_connections_connect(), row('f_docs')),
         saved: row('f_app').textContent?.includes('/kept/app'),
         choices: row('f_docs').querySelectorAll('[aria-haspopup="listbox"]').length,
-    }).toEqual({ connectDisabled: true, selected: false, saved: true, choices: 1 });
+    }).toEqual({ attached: [], connectApp: null, connectDocs: null, saved: true, choices: 1 });
     await press(row('f_docs').querySelector('[aria-haspopup="listbox"]'));
     await press(document.querySelector('[role="option"][data-key="/two/docs"]'));
-    await press(button('space-folders-connect'));
+    expect(attach).not.toHaveBeenCalled();
+    await press(byLabel(m.desktop_connections_connect(), row('f_docs')));
     await vi.waitFor(() =>
         expect(attach.mock.calls[0]?.[0].folders).toEqual([
             { id: 'f_docs', name: 'Docs', git: { url: 'https://example.com/org/docs.git' }, path: '/two/docs' },
         ])
     );
 });
-it('clones only selected rows into approved destinations and retains successful rows after failure and retry', async () => {
+it('offers an automatically found checkout and connects it when confirmed', async () => {
+    const { attach } = await open({
+        folders: [folders[0]!],
+        discovery: async () => ({ folders: [{ folderId: 'f_app', candidates: ['/existing/app'] }] }),
+    });
+    await vi.waitFor(() => expect(row('f_app')?.textContent).toContain('/existing/app'));
+    expect(attach).not.toHaveBeenCalled();
+    await press(byLabel(m.desktop_connections_connect(), row('f_app')));
+    await vi.waitFor(() =>
+        expect(attach.mock.calls[0]?.[0].folders).toEqual([
+            { id: 'f_app', name: 'App', git: { url: 'https://example.com/org/app.git' }, path: '/existing/app' },
+        ])
+    );
+});
+
+it('clones each requested folder into its approved destination and retains a successful folder after another fails', async () => {
     const { transport, clone, attach } = await open();
     clone.mockImplementation(async input => {
         if (input.url.endsWith('/docs.git')) throw new TransportError('denied', 409);
@@ -239,26 +241,27 @@ it('clones only selected rows into approved destinations and retains successful 
     await press(byLabel(m.desktop_space_folders_change_destination(), row('f_app')));
     const target = await transport.getGitCloneTarget(folders[0]!.git!.url, '/chosen');
     await vi.waitFor(() => expect(row('f_app')?.textContent).toContain(target.path));
-    await select('App');
-    await select('Docs');
-    await press(button('space-folders-clone'));
-    await vi.waitFor(() => expect(clone.mock.calls).toHaveLength(2));
-    await vi.waitFor(() => expect(check('App').disabled).toBe(true));
+    await press(cloneIn('f_app'));
+    await vi.waitFor(() => expect(row('f_app')?.textContent).toContain(target.path));
+    await vi.waitFor(() => expect(cloneIn('f_app')).toBeNull());
+    await vi.waitFor(() => expect(cloneIn('f_docs')?.disabled).toBe(false));
+    await press(cloneIn('f_docs'));
+    await vi.waitFor(() => expect(row('f_docs').querySelector('[role="alert"]')).not.toBeNull());
     expect({
         clones: clone.mock.calls.map(([input]) => input),
         attached: attach.mock.calls.map(([input]) => input.folders.map(f => f.id)),
-        selectedFailed: check('Docs').checked,
+        workingPath: root.selectedProject?.project.folders[0]?.path,
     }).toEqual({
         clones: [
             { url: 'https://example.com/org/app.git', path: '/chosen' },
             { url: 'https://example.com/org/docs.git', path: '/Users/dev/Clowdy/Projects/docs' },
         ],
         attached: [['f_app']],
-        selectedFailed: true,
+        workingPath: '/chosen',
     });
     clone.mockResolvedValue('/retry/docs');
-    await vi.waitFor(() => expect(button('space-folders-clone').disabled).toBe(false));
-    await press(button('space-folders-clone'));
+    await vi.waitFor(() => expect(cloneIn('f_docs')?.disabled).toBe(false));
+    await press(cloneIn('f_docs'));
     await vi.waitFor(() =>
         expect(attach.mock.calls.map(([input]) => input.folders.map(f => f.id))).toEqual([['f_app'], ['f_docs']])
     );
@@ -287,7 +290,7 @@ it('cancels discovery when the selected Space changes and ignores a late result'
         space: root.spaceForUiProject(root.selectedProjectId!)?.spaceId,
     }).toEqual({ aborted: true, latePath: false, space: 's2' });
 });
-it('does not attach a completed clone after its row is deselected', async () => {
+it('ignores a late clone result after the row is cancelled', async () => {
     let finish!: (path: string) => void;
     const { clone, attach } = await open();
     clone.mockImplementation(
@@ -297,16 +300,16 @@ it('does not attach a completed clone after its row is deselected', async () => 
             })
     );
     await vi.waitFor(() => expect(row('f_app')?.textContent).toContain('/app'));
-    await select('App');
-    await press(button('space-folders-clone'));
+    await press(cloneIn('f_app'));
     await vi.waitFor(() => expect(clone).toHaveBeenCalled());
-    await select('App');
+    const signal = clone.mock.calls[0]![2]!;
+    await press(byLabel(m.common_cancel(), row('f_app')));
     await act(async () => finish('/completed/app'));
     expect({
         attach: attach.mock.calls,
-        selected: check('App').checked,
+        aborted: signal.aborted,
         path: row('f_app').textContent?.includes('/completed/app'),
-    }).toEqual({ attach: [], selected: false, path: true });
+    }).toEqual({ attach: [], aborted: true, path: false });
 });
 it('cancels a clone on account replacement and never attaches its late result', async () => {
     let finish!: (path: string) => void;
@@ -318,8 +321,7 @@ it('cancels a clone on account replacement and never attaches its late result', 
             })
     );
     await vi.waitFor(() => expect(row('f_app')?.textContent).toContain('/app'));
-    await select('App');
-    await press(button('space-folders-clone'));
+    await press(cloneIn('f_app'));
     await vi.waitFor(() => expect(clone).toHaveBeenCalled());
     const signal = clone.mock.calls[0]![2]!;
     await act(async () => bridge.send([{ ...connection, user: { id: 'other', name: 'Other' } }]));
@@ -327,30 +329,28 @@ it('cancels a clone on account replacement and never attaches its late result', 
     expect({
         attach: attach.mock.calls,
         aborted: signal.aborted,
-        setup: container.querySelector('[data-testid="space-folder-setup"]'),
-    }).toEqual({ attach: [], aborted: true, setup: null });
+        latePath: container.textContent?.includes('/late/app'),
+    }).toEqual({ attach: [], aborted: true, latePath: false });
 });
 
 it('requires fresh approval when the exact clone destination changes before starting', async () => {
     const { transport, clone, attach } = await open();
     await vi.waitFor(() => expect(row('f_app')?.textContent).toContain('/app'));
-    await select('App');
     vi.spyOn(transport, 'getGitCloneTarget').mockResolvedValue({ folder: '/changed', path: '/changed/app' });
-    await press(button('space-folders-clone'));
+    await press(cloneIn('f_app'));
     await vi.waitFor(() => expect(row('f_app').querySelector('[role="alert"]')).not.toBeNull());
     expect({
         clone: clone.mock.calls,
         attach: attach.mock.calls,
-        disabled: button('space-folders-clone').disabled,
+        disabled: cloneIn('f_app')?.disabled,
     }).toEqual({ clone: [], attach: [], disabled: true });
     await press(byLabel(m.common_retry(), row('f_app')));
-    await vi.waitFor(() => expect(button('space-folders-clone').disabled).toBe(false));
+    await vi.waitFor(() => expect(cloneIn('f_app')?.disabled).toBe(false));
     expect(clone.mock.calls).toEqual([]);
 });
 it('refreshes previews after Settings closes and keeps clone approval explicit', async () => {
     const { transport, clone, attach } = await open();
     await vi.waitFor(() => expect(row('f_app')?.textContent).toContain('/app'));
-    await select('App');
     await act(async () => root.ui.openSettings('source-control'));
     vi.spyOn(transport, 'getGitCloneTarget').mockResolvedValue({
         folder: '/from-settings',
@@ -358,14 +358,14 @@ it('refreshes previews after Settings closes and keeps clone approval explicit',
     });
     await act(async () => root.ui.closeSettings());
     await vi.waitFor(() => expect(row('f_app').textContent).toContain('/from-settings/app'));
-    expect({ selected: check('App').checked, clone: clone.mock.calls, attach: attach.mock.calls }).toEqual({
-        selected: true,
+    expect({ disabled: cloneIn('f_app')?.disabled, clone: clone.mock.calls, attach: attach.mock.calls }).toEqual({
+        disabled: false,
         clone: [],
         attach: [],
     });
 });
 
-it('connects a non-Git folder by its alias through the real daemon and hides setup', async () => {
+it('connects a non-Git folder by its alias through the real daemon and shows one canonical path', async () => {
     const helpers = resolve('../../apps/daemon/test/helpers.ts');
     const client = resolve('../../apps/daemon/src/backend/client.ts');
     const launcher = `
@@ -410,10 +410,10 @@ it('connects a non-Git folder by its alias through the real daemon and hides set
             folders: [folders[2]!],
         });
         await vi.waitFor(() => expect(row('f_plain')).not.toBeNull());
-        await press(byLabel(m.desktop_connections_locate(), row('f_plain')));
-        await press(button('space-folders-connect'));
+        await press(locate('Notes', row('f_plain')));
         await vi.waitFor(() => expect(root.selectedProject?.backendOnly).toBe(false));
-        await vi.waitFor(() => expect(button('space-folder-toggle')).toBeNull());
+        await vi.waitFor(() => expect(row('f_plain')?.getAttribute('data-folder-path')).toBe(address.folder));
+        expect(container.querySelectorAll('[data-folder-path]')).toHaveLength(1);
         expect(discover).toHaveBeenLastCalledWith({
             backendId: connection.backendId,
             spaceId: 's1',
@@ -450,31 +450,30 @@ it.each([{ git: null }, { git: { url: 'https://example.com/shared/original.git' 
         const catalog = [{ ...folders[2]!, git }];
         const first = await open({ folders: catalog });
         await vi.waitFor(() => expect(row('f_plain')).not.toBeNull());
-        await press(byLabel(m.desktop_connections_locate(), row('f_plain')));
-        await press(button('space-folders-connect'));
+        await press(locate('Notes', row('f_plain')));
         await vi.waitFor(() => expect(root.selectedProject?.backendOnly).toBe(false));
         await act(async () => reactRoot.render(null));
         root.dispose();
         stop?.();
-        const reloaded = await open({ transport: first.transport, folders: catalog, expectSetup: false });
+        const reloaded = await open({ transport: first.transport, folders: catalog });
         await vi.waitFor(() => expect(reloaded.discover).toHaveBeenCalled());
-        await vi.waitFor(() => expect(button('space-folder-toggle')).toBeNull());
+        await vi.waitFor(() => expect(row('f_plain')?.getAttribute('data-folder-path')).toBe('/existing/notes'));
         await root.syncProjectFolders(root.selectedProject!.project);
         expect({
             paths: root.selectedProject!.project.folders.map(folder => folder.path),
+            rows: container.querySelectorAll('[data-folder-path]').length,
+            locateDisabled: locate('Notes', row('f_plain'))?.disabled,
+            connect: byLabel(m.desktop_connections_connect(), row('f_plain')),
             writes: reloaded.bridge.request.mock.calls.filter(
                 ([request]) => request.path.includes('/folders') && request.method !== 'GET'
             ),
-        }).toEqual({ paths: ['/existing/notes'], writes: [] });
-
-        reloaded.discover.mockResolvedValue({ folders: [{ folderId: 'f_plain', candidates: [] }] });
-        await act(async () => window.dispatchEvent(new Event('focus')));
-        await vi.waitFor(() => expect(button('space-folder-toggle')).not.toBeNull());
+        }).toEqual({ paths: ['/existing/notes'], rows: 1, locateDisabled: false, connect: null, writes: [] });
     }
 );
 
-it('disables Cancel while an attachment mutation is pending', async () => {
-    const { attach, transport } = await open({ folders: [folders[2]!] });
+it('disables Cancel while attaching a completed clone', async () => {
+    const { attach, clone, transport } = await open({ folders: [folders[0]!] });
+    clone.mockImplementation(async input => input.path);
 
     let finish!: () => void;
     attach.mockImplementation(async request => {
@@ -483,11 +482,10 @@ it('disables Cancel while an attachment mutation is pending', async () => {
         });
         return FixtureTransport.prototype.attachSpaceFolders.call(transport as FixtureTransport, request);
     });
-    await vi.waitFor(() => expect(row('f_plain')).not.toBeNull());
-    await press(byLabel(m.desktop_connections_locate(), row('f_plain')));
-    await press(button('space-folders-connect'));
+    await vi.waitFor(() => expect(cloneIn('f_app')?.disabled).toBe(false));
+    await press(cloneIn('f_app'));
     await vi.waitFor(() => expect(attach).toHaveBeenCalled());
-    expect(button('space-folders-cancel').disabled).toBe(true);
+    expect(byLabel(m.common_cancel(), row('f_app'))?.disabled).toBe(true);
     await act(async () => finish());
     await vi.waitFor(() => expect(root.selectedProject?.backendOnly).toBe(false));
 });

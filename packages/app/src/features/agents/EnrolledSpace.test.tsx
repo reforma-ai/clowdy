@@ -36,7 +36,7 @@ import { type EnrolledBindingsData, useEnrolledBindingsData } from './useSpaceBi
 import { WorktreeCardHeader } from './WorktreeCardHeader';
 import { worktreeKey } from './worktreeCards';
 
-import type { BackendMachineView, Project, RootSnapshot } from '@clowdy/protocol';
+import type { BackendMachineView, Project, RootSnapshot, WorkerSpaceFolderAttachRequest } from '@clowdy/protocol';
 import type { BackendConnection, BackendsBridge, BackendWorkspaceBinding } from '../../bridge/backends';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -1889,16 +1889,49 @@ describe('Enrolled machines in one Space', () => {
         }
     );
 
-    it('shows Spinner + target machine name while ensuring, names failed machine in error, and retries that machine', async () => {
+    it.each([false, true])('retries the same device after a setup failure on desktop: %s', async desktop => {
         const { backends, bridge, remoteWrapped } = createMultiMachineSetup();
         let rejectEnsure!: (error: Error) => void;
         let attempts = 0;
         let provisioned = false;
         const baseSnapshot = await remoteWrapped.getRootSnapshot();
+        const remotePath = '/home/build/frontend-checkout';
+        const listDirectories = vi.fn(async () => ({
+            home: '/home/build',
+            path: remotePath,
+            parent: '/home/build',
+            entries: [],
+        }));
+        const attach = vi.fn(async (_input: WorkerSpaceFolderAttachRequest) => {
+            baseSnapshot.projects[0]!.folders[0]!.path = '/home/build/car-rental';
+            baseSnapshot.projects[0]!.folders.push({ id: 'fld_attached', path: remotePath });
+            provisioned = true;
+            return { projectId: 'prj_remote' };
+        });
         const remoteTransportForTest = overrideTransport(remoteWrapped, {
             getRootSnapshot: async () =>
                 provisioned ? baseSnapshot : { home: '/home/build', projects: [], spaceLinks: [], cursor: 1 },
+            getProjectSnapshot: async projectId => ({
+                ...(await remoteWrapped.getProjectSnapshot(projectId)),
+                project: baseSnapshot.projects[0]!,
+            }),
+            discoverSpaceFolders: async () => ({ folders: [{ folderId: 'bf_1', candidates: [] }] }),
+            getGitCloneTarget: async () => ({
+                folder: '/home/build/Clowdy/projects',
+                path: '/home/build/Clowdy/projects/car-rental',
+            }),
+            attachSpaceFolders: attach,
+            listDirectories,
         });
+        const localPicker = vi.fn(async () => ['/unexpected/local/path']);
+        if (desktop) {
+            vi.stubGlobal('desktop', { platform: 'darwin', chooseDirectories: localPicker });
+            const bounds = new DOMRect(0, 0, 520, 400);
+            vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(bounds);
+            vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([bounds] as unknown as DOMRectList);
+            const create = Modal.create.bind(Modal);
+            vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
+        }
         const root = new RootStore(localTransport, {
             backends,
             ensureWorkspace: async ({ connectionId, machineId }): Promise<BackendWorkspaceBinding> => ({
@@ -1919,6 +1952,16 @@ describe('Enrolled machines in one Space', () => {
                     });
                 }
                 provisioned = true;
+                if (desktop) {
+                    return {
+                        ok: true,
+                        status: 200,
+                        body: {
+                            projectId: 'prj_remote',
+                            folders: [{ id: 'fld_attached', backendFolderId: 'bf_1', name: 'car-rental' }],
+                        },
+                    };
+                }
             }
             return baseRequest(args);
         }) as BackendsBridge['request'];
@@ -1936,7 +1979,9 @@ describe('Enrolled machines in one Space', () => {
             await root.load();
             root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
             await vi.waitFor(() => expect(root.enrolled.get('enrolled:team:machine_build')?.phase).toBe('ready'));
-            root.ui.forProject(FIXTURE_PROJECT_ID).openDraft([]);
+            const draft = root.ui.forProject(FIXTURE_PROJECT_ID);
+            draft.openDraft([]);
+            const originalDraft = draft.draftId;
             await act(async () => {
                 reactRoot.render(
                     <RootStoreProvider value={root}>
@@ -1978,24 +2023,65 @@ describe('Enrolled machines in one Space', () => {
                 })
             );
             expect(container.textContent).toContain('SSH could not verify the Git server on this machine');
-            const setUpGitBtn = [...container.querySelectorAll('button')].find(
-                b => b.textContent === m.desktop_conversation_set_up_git()
-            )!;
-            expect(setUpGitBtn).toBeDefined();
-            await press(setUpGitBtn);
-            expect(root.ui.settingsOpen).toBe(true);
-            expect(root.ui.settingsPage).toBe('source-control');
-            expect(root.ui.settingsDaemonId).toBe('enrolled:team:machine_build');
-
-            const tryAgainBtn = [...container.querySelectorAll('button')].find(
-                b => b.textContent === m.web_try_again()
-            )!;
-            await press(tryAgainBtn);
-            await vi.waitFor(() => expect(attempts).toBe(2));
+            if (desktop) {
+                await press(buttonNamed(container, m.desktop_settings_edit_space_folders_action()));
+                const editor = Modal.opened.at(-1)!.windowEl!;
+                const row = () => editor.querySelector('[data-space-folder-id="bf_1"]');
+                await vi.waitFor(() => expect(row()?.textContent).toContain('SSH could not verify the Git server'));
+                expect(editor.textContent).toContain('Build box');
+                const locate = buttonNamed(row()!, m.desktop_settings_project_locate_folder({ name: 'car-rental' }))!;
+                await vi.waitFor(() => expect(locate.disabled).toBe(false));
+                await press(locate);
+                await vi.waitFor(() => expect(Modal.opened.at(-1)?.windowEl?.textContent).toContain(remotePath));
+                const browser = Modal.opened.at(-1)!.windowEl!;
+                await press(buttonNamed(browser, 'Choose this folder'));
+                await vi.waitFor(() =>
+                    expect(
+                        root
+                            .spaceFolderDeviceProject(
+                                { backendId: 'backend_team', spaceId: 'space_site' },
+                                'enrolled:team:machine_build'
+                            )
+                            ?.folders.at(-1)?.path
+                    ).toBe(remotePath)
+                );
+                expect({
+                    folders: attach.mock.calls.map(([input]) => input.folders),
+                    localPicker: localPicker.mock.calls,
+                    browsing: listDirectories.mock.calls.length > 0,
+                }).toEqual({
+                    folders: [
+                        [
+                            {
+                                id: 'bf_1',
+                                name: 'car-rental',
+                                git: { url: 'git@github.com:acme/car-rental.git' },
+                                path: remotePath,
+                            },
+                        ],
+                    ],
+                    localPicker: [],
+                    browsing: true,
+                });
+                await press(buttonNamed(editor, m.common_retry()));
+            } else {
+                await press(buttonNamed(container, m.desktop_conversation_set_up_git()));
+                expect(root.ui.settingsOpen).toBe(true);
+                expect(root.ui.settingsPage).toBe('source-control');
+                expect(root.ui.settingsDaemonId).toBe('enrolled:team:machine_build');
+                await press(buttonNamed(container, m.web_try_again()));
+                await vi.waitFor(() => expect(attempts).toBe(2));
+            }
             await vi.waitFor(() =>
-                expect(root.ui.forProject(FIXTURE_PROJECT_ID).draftDaemonId).toBe('enrolled:team:machine_build')
+                expect({ id: draft.draftId, device: draft.draftDaemonId, folder: draft.draftFolderId }).toEqual({
+                    id: originalDraft,
+                    device: 'enrolled:team:machine_build',
+                    folder: desktop ? 'fld_attached' : null,
+                })
             );
         } finally {
+            for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
+            if (desktop) vi.unstubAllGlobals();
             root.dispose();
         }
     });

@@ -1,4 +1,5 @@
 import { Button } from '@clowdy/components/Button';
+import { RowControls } from '@clowdy/components/List';
 import { Badge } from '@clowdy/components/Tag';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
@@ -13,6 +14,7 @@ export interface FolderRowProps {
     /** The short name `folderNames` gives it among the project's folders. */
     name: string;
     path: string;
+    spaceFolderId?: string;
     /** The first folder of a project, where its agents work. */
     isMain?: boolean;
     /** Lines under the path: a warning. */
@@ -33,6 +35,7 @@ export interface FolderRowProps {
 export function FolderRow({
     name,
     path,
+    spaceFolderId,
     isMain = false,
     children,
     actions,
@@ -71,7 +74,7 @@ export function FolderRow({
     );
     const details = (
         <>
-            <PathText path={path} variant="sm" color="secondary" />
+            {path && <PathText path={path} variant="sm" color="secondary" />}
             {children}
         </>
     );
@@ -80,6 +83,7 @@ export function FolderRow({
         <div
             className={styles.row}
             data-folder-path={path}
+            data-space-folder-id={spaceFolderId}
             data-reveal-folder-actions={revealActionsOnHover || undefined}
         >
             <span className={styles.icon}>
@@ -92,7 +96,7 @@ export function FolderRow({
                 </span>
                 {details}
             </div>
-            {controls && <span className={styles.actions}>{controls}</span>}
+            {controls && <RowControls className={styles.actions}>{controls}</RowControls>}
         </div>
     );
 }

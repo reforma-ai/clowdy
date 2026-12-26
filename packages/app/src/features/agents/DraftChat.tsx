@@ -38,6 +38,7 @@ function MachineErrorBanner({
     error,
     busy,
     onRetry,
+    onSetUpFolders,
     onSetUpGit,
     onDismiss,
 }: {
@@ -46,6 +47,7 @@ function MachineErrorBanner({
     error?: string | null;
     busy?: boolean;
     onRetry?: () => void;
+    onSetUpFolders?: () => void;
     onSetUpGit?: () => void;
     onDismiss?: () => void;
 }) {
@@ -63,8 +65,13 @@ function MachineErrorBanner({
                 </AlertTitle>
             )}
             <AlertDescription>{error}</AlertDescription>
-            {(onSetUpGit || onRetry || onDismiss) && (
+            {(onSetUpFolders || onSetUpGit || onRetry || onDismiss) && (
                 <AlertAction className={styles.machineErrorActions}>
+                    {onSetUpFolders && (
+                        <Button size="sm" variant="bordered" onPress={onSetUpFolders} isDisabled={busy}>
+                            {m.desktop_settings_edit_space_folders_action()}
+                        </Button>
+                    )}
                     {onSetUpGit && (
                         <Button size="sm" variant="bordered" onPress={onSetUpGit} isDisabled={busy}>
                             {m.desktop_conversation_set_up_git()}
@@ -120,6 +127,7 @@ export function DraftChat({
     onCancelEnsure,
     onRetryMachine,
     onSetUpMachineGit,
+    onSetUpMachineFolders,
     onDismissMachineError,
 }: {
     missing: ReadonlySet<FolderId>;
@@ -144,6 +152,7 @@ export function DraftChat({
     onCancelEnsure?: () => void;
     onRetryMachine?: () => void;
     onSetUpMachineGit?: () => void;
+    onSetUpMachineFolders?: () => void;
     onDismissMachineError?: () => void;
 }) {
     const root = useRootStore();
@@ -532,6 +541,7 @@ export function DraftChat({
                             busy={Boolean(ensuringMachine)}
                             onRetry={onRetryMachine}
                             onSetUpGit={onSetUpMachineGit}
+                            onSetUpFolders={onSetUpMachineFolders}
                             onDismiss={onDismissMachineError}
                         />
                     </ContentColumn>
