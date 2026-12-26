@@ -100,16 +100,16 @@ export function streamHistoryChanges(
             const change = JSON.parse(row.data) as { itemId?: string };
             if (change.itemId) newest.set(change.itemId, row.revision);
         }
+        const run = getStreamOwner(store.db, runId);
         let bytes = 0;
         const result = {
             changes: rows.flatMap<{ item: StreamItem } | { fromSeq: number }>(row => {
                 const change = JSON.parse(row.data) as { itemId: string } | { fromSeq: number };
                 if ('fromSeq' in change) return [change];
                 if (newest.get(change.itemId) !== row.revision) return [];
-                const run = getStreamOwner(store.db, runId);
                 const item = run && streamItem(store, run, change.itemId);
                 if (!item) return [];
-                bytes += new TextEncoder().encode(JSON.stringify(item)).byteLength;
+                bytes += Buffer.byteLength(JSON.stringify(item));
                 if (bytes > 8 * 1024 * 1024) throw unavailable('History recovery exceeds its memory limit');
                 return [{ item }];
             }),
@@ -117,7 +117,7 @@ export function streamHistoryChanges(
             cursor: `${head.epoch}:${through}`,
             more: through < head.revision,
         };
-        if (new TextEncoder().encode(JSON.stringify(result)).byteLength > 8 * 1024 * 1024)
+        if (Buffer.byteLength(JSON.stringify(result)) > 8 * 1024 * 1024)
             throw unavailable('History recovery exceeds its memory limit');
         return result;
     });

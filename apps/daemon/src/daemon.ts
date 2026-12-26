@@ -13,6 +13,7 @@ import { createWorkerTunnelHandler } from './backend/worker/tunnel';
 import { BackendWorker, machinePlatform } from './backend/worker/worker';
 import { BrowserBroker } from './browser/broker';
 import { installShimOrWarn } from './cli/shim';
+import { Checkpointer } from './db/checkpointer';
 import { openDatabase } from './db/connection';
 import { getPersonalProject, listProjects } from './db/projects';
 import { discoverChatPullRequest } from './domain/chatPullRequests';
@@ -160,6 +161,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
     try {
         const startedAt = Date.now();
         const store = new Store(openDatabase(join(config.dataDir, 'clowdy.db')));
+        const checkpointer = new Checkpointer(store.db);
         // Before the engines: runs read `config.systemSkillsDir` when they start.
         const skills = new SkillsService(store, config);
         const agents =
@@ -205,7 +207,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 providers: agents.providerDeclarations(),
             });
         const chatTitles = new ChatTitles({ store, agents, generation: textGeneration });
-        const eventLog = new EventLogPruner(store, options.eventLog);
+        const eventLog = new EventLogPruner(store, { checkpointer, ...options.eventLog });
         // A turn asks for its tools when it starts, by which time the thread service below exists.
         // The one GitHub App connection: the only holder of the user's GitHub token, which reaches built-in source control operations through a callback and nothing else.
         const githubApp =
@@ -527,12 +529,15 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 skills.stop();
                 mcp.stop();
                 closeWorkerStore(config.dataDir);
+                await checkpointer.stop();
                 store.db.close();
                 removeInfo?.();
                 releaseLock();
             })());
 
         undo = stop;
+        store.committed = () => checkpointer.schedule();
+        checkpointer.start();
 
         await runs.recover();
         attachments.sweep();
