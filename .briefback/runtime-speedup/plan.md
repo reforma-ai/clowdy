@@ -51,7 +51,10 @@ A change needed in another stage's files goes in the report. The coordinating ch
   cold agent or model reads at once (about 5 s each), which still share the cheap permits.
 - [ ] CLO-957
 - [ ] CLO-958
-- [ ] CLO-959
+- [ ] CLO-959 merged: `181a5f7c8`, `d0cd5a849`, `1c368c6be`, `a8579c19d`. About 2-3x, not 10x. Rerun on the merged code, one sample: recovery after a
+  drop 827 -> 306 ms at 80 ms of latency and 2,052 -> 765 ms at 250 ms, requests 4 -> 0, bytes 27.8 -> 2.2 KB. App startup did not get faster.
+  Independent review open. Not exercised: real SSH and TLS, system sleep, the packaged app. Raw JSON (about 9,000 lines) leaves the tree
+  before the pull request; the notes keep the tables.
 - [ ] CLO-960
 - [ ] Integrated comparison, independent review, visual review, final gate
 
