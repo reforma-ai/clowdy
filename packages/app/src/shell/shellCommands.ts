@@ -62,7 +62,7 @@ export interface ShellCommandsRoot
     hasActivePlace?: RootStore['hasActivePlace'];
     activePlaceBinding?: RootStore['activePlaceBinding'];
     panelPlaceBinding?: RootStore['panelPlaceBinding'];
-    navigationProjects?: RootStore['navigationProjects'];
+    shownProjects?: RootStore['shownProjects'];
     history: Pick<NavHistory, 'back' | 'forward' | 'canGoBack' | 'canGoForward' | 'canSwitchChat' | 'switchChat'>;
 }
 
@@ -238,9 +238,9 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             inOverlays: true,
             focus: () => projectKeysMayRun(root.ui.settingsOpen),
             when: () =>
-                root.phase === 'ready' && projectAtSlot(root.navigationProjects ?? root.projects, slot) !== undefined,
+                root.phase === 'ready' && projectAtSlot(root.shownProjects ?? root.projects, slot) !== undefined,
             handler: () => {
-                const project = projectAtSlot(root.navigationProjects ?? root.projects, slot);
+                const project = projectAtSlot(root.shownProjects ?? root.projects, slot);
 
                 if (project) {
                     if (root.projects.some(local => local.id === project.id)) openProject(root, project);

@@ -1,7 +1,15 @@
 import { Button } from '@clowdy/components/Button';
+import { CopyButton } from '@clowdy/components/CopyButton';
+import { FormField } from '@clowdy/components/FormField';
 import { Input } from '@clowdy/components/Input';
+import { ListBoxItem } from '@clowdy/components/List';
+import { useModalContext } from '@clowdy/components/Modal';
+import { DialogLayout, openConfirmModal, openFormDialog } from '@clowdy/components/modals';
+import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Spinner } from '@clowdy/components/Spinner';
+import { Switch } from '@clowdy/components/Switch';
+import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { Close } from '@clowdy/icons/12';
 import { NO_PROJECT_ICON } from '@clowdy/protocol';
@@ -10,77 +18,146 @@ import { useRef, useState } from 'react';
 
 import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { useProjectIcon, useRootStore } from '../../../stores';
-import { SpaceBackendSection, SpaceSyncRow } from '../../backends';
-import { LinkedPreferences } from '../../backends/LinkedPreferences';
-import { SpaceTaskStorage } from '../../backends/SpaceTaskStorage';
+import { backends, SpaceSyncRow, spaceSyncStatus } from '../../backends';
+import { SpaceTaskStorage, TaskStorageSettings } from '../../backends/SpaceTaskStorage';
 import { useDraftField } from '../useDraftField';
-import { SpaceAiMembers } from './AiMembersSection';
+import { deleteSpace } from './deleteSpace';
 import styles from './ProjectDetail.module.css';
 import { ProjectFolders } from './ProjectFolders';
-import {
-    removeProject,
-    removeProjectIcon,
-    renameProject,
-    restoreFolderIcon,
-    uploadProjectIcon,
-} from './projectActions';
+import { isOnlyHere, removeProjectIcon, renameProject, restoreFolderIcon, uploadProjectIcon } from './projectActions';
 
 import type { Project, ProjectInfo } from '@clowdy/protocol';
+import type { SharedSpace } from '../../backends/sharedSpaceDirectory';
+import type { CreateOrganizationAndMoveResult, SpaceAdmin } from './useSpaceAdmin';
 
 export interface ProjectDetailProps {
     project: Project;
+    /** Names the Space for as long as its page is open: its project gets another id once its first folder is connected. */
+    spaceKey: string;
+    /** The Space of the account the project is, whether or not it has folders on this computer. Absent for a project that is only here. */
+    choice?: SharedSpace;
+    admin?: SpaceAdmin;
     info: ProjectInfo | undefined;
     /** The last read of `info` failed: what is shown may be out of date, or missing. */
     infoFailed: boolean;
 }
 
 /**
- * The blocks of the page of one project in Settings, which opens over the Projects page (its title and the line under it are the layer's,
- * in `ProjectsPage`): its name and icon, its folders with their git remotes, and removal of the space.
+ * The page of one Space in Settings, which opens over the list of Spaces (its title and the line under it are the layer's, in `ProjectsPage`). It is one page for every Space:
+ * one of this computer and one that is so far only in the account differ in what can be changed, not in how the page is made.
  */
-export function ProjectDetail({ project, info, infoFailed }: ProjectDetailProps) {
+export const ProjectDetail = observer(function ProjectDetail({
+    project,
+    spaceKey,
+    choice,
+    admin,
+    info,
+    infoFailed,
+}: ProjectDetailProps) {
+    const root = useRootStore();
+    const local = root.projects.some(candidate => candidate.id === project.id);
+    const onlyHere = local && !choice && isOnlyHere(root, project);
+    const isUnsynced = local && backends.available && !spaceSyncStatus(backends, project.id).isSyncedRemote;
+    const showOrganization = Boolean(admin && choice && !project.personal);
+
     return (
         <>
-            {project.personal ? (
-                <SpaceBackendSection projectId={project.id} projectName={project.name} />
-            ) : (
-                <SettingsLayout.Section title="Space">
-                    <SettingsLayout.Card divided>
-                        <NameRow project={project} />
-                        <SpaceSyncRow projectId={project.id} projectName={project.name} />
-                    </SettingsLayout.Card>
+            {(!project.personal || choice || isUnsynced) && (
+                <SettingsLayout.Section title="Space" action={choice && <SpaceId id={choice.space.id} />}>
+                    {(!project.personal || isUnsynced) && (
+                        <SettingsLayout.Card divided>
+                            {!project.personal &&
+                                (local ? (
+                                    <LocalNameRow project={project} />
+                                ) : (
+                                    <SharedNameRow project={project} choice={choice} admin={admin} />
+                                ))}
+                            {showOrganization && choice && admin && <OrganizationRow choice={choice} admin={admin} />}
+                            {isUnsynced && <SpaceSyncRow projectId={project.id} projectName={project.name} />}
+                            {!project.personal && <ShownHereRow project={project} />}
+                        </SettingsLayout.Card>
+                    )}
                 </SettingsLayout.Section>
             )}
 
-            <ProjectFolders project={project} info={info} infoFailed={infoFailed} />
+            {!root.cloudOnly && (
+                <ProjectFolders spaceKey={spaceKey} project={project} info={info} infoFailed={infoFailed} />
+            )}
 
-            <SpaceAiMembers project={project} />
+            {local ? (
+                <SpaceTaskStorage projectId={project.id} />
+            ) : (
+                choice && (
+                    <TaskStorageSettings key={spaceKey} connectionId={choice.connection.id} spaceId={choice.space.id} />
+                )
+            )}
 
-            <LinkedPreferences projectId={project.id} />
-
-            <SpaceTaskStorage projectId={project.id} />
-
-            {!project.personal && (
+            {!project.personal && (onlyHere || admin) && (
                 <SettingsLayout.Section title={m.desktop_settings_copy_danger_zone()}>
                     <SettingsLayout.Card>
-                        <RemoveRow project={project} info={info} />
+                        <DeleteRow project={project} admin={admin} info={info} />
                     </SettingsLayout.Card>
                 </SettingsLayout.Section>
             )}
         </>
     );
+});
+
+function LocalNameRow({ project }: { project: Project }) {
+    const root = useRootStore();
+    const hasUpload = project.settings.icon != null && project.settings.icon !== NO_PROJECT_ICON;
+
+    return (
+        <NameRow
+            project={project}
+            onRename={name => renameProject(root, project, name)}
+            onUpload={file => uploadProjectIcon(root, project, file)}
+            onReset={() => (hasUpload ? restoreFolderIcon(root, project) : removeProjectIcon(root, project))}
+        />
+    );
 }
 
-/** Rename on blur or Enter; Escape puts the name back. The draft stays on screen until the daemon's own name arrives. */
-function NameRow({ project }: { project: Project }) {
-    const root = useRootStore();
+function SharedNameRow({ project, choice, admin }: { project: Project; choice?: SharedSpace; admin?: SpaceAdmin }) {
+    if (!admin)
+        return (
+            <SettingsLayout.Row
+                title={m.desktop_settings_copy_name()}
+                description={m.desktop_settings_extra_how_the_space_is_listed_in_clowdy()}
+            >
+                <span className={styles.sharedName}>
+                    <ProjectIcon project={project} size={20} />
+                    <Text variant="sm" truncate>
+                        {project.name}
+                    </Text>
+                </span>
+            </SettingsLayout.Row>
+        );
+    return (
+        <NameRow
+            project={project}
+            onRename={name => admin.update({ name })}
+            onUpload={admin.uploadIcon}
+            onReset={choice?.space.iconUpdatedAt != null ? admin.resetIcon : undefined}
+        />
+    );
+}
+
+interface NameActions {
+    onRename: (name: string) => Promise<boolean>;
+    onUpload: (file: File) => Promise<boolean>;
+    /** Absent while there is no picture to take away. */
+    onReset?: () => Promise<boolean>;
+}
+
+/** Rename on blur or Enter; Escape puts the name back. The draft stays on screen until the saved name arrives. */
+function NameRow({ project, onRename, onUpload, onReset }: { project: Project } & NameActions) {
     const { fieldProps } = useDraftField(project.name, async draft => {
         const name = draft.trim();
 
         if (!name || name === project.name) return true;
 
-        // A refused name goes back to the saved one; an accepted one stays until the daemon's answer replaces the value.
-        return !(await renameProject(root, project, name));
+        // A refused name goes back to the saved one; an accepted one stays until the answer replaces the value.
+        return !(await onRename(name));
     });
 
     return (
@@ -89,9 +166,194 @@ function NameRow({ project }: { project: Project }) {
             description={m.desktop_settings_extra_how_the_space_is_listed_in_clowdy()}
             controlWidth
         >
-            <Input {...fieldProps} type="text" variant="bordered" className={styles.nameField}>
-                <IconField slot="prefix" project={project} />
+            <Input
+                {...fieldProps}
+                type="text"
+                aria-label={m.web_space_name()}
+                maxLength={200}
+                variant="bordered"
+                className={styles.nameField}
+            >
+                <IconField slot="prefix" project={project} onUpload={onUpload} onReset={onReset} />
             </Input>
+        </SettingsLayout.Row>
+    );
+}
+
+function OrganizationRow({ choice: { space }, admin }: { choice: SharedSpace; admin: SpaceAdmin }) {
+    const currentOrg = admin.organizations.find(org => org.id === space.teamId);
+
+    const openCreateAndMove = () => {
+        openFormDialog({
+            width: 440,
+            component: (
+                <CreateOrganizationAndMoveDialog
+                    spaceName={space.name}
+                    onSubmit={(name, existingOrganizationId) =>
+                        admin.createOrganizationAndMove(name, existingOrganizationId)
+                    }
+                />
+            ),
+        });
+    };
+
+    return (
+        <SettingsLayout.Row
+            title={m.desktop_connections_team()}
+            description={
+                currentOrg?.personal
+                    ? m.desktop_space_personal_organization_description()
+                    : m.desktop_space_organization_description()
+            }
+            controlWidth={admin.canCreateOrganization ? undefined : true}
+        >
+            <div className={styles.orgControls}>
+                {admin.organizations.length > 1 ? (
+                    <Select
+                        aria-label={m.desktop_connections_team()}
+                        selectedKey={space.teamId}
+                        items={admin.organizations}
+                        isDisabled={admin.pending}
+                        onSelectionChange={(key: unknown) => {
+                            const target = admin.organizations.find(org => org.id === key);
+                            if (!target || target.id === space.teamId) return;
+                            openConfirmModal({
+                                title: m.desktop_space_move_title({ name: space.name, organization: target.name }),
+                                message: m.desktop_space_move_message({ organization: target.name }),
+                                confirmLabel: m.desktop_space_move_confirm(),
+                                destructive: true,
+                                onConfirm: async () => void (await admin.update({ targetTeamId: target.id })),
+                            });
+                        }}
+                    >
+                        {org => (
+                            <ListBoxItem id={org.id} textValue={org.name}>
+                                {org.name}
+                            </ListBoxItem>
+                        )}
+                    </Select>
+                ) : (
+                    currentOrg && <Text color="secondary">{currentOrg.name}</Text>
+                )}
+                {admin.canCreateOrganization && (
+                    <Button variant="bordered" size="sm" isDisabled={admin.pending} onPress={openCreateAndMove}>
+                        {m.desktop_space_create_organization_and_move()}
+                    </Button>
+                )}
+            </div>
+        </SettingsLayout.Row>
+    );
+}
+
+function CreateOrganizationAndMoveDialog({
+    spaceName,
+    onSubmit,
+}: {
+    spaceName: string;
+    onSubmit: (name: string, existingOrganizationId?: string) => Promise<CreateOrganizationAndMoveResult>;
+}) {
+    const { modal } = useModalContext();
+    const [name, setName] = useState('');
+    const [createdOrganizationId, setCreatedOrganizationId] = useState<string>();
+    const [pending, setPending] = useState(false);
+
+    const submit = async () => {
+        if ((!name.trim() && !createdOrganizationId) || pending) return;
+        setPending(true);
+        const result = await onSubmit(name, createdOrganizationId);
+        if (result.ok) modal.cancel();
+        else {
+            if (result.createdOrganizationId) setCreatedOrganizationId(result.createdOrganizationId);
+            setPending(false);
+        }
+    };
+
+    return (
+        <DialogLayout
+            title={m.desktop_space_create_organization_and_move_title({ name: spaceName })}
+            onSubmit={() => void submit()}
+            actions={
+                <Button
+                    type="submit"
+                    color="contrast"
+                    isDisabled={!name.trim() && !createdOrganizationId}
+                    isPending={pending}
+                >
+                    {m.desktop_space_create_organization_and_move()}
+                </Button>
+            }
+        >
+            <FormField layout="vertical">
+                <FormField.Label>{m.web_organization_name()}</FormField.Label>
+                <Input
+                    type="text"
+                    aria-label={m.web_organization_name()}
+                    placeholder={m.web_organization_name()}
+                    value={name}
+                    onChange={setName}
+                    maxLength={200}
+                    isDisabled={pending || createdOrganizationId !== undefined}
+                    autoFocus
+                />
+            </FormField>
+            {name.trim() && (
+                <Text color="secondary">{m.desktop_space_move_message({ organization: name.trim() })}</Text>
+            )}
+        </DialogLayout>
+    );
+}
+
+/** The Space's ID, for the command line and support. */
+function SpaceId({ id }: { id: string }) {
+    return (
+        <span className={styles.spaceId}>
+            <Text variant="code" color="secondary" truncate>
+                {m.desktop_space_id_value({ id })}
+            </Text>
+            <CopyButton value={id} variant="transparent" size="xs" aria-label={m.web_space_id()} />
+        </span>
+    );
+}
+
+/** Whether the Space is in the lists of this device. It says nothing about the account, so everyone has it. */
+const ShownHereRow = observer(function ShownHereRow({ project }: { project: Project }) {
+    const root = useRootStore();
+
+    return (
+        <SettingsLayout.Row title={m.desktop_space_show_here()} description={m.desktop_space_show_here_description()}>
+            <Switch
+                aria-label={m.desktop_space_show_here()}
+                isSelected={!root.isSpaceHidden(project)}
+                onChange={shown => root.setSpaceHidden(project, !shown)}
+            />
+        </SettingsLayout.Row>
+    );
+});
+
+/** Deletes the Space from its account, or, for one that is only on this device, from here. */
+function DeleteRow({ project, admin, info }: { project: Project; admin?: SpaceAdmin; info: ProjectInfo | undefined }) {
+    const root = useRootStore();
+    const [isPending, setPending] = useState(false);
+    const isWorking = !admin && (info?.activeRuns ?? 0) > 0;
+
+    return (
+        <SettingsLayout.Row
+            title={m.desktop_space_delete()}
+            description={admin ? m.desktop_space_delete_description() : m.desktop_space_delete_local_description()}
+        >
+            <Button
+                color="danger"
+                size="sm"
+                isDisabled={isWorking || admin?.pending}
+                isPending={isPending}
+                disabledReason={isWorking ? m.desktop_space_agents_working() : undefined}
+                onPress={() => {
+                    setPending(true);
+                    void deleteSpace(root, project, { admin, info }).finally(() => setPending(false));
+                }}
+            >
+                {m.desktop_space_delete()}
+            </Button>
         </SettingsLayout.Row>
     );
 }
@@ -103,18 +365,21 @@ const ICON_FILES = 'image/png,image/jpeg,image/webp,image/gif,image/svg+xml,imag
  * The project's icon, the whole left side of the name field. A press picks a picture. While a picture shows (uploaded, or the main folder's
  * favicon), hovering shows a cross: an uploaded picture clears back to the favicon, and the favicon itself hides for the folder icon.
  */
-const IconField = observer(function IconField({ project, slot }: { project: Project; slot?: string }) {
-    const root = useRootStore();
+const IconField = observer(function IconField({
+    project,
+    slot,
+    onUpload,
+    onReset,
+}: { project: Project; slot?: string } & Pick<NameActions, 'onUpload' | 'onReset'>) {
     const file = useRef<HTMLInputElement>(null);
     const shown = useProjectIcon(project);
-    const custom = project.settings.icon != null && project.settings.icon !== NO_PROJECT_ICON;
     const [uploading, setUploading] = useState(false);
 
     const upload = async (picked: File) => {
         setUploading(true);
 
         try {
-            await uploadProjectIcon(root, project, picked);
+            await onUpload(picked);
         } finally {
             setUploading(false);
         }
@@ -146,14 +411,14 @@ const IconField = observer(function IconField({ project, slot }: { project: Proj
             >
                 {uploading ? <Spinner size="xs" /> : <ProjectIcon project={project} size={20} />}
             </button>
-            {shown && !uploading && (
+            {shown && onReset && !uploading && (
                 <button
                     type="button"
                     className={styles.reset}
                     aria-label={m.desktop_settings_copy_reset_icon()}
                     onClick={event => {
                         event.stopPropagation();
-                        void (custom ? restoreFolderIcon(root, project) : removeProjectIcon(root, project));
+                        void onReset();
                     }}
                 >
                     <Close width={8} height={8} />
@@ -162,35 +427,3 @@ const IconField = observer(function IconField({ project, slot }: { project: Proj
         </span>
     );
 });
-
-function RemoveRow({ project, info }: { project: Project; info: ProjectInfo | undefined }) {
-    const root = useRootStore();
-    const [pending, setPending] = useState(false);
-    const working = (info?.activeRuns ?? 0) > 0;
-    const binding = root.workspaceBindingFor(project.id);
-    const offersTrash =
-        window.desktop?.confirmSpaceFolderRemoval && (binding.capabilities?.localFilesystem ?? binding.isLocal);
-    const description = offersTrash
-        ? m.desktop_settings_project_remove({ name: project.name })
-        : project.folders.length === 1
-          ? m.desktop_settings_project_remove_one_folder({ name: project.name })
-          : m.desktop_settings_project_remove_many_folders({ name: project.name });
-
-    return (
-        <SettingsLayout.Row title={m.desktop_settings_copy_remove_space()} description={description}>
-            <Button
-                color="danger"
-                size="sm"
-                isDisabled={working}
-                isPending={pending}
-                disabledReason={working ? m.desktop_space_agents_working() : undefined}
-                onPress={() => {
-                    setPending(true);
-                    void removeProject(root, project, info).finally(() => setPending(false));
-                }}
-            >
-                {m.desktop_settings_copy_remove_space()}
-            </Button>
-        </SettingsLayout.Row>
-    );
-}

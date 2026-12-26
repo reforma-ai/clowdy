@@ -22,11 +22,13 @@ import { newChatDraftKey } from '../chats/composerDrafts';
 import { transferDraftFiles } from '../chats/useComposerFiles';
 import { refreshFolderGit } from '../openWith/useFolderGit';
 import { thisComputerName } from '../remote/remoteView';
+import { isFolderMissing } from '../settings/projects/projectView';
 import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog';
 import { useProjectsInfo } from '../settings/projects/useProjectsInfo';
 import { useSidePanel } from '../sidePanel';
 import { spaceFolderSetupAccount } from '../spaceFolders/SpaceFolderSetup';
 import { spaceFolderSetupConnection } from '../spaceFolders/SpaceFolders';
+import { SpacePlacementState } from '../spaceFolders/SpacePlacementState';
 import { AgentList } from './AgentList';
 import { chatFolder, draftTarget, orchestratorOf, resolveSelection, visibleChats } from './agentTree';
 import { ChatFolder } from './ChatFolder';
@@ -222,7 +224,7 @@ export function Screen() {
         const bInfo = binding.isLocal ? localProjectInfo : enrolledData.infoByDaemon.get(binding.daemonId);
         missingByDaemon.set(
             binding.daemonId,
-            new Set(bInfo?.folders.filter(folder => !folder.exists).map(folder => folder.folderId))
+            new Set(bInfo?.folders.filter(isFolderMissing).map(folder => folder.folderId))
         );
     }
     const localMissing = missingByDaemon.get(root.daemons.primaryId) ?? new Set<FolderId>();
@@ -683,7 +685,6 @@ export function Screen() {
     );
     const folderScope = root.spaceForUiProject(spaceProject.id);
     const folderConnection = spaceFolderSetupConnection(root, folderScope);
-    const canEditDeviceFolders = Boolean(folderConnection);
     const openMachineFolders =
         folderScope && folderConnection && machineError && failedChoice?.online
             ? () => {
@@ -802,6 +803,8 @@ export function Screen() {
         bindings.some(isBindingLoading) ||
         machineChoices.some(isChoiceLoading) ||
         autoEnsurePending;
+
+    const hasPlace = Boolean(activeProject && !activeProject.backendOnly && activeProject.project.folders.length > 0);
 
     if (!machineError) {
         if (
@@ -996,8 +999,9 @@ export function Screen() {
                             }
                         />
                     )
-                ) : (!activeProject || activeProject.backendOnly || activeProject.project.folders.length === 0) &&
-                  !anyDeviceLoading ? (
+                ) : folderScope && folderConnection && !openMachineFolders && !hasPlace && !anyDeviceLoading ? (
+                    <SpacePlacementState space={folderScope} project={spaceProject} />
+                ) : !hasPlace && !anyDeviceLoading ? (
                     <PanelEmptyState
                         className={styles.empty}
                         title={
@@ -1007,14 +1011,8 @@ export function Screen() {
                         }
                         description={ensuringMachine ? undefined : machineError?.message}
                         action={
-                            openMachineFolders || (canEditDeviceFolders && !ensuringMachine) ? (
-                                <Button
-                                    variant="bordered"
-                                    onPress={
-                                        openMachineFolders ??
-                                        (() => openSpaceFoldersDialog({ root, project: spaceProject.project }))
-                                    }
-                                >
+                            openMachineFolders ? (
+                                <Button variant="bordered" onPress={openMachineFolders}>
                                     {m.desktop_settings_edit_space_folders_action()}
                                 </Button>
                             ) : (

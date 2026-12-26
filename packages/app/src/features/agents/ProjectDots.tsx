@@ -13,7 +13,7 @@ export function ProjectDots() {
     const position = useRef({ x: Number.NaN, y: Number.NaN });
     const [row, setRow] = useState<HTMLElement | null>(null);
 
-    const list = root.navigationProjects ?? root.projects;
+    const list = root.shownProjects ?? root.projects;
 
     if (list.length < 2) return null;
 

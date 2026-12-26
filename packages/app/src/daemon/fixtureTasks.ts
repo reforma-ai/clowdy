@@ -453,11 +453,7 @@ export class FixtureTasks {
             if (labelIds.length > 0) task.labelIds = labelIds;
 
             if (command.assigneeUserId != null) {
-                if (
-                    !localTaskAssignees(project.settings).some(
-                        member => member.id === command.assigneeUserId && !member.archived
-                    )
-                )
+                if (!localTaskAssignees().some(member => member.id === command.assigneeUserId))
                     throw invalid('The assignee must be a member of this Space');
                 task.assigneeUserId = command.assigneeUserId;
             }
@@ -519,11 +515,8 @@ export class FixtureTasks {
 
             if (command.assigneeUserId === null) delete next.assigneeUserId;
             else if (command.assigneeUserId !== undefined) {
-                if (
-                    !localTaskAssignees(this.#requireProject(task.projectId).settings).some(
-                        member => member.id === command.assigneeUserId && !member.archived
-                    )
-                )
+                this.#requireProject(task.projectId);
+                if (!localTaskAssignees().some(member => member.id === command.assigneeUserId))
                     throw invalid('The assignee must be a member of this Space');
                 next.assigneeUserId = command.assigneeUserId;
             }

@@ -41,9 +41,9 @@ import { folderIdForPath } from './places';
 import { assertNoPendingChatChange, placeOf } from './workspaces';
 
 import type {
-    AiMember,
     Chat,
     FolderRemovalPreview,
+    FolderSetupState,
     Project,
     ProjectFolder,
     ProjectFolderInfo,
@@ -326,7 +326,6 @@ export interface ProjectPatch {
     expectedFolders?: readonly Pick<ProjectFolder, 'id' | 'path'>[];
     folderArchiveToken?: string;
     settings?: SettingsPatch;
-    aiMember?: AiMember;
 }
 
 /** What a project's removal or move must tell the services that watch its folder. */
@@ -570,10 +569,6 @@ export function updateProject(
             settings: mergeSettings(current.settings, patch.settings),
         };
 
-        if (patch.aiMember) {
-            const members = (current.settings.aiMembers ?? []).filter(member => member.id !== patch.aiMember?.id);
-            next.settings.aiMembers = [...members, patch.aiMember];
-        }
         let resetChatIds: string[] = [];
         if (foldersChanged) {
             const kept = new Set(folders.map(folder => folder.id));
@@ -767,7 +762,9 @@ async function workspaceInfo(
 export async function projectsInfo(
     store: Store,
     projectId?: string,
-    actor: ActorContext = LOCAL_OWNER_ACTOR
+    actor: ActorContext = LOCAL_OWNER_ACTOR,
+    /** What each folder still needs here, by its path and whether git knows it (`folderSetupState`). */
+    setupOf?: (projectId: string) => (path: string, isRepository: boolean) => FolderSetupState | undefined
 ): Promise<ProjectInfo[]> {
     if (projectId !== undefined) {
         assertProjectAccess(actor, projectId);
@@ -798,17 +795,20 @@ export async function projectsInfo(
 
     for (const project of projects) {
         const folders: ProjectFolderInfo[] = [];
+        const setupAt = setupOf?.(project.id);
 
         for (const folder of project.folders) {
             const exists = await isFolder(folder.path);
             const remoteUrl = exists ? await gitLine(folder.path, ['remote', 'get-url', 'origin']) : undefined;
             const head = exists ? await folderHead(folder.path) : undefined;
+            const setup = setupAt?.(folder.path, Boolean(remoteUrl || head) || existsSync(join(folder.path, '.git')));
 
             folders.push({
                 folderId: folder.id,
                 exists,
                 ...(remoteUrl && { remoteUrl }),
                 ...head,
+                ...(setup && { setup }),
                 chats: chatsIn.get(folder.id) ?? 0,
             });
         }

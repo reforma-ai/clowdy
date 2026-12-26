@@ -368,7 +368,7 @@ it('deep-links /o/:shortId/spaces/:spaceId into that Space detail pane and selec
         if (path.includes('/tasks')) {
             return Response.json({ revision: 1, statuses: [], tasks: [], labels: [], links: [] });
         }
-        if (path.includes('/ai-members') || path.endsWith('/folders') || path.endsWith('/assignees')) {
+        if (path.endsWith('/folders') || path.endsWith('/assignees')) {
             return Response.json([]);
         }
         return Response.json([]);

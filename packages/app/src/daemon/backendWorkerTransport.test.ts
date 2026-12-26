@@ -79,6 +79,22 @@ describe('FixtureTransport backend worker', () => {
             folders: [{ folderId: 'cloud-folder', linkedPath: '/fixture/plain', candidates: [] }],
         });
         expect((await transport.getBackendWorker()).links).toHaveLength(1);
+        expect(
+            await transport.placeSpaceFolders({
+                ...input,
+                spaceName: 'Cloud',
+                folders: [
+                    { id: 'cloud-folder', name: 'Plain', git: null },
+                    { id: 'cloud-app', name: 'App', git: { url: 'https://example.com/app.git' } },
+                ],
+            })
+        ).toEqual({
+            projectId: attached.projectId,
+            folders: [
+                { folderId: 'cloud-folder', path: '/fixture/plain' },
+                { folderId: 'cloud-app', path: '/Users/dev/Clowdy/Projects/App', origin: 'placed' },
+            ],
+        });
 
         await transport.leaveBackendWorker(paired.backendId);
         expect(await transport.getBackendWorker()).toEqual({ memberships: [], links: [] });
@@ -122,6 +138,7 @@ it.each([{}, { isLocal: false, enrolled: true }, { backendTunnel: true }])(
             folders: [{ folderId: 'cloud-folder', candidates: [] }],
         });
         expect(await transport.attachSpaceFolders(attach)).toEqual({ projectId: 'local-project' });
+        await transport.placeSpaceFolders({ ...request, spaceName: 'Cloud', folders: [] });
         expect(calls).toEqual([
             {
                 url: 'http://127.0.0.1:4310/v1/backend-worker/space-folders/discover',
@@ -134,6 +151,12 @@ it.each([{}, { isLocal: false, enrolled: true }, { backendTunnel: true }])(
                 method: 'POST',
                 authorization: 'Bearer fixture',
                 body: attach,
+            },
+            {
+                url: 'http://127.0.0.1:4310/v1/backend-worker/space-folders/place',
+                method: 'POST',
+                authorization: 'Bearer fixture',
+                body: { ...request, spaceName: 'Cloud', folders: [] },
             },
         ]);
     }
@@ -168,5 +191,8 @@ it('refuses remote folder discovery and attachment before sending physical paths
     });
     await expect(transport.discoverSpaceFolders(request)).rejects.toMatchObject({ status: 403 });
     await expect(transport.attachSpaceFolders(attach)).rejects.toMatchObject({ status: 403 });
+    await expect(transport.placeSpaceFolders({ ...request, spaceName: 'Cloud', folders: [] })).rejects.toMatchObject({
+        status: 403,
+    });
     expect(calls).toEqual([]);
 });

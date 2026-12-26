@@ -25,16 +25,6 @@ export interface TunnelHost {
 /** Maximum interval before active tunnel chunks/control frames re-check authorization; `sweep()` always re-validates immediately. */
 export const TUNNEL_VALIDATION_CACHE_MS = 250;
 
-async function archivedSpacesFor(
-    tx: BackendTransaction,
-    store: BackendStore,
-    ownerUserId: string
-): Promise<[string, number][]> {
-    return (await store.access.spacesOf(tx, ownerUserId))
-        .filter(space => space.archivedAt != null)
-        .map(space => [space.id, space.archivedAt as number]);
-}
-
 async function computeWorkspaceEpochs(
     tx: BackendTransaction,
     store: BackendStore,
@@ -50,9 +40,8 @@ async function computeWorkspaceEpochs(
               credentialId,
           ])
         : null;
-    const archivedSpaces = await archivedSpacesFor(tx, store, ownerUserId);
     const trust = await clientTrustEpoch(tx, userId, credentialId);
-    return JSON.stringify([owner, controller, archivedSpaces, trust], (_, value) =>
+    return JSON.stringify([owner, controller, trust], (_, value) =>
         typeof value === 'bigint' ? value.toString() : value
     );
 }

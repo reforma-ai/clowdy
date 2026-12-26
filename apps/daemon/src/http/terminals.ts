@@ -10,7 +10,7 @@ import { z } from 'zod';
 import { type ActorContext, assertMachineOwner, assertProjectAccess, LOCAL_OWNER_ACTOR, requestActor } from '../actor';
 import { resolvePlace } from '../domain/places';
 import { requireProject } from '../domain/projects';
-import { assertWorkspaceAvailable } from '../domain/workspaces';
+import { assertNotBeingCloned, assertWorkspaceAvailable } from '../domain/workspaces';
 import { invalid, notFound } from '../errors';
 import { normalizeFsPath } from '../fs/paths';
 import { SignInError } from '../providers/login';
@@ -74,6 +74,7 @@ export function terminalRoutes(context: RouteContext): Route[] {
 
                 // A worktree that is not this folder's, or not this project's, is refused here, before a shell is started in it.
                 const place = resolvePlace(store, project, body.folderId, body.workspaceId, actor);
+                assertNotBeingCloned(store, place.path);
                 assertWorkspaceAvailable(store, place.path);
                 assertWorkspaceAvailable(store, join(place.path, normalizeFsPath(body.path ?? '')));
                 return json(terminals.create(project, body, place, undefined, undefined, actor));

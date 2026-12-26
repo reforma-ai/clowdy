@@ -1,7 +1,14 @@
 import * as m from '@clowdy/i18n/messages';
 import { folderNames } from '@clowdy/protocol';
 
-import type { FolderSettings, Project, ProjectFolder, ProjectInfo, WorkspaceSetup } from '@clowdy/protocol';
+import type {
+    FolderSettings,
+    FolderSetupState,
+    Project,
+    ProjectFolder,
+    ProjectInfo,
+    WorkspaceSetup,
+} from '@clowdy/protocol';
 
 export interface RemoteLink {
     /** The address as a person reads it, without the credentials it may carry. */
@@ -77,12 +84,18 @@ export interface FolderView {
     isMain: boolean;
     /** The daemon found it gone. False until the folders have been read. */
     missing: boolean;
+    /** What a folder of a Space still needs on this device. One with a repository to clone is never `missing`: the clone makes the folder. */
+    setup?: FolderSetupState;
     /** How many chats work in it by choice: they go back to the main folder when it leaves the project. Zero until the folders have been read. */
     chats: number;
     remote?: RemoteLink;
     /** Original spelling for repository identity checks. Use `remote` for display. */
     remoteUrl?: string;
 }
+
+/** The folder is gone from the disk and nothing in the app brings it back: one with a repository to clone is only waiting for that. */
+export const isFolderMissing = (read: ProjectInfo['folders'][number] | undefined): boolean =>
+    read?.exists === false && !read.setup?.cloneUrl;
 
 /** The folders of a project in its order, each with what the daemon read about it (`ProjectInfo.folders`, matched by id). */
 export function folderViews(
@@ -99,17 +112,13 @@ export function folderViews(
             folder,
             name: names[index] ?? folder.path,
             isMain: index === 0,
-            missing: read?.exists === false,
+            missing: isFolderMissing(read),
+            ...(read?.setup && { setup: read.setup }),
             chats: read?.chats ?? 0,
             ...(remote && { remote }),
             ...(read?.remoteUrl && { remoteUrl: read.remoteUrl }),
         };
     });
-}
-
-/** Why a missing folder matters: without the main one the agents cannot work; another is left out of what they get. */
-export function missingFolderNote(_project: Pick<Project, 'personal'>, isMain: boolean): string {
-    return isMain ? m.desktop_settings_project_missing_main() : m.desktop_settings_project_missing_folder();
 }
 
 /** What using a different main folder means for chats. */
@@ -144,31 +153,6 @@ export function projectNote(
     info: Pick<ProjectInfo, 'chats' | 'tasks'> | undefined
 ): string | undefined {
     return project.personal ? m.desktop_settings_project_personal_note() : holdingsLine(info);
-}
-
-/** What removing a project deletes from Clowdy. */
-function removalImpact(name: string, info: Pick<ProjectInfo, 'chats' | 'tasks'> | undefined): string {
-    return info && (info.chats > 0 || info.tasks > 0)
-        ? m.desktop_settings_project_remove_counts({
-              name,
-              chats: m.desktop_settings_project_chat_count({ count: info.chats }),
-              tasks: m.desktop_settings_project_task_count({ count: info.tasks }),
-          })
-        : m.desktop_settings_project_remove({ name });
-}
-
-/** What removing a project deletes, and that its folders stay, for its confirmation. */
-export function removalMessage(
-    name: string,
-    paths: readonly string[],
-    info: Pick<ProjectInfo, 'chats' | 'tasks'> | undefined
-): string {
-    const stays =
-        paths.length === 1
-            ? m.desktop_settings_project_keeps_folder({ path: paths[0]! })
-            : m.desktop_settings_project_keeps_folders({ count: paths.length });
-
-    return `${removalImpact(name, info)} ${stays}`;
 }
 
 /** What the Workspace dialog of a folder edits, as the text of its three fields. */

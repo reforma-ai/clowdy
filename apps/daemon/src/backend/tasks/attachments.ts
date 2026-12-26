@@ -111,7 +111,7 @@ export async function uploadTaskAttachment(
         throw new BackendError('too_large', 'The file exceeds the attachment size limit');
     }
     const taskRow = await findTaskRow(tx, spaceId, reference);
-    await ctx.store.assertSpaceWritable(tx, spaceId);
+    await ctx.store.assertSpaceExists(tx, spaceId);
     const name = safeFileName(input.name || 'file');
     const mediaType = mediaTypeOf(input.mediaType ?? null, name);
     let id = newId('att');

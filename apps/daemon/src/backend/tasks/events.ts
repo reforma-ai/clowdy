@@ -64,14 +64,9 @@ async function statusName(tx: BackendTransaction, id: string): Promise<string | 
     return (await queryOne<{ name: string }>(tx, 'SELECT name FROM task_statuses WHERE id=$1', [id]))?.name;
 }
 
-async function assigneeName(tx: BackendTransaction, spaceId: string, id: string | null): Promise<string | undefined> {
+async function assigneeName(tx: BackendTransaction, id: string | null): Promise<string | undefined> {
     if (id === null) return undefined;
-    const found =
-        (await queryOne<{ name: string }>(tx, 'SELECT name FROM space_ai_members WHERE "spaceId"=$1 AND id=$2', [
-            spaceId,
-            id,
-        ])) ?? (await queryOne<{ name: string }>(tx, 'SELECT name FROM users WHERE id=$1', [id]));
-    return found?.name;
+    return (await queryOne<{ name: string }>(tx, 'SELECT name FROM users WHERE id=$1', [id]))?.name;
 }
 
 async function taskKeys(tx: BackendTransaction, spaceId: string, ids: readonly string[]): Promise<string | undefined> {
@@ -123,11 +118,7 @@ export async function recordTaskEdits(
     if (before.priority !== after.priority) edited('priority', before.priority, after.priority);
     if (before.estimate !== after.estimate) edited('estimate', before.estimate, after.estimate);
     if (before.assigneeUserId !== after.assigneeUserId)
-        edited(
-            'assignee',
-            await assigneeName(tx, spaceId, before.assigneeUserId),
-            await assigneeName(tx, spaceId, after.assigneeUserId)
-        );
+        edited('assignee', await assigneeName(tx, before.assigneeUserId), await assigneeName(tx, after.assigneeUserId));
     if (before.parentId !== after.parentId)
         edited(
             'parent',

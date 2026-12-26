@@ -77,7 +77,6 @@
     "daemon_dcc89f5c24e1": "Only the server administrator adds people for now",
     "daemon_4015ed59f45b": "An Organization keeps at least one administrator",
     "daemon_e7f28c02db42": "Every selected Space belongs to the Organization",
-    "daemon_ccb646c87b14": "Restore this Space before making changes",
     "daemon_4fe4e97f0f01": "The password is incorrect",
     "daemon_d4eea2f86f57": "Verify your email to create an organization",
     "daemon_0a1dcc128ffb": "You've reached the limit of organizations you can create",

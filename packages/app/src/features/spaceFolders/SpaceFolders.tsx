@@ -1,20 +1,13 @@
-import { Box } from '@clowdy/components/Box';
-import { Button } from '@clowdy/components/Button';
-import { ListBoxItem } from '@clowdy/components/List';
-import { openConfirmModal } from '@clowdy/components/modals';
-import { Select } from '@clowdy/components/Select';
-import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { reaction } from 'mobx';
-import { observer } from 'mobx-react-lite';
 import { useEffect } from 'react';
 
+import { TransportError } from '../../daemon/transport';
 import { openBrowseFolderDialog } from '../../shell/BrowseFolderDialog';
-import { CloneProgress } from '../../shell/CloneProgress';
+import { reasonOf } from '../../shell/cloneJob';
 import { isConnected } from '../backends/backendsView';
-import { GitHubAccessActions } from '../changes/GitHubAccessActions';
 import { nativeFolderDialog } from '../remote/useRemoteMode';
-import { type FolderSetupRow, type SpaceFolderSetup, spaceFolderSetupAccount } from './SpaceFolderSetup';
+import { type SpaceFolderSetup, spaceFolderSetupAccount } from './SpaceFolderSetup';
 
 import type { BackendScope } from '@clowdy/protocol';
 import type { RootStore } from '../../stores/RootStore';
@@ -23,7 +16,9 @@ export interface SpaceFolderSetupScope extends BackendScope {
     account: string;
 }
 
-export function spaceFolderSetupConnection(root: RootStore, space: BackendScope | undefined, account?: string) {
+type SetupRoot = Pick<RootStore, 'backends' | 'cloudOnly' | 'transport'>;
+
+export function spaceFolderSetupConnection(root: SetupRoot, space: BackendScope | undefined, account?: string) {
     const connection = space && root.backends?.connectionOfBackend(space.backendId);
     if (
         !window.desktop ||
@@ -44,6 +39,18 @@ export function spaceFolderSetupScope(root: RootStore, projectId: string): Space
     return space && connection ? { ...space, account: spaceFolderSetupAccount(connection) } : undefined;
 }
 
+/** Why no chat can start in a Space that no reachable device holds: on this computer the user can set it up. */
+export function noMachineReason(
+    root: Partial<SetupRoot & Pick<RootStore, 'spaceForUiProject'>> | undefined,
+    projectId: string
+): string {
+    const { backends, transport, cloudOnly = false } = root ?? {};
+    const space = root?.spaceForUiProject?.(projectId);
+    return transport && spaceFolderSetupConnection({ backends, transport, cloudOnly }, space)
+        ? m.desktop_space_setup_required()
+        : m.desktop_workspace_no_machine_is_available_for_this_space_yet();
+}
+
 export function useFolderSetup(setup: SpaceFolderSetup | undefined): void {
     useEffect(() => {
         if (!setup) return;
@@ -54,12 +61,9 @@ export function useFolderSetup(setup: SpaceFolderSetup | undefined): void {
                 if (!current) setup.dispose();
             }
         );
-        const refresh = () => {
-            if (!setup.busy && setup.status === 'ready') void setup.find(false);
-        };
-        window.addEventListener('focus', refresh);
+        window.addEventListener('focus', setup.refresh);
         return () => {
-            window.removeEventListener('focus', refresh);
+            window.removeEventListener('focus', setup.refresh);
             stop();
             setup.dispose();
         };
@@ -69,11 +73,11 @@ export function useFolderSetup(setup: SpaceFolderSetup | undefined): void {
     useEffect(() => {
         if (!setup) return;
         void setup.root.githubFor(setup.transport).refresh();
-        if (!setup.busy && setup.status === 'ready') void setup.refreshTargets();
     }, [setup, settingsOpen]);
 }
 
-function folderPicker(setup: SpaceFolderSetup, picked: (path: string) => void): (() => void) | undefined {
+/** Asks for a folder of the device: the system's dialog on this computer, a list of its folders on another one. */
+export function folderPicker(setup: SpaceFolderSetup, picked: (path: string) => void): (() => void) | undefined {
     const { transport } = setup;
     const accept = ([path]: string[]) => {
         if (path) picked(path);
@@ -86,190 +90,26 @@ function folderPicker(setup: SpaceFolderSetup, picked: (path: string) => void): 
     return undefined;
 }
 
-export const FolderSetupDetails = observer(function FolderSetupDetails({
-    row,
-    setup,
-    currentPath,
-    preparationError,
-}: {
-    row: FolderSetupRow;
-    setup: SpaceFolderSetup;
-    currentPath?: string;
-    preparationError?: string;
-}) {
-    const clonePath = !currentPath && !row.linked && (!row.path || row.destination) && row.folder.git;
-    const found = !currentPath && row.path && !row.destination && !row.linked && row.candidates.includes(row.path);
-    const git = setup.root.githubFor(setup.transport).setup?.git;
-    const gitHelp =
-        (clonePath && git?.installed === false) ||
-        /\b(?:ssh|git authentication|git is not installed|host key|credentials|publickey)\b/i.test(
-            row.failure?.message ?? preparationError ?? ''
-        );
-    const error = row.failure
-        ? [row.failure.message, row.failure.hint].filter(Boolean).join(' — ')
-        : (preparationError ??
-          row.targetError ??
-          (row.destination ? undefined : row.target?.blocked) ??
-          (clonePath && git?.installed === false ? m.desktop_git_not_installed() : undefined));
-    return (
-        <>
-            {found && (
-                <Text variant="sm" color="secondary">
-                    {m.desktop_space_folders_found()}
-                </Text>
-            )}
-            {!currentPath && !row.path && !row.target?.path && !row.folder.git && (
-                <Text variant="sm" color="secondary">
-                    {m.desktop_space_folders_choose_path()}
-                </Text>
-            )}
-            {row.job && <CloneProgress job={row.job} />}
-            {error && (
-                <Box gap="xs">
-                    <Text role="alert" variant="sm" color="danger" wrap="anywhere">
-                        {error}
-                    </Text>
-                    {row.failure && <GitHubAccessActions details={row.failure.details} transport={setup.transport} />}
-                    {clonePath && (row.targetError || row.target?.blocked) && (
-                        <Button
-                            variant="inline"
-                            size="sm"
-                            isDisabled={setup.busy}
-                            onPress={() => void setup.refreshTargets()}
-                        >
-                            {m.common_retry()}
-                        </Button>
-                    )}
-                    {gitHelp && (
-                        <Button
-                            variant="inline"
-                            size="sm"
-                            onPress={() => {
-                                setup.root.ui.setSettingsDaemonId(setup.daemonId);
-                                setup.root.ui.openSettings('source-control');
-                            }}
-                        >
-                            {m.desktop_conversation_set_up_git()}
-                        </Button>
-                    )}
-                </Box>
-            )}
-        </>
-    );
-});
+/** What the relay, and a machine behind it, answer to a request they are too old to know. It is an ordinary refusal, told apart by its words alone. */
+const UNKNOWN_REQUEST = /^This (?:daemon request is not supported|machine does not support this daemon request)$/;
 
-export const FolderSetupActions = observer(function FolderSetupActions({
-    row,
-    setup,
-    previousPath,
-    currentPath,
-    disabled,
-}: {
-    row: FolderSetupRow;
-    setup: SpaceFolderSetup;
-    previousPath?: string;
-    currentPath?: string;
-    disabled?: boolean;
-}) {
-    const { id, name } = row.folder;
-    const blocked = disabled || setup.busy || !setup.canAttach;
-    const choosePath = !currentPath && !row.linked && Boolean(row.folder.git);
-    const selectedPath = row.destination || row.path;
-    const locate = folderPicker(setup, path => {
-        if (!setup.isCurrent()) return;
-        if (choosePath) {
-            void setup.choosePath(id, path);
-        } else if (!row.linked || path !== row.path || (currentPath && currentPath !== path)) {
-            void setup.connect(id, path, previousPath);
+/** Why the folders of a Space could not get their places on a device. */
+export function placementFailure(root: RootStore, error: unknown, daemonId = root.daemons.primaryId): string {
+    if (daemonId !== root.daemons.primaryId && error instanceof TransportError) {
+        const device = root.daemonLabel(daemonId);
+        if (UNKNOWN_REQUEST.test(error.message)) return m.desktop_space_folders_update_device({ device });
+        switch (error.status) {
+            case 501:
+                return m.desktop_space_folders_update_device({ device });
+            case 502:
+            case 503:
+            case 504:
+                return m.desktop_space_folders_relay_unavailable({ device });
+            case 401:
+            case 403:
+                return m.desktop_space_folders_device_access({ device });
         }
-    });
-    const clone = () => {
-        const path = row.target?.path;
-        if (!path) return;
-        const start = () => void setup.clone(id, path, previousPath);
-        if (row.destination && row.destination !== path) {
-            openConfirmModal({
-                title: m.desktop_settings_copy_clone_repository(),
-                message: <Text wrap="anywhere">{m.desktop_space_folders_clone_into({ path })}</Text>,
-                confirmLabel: m.desktop_settings_clone_submit(),
-                onConfirm: start,
-            });
-        } else {
-            start();
-        }
-    };
-    if (row.job)
-        return (
-            <Button size="sm" onPress={setup.cancel} isDisabled={setup.attaching}>
-                {m.common_cancel()}
-            </Button>
-        );
-    return (
-        <>
-            {locate && (
-                <Button
-                    size="sm"
-                    variant="filling"
-                    color="secondary"
-                    aria-label={
-                        choosePath
-                            ? m.desktop_space_folders_pick_path({ name })
-                            : m.desktop_settings_project_locate_folder({ name })
-                    }
-                    data-folder-locate={Boolean(currentPath || (row.linked && !previousPath)) || undefined}
-                    onPress={locate}
-                    isDisabled={blocked}
-                >
-                    {choosePath ? m.desktop_settings_copy_choose_folder() : m.desktop_connections_locate()}
-                </Button>
-            )}
-            {!row.linked && selectedPath && (!currentPath || selectedPath === currentPath) && (
-                <Button
-                    size="sm"
-                    isDisabled={blocked}
-                    onPress={() => void setup.connect(id, selectedPath, previousPath)}
-                >
-                    {m.desktop_connections_connect()}
-                </Button>
-            )}
-            {choosePath && (!row.path || row.destination) && (
-                <Button
-                    size="sm"
-                    isDisabled={blocked || !row.target?.path || Boolean(row.target?.blocked || row.targetError)}
-                    disabledReason={blocked ? undefined : (row.targetError ?? row.target?.blocked)}
-                    onPress={clone}
-                >
-                    {m.desktop_settings_clone_submit()}
-                </Button>
-            )}
-        </>
-    );
-});
-
-export const FolderCandidates = observer(function FolderCandidates({
-    row,
-    setup,
-}: {
-    row: FolderSetupRow;
-    setup: SpaceFolderSetup;
-}) {
-    if (row.linked || row.candidates.length < 2) return null;
-    return (
-        <Select
-            aria-label={m.desktop_space_folders_choose_path()}
-            size="sm"
-            items={row.candidates.map(path => ({ id: path, name: path }))}
-            selectedKey={row.destination ? null : (row.path ?? null)}
-            onSelectionChange={(key: unknown) => {
-                if (key) setup.chooseCandidate(row.folder.id, String(key));
-            }}
-            isDisabled={setup.busy || !setup.canAttach}
-        >
-            {item => (
-                <ListBoxItem id={item.id} textValue={item.name}>
-                    {item.name}
-                </ListBoxItem>
-            )}
-        </Select>
-    );
-});
+    }
+    const { message, hint } = reasonOf(error, m.desktop_space_folders_place_failed());
+    return [message, hint].filter(Boolean).join('. ');
+}

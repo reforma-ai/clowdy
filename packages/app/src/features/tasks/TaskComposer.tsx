@@ -192,7 +192,6 @@ function DraftPills({
                         key={field}
                         task={{ assigneeUserId: draft.assigneeUserId ?? undefined }}
                         source={source}
-                        settings={project.project.settings}
                         onChange={async assigneeUserId => {
                             onChange({ assigneeUserId });
 

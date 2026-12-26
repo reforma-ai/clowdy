@@ -7,10 +7,7 @@ import { CLOUD_IN, mockBackends, ok, TEAM_BACKEND } from './testing';
 it('keeps same-named Spaces on different backends separate and excludes linked Spaces', async () => {
     const store = new Backends();
     const bridge = mockBackends([CLOUD_IN, TEAM_BACKEND], {
-        'GET /v1/spaces': ok([
-            { id: 'space_site', name: 'Website', teamId: 'team_1' },
-            { id: 'space_archived', name: 'Website', teamId: 'team_2', archivedAt: 100 },
-        ]),
+        'GET /v1/spaces': ok([{ id: 'space_site', name: 'Website', teamId: 'team_1' }]),
     });
     const started = store.start(bridge);
     await started.loaded;

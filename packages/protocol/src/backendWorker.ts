@@ -92,15 +92,48 @@ export const workerSpaceFolderAttachSchema = z.strictObject({
                 path: z.string().min(1).max(4096),
                 // The current path registered in this Space's project when explicitly relinking it.
                 previousPath: z.string().min(1).max(4096).optional(),
+                // The folder has no files here yet: a path that is missing or empty is made and becomes its place, to clone into.
+                create: z.literal(true).optional(),
             })
         )
         .min(1)
         .max(500),
 });
 
-/** Explicitly selected existing paths. This operation never clones or changes the cloud folder catalog. */
+/** Explicitly selected paths. This operation never clones or changes the cloud folder catalog. */
 export type WorkerSpaceFolderAttachRequest = z.infer<typeof workerSpaceFolderAttachSchema>;
+
+/** `details.reason` of the conflict when a folder chosen for a Space folder holds another repository, or none. */
+export const DIFFERENT_REPOSITORY = 'different_repository';
 
 export interface WorkerSpaceFolderAttachResult {
     projectId: string;
+}
+
+export const workerSpaceFolderPlaceSchema = z.strictObject({
+    ...spaceFolderScope,
+    spaceName: z.string().trim().min(1).max(200),
+    folders: z.array(spaceFolder.extend({ name: z.string().min(1).max(200) })).max(500),
+});
+
+/**
+ * Gives every folder of the Space a place on the machine, so the Space can be worked in at once: the checkout of the repository when the machine has exactly one, else an empty
+ * folder in the projects folder. It never clones, and moves only an empty folder it made itself.
+ */
+export type WorkerSpaceFolderPlaceRequest = z.infer<typeof workerSpaceFolderPlaceSchema>;
+
+export interface WorkerSpaceFolderPlace {
+    folderId: string;
+    /** Absent for a folder the user took out of the Space on this machine: it stays out until they locate it. */
+    path?: string;
+    /** `found`: the checkout was on the disk. `placed`: an empty folder made for it. Absent once the user chose the path. */
+    origin?: 'found' | 'placed';
+    /** The checkouts of the repository, when each is in use by another Space and the user has to choose. */
+    candidates?: string[];
+}
+
+export interface WorkerSpaceFolderPlaceResult {
+    /** Absent for a Space with no folders. */
+    projectId?: string;
+    folders: WorkerSpaceFolderPlace[];
 }

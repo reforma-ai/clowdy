@@ -33,6 +33,13 @@ function transport() {
     };
 }
 
+/** A store that knows nothing of git on this machine: only the daemon's answers move the hook. */
+const storeOf = (daemon: ReturnType<typeof transport>) => {
+    const session = { github: {} };
+
+    return { transport: daemon, sessionForTransport: () => session } as unknown as RootStore;
+};
+
 let container: HTMLDivElement;
 let root: Root;
 
@@ -75,7 +82,7 @@ afterEach(() => {
 describe('useFolderRepository', () => {
     it('reuses the last answer after the page unmounts and refreshes it', async () => {
         const daemon = transport();
-        const store = { transport: daemon } as unknown as RootStore;
+        const store = storeOf(daemon);
         draw(store, 'f-a');
         await daemon.answer(0, repository('main'));
         act(() => root.unmount());
@@ -89,7 +96,7 @@ describe('useFolderRepository', () => {
 
     it('reads the folder when drawn, and again each time the window gets focus', async () => {
         const daemon = transport();
-        const store = { transport: daemon } as unknown as RootStore;
+        const store = storeOf(daemon);
 
         draw(store, 'f-a');
         expect(shown()).toBe('loading');
@@ -109,7 +116,7 @@ describe('useFolderRepository', () => {
 
     it("reads the folder again when the app has changed its branch (`refreshFolderGit`), and for no other folder or project's", async () => {
         const daemon = transport();
-        const store = { transport: daemon } as unknown as RootStore;
+        const store = storeOf(daemon);
 
         draw(store, 'f-a');
         await daemon.answer(0, repository('main'));
@@ -134,7 +141,7 @@ describe('useFolderRepository', () => {
 
     it('says why the daemon could not read the folder, and that it is no repository when it says so', async () => {
         const daemon = transport();
-        const store = { transport: daemon } as unknown as RootStore;
+        const store = storeOf(daemon);
 
         draw(store, 'f-a');
         await daemon.refuse(0, 'git did not answer');
@@ -147,7 +154,7 @@ describe('useFolderRepository', () => {
 
     it("gives no reason for a failure that is not the daemon saying it cannot read the folder, whose words are a route or the network's", async () => {
         const daemon = transport();
-        const store = { transport: daemon } as unknown as RootStore;
+        const store = storeOf(daemon);
 
         draw(store, 'f-a');
         await daemon.refuse(0, 'The daemon answered 502 for /v1/projects/p-1/git?folderId=f-a', 502);
@@ -156,7 +163,7 @@ describe('useFolderRepository', () => {
 
     it('keeps what it knew of the folder when a later read fails', async () => {
         const daemon = transport();
-        const store = { transport: daemon } as unknown as RootStore;
+        const store = storeOf(daemon);
 
         draw(store, 'f-a');
         await daemon.answer(0, repository('main'));
@@ -168,7 +175,7 @@ describe('useFolderRepository', () => {
 
     it('keeps each folder’s last answer while refreshing and isolates late answers', async () => {
         const daemon = transport();
-        const store = { transport: daemon } as unknown as RootStore;
+        const store = storeOf(daemon);
 
         draw(store, 'f-a');
         await daemon.answer(0, repository('main'));

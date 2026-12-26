@@ -1,0 +1,15 @@
+@layer components {
+    /* The text to type, drawn as inline code is in a chat. */
+    .text {
+        padding: var(--spacing-2) var(--spacing-6);
+        border-radius: calc(var(--radius-sm) * var(--squircle-radius-factor));
+        corner-shape: superellipse(var(--squircle-value));
+        color: var(--color-secondary-muted-content);
+        background-color: var(--color-secondary-muted-light);
+        font-family: 'Menlo', monospace;
+        font-size: var(--text-xs);
+        white-space: break-spaces;
+        overflow-wrap: anywhere;
+        box-decoration-break: clone;
+    }
+}

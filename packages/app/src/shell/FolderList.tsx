@@ -17,18 +17,19 @@ import type { Transport } from '../daemon/transport';
 import type { CloneJob } from './cloneJob';
 
 export interface FolderListProps<T> {
-    /** The folders in order: the first is the main one, marked Main where the list can hold more than one. */
+    /** The folders in order: chats work in the first one unless they have another. */
     items: readonly T[];
     getKey: (item: T) => string;
     getPath: (item: T) => string;
+    /** What stands in place of a folder's path: what it needs, for one that is not ready. */
+    renderStatus?: (item: T) => ReactNode;
     getSpaceFolderId?: (item: T) => string | undefined;
-    isMain?: (item: T) => boolean;
     /** The short name `folderNames` gives it among the folders: the row's title, and what a screen reader hears while it is dragged. */
     getName: (item: T) => string;
-    /** Lines under a folder's path: a warning. */
+    /** Lines under a folder's path: what went wrong. */
     renderDetails?: (item: T) => ReactNode;
-    /** Buttons at the end of a folder's row, before Remove: Open in GitHub. */
-    renderActions?: (item: T) => ReactNode;
+    /** What stands at the end of a folder's row in place of the Remove button, with what removes the folder when it can be removed. */
+    renderActions?: (item: T, remove: (() => void) | undefined) => ReactNode;
     /**
      * Takes the folder out, and says whether it went: a promise for a change the daemon makes. Once the row is gone the focus moves to the
      * folder in its place, else the one above, else to what adds folders, so it does not fall out of the page. Absent: no row has Remove.
@@ -45,12 +46,10 @@ export interface FolderListProps<T> {
      */
     onClone?: (job: CloneJob) => void;
     /**
-     * The daemon the list clones a repository with, so that Clone repository… sits beside Add folders…: the folder it makes goes to `onAdd` like one the person picked.
+     * The daemon the list clones a repository with, so that Add from Git… sits beside Add folders…: the folder it makes goes to `onAdd` like one the person picked.
      * Absent: the list does not clone.
      */
     transport?: Transport;
-    /** Reveal rename and remove when a row is hovered or reached by keyboard. */
-    revealActionsOnHover?: boolean;
     isBusy?: boolean;
     /** What the card says while there are no folders. */
     empty?: ReactNode;
@@ -59,14 +58,14 @@ export interface FolderListProps<T> {
 /**
  * The folders of a project in one card by default, in the Add project form: a row for each, a hairline between
  * them, dragged into another order by the whole row (a grip outside its edge would stick out of the card) and removed one by one, and Add
- * folders… as the last row, with Clone repository… under it when the list has a daemon to clone with.
+ * folders… as the last row, with Add from Git… beside it when the list has a daemon to clone with.
  */
 export function FolderList<T>({
     items,
     getKey,
     getPath,
+    renderStatus,
     getSpaceFolderId,
-    isMain,
     getName,
     renderDetails,
     renderActions,
@@ -77,7 +76,6 @@ export function FolderList<T>({
     onAdd,
     onClone,
     transport,
-    revealActionsOnHover = false,
     isBusy = false,
     empty,
 }: FolderListProps<T>) {
@@ -97,7 +95,7 @@ export function FolderList<T>({
         const row = rows[Math.min(index, rows.length - 1)];
 
         (
-            row?.querySelector<HTMLElement>('[data-folder-remove]') ??
+            row?.querySelector<HTMLElement>(':is([data-folder-remove], [data-folder-menu])') ??
             card.current?.querySelector<HTMLElement>('[data-folder-adder] :is(button, input)')
         )?.focus();
     }, [keys, isBusy]);
@@ -112,20 +110,23 @@ export function FolderList<T>({
             });
         });
 
-    const row = (item: T, index: number) => (
-        <FolderRow
-            revealActionsOnHover={revealActionsOnHover}
-            removeBusy={isBusy}
-            name={getName(item)}
-            path={getPath(item)}
-            isMain={isMain ? isMain(item) : index === 0}
-            spaceFolderId={getSpaceFolderId?.(item)}
-            onRemove={remove && (canRemove?.(item) ?? true) ? () => remove(item, index) : undefined}
-            actions={renderActions?.(item)}
-        >
-            {renderDetails?.(item)}
-        </FolderRow>
-    );
+    const row = (item: T, index: number) => {
+        const removeRow = remove && (canRemove?.(item) ?? true) ? () => remove(item, index) : undefined;
+
+        return (
+            <FolderRow
+                removeBusy={isBusy}
+                name={getName(item)}
+                path={getPath(item)}
+                status={renderStatus?.(item)}
+                spaceFolderId={getSpaceFolderId?.(item)}
+                onRemove={renderActions ? undefined : removeRow}
+                actions={renderActions?.(item, removeRow)}
+            >
+                {renderDetails?.(item)}
+            </FolderRow>
+        );
+    };
 
     const rows = onReorder ? (
         <SortableList
@@ -178,7 +179,7 @@ function typedPath(text: string): string {
 
 /**
  * Adds folders: the system dialog in the desktop app, where several can be chosen at once and which can be opened again for more; a path
- * field in a plain browser, which has no dialog that answers a path. Beside it Clone repository…, when the list has a daemon to clone
+ * field in a plain browser, which has no dialog that answers a path. Beside it Add from Git…, when the list has a daemon to clone
  * with: a repository from an address becomes a folder the list adds like a picked one.
  */
 function FolderAdder({
@@ -203,7 +204,6 @@ function FolderAdder({
         <button
             type="button"
             className={styles.add}
-            aria-label={m.desktop_settings_copy_clone_repository()}
             onClick={() =>
                 openCloneRepository({
                     transport,
@@ -212,7 +212,7 @@ function FolderAdder({
             }
         >
             <Version />
-            {m.desktop_settings_folder_clone()}
+            {m.desktop_settings_folder_add_git()}
         </button>
     );
 

@@ -121,6 +121,7 @@ import type {
     FolderGit,
     FolderId,
     FolderRemovalPreview,
+    FolderSetupState,
     FolderWorktrees,
     GitBranchDeleteRequest,
     GitBranchDeleteResult,
@@ -218,6 +219,8 @@ import type {
     WorkerSpaceFolderAttachResult,
     WorkerSpaceFolderDiscoveryRequest,
     WorkerSpaceFolderDiscoveryResult,
+    WorkerSpaceFolderPlaceRequest,
+    WorkerSpaceFolderPlaceResult,
     WorkspaceId,
 } from '@clowdy/protocol';
 import type { FixtureGitHubSetupOptions } from './fixtureGitHubSetup';
@@ -384,6 +387,7 @@ function fixtureFolderArchiveKey(projectId: string, removed: ReadonlySet<string>
 
 export class FixtureTransport implements Transport {
     isLocal = true;
+    readonly hasLocalTasks = true;
     readonly #data: FixtureData;
     readonly #folderRemovalTokens = new Map<string, { key: string; token: string }>();
     #systemSkillsEnabled = true;
@@ -888,6 +892,7 @@ export class FixtureTransport implements Transport {
                             folderId: folder.id,
                             exists: true,
                             ...git[folder.path],
+                            ...(this.#folderSetups.has(folder.path) && { setup: this.#folderSetups.get(folder.path) }),
                             chats: chats.filter(chat => chat.projectId === project.id && chat.folderId === folder.id)
                                 .length,
                         })),
@@ -1109,7 +1114,10 @@ export class FixtureTransport implements Transport {
         onProgress?: (progress: GitCloneProgress) => void,
         signal?: AbortSignal
     ): Promise<string> {
-        return this.#gitClone.clone(request, onProgress, signal);
+        return this.#gitClone.clone(request, onProgress, signal).then(path => {
+            this.#folderSetups.delete(request.path);
+            return path;
+        });
     }
 
     pullGit(projectId: ProjectId, place: PlaceRef): Promise<GitRemoteResult> {
@@ -3187,6 +3195,7 @@ export class FixtureTransport implements Transport {
 
     #backendWorker: WorkerBackendState = { memberships: [], links: [] };
     #spaceFolderPaths = new Map<string, Map<string, string>>();
+    #folderSetups = new Map<string, FolderSetupState>();
 
     async discoverSpaceFolders(
         request: WorkerSpaceFolderDiscoveryRequest,
@@ -3233,11 +3242,43 @@ export class FixtureTransport implements Transport {
         const attached = (result.data as { project: Project }).project;
         await this.linkProjectToBackend(attached.id, { backendId: request.backendId, spaceId: request.spaceId });
         this.#spaceFolderPaths.set(key, paths);
+        for (const folder of request.folders) {
+            if (folder.git && folder.create) this.#folderSetups.set(folder.path, { cloneUrl: folder.git.url });
+        }
         return { projectId: attached.id };
+    }
+
+    /** Nothing is found on the disk of the fixture: every folder that has no place yet gets an empty one. */
+    async placeSpaceFolders(request: WorkerSpaceFolderPlaceRequest): Promise<WorkerSpaceFolderPlaceResult> {
+        const key = JSON.stringify([request.backendId, request.spaceId]);
+        const placed = request.folders
+            .filter(folder => !this.#spaceFolderPaths.get(key)?.has(folder.id))
+            .map(folder => ({ ...folder, path: `/Users/dev/Clowdy/Projects/${folder.name}` }));
+        for (const { path, git } of placed) this.#folderSetups.set(path, git ? { cloneUrl: git.url } : {});
+        if (placed.length) await this.attachSpaceFolders({ ...request, folders: placed });
+        const link = this.#backendWorker.links.find(
+            item => item.backendId === request.backendId && item.spaceId === request.spaceId
+        );
+        return {
+            ...(link && { projectId: link.projectId }),
+            folders: request.folders.map(folder => {
+                const path = this.#spaceFolderPaths.get(key)?.get(folder.id);
+                return {
+                    folderId: folder.id,
+                    path,
+                    ...(path && this.#folderSetups.has(path) && { origin: 'placed' as const }),
+                };
+            }),
+        };
     }
 
     async getBackendWorker(): Promise<WorkerBackendState> {
         return structuredClone(this.#backendWorker);
+    }
+
+    /** The fixture has no backend to ask: every Space it is linked to is there. */
+    async verifyBackendWorkerLinks(): Promise<WorkerBackendState> {
+        return this.getBackendWorker();
     }
 
     async listPhysicalClientTrustRequests(): Promise<WorkerPhysicalClientTrustRequests> {
@@ -3921,12 +3962,6 @@ export class FixtureTransport implements Transport {
                     else if (value !== undefined) Object.assign(settings, { [key]: value });
                 }
 
-                if (command.aiMember) {
-                    settings.aiMembers = [
-                        ...(settings.aiMembers ?? []).filter(member => member.id !== command.aiMember?.id),
-                        command.aiMember,
-                    ];
-                }
                 Object.assign(project, { name: command.name ?? project.name, folders: nextFolders, settings });
                 this.#emit(project.id, {
                     type: 'project.upserted',
@@ -4025,6 +4060,11 @@ export class FixtureTransport implements Transport {
                 runIds.forEach(runId => delete data.items[runId]);
                 delete data.statuses[project.id];
                 data.labels = data.labels.filter(label => label.projectId !== project.id);
+                for (const { backendId, spaceId } of this.#backendWorker.links.filter(
+                    link => link.projectId === project.id
+                ))
+                    this.#spaceFolderPaths.delete(JSON.stringify([backendId, spaceId]));
+                this.#backendWorker.links = this.#backendWorker.links.filter(link => link.projectId !== project.id);
                 // Not the documents and files: as with the daemon, they live in the folders, which stay (and another project may have them).
                 this.#emit(project.id, { type: 'project.deleted' });
 

@@ -1,7 +1,8 @@
-import { afterAll, afterEach, expect, test } from 'bun:test';
+import { afterAll, afterEach, expect, spyOn, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 
 import { WorkerSpaceEnsurer } from '../src/backend/worker/spaceEnsure';
+import { WorkerSpaceFolders } from '../src/backend/worker/spaceFolders';
 import { WorkerStore } from '../src/backend/worker/store';
 import { teamWorktreeBase } from '../src/backend/worker/teamBase';
 import { cleanTempDirs, makeRepo, startHarness, tempDir } from './helpers';
@@ -12,9 +13,21 @@ afterEach(async () => {
 });
 afterAll(cleanTempDirs);
 
-async function fixture() {
+async function fixture(publicRepository = false) {
     const h = await startHarness();
     cleanup.push(() => h.stop());
+    const fetch = globalThis.fetch;
+    const githubFetch = (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+        if (input !== 'https://api.github.com/repos/octo/repo') return fetch(input, init);
+        if (new Headers(init?.headers).has('authorization')) throw new Error('Unexpected GitHub credential');
+        return Promise.resolve(
+            publicRepository ? Response.json({ visibility: 'public' }) : new Response(null, { status: 404 })
+        );
+    };
+    const github = spyOn(globalThis, 'fetch').mockImplementation(
+        Object.assign(githubFetch, { preconnect: fetch.preconnect })
+    );
+    cleanup.push(() => github.mockRestore());
     const worker = new WorkerStore(tempDir('initial-git-worker'));
     cleanup.push(() => worker.close());
     const membership = {
@@ -27,7 +40,12 @@ async function fixture() {
     };
     worker.saveMembership(membership);
     const managed = tempDir('initial-git-managed');
-    const ensurer = new WorkerSpaceEnsurer(h.daemon.services, worker, managed);
+    const ensurer = new WorkerSpaceEnsurer(
+        h.daemon.services,
+        worker,
+        managed,
+        new WorkerSpaceFolders(h.daemon.services, worker, { home: tempDir('initial-git-home') })
+    );
     return { h, worker, membership, managed, ensurer };
 }
 
@@ -81,6 +99,83 @@ test.each(['/local/repo', 'file:///local/repo', 'ext::invalid', 'git://example.t
             })
         ).rejects.toMatchObject({ code: 'invalid' });
         expect(existsSync(`${f.managed}/folders`)).toBe(false);
+    }
+);
+
+test.skipIf(process.platform === 'win32').each([
+    { mode: 'HTTPS works', cloneFrom: 'https://github.com/octo/repo.git' },
+    { mode: 'HTTPS fails', cloneFrom: 'git@github.com:octo/repo.git' },
+    {
+        mode: 'Git rewrites pushes',
+        cloneFrom: 'git@github.com:octo/repo.git',
+        config: '[url "git@mirror.test:octo/"]\n\tpushInsteadOf = git@github.com:octo/\n',
+        pushTo: 'git@mirror.test:octo/repo.git',
+    },
+    {
+        mode: 'Git configures an explicit push URL',
+        cloneFrom: 'git@github.com:octo/repo.git',
+        config: '[remote "origin"]\n\tpushurl = git@mirror.test:octo/repo.git\n',
+        pushTo: 'git@mirror.test:octo/repo.git',
+    },
+])(
+    'space ensure prepares a public GitHub checkout when $mode',
+    async ({ cloneFrom, config = '', pushTo = 'git@github.com:octo/repo.git' }) => {
+        const f = await fixture(true);
+        const nativeGit = Bun.which('git', { PATH: process.env.PATH })!;
+        const source = makeRepo(tempDir('initial-public-repo'), 'repo');
+        const fakeBin = tempDir('initial-public-git-bin');
+        await Bun.write(
+            `${fakeBin}/git`,
+            `#!/bin/sh
+case "$*" in
+    *"clone "*)
+        if [ "$2" = "core.hooksPath=" ]; then shift 2; fi
+        for destination in "$@"; do :; done
+        case "$*" in
+            *" -- ${cloneFrom} "*)
+                GIT_ALLOW_PROTOCOL=file exec ${JSON.stringify(nativeGit)} -c 'url.${source}.insteadOf=${cloneFrom}' "$@"
+                ;;
+            *" -- https://github.com/octo/repo.git "*)
+                mkdir -p "$destination"
+                touch "$destination/partial"
+                exit 128
+                ;;
+            *) exit 128 ;;
+        esac
+        ;;
+    *) exec ${JSON.stringify(nativeGit)} "$@" ;;
+esac
+`
+        );
+        expect(Bun.spawnSync(['chmod', '+x', `${fakeBin}/git`]).exitCode).toBe(0);
+        const configPath = `${fakeBin}/gitconfig`;
+        await Bun.write(configPath, config);
+        const path = process.env.PATH;
+        const globalConfig = process.env.GIT_CONFIG_GLOBAL;
+        process.env.PATH = `${fakeBin}:${path}`;
+        process.env.GIT_CONFIG_GLOBAL = configPath;
+        try {
+            await f.ensurer.ensure(f.membership, {
+                spaceId: 'space',
+                spaceName: 'Space',
+                owner: true,
+                folders: [{ id: 'folder', name: 'Repo', git: { url: 'git@github.com:octo/repo.git' } }],
+            });
+            const cwd = f.worker.folderLinks('backend', 'space')[0]!.rootPath;
+            const readGit = (...args: string[]) =>
+                Bun.spawnSync([nativeGit, ...args], { cwd, env: process.env })
+                    .stdout.toString()
+                    .trim();
+            expect({
+                fetch: readGit('remote', 'get-url', 'origin'),
+                push: readGit('remote', 'get-url', '--push', '--all', 'origin'),
+                partial: existsSync(`${cwd}/partial`),
+            }).toEqual({ fetch: cloneFrom, push: pushTo, partial: false });
+        } finally {
+            process.env.PATH = path;
+            if (globalConfig === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+            else process.env.GIT_CONFIG_GLOBAL = globalConfig;
+        }
     }
 );
 

@@ -1,11 +1,14 @@
 import { Database } from 'bun:sqlite';
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
+import { parseArchiveRetention } from '@clowdy/protocol';
 
 import type {
+    ArchiveRetention,
     BackendId,
     BackendMachineId,
     BackendRequestEnvelope,
+    BackendResolvedSettings,
     BackendTask,
     BackendTaskBoard,
     BackendTaskDetail,
@@ -25,6 +28,14 @@ export interface WorkerMembership {
     ca: string | null;
     createdAt: number;
 }
+
+export interface SpaceFolderLink extends FolderLink {
+    /** How the path came about, until the user chooses one: a checkout found on the disk, or an empty folder made for it. */
+    origin: 'found' | 'placed' | null;
+    /** The repository that belongs in the folder; none for a folder without one, and for a link older than the column. */
+    gitUrl: string | null;
+}
+
 export interface WorkerReceipt {
     backendId: BackendId;
     id: string;
@@ -88,11 +99,12 @@ export class WorkerStore {
             CREATE TABLE IF NOT EXISTS machine (id INTEGER PRIMARY KEY CHECK(id=1), machineKey TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS memberships (backendId TEXT PRIMARY KEY, url TEXT NOT NULL, machineId TEXT NOT NULL, token TEXT NOT NULL, ca TEXT, createdAt INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS project_links (projectId TEXT PRIMARY KEY, backendId TEXT NOT NULL REFERENCES memberships(backendId) ON DELETE CASCADE, spaceId TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS released_projects (projectId TEXT PRIMARY KEY, archiveRetention TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS receipts (backendId TEXT NOT NULL, id TEXT NOT NULL, op TEXT NOT NULL,
                 state TEXT NOT NULL CHECK(state IN ('accepted','completed','failed')), result TEXT, resultAcked INTEGER NOT NULL DEFAULT 0,
                 createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, PRIMARY KEY(backendId, id));
             CREATE TABLE IF NOT EXISTS folder_links (backendId TEXT NOT NULL REFERENCES memberships(backendId) ON DELETE CASCADE, spaceId TEXT NOT NULL,
-                folderId TEXT NOT NULL, rootPath TEXT NOT NULL, PRIMARY KEY(backendId, spaceId, folderId));
+                folderId TEXT NOT NULL, rootPath TEXT NOT NULL, origin TEXT, gitUrl TEXT, PRIMARY KEY(backendId, spaceId, folderId));
             CREATE TABLE IF NOT EXISTS local_task_chats (backendId TEXT NOT NULL REFERENCES memberships(backendId) ON DELETE CASCADE, spaceId TEXT NOT NULL,
                 localChatId TEXT NOT NULL, taskId TEXT NOT NULL, PRIMARY KEY(backendId, localChatId, taskId));
             CREATE TABLE IF NOT EXISTS task_cache (backendId TEXT NOT NULL REFERENCES memberships(backendId) ON DELETE CASCADE,
@@ -112,6 +124,10 @@ export class WorkerStore {
                 method TEXT NOT NULL, path TEXT NOT NULL, body TEXT NOT NULL, execution TEXT NOT NULL, optimistic TEXT NOT NULL,
                 state TEXT NOT NULL DEFAULT 'pending', error TEXT, UNIQUE(backendId, scope, actor, idempotencyKey));
         `);
+        const linkColumns = this.db.query('PRAGMA table_info(folder_links)').all() as { name: string }[];
+        for (const column of ['origin', 'gitUrl'])
+            if (!linkColumns.some(({ name }) => name === column))
+                this.db.run(`ALTER TABLE folder_links ADD COLUMN ${column} TEXT`);
         for (const file of [path, `${path}-wal`, `${path}-shm`]) if (existsSync(file)) chmodSync(file, 0o600);
         for (const table of ['transcript_outbox', 'pending_authors', 'chat_links']) {
             this.db.run(`DROP TABLE IF EXISTS ${table}`);
@@ -139,6 +155,16 @@ export class WorkerStore {
             .query(`SELECT value FROM ${this.cacheTable(path)} WHERE backendId=? AND scope=? AND actor=? AND path=?`)
             .get(backendId, scope, actor, path) as { value: string } | null;
         return row ? (JSON.parse(row.value) as T) : undefined;
+    }
+
+    /** The settings of a Space as they were read last. */
+    settingsOf(backendId: string, spaceId: string): BackendResolvedSettings | undefined {
+        return this.cachedResponse(
+            backendId,
+            spaceId,
+            '',
+            `/v1/spaces/${encodeURIComponent(spaceId)}/settings/resolved`
+        );
     }
 
     cacheResponse(backendId: string, scope: string, actor: string, path: string, value: unknown): void {
@@ -364,6 +390,33 @@ export class WorkerStore {
         this.db.run('DELETE FROM project_links WHERE projectId=?', [projectId]);
     }
 
+    /**
+     * Forgets a Space that its backend no longer has: the link of its project and what was cached of it. The project and its folders stay, and its archived chats are
+     * kept for as long as the Space kept them, whatever this computer keeps its own for.
+     */
+    releaseSpace(backendId: string, spaceId: string): void {
+        this.db.transaction(() => {
+            this.db.run(
+                'INSERT OR REPLACE INTO released_projects SELECT projectId, ? FROM project_links WHERE backendId=? AND spaceId=?',
+                [String(this.settingsOf(backendId, spaceId)?.values.archiveRetention ?? 'never'), backendId, spaceId]
+            );
+            for (const table of ['project_links', 'task_cache', 'local_task_chats'])
+                this.db.run(`DELETE FROM ${table} WHERE backendId=? AND spaceId=?`, [backendId, spaceId]);
+            for (const table of ['task_board_cache', 'memory_cache', 'settings_cache', 'worker_outbox'])
+                this.db.run(`DELETE FROM ${table} WHERE backendId=? AND scope=?`, [backendId, spaceId]);
+        })();
+    }
+
+    /** How long the deleted Space of a project kept archived chats. */
+    releasedRetention(projectId: string): ArchiveRetention | undefined {
+        const row = this.db
+            .query('SELECT archiveRetention FROM released_projects WHERE projectId=?')
+            .get(projectId) as {
+            archiveRetention: string;
+        } | null;
+        return row ? (parseArchiveRetention(row.archiveRetention) ?? 'never') : undefined;
+    }
+
     /** The backend Space of a local project, with the membership to reach it. */
     linkOf(projectId: string): { projectId: string; spaceId: string; membership: WorkerMembership } | undefined {
         const row = this.db.query('SELECT * FROM project_links WHERE projectId=?').get(projectId) as {
@@ -393,11 +446,18 @@ export class WorkerStore {
     }
 
     /** Owner configuration: an existing checkout on this machine stands for a Space folder (never taken from a request). */
-    mapFolder(backendId: string, spaceId: string, folderId: string, rootPath: string): void {
+    mapFolder(
+        backendId: string,
+        spaceId: string,
+        folderId: string,
+        rootPath: string,
+        { origin = null, gitUrl = null }: Partial<Pick<SpaceFolderLink, 'origin' | 'gitUrl'>> = {}
+    ): void {
         if (!this.membership(backendId)) throw new Error('This machine is not paired with that backend');
         this.db.run(
-            'INSERT INTO folder_links VALUES (?,?,?,?) ON CONFLICT(backendId, spaceId, folderId) DO UPDATE SET rootPath=excluded.rootPath',
-            [backendId, spaceId, folderId, rootPath]
+            `INSERT INTO folder_links (backendId, spaceId, folderId, rootPath, origin, gitUrl) VALUES (?,?,?,?,?,?)
+            ON CONFLICT(backendId, spaceId, folderId) DO UPDATE SET rootPath=excluded.rootPath, origin=excluded.origin, gitUrl=excluded.gitUrl`,
+            [backendId, spaceId, folderId, rootPath, origin, gitUrl]
         );
     }
 
@@ -409,10 +469,10 @@ export class WorkerStore {
         return rows.map(row => row.rootPath);
     }
 
-    folderLinks(backendId: string, spaceId: string): FolderLink[] {
+    folderLinks(backendId: string, spaceId: string): SpaceFolderLink[] {
         return this.db
             .query('SELECT * FROM folder_links WHERE backendId=? AND spaceId=?')
-            .all(backendId, spaceId) as FolderLink[];
+            .all(backendId, spaceId) as SpaceFolderLink[];
     }
 
     /** An ordinary local chat recorded its work on a backend task: only its run status follows it there. */

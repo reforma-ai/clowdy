@@ -3,7 +3,7 @@ import { isClosedCategory, MAX_TASK_DEPTH, taskEstimate, taskPriority } from '@c
 import { queryAll, queryOne } from '../database';
 import { BackendError } from '../errors';
 import { clearTaskRetentionRestores } from '../taskRetention';
-import { currentTaskAssignee, resolveTaskAssignee } from './aiMembers';
+import { resolveTaskAssignee } from './assignees';
 import { hydrateTask, hydrateTasks } from './board';
 import {
     actorOf,
@@ -128,17 +128,10 @@ async function applyTaskInput(
         if (!parsed.success) throw invalid('Invalid task estimate');
         row.estimate = parsed.data;
     }
-    let aiAssignee: string | null = null;
     // Re-sending the current assignee keeps it as it is, even when that person has since lost access: attribution stays historical.
-    const assigneeChanged =
-        input.assigneeUserId !== undefined && input.assigneeUserId !== (await currentTaskAssignee(tx, row));
+    const assigneeChanged = input.assigneeUserId !== undefined && input.assigneeUserId !== row.assigneeUserId;
     if (assigneeChanged) {
-        const id = await resolveTaskAssignee(ctx, tx, space, input.assigneeUserId);
-        aiAssignee =
-            id && (await queryOne(tx, 'SELECT 1 FROM space_ai_members WHERE "spaceId"=$1 AND id=$2', [space.id, id]))
-                ? id
-                : null;
-        row.assigneeUserId = aiAssignee ? null : id;
+        row.assigneeUserId = await resolveTaskAssignee(ctx, tx, space, input.assigneeUserId);
     }
     await tx.execute(
         `INSERT INTO tasks (id, "spaceId", number, title, description, "statusId", "parentId", "assigneeUserId", "createdBy", "createdAt", "updatedAt", "closedAt", revision, priority, estimate) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) ON CONFLICT(id) DO UPDATE SET title=excluded.title,
@@ -162,15 +155,6 @@ async function applyTaskInput(
             row.estimate ?? null,
         ]
     );
-    if (assigneeChanged) {
-        await tx.execute('DELETE FROM task_ai_assignees WHERE "taskId"=$1', [row.id]);
-        if (aiAssignee)
-            await tx.execute('INSERT INTO task_ai_assignees ("taskId","spaceId","memberId") VALUES ($1,$2,$3)', [
-                row.id,
-                space.id,
-                aiAssignee,
-            ]);
-    }
     if (input.dependsOn !== undefined) {
         const ids = await resolveDependencies(tx, space.id, row.id, input.dependsOn);
         await tx.execute('DELETE FROM task_deps WHERE "taskId"=$1', [row.id]);

@@ -150,11 +150,6 @@ export const loginSchema = z.strictObject({
 
 // --- Authenticated `/auth/*` POST schemas ---
 
-export const authAiMemberSchema = z.strictObject({
-    spaceId: authText,
-    profile: z.unknown(),
-});
-
 export const authCreateSpaceSchema = z.strictObject({
     teamId: authText,
     name: authText,
@@ -165,8 +160,11 @@ export const authUpdateSpaceSchema = z.strictObject({
     teamId: authText,
     spaceId: authText,
     name: z.string().optional(),
-    archived: z.boolean().optional(),
     targetTeamId: z.string().optional(),
+});
+
+export const authDeleteSpaceSchema = z.strictObject({
+    spaceId: authText,
 });
 
 export const authPreferencesSchema = z.strictObject({

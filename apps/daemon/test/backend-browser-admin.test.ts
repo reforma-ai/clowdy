@@ -160,110 +160,23 @@ test('Space lifecycle preserves history and scoped settings while blocking new w
                 teamId: local.team.id,
                 spaceId: space.id,
                 name: 'Renamed',
-                archived: true,
             })
         ).status
     ).toBe(200);
-    expect(await store.db.read(tx => store.spaces(tx, local.client.principal))).toEqual([]);
     expect((await (await request('/auth/directory', admin)).json()).spaces).toEqual([
         expect.objectContaining({
             id: space.id,
             name: 'Renamed',
             teamId: local.team.id,
-            archivedAt: expect.any(Number),
         }),
     ]);
     expect(
         (await store.db.read(tx => tasks.board(tx, local.client.principal, space.id))).tasks.map(row => row.id)
     ).toEqual([task.id]);
-    await expect(
-        store.db.write(tx => tasks.create(tx, local.client.principal, space.id, { title: 'Denied' }))
-    ).rejects.toThrow();
-    expect((await request('/auth/space-settings', admin, { spaceId: space.id, values: {}, revision: 1 })).status).toBe(
-        409
-    );
-    expect(
-        (
-            await request('/auth/spaces/update', memberHeaders, {
-                teamId: local.team.id,
-                spaceId: space.id,
-                archived: false,
-            })
-        ).status
-    ).toBe(403);
-    expect(
-        (await request('/auth/spaces/update', admin, { teamId: local.team.id, spaceId: space.id, archived: false }))
-            .status
-    ).toBe(200);
-    expect(await store.db.read(tx => store.spaces(tx, local.client.principal))).toEqual([
-        expect.objectContaining({ id: space.id, teamId: local.team.id, archivedAt: null }),
-    ]);
-    expect(
-        (await store.db.write(tx => tasks.create(tx, local.client.principal, space.id, { title: 'Allowed again' }))).key
-    ).toMatch(/-2$/);
-});
-
-test('browser AI profiles share native storage and enforce current exact Space authority', async () => {
-    const { store, local, request, login } = await fixture();
-    const { BackendTasks } = await import('../src/backend/tasks');
-    const tasks = new BackendTasks(store);
-    const space = await store.db.write(tx => store.createSpace(tx, local.client.principal, local.team.id, 'Profiles'));
-    const foreign = await store.db.write(tx => store.createSpace(tx, local.client.principal, local.team.id, 'Other'));
-    const admin = await login(local.user.id, 'profile-admin');
-    const member = await store.db.write(tx => store.createUser(tx, local.admin.principal, 'Selected'));
-    await store.db.write(tx =>
-        store.setMembership(tx, local.admin.principal, local.team.id, member.user.id, {
-            role: 'member',
-            spaceAccess: 'selected',
-            spaceIds: [space.id],
-        })
-    );
-    const reader = await login(member.user.id, 'profile-reader');
-    const profile = {
-        id: `ai_${crypto.randomUUID()}`,
-        name: 'Marketing',
-        role: 'Writer',
-        instructions: 'x'.repeat(16000),
-    };
-    const body = { spaceId: space.id, profile };
-    expect((await request('/auth/ai-members', { ...admin, 'x-clowdy-csrf': '' }, body)).status).toBe(403);
-    expect((await request('/auth/ai-members', reader, body)).status).toBe(403);
-    expect((await request('/auth/ai-members', admin, body)).status).toBe(200);
-    expect(await store.db.read(tx => tasks.aiMembers(tx, local.client.principal, space.id))).toEqual([profile]);
-    expect(await (await request('/auth/ai-members?spaceId=' + space.id, reader)).json()).toEqual([profile]);
-    expect((await request('/auth/ai-members?spaceId=' + foreign.id, reader)).status).toBe(403);
-    const task = await store.db.write(tx =>
-        tasks.create(tx, member.credential.principal, space.id, { title: 'History', assigneeUserId: profile.id })
-    );
-    expect(
-        (
-            await request('/auth/ai-members', admin, {
-                spaceId: space.id,
-                profile: { ...profile, name: 'Renamed', archived: true },
-            })
-        ).status
-    ).toBe(200);
-    await expect(
-        store.db.write(tx =>
-            tasks.create(tx, member.credential.principal, space.id, { title: 'Denied', assigneeUserId: profile.id })
-        )
-    ).rejects.toThrow();
-    expect(
-        (await store.db.read(tx => tasks.detail(tx, member.credential.principal, space.id, task.key))).task
-            .assigneeUserId
-    ).toBe(profile.id);
-    expect((await request('/auth/ai-members', admin, body)).status).toBe(200);
-    await store.db.write(tx =>
-        store.updateSpace(tx, local.client.principal, local.team.id, space.id, { archived: true })
-    );
-    expect((await request('/auth/ai-members', admin, body)).status).toBe(409);
-    expect((await request('/auth/ai-members?spaceId=' + space.id, reader)).status).toBe(200);
-    const successor = await store.db.write(tx => store.createUser(tx, local.admin.principal, 'Successor'));
-    await store.db.write(tx =>
-        store.setMembership(tx, local.admin.principal, local.team.id, successor.user.id, 'admin')
-    );
-    await store.db.write(tx => store.setMembership(tx, local.admin.principal, local.team.id, local.user.id, 'member'));
-    expect((await request('/auth/ai-members', admin, body)).status).toBe(403);
-    await store.db.write(tx => store.setMembership(tx, local.admin.principal, local.team.id, member.user.id, null));
-    expect((await request('/auth/ai-members?spaceId=' + space.id, reader)).status).toBe(403);
+    expect((await request('/auth/spaces/delete', memberHeaders, { spaceId: space.id })).status).toBe(403);
+    expect(await (await request('/auth/spaces/delete', admin, { spaceId: space.id })).json()).toEqual({
+        spaceId: space.id,
+    });
+    expect(await store.db.read(tx => store.spaces(tx, local.client.principal))).toEqual([]);
+    expect((await request('/auth/spaces/delete', admin, { spaceId: space.id })).status).toBe(404);
 });

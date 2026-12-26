@@ -46,7 +46,7 @@ import {
 import { countWorkflowRuns } from '../db/workflowRuns';
 import { appendItem, publishItemFlags, updateItem } from '../domain/items';
 import { registeredPlaceForPath } from '../domain/places';
-import { assertChatAvailable, assertWorkspaceAvailable } from '../domain/workspaces';
+import { assertChatAvailable, assertNotBeingCloned, assertWorkspaceAvailable, runPlace } from '../domain/workspaces';
 import { hasOpenWorkPlanSteps } from '../engine/acp/work-plan';
 import { conflict, errorMessage, invalid, notFound, unavailable } from '../errors';
 import { newId } from '../ids';
@@ -253,6 +253,12 @@ export class RunService {
         return engine;
     }
 
+    /** The files of a repository that is being cloned are not in its folder yet, so no agent starts there before it ends. */
+    private assertPlaceReady(run: Pick<Run, 'projectId' | 'chatId'>, cwd: string | undefined): void {
+        const place = runPlace(this.store, run, cwd);
+        if (place !== undefined) assertNotBeingCloned(this.store, place);
+    }
+
     /** Inserts a queued root run with its task links. The caller launches it. */
     createRun(input: NewRun): Run {
         return this.store.tx(() => {
@@ -260,6 +266,7 @@ export class RunService {
             const { project } = input;
             if (input.chatId) assertChatAvailable(this.store, input.chatId);
             if (input.cwd !== undefined) assertWorkspaceAvailable(this.store, input.cwd);
+            this.assertPlaceReady({ projectId: project.id, chatId: input.chatId }, input.cwd);
             const id = newId('run');
             const number = countRunsWithRole(this.store.db, project.id, input.role) + 1;
             const engine = this.resolveEngine(project, input.engine);
@@ -608,6 +615,7 @@ export class RunService {
             if (run.chatId) assertChatAvailable(this.store, run.chatId);
             const { cwd, pendingEditItemId, lostBackground } = getRunWork(this.store.db, runId);
             if (cwd !== undefined) assertWorkspaceAvailable(this.store, cwd);
+            this.assertPlaceReady(run, cwd);
 
             // An own message that starts a fresh turn on an existing session may have no rewind point before it.
             // Until this turn gets its first slot, we can still replace that one pending prompt without touching the session.

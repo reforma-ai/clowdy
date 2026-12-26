@@ -105,7 +105,7 @@ export class BackendGitHub {
         body: Record<string, unknown>
     ): Promise<BackendGitHubGrant> {
         const { space } = await this.store.spaceFor(tx, actor, spaceId);
-        await this.store.assertSpaceWritable(tx, spaceId);
+        await this.store.assertSpaceExists(tx, spaceId);
         if (actor.kind !== 'client' || !(await this.store.access.isAdmin(tx, space.teamId, actor.userId)))
             throw new BackendError('forbidden');
         const repository = repositoryOf(body.repository);
@@ -165,7 +165,7 @@ export class BackendGitHub {
             throw new BackendError('forbidden');
         const { space } = await this.store.spaceFor(tx, lease.actor, lease.spaceId);
         await this.assertInstallation(tx, grant.installationId, space.teamId);
-        await this.store.assertSpaceWritable(tx, lease.spaceId);
+        await this.store.assertSpaceExists(tx, lease.spaceId);
         return grant;
     }
     async authorize(tx: BackendTransaction, actor: BackendPrincipal, spaceId: string, body: Record<string, unknown>) {

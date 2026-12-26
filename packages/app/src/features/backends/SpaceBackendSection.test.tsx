@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { press, settle, watching } from '../remote/testing';
-import { SpaceBackendSection } from './SpaceBackendSection';
+import { SpaceSyncRow } from './SpaceBackendSection';
 import {
     CLOUD_IN,
     CLOUD_OUT,
@@ -35,7 +35,7 @@ vi.mock('./backendsStore', async importOriginal => {
 });
 
 const store = () => shared.store as Backends;
-const Section = watching(() => <SpaceBackendSection projectId="p1" projectName="Website" />);
+const Section = watching(() => <SpaceSyncRow projectId="p1" projectName="Website" />);
 
 let container: HTMLDivElement;
 let root: Root;
@@ -104,23 +104,22 @@ describe('Space backend section', () => {
         expect(text()).toBe('');
     });
 
-    it('shows backend unavailable while the Space has no link', async () => {
+    it('says that a Space with no link is only on this device', async () => {
         await draw([TEAM_BACKEND], []);
 
-        expect(text()).toContain('Backend unavailable');
+        expect(text()).toContain('only on this device');
     });
 
-    it('names the backend Space a synced Space goes by', async () => {
+    it('draws nothing for a Space that syncs', async () => {
         await draw([TEAM_BACKEND], [{ projectId: 'p1', backendId: 'backend_team', spaceId: 's1' }]);
 
-        expect(text()).toContain('Sync with Design team');
-        expect(text()).toContain('Synced as Marketing site on Design team');
+        expect(text()).toBe('');
     });
 
     it('ignores the link of another Space', async () => {
         await draw([TEAM_BACKEND], [{ projectId: 'p2', backendId: 'backend_team', spaceId: 's1' }]);
 
-        expect(text()).toContain('Backend unavailable');
+        expect(text()).toContain('only on this device');
     });
 
     it('shows a sign-in prompt instead of Backend unavailable when a synced Space backend is signed out', async () => {
@@ -142,7 +141,7 @@ describe('Space backend section', () => {
         expect(text()).not.toContain('Backend unavailable');
     });
 
-    it('hides the Cloud badge in ProjectRow when synced normally and shows Not connected when unlinked', async () => {
+    it('hides the Cloud badge in ProjectRow when synced normally and says that an unlinked Space is only on this device', async () => {
         const [{ ProjectRow }, { RootStore, RootStoreProvider }] = await Promise.all([
             import('../settings/projects/ProjectRow'),
             import('../../stores'),
@@ -192,7 +191,7 @@ describe('Space backend section', () => {
         expect(buttons[0]?.textContent).not.toContain('Cloud');
         expect(buttons[0]?.textContent).not.toContain('Not connected');
         expect(buttons[0]?.querySelector('[data-tone]')).toBeNull();
-        expect(buttons[1]?.textContent).toContain('Not connected');
+        expect(buttons[1]?.textContent).toContain('Only on this device');
         rootStore.dispose();
     });
 
@@ -302,6 +301,54 @@ describe('Space backend section', () => {
         expect(daemon.linkProjectToBackend).toHaveBeenCalledWith('p1', {
             backendId: 'backend_team',
             spaceId: 's_new',
+        });
+    });
+
+    it('asks which organization to connect into when the backend has multiple admin organizations', async () => {
+        await draw([TEAM_BACKEND], []);
+        bridge.request.mockImplementation(async sent => {
+            if (sent.path === '/v1/teams')
+                return ok([
+                    { id: 't_per', name: 'Personal', role: 'admin' },
+                    { id: 't_ref', name: 'Reforma', role: 'admin' },
+                ]);
+            if (sent.path === '/v1/spaces' && sent.method === 'POST') {
+                const body = sent.body as { teamId: string; name: string };
+                return ok({ id: 's_ref_connected', teamId: body.teamId, name: body.name });
+            }
+            if (sent.path === '/v1/machines') return ok([]);
+            if (sent.path === '/v1/pairings') return ok({ code: 'CODE', expiresAt: Date.now() + 60_000 });
+            return ok([]);
+        });
+
+        const connectButton = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Connect');
+        await press(connectButton);
+
+        const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+        expect(dialog).not.toBeNull();
+        const selectTrigger = dialog.querySelector<HTMLButtonElement>('button[aria-label="Organization"]')!;
+        await press(selectTrigger);
+        const reformaOption = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(
+            item => item.textContent?.trim() === 'Reforma'
+        );
+        expect(reformaOption).toBeDefined();
+        await press(reformaOption);
+
+        const confirmBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(
+            b => b.textContent?.trim() === 'Connect'
+        );
+        await press(confirmBtn);
+
+        expect(bridge.request).toHaveBeenCalledWith(
+            expect.objectContaining({
+                method: 'POST',
+                path: '/v1/spaces',
+                body: { teamId: 't_ref', name: 'Website' },
+            })
+        );
+        expect(daemon.linkProjectToBackend).toHaveBeenCalledWith('p1', {
+            backendId: 'backend_team',
+            spaceId: 's_ref_connected',
         });
     });
 });

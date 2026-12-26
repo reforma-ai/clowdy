@@ -1,7 +1,11 @@
 import { z } from 'zod';
 
 import { MAX_ATTACHMENT_BYTES } from './api';
-import { workerSpaceFolderAttachSchema, workerSpaceFolderDiscoverySchema } from './backendWorker';
+import {
+    workerSpaceFolderAttachSchema,
+    workerSpaceFolderDiscoverySchema,
+    workerSpaceFolderPlaceSchema,
+} from './backendWorker';
 import { isNewChatDraftKey } from './browserAnnotations';
 import {
     chatIdFromComposerDraftKey,
@@ -152,7 +156,7 @@ const workspaceCommandSchema = commandSchema.refine(command => {
     if (!(BACKEND_WORKSPACE_COMMAND_TYPES as readonly string[]).includes(command.type)) return false;
     const value = command as unknown as Record<string, unknown>;
     return (
-        ['backend', 'aiMember', 'assigneeUserId'].every(key => value[key] === undefined) &&
+        ['backend', 'assigneeUserId'].every(key => value[key] === undefined) &&
         !(command.type === 'chat.delete' && command.removeWorkspace) &&
         !(command.type === 'workspace.remove' && command.chatDisposition && !command.expectedChatIds)
     );
@@ -419,6 +423,13 @@ const OPERATION_SPECS = [
         path: '/v1/backend-worker/space-folders/attach',
         ownerOnly: true,
         bodySchema: workerSpaceFolderAttachSchema,
+    }),
+    defineOp({
+        operation: 'space-folders-place',
+        method: 'POST',
+        path: '/v1/backend-worker/space-folders/place',
+        ownerOnly: true,
+        bodySchema: workerSpaceFolderPlaceSchema,
     }),
     defineOp({
         operation: 'path-resolve',
@@ -1250,7 +1261,11 @@ export function backendWorkspaceBody(operation: BackendWorkspaceOperation): Back
 }
 
 export function isBackendWorkspaceSpaceFolderOperation(operation: BackendWorkspaceOperation): boolean {
-    return operation === 'space-folders-discover' || operation === 'space-folders-attach';
+    return (
+        operation === 'space-folders-discover' ||
+        operation === 'space-folders-attach' ||
+        operation === 'space-folders-place'
+    );
 }
 
 export function backendWorkspaceMaxBodyBytes(operation: BackendWorkspaceOperation): number {

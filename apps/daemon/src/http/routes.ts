@@ -37,6 +37,7 @@ import {
 } from '../actor';
 import { contentDisposition, servedMediaType } from '../attachments/names';
 import { workerStoreFor } from '../backend/client';
+import { folderLinksOf, folderSetupState, realPath } from '../backend/worker/folderSetup';
 import { WorkerStore } from '../backend/worker/store';
 import { executeCommandAsync, waitsForAgent } from '../commands';
 import {
@@ -77,6 +78,7 @@ import { previewFolderRemoval, projectsInfo, requireProject } from '../domain/pr
 import { projectSnapshot, rootSnapshot } from '../domain/snapshots';
 import { workflowRunDetail, workflowRunsPage } from '../domain/workflowRuns';
 import { workspaceRemoval } from '../domain/workspaceRemoval';
+import { isBeingCloned } from '../domain/workspaces';
 import { projectWorktrees } from '../domain/worktrees';
 import { CommandError, conflict, invalid, notFound, unavailable } from '../errors';
 import { GitAvatarCache } from '../git/avatar';
@@ -224,7 +226,11 @@ const gitDiscardBody = z.object({
 });
 
 /** The body of `POST /v1/git/clone` (`GitCloneRequest`): what is wrong with the address or the folder is the clone's to say, as an event of the stream. */
-const gitCloneBody = z.object({ url: z.string().max(4096), path: z.string().max(4096) });
+const gitCloneBody = z.object({
+    url: z.string().max(4096),
+    path: z.string().max(4096),
+    moveAside: z.literal(true).optional(),
+});
 
 /** The place of a remote action, with an optional expected head for push. */
 const gitRemoteBody = z.object({ folderId: z.string(), workspaceId: z.string().optional() });
@@ -683,7 +689,13 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'GET',
             pattern: /^\/v1\/projects\/info$/,
             handle: async (request, url) =>
-                json(await projectsInfo(store, url.searchParams.get('project') ?? undefined, actorOf(request))),
+                json(
+                    await projectsInfo(store, url.searchParams.get('project') ?? undefined, actorOf(request), id => {
+                        const links = folderLinksOf(services.config.dataDir, id);
+                        return (path, isRepository) =>
+                            folderSetupState(links.get(realPath(path)), path, isRepository, isBeingCloned(store, path));
+                    })
+                ),
         },
         {
             method: 'GET',

@@ -43,7 +43,7 @@ export class BackendAccess {
     async spacesOf(tx: BackendTransaction, userId: string): Promise<BackendSpace[]> {
         return (
             (await tx.all(
-                `SELECT spaces.id, spaces."teamId", spaces.name, spaces."archivedAt",
+                `SELECT spaces.id, spaces."teamId", spaces.name,
                     (ps."spaceId" IS NOT NULL) AS personal,
                     si."updatedAt" AS "iconUpdatedAt"
                  FROM spaces
@@ -56,7 +56,6 @@ export class BackendAccess {
             id: space.id,
             teamId: space.teamId,
             name: space.name,
-            archivedAt: space.archivedAt == null ? null : databaseNumber(space.archivedAt),
             ...(Boolean(space.personal) && { personal: true }),
             ...(space.iconUpdatedAt != null && { iconUpdatedAt: databaseNumber(space.iconUpdatedAt) }),
         }));

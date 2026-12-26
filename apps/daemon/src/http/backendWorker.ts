@@ -1,8 +1,13 @@
-import { workerSpaceFolderAttachSchema, workerSpaceFolderDiscoverySchema } from '@clowdy/protocol';
+import {
+    workerSpaceFolderAttachSchema,
+    workerSpaceFolderDiscoverySchema,
+    workerSpaceFolderPlaceSchema,
+} from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { assertMachineOwner, requestActor } from '../actor';
 import { BackendPhysicalClientTrust, workerStoreFor } from '../backend/client';
+import { releaseDeletedSpaces } from '../backend/worker/deletedSpaces';
 import { pairWithBackend } from '../backend/worker/pair';
 import { WorkerSpaceFolders } from '../backend/worker/spaceFolders';
 import { getProject } from '../db/projects';
@@ -98,6 +103,17 @@ export function backendWorkerRoutes(context: RouteContext): Route[] {
             },
         },
         {
+            method: 'POST',
+            pattern: /^\/v1\/backend-worker\/space-folders\/place$/,
+            handle: async request => {
+                const input = await readJson(request, workerSpaceFolderPlaceSchema);
+                const folders = spaceFolders(request, input);
+                if (folders instanceof Response) return folders;
+                const result = await folders.place(input, request.signal);
+                return Response.json(result, { headers: { 'cache-control': 'no-store' } });
+            },
+        },
+        {
             method: 'GET',
             pattern: /^\/v1\/backend-worker\/client-trust\/([^/]+)$/,
             localOnly: true,
@@ -162,6 +178,15 @@ export function backendWorkerRoutes(context: RouteContext): Route[] {
                 workerStore().removeMembership(backendId);
 
                 return json({ ok: true });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/backend-worker\/links\/verify$/,
+            handle: async () => {
+                await releaseDeletedSpaces(workerStore());
+
+                return json(state());
             },
         },
         {

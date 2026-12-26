@@ -6,6 +6,7 @@ import { type ActorContext, getChatOwner } from '../../actor';
 import { getChat } from '../../db/chats';
 import { resolvePlace } from '../../domain/places';
 import { requireProject } from '../../domain/projects';
+import { reserveClone } from '../../domain/workspaces';
 import { isGitHubComRemote, parseRemote } from '../../git/githubRemote';
 import { GitHubGitTransport } from '../../github/gitTransport';
 import { inheritedEnv } from '../../process/env';
@@ -281,7 +282,8 @@ export function workerGitResolver(
                                 credentialDirectory,
                                 signal,
                             });
-                        }
+                        },
+                        path => reserveClone(services.store, path)
                     ).prepare({
                         backendId: scope.backendId,
                         spaceId: scope.spaceId,

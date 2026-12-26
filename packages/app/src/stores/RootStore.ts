@@ -4,6 +4,7 @@ import {
     chatIdFromReadTargetKey,
     MAX_CHAT_READ_ENTRIES,
     NO_PROJECT_ICON,
+    placeInOrder,
     resolveSpaceAutopilotProfiles,
 } from '@clowdy/protocol';
 import {
@@ -28,12 +29,12 @@ import {
     TransportError,
 } from '../daemon/transport';
 import { chatOfRun, resolveSelection, visibleChats } from '../features/agents/agentTree';
-import { prepareRemoteSpace, prepareSpaceForMachine } from '../features/backends/backendActions';
+import { discardSpace, prepareRemoteSpace, prepareSpaceForMachine } from '../features/backends/backendActions';
 import { onProvisionalRenamed, watchOutboxes } from '../features/backends/backendOutbox';
 import { accountOf, BackendRequestError } from '../features/backends/backendsStore';
 import { isConnected, localPlatform } from '../features/backends/backendsView';
 import { createCloudWebAuth } from '../features/backends/cloudWebAuth';
-import { deviceOrder } from '../features/backends/deviceOrder';
+import { DeviceOrder, deviceOrder } from '../features/backends/deviceOrder';
 import { watchPersonalSpace } from '../features/backends/personalSpace';
 import {
     flattenSharedReads,
@@ -99,6 +100,7 @@ import type {
     BackendMachinePlatform,
     BackendSpace,
     BackendSpaceEnsureResult,
+    BackendSpaceOrderInput,
     Chat,
     ChatId,
     ChatReadState,
@@ -112,6 +114,8 @@ import type {
     ProjectUiOrderInput,
     WorkerBackendLink,
     WorkerSpaceFolderAttachRequest,
+    WorkerSpaceFolderPlaceRequest,
+    WorkerSpaceFolderPlaceResult,
     WorkspaceId,
     WorktreeStart,
 } from '@clowdy/protocol';
@@ -143,6 +147,8 @@ export const WAKE_DEBOUNCE_MS = 5000;
 export type WakeReason = 'resume' | 'online' | 'visible';
 const SELECTED_PROJECT_KEY = 'clowdy:selected-project';
 const SELECTED_ORG_PREFIX = 'clowdy:selected-organization:';
+const HIDDEN_SPACES_KEY = 'clowdy:hidden-spaces';
+const SPACE_ORDER_KEY = 'clowdy:space-order';
 
 export type RootPhase = 'loading' | 'ready' | 'unreachable';
 export type SyncStatus = 'connected' | 'reconnecting';
@@ -427,6 +433,17 @@ export class RootStore {
     #refreshNeedShared = false;
     /** The last good shared-space read of each remote connection, kept while a connection is only unreachable. */
     #sharedReads = new Map<string, SharedConnectionRead>();
+    /** The Spaces hidden on this device (`#spaceKeysOf`). */
+    readonly #hiddenSpaces = observable.set<string>();
+    readonly #spaceOrder: DeviceOrder;
+    #spaceOrderWrite = 0;
+    /** By backend, the order an account is asked to keep, until it answers: it shows over what the account says meanwhile. The next save waits for `sent`. */
+    readonly #pendingSpaceOrders = observable.map<string, { order: string[]; sent: Promise<unknown> }>(undefined, {
+        deep: false,
+    });
+    readonly #spaceOrderOffered = new Set<string>();
+    /** The linked Spaces the last read of the account missed, which this computer was asked to check. */
+    #missingSpaces = '';
     /** The navigation Project of each shared Space, kept while its name stays so its identity is stable across polls. */
     readonly #sharedProjects = new Map<string, Project>();
 
@@ -446,7 +463,7 @@ export class RootStore {
     get navigationProjects(): Project[] {
         const shared = this.sharedSpaces.map(choice => this.sharedProject(choice));
         if (this.organizations.length < 2 || !this.activeOrganizationId) {
-            return [...this.projects, ...shared];
+            return this.inSpaceOrder([...this.projects, ...shared]);
         }
         const activeOrg = this.activeOrganization;
         const scopedLocal = this.projects.filter(project => {
@@ -457,7 +474,196 @@ export class RootStore {
             }
             return Boolean(activeOrg?.personal) || !this.organizations.some(org => org.personal);
         });
-        return [...scopedLocal, ...shared];
+        return this.inSpaceOrder([...scopedLocal, ...shared]);
+    }
+
+    /**
+     * Personal first, then the Spaces as they were arranged on this device, where each account puts its own Spaces in the order it keeps for the person. So the order is the same on every
+     * device, and a Space that is only here, or in another account, stays between the ones it was put between.
+     */
+    inSpaceOrder(projects: readonly Project[]): Project[] {
+        const arranged = this.#spaceOrder.sort(
+            projects.filter(project => !project.personal),
+            project => this.#spaceKeysOf(project.id)
+        );
+        const places = new Map<string, { index: number; project: Project; position: number }[]>();
+        arranged.forEach((project, index) => {
+            const space = this.spaceForUiProject(project.id);
+            if (!space) return;
+            const position = this.#spacePosition(space);
+            places.set(space.backendId, [...(places.get(space.backendId) ?? []), { index, project, position }]);
+        });
+        for (const own of places.values()) {
+            const sorted = [...own].sort((a, b) => a.position - b.position || a.index - b.index);
+            own.forEach(({ index }, at) => {
+                arranged[index] = sorted[at]!.project;
+            });
+        }
+        return [...projects.filter(project => project.personal), ...arranged];
+    }
+
+    /** The place of a Space in its account's order, or past all of them when it has none. */
+    #spacePosition({ backendId, spaceId }: { backendId: string; spaceId: string }): number {
+        const pending = this.#pendingSpaceOrders.get(backendId)?.order.indexOf(spaceId) ?? -1;
+        if (pending >= 0) return pending;
+        return this.allBackendSpaces.get(`${backendId}:${spaceId}`)?.position ?? Number.MAX_SAFE_INTEGER;
+    }
+
+    /** By backend, the Spaces of the account among the projects, in the same order. */
+    #spacesByAccount(projectIds: readonly ProjectId[]): Map<string, string[]> {
+        const accounts = new Map<string, string[]>();
+        for (const id of projectIds) {
+            const space = this.spaceForUiProject(id);
+            if (space) accounts.set(space.backendId, [...(accounts.get(space.backendId) ?? []), space.spaceId]);
+        }
+        return accounts;
+    }
+
+    /**
+     * Puts the Spaces in the order given, at once: here, and in the account whose Spaces changed places, for the person's other devices. A Space that is not named keeps its place. An older
+     * backend keeps no order: the one of this device holds then. Answers what went wrong.
+     */
+    async reorderSpaces(projectIds: readonly ProjectId[]): Promise<string | undefined> {
+        const write = ++this.#spaceOrderWrite;
+        const arranged = this.#spaceOrder.order;
+        const shown = this.inSpaceOrder(projectIds.flatMap(id => this.projectById(id) ?? []));
+        const before = this.#spacesByAccount(shown.map(project => project.id));
+        const changed = [...this.#spacesByAccount(projectIds)].filter(
+            ([backendId, spaceIds]) => !sameJson(before.get(backendId), spaceIds)
+        );
+        const projects = this.projects.filter(project => !project.personal).map(project => project.id);
+        const localIds = projectIds.filter(id => projects.includes(id));
+        const localChanged = !sameJson(
+            projects.filter(id => localIds.includes(id)),
+            localIds
+        );
+
+        this.#spaceOrder.setOrder(projectIds.flatMap(id => this.#spaceKeysOf(id).map(primaryKey => ({ primaryKey }))));
+        const [local, ...saved] = await Promise.all([
+            localChanged ? this.reorderProjects(localIds) : undefined,
+            ...changed.map(([backendId, spaceIds]) => this.#saveSpaceOrder(backendId, spaceIds)),
+        ]);
+        if (local?.ok !== false && saved.every(Boolean)) return undefined;
+        // The Spaces may have been moved again meanwhile: that order stays.
+        if (write === this.#spaceOrderWrite) {
+            this.#spaceOrder.restore(arranged);
+            if (local?.ok) void this.reorderProjects(projects);
+        }
+        return local?.ok === false ? displayError(local.error) : m.desktop_space_order_failed();
+    }
+
+    /** Saves the order in the account, after the saves before it. Answers whether the order holds. */
+    async #saveSpaceOrder(backendId: string, spaceIds: string[]): Promise<boolean> {
+        const connection = this.#backends?.connectionOfBackend(backendId);
+        const read = connection && this.#sharedReads.get(connection.id);
+        if (!connection || !read) return true;
+        const before = this.#pendingSpaceOrders.get(backendId);
+        const current = before?.order ?? read.rawSpaces.filter(space => !space.personal).map(space => space.id);
+        const send = () => this.#sendSpaceOrder(connection.id, { spaceIds });
+        const sent = before ? before.sent.then(send, send) : send();
+        const pending = { order: placeInOrder(current, spaceIds), sent };
+        runInAction(() => this.#pendingSpaceOrders.set(backendId, pending));
+        const settle = () => {
+            if (this.#pendingSpaceOrders.get(backendId) === pending) this.#pendingSpaceOrders.delete(backendId);
+        };
+        try {
+            const spaces = await sent;
+            runInAction(() => {
+                this.#keepSpaces(connection.id, spaces);
+                settle();
+            });
+            return true;
+        } catch (error) {
+            runInAction(settle);
+            return error instanceof BackendRequestError && error.status === 404;
+        }
+    }
+
+    #sendSpaceOrder(connectionId: string, order: BackendSpaceOrderInput): Promise<BackendSpace[]> {
+        return this.#backends!.request<BackendSpace[]>(connectionId, 'PUT', '/v1/space-order', order);
+    }
+
+    /** Puts what an account answered about its Spaces in place of what was read last. A read on its way may be older, so its answer is dropped. */
+    #keepSpaces(connectionId: string, rawSpaces: BackendSpace[]): void {
+        const read = this.#sharedReads.get(connectionId);
+        if (!read || !this.#backends || this.disposed) return;
+        this.#sharedRead++;
+        const { connection, ...lists } = { ...read, rawSpaces };
+        this.#sharedReads = new Map(this.#sharedReads).set(connectionId, { connection, ...lists });
+        const account = accountOf(connection);
+        if (account) this.#backends.cache.save(account, SHARED_PART, lists satisfies SavedSharedRead);
+        this.#applySharedReadResult(flattenSharedReads(this.#backends, this.#sharedReads));
+    }
+
+    /** An account that keeps no order yet takes the one of this device, when it has several of its Spaces: the person arranged them here before accounts kept an order. */
+    #offerSpaceOrder(reads: ReadonlyMap<string, SharedConnectionRead>): void {
+        if (this.phase !== 'ready') return;
+        for (const { connection, rawSpaces } of reads.values()) {
+            const { backendId } = connection;
+            if (!backendId || this.#spaceOrderOffered.has(backendId)) continue;
+            if (rawSpaces.some(space => space.position !== undefined)) continue;
+            const mine = this.inSpaceOrder(this.projects).filter(project => !project.personal);
+            const spaceIds = this.#spacesByAccount(mine.map(project => project.id)).get(backendId) ?? [];
+            if (spaceIds.length < 2) continue;
+            this.#spaceOrderOffered.add(backendId);
+            void this.#sendSpaceOrder(connection.id, { spaceIds, onlyIfUnset: true }).then(
+                () => this.refreshSharedSpaces(true),
+                error => {
+                    // An older backend is asked again when the app starts next, one that was out of reach at the next read.
+                    if (!(error instanceof BackendRequestError && error.status === 404))
+                        this.#spaceOrderOffered.delete(backendId);
+                }
+            );
+        }
+    }
+
+    /** The Spaces the window lists: without those hidden on this device, except the one that is open. */
+    get shownProjects(): Project[] {
+        const shown = this.navigationProjects.filter(
+            project => project.id === this.selectedProjectId || !this.isSpaceHidden(project)
+        );
+        return shown.length > 0 ? shown : this.navigationProjects;
+    }
+
+    isSpaceHidden(project: Pick<Project, 'id' | 'personal'>): boolean {
+        return !project.personal && this.#spaceKeysOf(project.id).some(key => this.#hiddenSpaces.has(key));
+    }
+
+    /** Keeps the Space out of the lists on this device, or puts it back. Leaves a Space that is open for another one. */
+    setSpaceHidden(project: Pick<Project, 'id' | 'personal'>, hidden: boolean): void {
+        if (project.personal) return;
+        this.#readHiddenSpaces();
+        for (const key of this.#spaceKeysOf(project.id)) {
+            if (hidden) this.#hiddenSpaces.add(key);
+            else this.#hiddenSpaces.delete(key);
+        }
+        writeStored(this.#storage, HIDDEN_SPACES_KEY, [...this.#hiddenSpaces]);
+        if (!hidden || this.selectedProjectId !== project.id) return;
+        const next =
+            this.navigationProjects.find(other => other.id !== project.id && !this.isSpaceHidden(other)) ??
+            this.projects.find(other => other.personal);
+        if (next) this.selectProject(next.id);
+    }
+
+    /** Another window may have hidden a Space since this one started. */
+    #readHiddenSpaces(): void {
+        const stored = readStored(this.#storage, HIDDEN_SPACES_KEY);
+        if (Array.isArray(stored)) this.#hiddenSpaces.replace(stored.filter(key => typeof key === 'string'));
+    }
+
+    /** A Space hidden before it had a folder here is hidden under its project too, which is what is left once the Space is deleted. */
+    #keepHidden(): void {
+        for (const { projectId } of this.#backends?.worker.links ?? []) {
+            if (this.#hiddenSpaces.has(projectId)) continue;
+            const project = this.projects.find(({ id }) => id === projectId);
+            if (project && this.isSpaceHidden(project)) this.setSpaceHidden(project, true);
+        }
+    }
+
+    /** A Space is hidden and placed under its project here and under its ID in the account: that holds when it gets a folder here, and when it is deleted there. */
+    #spaceKeysOf(projectId: ProjectId): string[] {
+        const space = this.spaceForUiProject(projectId);
+        return [projectId, ...(space ? [JSON.stringify([space.backendId, space.spaceId])] : [])];
     }
 
     setWorktreeStart(value: WorktreeStart, expectedRevision?: number): void {
@@ -649,6 +855,9 @@ export class RootStore {
                             invitationConnections,
                         })
                     );
+                    this.#keepHidden();
+                    this.#checkMissingSpaces(reads);
+                    this.#offerSpaceOrder(reads);
                     if (!this.primarySession) this.retryOfflineEnrolledDaemons(false);
                 }
             })
@@ -663,6 +872,23 @@ export class RootStore {
             });
         this.#sharedReading = pending;
         return pending;
+    }
+
+    /** A Space linked here that its account no longer lists was deleted, or is out of reach: this computer finds out which, once for each set of them. */
+    #checkMissingSpaces(reads: ReadonlyMap<string, SharedConnectionRead>): void {
+        const missing = (this.#backends?.worker.links ?? [])
+            .filter(link =>
+                [...reads.values()].some(
+                    ({ connection, rawSpaces }) =>
+                        connection.backendId === link.backendId && !rawSpaces.some(space => space.id === link.spaceId)
+                )
+            )
+            .map(link => `${link.backendId}:${link.spaceId}`)
+            .sort()
+            .join();
+        if (missing === this.#missingSpaces) return;
+        this.#missingSpaces = missing;
+        if (missing) void this.#backends?.verifyLinks();
     }
 
     /** Debounces every automatic directory and shared-Space trigger into one read at a time. */
@@ -925,7 +1151,7 @@ export class RootStore {
                 return;
             }
             this.selectedProjectId = null;
-            const first = this.navigationProjects[0];
+            const first = this.shownProjects[0];
             if (first) this.selectProject(first.id, { instant: true });
         } else if (
             this.phase === 'ready' &&
@@ -936,7 +1162,8 @@ export class RootStore {
         ) {
             const stored = readSelectedProject(this.#storage);
             const restored = stored && this.sharedSpaces.find(choice => keyOf(choice) === stored.projectId);
-            this.selectProject(keyOf(restored ?? this.sharedSpaces[0]), { instant: true });
+            const shown = this.sharedSpaces.find(choice => !this.isSpaceHidden(this.sharedProject(choice)));
+            this.selectProject(keyOf(restored ?? shown ?? this.sharedSpaces[0]), { instant: true });
         }
     }
 
@@ -954,12 +1181,12 @@ export class RootStore {
         ) {
             this.selectedProjectId = null;
             this.#pendingSelection = null;
-            const first = this.navigationProjects[0];
+            const first = this.shownProjects[0];
             if (first) this.selectProject(first.id, { instant: true });
         }
     }
 
-    /** Records directory Spaces (including archived ones) so their uploaded icons resolve cleanly in Settings. */
+    /** Records directory Spaces so their uploaded icons resolve cleanly in Settings. */
     recordDirectorySpaces(backendId: string, spaces: readonly BackendSpace[]): void {
         if (!backendId) return;
         for (const space of spaces) {
@@ -1105,6 +1332,7 @@ export class RootStore {
     #forcedRetryAt = Number.NEGATIVE_INFINITY;
     readonly #syncedSpaceFolders = new Map<string, string>();
     readonly #attachingSpaceFolders = new Map<string, number>();
+    readonly #placingSpaceFolders = new Map<string, Promise<WorkerSpaceFolderPlaceResult>>();
     readonly #syncedSpaceIcons = new Set<string>();
     readonly #pendingReadUpdates = new Map<string, Record<string, string>>();
     readonly #draftSyncProjects = new Set<string>();
@@ -1182,6 +1410,8 @@ export class RootStore {
         this.#backends = backends;
         this.#hasEnrolledFactory = Boolean(createEnrolledTransport);
         this.#storage = storage;
+        this.#readHiddenSpaces();
+        this.#spaceOrder = new DeviceOrder(storage, SPACE_ORDER_KEY);
         this.#notify = notify;
         this.#activityEvent = activityEvent;
         this.daemons = new DaemonRegistry(transport, {
@@ -1918,7 +2148,8 @@ export class RootStore {
     clearPendingSelection(): void {
         this.#pendingSelection = null;
         this.selectedProjectId = null;
-        const next = this.projects.find(project => !project.personal) ?? this.navigationProjects[0];
+        const next =
+            this.projects.find(project => !project.personal && !this.isSpaceHidden(project)) ?? this.shownProjects[0];
         if (next) this.selectProject(next.id, { instant: true });
     }
 
@@ -2898,7 +3129,7 @@ export class RootStore {
             if (!hasPendingRemote && !this.selectedProjectId) {
                 const first =
                     (stored && this.navigationProjects.find(project => project.id === stored.projectId)) ??
-                    this.navigationProjects[0];
+                    this.shownProjects[0];
                 if (first) this.selectProject(first.id);
             }
             return;
@@ -2955,7 +3186,7 @@ export class RootStore {
             // Nothing remembered: the first project of the person's own, and the personal space when there is none.
             const first =
                 (stored && this.projects.find(project => project.id === stored.projectId)) ??
-                this.projects.find(project => !project.personal) ??
+                this.projects.find(project => !project.personal && !this.isSpaceHidden(project)) ??
                 this.projects[0];
 
             if (first) this.selectProject(first.id);
@@ -2980,24 +3211,49 @@ export class RootStore {
 
     /** An attachment consumes cloud identities; its local projection must not be published as a new catalog. */
     async attachSpaceFolders(input: WorkerSpaceFolderAttachRequest, daemonId = this.daemons.primaryId): Promise<void> {
+        await this.#changeSpaceFolders(input, daemonId, transport => transport.attachSpaceFolders(input));
+    }
+
+    /** Gives every folder of the Space a place on the device. The window and the Space that opens behind it ask for the same thing at once: one search answers both. */
+    placeSpaceFolders(
+        input: WorkerSpaceFolderPlaceRequest,
+        daemonId = this.daemons.primaryId
+    ): Promise<WorkerSpaceFolderPlaceResult> {
+        const key = JSON.stringify([daemonId, input]);
+        let running = this.#placingSpaceFolders.get(key);
+        if (!running) {
+            running = this.#changeSpaceFolders(input, daemonId, transport =>
+                transport.placeSpaceFolders(input)
+            ).finally(() => this.#placingSpaceFolders.delete(key));
+            this.#placingSpaceFolders.set(key, running);
+        }
+        return running;
+    }
+
+    async #changeSpaceFolders<T extends { projectId?: string }>(
+        input: Pick<WorkerSpaceFolderAttachRequest, 'backendId' | 'spaceId'>,
+        daemonId: string,
+        change: (transport: Transport) => Promise<T>
+    ): Promise<T> {
         if (daemonId !== this.daemons.primaryId) {
             const peer = this.enrolled.get(daemonId);
             if (!peer || this.daemons.entryOf(daemonId)?.status !== 'connected') {
                 throw new Error(m.desktop_settings_space_remote_unavailable());
             }
-            const attached = await peer.gatedTransport.attachSpaceFolders(input);
-            if (this.enrolled.get(daemonId) !== peer) return;
+            const changed = await change(peer.gatedTransport);
+            if (this.enrolled.get(daemonId) !== peer) return changed;
             await this.#resyncPeer(peer, { supersede: true });
-            const project = peer.projects.find(candidate => candidate.id === attached.projectId);
+            const project = peer.projects.find(candidate => candidate.id === changed.projectId);
             if (project && this.enrolled.get(daemonId) === peer) await this.#ensurePeerProjectLoaded(peer, project);
-            return;
+            return changed;
         }
         if (this.cloudOnly || !this.transport.isLocal) throw new Error('A local daemon is required');
         const key = JSON.stringify([input.backendId, input.spaceId]);
         this.#attachingSpaceFolders.set(key, (this.#attachingSpaceFolders.get(key) ?? 0) + 1);
         try {
-            await this.transport.attachSpaceFolders(input);
+            const changed = await change(this.transport);
             await this.refreshAttachedSpace();
+            return changed;
         } finally {
             for (const project of this.projects) {
                 const link = this.#backends?.linkOf(project.id);
@@ -3450,8 +3706,10 @@ export class RootStore {
         }
 
         const fields = input as { projectId?: string; chatId?: string; runId?: string; workspaceId?: string };
+        // A command that names no place (a setting, a new Space) is this computer's, whichever Space is open: one that is only in the account has no machine.
+        const placed = fields.projectId || fields.chatId || fields.runId || fields.workspaceId;
         const daemonId = this.resolveDaemonId({
-            daemonId: boundDaemonId,
+            daemonId: boundDaemonId ?? (placed || this.cloudOnly ? undefined : this.daemons.primaryId),
             projectId: fields.projectId,
             chatId: fields.chatId,
             runId: fields.runId,
@@ -3498,7 +3756,7 @@ export class RootStore {
      * With `select: false` the window stays where it is, for a project that is added long after the person asked for it (the end of a clone).
      */
     async addProject(
-        input: { name?: string; folders: string[] },
+        input: { name?: string; folders: string[]; teamId?: string },
         { select = true, daemonId }: { select?: boolean; daemonId?: string } = {}
     ): Promise<CommandResult<AddedProject>> {
         const enrolled = daemonId && daemonId !== LOCAL_DAEMON_ID ? parseEnrolledDaemonId(daemonId) : undefined;
@@ -3533,7 +3791,12 @@ export class RootStore {
                 try {
                     const name = input.name || input.folders[0]?.split(/[\\/]/).filter(Boolean).at(-1);
                     if (!name) throw new Error('Enter a Space name');
-                    remoteBackend = await prepareSpaceForMachine(this.#backends, enrolled.connectionId, name);
+                    remoteBackend = await prepareSpaceForMachine(
+                        this.#backends,
+                        enrolled.connectionId,
+                        name,
+                        input.teamId
+                    );
                 } catch (error) {
                     return {
                         ok: false,
@@ -3556,6 +3819,9 @@ export class RootStore {
                 },
                 peer.daemonId
             );
+            // An answer that never came says nothing about the project: it may be there, linked to the Space.
+            const unanswered = !remoteResult.ok && remoteResult.error.code === 'unavailable';
+            if (!unanswered) await this.#discardUnusedSpace(remoteBackend, remoteResult);
             if (!remoteResult.ok) return remoteResult;
             const { project, existing } = remoteResult.data as { project: Project; existing?: boolean };
             await this.#resyncPeer(peer).catch(() => undefined);
@@ -3588,8 +3854,25 @@ export class RootStore {
                 isConnected(remote)
             ) {
                 const name = input.name || known.name;
-                const linked = await prepareRemoteSpace(this.#backends, remote, name);
-                await this.transport.linkProjectToBackend(known.id, linked);
+                try {
+                    const linked = await prepareRemoteSpace(this.#backends, remote, name, input.teamId);
+                    try {
+                        await this.transport.linkProjectToBackend(known.id, linked);
+                    } catch (error) {
+                        await discardSpace(this.#backends, linked);
+                        throw error;
+                    }
+                } catch (error) {
+                    return {
+                        ok: false,
+                        requestId: 'unsent',
+                        error: {
+                            code: 'unavailable',
+                            message:
+                                error instanceof Error ? error.message : m.desktop_connections_backend_unavailable(),
+                        },
+                    };
+                }
                 await this.#backends.refreshWorker();
             }
             if (select) this.selectProject(known.id);
@@ -3601,7 +3884,7 @@ export class RootStore {
                 if (!name) throw new Error('Enter a Space name');
                 const remote = this.#backends.activeRemote;
                 if (!remote || !isConnected(remote)) throw new Error(m.desktop_connections_backend_unavailable());
-                backend = await prepareRemoteSpace(this.#backends, remote, name);
+                backend = await prepareRemoteSpace(this.#backends, remote, name, input.teamId);
             } catch (error) {
                 return {
                     ok: false,
@@ -3620,6 +3903,7 @@ export class RootStore {
             ...(input.folders.length > 0 && { folders: input.folders }),
         });
 
+        await this.#discardUnusedSpace(backend, result);
         if (!result.ok) return result;
 
         const { project, existing } = result.data as { project: Project; existing?: boolean };
@@ -3640,6 +3924,15 @@ export class RootStore {
         if (backend) void this.syncProjectFolders(project);
 
         return { ...result, data: { project, existing: existing === true } };
+    }
+
+    /** Takes away the cloud Space made for a project the daemon then did not add, or already had. */
+    async #discardUnusedSpace(
+        space: { backendId: string; spaceId: string } | undefined,
+        result: CommandResult
+    ): Promise<void> {
+        if (!space || !this.#backends) return;
+        if (!result.ok || (result.data as { existing?: boolean }).existing) await discardSpace(this.#backends, space);
     }
 
     /** Reconciles the local Space's folder names and portable `origin` git URLs with its linked backend. */

@@ -20,6 +20,14 @@ const press = async (name: string) => {
     await act(async () => button(name).click());
     await settle();
 };
+/** Opens the menu of a folder's row. */
+const folderMenu = async (name: string) => {
+    await act(async () =>
+        document.body.querySelector<HTMLButtonElement>(`button[aria-label="More actions for ${name}"]`)!.click()
+    );
+    await settle();
+    return [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+};
 const rows = () =>
     [...document.body.querySelectorAll('[data-folder-path]')].map(row => row.getAttribute('data-folder-path'));
 const type = (field: HTMLInputElement, value: string) =>
@@ -59,11 +67,8 @@ describe('Space folders', () => {
         await open({}, ['/work/extra']);
 
         expect(rows()).toEqual([EXISTING, '/work/extra']);
-        expect(
-            document.body.querySelector('[data-reveal-folder-actions] [aria-label="Rename folder: clowdy"]')
-        ).not.toBeNull();
-        expect(document.body.querySelector('[data-reveal-folder-actions] [aria-label="Remove extra"]')).not.toBeNull();
-        expect(button('Clone repository…')).toBeDefined();
+        expect((await folderMenu('extra')).map(item => item.textContent)).toEqual(['Rename', 'Remove…']);
+        expect(button('Add from Git…')).toBeDefined();
         expect(button('Save')).toBeUndefined();
     });
 
@@ -73,13 +78,13 @@ describe('Space folders', () => {
         vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([bounds] as unknown as DOMRectList);
         await open();
 
-        await act(async () => document.body.querySelector<HTMLButtonElement>('button[data-folder-rename]')!.click());
+        await act(async () => (await folderMenu('clowdy'))[0]!.click());
         await settle();
         type(document.body.querySelector<HTMLInputElement>('input[aria-label="Folder name"]')!, 'Source');
         await press('Save');
 
         expect(root.projectById(FIXTURE_EMPTY_PROJECT_ID)?.folders[0]?.settings?.name).toBe('Source');
-        expect(document.body.querySelector('button[aria-label="Rename folder: Source"]')).not.toBeNull();
+        expect(document.body.querySelector('button[aria-label="More actions for Source"]')).not.toBeNull();
         expect(Modal.opened).toHaveLength(1);
     });
 
@@ -120,14 +125,11 @@ describe('Space folders', () => {
         );
         (window as { desktop?: unknown }).desktop = { confirmSpaceFolderRemoval };
         await open({}, ['/work/extra']);
-        await act(async () =>
-            document.body.querySelector<HTMLButtonElement>('button[aria-label="Remove extra"]')!.click()
-        );
+        await act(async () => (await folderMenu('extra'))[1]!.click());
         await settle();
 
         expect(confirmSpaceFolderRemoval).toHaveBeenCalledExactlyOnceWith(
             expect.objectContaining({
-                type: 'edit',
                 projectId: FIXTURE_EMPTY_PROJECT_ID,
                 expectedFolders: expect.arrayContaining([expect.objectContaining({ path: '/work/extra' })]),
             })
@@ -168,7 +170,7 @@ describe('Space folders', () => {
 
         /** Starts the clone of `REPOSITORY` from the dialog and leaves it running. */
         const startClone = async () => {
-            await press('Clone repository…');
+            await press('Add from Git…');
             type(document.body.querySelector<HTMLInputElement>('input[aria-label="Repository URL"]')!, REPOSITORY);
             await settle(450);
             await press('Clone');
@@ -201,13 +203,11 @@ describe('Space folders', () => {
             expect(Modal.opened).toHaveLength(1);
         });
 
-        it('cancels a clone when its progress row is removed', async () => {
+        it('takes the row of a clone away when it is cancelled', async () => {
             const clone = pendingClone();
             await open({ cloneGit: clone.cloneGit });
             await startClone();
-            await act(async () =>
-                document.body.querySelector<HTMLButtonElement>('button[aria-label="Remove booking-api"]')!.click()
-            );
+            await act(async () => button('Cancel')!.click());
             await settle();
 
             expect(clone.signal()?.aborted).toBe(true);

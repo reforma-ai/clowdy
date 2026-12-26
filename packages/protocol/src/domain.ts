@@ -704,8 +704,20 @@ export interface ProjectFolderInfo {
     branch?: string;
     /** `branch` is a short commit hash, since HEAD points at a commit and not at a branch. */
     detached?: true;
+    /** The folder came with the Space and has nothing to work with here yet; absent once it does. */
+    setup?: FolderSetupState;
     /** How many chats work in this folder by choice (`Chat.folderId`): they go back to the main folder when the folder leaves the project. */
     chats: number;
+}
+
+/** What a Space folder still needs on this machine: a clone of its repository, or, without one, the user to say where its files are. */
+export interface FolderSetupState {
+    /** The repository to clone into the folder. */
+    cloneUrl?: string;
+    /** The folder has other files in it, which a clone has to move aside first (`GitCloneRequest.moveAside`). */
+    hasFiles?: true;
+    /** It is being cloned into the folder now, by whoever asked: nothing works in it until that ends. */
+    cloning?: true;
 }
 
 /** What `GET /v1/projects/info` reads of one workspace (a worktree a chat works in, or a new-chat page opened): whether it is there and the branch it has checked out now. */
@@ -718,36 +730,16 @@ export interface ProjectWorkspaceInfo {
     detached?: true;
 }
 
-/** A persistent Space member profile; it has no credentials or execution authority. */
-export interface AiMember {
-    id: string;
-    name: string;
-    role: string;
-    instructions: string;
-    archived?: boolean;
-}
-
 export interface TaskAssignee {
     id: string;
     name: string;
-    kind?: 'ai';
-    archived?: boolean;
 }
 
-export function localTaskAssignees(settings?: ProjectSettings): TaskAssignee[] {
-    return [
-        { id: LOCAL_TASK_ASSIGNEE_ID, name: 'Me' },
-        ...(settings?.aiMembers ?? []).map(({ id, name, archived }) => ({
-            id,
-            name,
-            kind: 'ai' as const,
-            ...(archived && { archived }),
-        })),
-    ];
+export function localTaskAssignees(): TaskAssignee[] {
+    return [{ id: LOCAL_TASK_ASSIGNEE_ID, name: 'Me' }];
 }
 
 export interface ProjectSettings {
-    aiMembers?: AiMember[];
     /** Concurrent runs for this project; the daemon also applies a global cap. */
     maxParallelRuns?: number;
     /** @deprecated Legacy space default; new chats use the app-wide or daemon default. */

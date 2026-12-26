@@ -312,8 +312,9 @@ export interface ComposerProps {
         /**
          * Wraps the making of the chat (`chat.create`) when the page has something to say of it as it runs: a choice of the folder's own branch is switched by the daemon first, which may take a
          * while and be refused. The wrapper runs `create` and hands back its result, and may show it as it goes; a refusal gives the message back to the box as for any other command.
+         * Nothing means the chat was not asked for and the wrapper said why: the message goes back to the box without another word.
          */
-        around?: (create: () => Promise<CommandResult>) => Promise<CommandResult>;
+        around?: (create: () => Promise<CommandResult>) => Promise<CommandResult | undefined>;
         waiting?: string;
         onStarted: (chatId: ChatId, draftKey?: string) => unknown;
         onOpenBoundChat?: (chatId: ChatId) => void;
@@ -1355,6 +1356,12 @@ export function Composer({
                 const targetDaemonId = daemonId && daemonId !== root.daemons?.primaryId ? daemonId : undefined;
                 const create = () => (targetDaemonId ? root.command(command, targetDaemonId) : root.command(command));
                 const created = await (start.around ? start.around(create) : create());
+                if (!created) {
+                    if (journal?.clearRefused?.() === false)
+                        toast.error({ message: m.desktop_conversation_could_not_save_the_pending_message() });
+                    await giveBack();
+                    return;
+                }
                 const fresh = (created.ok ? created.data : {}) as { chat?: Chat; workspaceOrderPath?: string };
 
                 if (!fresh.chat) {

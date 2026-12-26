@@ -1,18 +1,25 @@
 import { Button } from '@clowdy/components/Button';
+import { FormField } from '@clowdy/components/FormField';
+import { ListBoxItem } from '@clowdy/components/List';
+import { useModalContext } from '@clowdy/components/Modal';
+import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
+import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
+import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { CLOUD_BACKEND_NAME } from '../../bridge/backends';
 import { reasonOf } from '../remote/remoteActions';
-import { linkProjectToBackend, prepareRemoteSpace } from './backendActions';
+import { adminTeamsForConnection, discardSpace, linkProjectToBackend, prepareRemoteSpace } from './backendActions';
 import { type Backends, backends } from './backendsStore';
 import { connectionName, isConnected } from './backendsView';
 import { openCloudSignInDialog } from './RemoteControlDialogs';
 
-import type { BackendSpace } from '@clowdy/protocol';
+import type { BackendTeam } from '@clowdy/protocol';
+import type { BackendConnection } from '../../bridge/backends';
 
 function isLoopbackUrl(url: string): boolean {
     try {
@@ -57,31 +64,7 @@ export function spaceSyncStatus(store: Backends, projectId: string) {
     };
 }
 
-/** The name of the backend Space a link points at, once the backend answers; undefined until then. */
-function useSpaceName(connectionId: string | undefined, spaceId: string | undefined): string | undefined {
-    const [name, setName] = useState<string>();
-
-    useEffect(() => {
-        setName(undefined);
-
-        if (!connectionId || !spaceId) return;
-
-        let current = true;
-
-        backends.request<BackendSpace>(connectionId, 'GET', `/v1/spaces/${encodeURIComponent(spaceId)}`).then(
-            space => current && setName(space.name),
-            () => undefined
-        );
-
-        return () => {
-            current = false;
-        };
-    }, [connectionId, spaceId]);
-
-    return name;
-}
-
-/** The backend a Space syncs with, with the way back when it needs a sign-in or does not answer. */
+/** Why a Space does not sync with its backend, with the way back. Nothing while it syncs: there is nothing to do about it. */
 export const SpaceSyncRow = observer(function SpaceSyncRow({
     projectId,
     projectName,
@@ -91,32 +74,28 @@ export const SpaceSyncRow = observer(function SpaceSyncRow({
 }) {
     const [retrying, setRetrying] = useState(false);
     const [connecting, setConnecting] = useState(false);
+    const mountedRef = useRef(true);
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+        };
+    }, []);
     const { link, connection, isSyncedRemote, isAccountMismatch, needsSignIn, targetName } = spaceSyncStatus(
         backends,
         projectId
     );
     const active = backends.activeRemote;
     const canConnect =
-        !isSyncedRemote &&
-        !needsSignIn &&
-        !isAccountMismatch &&
-        (!link || !connection) &&
-        Boolean(active && isConnected(active));
-    const spaceName = useSpaceName(
-        isSyncedRemote ? connection?.id : undefined,
-        isSyncedRemote ? link?.spaceId : undefined
-    );
+        !needsSignIn && !isAccountMismatch && (!link || !connection) && Boolean(active && isConnected(active));
 
-    if (!backends.available) return null;
+    if (!backends.available || isSyncedRemote) return null;
 
     const signInHint = m.desktop_connections_sign_in_to_access_synced_space({ v0: targetName });
     const canRetry = connection?.status === 'unreachable' && !connection.ssh;
 
     const describe = () => {
-        if (isSyncedRemote)
-            return spaceName && spaceName !== projectName
-                ? m.desktop_connections_synced_as_v0_on_v1({ v0: spaceName, v1: targetName })
-                : m.desktop_connections_synced_with_v0_desc({ v0: targetName });
+        if (!link && backends.workerStatus === 'ready') return m.desktop_space_only_here_description();
 
         if (needsSignIn) return signInHint;
 
@@ -140,23 +119,60 @@ export const SpaceSyncRow = observer(function SpaceSyncRow({
         }
     };
 
+    const connectToTeam = async (connection: BackendConnection, teamId?: string) => {
+        const current = spaceSyncStatus(backends, projectId);
+        const currentActive = backends.activeRemote;
+        if (
+            current.isSyncedRemote ||
+            current.needsSignIn ||
+            current.isAccountMismatch ||
+            (current.link && current.connection) ||
+            !currentActive ||
+            !isConnected(currentActive) ||
+            currentActive.id !== connection.id ||
+            currentActive.backendId !== connection.backendId
+        ) {
+            throw new Error(m.desktop_connections_backend_unavailable());
+        }
+        const prepared = await prepareRemoteSpace(backends, currentActive, projectName, teamId);
+        const result = await linkProjectToBackend(backends, projectId, {
+            connection: currentActive,
+            space: { id: prepared.spaceId },
+        });
+
+        if (!result.ok) {
+            await discardSpace(backends, prepared);
+            throw new Error(result.message);
+        }
+    };
+
     const connect = async () => {
         if (!active || !isConnected(active) || connecting) return;
 
         setConnecting(true);
 
         try {
-            const prepared = await prepareRemoteSpace(backends, active, projectName);
-            const result = await linkProjectToBackend(backends, projectId, {
-                connection: active,
-                space: { id: prepared.spaceId },
-            });
-
-            if (!result.ok) toast.error({ message: result.message });
+            const adminTeams = await adminTeamsForConnection(backends, active);
+            if (!mountedRef.current) return;
+            if (adminTeams.length > 1) {
+                setConnecting(false);
+                openFormDialog({
+                    width: 420,
+                    component: (
+                        <ConnectSpaceOrganizationDialog
+                            projectName={projectName}
+                            teams={adminTeams}
+                            onConfirm={teamId => connectToTeam(active, teamId)}
+                        />
+                    ),
+                });
+                return;
+            }
+            await connectToTeam(active, adminTeams[0]?.id);
         } catch (error) {
             toast.error({ message: reasonOf(error) });
         } finally {
-            setConnecting(false);
+            if (mountedRef.current) setConnecting(false);
         }
     };
 
@@ -185,21 +201,62 @@ export const SpaceSyncRow = observer(function SpaceSyncRow({
     );
 });
 
-/** Standalone `Space` card used for the Personal Space, which has no Name row. */
-export const SpaceBackendSection = observer(function SpaceBackendSection({
-    projectId,
+function ConnectSpaceOrganizationDialog({
     projectName,
+    teams,
+    onConfirm,
 }: {
-    projectId: string;
     projectName: string;
+    teams: readonly BackendTeam[];
+    onConfirm: (teamId: string) => Promise<void>;
 }) {
-    if (!backends.available) return null;
+    const { modal } = useModalContext();
+    const [selectedTeamId, setSelectedTeamId] = useState(
+        () => teams.find(team => team.name === 'Personal')?.id ?? teams[0]!.id
+    );
+    const [pending, setPending] = useState(false);
+
+    const submit = async () => {
+        if (pending) return;
+        setPending(true);
+        try {
+            await onConfirm(selectedTeamId);
+            modal.cancel();
+        } catch (error) {
+            toast.error({ message: reasonOf(error) });
+            setPending(false);
+        }
+    };
 
     return (
-        <SettingsLayout.Section title="Space">
-            <SettingsLayout.Card>
-                <SpaceSyncRow projectId={projectId} projectName={projectName} />
-            </SettingsLayout.Card>
-        </SettingsLayout.Section>
+        <DialogLayout
+            title={m.desktop_connections_sync_with_v0({ v0: projectName })}
+            onSubmit={() => void submit()}
+            actions={
+                <Button type="submit" color="contrast" isPending={pending}>
+                    {m.desktop_connections_connect()}
+                </Button>
+            }
+        >
+            <Text color="secondary">{m.desktop_space_connect_choose_organization()}</Text>
+            <FormField layout="vertical">
+                <FormField.Label>{m.desktop_space_organization_label()}</FormField.Label>
+                <Select
+                    aria-label={m.desktop_space_organization_label()}
+                    selectedKey={selectedTeamId}
+                    items={teams}
+                    isDisabled={pending}
+                    onSelectionChange={(key: unknown) => {
+                        if (typeof key === 'string') setSelectedTeamId(key);
+                    }}
+                >
+                    {team => (
+                        <ListBoxItem id={team.id} textValue={team.name}>
+                            {team.name}
+                        </ListBoxItem>
+                    )}
+                </Select>
+            </FormField>
+        </DialogLayout>
     );
-});
+}

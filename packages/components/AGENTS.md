@@ -56,7 +56,7 @@ Lists, menus, overlays
 - `Popover`, `PopoverTrigger`, `PopoverScroll`; `useContextMenu` (right click, `openAt`), `useRowContextMenu` (rows of a list, ContextMenu key and Shift+F10), `installLongPressContextMenu`.
 - `Tooltip`, `TooltipTrigger`, `TooltipContent`.
 - `Modal` — `Modal.create(options)`: a dialog named by its title (`useModalTitleId`, `ariaLabel`), Tab held inside while it has a backdrop, `setDismissable(false)` while work runs. `Dialog` is the declarative form; `useModalContext`.
-- `modals` — `openFormDialog` (the app's form-dialog defaults), `DialogLayout` (title, description, body, actions), `openConfirmModal` and `ConfirmModalContent` (`isConfirmDisabled`, not dismissible while pending), `confirmDiscardChanges`, `Z_INDEX`.
+- `modals` — `openFormDialog` (the app's form-dialog defaults), `DialogLayout` (title, description, body, actions), `openConfirmModal` and `ConfirmModalContent` (`isConfirmDisabled`, not dismissible while pending), `ConfirmTextField` (type a name to confirm), `confirmDiscardChanges`, `Z_INDEX`.
 - `Lightbox` — image preview. `Toast` — `toast.show/.success/.error/.info/.warning`, `toast.progress({title, total})` (persistent progress toast with `update(value)` and `close()`), `ToastRegion`.
 
 Feedback and status

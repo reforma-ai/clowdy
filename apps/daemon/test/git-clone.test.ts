@@ -9,10 +9,11 @@ import {
     rmSync,
     writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 import { CommandError } from '../src/errors';
 import { CloneOutput, GitClone, repositoryName } from '../src/git/clone';
+import { cloneThrough } from '../src/git/cloneThrough';
 import { isolated } from './gitRepos';
 import { cleanTempDirs, git, makeRepo, REAL_GIT, startHarness, tempDir, waitFor } from './helpers';
 
@@ -210,6 +211,36 @@ describe('CloneOutput', () => {
     });
 });
 
+describe('cloneThrough', () => {
+    test('moves the repository in when it is done, keeps other files, and clears what a killed clone left', async () => {
+        const folder = tempDir('git-clone');
+        mkdirSync(join(folder, '.clowdy-clone-old'));
+        writeFileSync(join(folder, '.DS_Store'), '');
+
+        await cloneThrough(folder, async temporary => {
+            expect(readdirSync(folder)).toEqual([basename(temporary)]);
+            mkdirSync(join(temporary, '.git'));
+            writeFileSync(join(temporary, 'a.txt'), 'a');
+            writeFileSync(join(folder, 'mine.txt'), 'mine');
+        });
+
+        expect(readdirSync(folder).sort()).toEqual(['.git', 'a.txt', 'mine.txt']);
+    });
+
+    test('gives up when a file of the repository was made meanwhile, and touches nothing', async () => {
+        const folder = tempDir('git-clone');
+        const clone = cloneThrough(folder, async temporary => {
+            mkdirSync(join(temporary, '.git'));
+            writeFileSync(join(temporary, 'a.txt'), 'theirs');
+            writeFileSync(join(folder, 'a.txt'), 'mine');
+        });
+
+        await expect(clone).rejects.toMatchObject({ code: 'conflict' });
+        expect(readdirSync(folder)).toEqual(['a.txt']);
+        expect(readFileSync(join(folder, 'a.txt'), 'utf8')).toBe('mine');
+    });
+});
+
 describe('GET /v1/git/clone-target', () => {
     const repo = 'file:///srv/git/repo.git';
 
@@ -402,6 +433,44 @@ describe('POST /v1/git/clone', () => {
         expect(readFileSync(join(dir, 'file.txt'), 'utf8')).toBe('f');
     });
 
+    test('moves the files of a folder aside when asked, puts them back when the clone fails, and never moves a repository', async () => {
+        const h = await start();
+        const dir = realpathSync(tempDir('git-clone'));
+        const full = join(dir, 'full');
+        const send = async (url: string) => {
+            const body = JSON.stringify({ url, path: full, moveAside: true });
+            return last(eventsOf(await (await h.fetch('/v1/git/clone', { method: 'POST', body })).text()));
+        };
+
+        mkdirSync(full);
+        writeFileSync(join(full, 'x.txt'), 'x');
+
+        expect(await send(join(dir, 'nowhere'))).toMatchObject({ type: 'error' });
+        expect(readdirSync(dir)).toEqual(['full']);
+        expect(readdirSync(full)).toEqual(['x.txt']);
+
+        expect(await send(origin())).toMatchObject({ type: 'result' });
+        expect(readdirSync(dir).sort()).toEqual(['full', 'full-old']);
+        expect(readdirSync(join(dir, 'full-old'))).toEqual(['x.txt']);
+
+        // A folder that holds the folder of a Space keeps its place.
+        const outer = join(dir, 'outer');
+        mkdirSync(join(outer, 'inner'), { recursive: true });
+        h.ok('project.add', { name: 'Inner', folders: [join(outer, 'inner')] });
+        const body = JSON.stringify({ url: origin(), path: outer, moveAside: true });
+        expect(last(eventsOf(await (await h.fetch('/v1/git/clone', { method: 'POST', body })).text()))).toEqual({
+            type: 'error',
+            status: 409,
+            message: `${outer} can't be moved: ${join(outer, 'inner')} is in it`,
+        });
+
+        expect(await send(origin())).toEqual({
+            type: 'error',
+            status: 409,
+            message: `${full} is already a repository`,
+        });
+    });
+
     test('refuses an address that starts with a dash, has a control character, is blank, is the ext transport or is not a full address, and a path that is not absolute', async () => {
         const h = await start();
         const dir = tempDir('git-clone');
@@ -507,7 +576,11 @@ describe('POST /v1/git/clone', () => {
             response.catch(() => undefined);
 
             await waitFor(() => existsSync(hold.started), 'the clone to reach the remote');
-            await waitFor(() => existsSync(join(path, '.git')), 'git to have made the repository');
+            await waitFor(
+                () => existsSync(path) && readdirSync(path).some(name => existsSync(join(path, name, '.git'))),
+                'git to have made the repository'
+            );
+            expect(existsSync(join(path, '.git'))).toBe(false);
 
             return { h, hold, close: () => closing.abort(), response };
         }
@@ -517,6 +590,31 @@ describe('POST /v1/git/clone', () => {
 
             await waitFor(() => !alive(pid), 'the remote side of the clone to be gone');
         };
+
+        test('lets no agent start in the folder until it ends', async () => {
+            const path = join(realpathSync(tempDir('git-clone')), 'app');
+            mkdirSync(path);
+            const { h, hold, response, close } = await running(path);
+            const project = h.ok('project.add', { name: 'App', folders: [path] }).project;
+            const { chat } = h.ok('chat.create', { projectId: project.id });
+            const send = () => h.send('chat.send', { chatId: chat.id, text: 'hello' });
+
+            try {
+                expect(send()).toMatchObject({ ok: false, error: { code: 'conflict' } });
+            } finally {
+                close();
+                hold.release();
+                await response.catch(() => undefined);
+            }
+
+            await waitFor(() => h.daemon.services.gitClone.activePaths.length === 0, 'the clone to be gone');
+            expect(readdirSync(path)).toEqual([]);
+            expect(send()).toMatchObject({ ok: true });
+            // And the other way round: an agent works there now, so nothing is cloned over it.
+            expect(await clone(h, `file://${origin()}`, path)).toEqual([
+                { type: 'error', status: 409, message: `An agent is working in ${path}. Stop it first` },
+            ]);
+        });
 
         test('refuses to trash a space folder with a clone running inside it', async () => {
             const dir = tempDir('git-clone');
@@ -664,7 +762,7 @@ withScripts('what git is run with', () => {
                 '--no-recurse-submodules',
                 '--',
                 `file://${bare}`,
-                path,
+                expect.stringContaining(join(path, '.clowdy-clone-')),
             ],
         ]);
 
@@ -797,6 +895,15 @@ withScripts('what git is run with', () => {
             await cancelled(leaves, given);
 
             expect(readdirSync(given)).toEqual([]);
+        });
+
+        test('is told apart from what somebody else put in the empty folder', async () => {
+            const given = join(tempDir('git-clone'), 'given');
+
+            mkdirSync(given);
+            await cancelled(leaves, given, () => writeFileSync(join(given, 'notes.md'), 'mine'));
+
+            expect(readdirSync(given)).toEqual(['notes.md']);
         });
 
         test('leaves what somebody else put in the empty folder, when git left nothing of its own', async () => {

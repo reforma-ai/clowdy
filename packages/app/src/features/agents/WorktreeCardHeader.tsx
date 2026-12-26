@@ -1,5 +1,6 @@
 import { RowActionButton, RowControls } from '@clowdy/components/List';
 import { Popover, useRowContextMenu } from '@clowdy/components/Popover';
+import { Spinner } from '@clowdy/components/Spinner';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { Archive, EditPen, Folder, NewChat, Terminal, WorktreeFolder } from '@clowdy/icons/14';
@@ -14,6 +15,8 @@ import { ProjectProvider, ProjectUiProvider, useProjectState, useProjectUi, useR
 import { gitFactsOf, gitStatusComparison } from '../changes/gitFacts';
 import { openInFiles } from '../files/openInFiles';
 import { OpenWithMenu, useFolderGit, useFolderRepair } from '../openWith';
+import { spaceClones } from '../spaceFolders/spaceClones';
+import { useFolderSetupState } from '../spaceFolders/useFolderSetupState';
 import { openInTerminal } from '../terminal/openInTerminal';
 import { terminalsStoreOf, useBusyTerminalCount } from '../terminal/useTerminalsStore';
 import { worktreeCache } from '../worktrees/worktreeCache';
@@ -103,6 +106,11 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
     const ui = useProjectUi();
     const contextTransport = usePlaceTransport({ projectId: project.id });
     const cardTransport = card.transport ?? contextTransport;
+    // A folder of another device is set up in the folders window, and says nothing of what is missing here.
+    const ownFolderId = card.main && cardTransport.isLocal ? card.folder.id : undefined;
+    const setupState = useFolderSetupState(cardTransport, project.id, ownFolderId);
+    const isCloning =
+        ownFolderId !== undefined && (spaceClones.isRunning(project.id, ownFolderId) || Boolean(setupState?.cloning));
     const [archiveOpen, setArchiveOpen] = useState(false);
     const [aheadMenuOpen, setAheadMenuOpen] = useState(false);
     const rowRef = useRef<HTMLDivElement>(null);
@@ -251,10 +259,24 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
         <GroupHeader
             ref={rowRef}
             id={id ?? card.key}
-            text={title}
+            text={
+                isCloning
+                    ? m.desktop_space_folders_open_cloning({ name: title })
+                    : setupState
+                      ? m.desktop_space_folders_open_setup({ name: title })
+                      : title
+            }
             collapsed={collapsed}
             onToggle={onToggle}
-            icon={card.main ? <Folder aria-hidden="true" /> : <WorktreeFolder aria-hidden="true" />}
+            icon={
+                isCloning ? (
+                    <Spinner size="xxs" aria-hidden="true" />
+                ) : card.main ? (
+                    <Folder aria-hidden="true" />
+                ) : (
+                    <WorktreeFolder aria-hidden="true" />
+                )
+            }
             name={
                 <span
                     className={styles.worktreeTitle}
@@ -278,6 +300,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
             data-collapsed={collapsed || undefined}
             className={styles.worktreeHeader}
             data-missing={card.missing || undefined}
+            data-setup={Boolean(setupState || isCloning) || undefined}
             data-pending={card.pending || undefined}
             data-open={contextMenu.isOpen || archiveOpen || aheadMenuOpen || undefined}
             onContextMenu={openContextMenu}

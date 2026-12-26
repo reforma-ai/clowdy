@@ -128,7 +128,8 @@ A monorepo, frontend and backend in separate repositories, or a dozen unrelated 
 
 - **Spaces:** Group related conversations, tasks, documents and repositories. Switch projects without interrupting agents already at work.
 - **Folders:** Add, clone, remove or reorder folders together in the space's folder editor. Manage each repository's branches and worktrees independently.
-- **Set up a shared Space on a device (awaiting integration):** Open **Edit folders** to choose this computer or an enrolled device and locate, connect, or clone each folder in one list. Shared tasks stay available during setup. New users can learn how Spaces work and create their first one from Personal.
+- **Delete or hide a Space (awaiting integration):** Deleting erases a Space with its tasks, attachments, notes and settings for everyone, after you type its name. Chats and files stay on each device. Hiding only takes a Space out of the sidebar and menus of one device.
+- **Shared Spaces on a new device (awaiting integration):** Open the Space and start working. Clowdy links the folders it finds on this computer and prepares a place for each of the others, which stay yellow in the sidebar until they have files. In **Edit folders** you choose this computer or an enrolled device, locate a folder that is somewhere else, and clone the missing repositories in the background. New users can learn how Spaces work and create their first one from Personal.
 - **Commands and links:** Keep commands, preview servers, and links for a repository. Add scripts from `package.json` in Info and configure commands to ask for arguments before starting.
 - **Worktree groups:** Chats are grouped by the folder and worktree they run in. Select a group heading to see its path, open Files or Terminal, browse archived chats, and manage that checkout even if it has no active chats. The worktree menu can save a custom name for the sidebar on this device (awaiting integration). Use the chevron to fold the group. By default, the side panel remembers whether it's open and which tab you're using for each checkout. Leave Files open in one worktree and Changes in another, or remember the panel by Space, by chat or across the app.
 - **Worktree setup and cleanup:** When Clowdy creates a worktree, it can copy local files such as `.env` and run setup commands such as `bun install`. Share these defaults in your repository. Remove worktrees from Settings or let Clowdy clean them up once their changes are merged, their checkouts are clean, and their chats have been archived long enough. [Configure worktree setup](./docs/worktree-setup.md).
@@ -156,7 +157,7 @@ Clowdy records every call and shows workflow activity in chat. If the daemon res
 
 The shared task board makes the task-driven process visible and editable for both you and your agents.
 
-Follow a Kanban board or filtered list, assign work to people or AI members, set priorities and estimates, and attach files to tasks. Agents claim, update, and complete tasks in independent chats with optional worktrees using `clowdy task`.
+Follow a Kanban board or filtered list, assign work to people, set priorities and estimates, and attach files to tasks. Agents claim, update, and complete tasks in independent chats with optional worktrees using `clowdy task`.
 
 The Docs view keeps research, plans and specifications beside the work. Clowdy integrates with Briefback and recognizes Spec Kit, OpenSpec and Kiro documents.
 

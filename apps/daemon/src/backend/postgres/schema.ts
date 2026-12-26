@@ -396,16 +396,6 @@ CREATE TABLE "social_handoffs" (
     "expiresAt" BIGINT NOT NULL
 );
 
-CREATE TABLE "space_ai_members" (
-    "spaceId" TEXT COLLATE "C" NOT NULL,
-    "id" TEXT COLLATE "C" NOT NULL,
-    "name" TEXT COLLATE "C" NOT NULL,
-    "role" TEXT COLLATE "C" NOT NULL,
-    "instructions" TEXT COLLATE "C" NOT NULL,
-    "archived" BIGINT NOT NULL DEFAULT 0,
-    PRIMARY KEY("spaceId","id")
-);
-
 CREATE TABLE "space_folders" (
     "id" TEXT COLLATE "C" PRIMARY KEY,
     "spaceId" TEXT COLLATE "C" NOT NULL,
@@ -425,12 +415,6 @@ CREATE TABLE "spaces" (
     "teamId" TEXT COLLATE "C" NOT NULL,
     "name" TEXT COLLATE "C" NOT NULL,
     "archivedAt" BIGINT
-);
-
-CREATE TABLE "task_ai_assignees" (
-    "taskId" TEXT COLLATE "C" PRIMARY KEY,
-    "spaceId" TEXT COLLATE "C" NOT NULL,
-    "memberId" TEXT COLLATE "C" NOT NULL
 );
 
 CREATE TABLE "task_archive" (
@@ -701,17 +685,11 @@ ALTER TABLE "social_flows" ADD FOREIGN KEY ("userId") REFERENCES "users"("id") D
 
 ALTER TABLE "social_handoffs" ADD FOREIGN KEY ("userId") REFERENCES "users"("id") DEFERRABLE INITIALLY IMMEDIATE;
 
-ALTER TABLE "space_ai_members" ADD FOREIGN KEY ("spaceId") REFERENCES "spaces"("id") DEFERRABLE INITIALLY IMMEDIATE;
-
 ALTER TABLE "space_folders" ADD FOREIGN KEY ("spaceId") REFERENCES "spaces"("id") DEFERRABLE INITIALLY IMMEDIATE;
 
 ALTER TABLE "space_icons" ADD FOREIGN KEY ("spaceId") REFERENCES "spaces"("id") DEFERRABLE INITIALLY IMMEDIATE;
 
 ALTER TABLE "spaces" ADD FOREIGN KEY ("teamId") REFERENCES "teams"("id") DEFERRABLE INITIALLY IMMEDIATE;
-
-ALTER TABLE "task_ai_assignees" ADD FOREIGN KEY ("taskId") REFERENCES "tasks"("id") ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE;
-
-ALTER TABLE "task_ai_assignees" ADD FOREIGN KEY("spaceId","memberId") REFERENCES "space_ai_members"("spaceId","id") DEFERRABLE INITIALLY IMMEDIATE;
 
 ALTER TABLE "task_archive" ADD FOREIGN KEY ("taskId") REFERENCES "tasks"("id") DEFERRABLE INITIALLY IMMEDIATE;
 
@@ -826,9 +804,9 @@ export async function initializePostgres(sql: Pick<SQL, 'unsafe'>): Promise<void
     await sql.unsafe(POSTGRES_TASK_EVENTS_SCHEMA);
     await installPostgresTriggers(sql);
     await sql.unsafe(
-        'CREATE TABLE "clowdy_postgres_schema" ("version" bigint PRIMARY KEY CHECK ("version" IN (29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39)))'
+        'CREATE TABLE "clowdy_postgres_schema" ("version" bigint PRIMARY KEY CHECK ("version" IN (29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40)))'
     );
-    await sql.unsafe('INSERT INTO "clowdy_postgres_schema" VALUES (39)');
+    await sql.unsafe('INSERT INTO "clowdy_postgres_schema" VALUES (40)');
 }
 
 /** Initialize a dedicated empty database or verify/upgrade an existing backend schema. */
@@ -967,7 +945,15 @@ export async function migratePostgres(sql: SQL): Promise<void> {
                     UPDATE "clowdy_postgres_schema" SET "version"=39;`);
                 current = '39';
             }
-            if (current !== '39') throw new Error('Unsupported Clowdy PostgreSQL schema version');
+            if (current === '39') {
+                await tx.unsafe(`DROP TABLE IF EXISTS "task_ai_assignees";
+                    DROP TABLE IF EXISTS "space_ai_members";
+                    ALTER TABLE "clowdy_postgres_schema" DROP CONSTRAINT IF EXISTS "clowdy_postgres_schema_version_check";
+                    ALTER TABLE "clowdy_postgres_schema" ADD CONSTRAINT "clowdy_postgres_schema_version_check" CHECK ("version" IN (29,30,31,32,33,34,35,36,37,38,39,40));
+                    UPDATE "clowdy_postgres_schema" SET "version"=40;`);
+                current = '40';
+            }
+            if (current !== '40') throw new Error('Unsupported Clowdy PostgreSQL schema version');
             const verifiedTables = await tx<
                 { tablename: string }[]
             >`SELECT tablename FROM pg_tables WHERE schemaname='public'`;

@@ -10,6 +10,7 @@ import { WorkerOriginRendezvous, workerGitResolver } from './backend/worker/gith
 import { defaultWorkerOps } from './backend/worker/ops';
 import { SpaceSettingsPolicies } from './backend/worker/settings';
 import { WorkerSpaceEnsurer } from './backend/worker/spaceEnsure';
+import { WorkerSpaceFolders } from './backend/worker/spaceFolders';
 import { createWorkerTunnelHandler } from './backend/worker/tunnel';
 import { BackendWorker, machinePlatform } from './backend/worker/worker';
 import { BrowserBroker } from './browser/broker';
@@ -20,7 +21,7 @@ import { getPersonalProject, listProjects } from './db/projects';
 import { discoverChatPullRequest } from './domain/chatPullRequests';
 import { ensurePersonalProject } from './domain/projects';
 import { deleteRemovedTrees, recoverRemovedTrees, stopDeletingTrees } from './domain/removedTrees';
-import { assertWorkspaceAvailable } from './domain/workspaces';
+import { reserveClone } from './domain/workspaces';
 import { createEngines } from './engine';
 import { AgentRegistry } from './engine/acp/registry';
 import { FilesService } from './files/service';
@@ -451,7 +452,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 projectsDir: config.projectsDir,
                 environment: gitEnvironment,
                 network: gitNetwork,
-                assertAvailable: path => assertWorkspaceAvailable(store, path),
+                reserve: (path, options) => reserveClone(store, path, options),
             }),
             gitBranchMerge: new GitBranchMerge({
                 store,
@@ -600,7 +601,12 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             const workerStore = workerStoreFor(config.dataDir);
             const originRendezvous = new WorkerOriginRendezvous(workerStore);
             services.deleteLinkedOrigin = input => originRendezvous.deleteOriginBranch(input);
-            const spaceEnsurer = new WorkerSpaceEnsurer(services, workerStore, join(config.workspacesDir, 'backend'));
+            const spaceEnsurer = new WorkerSpaceEnsurer(
+                services,
+                workerStore,
+                join(config.workspacesDir, 'backend'),
+                new WorkerSpaceFolders(services, workerStore)
+            );
             let chatActivityRef: WorkerChatActivity | undefined;
             const worker = new BackendWorker(workerStore, {
                 version: pkg.version,

@@ -5,7 +5,7 @@ import { browserStorage, readStored, writeStored } from '../../stores/storage';
 import type { KeyValueStorage } from '../../stores/storage';
 
 const KEY = 'clowdy:device-order';
-const MAX_ITEMS = 200;
+const MAX_ITEMS = 2000;
 
 export interface OrderedDeviceEntry {
     primaryKey: string;
@@ -26,15 +26,18 @@ function normalized(value: unknown): string[] {
 }
 
 /**
- * Per-client display order of remote devices (kept locally in `localStorage` so web and desktop can each arrange devices without syncing across the account).
+ * Per-client display order of remote devices (kept locally in `localStorage` so web and desktop can each arrange devices without syncing across the account), or of
+ * another list that names its own `storageKey`.
  */
 export class DeviceOrder {
     order: readonly string[];
     readonly #storage: KeyValueStorage | undefined;
+    readonly #storageKey: string;
 
-    constructor(storage?: KeyValueStorage) {
+    constructor(storage?: KeyValueStorage, storageKey = KEY) {
         this.#storage = storage;
-        this.order = normalized(readStored(storage, KEY));
+        this.#storageKey = storageKey;
+        this.order = normalized(readStored(storage, storageKey));
         makeAutoObservable<DeviceOrder>(this, { order: observableRef });
     }
 
@@ -94,13 +97,19 @@ export class DeviceOrder {
             next.splice(before === undefined ? 0 : next.indexOf(before) + 1, 0, key);
         }
         this.order = normalized(next);
-        writeStored(this.#storage, KEY, this.order);
+        writeStored(this.#storage, this.#storageKey, this.order);
+    }
+
+    /** Goes back to an order it had. */
+    restore(order: readonly string[]): void {
+        this.order = order;
+        writeStored(this.#storage, this.#storageKey, order);
     }
 
     reset(): void {
         if (this.order.length === 0) return;
         this.order = [];
-        writeStored(this.#storage, KEY, []);
+        writeStored(this.#storage, this.#storageKey, []);
     }
 }
 

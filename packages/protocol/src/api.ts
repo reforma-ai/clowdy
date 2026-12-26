@@ -253,8 +253,10 @@ export const ROUTES = {
     backendWorker: '/v1/backend-worker',
     backendWorkerSpaceFoldersDiscover: '/v1/backend-worker/space-folders/discover',
     backendWorkerSpaceFoldersAttach: '/v1/backend-worker/space-folders/attach',
+    backendWorkerSpaceFoldersPlace: '/v1/backend-worker/space-folders/place',
     backendWorkerPair: '/v1/backend-worker/pair',
     backendWorkerMembership: (backendId: string) => `/v1/backend-worker/memberships/${encodeURIComponent(backendId)}`,
+    backendWorkerLinksVerify: '/v1/backend-worker/links/verify',
     backendWorkerLink: (projectId: string) => `/v1/backend-worker/links/${encodeURIComponent(projectId)}`,
     backendWorkerClientTrust: (backendId: string) => `/v1/backend-worker/client-trust/${encodeURIComponent(backendId)}`,
     backendWorkerClientTrustCode: (backendId: string) =>

@@ -143,6 +143,8 @@ import type {
     WorkerSpaceFolderAttachResult,
     WorkerSpaceFolderDiscoveryRequest,
     WorkerSpaceFolderDiscoveryResult,
+    WorkerSpaceFolderPlaceRequest,
+    WorkerSpaceFolderPlaceResult,
     WorkspaceId,
 } from '@clowdy/protocol';
 import type { TerminalStream, TerminalStreamHandlers } from './terminalStream';
@@ -316,6 +318,7 @@ const ENDPOINTS = {
     getPullRequestAttribution: { method: 'GET', path: ROUTES.pullRequestAttribution },
     getArchiveRetention: { method: 'GET', path: ROUTES.archiveRetention },
     getBackendWorker: { method: 'GET', path: ROUTES.backendWorker, shared: true },
+    verifyBackendWorkerLinks: { method: 'POST', path: ROUTES.backendWorkerLinksVerify },
     getDatabaseInfo: { method: 'GET', path: ROUTES.database },
     compactDatabase: { method: 'POST', path: ROUTES.databaseCompact },
     getAgents: { method: 'GET', path: ROUTES.agents },
@@ -1616,6 +1619,11 @@ export class HttpTransport implements Transport {
         return this.#write(ROUTES.backendWorkerSpaceFoldersAttach, request);
     }
 
+    async placeSpaceFolders(request: WorkerSpaceFolderPlaceRequest): Promise<WorkerSpaceFolderPlaceResult> {
+        this.#requireSpaceFolderSetup();
+        return this.#write(ROUTES.backendWorkerSpaceFoldersPlace, request);
+    }
+
     #requireSpaceFolderSetup(): void {
         if (!this.capabilities.localFilesystem && !this.#enrolled && this.#channel.kind !== 'cloud-web') {
             throw new TransportError(
@@ -1626,6 +1634,7 @@ export class HttpTransport implements Transport {
     }
 
     getBackendWorker: Transport['getBackendWorker'] = this.#endpoint('getBackendWorker');
+    verifyBackendWorkerLinks: Transport['verifyBackendWorkerLinks'] = this.#endpoint('verifyBackendWorkerLinks');
 
     async listPhysicalClientTrustRequests(backendId: string): Promise<WorkerPhysicalClientTrustRequests> {
         this.#requireLocalClientTrust();

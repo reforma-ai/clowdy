@@ -419,3 +419,31 @@ test('targeted email invitations surface in mine() for verified recipients and s
     expect(await store.db.write(tx => invites.mine(tx, eve.credential.principal))).toEqual([]);
     expect(await store.db.read(tx => store.access.membership(tx, other.id, eve.user.id))).toBeNull();
 });
+
+test('personal organizations refuse invitations and additional members', async () => {
+    const { store, local, owner, invites } = await fixture();
+    const bob = await store.db.write(tx => store.createUser(tx, local.admin.principal, 'Bob'));
+    const personalOrgId = await store.db.write(tx => store.ensurePersonalOrganization(tx, bob.user.id));
+
+    await expect(
+        store.db.write(tx =>
+            invites.issue(tx, bob.credential.principal, {
+                teamId: personalOrgId,
+                role: 'member',
+                spaceAccess: 'all',
+            })
+        )
+    ).rejects.toThrow('Personal organizations cannot invite people');
+
+    await expect(
+        store.db.write(tx => store.setMembership(tx, local.admin.principal, personalOrgId, local.user.id, 'member'))
+    ).rejects.toThrow('Personal organizations cannot have other members');
+
+    await expect(
+        store.db.write(tx => store.setMembership(tx, local.admin.principal, personalOrgId, bob.user.id, null))
+    ).rejects.toThrow('Personal organizations cannot have other members');
+
+    expect(await store.db.read(tx => store.access.membership(tx, personalOrgId, local.user.id))).toBeNull();
+    expect((await store.db.read(tx => store.access.membership(tx, personalOrgId, bob.user.id)))?.role).toBe('admin');
+    expect(owner.backendId).toBe(store.backendId);
+});
