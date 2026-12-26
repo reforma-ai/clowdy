@@ -155,6 +155,8 @@ export class ProjectState implements TaskHost {
     #snapshots = 0;
     /** The keys the daemon was asked about and gave nothing to show (no such task, a read that failed, a task that is not archived), so they are not asked again until a snapshot is taken in. Plain, bounded. */
     readonly #unresolvedKeys = new Set<string>();
+    /** Changes when the unresolved keys may be asked again. A snapshot that says nothing new keeps every object the window draws from, so this is what draws those keys again. */
+    keysRevision = 0;
 
     constructor(
         readonly transport: Transport,
@@ -244,6 +246,7 @@ export class ProjectState implements TaskHost {
 
         this.archiveRevision++;
         // The feed may have missed what makes a key a task now, and a daemon that failed may be back: every key is asked again when something shows it.
+        if (this.#unresolvedKeys.size > 0) this.keysRevision++;
         this.#unresolvedKeys.clear();
         this.#snapshots++;
         this.runs = keepMap(
@@ -680,6 +683,9 @@ export class ProjectState implements TaskHost {
         const held = this.#heldTaskOfKey(key);
 
         if (held) return held;
+
+        // Read for the redraw: a key that is text now is asked again once this changes.
+        void this.keysRevision;
 
         if (
             this.#mayBeKey(key) &&
