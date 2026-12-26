@@ -136,7 +136,7 @@ describe('Space folders on a remote transport', () => {
 
         expect(document.body.querySelector('input[aria-label="Remote folder path"]')).toBeNull();
         expect(buttonNamed(document.body, 'Add folders…')).toBeDefined();
-        expect(buttonNamed(document.body, 'Clone repository…')).toBeDefined();
+        expect(buttonNamed(document.body, 'Add from Git…')).toBeDefined();
 
         await press(buttonNamed(document.body, 'Add folders…'));
         await settle();
@@ -153,7 +153,7 @@ describe('Space folders on a remote transport', () => {
 
         expect(field).not.toBeNull();
         expect(buttonNamed(document.body, 'Add folders…')).toBeUndefined();
-        expect(buttonNamed(document.body, 'Clone repository…')).toBeDefined();
+        expect(buttonNamed(document.body, 'Add from Git…')).toBeDefined();
 
         await type(field, '/home/deploy/app/');
         await press(buttonNamed(document.body, 'Add folder'));
@@ -199,7 +199,7 @@ describe('the folder list on a remote transport', () => {
 
         expect(container.querySelector('input[aria-label="Remote folder path"]')).toBeNull();
         expect(container.textContent).toContain('Add folders…');
-        expect(container.textContent).toContain('Clone repository…');
+        expect(container.textContent).toContain('Add from Git…');
 
         await press(buttonNamed(container, 'Add folders…'));
         expect(bridge.chooseDirectories).not.toHaveBeenCalled();
@@ -219,7 +219,7 @@ describe('the folder list on a remote transport', () => {
 
         expect(container.querySelector('input[aria-label="Remote folder path"]')).not.toBeNull();
         expect(container.textContent).not.toContain('Add folders…');
-        expect(container.textContent).toContain('Clone repository…');
+        expect(container.textContent).toContain('Add from Git…');
 
         act(() => root.unmount());
     });

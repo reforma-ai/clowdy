@@ -29,32 +29,6 @@
     min-width: 0;
 }
 
-.title,
-.place {
-    display: flex;
-    align-items: center;
-    min-width: 0;
-}
-
-.title {
-    gap: var(--spacing-xs);
-}
-
-.place {
-    gap: var(--spacing-md);
-}
-
-/* The button and the marks are taller than the lines they stand on. They reach over them, so a row with one is as tall as a row without. */
-.nameAction {
-    flex-shrink: 0;
-    margin-block: calc((var(--leading-md) - var(--spacing-24)) / 2);
-}
-
-.place > :not(:first-child) {
-    flex-shrink: 0;
-    margin-block: calc((var(--leading-sm) - var(--spacing-20)) / 2);
-}
-
 .actions {
     display: flex;
     flex-shrink: 0;
@@ -62,20 +36,7 @@
     gap: var(--spacing-xs);
 }
 
-/* What a folder needs stands at the edge of the row, also while the buttons that show on hover are hidden. */
-.actions [data-folder-setup] {
-    order: 1;
-}
-
-/* The row is the drag handle. These stay a pointer, or a grab cursor sits on Remove and Open in GitHub. */
-.row :is(.actions, .nameAction) :is(button, a) {
+/* The row is the drag handle. These stay a pointer, or a grab cursor sits on Remove. */
+.actions :is(button, a) {
     cursor: pointer;
-}
-
-@media (hover: hover) {
-    .row[data-reveal-folder-actions]:not(:hover, :has(:focus-visible))
-        :is([data-folder-locate], [data-folder-remote], [data-folder-rename], [data-folder-remove]) {
-        opacity: 0;
-        pointer-events: none;
-    }
 }

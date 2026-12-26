@@ -5,7 +5,6 @@ import {
     holdingMarks,
     holdingsLine,
     isWorkspaceSaved,
-    missingFolderNote,
     newMainMessage,
     remoteLink,
     siteName,
@@ -122,20 +121,10 @@ describe('folderViews', () => {
     });
 });
 
-describe('missingFolderNote', () => {
-    it('says the agents cannot work without the main folder, and that another one is left out', () => {
-        expect(missingFolderNote({}, true)).toBe(
-            'This folder no longer exists, so the agents of this space cannot work. If it moved, locate its new place.'
-        );
-        expect(missingFolderNote({}, false)).toBe('This folder no longer exists, so the agents leave it out');
-        expect(missingFolderNote({ personal: true }, true)).toContain('locate its new place');
-    });
-});
-
 describe('newMainMessage', () => {
     it('says where the agents work from now on, that nothing moves, and what the agents lose', () => {
         expect(newMainMessage('Car Rental', '/work/api')).toBe(
-            'Car Rental will work in /work/api from now on. Nothing is moved or copied. An agent that worked in the old main folder starts a new conversation, so what it remembered may not carry over.'
+            'Car Rental will work in /work/api from now on. Nothing is moved or copied. An agent that worked in the old first folder starts a new conversation, so what it remembered may not carry over.'
         );
     });
 });

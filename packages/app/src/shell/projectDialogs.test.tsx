@@ -99,11 +99,6 @@ const button = (text: string) =>
 const input = (label: string) => document.body.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
 const rows = () => [...document.body.querySelectorAll<HTMLElement>('[data-folder-path]')];
 const paths = () => rows().map(row => row.dataset.folderPath);
-/** The folders marked Main: there is one, the first, whenever there are folders. */
-const marked = () =>
-    rows()
-        .filter(row => row.textContent?.includes('Main'))
-        .map(row => row.dataset.folderPath);
 const alert = () => document.body.querySelector('[role="alert"]')?.textContent;
 
 async function press(element: HTMLElement | undefined) {
@@ -178,7 +173,6 @@ describe('the Add space form', () => {
 
         expect(choose).toHaveBeenCalledTimes(2);
         expect(paths()).toEqual(['/Users/dev/web', '/Users/dev/api', '/Users/dev/docs']);
-        expect(marked()).toEqual(['/Users/dev/web']);
         expect(form()?.textContent).not.toContain('Without folders');
 
         // A dialog closed without a choice changes nothing.
@@ -208,18 +202,16 @@ describe('the Add space form', () => {
         expect(button('Add space')?.disabled).toBe(false);
     });
 
-    it('reorders and removes folders, keeps the first one marked Main, and adds them in that order', async () => {
+    it('reorders and removes folders, and adds them in that order', async () => {
         desktop(['/Users/dev/web', '/Users/dev/api', '/Users/dev/docs']);
         await open();
         await press(button('Add folders…'));
 
         move(2, 0);
         expect(paths()).toEqual(['/Users/dev/docs', '/Users/dev/web', '/Users/dev/api']);
-        expect(marked()).toEqual(['/Users/dev/docs']);
 
         await press(button('Remove docs'));
         expect(paths()).toEqual(['/Users/dev/web', '/Users/dev/api']);
-        expect(marked()).toEqual(['/Users/dev/web']);
 
         await press(button('Add space'));
 
@@ -313,7 +305,7 @@ describe('the Add space form', () => {
         await press(button('Add folder'));
         expect(paths()).toEqual(['/Users/dev/web', '/Users/dev/api', 'D:\\']);
     });
-    describe('Clone repository…', () => {
+    describe('Add from Git…', () => {
         const cloneAddress = () => document.body.querySelector<HTMLInputElement>('input[aria-label="Repository URL"]')!;
         const afterDelay = () => act(async () => void (await new Promise(resolve => setTimeout(resolve, 450))));
 
@@ -330,14 +322,14 @@ describe('the Add space form', () => {
             await open();
 
             expect(button('Add folders…')).not.toBeUndefined();
-            expect(button('Clone repository…')).not.toBeUndefined();
-            expect(button('Clone repository…')!.parentElement).toBe(button('Add folders…')!.parentElement);
+            expect(button('Add from Git…')).not.toBeUndefined();
+            expect(button('Add from Git…')!.parentElement).toBe(button('Add folders…')!.parentElement);
 
             delete (window as { desktop?: unknown }).desktop;
             await open();
 
             expect(input('Folder path')).not.toBeNull();
-            expect(button('Clone repository…')).not.toBeUndefined();
+            expect(button('Add from Git…')).not.toBeUndefined();
         });
 
         it('keeps the cloned folder location available when the new space form was closed', async () => {
@@ -348,7 +340,7 @@ describe('the Add space form', () => {
                 });
             desktop([]);
             await open({ cloneGit });
-            await press(button('Clone repository…'));
+            await press(button('Add from Git…'));
             type(cloneAddress(), 'https://github.com/acme/booking-api.git');
             await afterDelay();
             await press(button('Clone'));
@@ -370,7 +362,7 @@ describe('the Add space form', () => {
             const cloneGit = vi.fn(async (request: { path: string }) => request.path);
 
             await open({ cloneGit: cloneGit as Transport['cloneGit'] });
-            await press(button('Clone repository…'));
+            await press(button('Add from Git…'));
 
             expect(document.body.querySelectorAll('form')).toHaveLength(2);
 
@@ -385,7 +377,6 @@ describe('the Add space form', () => {
                 expect.any(AbortSignal)
             );
             expect(paths()).toEqual(['/Users/dev/code/booking-api']);
-            expect(marked()).toEqual(['/Users/dev/code/booking-api']);
             // Only the clone dialog went; the form is where it was, with the folder in its list.
             expect(document.body.querySelectorAll('form')).toHaveLength(1);
             expect(button('Add space')!.disabled).toBe(false);
@@ -404,7 +395,7 @@ describe('the Add space form', () => {
             return { cloneGit, finish: (path: string) => act(async () => settleClone(path)) };
         };
         const startClone = async () => {
-            await press(button('Clone repository…'));
+            await press(button('Add from Git…'));
             type(cloneAddress(), 'https://github.com/acme/booking-api.git');
             await afterDelay();
             await press(button('Clone'));

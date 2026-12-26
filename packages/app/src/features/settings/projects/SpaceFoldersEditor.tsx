@@ -2,28 +2,27 @@ import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
 import { ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
-import { Badge } from '@clowdy/components/Tag';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
-import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
-import { Edit } from '@clowdy/icons/12';
-import { ArrowUpRight, Laptop, Server } from '@clowdy/icons/14';
-import { Github } from '@clowdy/icons/logo';
+import { Laptop, Server } from '@clowdy/icons/14';
 import { folderNames } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
 import { PlaceTransportProvider } from '../../../daemon/usePlaceTransport';
 import { displayError } from '../../../shared/i18nDaemon';
-import { CloneProgress } from '../../../shell/CloneProgress';
 import { FolderList } from '../../../shell/FolderList';
-import { isRemoteDaemon } from '../../remote/useRemoteMode';
+import { nativeFolderDialog } from '../../remote/useRemoteMode';
+import {
+    SpaceFolderAction,
+    SpaceFolderMenu,
+    SpaceFolderProblem,
+    spaceFolderStatus,
+} from '../../spaceFolders/SpaceFolderRow';
 import { SpaceFolderSetup } from '../../spaceFolders/SpaceFolderSetup';
 import {
-    FolderCandidates,
-    FolderSetupActions,
-    FolderSetupDetails,
+    folderPicker,
     spaceFolderSetupConnection,
     spaceFolderSetupScope,
     useFolderSetup,
@@ -32,7 +31,7 @@ import { type FolderClone, spaceClones } from '../../spaceFolders/spaceClones';
 import { openFolderSettings } from './FolderWorkspaceDialog';
 import styles from './ProjectDetail.module.css';
 import { addFolders, locateFolderByDialog, removeFolder, reorderSpaceFolders } from './projectActions';
-import { type FolderView, folderViews, missingFolderNote, type RemoteLink, siteName } from './projectView';
+import { folderViews } from './projectView';
 import { mergeSpaceFolderRows } from './spaceFolderRows';
 import { useProjectsInfo } from './useProjectsInfo';
 
@@ -257,11 +256,23 @@ const FolderEditorSession = observer(function FolderEditorSession({
         if (!rows.some(row => row.path === job.path))
             rows.push({ path: job.path, job, view: undefined, row: undefined, clone: undefined });
     }
+    const namedPreparationRows = preparation?.folderName
+        ? setup?.rows.filter(row => row.folder.name === preparation.folderName)
+        : undefined;
+    const preparationRow =
+        preparation &&
+        (setup?.rows.find(row => row.folder.id === preparation.folderId) ??
+            (namedPreparationRows?.length === 1 ? namedPreparationRows[0] : undefined));
     const names = folderNames(rows.map(entry => entry.view?.folder ?? { path: entry.path }));
-    const entries = rows.map((entry, index) => ({
-        ...entry,
-        name: entry.view?.name ?? entry.row?.folder.name ?? names[index] ?? entry.path,
-    }));
+    const entries = rows.map((item, index) => {
+        const entry = {
+            ...item,
+            setup,
+            name: item.view?.name ?? item.row?.folder.name ?? names[index] ?? item.path,
+            preparationError: item.row && item.row === preparationRow ? preparation?.message : undefined,
+        };
+        return { ...entry, status: spaceFolderStatus(entry) };
+    });
 
     useEffect(() => {
         active.current = true;
@@ -309,98 +320,96 @@ const FolderEditorSession = observer(function FolderEditorSession({
         });
     };
 
-    const namedPreparationRows = preparation?.folderName
-        ? setup?.rows.filter(row => row.folder.name === preparation.folderName)
-        : undefined;
-    const preparationRow =
-        preparation &&
-        (setup?.rows.find(row => row.folder.id === preparation.folderId) ??
-            (namedPreparationRows?.length === 1 ? namedPreparationRows[0] : undefined));
+    const cancelJob = (job: CloneJob): boolean => {
+        if (!waiting.current.delete(job)) return false;
+        job.cancel();
+        setClones(current => current.filter(candidate => candidate !== job));
+        return true;
+    };
+
     const edit = canEditProject && project;
     // On another device folders join a Space through the rows it already has.
     // The first folder of a Space goes into its shared list, which only an administrator of the organization changes.
     const memberOnly = Boolean(setup && !project && isMemberOnly(root, setup));
     const canAdd =
         Boolean(edit) || (!project && canEditProject && setup?.status === 'ready' && !setup.unpaired && !memberOnly);
+    const pickerOf = ({ view, row }: (typeof entries)[number]) => {
+        if (row && setup)
+            return folderPicker(setup, path => {
+                const previousPath = view?.folder.path;
+                const create = !view || Boolean(view.setup) || view.missing;
+                if (setup.isCurrent() && path !== previousPath)
+                    void setup.choosePath(row.folder.id, path, { previousPath, create });
+            });
+        // The dialog picks a folder of this computer, not of the server the project's folders are on.
+        if (!view || !edit || setup?.status === 'loading' || !nativeFolderDialog(transport)) return undefined;
+        return () => void change(() => locateFolderByDialog(root, edit, view.folder));
+    };
     // One that something else on the device clones is not for this window to start or to wait for.
     const isRunning = ({ projectId, folderId }: FolderClone) => spaceClones.isRunning(projectId, folderId);
-    const toClone = entries.flatMap(({ clone, view }) =>
-        clone && !view?.setup?.hasFiles && (!view?.setup?.cloning || isRunning(clone)) ? [clone] : []
+    const toClone = entries.flatMap(({ clone, view, row }) =>
+        clone && (isRunning(clone) || !(view?.setup?.hasFiles || view?.setup?.cloning || row?.candidates.length))
+            ? [clone]
+            : []
     );
-    const isCloning = toClone.some(isRunning);
+    const isCloning = toClone.every(isRunning);
     const isGitMissing = root.githubFor(transport).setup?.git?.installed === false;
     return (
         <PlaceTransportProvider value={transport}>
             <FolderList
-                revealActionsOnHover
                 isBusy={pending || setup?.busy}
                 items={entries}
                 getKey={entry => entry.row?.folder.id ?? entry.view?.folder.id ?? entry.path}
                 getSpaceFolderId={entry => entry.row?.folder.id}
-                isMain={entry => entry.view?.isMain ?? false}
                 getPath={entry => entry.path}
-                renderNameAction={({ view, name }) =>
-                    view &&
-                    edit &&
-                    !edit.personal && <RenameFolderButton root={root} project={edit} view={view} name={name} />
-                }
-                renderMark={({ row, view }) =>
-                    row?.origin === 'found' &&
-                    !view?.setup && (
-                        <Badge size="xs" textValue={m.desktop_space_folders_found()}>
-                            {m.desktop_space_folders_found()}
-                        </Badge>
-                    )
-                }
                 getName={entry => entry.name}
-                renderDetails={({ view, row, clone, job }) => (
-                    <>
-                        {view && project && <FolderState project={project} view={view} />}
-                        {view?.setup && !view.setup.cloning && !row && setup?.status === 'loading' && (
-                            <Text role="status" variant="sm" color="warning">
-                                {m.desktop_space_folders_looking()}
-                            </Text>
-                        )}
-                        {row && setup && (
-                            <FolderSetupDetails
-                                row={row}
-                                setup={setup}
-                                view={view}
-                                clone={clone}
-                                preparationError={
-                                    row === preparationRow && !setup.error ? preparation?.message : undefined
-                                }
+                renderStatus={entry => entry.status}
+                renderDetails={entry => <SpaceFolderProblem entry={entry} />}
+                renderActions={(entry, remove) => {
+                    const { view } = entry;
+                    const onPick = pickerOf(entry);
+                    const agentsWork = Boolean(view?.isMain && (info?.activeRuns ?? 0) > 0);
+                    const isBusy = pending || Boolean(setup?.busy);
+                    // A folder that is not in the account's list is moved on this computer alone, which needs no connection to the account.
+                    const isBlocked =
+                        isBusy ||
+                        Boolean(entry.row && setup?.unpaired) ||
+                        Boolean(view?.setup?.cloning || (entry.clone && isRunning(entry.clone)));
+                    const { job } = entry;
+                    return (
+                        <>
+                            <SpaceFolderAction
+                                entry={entry}
+                                onPick={onPick}
+                                isDisabled={isBlocked || agentsWork}
+                                // The list moves the focus on after it takes a row away, but does nothing while it is busy.
+                                onCancel={job && (remove && !isBusy ? remove : () => void cancelJob(job))}
                             />
-                        )}
-                        {row && setup && <FolderCandidates row={row} setup={setup} view={view} />}
-                        {job && <CloneProgress job={job} />}
-                    </>
-                )}
-                renderActions={({ view, row, clone }) => (
-                    <>
-                        {row && setup ? (
-                            <FolderSetupActions
-                                row={row}
-                                setup={setup}
-                                view={view}
-                                clone={clone}
-                                isDisabled={pending || (view?.isMain && (info?.activeRuns ?? 0) > 0)}
-                            />
-                        ) : (
-                            view &&
-                            edit &&
-                            setup?.status !== 'loading' && (
-                                <LocateButton
-                                    view={view}
-                                    transport={transport}
-                                    onLocate={() => void change(() => locateFolderByDialog(root, edit, view.folder))}
-                                    isDisabled={view.isMain && (info?.activeRuns ?? 0) > 0}
+                            {!job && (
+                                <SpaceFolderMenu
+                                    entry={entry}
+                                    onPick={onPick}
+                                    pickBlocked={agentsWork ? m.desktop_space_folders_agents_working() : undefined}
+                                    isDisabled={isBlocked}
+                                    onRename={
+                                        view && edit && !edit.personal
+                                            ? () =>
+                                                  openFolderSettings({
+                                                      root,
+                                                      projectId: edit.id,
+                                                      folderId: view.folder.id,
+                                                      name: entry.name,
+                                                      section: 'name',
+                                                  })
+                                            : undefined
+                                    }
+                                    onRemove={remove}
+                                    isRemoveDisabled={isBusy}
                                 />
-                            )
-                        )}
-                        {view?.remote && <RemoteButton remote={view.remote} />}
-                    </>
-                )}
+                            )}
+                        </>
+                    );
+                }}
                 canRemove={({ job, view, clone }) =>
                     Boolean(
                         job ||
@@ -412,12 +421,7 @@ const FolderEditorSession = observer(function FolderEditorSession({
                 onRemove={
                     edit
                         ? async ({ job, view }) => {
-                              if (job) {
-                                  if (!waiting.current.delete(job)) return false;
-                                  job.cancel();
-                                  setClones(current => current.filter(candidate => candidate !== job));
-                                  return !view;
-                              }
+                              if (job) return cancelJob(job) && !view;
                               if (!view) return false;
                               return change(() => removeFolder(root, edit, view.folder, !view.missing));
                           }
@@ -470,7 +474,7 @@ const FolderEditorSession = observer(function FolderEditorSession({
                     </FolderNotice>
                 )
             )}
-            {toClone.length > 0 && (
+            {toClone.length > 1 && (
                 <Box direction="row" justify="end">
                     <Button
                         color="contrast"
@@ -489,8 +493,7 @@ const FolderEditorSession = observer(function FolderEditorSession({
     );
 });
 
-/** The user belongs to the organization of the Space without administering it. An unknown role counts as an administrator: the server has the last word. */
-/** Whether the user can only read the folders of the Space. */
+/** Whether the user belongs to the organization of the Space without administering it. An unknown role counts as an administrator: the server has the last word. */
 export function isMemberOnly(root: RootStore, { backendId, spaceId }: BackendScope): boolean {
     const teamId = root.allSharedSpaces.find(
         ({ connection, space }) => connection.backendId === backendId && space.id === spaceId
@@ -515,116 +518,5 @@ function FolderNotice({ text, isError, children }: { text?: string; isError?: bo
             )}
             {children}
         </Box>
-    );
-}
-
-/** Under a folder's path: that it is missing, or else a git remote that has no page to open. */
-function FolderState({ project, view }: { project: Project; view: FolderView }) {
-    if (view.missing)
-        return (
-            <Text variant="sm" color="warning">
-                {missingFolderNote(project, view.isMain)}
-            </Text>
-        );
-
-    return view.remote && !view.remote.href ? (
-        <Text variant="sm" color="secondary" className={styles.value}>
-            {view.remote.text}
-        </Text>
-    ) : null;
-}
-
-/**
- * For a folder that is gone from the disk: asks where it is now and moves the folder there, so its chats stay with it (`locateFolderByDialog`). Nothing for a folder that is
- * there, or in a window with no folder dialog. The main folder waits while agents work, as the page says under the list.
- */
-function LocateButton({
-    view,
-    transport,
-    isDisabled,
-    onLocate,
-}: {
-    view: FolderView;
-    transport: Transport;
-    isDisabled: boolean;
-    onLocate: () => void;
-}) {
-    // The dialog picks a folder of this computer, not of the server the project's folders are on.
-    if (isRemoteDaemon(transport) || !window.desktop?.chooseDirectories) return null;
-
-    return (
-        <Tooltip content={m.desktop_settings_project_folder_pick()}>
-            <Button
-                variant="filling"
-                color="secondary"
-                size="sm"
-                aria-label={m.desktop_settings_project_locate_folder({ name: view.name })}
-                data-folder-locate={!view.missing || undefined}
-                isDisabled={isDisabled}
-                onPress={onLocate}
-            >
-                {m.desktop_connections_locate()}
-            </Button>
-        </Tooltip>
-    );
-}
-
-function RenameFolderButton({
-    root,
-    project,
-    view,
-    name,
-}: {
-    root: RootStore;
-    project: Project;
-    view: FolderView;
-    name: string;
-}) {
-    return (
-        <Tooltip content={m.desktop_settings_project_folder_rename()}>
-            <Button
-                variant="transparent"
-                color="secondary"
-                size="xs"
-                iconOnly
-                data-folder-rename
-                aria-label={m.desktop_settings_project_rename_named_folder({ name })}
-                onPress={() =>
-                    openFolderSettings({
-                        root,
-                        projectId: project.id,
-                        folderId: view.folder.id,
-                        name,
-                        section: 'name',
-                    })
-                }
-            >
-                <Edit />
-            </Button>
-        </Tooltip>
-    );
-}
-
-/** The `origin` remote's page, when it names a repository on a web host: Open in GitHub, with the repository on hover. */
-function RemoteButton({ remote }: { remote: RemoteLink }) {
-    if (!remote.href) return null;
-
-    const site = siteName(remote.href);
-
-    return (
-        <Tooltip content={remote.text}>
-            <Button
-                variant="filling"
-                color="secondary"
-                size="sm"
-                href={remote.href}
-                target="_blank"
-                rel="noreferrer"
-                data-folder-remote
-            >
-                {site === 'GitHub' ? <Github size={14} /> : <ArrowUpRight />}
-                {`Open in ${site}`}
-            </Button>
-        </Tooltip>
     );
 }

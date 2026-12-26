@@ -166,6 +166,24 @@ const byLabel = (name: string, within: ParentNode) =>
     ) ?? null;
 const locate = (name: string, within: ParentNode) =>
     byLabel(m.desktop_settings_project_locate_folder({ name }), within);
+/** The words of a menu that a button of a row opens. */
+const menu = async (label: string, name: string, within: ParentNode) => {
+    await press(byLabel(`${label}: ${name}`, within));
+    return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+};
+/** Puts other files in every folder that waits for its repository. */
+const fillFolders = (transport: import('../../daemon/transport').Transport) => {
+    const info = transport.getProjectsInfo.bind(transport);
+    vi.spyOn(transport, 'getProjectsInfo').mockImplementation(async id =>
+        (await info(id)).map(project => ({
+            ...project,
+            folders: project.folders.map(folder => ({
+                ...folder,
+                ...(folder.setup && { setup: { ...folder.setup, hasFiles: true as const } }),
+            })),
+        }))
+    );
+};
 const addFolders = () => byLabel(m.desktop_settings_folder_add_folders(), container);
 const cloneIn = (id: string) => byLabel(m.desktop_settings_clone_submit(), row(id));
 const cloneAll = () => byLabel(m.desktop_space_folders_clone_all(), container);
@@ -282,17 +300,18 @@ it('says why the folders of a Space got no places, and tries again when asked', 
     await press(byLabel(m.common_retry(), container));
     await vi.waitFor(() => expect(root.selectedProject?.backendOnly).toBe(false));
 });
-it('marks a found folder, says what the others need and offers to clone what is not here', async () => {
+it('shows the path of a found folder, says what the others need and offers to clone what is not here', async () => {
     await open({ found: { f_docs: '/existing/docs' } });
     await vi.waitFor(() => expect(cloneIn('f_app')).not.toBeNull());
     expect({
-        docs: row('f_docs').textContent?.includes(m.desktop_space_folders_found()),
+        docs: row('f_docs').textContent,
         docsClone: cloneIn('f_docs'),
         app: row('f_app').textContent?.includes(m.desktop_space_folders_not_cloned()),
         notes: row('f_plain').textContent?.includes(m.desktop_space_folders_needs_files()),
         notesClone: cloneIn('f_plain'),
-        all: cloneAll()?.disabled,
-    }).toEqual({ docs: true, docsClone: null, app: true, notes: true, notesClone: null, all: false });
+        // One is cloned from its own row.
+        all: cloneAll(),
+    }).toEqual({ docs: 'docs/existing/docs', docsClone: null, app: true, notes: true, notesClone: null, all: null });
 });
 it('clones everything at once, goes on after the window is closed and keeps the reason of a failure', async () => {
     const { clone, attach } = await open();
@@ -322,7 +341,7 @@ it('clones everything at once, goes on after the window is closed and keeps the 
     await vi.waitFor(() => expect(row('f_app').textContent).not.toContain(m.common_cancel()), 5000);
     expect({
         app: cloneIn('f_app'),
-        retry: cloneIn('f_docs')?.disabled,
+        retry: byLabel(m.common_retry(), row('f_docs'))?.disabled,
         requests: clone.mock.calls.map(([request]) => request),
         attached: attach.mock.calls,
     }).toEqual({
@@ -334,6 +353,33 @@ it('clones everything at once, goes on after the window is closed and keeps the 
         ],
         attached: [],
     });
+});
+it('shows a clone that waits for its turn as one that can be cancelled, and leaves Clone all to the rest', async () => {
+    const repositories = ['a', 'b', 'c', 'd', 'e'].map(name => ({
+        ...folders[1]!,
+        id: `f_${name}`,
+        name,
+        git: { url: `https://example.com/org/${name}.git` },
+    }));
+    const { clone } = await open({ folders: repositories });
+    const held = heldClones(clone);
+    await vi.waitFor(() => expect(cloneAll()?.disabled).toBe(false));
+    await press(cloneIn('f_e'));
+    await vi.waitFor(() => expect(clone).toHaveBeenCalledTimes(1));
+    expect(cloneAll()?.getAttribute('data-pending')).toBeNull();
+    await press(cloneAll());
+    await vi.waitFor(() => expect(clone).toHaveBeenCalledTimes(4));
+
+    expect(row('f_d').textContent).toContain(m.desktop_settings_clone_pending());
+    expect(cloneIn('f_d')).toBeNull();
+    await press(byLabel(m.common_cancel(), row('f_d')));
+    await vi.waitFor(() => expect(cloneIn('f_d')).not.toBeNull());
+    expect(clone).toHaveBeenCalledTimes(4);
+    // Git writes to the place of a folder being cloned, so it stays there.
+    await press(byLabel(m.desktop_space_folders_more({ name: 'a' }), row('f_a')));
+    const change = document.querySelector('[role="menuitem"][data-key="change"]');
+    expect(change?.getAttribute('aria-disabled')).toBe('true');
+    for (const name of ['e', 'a', 'b', 'c']) await held.finish(`/Users/dev/Clowdy/Projects/${name}`);
 });
 it('cancels one clone from its row and leaves the other running', async () => {
     const { clone } = await open();
@@ -397,12 +443,35 @@ it('leaves a folder alone that something else on the device clones', async () =>
     expect({ clone: cloneIn('f_app')?.disabled, all: cloneAll() }).toEqual({ clone: true, all: null });
 });
 it('offers the copy another Space works in, and a clone beside it', async () => {
-    await open({ folders: [folders[1]!], places: { f_docs: { candidates: ['/one/docs'] } } });
-    await vi.waitFor(() => expect(row('f_docs')?.querySelector('[aria-haspopup="listbox"]')).not.toBeNull());
+    await open({ places: { f_docs: { candidates: ['/one/docs'] } } });
+    await vi.waitFor(() =>
+        expect(row('f_docs')?.textContent).toContain(m.desktop_space_folders_copies_found({ count: 1 }))
+    );
+    const items = await menu(m.desktop_space_folders_choose(), 'Docs', row('f_docs'));
     expect({
-        note: row('f_docs').textContent?.includes(m.desktop_space_folders_used_elsewhere()),
-        clone: cloneIn('f_docs')?.disabled,
-    }).toEqual({ note: true, clone: false });
+        items: items.map(item => item.textContent),
+        path: row('f_docs').textContent?.includes(DOCS),
+        clone: cloneIn('f_docs'),
+        all: cloneAll(),
+    }).toEqual({
+        items: [
+            `/one/docs${m.desktop_space_folders_used_by_other()}`,
+            m.desktop_space_folders_clone_new(),
+            m.desktop_space_folders_other(),
+        ],
+        path: false,
+        clone: null,
+        all: null,
+    });
+});
+it('offers to move other files aside when another Space also has a copy', async () => {
+    const { transport } = await open({ places: { f_app: { candidates: ['/one/app'] } } });
+    fillFolders(transport);
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    await vi.waitFor(async () => {
+        const items = await menu(m.desktop_space_folders_choose(), 'App', row('f_app'));
+        expect(items.map(item => item.dataset.key)).toEqual(['/one/app', 'aside', 'other']);
+    });
 });
 it.each([
     ['This daemon request is not supported', true],
@@ -424,20 +493,13 @@ it('says that the state of this computer could not be read, and reads it again w
 });
 it('says that other files are in the way and moves them aside only when asked', async () => {
     const { transport, clone } = await open({ folders: [folders[0]!] });
-    const info = transport.getProjectsInfo.bind(transport);
-    vi.spyOn(transport, 'getProjectsInfo').mockImplementation(async id =>
-        (await info(id)).map(project => ({
-            ...project,
-            folders: project.folders.map(folder => ({
-                ...folder,
-                ...(folder.setup && { setup: { ...folder.setup, hasFiles: true as const } }),
-            })),
-        }))
-    );
+    fillFolders(transport);
     await act(async () => window.dispatchEvent(new Event('focus')));
     await vi.waitFor(() => expect(row('f_app').textContent).toContain(m.desktop_space_folders_has_files()));
     expect({ clone: cloneIn('f_app'), all: cloneAll() }).toEqual({ clone: null, all: null });
-    await press(byLabel(m.desktop_space_folders_move_aside(), row('f_app')));
+    const [aside] = await menu(m.desktop_space_folders_fix(), 'App', row('f_app'));
+    expect(aside!.textContent).toBe(m.desktop_space_folders_move_aside());
+    await press(aside!);
     await vi.waitFor(() =>
         expect(clone.mock.calls[0]?.[0]).toEqual({
             url: 'https://example.com/org/app.git',
@@ -460,7 +522,10 @@ it('takes a located path at once, as a new place only for a folder with nothing 
             reason: DIFFERENT_REPOSITORY,
         })
     );
-    await press(locate('Docs', row('f_docs')));
+    await press(byLabel(m.desktop_space_folders_more({ name: 'docs' }), row('f_docs')));
+    const change = () => document.querySelector<HTMLElement>('[role="menuitem"][data-key="change"]');
+    await vi.waitFor(() => expect(change()?.getAttribute('aria-disabled')).not.toBe('true'));
+    await press(change()!);
     await vi.waitFor(() =>
         expect(row('f_docs').querySelector('[role="alert"]')?.textContent).toContain('does not match')
     );
@@ -523,10 +588,10 @@ it('asks which copy to use when the device has several', async () => {
         folders: [folders[1]!],
         places: { f_docs: { candidates: ['/one/docs', '/two/docs'] } },
     });
-    await vi.waitFor(() => expect(row('f_docs')?.querySelector('[aria-haspopup="listbox"]')).not.toBeNull());
+    await vi.waitFor(() => expect(row('f_docs')?.querySelector('[aria-haspopup]')).not.toBeNull());
     attach.mockClear();
-    await press(row('f_docs').querySelector('[aria-haspopup="listbox"]'));
-    await press(document.querySelector('[role="option"][data-key="/two/docs"]'));
+    const [, second] = await menu(m.desktop_space_folders_choose(), 'Docs', row('f_docs'));
+    await press(second!);
     await vi.waitFor(() =>
         expect(attach.mock.calls.map(([request]) => request.folders)).toEqual([
             [

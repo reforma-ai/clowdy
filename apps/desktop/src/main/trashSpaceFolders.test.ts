@@ -109,7 +109,7 @@ test('moves the removed folder to Trash after saving the new folder list', async
 
     expect(folders).toEqual([{ path: folder.path, worktrees: [], canTrash: true }]);
     expect(message).toBe(
-        '1 chat will be archived. Restoring it opens it in the main folder. Archived chats are deleted after 7 days.'
+        '1 chat will be archived. Restoring it opens it in the first folder. Archived chats are deleted after 7 days.'
     );
     expect(await apply(true)).toMatchObject({ result: { ok: true }, notTrashed: [] });
     const post = request.mock.calls.find(([, options]) => options?.method === 'POST');

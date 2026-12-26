@@ -121,11 +121,6 @@ export function folderViews(
     });
 }
 
-/** Why a missing folder matters: without the main one the agents cannot work; another is left out of what they get. */
-export function missingFolderNote(_project: Pick<Project, 'personal'>, isMain: boolean): string {
-    return isMain ? m.desktop_settings_project_missing_main() : m.desktop_settings_project_missing_folder();
-}
-
 /** What using a different main folder means for chats. */
 export function newMainMessage(projectName: string, next: string): string {
     return m.desktop_settings_project_main_changed({ projectName, next });

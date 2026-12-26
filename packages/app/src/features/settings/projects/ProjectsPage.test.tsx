@@ -166,11 +166,14 @@ const folderPaths = (projectId: ProjectId) =>
     store.projects.find(project => project.id === projectId)!.folders.map(folder => folder.path);
 const rows = () => [...container.querySelectorAll<HTMLElement>('[data-folder-path]')];
 const rowPaths = () => rows().map(item => item.dataset.folderPath);
-/** The rows marked Main: there is one, the first, in a project of its own. */
-const marked = () =>
-    rows()
-        .filter(item => item.textContent?.includes('Main'))
-        .map(item => item.dataset.folderPath);
+/** Opens the menu of a folder's row and answers its items by their words. */
+async function folderMenu(name: string) {
+    await act(async () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    await click(button(`More actions for ${name}`));
+    await flush();
+    const items = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    return new Map(items.map(item => [item.textContent!, item]));
+}
 
 /** Drops the folder at `from` at `to`. */
 async function move(from: number, to: number) {
@@ -369,17 +372,16 @@ describe('ProjectsPage list', () => {
 });
 
 describe('ProjectsPage project', () => {
-    it('shows the folders, the first marked Main, each with a button that opens its git remote', async () => {
+    it('shows the folders with their paths, and what can be done to one in its menu', async () => {
         await open(FIXTURE_PROJECT_ID, {}, withFolders(FIXTURE_PROJECT_ID, '/Users/dev/car-rental-api'));
 
-        expect(rowPaths()).toEqual(['/Users/dev/car-rental', '/Users/dev/car-rental-api']);
-        expect(marked()).toEqual(['/Users/dev/car-rental']);
-        expect(
-            rows()[0]!.querySelector<HTMLAnchorElement>('a[href="https://github.com/acme/car-rental"]')?.textContent
-        ).toBe('Open in GitHub');
-        expect(
-            rows()[1]!.querySelector<HTMLAnchorElement>('a[href="https://github.com/acme/car-rental-api"]')?.textContent
-        ).toBe('Open in GitHub');
+        expect(rows().map(item => item.textContent)).toEqual([
+            'car-rental~/car-rental',
+            'car-rental-api~/car-rental-api',
+        ]);
+        const menu = await folderMenu('car-rental-api');
+        expect([...menu.keys()]).toEqual(['Rename', 'Open in GitHub', 'Remove…']);
+        expect(menu.get('Open in GitHub')!.getAttribute('href')).toBe('https://github.com/acme/car-rental-api');
         expect(container.textContent).not.toContain('Branch');
         expect(container.textContent).not.toContain('Change folder');
     });
@@ -552,7 +554,7 @@ describe('ProjectsPage project', () => {
         await open(FIXTURE_EMPTY_PROJECT_ID);
 
         // One folder: nothing to remove, it is the project's only one.
-        expect(container.querySelector('button[aria-label^="Remove "]')).toBeNull();
+        expect((await folderMenu('clowdy')).has('Remove…')).toBe(false);
 
         await click(named('Add folders…'));
         await flush();
@@ -564,9 +566,10 @@ describe('ProjectsPage project', () => {
             '/Users/dev/notes',
         ]);
         expect(rowPaths()).toEqual(['/Users/dev/clowdy', '/Users/dev/car-rental-api', '/Users/dev/notes']);
-        expect(marked()).toEqual(['/Users/dev/clowdy']);
         // The page reads the folders again when the project changes: the new folder's remote shows.
-        expect(rows()[1]!.querySelector('a[href="https://github.com/acme/car-rental-api"]')).not.toBeNull();
+        expect((await folderMenu('car-rental-api')).get('Open in GitHub')?.getAttribute('href')).toBe(
+            'https://github.com/acme/car-rental-api'
+        );
     });
 
     it('clones a repository from Settings and adds it when cloning completes', async () => {
@@ -581,7 +584,7 @@ describe('ProjectsPage project', () => {
         const cloneGit = vi.fn(async (request: { path: string }) => request.path);
 
         await open(FIXTURE_EMPTY_PROJECT_ID, { cloneGit: cloneGit as Transport['cloneGit'] });
-        await click(named('Clone repository…'));
+        await click(named('Add from Git…'));
         await flush();
         type(
             document.body.querySelector<HTMLInputElement>('input[aria-label="Repository URL"]')!,
@@ -626,7 +629,7 @@ describe('ProjectsPage project', () => {
         const created = await store.command({ type: 'chat.create', projectId: FIXTURE_EMPTY_PROJECT_ID, folderId });
         if (!created.ok) throw new Error('Could not create the test chat');
         const { chat } = created.data as { chat: { id: string } };
-        await click(container.querySelector<HTMLButtonElement>('button[aria-label="Remove car-rental-api"]')!);
+        await click((await folderMenu('car-rental-api')).get('Remove…')!);
         await flush();
 
         expect(rowPaths()).toEqual(['/Users/dev/clowdy', '/Users/dev/car-rental-api', '/Users/dev/notes']);
@@ -704,9 +707,8 @@ describe('ProjectsPage project', () => {
 
         expect(labelled(container, 'input', 'Name')).toBeNull();
         expect(rowPaths()).toEqual(['/Users/dev/Clowdy/Personal']);
-        expect(marked()).toEqual(['/Users/dev/Clowdy/Personal']);
         expect(container.querySelector('button[aria-label^="Remove "]')).toBeNull();
-        expect(container.textContent).toContain('Clone repository…');
+        expect(container.textContent).toContain('Add from Git…');
         expect(container.textContent).not.toContain('Delete Space');
         expect(container.textContent).not.toContain('Delete chats');
         expect(container.textContent).not.toContain('Danger zone');
@@ -739,12 +741,11 @@ describe('ProjectsPage project', () => {
             withFolders(FIXTURE_EMPTY_PROJECT_ID, '/Users/dev/car-rental-api', '/Users/dev/notes')
         );
 
-        expect(rows()[0]!.textContent).toContain(
-            'This folder no longer exists, so the agents of this space cannot work.'
-        );
-        expect(rows()[1]!.textContent).toContain('This folder no longer exists, so the agents leave it out');
-        expect(rows()[2]!.textContent).not.toContain('no longer exists');
-        expect(rows()[2]!.querySelector('a[href="https://github.com/acme/notes"]')).not.toBeNull();
+        expect(rows().map(item => item.textContent)).toEqual([
+            'clowdyNot found: ~/clowdy',
+            'car-rental-apiNot found: ~/car-rental-api',
+            'notes~/notes',
+        ]);
     });
 });
 
@@ -764,7 +765,7 @@ describe('ProjectsPage, a folder that is gone', () => {
         (window as { desktop?: unknown }).desktop = undefined;
     });
 
-    it('has a Locate… button on it, which moves the folder to the place that is picked, in its place in the order', async () => {
+    it('has a button on it, which moves the folder to the place that is picked, in its place in the order', async () => {
         const choose = vi.fn(async () => ['/Users/dev/api-moved']);
 
         (window as { desktop?: unknown }).desktop = { chooseDirectories: choose };
@@ -774,10 +775,11 @@ describe('ProjectsPage, a folder that is gone', () => {
             withFolders(FIXTURE_EMPTY_PROJECT_ID, '/Users/dev/car-rental-api')
         );
 
-        // Only the folder that is gone shows it all the time: on the others it comes with the pointer or the focus.
-        expect(container.querySelectorAll('button[aria-label^="Locate "]:not([data-folder-locate])')).toHaveLength(1);
+        expect(rows().map(item => item.querySelectorAll('button[aria-label^="Choose the folder"]').length)).toEqual([
+            0, 1,
+        ]);
 
-        await click(button('Locate car-rental-api'));
+        await click(button('Choose the folder for car-rental-api'));
         await flush();
 
         expect(choose).toHaveBeenCalledOnce();
@@ -794,7 +796,7 @@ describe('ProjectsPage, a folder that is gone', () => {
             { getProjectsInfo: async () => [info] },
             withFolders(FIXTURE_EMPTY_PROJECT_ID, '/Users/dev/car-rental-api')
         );
-        await click(button('Locate car-rental-api'));
+        await click(button('Choose the folder for car-rental-api'));
         await flush();
 
         expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual(['/Users/dev/clowdy', '/Users/dev/car-rental-api']);
@@ -806,7 +808,7 @@ describe('ProjectsPage, a folder that is gone', () => {
             withFolders(FIXTURE_EMPTY_PROJECT_ID, '/Users/dev/car-rental-api')
         );
 
-        expect(container.querySelector('button[aria-label^="Locate "]')).toBeNull();
+        expect(container.querySelector('button[aria-label^="Choose the folder"]')).toBeNull();
     });
 });
 
@@ -909,8 +911,6 @@ describe('Worktrees settings and folder names', () => {
     const settingsOf = (projectId: ProjectId, folderId: string) =>
         store.projects.find(project => project.id === projectId)?.folders.find(folder => folder.id === folderId)
             ?.settings;
-    const renameButton = (name: string) =>
-        container.querySelector<HTMLButtonElement>(`button[aria-label="Rename folder: ${name}"]`);
     const form = () =>
         document.body.querySelector<HTMLInputElement>('input[aria-label="Base branch"]')?.closest('form') ?? null;
     const field = (label: string) =>
@@ -964,15 +964,12 @@ describe('Worktrees settings and folder names', () => {
     it('lets you rename each folder of a project from Spaces', async () => {
         await open(FIXTURE_PROJECT_ID, {}, folders());
 
-        expect(
-            rows().map(item => item.querySelector('button[aria-label^="Rename folder:"]')?.getAttribute('aria-label'))
-        ).toEqual(['Rename folder: car-rental', 'Rename folder: car-rental-api', 'Rename folder: notes']);
-        // Beside Open in GitHub, which a folder with a remote has.
-        expect(rows()[0]!.querySelector('a[href="https://github.com/acme/car-rental"]')).not.toBeNull();
+        for (const name of ['car-rental', 'car-rental-api', 'notes'])
+            expect((await folderMenu(name)).has('Rename')).toBe(true);
 
         await open(FIXTURE_PERSONAL_PROJECT_ID);
 
-        expect(container.querySelector('button[aria-label^="Rename folder:"]')).toBeNull();
+        expect(button('More actions for Personal')).toBeNull();
     });
 
     it("opens with what the folder has set, and with the repository's default branch as the placeholder of the base branch", async () => {
@@ -996,15 +993,14 @@ describe('Worktrees settings and folder names', () => {
 
     it('saves a custom folder name and clears it back to the automatic name', async () => {
         await open(FIXTURE_PROJECT_ID, {}, folders(SETTINGS));
-        await click(renameButton('car-rental-api')!);
+        await click((await folderMenu('car-rental-api')).get('Rename')!);
         const nameInput = () => document.body.querySelector<HTMLInputElement>('input[aria-label="Folder name"]')!;
         expect(nameInput().value).toBe('');
         typeInto(nameInput(), '  Backend  ');
         await act(async () => nameInput().closest('form')!.requestSubmit());
         await flush();
         expect(settingsOf(FIXTURE_PROJECT_ID, API)).toMatchObject({ name: 'Backend', baseBranch: 'dev' });
-        expect(renameButton('Backend')).not.toBeNull();
-        await click(renameButton('Backend')!);
+        await click((await folderMenu('Backend')).get('Rename')!);
         await flush();
         expect(nameInput().value).toBe('Backend');
         expect(nameInput().placeholder).toBe('car-rental-api');
@@ -1012,7 +1008,7 @@ describe('Worktrees settings and folder names', () => {
         await act(async () => nameInput().closest('form')!.requestSubmit());
         await flush();
         expect(settingsOf(FIXTURE_PROJECT_ID, API)).toEqual(SETTINGS);
-        expect(renameButton('car-rental-api')).not.toBeNull();
+        expect(button('More actions for car-rental-api')).not.toBeNull();
     });
 
     it('saves the three fields for that folder with one command, closes, and the folder keeps them', async () => {

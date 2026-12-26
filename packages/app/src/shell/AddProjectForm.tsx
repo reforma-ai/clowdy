@@ -496,7 +496,7 @@ const MachineAddProjectForm = observer(function MachineAddProjectForm({
                     getKey={entry => entry.path}
                     getPath={entry => entry.path}
                     getName={entry => entry.name}
-                    renderDetails={entry => entry.job && <CloneProgress job={entry.job} />}
+                    renderStatus={entry => entry.job && <CloneProgress job={entry.job} />}
                     // The focus moves on from a removed row by itself, so it stays in the dialog, where Escape closes it.
                     onRemove={draft.remove}
                     onReorder={next => draft.reorder(next.map(entry => entry.path))}
