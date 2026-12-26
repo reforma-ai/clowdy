@@ -1,6 +1,6 @@
 # Remote connection delivery (CLO-959)
 
-Worktree: `/Users/bionic/Clowdy/workspaces/clowdy/K9AC1TXF/clowdy`, branch
+Worktree: the stage's own checkout, branch
 `clowdy/speedup-remote-connections`. Parent plan: `../plan.md`. Baseline:
 `c545b5c3fa44cf32839a261ddf715245b921a88a`. All test services and data were disposable and local.
 

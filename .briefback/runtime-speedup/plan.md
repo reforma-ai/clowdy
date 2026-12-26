@@ -91,7 +91,7 @@ A change needed in another stage's files goes in the report. The coordinating ch
 
 ## Rules for every stage
 
-- **The user's app is live.** Never stop, restart, rebuild or write to it, its checkout (`/Users/bionic/WORK/My/@kachurun/clowdy`) or its data
+- **The user's app is live.** Never stop, restart, rebuild or write to it, its checkout or its data
   folder. Reading its log or sampling its processes is fine.
 - **A daemon must never start on real data, nor on a clone of it as it is.** Startup kills the processes the database names and connects to
   the cloud as this machine. Use a scratch `CLOWDY_DATA_DIR` with made-up data, or open a clone in a script that starts no daemon. A clone:
