@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { CommandError, unavailable } from '../errors';
 import { inheritedEnv } from '../process/env';
 
-import type { Loaded, TtlCache } from '../lib/cache';
+import type { Loaded, StaleWhileRevalidateOptions, TtlCache } from '../lib/cache';
 
 const run = promisify(execFile);
 const readSignal = new AsyncLocalStorage<AbortSignal>();
@@ -26,6 +26,21 @@ export async function cachedGitRead<V>(cache: TtlCache<V>, key: string, load: ()
     return signal
         ? cache.getIsolated(key, sharedSignal => withGitReadSignal(sharedSignal, load), signal)
         : cache.get(key, load);
+}
+
+/** Shares git loads with stale-while-revalidate; background refreshes run outside the caller's request abort scope. */
+export async function cachedGitReadSwr<V>(
+    cache: TtlCache<V>,
+    key: string,
+    load: () => Promise<Loaded<V>>,
+    options: Omit<StaleWhileRevalidateOptions<V>, 'signal'>
+): Promise<V> {
+    const signal = readSignal.getStore();
+    return cache.getStaleWhileRevalidate(
+        key,
+        sharedSignal => (sharedSignal ? withGitReadSignal(sharedSignal, load) : load()),
+        { ...options, ...(signal && { signal }) }
+    );
 }
 
 /** A read on a person's folder that takes longer than this is given up: the folder may be on a disk that does not answer. */
@@ -184,6 +199,8 @@ export type GitRecords =
 export interface GitRecordsOptions extends GitOptions {
     /** git is killed once it has printed one more record than this: a listing too long to be wanted whole (every file of a tree that is all new) costs no more than this. */
     maxRecords: number;
+    /** Variables added to the read's environment, over the ones every read sets (`GIT_INDEX_FILE`, for a private index copy). */
+    env?: Record<string, string>;
 }
 
 /**
@@ -193,7 +210,7 @@ export interface GitRecordsOptions extends GitOptions {
 export function gitRecords(
     cwd: string,
     args: string[],
-    { maxRecords, timeoutMs = READ_TIMEOUT_MS, parsed, signal = readSignal.getStore() }: GitRecordsOptions
+    { maxRecords, timeoutMs = READ_TIMEOUT_MS, parsed, signal = readSignal.getStore(), env }: GitRecordsOptions
 ): Promise<GitRecords> {
     return new Promise(resolve => {
         const records: string[] = [];
@@ -212,7 +229,7 @@ export function gitRecords(
         try {
             child = spawn('git', withConfig(args, parsed), {
                 cwd,
-                env: readEnvironment(),
+                env: env ? { ...readEnvironment(), ...env } : readEnvironment(),
                 windowsHide: true,
                 stdio: ['ignore', 'pipe', 'ignore'],
                 signal,
