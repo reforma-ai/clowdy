@@ -130,7 +130,8 @@ export function startServer({
                 return failure(error.code, error.message, error.details, undefined, undefined, error.messageDescriptor);
             }
 
-            console.error(`[clowdy] ${request.method} ${url.pathname} failed:`, error);
+            // The client went away and took its question back: nobody waits for the answer, and nothing failed.
+            if (!request.signal.aborted) console.error(`[clowdy] ${request.method} ${url.pathname} failed:`, error);
 
             return failure('internal', 'The daemon failed to handle the request');
         } finally {
