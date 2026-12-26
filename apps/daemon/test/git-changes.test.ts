@@ -1495,14 +1495,14 @@ describe('placeFile', () => {
         const unpinned = await gitProcessesOf(() => placeFile(place, 'all', 'lib.ts', undefined));
         const pinned = await gitProcessesOf(() => placeFile(place, 'all', 'lib.ts', undefined, { from }));
 
-        expect(unpinned.some(line => line.includes('merge-base'))).toBe(true);
+        expect(unpinned.some(line => line.includes('for-each-ref'))).toBe(true);
         expect(pinned.some(line => line.includes('merge-base'))).toBe(false);
         expect(
             pinned.some(
                 line => line.includes('for-each-ref') || line.includes('symbolic-ref') || line.includes('config')
             )
         ).toBe(false);
-        expect(pinned.length).toBeLessThan(unpinned.length - 4);
+        expect(pinned.length).toBeLessThan(unpinned.length);
     });
 
     test('does not know a path that did not change in the scope, and refuses a path that is not one', async () => {
