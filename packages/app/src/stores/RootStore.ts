@@ -112,6 +112,8 @@ import type {
     ProjectUiOrderInput,
     WorkerBackendLink,
     WorkerSpaceFolderAttachRequest,
+    WorkerSpaceFolderPlaceRequest,
+    WorkerSpaceFolderPlaceResult,
     WorkspaceId,
     WorktreeStart,
 } from '@clowdy/protocol';
@@ -1105,6 +1107,7 @@ export class RootStore {
     #forcedRetryAt = Number.NEGATIVE_INFINITY;
     readonly #syncedSpaceFolders = new Map<string, string>();
     readonly #attachingSpaceFolders = new Map<string, number>();
+    readonly #placingSpaceFolders = new Map<string, Promise<WorkerSpaceFolderPlaceResult>>();
     readonly #syncedSpaceIcons = new Set<string>();
     readonly #pendingReadUpdates = new Map<string, Record<string, string>>();
     readonly #draftSyncProjects = new Set<string>();
@@ -2980,24 +2983,49 @@ export class RootStore {
 
     /** An attachment consumes cloud identities; its local projection must not be published as a new catalog. */
     async attachSpaceFolders(input: WorkerSpaceFolderAttachRequest, daemonId = this.daemons.primaryId): Promise<void> {
+        await this.#changeSpaceFolders(input, daemonId, transport => transport.attachSpaceFolders(input));
+    }
+
+    /** Gives every folder of the Space a place on the device. The window and the Space that opens behind it ask for the same thing at once: one search answers both. */
+    placeSpaceFolders(
+        input: WorkerSpaceFolderPlaceRequest,
+        daemonId = this.daemons.primaryId
+    ): Promise<WorkerSpaceFolderPlaceResult> {
+        const key = JSON.stringify([daemonId, input]);
+        let running = this.#placingSpaceFolders.get(key);
+        if (!running) {
+            running = this.#changeSpaceFolders(input, daemonId, transport =>
+                transport.placeSpaceFolders(input)
+            ).finally(() => this.#placingSpaceFolders.delete(key));
+            this.#placingSpaceFolders.set(key, running);
+        }
+        return running;
+    }
+
+    async #changeSpaceFolders<T extends { projectId?: string }>(
+        input: Pick<WorkerSpaceFolderAttachRequest, 'backendId' | 'spaceId'>,
+        daemonId: string,
+        change: (transport: Transport) => Promise<T>
+    ): Promise<T> {
         if (daemonId !== this.daemons.primaryId) {
             const peer = this.enrolled.get(daemonId);
             if (!peer || this.daemons.entryOf(daemonId)?.status !== 'connected') {
                 throw new Error(m.desktop_settings_space_remote_unavailable());
             }
-            const attached = await peer.gatedTransport.attachSpaceFolders(input);
-            if (this.enrolled.get(daemonId) !== peer) return;
+            const changed = await change(peer.gatedTransport);
+            if (this.enrolled.get(daemonId) !== peer) return changed;
             await this.#resyncPeer(peer, { supersede: true });
-            const project = peer.projects.find(candidate => candidate.id === attached.projectId);
+            const project = peer.projects.find(candidate => candidate.id === changed.projectId);
             if (project && this.enrolled.get(daemonId) === peer) await this.#ensurePeerProjectLoaded(peer, project);
-            return;
+            return changed;
         }
         if (this.cloudOnly || !this.transport.isLocal) throw new Error('A local daemon is required');
         const key = JSON.stringify([input.backendId, input.spaceId]);
         this.#attachingSpaceFolders.set(key, (this.#attachingSpaceFolders.get(key) ?? 0) + 1);
         try {
-            await this.transport.attachSpaceFolders(input);
+            const changed = await change(this.transport);
             await this.refreshAttachedSpace();
+            return changed;
         } finally {
             for (const project of this.projects) {
                 const link = this.#backends?.linkOf(project.id);

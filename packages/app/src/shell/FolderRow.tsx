@@ -14,8 +14,8 @@ export interface FolderRowProps {
     /** The short name `folderNames` gives it among the project's folders. */
     name: string;
     path: string;
-    /** What the path is when the folder is not in use there: found, or where a clone goes. Stands alone while there is no path. */
-    pathNote?: string;
+    /** After the name and the Main mark. */
+    mark?: ReactNode;
     spaceFolderId?: string;
     /** The first folder of a project, where its agents work. */
     isMain?: boolean;
@@ -37,7 +37,7 @@ export interface FolderRowProps {
 export function FolderRow({
     name,
     path,
-    pathNote,
+    mark,
     spaceFolderId,
     isMain = false,
     children,
@@ -51,7 +51,7 @@ export function FolderRow({
             {name}
         </Text>
     );
-    const mark = isMain && (
+    const mainMark = isMain && (
         <Badge size="xs" textValue={m.desktop_settings_folder_main()}>
             {m.desktop_settings_folder_main()}
         </Badge>
@@ -77,21 +77,7 @@ export function FolderRow({
     );
     const details = (
         <>
-            {(path || pathNote) && (
-                <span className={styles.where}>
-                    {pathNote && (
-                        <Text
-                            variant="sm"
-                            color="secondary"
-                            className={path ? styles.note : undefined}
-                            truncate={!path}
-                        >
-                            {pathNote}
-                        </Text>
-                    )}
-                    {path && <PathText path={path} variant="sm" color="secondary" className={styles.path} />}
-                </span>
-            )}
+            {path && <PathText path={path} variant="sm" color="secondary" />}
             {children}
         </>
     );
@@ -109,6 +95,7 @@ export function FolderRow({
             <div className={styles.text}>
                 <span className={styles.title}>
                     {title}
+                    {mainMark}
                     {mark}
                 </span>
                 {details}

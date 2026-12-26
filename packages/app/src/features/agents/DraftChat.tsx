@@ -17,6 +17,8 @@ import { pendingDraftSend, useDraftSending } from '../chats/draftSending';
 import { newChatDefaults, startingChoice } from '../chats/newChatDefaults';
 import { refreshFolderGit, useFolderGit } from '../openWith';
 import { currentPlace } from '../sidePanel/currentPlace';
+import { spaceClones } from '../spaceFolders/spaceClones';
+import { useFolderClone, useFolderSetupState } from '../spaceFolders/useFolderSetupState';
 import { draftTarget, visibleChats } from './agentTree';
 import { chatListPreferences } from './chatListPreferences';
 import styles from './DraftChat.module.css';
@@ -24,7 +26,7 @@ import { DraftFolderSelect } from './DraftFolderSelect';
 import { DraftMachineSelect } from './DraftMachineSelect';
 import { useDraftWorkspaceRow } from './useDraftWorkspaceRow';
 import { useFolderRepository } from './useFolderRepository';
-import { useMainBranch } from './useMainBranch';
+import { type CreateChat, useMainBranch } from './useMainBranch';
 import { WorkspaceChips } from './WorkspaceChips';
 import { effectiveChoice } from './workspaceChoice';
 import { worktreeCards, worktreeKey } from './worktreeCards';
@@ -192,9 +194,14 @@ export function DraftChat({
     const folderHead = useFolderGit(project.id, targetFolderId ?? '', undefined, placeReady && Boolean(targetFolderId));
     const selected = ui.draftWorkspace;
     // The daemon validates an existing path. A stale listing must never send the first message to the main checkout instead.
-    const workspace =
-        effectiveChoice(selected, repository) ??
-        (selected?.mode === 'existing' || selected?.mode === 'new' ? selected : undefined);
+    // A folder that has no repository yet has no branches or worktrees either: the chat works in the folder itself, once the repository is cloned.
+    const placeTransport = usePlaceTransport({ projectId: project.id });
+    const setupState = useFolderSetupState(placeTransport, project.id, targetFolderId);
+    const clone = useFolderClone(placeTransport, project.id, target?.folder);
+    const workspace = setupState
+        ? undefined
+        : (effectiveChoice(selected, repository) ??
+          (selected?.mode === 'existing' || selected?.mode === 'new' ? selected : undefined));
 
     // The branch of the folder's own checkout, when the person picked one: the daemon switches it as the chat is made.
     const mainBranch = useMainBranch(project.id, targetFolderId ?? '', workspace);
@@ -252,12 +259,13 @@ export function DraftChat({
     });
 
     // The branch or base for a new worktree comes from the Git listing. An existing checkout is validated by path.
-    const waiting =
-        selected?.mode === 'new' && repository.status !== 'loading' && !effectiveChoice(selected, repository)
-            ? "Couldn't use a new worktree in this folder"
-            : selected !== null && selected.mode !== 'existing' && repository.status === 'loading'
-              ? "Wait until the folder's worktrees are read"
-              : undefined;
+    const waiting = setupState
+        ? undefined
+        : selected?.mode === 'new' && repository.status !== 'loading' && !effectiveChoice(selected, repository)
+          ? "Couldn't use a new worktree in this folder"
+          : selected !== null && selected.mode !== 'existing' && repository.status === 'loading'
+            ? "Wait until the folder's worktrees are read"
+            : undefined;
 
     const defaultDraftDaemonId = project.backendOnly ? null : (selectedDaemonId ?? null);
     const openImplicitDraft = (daemonIdOverride?: string | null) => {
@@ -344,7 +352,12 @@ export function DraftChat({
                                 workspace,
                                 ...(savedDraft?.taskId && { taskId: savedDraft.taskId }),
                                 ...(workspaceRow && { workspaceRow }),
-                                ...(mainBranch.around && { around: mainBranch.around }),
+                                ...(clone && !clone.hasFiles
+                                    ? {
+                                          around: async (create: CreateChat) =>
+                                              (await spaceClones.clone(clone)) ? create() : undefined,
+                                      }
+                                    : mainBranch.around && { around: mainBranch.around }),
                                 waiting:
                                     waiting ??
                                     (ensuringMachine
@@ -489,7 +502,14 @@ export function DraftChat({
                                                 />
                                             );
                                         })()}
-                                    {target && placeReady && (
+                                    {target && placeReady && setupState && (
+                                        <Text variant="sm" color="secondary">
+                                            {clone && !clone.hasFiles
+                                                ? m.desktop_space_folders_clones_first()
+                                                : m.desktop_conversation_not_a_repository()}
+                                        </Text>
+                                    )}
+                                    {target && placeReady && !setupState && (
                                         <WorkspaceChips
                                             worktreeStart={root.worktreeStart}
                                             folderHead={folderHead}

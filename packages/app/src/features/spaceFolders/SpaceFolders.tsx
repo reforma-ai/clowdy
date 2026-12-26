@@ -8,15 +8,19 @@ import { reaction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { useEffect } from 'react';
 
+import { TransportError } from '../../daemon/transport';
 import { openBrowseFolderDialog } from '../../shell/BrowseFolderDialog';
 import { CloneProgress } from '../../shell/CloneProgress';
+import { reasonOf } from '../../shell/cloneJob';
 import { isConnected } from '../backends/backendsView';
 import { GitHubAccessActions } from '../changes/GitHubAccessActions';
 import { nativeFolderDialog } from '../remote/useRemoteMode';
 import { type FolderSetupRow, type SpaceFolderSetup, spaceFolderSetupAccount } from './SpaceFolderSetup';
+import { type FolderClone, spaceClones } from './spaceClones';
 
 import type { BackendScope } from '@clowdy/protocol';
 import type { RootStore } from '../../stores/RootStore';
+import type { FolderView } from '../settings/projects/projectView';
 
 export interface SpaceFolderSetupScope extends BackendScope {
     account: string;
@@ -79,7 +83,6 @@ export function useFolderSetup(setup: SpaceFolderSetup | undefined): void {
     useEffect(() => {
         if (!setup) return;
         void setup.root.githubFor(setup.transport).refresh();
-        if (!setup.busy && setup.status === 'ready') void setup.refreshTargets();
     }, [setup, settingsOpen]);
 }
 
@@ -96,70 +99,82 @@ function folderPicker(setup: SpaceFolderSetup, picked: (path: string) => void): 
     return undefined;
 }
 
-/** What stands before the path of a folder that is not connected yet, so a found folder and a place to clone into never look like one in use. */
-export function folderPathNote(row: FolderSetupRow, setup: SpaceFolderSetup, device: string): string | undefined {
-    if (row.linked || row.job) return undefined;
-    // Nobody looked on a computer the account does not have yet, so whether the folder is here is not known.
-    if (row.destination || (setup.unpaired && row.target?.path)) return m.desktop_settings_clone_to();
-    if (row.path) return m.desktop_space_folders_found_at();
-    if (setup.unpaired) return undefined;
-    if (!row.searched) return m.desktop_space_folders_searching({ device });
-    // The list of the places stands here instead (`FolderCandidates`).
-    if (row.candidates.length > 1) return undefined;
-    return row.target?.path ? m.desktop_space_folders_clones_to() : m.desktop_space_folders_not_here();
+/** Why the folders of a Space could not get their places on a device. */
+export function placementFailure(root: RootStore, error: unknown, daemonId = root.daemons.primaryId): string {
+    if (daemonId !== root.daemons.primaryId && error instanceof TransportError) {
+        const device = root.daemonLabel(daemonId);
+        switch (error.status) {
+            case 501:
+                return m.desktop_space_folders_update_device({ device });
+            case 502:
+            case 503:
+            case 504:
+                return m.desktop_space_folders_relay_unavailable({ device });
+            case 401:
+            case 403:
+                return m.desktop_space_folders_device_access({ device });
+        }
+    }
+    const { message, hint } = reasonOf(error, m.desktop_space_folders_place_failed());
+    return [message, hint].filter(Boolean).join('. ');
 }
 
-/** The path a row of a folder that is not connected yet shows: where it was found, else where a clone would go. */
-export function folderSetupPath(row: FolderSetupRow): string {
-    if (row.destination) return row.target?.path ?? row.destination;
-    if (row.path) return row.path;
-    return row.searched && row.candidates.length < 2 ? (row.target?.path ?? '') : '';
-}
-
-/** Under the path of a folder: the clone that runs, or what went wrong and the way out of it. */
+/** Under the path of a folder: the clone that runs, else what the folder still needs, or what went wrong and the way out of it. */
 export const FolderSetupDetails = observer(function FolderSetupDetails({
     row,
     setup,
-    currentPath,
+    view,
+    clone,
     preparationError,
 }: {
     row: FolderSetupRow;
     setup: SpaceFolderSetup;
-    currentPath?: string;
+    /** The folder in the Space's project on the device; absent for one that has no place there. */
+    view?: FolderView;
+    clone?: FolderClone;
     preparationError?: string;
 }) {
-    const clones = !currentPath && !row.linked && !row.path && row.searched && Boolean(row.folder.git);
-    const gitMissing = clones && setup.root.githubFor(setup.transport).setup?.git?.installed === false;
-    const gitHelp =
+    const job = clone && spaceClones.jobOf(clone.projectId, clone.folderId);
+    if (job) return <CloneProgress job={job} />;
+
+    const state = view?.setup;
+    const failure = row.failure ?? (clone && spaceClones.failureOf(clone.projectId, clone.folderId));
+    const gitMissing =
+        Boolean(state?.cloneUrl) && setup.root.githubFor(setup.transport).setup?.git?.installed === false;
+    const error = failure
+        ? [failure.message, failure.hint].filter(Boolean).join('. ')
+        : (preparationError ?? (gitMissing ? m.desktop_git_not_installed() : undefined));
+    const needsGitHelp =
         gitMissing ||
-        /\b(?:ssh|git authentication|git is not installed|host key|credentials|publickey)\b/i.test(
-            row.failure?.message ?? preparationError ?? ''
-        );
-    const targetProblem = clones ? (row.targetError ?? row.target?.blocked) : undefined;
-    const error = row.failure
-        ? [row.failure.message, row.failure.hint].filter(Boolean).join('. ')
-        : (preparationError ?? targetProblem ?? (gitMissing ? m.desktop_git_not_installed() : undefined));
+        /\b(?:ssh|git authentication|git is not installed|host key|credentials|publickey)\b/i.test(error ?? '');
+    const note = !view
+        ? setup.unpaired
+            ? undefined
+            : m.desktop_space_folders_not_on_device()
+        : !state
+          ? undefined
+          : row.candidates.length > 1
+            ? m.desktop_space_folders_several_found()
+            : state.hasFiles
+              ? m.desktop_space_folders_has_files()
+              : state.cloneUrl
+                ? m.desktop_space_folders_not_cloned()
+                : m.desktop_space_folders_needs_files();
 
     return (
         <>
-            {row.job && <CloneProgress job={row.job} />}
+            {note && (
+                <Text variant="sm" color="warning">
+                    {note}
+                </Text>
+            )}
             {error && (
                 <Box gap="xs" align="start">
                     <Text role="alert" variant="sm" color="danger" wrap="anywhere">
                         {error}
                     </Text>
-                    {row.failure && <GitHubAccessActions details={row.failure.details} transport={setup.transport} />}
-                    {targetProblem && !row.failure && (
-                        <Button
-                            variant="inline"
-                            size="sm"
-                            isDisabled={setup.busy}
-                            onPress={() => void setup.refreshTargets()}
-                        >
-                            {m.common_retry()}
-                        </Button>
-                    )}
-                    {gitHelp && (
+                    {failure && <GitHubAccessActions details={failure.details} transport={setup.transport} />}
+                    {needsGitHelp && (
                         <Button
                             variant="inline"
                             size="sm"
@@ -173,46 +188,50 @@ export const FolderSetupDetails = observer(function FolderSetupDetails({
                     )}
                 </Box>
             )}
+            {clone && state?.hasFiles && (
+                <Box align="start">
+                    <Button
+                        size="sm"
+                        variant="bordered"
+                        isDisabled={setup.busy || gitMissing}
+                        onPress={() => void spaceClones.clone({ ...clone, moveAside: true })}
+                    >
+                        {m.desktop_space_folders_move_aside()}
+                    </Button>
+                </Box>
+            )}
         </>
     );
 });
 
-/**
- * The buttons of one folder. A folder in use only moves (Locate…). One that is not has a way to point at it and one main action: Connect once
- * it is found, Clone once it is known not to be here.
- */
+/** The buttons of one folder: Locate… says where it is instead, and Clone gets the repository of one that has none here yet. */
 export const FolderSetupActions = observer(function FolderSetupActions({
     row,
     setup,
-    previousPath,
-    currentPath,
-    disabled,
+    view,
+    clone,
+    isDisabled,
 }: {
     row: FolderSetupRow;
     setup: SpaceFolderSetup;
-    previousPath?: string;
-    currentPath?: string;
-    disabled?: boolean;
+    view?: FolderView;
+    clone?: FolderClone;
+    isDisabled?: boolean;
 }) {
-    const { id, name } = row.folder;
-    const blocked = disabled || setup.busy || !setup.canAttach;
-    const inUse = Boolean(currentPath || (row.linked && !previousPath));
-    const pick = folderPicker(setup, path => {
-        if (!setup.isCurrent() || path === currentPath || (row.linked && path === row.path)) return;
-        void setup.choosePath(id, path, previousPath, !inUse);
-    });
-
-    if (row.job)
+    if (clone && spaceClones.isRunning(clone.projectId, clone.folderId))
         return (
-            <Button size="sm" onPress={setup.cancel} isDisabled={setup.attaching}>
+            <Button size="sm" data-folder-setup onPress={() => spaceClones.cancel(clone.projectId, clone.folderId)}>
                 {m.common_cancel()}
             </Button>
         );
 
-    const mayConnect = !row.linked && row.path && !row.destination && (!currentPath || row.path === currentPath);
-    const mayClone =
-        !inUse && !row.linked && row.folder.git && row.searched && !mayConnect && row.candidates.length < 2;
-    const target = row.target;
+    const isReady = Boolean(view && !view.setup && !view.missing);
+    const blocked = isDisabled || setup.busy || setup.unpaired;
+    const previousPath = view?.folder.path;
+    const pick = folderPicker(setup, path => {
+        if (setup.isCurrent() && path !== previousPath)
+            void setup.choosePath(row.folder.id, path, { previousPath, create: !isReady });
+    });
 
     return (
         <>
@@ -221,30 +240,17 @@ export const FolderSetupActions = observer(function FolderSetupActions({
                     size="sm"
                     variant="filling"
                     color="secondary"
-                    aria-label={
-                        inUse
-                            ? m.desktop_settings_project_locate_folder({ name })
-                            : m.desktop_space_folders_pick_path({ name })
-                    }
-                    data-folder-locate={inUse || undefined}
+                    aria-label={m.desktop_settings_project_locate_folder({ name: row.folder.name })}
+                    data-folder-locate={isReady || undefined}
+                    data-folder-setup={!isReady || undefined}
                     onPress={pick}
                     isDisabled={blocked}
                 >
-                    {inUse ? m.desktop_connections_locate() : m.desktop_settings_copy_choose_folder()}
+                    {m.desktop_connections_locate()}
                 </Button>
             )}
-            {mayConnect && (
-                <Button size="sm" isDisabled={blocked} onPress={() => void setup.connect(id, undefined, previousPath)}>
-                    {m.desktop_connections_connect()}
-                </Button>
-            )}
-            {mayClone && (
-                <Button
-                    size="sm"
-                    isDisabled={blocked || !target?.path || Boolean(target.blocked || row.targetError)}
-                    disabledReason={blocked ? undefined : (row.targetError ?? target?.blocked)}
-                    onPress={() => target?.path && void setup.clone(id, target.path, previousPath)}
-                >
+            {clone && !view?.setup?.hasFiles && (
+                <Button size="sm" data-folder-setup isDisabled={blocked} onPress={() => void spaceClones.clone(clone)}>
                     {m.desktop_settings_clone_submit()}
                 </Button>
             )}
@@ -252,26 +258,32 @@ export const FolderSetupActions = observer(function FolderSetupActions({
     );
 });
 
-/** The copies of one repository the search found: the user says which one the Space works in. */
+/** The copies of one repository on the device: the user says which one the Space works in. */
 export const FolderCandidates = observer(function FolderCandidates({
     row,
     setup,
+    view,
 }: {
     row: FolderSetupRow;
     setup: SpaceFolderSetup;
+    view?: FolderView;
 }) {
-    if (row.linked || row.candidates.length < 2) return null;
+    if ((view && !view.setup) || row.candidates.length < 2) return null;
     return (
         <Select
             aria-label={m.desktop_space_folders_choose_path()}
-            placeholder={m.desktop_space_folders_several_found()}
+            placeholder={m.desktop_space_folders_choose_path()}
             size="sm"
             items={row.candidates.map(path => ({ id: path, name: path }))}
-            selectedKey={row.destination ? null : (row.path ?? null)}
+            selectedKey={null}
             onSelectionChange={(key: unknown) => {
-                if (key) setup.chooseCandidate(row.folder.id, String(key));
+                if (key)
+                    void setup.choosePath(row.folder.id, String(key), {
+                        previousPath: view?.folder.path,
+                        create: false,
+                    });
             }}
-            isDisabled={setup.busy || !setup.canAttach}
+            isDisabled={setup.busy}
         >
             {item => (
                 <ListBoxItem id={item.id} textValue={item.name}>

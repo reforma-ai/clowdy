@@ -21,8 +21,8 @@ export interface FolderListProps<T> {
     items: readonly T[];
     getKey: (item: T) => string;
     getPath: (item: T) => string;
-    /** What the path is when the folder is not in use there (`FolderRow`). */
-    getPathNote?: (item: T) => string | undefined;
+    /** A mark beside a folder's name: it was found on the disk. */
+    renderMark?: (item: T) => ReactNode;
     getSpaceFolderId?: (item: T) => string | undefined;
     isMain?: (item: T) => boolean;
     /** The short name `folderNames` gives it among the folders: the row's title, and what a screen reader hears while it is dragged. */
@@ -67,7 +67,7 @@ export function FolderList<T>({
     items,
     getKey,
     getPath,
-    getPathNote,
+    renderMark,
     getSpaceFolderId,
     isMain,
     getName,
@@ -121,7 +121,7 @@ export function FolderList<T>({
             removeBusy={isBusy}
             name={getName(item)}
             path={getPath(item)}
-            pathNote={getPathNote?.(item)}
+            mark={renderMark?.(item)}
             isMain={isMain ? isMain(item) : index === 0}
             spaceFolderId={getSpaceFolderId?.(item)}
             onRemove={remove && (canRemove?.(item) ?? true) ? () => remove(item, index) : undefined}

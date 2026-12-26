@@ -5,6 +5,8 @@ import { type Transport, TransportError } from '../daemon/transport';
 import { showGitFailure } from '../features/changes/GitFailureDialog';
 import { gitHubAccessDetails } from '../features/changes/GitHubAccessActions';
 
+import type { GitCloneRequest } from '@clowdy/protocol';
+
 /** What a clone that stopped says: git's line, and the hint the daemon added to it. */
 export interface CloneFailure {
     message: string;
@@ -12,9 +14,9 @@ export interface CloneFailure {
     details?: unknown;
 }
 
-export const reasonOf = (error: unknown): CloneFailure => ({
+export const reasonOf = (error: unknown, fallback = m.desktop_settings_clone_failed()): CloneFailure => ({
     details: error instanceof TransportError ? error.details : undefined,
-    message: error instanceof Error && error.message ? error.message : m.desktop_settings_clone_failed(),
+    message: error instanceof Error && error.message ? error.message : fallback,
     ...(error instanceof TransportError && error.hint && { hint: error.hint }),
 });
 
@@ -47,10 +49,15 @@ export class CloneJob {
         },
     };
 
-    constructor(transport: Transport, { url, path }: { url: string; path: string }) {
+    /** `isQuiet`: whoever started the clone tells the user about it, for several that run as one. */
+    constructor(
+        transport: Transport,
+        { url, path, moveAside }: GitCloneRequest,
+        { isQuiet = false }: { isQuiet?: boolean } = {}
+    ) {
         this.url = url;
         this.path = path;
-        this.result = this.#run(transport);
+        this.result = this.#run(transport, { url, path, ...(moveAside && { moveAside }) }, isQuiet);
     }
 
     /** For `useSyncExternalStore`. */
@@ -67,29 +74,31 @@ export class CloneJob {
         this.#controller.abort();
     }
 
-    async #run(transport: Transport): Promise<string | undefined> {
+    async #run(transport: Transport, request: GitCloneRequest, isQuiet: boolean): Promise<string | undefined> {
         const controller = this.#controller;
-        const progress = toast.progress({
-            title: m.desktop_settings_clone_pending(),
-            total: 100,
-            initialValue: null,
-            format: () => {
-                const { label, percent } = this.#progress;
+        const progress = isQuiet
+            ? undefined
+            : toast.progress({
+                  title: m.desktop_settings_clone_pending(),
+                  total: 100,
+                  initialValue: null,
+                  format: () => {
+                      const { label, percent } = this.#progress;
 
-                return percent === undefined ? label : `${label} ${percent}%`;
-            },
-            cancel: { label: m.common_cancel(), onPress: () => controller.abort() },
-        });
+                      return percent === undefined ? label : `${label} ${percent}%`;
+                  },
+                  cancel: { label: m.common_cancel(), onPress: () => controller.abort() },
+              });
 
         try {
             const made = await transport.cloneGit(
-                { url: this.url, path: this.path },
+                request,
                 next => {
                     const percent =
                         next.percent === undefined ? undefined : Math.min(100, Math.max(0, Math.round(next.percent)));
 
                     this.#progress = { label: next.label, ...(percent !== undefined && { percent }) };
-                    progress.update(percent ?? null);
+                    progress?.update(percent ?? null);
 
                     for (const listener of this.#listeners) listener();
                 },
@@ -98,13 +107,15 @@ export class CloneJob {
 
             if (controller.signal.aborted) return undefined;
 
-            toast.success({ title: m.desktop_settings_clone_succeeded(), message: made, timeout: 0 });
+            if (!isQuiet) toast.success({ title: m.desktop_settings_clone_succeeded(), message: made, timeout: 0 });
 
             return made;
         } catch (error) {
             if (!controller.signal.aborted && !isAbort(error)) {
                 const failure = reasonOf(error);
                 this.failure = failure;
+
+                if (isQuiet) return undefined;
 
                 if (gitHubAccessDetails(failure.details)) {
                     showGitFailure(m.desktop_settings_clone_failed(), failure, undefined, transport);
@@ -119,7 +130,7 @@ export class CloneJob {
 
             return undefined;
         } finally {
-            progress.close();
+            progress?.close();
         }
     }
 }

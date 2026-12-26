@@ -22,11 +22,13 @@ import { newChatDraftKey } from '../chats/composerDrafts';
 import { transferDraftFiles } from '../chats/useComposerFiles';
 import { refreshFolderGit } from '../openWith/useFolderGit';
 import { thisComputerName } from '../remote/remoteView';
+import { isFolderMissing } from '../settings/projects/projectView';
 import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog';
 import { useProjectsInfo } from '../settings/projects/useProjectsInfo';
 import { useSidePanel } from '../sidePanel';
 import { spaceFolderSetupAccount } from '../spaceFolders/SpaceFolderSetup';
 import { spaceFolderSetupConnection } from '../spaceFolders/SpaceFolders';
+import { SpacePlacementState } from '../spaceFolders/SpacePlacementState';
 import { AgentList } from './AgentList';
 import { chatFolder, draftTarget, orchestratorOf, resolveSelection, visibleChats } from './agentTree';
 import { ChatFolder } from './ChatFolder';
@@ -36,7 +38,6 @@ import { FirstDevice } from './FirstDevice';
 import { ProjectSidebar } from './ProjectSidebar';
 import { RunDetail } from './RunDetail';
 import styles from './Screen.module.css';
-import { SpaceSetup, spaceSetupKey } from './SpaceSetup';
 import { spaceSwitcher } from './spaceSwitcherPreference';
 import { useSidebarWorktrees } from './useSidebarWorktrees';
 import { useEnrolledBindingsData } from './useSpaceBindingsData';
@@ -223,7 +224,7 @@ export function Screen() {
         const bInfo = binding.isLocal ? localProjectInfo : enrolledData.infoByDaemon.get(binding.daemonId);
         missingByDaemon.set(
             binding.daemonId,
-            new Set(bInfo?.folders.filter(folder => !folder.exists).map(folder => folder.folderId))
+            new Set(bInfo?.folders.filter(isFolderMissing).map(folder => folder.folderId))
         );
     }
     const localMissing = missingByDaemon.get(root.daemons.primaryId) ?? new Set<FolderId>();
@@ -804,17 +805,8 @@ export function Screen() {
         autoEnsurePending;
 
     const hasPlace = Boolean(activeProject && !activeProject.backendOnly && activeProject.project.folders.length > 0);
-    // Its first folder gives the Space a project here, which loads behind the setup that goes on.
-    const setupOpen = Boolean(folderScope && folderConnection && root.ui.spaceSetup === spaceSetupKey(folderScope));
-    // The user went on: another device came up with the Space, or a chat is open in a Space that has a folder here.
-    const leftSetup =
-        setupOpen && hasPlace && (activeBinding?.isLocal === false || Boolean(chat || run || ui.checkout));
-    const settingUp = setupOpen && !leftSetup;
-    useEffect(() => {
-        if (leftSetup) root.ui.setSpaceSetup(null);
-    }, [root, leftSetup]);
 
-    if (!machineError && !settingUp) {
+    if (!machineError) {
         if (
             !spaceProject.backendOnly &&
             (!activeBinding || activeBinding.isLocal) &&
@@ -1007,11 +999,8 @@ export function Screen() {
                             }
                         />
                     )
-                ) : folderScope &&
-                  folderConnection &&
-                  !openMachineFolders &&
-                  (settingUp || (!hasPlace && !anyDeviceLoading)) ? (
-                    <SpaceSetup space={folderScope} project={spaceProject} ui={ui} error={machineError?.message} />
+                ) : folderScope && folderConnection && !openMachineFolders && !hasPlace && !anyDeviceLoading ? (
+                    <SpacePlacementState space={folderScope} project={spaceProject} />
                 ) : !hasPlace && !anyDeviceLoading ? (
                     <PanelEmptyState
                         className={styles.empty}

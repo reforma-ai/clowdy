@@ -23,6 +23,7 @@ import {
     Check,
     Close,
     CornerBottomLeft,
+    Folder,
     Message,
     More,
     NewChat,
@@ -34,7 +35,7 @@ import {
 import { OsWindows } from '@clowdy/icons/assets';
 import { Apple } from '@clowdy/icons/logo';
 import { cn } from '@clowdy/lib';
-import { isTerminalRunStatus, mainFolder, rebindNewChatDraftKey } from '@clowdy/protocol';
+import { folderNames, isTerminalRunStatus, mainFolder, rebindNewChatDraftKey } from '@clowdy/protocol';
 import { when } from 'mobx';
 import {
     type CSSProperties,
@@ -84,9 +85,11 @@ import { hasQuestionDraftForChat } from '../chats/existingChatJournal';
 import { forkChat } from '../chats/forkChat';
 import { startHandoff } from '../chats/handoff';
 import { workspaceHead } from '../openWith/workspaceHead';
+import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog';
 import { ProviderIcon } from '../settings/providers/ProviderIcon';
 import { isSideChat } from '../sideChats/sideChatsStore';
 import { spaceFolderSetupConnection } from '../spaceFolders/SpaceFolders';
+import { spaceClones } from '../spaceFolders/spaceClones';
 import { taskDraftDoc } from '../tasks/commands';
 import styles from './AgentList.module.css';
 import { WorktreeArchiveButton } from './ArchiveButton';
@@ -143,6 +146,7 @@ const EMPTY_PREFIX = '@empty:';
 const LINKED_THREAD_PREFIX = '@linked-thread:';
 const ARCHIVE_PREFIX = '@archive:';
 const DRAFT_PREFIX = '@draft:';
+const SETUP_PREFIX = '@setup:';
 const SIMPLE_ARCHIVE_KEY = '@simple';
 const groupKey = (folderId: FolderId, daemonId?: string) =>
     daemonId ? `${GROUP_PREFIX}${folderId}@${encodeURIComponent(daemonId)}` : `${GROUP_PREFIX}${folderId}`;
@@ -162,6 +166,8 @@ type ListEntry =
           isCollapsed: boolean;
       }
     | { kind: 'empty'; key: string; folderId: FolderId }
+    /** In a list without folder headings: a folder of the Space that is not ready on this computer. */
+    | { kind: 'setup'; key: string; name: string; isCloning: boolean }
     | {
           kind: 'archive';
           key: string;
@@ -864,6 +870,15 @@ export function AgentList({
     allArchived.sort((a, b) => b.archivedAt - a.archivedAt);
     for (const list of archivedByCard.values()) list.sort((a, b) => b.archivedAt - a.archivedAt);
     const showDeviceHeader = (binding: DaemonProjectBinding) => Boolean(root.cloudOnly) || !binding.isLocal;
+    const needsSetup = (binding: DaemonProjectBinding, folderId: FolderId) => {
+        const info = binding.isLocal
+            ? (infoByDaemon?.get(binding.daemonId) ?? projectInfo)
+            : infoByDaemon?.get(binding.daemonId);
+        return (
+            spaceClones.isRunning(binding.project.id, folderId) ||
+            Boolean(info?.folders.find(folder => folder.folderId === folderId)?.setup)
+        );
+    };
     const loadedDevices: DeviceSection[] = [];
     const deviceDrafts = new Set<NewChatDraft>();
     let totalSimpleRows = 0;
@@ -987,7 +1002,7 @@ export function AgentList({
                                   transport: binding.transport,
                               },
                           ]
-                        : !isCollapsed && !body.length
+                        : !isCollapsed && !body.length && !needsSetup(binding, group.folder.id)
                           ? [
                                 {
                                     kind: 'empty' as const,
@@ -1001,7 +1016,23 @@ export function AgentList({
         } else {
             const simpleRowEntries = rowEntries(bChats, bState);
             totalSimpleRows += simpleRowEntries.length;
-            bEntries = [...bDrafts.map(draft => ({ kind: 'draft' as const, draft })), ...simpleRowEntries];
+            const names = folderNames(bFolders);
+            bEntries = [
+                ...(binding.isLocal ? bFolders : []).flatMap((folder, index) =>
+                    needsSetup(binding, folder.id)
+                        ? [
+                              {
+                                  kind: 'setup' as const,
+                                  key: `${SETUP_PREFIX}${folder.id}`,
+                                  name: names[index] ?? folder.path,
+                                  isCloning: spaceClones.isRunning(bState.id, folder.id),
+                              },
+                          ]
+                        : []
+                ),
+                ...bDrafts.map(draft => ({ kind: 'draft' as const, draft })),
+                ...simpleRowEntries,
+            ];
         }
 
         loadedDevices.push({
@@ -1386,6 +1417,24 @@ export function AgentList({
 
     const select = (id: string) => {
         const entry = entries.find(candidate => entryKey(candidate) === id);
+        // A folder with nothing in it yet has no page worth opening: the window with the Space's folders gets it ready.
+        const place =
+            entry?.kind === 'group'
+                ? { folderId: entry.group.folder.id, binding: entry.binding }
+                : entry?.kind === 'worktree' && entry.card.main
+                  ? {
+                        folderId: entry.card.folder.id,
+                        binding: loadedBindings.find(({ daemonId }) => daemonId === entry.card.daemonId),
+                    }
+                  : undefined;
+        if (entry?.kind === 'setup' || (place?.binding && needsSetup(place.binding, place.folderId))) {
+            openSpaceFoldersDialog({
+                root,
+                project: project.project,
+                ...(place?.binding && !place.binding.isLocal && { initialDaemonId: place.binding.daemonId }),
+            });
+            return;
+        }
         if (entry?.kind === 'group' || entry?.kind === 'worktree') {
             void openCheckout(entry);
             return;
@@ -1648,8 +1697,30 @@ export function AgentList({
         );
     };
 
+    const cardNeedsSetup = (card: WorktreeCard) => {
+        const binding = card.main && loadedBindings.find(({ daemonId }) => daemonId === card.daemonId);
+        return Boolean(binding && needsSetup(binding, card.folder.id));
+    };
+
     const renderEntry = (entry: ListEntry) => {
         switch (entry.kind) {
+            case 'setup':
+                return (
+                    <GridListItem
+                        key={entry.key}
+                        id={entry.key}
+                        text={
+                            entry.isCloning
+                                ? m.desktop_space_folders_open_cloning({ name: entry.name })
+                                : m.desktop_space_folders_open_setup({ name: entry.name })
+                        }
+                        icon={entry.isCloning ? <Spinner size="xxs" aria-hidden="true" /> : <Folder />}
+                        className={cn(styles.chatRow, styles.setupFolder)}
+                        data-depth={0}
+                    >
+                        <span className={styles.title}>{entry.name}</span>
+                    </GridListItem>
+                );
             case 'draft':
                 return renderDraft(entry.draft);
             case 'row':
@@ -1716,7 +1787,7 @@ export function AgentList({
                             !entry.linkedThreads.length &&
                             (archived.length ? (
                                 renderArchive(entry.domKey, archived, entry.card)
-                            ) : (
+                            ) : cardNeedsSetup(entry.card) ? null : (
                                 <GridListItem
                                     id={`${EMPTY_PREFIX}${entry.domKey}`}
                                     text={m.desktop_conversation_no_chats()}

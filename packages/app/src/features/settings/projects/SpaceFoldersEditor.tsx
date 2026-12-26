@@ -2,6 +2,7 @@ import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
 import { ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
+import { Badge } from '@clowdy/components/Tag';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { Tooltip } from '@clowdy/components/Tooltip';
@@ -22,12 +23,11 @@ import {
     FolderCandidates,
     FolderSetupActions,
     FolderSetupDetails,
-    folderPathNote,
-    folderSetupPath,
     spaceFolderSetupConnection,
     spaceFolderSetupScope,
     useFolderSetup,
 } from '../../spaceFolders/SpaceFolders';
+import { type FolderClone, spaceClones } from '../../spaceFolders/spaceClones';
 import { openFolderSettings } from './FolderWorkspaceDialog';
 import styles from './ProjectDetail.module.css';
 import { addFolders, locateFolderByDialog, removeFolder, reorderSpaceFolders } from './projectActions';
@@ -60,21 +60,12 @@ export const SpaceFoldersEditor = observer(function SpaceFoldersEditor({
             {content}
         </Box>
     ),
-    onComplete,
-    onBusyChange,
-    action,
     initialDaemonId,
     preparation,
 }: SpaceFoldersEditorProps & {
     isOpen?: () => boolean;
     /** Puts the choice of device, there only when the user has several, in the heading of the place that shows the folders. */
     frame?: (device: ReactNode, content: ReactNode) => ReactNode;
-    /** Every folder of the Space is connected on the device. */
-    onComplete?: () => void;
-    /** A folder is being connected or cloned, which leaving the editor would cancel. */
-    onBusyChange?: (isBusy: boolean) => void;
-    /** Goes under the folders, beside Connect all. `isBusy` as in `onBusyChange`. */
-    action?: (isBusy: boolean) => ReactNode;
 }) {
     const [scope] = useState(() => spaceFolderSetupScope(root, initial.id));
     const [followsSelection] = useState(() => scope && root.selectedProjectId === initial.id);
@@ -199,10 +190,6 @@ export const SpaceFoldersEditor = observer(function SpaceFoldersEditor({
                     canEditProject={local || !scope}
                     preparation={error}
                     isOpen={isOpen}
-                    deviceName={targetName}
-                    onComplete={onComplete}
-                    onBusyChange={onBusyChange}
-                    action={action}
                     create={() =>
                         scope && connection && transport
                             ? new SpaceFolderSetup(
@@ -231,10 +218,6 @@ const FolderEditorSession = observer(function FolderEditorSession({
     canEditProject,
     preparation,
     isOpen,
-    deviceName,
-    onComplete,
-    onBusyChange,
-    action,
     create,
 }: {
     root: RootStore;
@@ -244,10 +227,6 @@ const FolderEditorSession = observer(function FolderEditorSession({
     canEditProject: boolean;
     preparation?: SpaceFoldersEditorProps['preparation'];
     isOpen?: () => boolean;
-    deviceName: string;
-    onComplete?: () => void;
-    onBusyChange?: (isBusy: boolean) => void;
-    action?: (isBusy: boolean) => ReactNode;
     create: () => SpaceFolderSetup | undefined;
 }) {
     const [setup] = useState(create);
@@ -260,16 +239,22 @@ const FolderEditorSession = observer(function FolderEditorSession({
     const [order, setOrder] = useState<{ base: readonly ProjectFolder[]; folders: ProjectFolder[] }>();
     const folders = (order && order.base === project?.folders ? order.folders : project?.folders) ?? [];
 
+    // Where the folders are is not known on a computer the account does not have yet, so they would only repeat the ones of the project.
+    const spaceRows = setup && !(setup.unpaired && project) ? setup.rows : [];
     const jobByPath = new Map(clones.map(job => [job.path, job]));
     const views = folderViews({ folders }, info);
-    const rows = mergeSpaceFolderRows(views, setup?.rows ?? []).map(({ view, setup: row }) => {
-        const currentPath = view && !view.missing ? view.folder.path : undefined;
-        const path = currentPath ?? ((row && folderSetupPath(row)) || view?.folder.path || '');
-        return { path, view, row, currentPath, job: jobByPath.get(path) };
+    const rows = mergeSpaceFolderRows(views, spaceRows).map(({ view, setup: row }) => {
+        const path = view?.folder.path ?? '';
+        const url = view?.setup?.cloneUrl;
+        const clone: FolderClone | undefined =
+            project && row && view && url
+                ? { transport, projectId: project.id, folderId: view.folder.id, name: row.folder.name, url, path }
+                : undefined;
+        return { path, view, row, clone, job: jobByPath.get(path) };
     });
     for (const job of clones) {
         if (!rows.some(row => row.path === job.path))
-            rows.push({ path: job.path, job, view: undefined, row: undefined, currentPath: undefined });
+            rows.push({ path: job.path, job, view: undefined, row: undefined, clone: undefined });
     }
     const names = folderNames(rows.map(entry => entry.view?.folder ?? { path: entry.path }));
     const entries = rows.map((entry, index) => ({
@@ -323,20 +308,6 @@ const FolderEditorSession = observer(function FolderEditorSession({
         });
     };
 
-    const isBusy = Boolean(pending || setup?.busy || clones.length);
-    const reportBusy = useRef(onBusyChange);
-    reportBusy.current = onBusyChange;
-    useEffect(() => reportBusy.current?.(isBusy), [isBusy]);
-
-    const complete =
-        !pending &&
-        !clones.length &&
-        Boolean(project && setup?.status === 'ready' && !setup.busy) &&
-        Boolean(setup?.rows.length && setup.rows.every(row => row.linked));
-    useEffect(() => {
-        if (complete) onComplete?.();
-    }, [complete, onComplete]);
-
     const namedPreparationRows = preparation?.folderName
         ? setup?.rows.filter(row => row.folder.name === preparation.folderName)
         : undefined;
@@ -350,12 +321,9 @@ const FolderEditorSession = observer(function FolderEditorSession({
     const memberOnly = Boolean(setup && !project && isMemberOnly(root, setup));
     const canAdd =
         Boolean(edit) || (!project && canEditProject && setup?.status === 'ready' && !setup.unpaired && !memberOnly);
-    const found = entries.flatMap(({ row, view, currentPath }) =>
-        row?.path && !row.linked && !row.destination && !currentPath
-            ? [{ id: row.folder.id, previousPath: view?.folder.path }]
-            : []
-    );
-    const connectsAll = found.length > 1;
+    const toClone = entries.flatMap(({ clone, view }) => (clone && !view?.setup?.hasFiles ? [clone] : []));
+    const isCloning = toClone.some(({ projectId, folderId }) => spaceClones.isRunning(projectId, folderId));
+    const isGitMissing = root.githubFor(transport).setup?.git?.installed === false;
     return (
         <PlaceTransportProvider value={transport}>
             <FolderList
@@ -366,40 +334,47 @@ const FolderEditorSession = observer(function FolderEditorSession({
                 getSpaceFolderId={entry => entry.row?.folder.id}
                 isMain={entry => entry.view?.isMain ?? false}
                 getPath={entry => entry.path}
-                getPathNote={({ row, currentPath, job }) =>
-                    row && setup && !currentPath && !job ? folderPathNote(row, setup, deviceName) : undefined
+                renderMark={({ row, view }) =>
+                    row?.origin === 'found' &&
+                    !view?.setup && (
+                        <Badge size="xs" textValue={m.desktop_space_folders_found()}>
+                            {m.desktop_space_folders_found()}
+                        </Badge>
+                    )
                 }
                 getName={entry => entry.name}
-                renderDetails={({ view, row, currentPath, job }) => (
+                renderDetails={({ view, row, clone, job }) => (
                     <>
                         {view && project && <FolderState project={project} view={view} />}
                         {row && setup && (
                             <FolderSetupDetails
                                 row={row}
                                 setup={setup}
-                                currentPath={currentPath}
+                                view={view}
+                                clone={clone}
                                 preparationError={
                                     row === preparationRow && !setup.error ? preparation?.message : undefined
                                 }
                             />
                         )}
-                        {row && setup && !currentPath && <FolderCandidates row={row} setup={setup} />}
+                        {row && setup && <FolderCandidates row={row} setup={setup} view={view} />}
                         {job && <CloneProgress job={job} />}
                     </>
                 )}
-                renderActions={({ view, name, row, currentPath }) => (
+                renderActions={({ view, name, row, clone }) => (
                     <>
                         {row && setup ? (
                             <FolderSetupActions
                                 row={row}
                                 setup={setup}
-                                previousPath={view?.folder.path}
-                                currentPath={currentPath}
-                                disabled={pending || (view?.isMain && (info?.activeRuns ?? 0) > 0)}
+                                view={view}
+                                clone={clone}
+                                isDisabled={pending || (view?.isMain && (info?.activeRuns ?? 0) > 0)}
                             />
                         ) : (
                             view &&
-                            edit && (
+                            edit &&
+                            setup?.status !== 'loading' && (
                                 <LocateButton
                                     view={view}
                                     transport={transport}
@@ -414,7 +389,14 @@ const FolderEditorSession = observer(function FolderEditorSession({
                         )}
                     </>
                 )}
-                canRemove={({ job, view }) => Boolean(job || (view && folders.length > 1))}
+                canRemove={({ job, view, clone }) =>
+                    Boolean(
+                        job ||
+                            (view &&
+                                folders.length > 1 &&
+                                !(clone && spaceClones.isRunning(clone.projectId, clone.folderId)))
+                    )
+                }
                 onRemove={
                     edit
                         ? async ({ job, view }) => {
@@ -457,23 +439,13 @@ const FolderEditorSession = observer(function FolderEditorSession({
             />
             {setup?.error ? (
                 <FolderNotice text={setup.error} isError>
-                    <Button
-                        size="sm"
-                        variant="bordered"
-                        isDisabled={setup.busy}
-                        onPress={() => void (setup.status === 'failed' ? setup.load() : setup.find())}
-                    >
+                    <Button size="sm" variant="bordered" isDisabled={setup.busy} onPress={() => void setup.load()}>
                         {m.common_retry()}
                     </Button>
                 </FolderNotice>
             ) : setup?.unpaired ? (
                 <FolderNotice text={m.desktop_space_folders_unpaired()}>
-                    <Button
-                        size="sm"
-                        variant="bordered"
-                        isPending={setup.discovering}
-                        onPress={() => void setup.find()}
-                    >
+                    <Button size="sm" variant="bordered" isPending={setup.pairing} onPress={() => void setup.pair()}>
                         {m.desktop_space_folders_pair()}
                     </Button>
                 </FolderNotice>
@@ -486,19 +458,16 @@ const FolderEditorSession = observer(function FolderEditorSession({
                     </FolderNotice>
                 )
             )}
-            {(connectsAll || action) && (
-                <Box direction="row" justify="end" gap="sm" wrap>
-                    {connectsAll && (
-                        <Button
-                            color="contrast"
-                            isPending={setup?.attaching}
-                            isDisabled={pending || setup?.busy || !setup?.canAttach}
-                            onPress={() => void setup?.connectAll(found)}
-                        >
-                            {m.desktop_space_folders_connect_all()}
-                        </Button>
-                    )}
-                    {action?.(isBusy)}
+            {toClone.length > 0 && (
+                <Box direction="row" justify="end">
+                    <Button
+                        color="contrast"
+                        isPending={isCloning}
+                        isDisabled={pending || setup?.busy || isGitMissing}
+                        onPress={() => void spaceClones.cloneAll(toClone)}
+                    >
+                        {m.desktop_space_folders_clone_all()}
+                    </Button>
                 </Box>
             )}
         </PlaceTransportProvider>

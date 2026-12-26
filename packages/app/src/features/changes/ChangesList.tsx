@@ -5,6 +5,8 @@ import { Scrollable } from '@clowdy/components/Scrollable';
 import * as localizedMessages from '@clowdy/i18n/messages';
 import { type Ref, useImperativeHandle, useRef } from 'react';
 
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
+import { useFolderClone } from '../spaceFolders/useFolderSetupState';
 import styles from './ChangesList.module.css';
 import { DiffCard } from './DiffCard';
 import { LIST_TEXT, listStateOf } from './listState';
@@ -36,6 +38,7 @@ export function ChangesList({
 }) {
     const root = useRef<HTMLDivElement>(null);
     const state = listStateOf(model);
+    const clone = useFolderClone(usePlaceTransport(), model.facts.key.projectId, place.folder);
 
     useImperativeHandle(
         ref,
@@ -55,7 +58,11 @@ export function ChangesList({
         case 'loading':
             return <PanelLoadingState />;
         case 'notRepository':
-            return <PanelEmptyState title={LIST_TEXT.notRepository} description={LIST_TEXT.notRepositoryHint} />;
+            return clone ? (
+                <PanelEmptyState title={localizedMessages.desktop_space_folders_not_cloned()} />
+            ) : (
+                <PanelEmptyState title={LIST_TEXT.notRepository} description={LIST_TEXT.notRepositoryHint} />
+            );
         case 'failed':
             return (
                 <PanelEmptyState

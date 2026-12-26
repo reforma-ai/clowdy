@@ -6,7 +6,6 @@ import { lazy, Suspense, useEffect } from 'react';
 
 import { Screen as AgentsScreen } from '../features/agents';
 import { FirstDevice } from '../features/agents/FirstDevice';
-import { spaceSetupKey } from '../features/agents/SpaceSetup';
 import { SpaceSwitcher } from '../features/agents/SpaceSwitcher';
 import { spaceSwitcher } from '../features/agents/spaceSwitcherPreference';
 import { isConnected } from '../features/backends/backendsView';
@@ -20,6 +19,7 @@ import { FloatingSideChats } from '../features/sideChats/FloatingSideChats';
 import { SidePanelLayout, SidePanelRail, useSidePanel, useWindowFitsHalf } from '../features/sidePanel';
 import { railLabels } from '../features/sidePanel/railLabelsPreference';
 import { spaceFolderSetupConnection } from '../features/spaceFolders/SpaceFolders';
+import { SpacePlacement } from '../features/spaceFolders/spacePlacement';
 import { ChordHud, hotkeys, installDispatcher, useCommands } from '../hotkeys';
 import { ScreenLoader } from '../shared';
 import { useRootStore } from '../stores';
@@ -97,6 +97,7 @@ export const Shell = observer(function Shell() {
             <FloatingSideChats />
             <BrowserPreview />
             <SyncBanner />
+            <SpacePlacement />
             <ChordHud />
             <FindBar />
             <SettingsDialog />
@@ -152,8 +153,7 @@ const Outlet = observer(function Outlet() {
 
     const space = root.spaceForUiProject(project.id);
     const canSetUp = Boolean(spaceFolderSetupConnection(root, space));
-    const settingUp = canSetUp && space && root.ui.spaceSetup === spaceSetupKey(space);
-    if (project.status === 'loading' && !settingUp) return <ScreenLoader label={m.desktop_settings_copy_loading()} />;
+    if (project.status === 'loading') return <ScreenLoader label={m.desktop_settings_copy_loading()} />;
 
     if (project.status === 'failed') return <Unreachable message={project.error} onRetry={() => void project.load()} />;
 

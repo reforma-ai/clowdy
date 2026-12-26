@@ -463,9 +463,18 @@ export class WorkerSpaceFolders {
                 }
             }
 
+            // The client finds the folder in the project by its path, which a project may keep with the links of the file system in it.
+            const registered = new Map(
+                (connectedTo ? getProject(this.services.store.db, connectedTo) : undefined)?.folders.map(
+                    ({ path }) => [realPath(path), path] as const
+                )
+            );
             return {
                 ...(connectedTo && { projectId: connectedTo }),
-                folders: input.folders.map(folder => result.get(folder.id)!),
+                folders: input.folders.map(folder => {
+                    const place = result.get(folder.id)!;
+                    return place.path ? { ...place, path: registered.get(realPath(place.path)) ?? place.path } : place;
+                }),
             };
         });
     }

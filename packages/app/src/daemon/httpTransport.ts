@@ -143,6 +143,8 @@ import type {
     WorkerSpaceFolderAttachResult,
     WorkerSpaceFolderDiscoveryRequest,
     WorkerSpaceFolderDiscoveryResult,
+    WorkerSpaceFolderPlaceRequest,
+    WorkerSpaceFolderPlaceResult,
     WorkspaceId,
 } from '@clowdy/protocol';
 import type { TerminalStream, TerminalStreamHandlers } from './terminalStream';
@@ -1614,6 +1616,11 @@ export class HttpTransport implements Transport {
     async attachSpaceFolders(request: WorkerSpaceFolderAttachRequest): Promise<WorkerSpaceFolderAttachResult> {
         this.#requireSpaceFolderSetup();
         return this.#write(ROUTES.backendWorkerSpaceFoldersAttach, request);
+    }
+
+    async placeSpaceFolders(request: WorkerSpaceFolderPlaceRequest): Promise<WorkerSpaceFolderPlaceResult> {
+        this.#requireSpaceFolderSetup();
+        return this.#write(ROUTES.backendWorkerSpaceFoldersPlace, request);
     }
 
     #requireSpaceFolderSetup(): void {

@@ -36,26 +36,16 @@
     min-width: 0;
 }
 
-.where {
-    display: flex;
-    gap: var(--spacing-xs);
-    min-width: 0;
-}
-
-.note {
-    flex-shrink: 0;
-}
-
-.path {
-    flex: 1;
-    min-width: 0;
-}
-
 .actions {
     display: flex;
     flex-shrink: 0;
     align-items: center;
     gap: var(--spacing-xs);
+}
+
+/* What a folder needs stands at the edge of the row, also while the buttons that show on hover are hidden. */
+.actions [data-folder-setup] {
+    order: 1;
 }
 
 /* The row is the drag handle. These stay a pointer, or a grab cursor sits on Remove and Open in GitHub. */

@@ -10,11 +10,15 @@ import { useEffect, useId, useRef, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useNow } from '../../shared/useNow';
-import { useRootStore } from '../../stores';
+import { useProjectState, useRootStore } from '../../stores';
 import { openEffects } from '../openWith';
+import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog';
+import { spaceClones } from '../spaceFolders/spaceClones';
+import { useFolderClone } from '../spaceFolders/useFolderSetupState';
 import { branchMergeOptions, openBaseMerge, openBranchMergeDialog } from './BranchMergeDialog';
 import { CreatePullRequest, usePullRequestCreation } from './CreatePullRequest';
 import {
+    cloneRepositoryButton,
     commitsWords,
     createRepositoryButton,
     githubBaseName,
@@ -236,6 +240,10 @@ export function RemoteMenu({
     const transport = usePlaceTransport();
     const remote = useRemoteActions(facts);
     const repository = useCreateRepository(facts);
+    const { project } = useProjectState();
+    const { projectId, folderId, workspaceId } = facts.key;
+    const clone = useFolderClone(transport, projectId, workspaceId ? undefined : { id: folderId, path: folderPath });
+    const isCloning = !workspaceId && spaceClones.isRunning(projectId, folderId);
     const now = useNow();
     const mergeRequest = useRef<AbortController | undefined>(undefined);
     const detailId = useId();
@@ -248,6 +256,7 @@ export function RemoteMenu({
         [facts, current, baseName, changingBase, switching, transport]
     );
     const normalView =
+        cloneRepositoryButton(clone, isCloning) ??
         createRepositoryButton(status, facts.key.workspaceId, repository.creating) ??
         syncButton(status, remote.running, now, remote.syncPhase);
     const githubRepository = status?.isRepository === true && status.origin ? github : undefined;
@@ -338,7 +347,8 @@ export function RemoteMenu({
     );
     const { running, notice } = remote;
     const initializing = repository.creating;
-    const pending = running !== undefined || initializing || facts.changingBase || creating || activity !== undefined;
+    const pending =
+        isCloning || running !== undefined || initializing || facts.changingBase || creating || activity !== undefined;
     const off = !pending && ((!recommendation && view.action === undefined) || facts.switching);
     const offHint = facts.switching
         ? m.desktop_workspace_the_branch_is_being_changed_text()
@@ -380,7 +390,16 @@ export function RemoteMenu({
                 aria-describedby={detail ? detailId : undefined}
                 onPress={() => {
                     if (pending || facts.switching) return;
-                    if (view.action === 'init') void repository.create();
+                    if (view.action === 'clone') {
+                        // The window says what is in the way and offers to move it.
+                        if (clone?.hasFiles)
+                            openSpaceFoldersDialog({
+                                root,
+                                project,
+                                initialDaemonId: root.resolveDaemonId({ projectId }),
+                            });
+                        else if (clone) void spaceClones.clone(clone);
+                    } else if (view.action === 'init') void repository.create();
                     else if (view.action === 'publish_repository')
                         openPublishRepositoryDialog({
                             transport,

@@ -147,6 +147,7 @@ export function lastFetchedWords(at: number | undefined, now: number): string {
 export type SyncKind =
     | 'running'
     | 'init'
+    | 'clone'
     | 'publish_repository'
     | 'no_origin'
     | 'blocked'
@@ -166,7 +167,7 @@ export interface SyncView {
     line?: string;
     ahead?: number;
     behind?: number;
-    action?: 'sync' | 'update' | 'fetch' | 'init' | 'publish_repository';
+    action?: 'sync' | 'update' | 'fetch' | 'init' | 'clone' | 'publish_repository';
     reason?: string;
     tone?: 'warning';
     /** Extra detail for a tooltip, when the button's words alone do not explain the action or its counts. */
@@ -225,6 +226,21 @@ export function createRepositoryButton(
         line: CREATE_REPOSITORY_TEXT.line,
         action: 'init',
         title: CREATE_REPOSITORY_TEXT.title,
+    };
+}
+
+/** The button of a Space folder whose repository is known and not cloned here yet. */
+export function cloneRepositoryButton(
+    clone: { hasFiles?: true } | undefined,
+    isCloning: boolean
+): SyncView | undefined {
+    if (isCloning) return { kind: 'running', label: m.desktop_settings_clone_pending() };
+    if (!clone) return undefined;
+    return {
+        kind: 'clone',
+        label: m.desktop_settings_copy_clone_repository(),
+        line: m.desktop_space_folders_not_cloned(),
+        action: 'clone',
     };
 }
 
