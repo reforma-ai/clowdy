@@ -22,16 +22,10 @@ import { AdministrationRow, SharedPreferences } from '../../backends/SharedPrefe
 import { SpaceTaskStorage, TaskStorageSettings } from '../../backends/SpaceTaskStorage';
 import { useDraftField } from '../useDraftField';
 import { SharedAiMembers, SpaceAiMembers } from './AiMembersSection';
+import { deleteSpace } from './deleteSpace';
 import styles from './ProjectDetail.module.css';
 import { ProjectFolders } from './ProjectFolders';
-import {
-    isOnlyHere,
-    removeProject,
-    removeProjectIcon,
-    renameProject,
-    restoreFolderIcon,
-    uploadProjectIcon,
-} from './projectActions';
+import { isOnlyHere, removeProjectIcon, renameProject, restoreFolderIcon, uploadProjectIcon } from './projectActions';
 
 import type { Project, ProjectInfo } from '@clowdy/protocol';
 import type { SharedSpace } from '../../backends/sharedSpaceDirectory';
@@ -108,8 +102,7 @@ export const ProjectDetail = observer(function ProjectDetail({
                 <SettingsLayout.Section title={m.desktop_settings_copy_danger_zone()}>
                     <SettingsLayout.Card divided>
                         {choice && <AdministrationRow choice={choice} />}
-                        {admin && <DeleteRow project={project} admin={admin} />}
-                        {onlyHere && <RemoveRow project={project} info={info} />}
+                        <DeleteRow project={project} admin={admin} info={info} />
                     </SettingsLayout.Card>
                 </SettingsLayout.Section>
             ) : choice ? (
@@ -259,24 +252,27 @@ const ShownHereRow = observer(function ShownHereRow({ project }: { project: Proj
     );
 });
 
-function DeleteRow({ project, admin }: { project: Project; admin: SpaceAdmin }) {
+/** Deletes the Space from its account, or, for one that is only on this device, from here. */
+function DeleteRow({ project, admin, info }: { project: Project; admin?: SpaceAdmin; info: ProjectInfo | undefined }) {
+    const root = useRootStore();
+    const [isPending, setPending] = useState(false);
+    const isWorking = !admin && (info?.activeRuns ?? 0) > 0;
+
     return (
-        <SettingsLayout.Row title={m.desktop_space_delete()} description={m.desktop_space_delete_description()}>
+        <SettingsLayout.Row
+            title={m.desktop_space_delete()}
+            description={admin ? m.desktop_space_delete_description() : m.desktop_space_delete_local_description()}
+        >
             <Button
                 color="danger"
                 size="sm"
-                isDisabled={admin.pending}
-                onPress={() =>
-                    openConfirmModal({
-                        title: m.desktop_space_delete_title({ name: project.name }),
-                        message: m.desktop_space_delete_message(),
-                        confirmLabel: m.desktop_space_delete(),
-                        confirmText: project.name,
-                        errorIn: 'dialog',
-                        destructive: true,
-                        onConfirm: admin.remove,
-                    })
-                }
+                isDisabled={isWorking || admin?.pending}
+                isPending={isPending}
+                disabledReason={isWorking ? m.desktop_space_agents_working() : undefined}
+                onPress={() => {
+                    setPending(true);
+                    void deleteSpace(root, project, { admin, info }).finally(() => setPending(false));
+                }}
             >
                 {m.desktop_space_delete()}
             </Button>
@@ -353,35 +349,3 @@ const IconField = observer(function IconField({
         </span>
     );
 });
-
-function RemoveRow({ project, info }: { project: Project; info: ProjectInfo | undefined }) {
-    const root = useRootStore();
-    const [pending, setPending] = useState(false);
-    const working = (info?.activeRuns ?? 0) > 0;
-    const binding = root.workspaceBindingFor(project.id);
-    const offersTrash =
-        window.desktop?.confirmSpaceFolderRemoval && (binding.capabilities?.localFilesystem ?? binding.isLocal);
-    const description = offersTrash
-        ? m.desktop_settings_project_remove({ name: project.name })
-        : project.folders.length === 1
-          ? m.desktop_settings_project_remove_one_folder({ name: project.name })
-          : m.desktop_settings_project_remove_many_folders({ name: project.name });
-
-    return (
-        <SettingsLayout.Row title={m.desktop_settings_copy_remove_space()} description={description}>
-            <Button
-                color="danger"
-                size="sm"
-                isDisabled={working}
-                isPending={pending}
-                disabledReason={working ? m.desktop_space_agents_working() : undefined}
-                onPress={() => {
-                    setPending(true);
-                    void removeProject(root, project, info).finally(() => setPending(false));
-                }}
-            >
-                {m.desktop_settings_copy_remove_space()}
-            </Button>
-        </SettingsLayout.Row>
-    );
-}

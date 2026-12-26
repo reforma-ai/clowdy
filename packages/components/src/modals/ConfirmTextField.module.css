@@ -1,6 +1,6 @@
 @layer components {
     /* The text to type, drawn as inline code is in a chat. */
-    .confirmText {
+    .text {
         padding: var(--spacing-2) var(--spacing-6);
         border-radius: calc(var(--radius-sm) * var(--squircle-radius-factor));
         corner-shape: superellipse(var(--squircle-value));

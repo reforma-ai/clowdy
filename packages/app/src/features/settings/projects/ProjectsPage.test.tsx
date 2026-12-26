@@ -327,14 +327,13 @@ describe('ProjectsPage list', () => {
         await click(button('Clowdy actions'));
         await click(
             [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-                item => item.textContent === 'Remove…'
+                item => item.textContent === 'Delete Space'
             )!
         );
 
-        expect(lastConfirm()).toMatchObject({ title: 'Remove Clowdy?', destructive: true });
-        expect(lastConfirm().message).toContain('/Users/dev/clowdy');
-
-        await act(async () => lastConfirm().onConfirm());
+        const dialog = document.body.querySelector<HTMLElement>('[role="alertdialog"]')!;
+        expect(dialog.textContent).toContain('Delete Clowdy?');
+        await click([...dialog.querySelectorAll('button')].find(button => button.textContent === 'Delete Space')!);
         await flush();
 
         expect(store.projects.map(project => project.name)).toEqual(['Personal', 'Car Rental']);
@@ -358,7 +357,7 @@ describe('ProjectsPage list', () => {
         await click(button('Car Rental actions'));
 
         const remove = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-            item => item.textContent === 'Remove…'
+            item => item.textContent === 'Delete Space'
         )!;
 
         expect(remove.getAttribute('aria-disabled')).toBe('true');
@@ -422,7 +421,7 @@ describe('ProjectsPage project', () => {
         old.archivedAt = Date.now() - 40 * 24 * 60 * 60 * 1000;
         await open(FIXTURE_PROJECT_ID, undefined, data);
         expect(container.textContent).not.toContain('Delete chats');
-        expect(named('Remove space').closest('section')?.querySelector('h2')?.textContent).toBe('Danger zone');
+        expect(named('Delete Space').closest('section')?.querySelector('h2')?.textContent).toBe('Danger zone');
     });
 
     it('renames on blur, and puts the name back on Escape', async () => {
@@ -468,17 +467,17 @@ describe('ProjectsPage project', () => {
         expect(labelled(container, 'button', 'Autopilot')).toBeNull();
     });
 
-    it('confirms with the counts before removing, and leaves the page when the project is gone', async () => {
+    it('asks before deleting, and leaves the page when the project is gone', async () => {
         await open(FIXTURE_EMPTY_PROJECT_ID);
-        await click(named('Remove space'));
+        await click(named('Delete Space'));
+        const dialog = document.body.querySelector<HTMLElement>('[role="alertdialog"]')!;
 
-        expect(lastConfirm()).toMatchObject({
-            title: 'Remove Clowdy?',
-            confirmLabel: 'Remove space',
-            destructive: true,
-        });
+        expect(dialog.textContent).toContain('Delete Clowdy?');
+        expect(dialog.textContent).toContain('~/clowdy');
+        // It is nowhere else, so there is nothing to choose and no name to type.
+        expect(dialog.querySelector('input')).toBeNull();
 
-        await act(async () => lastConfirm().onConfirm());
+        await click([...dialog.querySelectorAll('button')].find(button => button.textContent === 'Delete Space')!);
         await flush();
 
         expect(store.ui.settingsProjectId).toBeNull();
@@ -631,13 +630,13 @@ describe('ProjectsPage project', () => {
         expect(folderPaths(FIXTURE_PROJECT_ID)).toEqual(['/Users/dev/car-rental', '/Users/dev/car-rental-api']);
     });
 
-    it('keeps Remove space off while agents work, and says why on the disabled button', async () => {
+    it('keeps Delete Space off while agents work, and says why on the disabled button', async () => {
         await open(FIXTURE_PROJECT_ID);
 
-        expect(named('Remove space').disabled).toBe(true);
+        expect(named('Delete Space').disabled).toBe(true);
         expect(container.textContent).not.toContain('Agents are working in this space');
         const trigger = container.querySelector<HTMLElement>(
-            '[role="button"][aria-disabled="true"][aria-label="Remove space"]'
+            '[role="button"][aria-disabled="true"][aria-label="Delete Space"]'
         )!;
         await act(async () => trigger.focus());
         expect(document.body.querySelector('[role="tooltip"]')?.textContent).toContain(
@@ -653,7 +652,7 @@ describe('ProjectsPage project', () => {
         expect(marked()).toEqual(['/Users/dev/Clowdy/Personal']);
         expect(container.querySelector('button[aria-label^="Remove "]')).toBeNull();
         expect(container.textContent).toContain('Clone repository…');
-        expect(container.textContent).not.toContain('Remove space');
+        expect(container.textContent).not.toContain('Delete Space');
         expect(container.textContent).not.toContain('Delete chats');
         expect(container.textContent).not.toContain('Danger zone');
         expect(container.textContent).not.toContain('Upload');

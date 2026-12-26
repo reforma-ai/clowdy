@@ -8,7 +8,6 @@ import {
     missingFolderNote,
     newMainMessage,
     remoteLink,
-    removalMessage,
     siteName,
     workspaceFields,
     workspaceFileLines,
@@ -89,21 +88,6 @@ describe('holdingMarks', () => {
         expect(holdingMarks({ chats: 0, tasks: 3 })).toEqual(['3 tasks']);
         expect(holdingMarks({ chats: 0, tasks: 0 })).toEqual([]);
         expect(holdingMarks(undefined)).toEqual([]);
-    });
-});
-
-describe('removalMessage', () => {
-    it('says what goes and what stays', () => {
-        expect(removalMessage('Car Rental', ['/Users/dev/car-rental'], { chats: 4, tasks: 11 })).toBe(
-            '"Car Rental" leaves Clowdy together with its 4 chats and 11 tasks, and the work of its agents, for good. The folder /Users/dev/car-rental and everything in it stay on your computer.'
-        );
-        expect(removalMessage('Car Rental', ['/x'], undefined)).toContain('its chats and tasks, and the work');
-    });
-
-    it('counts the folders that stay when there are several', () => {
-        expect(removalMessage('Car Rental', ['/a', '/b'], undefined)).toContain(
-            'Its 2 folders and everything in them stay on your computer.'
-        );
     });
 });
 

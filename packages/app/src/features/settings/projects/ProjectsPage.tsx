@@ -12,10 +12,11 @@ import { useRootStore } from '../../../stores';
 import { connectionName } from '../../backends/backendsView';
 import { keyOf, type SharedSpace } from '../../backends/sharedSpaceDirectory';
 import { useOrganizationDirectory } from '../organization/useDirectory';
+import { deleteSpace } from './deleteSpace';
 import { ProjectDetail } from './ProjectDetail';
 import { ProjectRow } from './ProjectRow';
 import styles from './ProjectsPage.module.css';
-import { isOnlyHere, openProject, removeProject, reorderSpaces } from './projectActions';
+import { isOnlyHere, openProject, reorderSpaces } from './projectActions';
 import { projectNote } from './projectView';
 import { useProjectsInfo } from './useProjectsInfo';
 import { useSpaceAdmin } from './useSpaceAdmin';
@@ -173,7 +174,7 @@ const SpaceRow = observer(function SpaceRow({ project, info, sharedNote }: Space
             onOpen={() => openProject(root, project)}
             onRemove={
                 !isShared && !project.personal && isOnlyHere(root, project)
-                    ? () => removeProject(root, project, info)
+                    ? () => deleteSpace(root, project, { info })
                     : undefined
             }
         />

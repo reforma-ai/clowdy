@@ -6,12 +6,10 @@ import { useState } from 'react';
 import { Alert, AlertDescription, AlertIcon } from '../Alert';
 import { Box } from '../Box';
 import { Button } from '../Button';
-import { Input } from '../Input';
 import { Modal, useModalContext, useModalTitleId } from '../Modal';
 import { Show } from '../Show';
 import { Text } from '../Text';
 import { toast } from '../Toast';
-import styles from './ConfirmModal.module.css';
 import { Z_INDEX } from './layers';
 
 import type { ReactNode } from 'react';
@@ -44,8 +42,6 @@ export type OpenConfirmModalOptions = {
     isConfirmDisabled?: boolean;
     /** Tooltip shown on the Confirm button while `isConfirmDisabled` blocks it. */
     confirmDisabledReason?: ReactNode;
-    /** What the person has to type before Confirm works, for an action that must not happen by a stray press. The field takes the focus when the dialog opens. */
-    confirmText?: string;
     onConfirm: () => void | Promise<void>;
     /**
      * A third way out, drawn at the start of the row, apart from Cancel and Confirm at its end: Discard beside Save. Pressing it runs `onPress` and closes the dialog.
@@ -64,9 +60,6 @@ const DEFAULT_MODAL_OPTIONS: ModalOptionsRaw = {
     role: 'alertdialog',
     zIndex: Z_INDEX.confirm,
 };
-
-/** Stands for the text to type while the translated label is taken apart around it. */
-const PLACEHOLDER = '\uFFFC';
 
 let pendingDiscard: Promise<boolean> | null = null;
 
@@ -134,20 +127,16 @@ export const ConfirmModalContent = observer(function ConfirmModalContent({
     destructive,
     initialFocus = 'confirm',
     errorIn = 'toast',
-    isConfirmDisabled: isBlocked = false,
+    isConfirmDisabled = false,
     confirmDisabledReason,
-    confirmText,
     onConfirm,
     secondaryAction,
     actionsSpacing = 'gap',
 }: OpenConfirmModalOptions) {
     const { modal } = useModalContext();
-    const [beforeText, afterText] = m.common_type_to_confirm({ text: PLACEHOLDER }).split(PLACEHOLDER);
     const titleId = useModalTitleId();
     const [isPending, setIsPending] = useState(false);
     const [failure, setFailure] = useState<string | undefined>();
-    const [typed, setTyped] = useState('');
-    const isConfirmDisabled = isBlocked || (confirmText !== undefined && typed.trim() !== confirmText.trim());
 
     const handleConfirm = async () => {
         if (isPending || isConfirmDisabled) {
@@ -182,7 +171,7 @@ export const ConfirmModalContent = observer(function ConfirmModalContent({
             <Show when={showCancel}>
                 <Button
                     variant={cancelVariant}
-                    autoFocus={confirmText === undefined && initialFocus === 'cancel'}
+                    autoFocus={initialFocus === 'cancel'}
                     isDisabled={isPending}
                     onPress={() => modal.cancel()}
                 >
@@ -191,7 +180,7 @@ export const ConfirmModalContent = observer(function ConfirmModalContent({
             </Show>
 
             <Button
-                autoFocus={confirmText === undefined && (initialFocus === 'confirm' || !showCancel)}
+                autoFocus={initialFocus === 'confirm' || !showCancel}
                 color={destructive ? 'danger' : confirmColor}
                 isPending={isPending}
                 isDisabled={isPending || isConfirmDisabled}
@@ -242,25 +231,6 @@ export const ConfirmModalContent = observer(function ConfirmModalContent({
                     </Text>
                 ) : (
                     message
-                )}
-                {confirmText !== undefined && (
-                    <Box as="label" gap="xs">
-                        <Text variant="md">
-                            {beforeText}
-                            <code className={styles.confirmText}>{confirmText}</code>
-                            {afterText}
-                        </Text>
-                        <Input
-                            type="text"
-                            autoFocus
-                            variant="bordered"
-                            value={typed}
-                            isDisabled={isPending}
-                            autoComplete="off"
-                            spellCheck={false}
-                            onChange={setTyped}
-                        />
-                    </Box>
                 )}
                 <Show when={failure}>
                     {text => (

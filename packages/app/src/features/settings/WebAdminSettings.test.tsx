@@ -578,9 +578,6 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         // One page: every section once.
         await vi.waitFor(() => expect(rowTitles()).toContain(m.desktop_settings_copy_ai_members()));
         expect(rowTitles()).toEqual([...new Set(rowTitles())]);
-        // It has no project on a computer to remove.
-        expect(container.textContent).not.toContain(m.desktop_settings_copy_remove_space());
-
         // It is deleted only once its name is typed.
         const button = (scope: ParentNode) =>
             [...scope.querySelectorAll<HTMLButtonElement>('button')].find(
@@ -592,6 +589,8 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         });
         const dialog = document.querySelector('[role="alertdialog"]')!;
         const field = dialog.querySelector('input')!;
+        // It is on no device here, so the account is all there is to delete.
+        expect(dialog.querySelector('[role="switch"]')).toBeNull();
         expect(button(dialog).disabled).toBe(true);
         await act(async () => {
             Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'Reforma');

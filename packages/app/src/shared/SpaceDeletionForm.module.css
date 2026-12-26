@@ -1,0 +1,57 @@
+.form {
+    gap: var(--spacing-xl);
+}
+
+/* Room for about ten folders. More of them scroll, and the switch under them stays in sight. */
+.folders {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+    max-height: 15rem;
+    margin: 0;
+    padding: var(--spacing-lg);
+    overflow-y: auto;
+    list-style: none;
+}
+
+.folder {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: var(--spacing-6);
+    min-width: 0;
+}
+
+.icon {
+    display: inline-flex;
+    flex-shrink: 0;
+    color: var(--color-secondary-muted-text);
+}
+
+.path {
+    flex: 1;
+}
+
+.note {
+    flex-shrink: 0;
+}
+
+.trash {
+    padding: var(--spacing-lg);
+    border-top: 1px solid var(--color-surface-border);
+}
+
+/* The words first and the switch at the end, as a row of Settings has them. */
+.switch {
+    display: flex;
+    flex-direction: row-reverse;
+    justify-content: space-between;
+    gap: var(--spacing-lg);
+}
+
+.switchText {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+    min-width: 0;
+}

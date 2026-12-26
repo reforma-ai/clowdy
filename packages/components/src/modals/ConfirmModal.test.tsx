@@ -73,34 +73,6 @@ afterEach(async () => {
 });
 
 describe('the confirmation dialog', () => {
-    it('confirms only once the asked text is typed', async () => {
-        const onConfirm = vi.fn();
-        await open({ confirmText: 'Garden', onConfirm });
-        const field = document.querySelector<HTMLInputElement>('[role="alertdialog"] input')!;
-        const type = (value: string) =>
-            act(async () => {
-                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value);
-                field.dispatchEvent(new Event('input', { bubbles: true }));
-            });
-        const enter = () =>
-            act(async () => {
-                field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-            });
-
-        expect(document.activeElement).toBe(field);
-        expect(field.closest('label')!.textContent).toBe('Type Garden to confirm');
-        expect(field.closest('label')!.querySelector('code')!.textContent).toBe('Garden');
-        await enter();
-        await type('garden');
-        await enter();
-        expect(buttonOf('Discard changes').disabled).toBe(true);
-        expect(onConfirm).not.toHaveBeenCalled();
-
-        await type('Garden ');
-        await press(buttonOf('Discard changes'));
-        expect(onConfirm).toHaveBeenCalledOnce();
-    });
-
     it('offers a secondary action at the start of the row, which runs and closes the dialog without confirming', async () => {
         const onConfirm = vi.fn();
         const onPress = vi.fn();

@@ -160,31 +160,6 @@ export function projectNote(
     return project.personal ? m.desktop_settings_project_personal_note() : holdingsLine(info);
 }
 
-/** What removing a project deletes from Clowdy. */
-function removalImpact(name: string, info: Pick<ProjectInfo, 'chats' | 'tasks'> | undefined): string {
-    return info && (info.chats > 0 || info.tasks > 0)
-        ? m.desktop_settings_project_remove_counts({
-              name,
-              chats: m.desktop_settings_project_chat_count({ count: info.chats }),
-              tasks: m.desktop_settings_project_task_count({ count: info.tasks }),
-          })
-        : m.desktop_settings_project_remove({ name });
-}
-
-/** What removing a project deletes, and that its folders stay, for its confirmation. */
-export function removalMessage(
-    name: string,
-    paths: readonly string[],
-    info: Pick<ProjectInfo, 'chats' | 'tasks'> | undefined
-): string {
-    const stays =
-        paths.length === 1
-            ? m.desktop_settings_project_keeps_folder({ path: paths[0]! })
-            : m.desktop_settings_project_keeps_folders({ count: paths.length });
-
-    return `${removalImpact(name, info)} ${stays}`;
-}
-
 /** What the Workspace dialog of a folder edits, as the text of its three fields. */
 export interface WorkspaceFields {
     baseBranch: string;

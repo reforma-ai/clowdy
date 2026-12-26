@@ -13,12 +13,12 @@ import { isConnected } from '../../backends/backendsView';
 import { spaceSyncStatus } from '../../backends/SpaceBackendSection';
 import { perform } from '../../chats/commands';
 import { nativeFolderDialog } from '../../remote/useRemoteMode';
-import { newMainMessage, removalMessage } from './projectView';
+import { newMainMessage } from './projectView';
 import { blobToBinary, dataUrlToBinary } from './spaceIconCodec';
 import { MAX_ICON_SOURCE_BYTES, squareIcon } from './squareIcon';
 
 import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
-import type { Project, ProjectFolder, ProjectInfo, ProjectSettings } from '@clowdy/protocol';
+import type { Project, ProjectFolder, ProjectSettings } from '@clowdy/protocol';
 import type { AppliedSpaceFolderEdit, SpaceFolderEdit } from '../../../bridge/spaceFolders';
 import type { CommandInput } from '../../../daemon/transport';
 import type { RootStore } from '../../../stores';
@@ -34,7 +34,7 @@ export function openProject(root: Pick<RootStore, 'selectProject' | 'ui'>, proje
     });
 }
 
-/** Whether the Space is in no account: it was never connected, or it was deleted there. Only such a Space is removed from this device. */
+/** Whether the Space is in no account: it was never connected, or it was deleted there. */
 export function isOnlyHere(root: Pick<RootStore, 'backends'>, project: Pick<Project, 'id'>): boolean {
     const { backends } = root;
     return !backends?.available || (backends.workerStatus === 'ready' && !spaceSyncStatus(backends, project.id).link);
@@ -131,7 +131,7 @@ export async function reorderSpaces(root: RootStore, projects: readonly Project[
     if (failure) toast.error({ message: failure });
 }
 
-const expectedFoldersOf = (project: Project) => project.folders.map(({ id, path }) => ({ id, path }));
+export const expectedFoldersOf = (project: Project) => project.folders.map(({ id, path }) => ({ id, path }));
 
 /** Rebase an append-only edit once if another editor added a folder before the command arrived. */
 export async function addFolders(root: RootStore, project: Project, picked: readonly string[]): Promise<void> {
@@ -253,7 +253,7 @@ export async function removeFolder(
     const binding = root.workspaceBindingFor(project.id);
     const transport = binding.transport;
     if (offerTrash && confirmLocal && (binding.capabilities?.localFilesystem ?? binding.isLocal)) {
-        const response = await confirmLocal({ type: 'edit', ...spaceFolderEdit(project, paths) });
+        const response = await confirmLocal(spaceFolderEdit(project, paths));
         if ('canceled' in response) return false;
         await saveSpaceFolders(root, project, paths, response);
         return true;
@@ -362,43 +362,4 @@ export async function locateFolderByDialog(root: RootStore, project: Project, fo
     const [path] = await choose();
 
     return path ? locateFolder(root, project, folder, path) : false;
-}
-
-/** Asks before removing the space. The local desktop can offer to move safe folders to Trash. */
-export async function removeProject(root: RootStore, project: Project, info: ProjectInfo | undefined): Promise<void> {
-    const confirmLocal = window.desktop?.confirmSpaceFolderRemoval;
-    const expectedFolders = expectedFoldersOf(project);
-    const binding = root.workspaceBindingFor(project.id);
-    if (confirmLocal && (binding.capabilities?.localFilesystem ?? binding.isLocal)) {
-        try {
-            const response = await confirmLocal({ type: 'delete', projectId: project.id, expectedFolders });
-            if ('canceled' in response) return;
-            if (!response.result.ok) throw new Error(displayError(response.result.error));
-            if (response.notTrashed.length) {
-                toast.error({
-                    message: m.desktop_settings_trash_deleted_space_failed({ paths: response.notTrashed.join(', ') }),
-                });
-            }
-        } catch (error) {
-            toast.error({ message: displayError(error) });
-        }
-        return;
-    }
-
-    openConfirmModal({
-        title: m.desktop_remove_name({ name: project.name }),
-        message: removalMessage(
-            project.name,
-            project.folders.map(folder => folder.path),
-            info
-        ),
-        confirmLabel: m.desktop_settings_copy_remove_space(),
-        initialFocus: 'cancel',
-        errorIn: 'dialog',
-        destructive: true,
-        onConfirm: async () => {
-            const result = await root.command({ type: 'project.delete', projectId: project.id, expectedFolders });
-            if (!result.ok) throw new Error(displayError(result.error));
-        },
-    });
 }

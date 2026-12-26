@@ -131,7 +131,6 @@
     "desktop_settings_copy_choose_icon": "Выбрать значок",
     "desktop_settings_copy_reset_icon": "Вернуть стандартный значок",
     "desktop_settings_copy_space_icon_file": "Файл с иконкой Space",
-    "desktop_settings_copy_remove_space": "Удалить Space",
     "desktop_settings_copy_danger_zone": "Опасные действия",
     "desktop_settings_copy_folder_name": "Имя папки",
     "desktop_settings_copy_base_branch": "Базовая ветка",
@@ -1117,21 +1116,6 @@
     "desktop_settings_project_no_items": "Пока нет чатов и задач",
     "desktop_settings_project_holdings": "{chats}, {tasks}",
     "desktop_settings_project_personal_note": "Ваш личный Space предназначен для чатов без репозитория. Его нельзя переименовать или удалить.",
-    "desktop_settings_project_remove_counts": "Из Clowdy навсегда исчезнут Space «{name}», {chats}, {tasks} и результаты работы агентов.",
-    "desktop_settings_project_remove": "Из Clowdy навсегда исчезнут Space «{name}», его чаты, задачи и результаты работы агентов.",
-    "desktop_settings_project_keeps_folder": "Папка {path} и всё её содержимое останутся на компьютере.",
-    "desktop_settings_project_keeps_folders": [
-        {
-            "declarations": ["input count", "local category = count: plural"],
-            "selectors": ["category"],
-            "match": {
-                "category=one": "На компьютере останется {count} папка со всем содержимым",
-                "category=few": "На компьютере останутся {count} папки со всем содержимым",
-                "category=many": "На компьютере останется {count} папок со всем содержимым",
-                "category=*": "На компьютере останутся {count} папки со всем содержимым"
-            }
-        }
-    ],
     "desktop_connections_show_in_folder": "Показать в папке",
     "desktop_connections_new_tab": "Новая вкладка",
     "desktop_connections_built_in_browser": "Встроенный браузер",
@@ -1893,9 +1877,6 @@
     "desktop_settings_trash_removed_folder": "Переместить папку в корзину",
     "desktop_settings_trash_verify_failed": "Не удалось проверить папки локального спейса",
     "desktop_settings_trash_folder_changed": "Папка {path} перемещена или изменилась",
-    "desktop_settings_trash_space_folders": "Переместить папки спейса в корзину",
-    "desktop_settings_trash_space_available": "Папки, которые можно переместить в корзину",
-    "desktop_settings_trash_space_kept": "Папки, исключённые из перемещения в корзину",
     "desktop_settings_trash_deleted_space_failed": "Спейс удалён. Не удалось переместить в корзину: {paths}.",
     "desktop_settings_trash_failed": "Папки убраны из спейса. Не удалось переместить в корзину: {paths}.",
     "desktop_settings_folder_trash_unavailable": "Clowdy не может переместить эту папку в корзину",
@@ -2904,8 +2885,6 @@
     "desktop_thread_workflow_call": "Рабочий процесс: {workflow}, вызов {call}",
     "desktop_thread_listed_total": "Перечислено {count} из {total} веток",
     "desktop_thread_listed_page": "{listed} на этой странице",
-    "desktop_settings_project_remove_one_folder": "Удаляет из Clowdy чаты, задачи и результаты работы агентов пространства «{name}». Папка и её файлы останутся на компьютере.",
-    "desktop_settings_project_remove_many_folders": "Удаляет из Clowdy чаты, задачи и результаты работы агентов пространства «{name}». Папки и их файлы останутся на компьютере.",
     "desktop_thread_listed": [
         {
             "declarations": ["input count", "local category = count: plural"],
@@ -4648,11 +4627,33 @@
     "desktop_space_folders_add_interrupted": "Не удалось добавить папку: изменился Space или подключение. Добавьте её ещё раз.",
     "desktop_space_folders_empty_member": "Папок пока нет. Попросите администратора организации добавить первую.",
     "desktop_space_delete": "Удалить Space",
-    "desktop_space_delete_description": "Стирает Space с задачами, вложениями, заметками и настройками у всех участников. Чаты и файлы остаются на устройствах.",
+    "desktop_space_delete_description": "Удаляет Space и его задачи у всех участников",
     "desktop_space_delete_title": "Удалить {name}?",
-    "desktop_space_delete_message": "Space сотрётся у всех участников вместе со всеми задачами, вложениями, заметками и настройками. Отменить это нельзя. Чаты и файлы останутся на своих устройствах.",
+    "desktop_space_delete_message": "Его задачи, вложения, заметки и настройки удалятся из облака у всех участников. Отменить это нельзя.",
+    "desktop_space_delete_local_description": "Удаляет Space с чатами и задачами с этого устройства",
+    "desktop_space_delete_local_message": "Его чаты и задачи удалятся с этого устройства. Отменить это нельзя.",
+    "desktop_space_delete_here": "Удалить и с этого устройства",
+    "desktop_space_delete_here_on": "Чаты тоже удалятся",
+    "desktop_space_delete_here_off": "Space останется здесь с чатами, но без задач",
+    "desktop_space_delete_trash": "Переместить папки в корзину",
+    "desktop_space_delete_folders_stay": "Папки останутся на диске",
+    "desktop_space_delete_worktrees_go": "Вместе с их ворктри",
+    "desktop_space_delete_left_here": "Из облака удалён, но с этого устройства нет: {reason}",
+    "desktop_space_folder_stays": "Останется на диске",
+    "desktop_space_folder_worktrees": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} ворктри",
+                "category=few": "{count} ворктри",
+                "category=many": "{count} ворктри",
+                "category=*": "{count} ворктри"
+            }
+        }
+    ],
     "desktop_space_deleted": "{name} удалён",
-    "desktop_space_deleted_kept_here": "{name} удалён. Его чаты и файлы остались на этом устройстве.",
+    "desktop_space_deleted_kept_here": "{name} удалён. Его чаты остались на этом устройстве.",
     "desktop_space_delete_failed": "Не удалось удалить Space",
     "desktop_space_delete_unknown": "Этого Space уже нет, или его сервер нужно обновить, чтобы удалить его",
     "desktop_space_show_here": "Показывать на этом устройстве",

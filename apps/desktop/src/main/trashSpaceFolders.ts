@@ -15,7 +15,18 @@ import type {
     ProjectFolder,
     RootSnapshot,
 } from '@clowdy/protocol';
-import type { AppliedSpaceFolderEdit, SpaceFolderRemovalDialog } from '../shared/spaceFolders';
+import type { AppliedSpaceFolderEdit, DeletedSpaceFolder } from '../shared/spaceFolders';
+
+/** What removing folders from a Space, or deleting it, does to the folders of this computer. */
+export interface PreparedFolderRemoval {
+    /** The removed folder, or the Space. */
+    name: string;
+    message?: string;
+    home?: string;
+    folders: DeletedSpaceFolder[];
+    /** `before` runs once everything is checked again and nothing is changed yet; what it throws stops the removal. */
+    apply: (trash: boolean, before?: () => Promise<void>) => Promise<AppliedSpaceFolderEdit>;
+}
 
 const pathKey = (path: string) => {
     const absolute = resolve(path);
@@ -79,7 +90,7 @@ export async function prepareSpaceFolderRemoval(
     moveToTrash: (path: string) => Promise<void>,
     appData: string,
     request = fetch
-): Promise<SpaceFolderRemovalDialog & { apply: (trash: boolean) => Promise<AppliedSpaceFolderEdit> }> {
+): Promise<PreparedFolderRemoval> {
     const edit = input as { type?: unknown; projectId?: unknown; folders?: unknown; expectedFolders?: unknown } | null;
     if (edit?.type !== 'edit' && edit?.type !== 'delete') throw new Error('Invalid space folder removal');
     const deleteSpace = edit.type === 'delete';
@@ -114,17 +125,21 @@ export async function prepareSpaceFolderRemoval(
         return (await response.json()) as T;
     };
 
-    const { projects, home } = await read<RootSnapshot>(ROUTES.snapshot);
-    const project = projects.find(project => project.id === command.projectId);
-    if (
-        !project ||
-        project.folders.length !== expected.length ||
-        project.folders.some(
-            (folder, index) => folder.id !== expected[index]?.id || folder.path !== expected[index]?.path
-        )
-    ) {
-        throw new Error(m.desktop_settings_space_folders_reopen());
-    }
+    const readExpected = async () => {
+        const { projects, home } = await read<RootSnapshot>(ROUTES.snapshot);
+        const project = projects.find(project => project.id === command.projectId);
+        if (
+            !project ||
+            project.folders.length !== expected.length ||
+            project.folders.some(
+                (folder, index) => folder.id !== expected[index]?.id || folder.path !== expected[index]?.path
+            )
+        ) {
+            throw new Error(m.desktop_settings_space_folders_reopen());
+        }
+        return { projects, project, home };
+    };
+    const { projects, project, home } = await readExpected();
 
     const keptIds = new Set(replacement.flatMap(folder => ('id' in folder ? [folder.id] : [])));
     const removed = project.folders.filter(folder => !keptIds.has(folder.id));
@@ -161,9 +176,9 @@ export async function prepareSpaceFolderRemoval(
     const route = ROUTES.folderTrash(project.id);
     const params = new URLSearchParams({ cascade: 'true' });
     if (!deleteSpace) params.set('folderId', removed[0]!.id);
-    const availability = await read<{ folderIds: string[]; worktrees?: Record<string, string[]> }>(
-        `${route}?${params}`
-    ).catch(() => ({ folderIds: [] as string[], worktrees: undefined }));
+    const readAvailability = () =>
+        read<{ folderIds: string[]; worktrees?: Record<string, string[]> }>(`${route}?${params}`);
+    const availability = await readAvailability().catch(() => ({ folderIds: [] as string[], worktrees: undefined }));
     const checked = await Promise.all(
         removed
             .filter(folder => availability.folderIds.includes(folder.id))
@@ -196,34 +211,59 @@ export async function prepareSpaceFolderRemoval(
     );
     const targets = checked.filter(target => target !== undefined);
     const eligibleIds = new Set(targets.map(({ folder }) => folder.id));
-    const body = availability.worktrees
-        ? {
-              command,
-              folderIds: [...eligibleIds],
-              worktrees: Object.fromEntries(
-                  targets.map(({ folder, children }) => [folder.id, children.map(({ path }) => path)])
-              ),
-          }
-        : deleteSpace
-          ? { command, folderIds: [...eligibleIds] }
-          : command;
+    /** What the daemon would refuse, found out before something that cannot be taken back. */
+    const recheck = async (trash: boolean) => {
+        await readExpected();
+        if (!trash) return;
+        const latest = await readAvailability();
+        const isSame = targets.every(
+            ({ folder }) =>
+                latest.folderIds.includes(folder.id) &&
+                JSON.stringify(latest.worktrees?.[folder.id]) === JSON.stringify(availability.worktrees?.[folder.id])
+        );
+        if (!isSame) throw new Error(m.desktop_settings_space_folders_reopen());
+    };
+    const bodyOf = (command: typeof parsed.data) =>
+        availability.worktrees
+            ? {
+                  command,
+                  folderIds: [...eligibleIds],
+                  worktrees: Object.fromEntries(
+                      targets.map(({ folder, children }) => [folder.id, children.map(({ path }) => path)])
+                  ),
+              }
+            : deleteSpace
+              ? { command, folderIds: [...eligibleIds] }
+              : command;
 
     const names = folderNames(project.folders);
     const name = deleteSpace ? project.name : (names[project.folders.indexOf(removed[0]!)] ?? removed[0]!.path);
     const message = archivePreview
         ? folderRemovalMessage(archivePreview, removed[0] === project.folders[0] ? kept[0]!.path : undefined)
-        : m.desktop_settings_project_remove({ name });
+        : undefined;
     return {
-        title: m.desktop_remove_name({ name }),
+        name,
         message,
-        folderPath: deleteSpace ? undefined : removed[0]?.path,
         home,
-        deleting: deleteSpace,
-        paths: targets.flatMap(({ folder, children }) => [folder.path, ...children.map(({ path }) => path)]),
-        kept: removed.filter(folder => !eligibleIds.has(folder.id)).map(folder => folder.path),
-        apply: async trash => {
+        folders: removed.map(folder => {
+            const target = targets.find(target => target.folder.id === folder.id);
+            return {
+                path: folder.path,
+                worktrees: target?.children.map(({ path }) => path) ?? [],
+                canTrash: target !== undefined,
+            };
+        }),
+        apply: async (trash, before) => {
+            // The daemon answers a request it has refused with the same refusal, so another try is another request.
+            const request = { ...command, requestId: randomUUID() };
+            const prepare = async () => {
+                if (!before) return;
+                await recheck(trash);
+                await before();
+            };
             if (!trash) {
-                const response = await send(ROUTES.commands, command);
+                await prepare();
+                const response = await send(ROUTES.commands, request);
                 return { result: (await response.json()) as CommandResult, notTrashed: [] };
             }
             if (!targets.length) throw new Error(m.desktop_settings_trash_verify_failed());
@@ -237,12 +277,13 @@ export async function prepareSpaceFolderRemoval(
                     })
                 )
             );
+            await prepare();
 
             const abort = new AbortController();
             const timer = setTimeout(() => abort.abort(), 20_000);
             let reserved: Awaited<ReturnType<typeof readReservedEdit>>;
             try {
-                const response = await send(ROUTES.folderTrash(project.id), body, abort.signal);
+                const response = await send(ROUTES.folderTrash(project.id), bodyOf(request), abort.signal);
                 if (!response.ok) {
                     const result = (await response.json()) as CommandResult;
                     return { result, notTrashed: [] };

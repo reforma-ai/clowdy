@@ -23,8 +23,12 @@ export interface SpaceAdmin {
     update: (change: SpaceChange) => Promise<boolean>;
     uploadIcon: (file: File) => Promise<boolean>;
     resetIcon: () => Promise<boolean>;
-    /** Deletes the Space for everyone and goes back to the list. Rejects with why it could not, for the dialog that asked. */
-    remove: () => Promise<void>;
+    /** Where the Space is kept, for the desktop, which deletes it there by itself. */
+    cloud: { connectionId: string; spaceId: string };
+    /** Deletes the Space for everyone. Rejects with why it could not, for the dialog that asked. */
+    deleteFromCloud: () => Promise<void>;
+    /** Reads again what the account has. */
+    reload: () => void;
 }
 
 /** The administrator's side of a cloud Space, or `undefined` for a member and for a Space of another account than the one the directory is of. */
@@ -48,6 +52,8 @@ export function useSpaceAdmin(
         return undefined;
 
     const { connection, space } = choice;
+    // An answer that got lost may have been a yes, so a Space that is gone at the next try was deleted by this one.
+    let isAnswerLost = false;
     const iconPath = `/v1/spaces/${encodeURIComponent(space.id)}/icon`;
 
     // What is shown is read again also after a refusal: it was for a Space or an access that is no longer there.
@@ -102,31 +108,19 @@ export function useSpaceAdmin(
         },
         resetIcon: () =>
             run(() => backends.request(connection.id, 'DELETE', iconPath), m.desktop_space_update_failed()),
-        remove: async () => {
-            const project = root.projects.find(({ id }) => {
-                const link = backends.linkOf(id);
-                return link?.backendId === connection.backendId && link?.spaceId === space.id;
-            });
+        cloud: { connectionId: connection.id, spaceId: space.id },
+        deleteFromCloud: async () => {
             try {
                 await webAuth.request('spaces/delete', { spaceId: space.id });
             } catch (error) {
                 const status = webAuth.statusOfError?.(error);
+                if (status === 404 && isAnswerLost) return;
+                if (!status) isAnswerLost = true;
                 if (status === 401) webAuth.onAccountChange();
                 reload(true);
                 throw new Error(status === 404 ? m.desktop_space_delete_unknown() : m.desktop_space_delete_failed());
             }
-            // This computer asks every backend it is linked to, and one that is away would hold the dialog.
-            void backends.verifyLinks();
-            root.ui.setSettingsProject(null);
-            reload(true);
-            toast.success({
-                message: project
-                    ? m.desktop_space_deleted_kept_here({ name: space.name })
-                    : m.desktop_space_deleted({ name: space.name }),
-                ...(project && {
-                    action: { label: m.desktop_space_hide_here(), onPress: () => root.setSpaceHidden(project, true) },
-                }),
-            });
         },
+        reload: () => reload(true),
     };
 }

@@ -127,7 +127,6 @@ describe('Space folders', () => {
 
         expect(confirmSpaceFolderRemoval).toHaveBeenCalledExactlyOnceWith(
             expect.objectContaining({
-                type: 'edit',
                 projectId: FIXTURE_EMPTY_PROJECT_ID,
                 expectedFolders: expect.arrayContaining([expect.objectContaining({ path: '/work/extra' })]),
             })

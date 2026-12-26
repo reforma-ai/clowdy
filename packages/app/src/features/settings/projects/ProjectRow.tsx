@@ -172,7 +172,7 @@ export const ProjectRow = observer(function ProjectRow({
                             {onRemove && (
                                 <MenuItem
                                     id={REMOVE}
-                                    text={m.desktop_workspace_remove()}
+                                    text={m.desktop_space_delete()}
                                     icon={<Trash />}
                                     isDanger
                                     isDisabled={(info?.activeRuns ?? 0) > 0}
