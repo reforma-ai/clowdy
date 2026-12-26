@@ -64,10 +64,17 @@ async function mount(chat: Chat, status: Run['status'] = 'running', result: Comm
             taskList: [],
             chats: new Map([
                 ['c-t', { id: 'c-t', title: 'Fix login', orchestratorRunId: 'r-t' }],
+                ['c-t2', { id: 'c-t2', title: 'Check rates', engine: 'codex', orchestratorRunId: 'r-t2' }],
+                ['c-t3', { id: 'c-t3', title: 'Review copy', engine: 'claude', orchestratorRunId: 'r-t3' }],
+                ['c-unstarted', { id: 'c-unstarted', title: 'Draft thread', engine: 'codex' }],
                 ['cht_01MA638H34ZEZ9AB4WXR9ZATBY', { id: 'cht_01MA638H34ZEZ9AB4WXR9ZATBY', title: 'Provider icon' }],
                 ['cht_blank', { id: 'cht_blank', title: '   ' }],
             ]),
-            runs: new Map([['r-t', { id: 'r-t', engine: 'codex' }]]),
+            runs: new Map([
+                ['r-t', { id: 'r-t', engine: 'codex' }],
+                ['r-t2', { id: 'r-t2', engine: 'codex' }],
+                ['r-t3', { id: 'r-t3', engine: 'claude' }],
+            ]),
         },
         ...(await modelStore()),
     };
@@ -560,7 +567,7 @@ describe('the queue in the composer', () => {
             expect(buttonIn(noticeRow(), 'Edit')).toBeUndefined();
         });
 
-        it('opens with the mark of the agent that wrote a message, and with the outcome of the threads that stopped, as on their cards', async () => {
+        it('opens with the provider mark of a known thread or shared batch, falling back to the outcome when unknown or mixed', async () => {
             const stopped = (outcomes: ThreadNotice['outcome'][]) =>
                 queued('q-n', 'Threads stopped', {
                     from: {
@@ -585,6 +592,101 @@ describe('the queue in the composer', () => {
 
             expect(markOf()?.hasAttribute('data-provider')).toBe(false);
             expect(markOf()).not.toBeNull();
+
+            // A stopped subthread notice whose chat is known shows its provider mark, like NoticeCard in the stream.
+            await mount(
+                chatWith([
+                    queued('q-n', 'Thread "Fix login" finished', {
+                        from: {
+                            kind: 'threadNotice',
+                            threads: [{ chatId: 'c-t', title: 'Fix login', outcome: 'finished', text: 'Done' }],
+                        },
+                    }),
+                ])
+            );
+
+            expect(markOf()?.getAttribute('data-provider')).toBe('codex');
+            expect(markOf()?.hasAttribute('data-outcome')).toBe(false);
+
+            // Multiple stopped subthreads on the same provider keep that provider's mark.
+            await mount(
+                chatWith([
+                    queued('q-n', '2 threads stopped', {
+                        from: {
+                            kind: 'threadNotice',
+                            threads: [
+                                { chatId: 'c-t', title: 'Fix login', outcome: 'finished', text: 'Done' },
+                                { chatId: 'c-t2', title: 'Check rates', outcome: 'finished', text: 'Done' },
+                            ],
+                        },
+                    }),
+                ])
+            );
+
+            expect(markOf()?.getAttribute('data-provider')).toBe('codex');
+
+            // Multiple stopped subthreads on different providers fall back to the worst outcome mark.
+            await mount(
+                chatWith([
+                    queued('q-n', '2 threads stopped', {
+                        from: {
+                            kind: 'threadNotice',
+                            threads: [
+                                { chatId: 'c-t', title: 'Fix login', outcome: 'finished', text: 'Done' },
+                                { chatId: 'c-t3', title: 'Review copy', outcome: 'failed', text: 'Oops' },
+                            ],
+                        },
+                    }),
+                ])
+            );
+
+            expect(markOf()?.hasAttribute('data-provider')).toBe(false);
+            expect(markOf()?.getAttribute('data-outcome')).toBe('failed');
+
+            // An unstarted thread (e.g. detached with outcome 'moved') falls back to OutcomeMark, matching NoticeCard.
+            await mount(
+                chatWith([
+                    queued('q-n', 'Thread "Draft thread" moved to root chats', {
+                        from: {
+                            kind: 'threadNotice',
+                            threads: [{ chatId: 'c-unstarted', title: 'Draft thread', outcome: 'moved' }],
+                        },
+                    }),
+                ])
+            );
+
+            expect(markOf()?.hasAttribute('data-provider')).toBe(false);
+            expect(markOf()?.getAttribute('data-outcome')).toBe('moved');
+
+            // Mixing a known thread with an unknown chat falls back to the worst outcome.
+            await mount(
+                chatWith([
+                    queued('q-n', '2 threads stopped', {
+                        from: {
+                            kind: 'threadNotice',
+                            threads: [
+                                { chatId: 'c-t', title: 'Fix login', outcome: 'finished' },
+                                { chatId: 'gone', title: 'Old', outcome: 'interrupted' },
+                            ],
+                        },
+                    }),
+                ])
+            );
+
+            expect(markOf()?.hasAttribute('data-provider')).toBe(false);
+            expect(markOf()?.getAttribute('data-outcome')).toBe('interrupted');
+
+            // An empty threads array falls back to OutcomeMark without throwing.
+            await mount(
+                chatWith([
+                    queued('q-n', 'Threads stopped', {
+                        from: { kind: 'threadNotice', threads: [] },
+                    }),
+                ])
+            );
+
+            expect(markOf()?.hasAttribute('data-provider')).toBe(false);
+            expect(markOf()?.getAttribute('data-outcome')).toBe('finished');
 
             for (const [outcomes, expected] of [
                 [['finished'], 'finished'],

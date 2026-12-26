@@ -563,8 +563,11 @@ export const StreamView = observer(function StreamView({
         (!command || lastBlock.items.some(({ body }) => body.kind === 'tool' && body.state === 'running'))
             ? lastBlock
             : undefined;
-    // A message or a thought that is still arriving carries its own marker, and so does a compaction that runs (Reforma hides its pending line the same way).
-    const live = compacting || ((last?.kind === 'assistant' || last?.kind === 'reasoning') && !last.done);
+    // A message with text or a thought that is still arriving carries its own marker, and so does a compaction that runs (Reforma hides its pending line the same way).
+    const live =
+        compacting ||
+        (last?.kind === 'reasoning' && !last.done) ||
+        (last?.kind === 'assistant' && !last.done && last.text.trim() !== '');
     const showWorking = !liveToolGroup && (Boolean(command) || (showWorkingPlaceholder && Boolean(working) && !live));
 
     // A frame closed with the focus in it (Escape, the X) hands the focus back to its message's Edit button.

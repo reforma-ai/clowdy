@@ -222,7 +222,7 @@ describe('ConversationView, the live line', () => {
     const resting = (): Run => ({ ...runOf('r-na-02'), status: 'waiting_background' });
     const line = 'Waiting for background work…';
 
-    it('replaces the working line with a live checklist and restores it when the checklist clears', async () => {
+    it('keeps the live working line visible alongside a live checklist', async () => {
         const run = runOf('r-orch-1');
         const stream = await streamOf(run.id);
         runInAction(() => stream.truncate(0));
@@ -245,7 +245,7 @@ describe('ConversationView, the live line', () => {
         const toggle = checklist?.querySelector<HTMLButtonElement>('button[aria-expanded]');
         expect(toggle?.getAttribute('aria-expanded')).toBe('false');
         expect(toggle?.textContent).toContain(first.title);
-        expect(working()).toBeNull();
+        expect(working()).not.toBeNull();
         await act(async () => toggle?.click());
         expect(group()?.querySelector('[role="grid"]')?.textContent).toContain(second.title);
 
@@ -263,6 +263,7 @@ describe('ConversationView, the live line', () => {
         });
         expect(toggle?.getAttribute('aria-expanded')).toBe('true');
         expect(group()?.querySelector('[aria-current="step"]')?.textContent).toContain(second.title);
+        expect(working()).not.toBeNull();
 
         await draw({ run: { ...run, workPlan: { steps: [] } }, stream });
         expect(group()).toBeNull();

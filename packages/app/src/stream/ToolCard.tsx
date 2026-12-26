@@ -319,6 +319,40 @@ export function toolCallIcon(
     return TOOL_ICONS[view.icon];
 }
 
+export function toolHeaderLabel(
+    call: ToolBody,
+    cwd?: string,
+    resolved?: { clowdy?: ClowdyCommand; shell?: ShellActivity; view?: ToolView }
+): { verb: string; target?: string; expandable: boolean } {
+    const view = resolved?.view ?? describeTool(call.name, call.input, call.output, call);
+    const clowdy = resolved && 'clowdy' in resolved ? resolved.clowdy : clowdyCommand(call.name, call.input);
+    const shell =
+        resolved && 'shell' in resolved
+            ? resolved.shell
+            : view.fileOperation
+              ? undefined
+              : shellActivity(call.name, call.input);
+    const action = shell?.actions.length === 1 ? shell.actions[0] : undefined;
+    const rawTarget = clowdy
+        ? undefined
+        : shell
+          ? action?.target
+          : view.icon === 'terminal' && view.verb
+            ? undefined
+            : view.target;
+    const target =
+        rawTarget && (view.fileOperation || action?.kind === 'read')
+            ? relativeToolPath(rawTarget, shell?.cwd ?? cwd)
+            : rawTarget;
+    const verb = clowdy
+        ? commandTitle(clowdy, call)
+        : shell
+          ? shellActivityLabel(shell, view.icon === 'terminal' ? view.verb : undefined)
+          : view.verb || (view.icon === 'terminal' ? m.desktop_conversation_running_command() : '');
+
+    return { verb, target, expandable: !view.fileOperation };
+}
+
 function Header({
     call,
     hasBody,
@@ -333,25 +367,9 @@ function Header({
     const { state } = useCollapsible();
     const { cwd } = use(StreamLinksContext);
     const view = describeTool(call.name, call.input, call.output, call);
-    const action = shell?.actions.length === 1 ? shell.actions[0] : undefined;
     const Icon = toolCallIcon(call, { clowdy, shell, view });
-    const rawTarget = clowdy
-        ? undefined
-        : shell
-          ? action?.target
-          : view.icon === 'terminal' && view.verb
-            ? undefined
-            : view.target;
-    const target =
-        rawTarget && (view.fileOperation || action?.kind === 'read')
-            ? relativeToolPath(rawTarget, shell?.cwd ?? cwd)
-            : rawTarget;
-    const expandable = !view.fileOperation && hasBody;
-    const verb = clowdy
-        ? commandTitle(clowdy, call)
-        : shell
-          ? shellActivityLabel(shell, view.icon === 'terminal' ? view.verb : undefined)
-          : view.verb || (view.icon === 'terminal' ? 'Running command' : '');
+    const { verb, target, expandable: fileExpandable } = toolHeaderLabel(call, cwd, { clowdy, shell, view });
+    const expandable = fileExpandable && hasBody;
 
     const content = (
         <>
