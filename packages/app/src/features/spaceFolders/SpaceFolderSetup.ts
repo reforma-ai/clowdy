@@ -9,6 +9,10 @@ import type { BackendFolder, GitCloneTarget, WorkerSpaceFolderAttachRequest } fr
 import type { BackendConnection } from '../../bridge/backends';
 import type { RootStore } from '../../stores/RootStore';
 
+export function spaceFolderSetupAccount(connection: BackendConnection): string {
+    return JSON.stringify([connection.id, connection.backendId, connection.user?.id, connection.url]);
+}
+
 export interface FolderSetupRow {
     folder: BackendFolder;
     selected: boolean;
@@ -44,10 +48,11 @@ export class SpaceFolderSetup {
         readonly connection: BackendConnection,
         readonly backendId: string,
         readonly spaceId: string,
-        readonly spaceName: string
+        readonly spaceName: string,
+        readonly isOpen?: () => boolean
     ) {
         this.transport = root.transport;
-        this.account = JSON.stringify([connection.id, connection.backendId, connection.user?.id, connection.url]);
+        this.account = spaceFolderSetupAccount(connection);
         makeAutoObservable<this, 'root' | 'connection' | 'transport' | 'discovery' | 'targets' | 'activeJob'>(
             this,
             {
@@ -68,15 +73,12 @@ export class SpaceFolderSetup {
         const space = this.root.selectedProjectId && this.root.spaceForUiProject(this.root.selectedProjectId);
         return (
             !this.stopped &&
+            (this.isOpen?.() ?? true) &&
             !this.root.disposed &&
             this.transport === this.root.transport &&
             Boolean(this.transport.isLocal) &&
             !this.root.cloudOnly &&
-            Boolean(
-                current &&
-                    isConnected(current) &&
-                    JSON.stringify([current.id, current.backendId, current.user?.id, current.url]) === this.account
-            ) &&
+            Boolean(current && isConnected(current) && spaceFolderSetupAccount(current) === this.account) &&
             Boolean(space && space.backendId === this.backendId && space.spaceId === this.spaceId)
         );
     }
@@ -268,9 +270,26 @@ export class SpaceFolderSetup {
                 this.attaching = false;
             });
         }
-        if (!this.isCurrent()) return;
+        if (!this.isCurrent() || operation !== this.operation) return;
         runInAction(() => {
             for (const folder of folders) this.update(folder.id, { linked: true, selected: false, failure: undefined });
+        });
+        // An alias can resolve to a different local path. Read only the bindings just attached.
+        const localFolders = this.root.selectedProject?.project.folders ?? [];
+        const aliases = folders.filter(folder => !localFolders.some(local => local.path === folder.path));
+        if (!aliases.length) return;
+        const result = await this.transport
+            .discoverSpaceFolders({
+                backendId: this.backendId,
+                spaceId: this.spaceId,
+                folders: aliases.map(folder => ({ id: folder.id, git: null })),
+            })
+            .catch(() => undefined);
+        if (!result || !this.isCurrent() || operation !== this.operation) return;
+        runInAction(() => {
+            for (const folder of result.folders) {
+                if (folder.linkedPath) this.update(folder.folderId, { path: folder.linkedPath });
+            }
         });
     }
 

@@ -9,65 +9,93 @@ import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { reaction } from 'mobx';
 import { observer } from 'mobx-react-lite';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
 
-import { ProjectIcon } from '../../shared/ProjectIcon';
 import { useRootStore } from '../../stores';
 import { isConnected } from '../backends/backendsView';
 import { GitHubAccessActions } from '../changes/GitHubAccessActions';
 import { nativeFolderDialog } from '../remote/useRemoteMode';
-import { type FolderSetupRow, SpaceFolderSetup } from './SpaceFolderSetup';
+import { type FolderSetupRow, SpaceFolderSetup, spaceFolderSetupAccount } from './SpaceFolderSetup';
 import styles from './SpaceFolders.module.css';
 
-import type { Project } from '@clowdy/protocol';
+import type { BackendScope } from '@clowdy/protocol';
 import type { CloneJob } from '../../shell/cloneJob';
+import type { RootStore } from '../../stores/RootStore';
 
-/** A shared entry above Tasks and Agents, independent of a local project or the active execution device. */
-export const SpaceFolders = observer(function SpaceFolders() {
-    const root = useRootStore();
-    const project = root.selectedProject?.project;
-    const space = project && root.spaceForUiProject(project.id);
+export interface SpaceFolderSetupScope extends BackendScope {
+    account: string;
+}
+
+export function spaceFolderSetupConnection(root: RootStore, space?: BackendScope, account?: string) {
+    const selectedSpace = root.selectedProjectId && root.spaceForUiProject(root.selectedProjectId);
     const connection = space && root.backends?.connectionOfBackend(space.backendId);
     if (
         !window.desktop ||
         root.cloudOnly ||
         root.phase !== 'ready' ||
         !root.transport.isLocal ||
-        !project ||
+        !selectedSpace ||
         !space ||
+        space.backendId !== selectedSpace.backendId ||
+        space.spaceId !== selectedSpace.spaceId ||
         !connection?.user ||
+        (account !== undefined && account !== spaceFolderSetupAccount(connection)) ||
         !isConnected(connection) ||
         connection.ssh
     )
-        return null;
-    const key = JSON.stringify([
-        connection.id,
-        connection.backendId,
-        connection.user.id,
-        connection.url,
-        space.spaceId,
-        root.daemons.primaryId,
-    ]);
+        return undefined;
+    return connection;
+}
+
+/** Local setup for the selected Space, alongside its existing folder editor. */
+export const SpaceFolders = observer(function SpaceFolders({
+    scope,
+    projectName,
+    isOpen,
+    children,
+}: {
+    scope?: SpaceFolderSetupScope;
+    projectName: string;
+    isOpen?: () => boolean;
+    children?: ReactNode;
+}) {
+    const root = useRootStore();
+    const connection = spaceFolderSetupConnection(root, scope, scope?.account);
+    if (!scope || !connection?.user) return children;
+    const key = JSON.stringify([scope.account, scope.spaceId, root.daemons.primaryId]);
     return (
-        <OpenedSpaceFolders
-            key={key}
-            project={project}
-            create={() => new SpaceFolderSetup(root, connection, space.backendId, space.spaceId, project.name)}
-        />
+        <>
+            {!root.backendOnlySelected && children}
+            <OpenedSpaceFolders
+                key={key}
+                initiallyOpen={root.backendOnlySelected}
+                create={() =>
+                    new SpaceFolderSetup(root, connection, scope.backendId, scope.spaceId, projectName, isOpen)
+                }
+            />
+        </>
     );
 });
 
 const OpenedSpaceFolders = observer(function OpenedSpaceFolders({
-    project,
+    initiallyOpen,
     create,
 }: {
-    project: Project;
+    initiallyOpen: boolean;
     create: () => SpaceFolderSetup;
 }) {
     const root = useRootStore();
     const [setup] = useState(create);
-    const [open, setOpen] = useState(Boolean(root.selectedProject?.backendOnly));
+    const [open, setOpen] = useState(initiallyOpen);
     const settingsOpen = root.ui.settingsOpen;
+    const localFolders = root.selectedProject?.project.folders ?? [];
+    const isResolved =
+        setup.status === 'ready' &&
+        !setup.busy &&
+        !setup.error &&
+        setup.rows.length > 0 &&
+        setup.rows.every(row => row.linked && localFolders.some(folder => folder.path === row.path));
+
     useEffect(() => {
         void setup.load();
         const stop = reaction(
@@ -87,25 +115,28 @@ const OpenedSpaceFolders = observer(function OpenedSpaceFolders({
             void setup.refreshTargets();
         }
     }, [setup, root, open, settingsOpen]);
+    useEffect(() => {
+        if (!isResolved) return;
+        const refresh = () => void setup.find(false);
+        window.addEventListener('focus', refresh);
+        return () => window.removeEventListener('focus', refresh);
+    }, [isResolved, setup]);
     const sourceControl = () => {
         root.ui.setSettingsDaemonId(root.daemons.primaryId);
         root.ui.openSettings('source-control');
     };
+    if (isResolved) return null;
     return (
-        <section className={styles.setup} data-testid="space-folder-setup">
-            <Box direction="row" align="center" gap="sm">
-                <ProjectIcon project={project} />
-                <Text weight="medium">{project.name}</Text>
-                <Button
-                    size="sm"
-                    variant="inline"
-                    aria-expanded={open}
-                    onPress={() => setOpen(!open)}
-                    data-testid="space-folder-toggle"
-                >
-                    {m.desktop_space_folders_setup()}
-                </Button>
-            </Box>
+        <section data-testid="space-folder-setup">
+            <Button
+                size="sm"
+                variant="inline"
+                aria-expanded={open}
+                onPress={() => setOpen(!open)}
+                data-testid="space-folder-toggle"
+            >
+                {m.desktop_space_folders_setup()}
+            </Button>
             {open && (
                 <div className={styles.body}>
                     <Text variant="sm" color="secondary">
