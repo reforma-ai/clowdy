@@ -99,6 +99,7 @@ export const SkillsSection = observer(function SkillsSection() {
                 </Alert>
             )}
             <SettingsLayout.Section
+                searchId="skills.system"
                 title={m.desktop_settings_copy_system_skills()}
                 aside={
                     system && (
@@ -117,6 +118,7 @@ export const SkillsSection = observer(function SkillsSection() {
                     <SettingsLayout.Card as="ul" divided>
                         <SettingsLayout.Row
                             as="li"
+                            searchId="skills.enable-system"
                             title={m.desktop_settings_copy_enable_system_skills()}
                             description={m.desktop_settings_copy_changes_apply_to_new_agent_sessions()}
                         >
@@ -133,6 +135,7 @@ export const SkillsSection = observer(function SkillsSection() {
                 )}
             </SettingsLayout.Section>
             <SettingsLayout.Section
+                searchId="skills.custom"
                 title={m.desktop_settings_extra_skills()}
                 action={
                     <Select

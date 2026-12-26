@@ -23,7 +23,11 @@ export function ShortcutsPage() {
                 <SettingsLayout.Section key={group.id} title={group.name}>
                     <SettingsLayout.Card divided>
                         {group.entries.map(({ command, sequences }) => (
-                            <SettingsLayout.Row key={command.id} title={command.title}>
+                            <SettingsLayout.Row
+                                key={command.id}
+                                searchId={`shortcut.${command.id}`}
+                                title={command.title}
+                            >
                                 <Keys sequences={sequences} />
                             </SettingsLayout.Row>
                         ))}

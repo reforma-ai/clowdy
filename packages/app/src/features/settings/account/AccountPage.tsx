@@ -181,7 +181,7 @@ function ProfileSection({ webAuth, onRefreshBackends }: { webAuth: WebAuthBridge
               : undefined;
 
     return (
-        <SettingsLayout.Section title={m.web_profile()}>
+        <SettingsLayout.Section title={m.web_profile()} searchId="account.profile">
             {error && (
                 <Text role="alert" color="danger">
                     {error}
@@ -395,11 +395,12 @@ function SecuritySection({
     }, [webAuth, webAuth.session.userId, browserAccount, providers.length]);
 
     return (
-        <SettingsLayout.Section title={m.web_account_and_security()}>
+        <SettingsLayout.Section title={m.web_account_and_security()} searchId="account.security">
             {feedback}
             {notice && <Text role="status">{notice}</Text>}
             <SettingsLayout.Card divided>
                 <SettingsLayout.Row
+                    searchId="account.email"
                     title={m.web_email()}
                     description={
                         account?.login === null && emailVerification
@@ -702,6 +703,7 @@ function SessionsPane({ webAuth }: { webAuth: WebAuthBridge }) {
             {feedback}
             <ClientTrustNotice inAccount onStatus={setTrust} />
             <SettingsLayout.Section
+                searchId="account.sessions"
                 title={m.web_active_sessions()}
                 description={m.web_devices_that_can_access_your_account()}
                 action={

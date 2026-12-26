@@ -154,6 +154,7 @@ export function SystemAccessRow({
 
     return (
         <SettingsLayout.Row
+            searchId={`system-access.${kind}`}
             title={<AccessTitle title={config.title()} status={resolved} />}
             description={config.description()}
         >

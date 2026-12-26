@@ -22,9 +22,10 @@ export const BrowserDownloadsSettings = observer(function BrowserDownloadsSettin
     };
 
     return (
-        <SettingsLayout.Section title={m.desktop_connections_downloads()}>
+        <SettingsLayout.Section title={m.desktop_connections_downloads()} searchId="browser.downloads">
             <SettingsLayout.Card divided>
                 <SettingsLayout.Row
+                    searchId="browser.downloads-location"
                     title={m.desktop_connections_location()}
                     description={
                         browserDownloadPreference.directory ??
@@ -37,6 +38,7 @@ export const BrowserDownloadsSettings = observer(function BrowserDownloadsSettin
                     </Button>
                 </SettingsLayout.Row>
                 <SettingsLayout.Row
+                    searchId="browser.ask-where-to-save"
                     title={m.desktop_connections_ask_where_to_save_downloads()}
                     description={m.desktop_connections_choose_a_place_for_each_file_instead_of_saving_it_in_the_folder_above()}
                 >

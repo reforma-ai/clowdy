@@ -28,7 +28,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { type SettingsPage, useRootStore } from '../../stores';
 import { MachinesPage } from '../backends';
+import { backends } from '../backends/backendsStore';
+import { isConnected, isThisComputer } from '../backends/backendsView';
 import { BrowserSettings } from '../browser/BrowserSettings';
+import { canClearBrowsingData } from '../browser/ClearBrowsingDataDialog';
+import { notificationPreferences } from '../notifications/notificationPreferences';
 import { AboutPage } from './AboutPage';
 import { AppearancePage } from './AppearancePage';
 import { AccountPage } from './account/AccountPage';
@@ -43,13 +47,20 @@ import { NotificationsPage } from './NotificationsPage';
 import { OrganizationPage } from './organization/OrganizationPage';
 import { AddProjectButton, ProjectsPage } from './projects';
 import { ProvidersPage } from './providers';
-import { MACHINE_SCOPED_SETTINGS_PAGES, MachineHeaderSelect, SettingsDaemonScope } from './SettingsDaemonScope';
+import {
+    MACHINE_SCOPED_SETTINGS_PAGES,
+    MachineHeaderSelect,
+    SettingsDaemonScope,
+    selectedSettingsTransport,
+} from './SettingsDaemonScope';
 import { ShortcutsPage } from './ShortcutsPage';
 import { SourceControlPage } from './SourceControlPage';
 import { SystemAccessPage } from './SystemAccessPage';
+import { buildDynamicSettingsEntries, searchSettings } from './settingsSearchIndex';
 import { SkillsSection } from './skills';
 import { WorktreesPage } from './WorktreesPage';
 
+import type { ProjectId } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 
 interface PageView extends SettingsNavItem {
@@ -319,7 +330,8 @@ const WEB_AUTH_SETTINGS_PAGES = new Set<SettingsPage>(['account', 'organization'
  */
 export const SettingsWindow = observer(function SettingsWindow() {
     const root = useRootStore();
-    const { ui, navigationProjects: projects, projects: localProjects, sharedSpaces } = root;
+    const { ui, projects: localProjects, sharedSpaces } = root;
+    const [searchQuery, setSearchQuery] = useState('');
     const [headerTarget, setHeaderTarget] = useState<HTMLDivElement | null>(null);
     const [footerTarget, setFooterTarget] = useState<HTMLDivElement | null>(null);
     const slots = { headerTarget, footerTarget };
@@ -333,6 +345,38 @@ export const SettingsWindow = observer(function SettingsWindow() {
             }),
         [root.cloudOnly, hasWebAuth]
     );
+    const spaces = root.inSpaceOrder([...localProjects, ...sharedSpaces.map(choice => root.sharedProject(choice))]);
+    const scopedTransport = selectedSettingsTransport(root);
+    const scopedAgents = scopedTransport ? root.agentsFor({ transport: scopedTransport }).agents : [];
+    const cloud = backends.activeRemote;
+    const cloudConnected = Boolean(cloud && isConnected(cloud));
+    const cloudDirectory = cloud ? backends.directories.get(cloud.id) : undefined;
+    const cloudMachine =
+        cloud && cloudConnected
+            ? cloudDirectory?.machines.find(item => isThisComputer(item, cloud.backendId, backends.worker.memberships))
+            : undefined;
+    const indicator = notificationPreferences.effectiveIndicator(notificationPreferences.resolvedCapabilities());
+    const searchResults = searchQuery.trim()
+        ? searchSettings(
+              searchQuery,
+              visiblePages,
+              buildDynamicSettingsEntries({
+                  agents: scopedAgents,
+                  spaces: spaces.map(space => ({ id: space.id, name: space.name })),
+              }),
+              {
+                  cloudOnly: root.cloudOnly,
+                  hasRemoteAccess: Boolean(backends.bridge && cloud),
+                  hasKeepAwake: Boolean(backends.bridge && cloudMachine?.controllerRequired),
+                  hasRemoteDevices: Boolean(!root.cloudOnly && window.desktop?.backends?.setRemoteDevicesPaused),
+                  hasReleaseChannel: Boolean(window.desktop?.setReleaseChannel),
+                  canClearBrowsingData: canClearBrowsingData(),
+                  hasComputerUse: Boolean(window.desktop?.platform === 'darwin' && window.desktop.computerAccess),
+                  showsIdleActivity: indicator === 'notch' || indicator === 'dynamic-island',
+                  isDarwin: window.desktop?.platform === 'darwin',
+              }
+          )
+        : [];
     const page = visiblePages.find(candidate => candidate.id === ui.settingsPage) ?? visiblePages[0]!;
     const project = page.id === 'projects' && ui.settingsProjectId ? root.projectById(ui.settingsProjectId) : undefined;
     const projectStack =
@@ -357,6 +401,22 @@ export const SettingsWindow = observer(function SettingsWindow() {
             <SettingsPageStackReset pageId={page.id} />
             <SettingsLayout.Sidebar
                 aria-label={m.desktop_settings_pages()}
+                search={{
+                    query: searchQuery,
+                    onQueryChange: setSearchQuery,
+                    results: searchResults,
+                    onSelectResult: result => {
+                        const pageId = result.pageId as SettingsPage;
+                        if (pageId === 'projects' && result.stack?.[0]) {
+                            ui.openProjectSettings(result.stack[0].id as ProjectId, result.stack[0].label);
+                        } else if (pageId === 'account' && result.stack?.some(item => item.id === 'sessions')) {
+                            ui.showSettingsPage('account');
+                            ui.setSettingsAccountSection('sessions');
+                        } else {
+                            ui.showSettingsPage(pageId);
+                        }
+                    },
+                }}
                 footer={
                     root.cloudOnly &&
                     hasWebAuth && (

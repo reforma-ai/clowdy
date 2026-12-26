@@ -12,10 +12,12 @@ import { useAgents, useRootStore } from '../../stores';
 
 export const SharedAgentSwitch = observer(function SharedAgentSwitch({
     id,
+    searchId,
     title,
     description,
 }: {
     id: 'subagents' | 'nativeWorkflows' | 'promptSuggestions';
+    searchId?: string;
     title: string;
     description: string;
 }) {
@@ -35,6 +37,7 @@ export const SharedAgentSwitch = observer(function SharedAgentSwitch({
     }
     return (
         <SettingsLayout.Row
+            searchId={searchId}
             title={title}
             description={
                 mixed

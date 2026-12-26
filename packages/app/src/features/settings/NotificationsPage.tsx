@@ -169,9 +169,13 @@ export const NotificationsPage = observer(function NotificationsPage({
         <SettingsLayout.Page
             description={m.desktop_settings_extra_choose_how_clowdy_notifies_you_about_agent_activity()}
         >
-            <SettingsLayout.Section title={m.desktop_settings_extra_activity_indicator()}>
+            <SettingsLayout.Section
+                title={m.desktop_settings_extra_activity_indicator()}
+                searchId="notifications.activity"
+            >
                 <SettingsLayout.Card divided={showsIdleSwitch}>
                     <SettingsLayout.Row
+                        searchId="notifications.show-activity"
                         title={m.desktop_settings_extra_show_activity()}
                         description={m.desktop_settings_extra_show_running_agents_and_unread_chats()}
                     >
@@ -190,6 +194,7 @@ export const NotificationsPage = observer(function NotificationsPage({
                     </SettingsLayout.Row>
                     {showsIdleSwitch && (
                         <SettingsLayout.Row
+                            searchId="notifications.hide-idle"
                             title={m.desktop_settings_extra_hide_activity_when_idle()}
                             description={m.desktop_settings_extra_hide_activity_when_idle_description()}
                         >
@@ -203,6 +208,7 @@ export const NotificationsPage = observer(function NotificationsPage({
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
             <SettingsLayout.Section
+                searchId="notifications.section"
                 title={m.desktop_notifications()}
                 description={
                     window.desktop && (!window.desktop.showNotification || !window.desktop.notificationFailureDetails)
@@ -214,6 +220,7 @@ export const NotificationsPage = observer(function NotificationsPage({
             >
                 <SettingsLayout.Card divided>
                     <SettingsLayout.Row
+                        searchId="notifications.notify-about"
                         title={m.desktop_settings_extra_notify_me_about()}
                         description={m.desktop_settings_extra_choose_which_chat_events_play_sounds_and_show_notifications()}
                     >
@@ -232,6 +239,7 @@ export const NotificationsPage = observer(function NotificationsPage({
                     </SettingsLayout.Row>
 
                     <SettingsLayout.Row
+                        searchId="notifications.open-chat"
                         title={m.desktop_settings_extra_in_the_open_chat()}
                         description={m.desktop_settings_extra_what_happens_when_the_chat_is_open_and_the_window_is_focused()}
                     >
@@ -250,6 +258,7 @@ export const NotificationsPage = observer(function NotificationsPage({
                     </SettingsLayout.Row>
 
                     <SettingsLayout.Row
+                        searchId="notifications.show-as"
                         title={m.desktop_settings_extra_show_notifications_as()}
                         description={
                             effectiveDelivery === 'system'
@@ -306,6 +315,7 @@ export const NotificationsPage = observer(function NotificationsPage({
                         </Box>
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
+                        searchId="notifications.while-working"
                         title={m.desktop_settings_extra_replies_while_agents_work()}
                         description={m.desktop_settings_extra_notify_when_a_chat_replies_while_nested_agents_or_threads_are_still_working()}
                     >
@@ -325,6 +335,7 @@ export const NotificationsPage = observer(function NotificationsPage({
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
             <SettingsLayout.Section
+                searchId="notifications.sounds"
                 title={m.desktop_settings_copy_sounds()}
                 description={m.desktop_settings_extra_sounds_follow_your_choices_in_notify_me_about_and_in_the_open_chat()}
             >

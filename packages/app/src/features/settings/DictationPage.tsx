@@ -138,7 +138,7 @@ export function DictationPage({ microphones }: { microphones?: MicrophoneSource 
         <SettingsLayout.Page
             description={m.desktop_settings_extra_turn_speech_into_text_in_the_message_box_recognition_runs_on_this_computer_and_audio_is_never_sent_anywhere()}
         >
-            <SettingsLayout.Section title={m.desktop_settings_extra_speech_model()}>
+            <SettingsLayout.Section title={m.desktop_settings_extra_speech_model()} searchId="dictation.model">
                 <SettingsLayout.Card>
                     {state && status ? (
                         <SettingsLayout.Row
@@ -168,9 +168,10 @@ export function DictationPage({ microphones }: { microphones?: MicrophoneSource 
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
             {state?.install.status !== 'unsupported' && (
-                <SettingsLayout.Section title={m.desktop_settings_copy_microphone()}>
+                <SettingsLayout.Section title={m.desktop_settings_copy_microphone()} searchId="dictation.microphone">
                     <SettingsLayout.Card>
                         <SettingsLayout.Row
+                            searchId="dictation.input-device"
                             title={m.desktop_settings_extra_input_device()}
                             description={m.desktop_settings_extra_choose_the_microphone_used_for_dictation()}
                             controlWidth

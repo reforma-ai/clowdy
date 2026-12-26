@@ -484,7 +484,7 @@ export const DelegationPage = observer(function DelegationPage() {
 
     return (
         <SettingsLayout.Page description={m.desktop_settings_copy_choose_agents_and_limits_for_delegation()}>
-            <SettingsLayout.Section title={m.desktop_settings_copy_thread_roles()}>
+            <SettingsLayout.Section title={m.desktop_settings_copy_thread_roles()} searchId="delegation.roles">
                 <SettingsLayout.Card divided>
                     {delegationProfiles(settings ?? {}).map(profile => {
                         const role = profile.id;
@@ -543,11 +543,12 @@ export const DelegationPage = observer(function DelegationPage() {
                     )}
                 </SettingsLayout.ListActions>
             </SettingsLayout.Section>
-            <SettingsLayout.Section title={m.desktop_settings_copy_delegation_limits()}>
+            <SettingsLayout.Section title={m.desktop_settings_copy_delegation_limits()} searchId="delegation.limits">
                 <SettingsLayout.Card divided>
                     {LIMITS.map(({ key, title, description }) => (
                         <SettingsLayout.Row
                             key={key}
+                            searchId={`delegation.${key}`}
                             title={title}
                             description={description}
                             controlWidth
@@ -566,6 +567,7 @@ export const DelegationPage = observer(function DelegationPage() {
                         </SettingsLayout.Row>
                     ))}
                     <SettingsLayout.Row
+                        searchId="delegation.concurrent-workers"
                         title={m.desktop_settings_copy_concurrent_workers()}
                         description={m.desktop_settings_copy_workers_each_new_workflow_can_run_at_once()}
                         controlWidth
@@ -584,9 +586,10 @@ export const DelegationPage = observer(function DelegationPage() {
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
-            <SettingsLayout.Section title={m.desktop_settings_copy_model_usage()}>
+            <SettingsLayout.Section title={m.desktop_settings_copy_model_usage()} searchId="delegation.model-usage">
                 <SettingsLayout.Card divided>
                     <SettingsLayout.Row
+                        searchId="delegation.prefer-parent-provider"
                         title={m.desktop_settings_copy_prefer_same_provider_as_parent_chat()}
                         description={m.desktop_settings_copy_strongly_favor_the_parent_chat_s_provider_while_allowing_other_configured_models_especially_as_its_usage_limits_approach()}
                     >
@@ -600,6 +603,7 @@ export const DelegationPage = observer(function DelegationPage() {
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
                         controlWidth
+                        searchId="delegation.reduce-usage-at"
                         title={m.desktop_settings_copy_reduce_usage_at()}
                         description={m.desktop_settings_copy_choose_models_less_often_as_their_provider_quota_fills_up()}
                     >
@@ -624,6 +628,7 @@ export const DelegationPage = observer(function DelegationPage() {
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
                         controlWidth
+                        searchId="delegation.stop-usage-at"
                         title={m.desktop_settings_copy_stop_usage_at()}
                         description={m.desktop_settings_copy_do_not_choose_a_model_whose_provider_quota_reaches_this_level()}
                     >
@@ -648,9 +653,10 @@ export const DelegationPage = observer(function DelegationPage() {
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
-            <SettingsLayout.Section title={m.desktop_delegation()}>
+            <SettingsLayout.Section title={m.desktop_delegation()} searchId="delegation.workflows">
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
+                        searchId="delegation.clowdy-workflows"
                         title={m.desktop_settings_copy_clowdy_workflows()}
                         description={m.desktop_settings_copy_allow_agents_to_start_workflows_coordinated_by_clowdy()}
                     >
@@ -664,11 +670,13 @@ export const DelegationPage = observer(function DelegationPage() {
                     </SettingsLayout.Row>
                     <SharedAgentSwitch
                         id="nativeWorkflows"
+                        searchId="delegation.native-workflows"
                         title={m.desktop_settings_copy_native_workflows()}
                         description={m.desktop_settings_copy_allow_supported_agents_to_start_native_workflows_within_a_run()}
                     />
                     <SharedAgentSwitch
                         id="subagents"
+                        searchId="delegation.native-subagents"
                         title={m.desktop_settings_copy_native_subagents()}
                         description={m.desktop_settings_copy_allow_supported_agents_to_start_subagents_within_a_run()}
                     />

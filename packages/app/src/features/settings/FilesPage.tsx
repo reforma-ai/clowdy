@@ -51,9 +51,10 @@ export function FilesPage() {
         <SettingsLayout.Page
             description={m.desktop_settings_copy_choose_how_files_are_shown_and_the_programs_that_open_your_folders()}
         >
-            <SettingsLayout.Section title={m.common_file_tree()}>
+            <SettingsLayout.Section title={m.common_file_tree()} searchId="files.file-tree">
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
+                        searchId="files.show-hidden"
                         title={m.common_show_hidden_files()}
                         description={m.desktop_settings_copy_files_that_start_with_a_dot_and_node_modules()}
                     >
@@ -66,9 +67,10 @@ export function FilesPage() {
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
-            <SettingsLayout.Section title={m.desktop_settings_copy_open_with()}>
+            <SettingsLayout.Section title={m.desktop_settings_copy_open_with()} searchId="files.open-with">
                 <SettingsLayout.Card divided>
                     <SettingsLayout.Row
+                        searchId="files.default-ide"
                         title={m.desktop_settings_copy_default_ide()}
                         description={m.desktop_settings_copy_the_editor_that_opens_a_folder_as_a_workspace()}
                         controlWidth
@@ -81,6 +83,7 @@ export function FilesPage() {
                         />
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
+                        searchId="files.default-file-manager"
                         title={m.desktop_settings_copy_default_file_manager()}
                         description={m.desktop_settings_copy_the_program_that_shows_a_folder_with_the_rest_of_your_files()}
                         controlWidth
@@ -93,6 +96,7 @@ export function FilesPage() {
                         />
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
+                        searchId="files.default-terminal"
                         title={m.desktop_settings_copy_default_terminal()}
                         description={m.desktop_settings_copy_the_terminal_that_opens_a_shell_in_a_folder()}
                         controlWidth

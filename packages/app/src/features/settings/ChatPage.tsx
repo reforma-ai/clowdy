@@ -135,9 +135,10 @@ export function ChatPage() {
 
     return (
         <SettingsLayout.Page description={m.desktop_settings_copy_choose_how_chats_look_and_behave()}>
-            <SettingsLayout.Section title={m.desktop_settings_copy_messages()}>
+            <SettingsLayout.Section title={m.desktop_settings_copy_messages()} searchId="chat.messages">
                 <SettingsLayout.Card divided>
                     <SettingsLayout.Row
+                        searchId="chat.busy-enter"
                         title={m.desktop_settings_copy_send_a_message_while_the_agent_is_working()}
                         description={m.desktop_settings_chat_busy_enter_help({ shortcut: OTHER_KEY })}
                     >
@@ -159,6 +160,7 @@ export function ChatPage() {
                     </SettingsLayout.Row>
 
                     <SettingsLayout.Row
+                        searchId="chat.swipe-reply"
                         title={m.desktop_settings_copy_swipe_a_message_to_reply()}
                         description={m.desktop_settings_copy_swipe_left_over_a_message_and_let_go_to_reply_to_it()}
                     >
@@ -170,10 +172,12 @@ export function ChatPage() {
                     </SettingsLayout.Row>
                     <SharedAgentSwitch
                         id="promptSuggestions"
+                        searchId="chat.prompt-suggestions"
                         title={m.desktop_settings_copy_suggest_next_messages()}
                         description={m.desktop_settings_copy_let_supported_agents_suggest_your_next_message_in_new_sessions()}
                     />
                     <SettingsLayout.Row
+                        searchId="chat.recaps"
                         title={m.desktop_settings_copy_show_recaps()}
                         description={m.desktop_settings_copy_show_short_summaries_and_progress_checklists_below_agent_messages()}
                     >
@@ -186,9 +190,10 @@ export function ChatPage() {
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
 
-            <SettingsLayout.Section title={m.desktop_settings_chat_context()}>
+            <SettingsLayout.Section title={m.desktop_settings_chat_context()} searchId="chat.context">
                 <SettingsLayout.Card divided>
                     <SettingsLayout.Row
+                        searchId="chat.idle-context"
                         title={m.desktop_settings_chat_idle_context()}
                         description={m.desktop_settings_chat_idle_context_description()}
                     >
@@ -219,7 +224,7 @@ export function ChatPage() {
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
 
-            <SettingsLayout.Section title={m.desktop_settings_copy_above_the_composer()}>
+            <SettingsLayout.Section title={m.desktop_settings_copy_above_the_composer()} searchId="chat.above-composer">
                 <SettingsLayout.Card divided>
                     {SUMMARY_BLOCKS.map(block => (
                         <SettingsLayout.Row
@@ -255,7 +260,7 @@ export function ChatPage() {
                 ))}
             </NewChatChoices>
 
-            <SettingsLayout.Section title={m.desktop_settings_copy_agents_list()}>
+            <SettingsLayout.Section title={m.desktop_settings_copy_agents_list()} searchId="chat.agents-list">
                 <SettingsLayout.Card divided>
                     {CHAT_LIST_OPTIONS.map(option => (
                         <SettingsLayout.Row key={option.id} title={option.title} description={option.description}>

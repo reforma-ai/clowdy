@@ -46,6 +46,7 @@ export const MemoryPage = observer(function MemoryPage() {
                 {!root.cloudOnly && (
                     <SettingsLayout.Card>
                         <SettingsLayout.Row
+                            searchId="memory.use"
                             title={m.desktop_memory_use()}
                             description={
                                 memory.supported ? m.desktop_memory_use_description() : m.desktop_memory_unsupported()
@@ -60,7 +61,7 @@ export const MemoryPage = observer(function MemoryPage() {
                         </SettingsLayout.Row>
                     </SettingsLayout.Card>
                 )}
-                <SettingsLayout.Section title={m.desktop_memory_notes()}>
+                <SettingsLayout.Section title={m.desktop_memory_notes()} searchId="memory.notes">
                     {scopes.length === 0 ? (
                         <SettingsLayout.EmptyCard label={m.desktop_memory_no_scopes()} />
                     ) : (

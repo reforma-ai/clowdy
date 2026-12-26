@@ -46,6 +46,7 @@ export function WorktreeStartRow() {
 
     return (
         <SettingsLayout.Row
+            searchId="worktrees.start-from"
             title={m.desktop_settings_copy_start_from()}
             description={m.desktop_settings_extra_branch_for_new_worktrees_including_those_created_by_agents()}
         >

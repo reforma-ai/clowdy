@@ -32,7 +32,7 @@ export const GitHubSection = observer(function GitHubSection() {
     }, [github]);
 
     return (
-        <SettingsLayout.Section title="GitHub">
+        <SettingsLayout.Section title="GitHub" searchId="source-control.github">
             {status === 'failed' && (
                 <ReadFailed
                     message={m.desktop_github_could_not_be_checked_error({ error })}

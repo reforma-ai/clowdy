@@ -95,6 +95,7 @@ export function ProvidersPage() {
             )}
 
             <SettingsLayout.Section
+                searchId="providers.clis"
                 title={m.desktop_settings_copy_provider_clis()}
                 description={
                     updatable.length > 0

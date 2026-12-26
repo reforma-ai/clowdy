@@ -49,9 +49,10 @@ export function NewChatChoices({ engine, mode, onEngineChange, onModeChange, chi
     ];
 
     return (
-        <SettingsLayout.Section title={m.desktop_settings_extra_new_chats()}>
+        <SettingsLayout.Section title={m.desktop_settings_extra_new_chats()} searchId="chat.new-chats">
             <SettingsLayout.Card divided>
                 <SettingsLayout.Row
+                    searchId="chat.default-agent"
                     title={m.desktop_settings_extra_agent()}
                     description={m.desktop_settings_extra_the_agent_a_new_chat_starts_with_last_used_keeps_the_one_you_picked_in_your_previous_chat()}
                 >

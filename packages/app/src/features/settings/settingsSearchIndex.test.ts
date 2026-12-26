@@ -1,0 +1,110 @@
+import { describe, expect, it } from 'vitest';
+
+import { buildDynamicSettingsEntries, type SettingsSearchPageMeta, searchSettings } from './settingsSearchIndex';
+
+const SAMPLE_PAGES: readonly SettingsSearchPageMeta[] = [
+    { id: 'appearance', label: 'Appearance', group: 'General' },
+    { id: 'chat', label: 'Chat', group: 'General' },
+    { id: 'source-control', label: 'Source Control', group: 'General' },
+    { id: 'shortcuts', label: 'Shortcuts', group: 'General' },
+    { id: 'projects', label: 'Spaces', group: 'Workspace' },
+    { id: 'providers', label: 'Providers', group: 'Agents' },
+];
+
+describe('settingsSearchIndex', () => {
+    it('returns empty results for blank queries', () => {
+        expect(searchSettings('   ', SAMPLE_PAGES)).toEqual([]);
+    });
+
+    it('finds settings across pages with parent page subtitles and ranks label matches first', () => {
+        const sleepResults = searchSettings('sleep', SAMPLE_PAGES);
+
+        expect(sleepResults[0]).toMatchObject({
+            id: 'chat.sleep-mode',
+            label: 'Sleep mode',
+            subtitle: 'Chat',
+            pageId: 'chat',
+            targetId: 'chat.sleep-mode',
+        });
+
+        const themeResults = searchSettings('color theme', SAMPLE_PAGES);
+        expect(themeResults[0]).toMatchObject({
+            id: 'appearance.color-theme',
+            label: 'Color theme',
+            subtitle: 'Appearance',
+            pageId: 'appearance',
+            targetId: 'appearance.color-theme',
+        });
+    });
+
+    it('filters out settings whose page is not in visiblePages', () => {
+        const results = searchSettings('accessibility', SAMPLE_PAGES);
+        expect(results.some(item => item.pageId === 'system-access')).toBe(false);
+    });
+
+    it('includes dynamic shortcuts, provider agents, and spaces', () => {
+        const dynamic = buildDynamicSettingsEntries({
+            agents: [
+                {
+                    id: 'claude',
+                    name: 'Claude Code',
+                    custom: false,
+                    enabled: true,
+                    status: 'ready',
+                    launch: 'claude',
+                },
+            ],
+            spaces: [{ id: 'prj_1', name: 'Design System' }],
+        });
+
+        const providerMatch = searchSettings('claude', SAMPLE_PAGES, dynamic);
+        expect(providerMatch.some(item => item.pageId === 'providers' && item.targetId === 'provider.claude')).toBe(
+            true
+        );
+
+        const spaceMatch = searchSettings('design system', SAMPLE_PAGES, dynamic);
+        expect(spaceMatch[0]).toMatchObject({
+            pageId: 'projects',
+            label: 'Design System',
+            subtitle: 'Spaces',
+            stack: [{ id: 'prj_1', label: 'Design System' }],
+        });
+
+        const shortcutMatch = searchSettings('settings', SAMPLE_PAGES, dynamic);
+        expect(shortcutMatch.some(item => item.pageId === 'shortcuts')).toBe(true);
+    });
+
+    it('filters conditional rows by context and indexes account sessions stack and delegation limits', () => {
+        const allPages: readonly SettingsSearchPageMeta[] = [
+            ...SAMPLE_PAGES,
+            { id: 'machines', label: 'Cloud & Devices', group: 'Workspace' },
+            { id: 'account', label: 'Account', group: 'Cloud' },
+            { id: 'delegation', label: 'Delegation', group: 'Agents' },
+            { id: 'memory', label: 'Memory', group: 'Agents' },
+            { id: 'about', label: 'About', group: 'Clowdy' },
+        ];
+
+        const cloudOnlyResults = searchSettings('this device', allPages, [], { cloudOnly: true });
+        expect(cloudOnlyResults.some(item => item.id === 'machines.this-device')).toBe(false);
+
+        const releaseDisabled = searchSettings('release channel', allPages, [], { hasReleaseChannel: false });
+        expect(releaseDisabled.some(item => item.id === 'about.release-channel')).toBe(false);
+
+        const sessions = searchSettings('active sessions', allPages);
+        expect(sessions[0]).toMatchObject({
+            id: 'account.sessions',
+            pageId: 'account',
+            targetId: 'account.sessions',
+            stack: [{ id: 'sessions', label: 'Active sessions' }],
+        });
+
+        const threads = searchSettings('active threads', allPages);
+        expect(threads.some(item => item.id === 'delegation.maxActiveThreads')).toBe(true);
+
+        const keepAwake = searchSettings('keep', allPages, [], { cloudOnly: false, hasKeepAwake: true });
+        expect(keepAwake.some(item => item.id === 'machines.keep-awake')).toBe(true);
+
+        const noRemoteDevices = searchSettings('remote devices', allPages, [], { hasRemoteDevices: false });
+        expect(noRemoteDevices.some(item => item.id === 'machines.remote-devices')).toBe(false);
+    });
+});

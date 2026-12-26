@@ -68,7 +68,7 @@ export function AppearancePage() {
 
     return (
         <SettingsLayout.Page description={m.desktop_appearance_description()}>
-            <SettingsLayout.Section title={m.desktop_language()}>
+            <SettingsLayout.Section title={m.desktop_language()} searchId="appearance.language">
                 <SettingsLayout.Card>
                     <SettingsLayout.Row title={m.desktop_language()} description={m.desktop_language_description()}>
                         <Select
@@ -101,9 +101,13 @@ export function AppearancePage() {
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
-            <SettingsLayout.Section title={m.desktop_theme()}>
+            <SettingsLayout.Section title={m.desktop_theme()} searchId="appearance.theme">
                 <SettingsLayout.Card divided>
-                    <SettingsLayout.Row title={m.desktop_color_theme()} description={m.desktop_preferred_theme()}>
+                    <SettingsLayout.Row
+                        searchId="appearance.color-theme"
+                        title={m.desktop_color_theme()}
+                        description={m.desktop_preferred_theme()}
+                    >
                         <Box direction="row" gap="lg" role="group" aria-label={m.desktop_theme()}>
                             {THEME_CARDS.map(({ id, label }) => (
                                 <ThemeCard
@@ -120,6 +124,7 @@ export function AppearancePage() {
                         </Box>
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
+                        searchId="appearance.space-switcher"
                         title={m.desktop_settings_copy_space_switcher()}
                         description={m.desktop_switch_spaces()}
                     >
@@ -201,6 +206,7 @@ export function AppearancePage() {
                         </Box>
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
+                        searchId="appearance.side-rails"
                         title={m.desktop_side_rails()}
                         description={m.desktop_settings_copy_choose_how_icons_and_labels_appear_in_the_side_rails()}
                     >
@@ -237,7 +243,7 @@ export function AppearancePage() {
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
-            <SettingsLayout.Section title={m.desktop_settings_copy_mascot()}>
+            <SettingsLayout.Section title={m.desktop_settings_copy_mascot()} searchId="appearance.mascot">
                 <SettingsLayout.Card divided>
                     <SettingsLayout.Row title={m.desktop_settings_copy_shape()}>
                         <div

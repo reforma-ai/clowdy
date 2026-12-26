@@ -21,7 +21,7 @@ export function PanelOrderSettings() {
     const alwaysShow = alwaysShowInfo.enabled;
 
     return (
-        <SettingsLayout.Section title={m.desktop_settings_copy_side_panel()}>
+        <SettingsLayout.Section title={m.desktop_settings_copy_side_panel()} searchId="appearance.side-panel">
             <SettingsLayout.Card divided>
                 <SettingsLayout.Row
                     title={m.desktop_settings_copy_remember_right_panel_tab()}

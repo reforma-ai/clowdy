@@ -20,6 +20,7 @@ export function SystemAccessPage() {
             description={bridge ? m.desktop_settings_access_macos_desc() : m.desktop_settings_access_update_desc()}
         >
             <SettingsLayout.Section
+                searchId="system-access.computer-control"
                 title={m.desktop_settings_copy_computer_control()}
                 description={m.desktop_settings_extra_the_computer_helper_may_have_a_different_access_state_from_clowdy_screen_recording_status_may_not_update_until_clowdy_restarts()}
             >
@@ -29,7 +30,10 @@ export function SystemAccessPage() {
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
             {status?.computerIssue && <ComputerControlIssueSection issue={status.computerIssue} />}
-            <SettingsLayout.Section title={m.desktop_settings_copy_other_access()}>
+            <SettingsLayout.Section
+                title={m.desktop_settings_copy_other_access()}
+                searchId="system-access.other-access"
+            >
                 <SettingsLayout.Card divided>
                     <SystemAccessRow kind="microphone" status={status} />
                     <SystemAccessRow kind="notifications" status={status} />
