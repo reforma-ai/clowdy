@@ -21,7 +21,7 @@ import { BUILD, mockBridge } from '../features/remote/testing';
 import { ProjectState } from './ProjectState';
 import { BANNER_DELAY_MS, ENROLLED_OFFLINE_STALE_MS, FEED_RECOVERY_MS, RootStore } from './RootStore';
 
-import type { ClowdyEvent } from '@clowdy/protocol';
+import type { ClowdyEvent, WorkerBackendLink } from '@clowdy/protocol';
 import type { CommunicationStatus, FeedStatus } from '../daemon/transport';
 import type { KeyValueStorage } from './storage';
 
@@ -337,9 +337,14 @@ describe('RootStore', () => {
             const base = new FixtureTransport();
             const sent = vi.fn(command(base));
             const spaces = [{ id: 'cloud', teamId: 'personal', name: 'Cloud', archivedAt: null as number | null }];
+            // What a test changes on the way: links made here, and requests or a daemon that fail.
+            const state = { links: [] as WorkerBackendLink[], daemonDown: false, archiveFails: false, revision: 0 };
             const backends = new Backends();
             const bridge = mockBackends([TEAM_BACKEND], {
                 'GET /v1/teams': ok([{ id: 'personal', name: 'Personal' }]),
+                'GET /v1/spaces/new_1': () => ok(spaces[1]),
+                'GET /v1/spaces/new_1/folders': ok([]),
+                'GET /v1/spaces/new_1/revision': () => ok({ revision: state.revision }),
                 'GET /v1/spaces': () => ok(spaces.filter(space => space.archivedAt === null)),
                 'POST /v1/spaces': req => {
                     const { name } = req.body as { name: string };
@@ -350,6 +355,7 @@ describe('RootStore', () => {
                 'PATCH /v1/spaces/new_1': req => {
                     const { archived, name } = req.body as { archived: boolean; name?: string };
                     const space = spaces[1]!;
+                    if (archived && state.archiveFails) throw new Error('offline');
                     space.archivedAt = archived ? 1 : null;
                     if (name) space.name = name;
                     return ok(space);
@@ -357,17 +363,20 @@ describe('RootStore', () => {
             });
             const transport = overrideTransport(base, {
                 command: sent,
-                getBackendWorker: async () => ({
-                    memberships: [
-                        {
-                            backendId: 'backend_team',
-                            url: TEAM_BACKEND.url,
-                            machineId: 'local_machine',
-                            pinnedCa: false,
-                        },
-                    ],
-                    links: [],
-                }),
+                getBackendWorker: async () => {
+                    if (state.daemonDown) throw new Error('fetch failed');
+                    return {
+                        memberships: [
+                            {
+                                backendId: 'backend_team',
+                                url: TEAM_BACKEND.url,
+                                machineId: 'local_machine',
+                                pinnedCa: false,
+                            },
+                        ],
+                        links: state.links,
+                    };
+                },
             });
             await backends.start(bridge, transport).loaded;
             const root = new RootStore(transport, { storage: memoryStorage(), backends });
@@ -377,7 +386,7 @@ describe('RootStore', () => {
             await root.refreshSharedSpaces(true);
             root.selectProject(keyOf(root.sharedSpaces[0]!), { instant: true });
             expect(root.selectedProjectId).toBe(keyOf(root.sharedSpaces[0]!));
-            return { root, sent, spaces };
+            return { root, sent, spaces, state };
         }
 
         it('adds it on this computer', async () => {
@@ -427,6 +436,61 @@ describe('RootStore', () => {
                 { id: 'cloud', archivedAt: null },
                 { id: 'new_1', name: 'Orchard', archivedAt: null },
             ]);
+            root.dispose();
+        });
+
+        const refused = () => async () =>
+            ({ ok: false, requestId: 'r', error: { code: 'invalid', message: 'No such folder' } }) as const;
+
+        it.each([
+            [
+                'somebody restored',
+                (_state: { revision: number }, space: { archivedAt: number | null }) => {
+                    space.archivedAt = null;
+                },
+                false,
+            ],
+            [
+                'could not be archived and has tasks by now',
+                (state: { revision: number }) => {
+                    state.revision = 4;
+                },
+                true,
+            ],
+        ] as const)('leaves alone a Space that %s', async (_, use, archiveFails) => {
+            const { root, spaces, state } = await openCloudSpace(refused);
+            state.archiveFails = archiveFails;
+            await root.addProject({ name: 'Garden', folders: [] });
+            use(state, spaces[1]!);
+            state.archiveFails = false;
+
+            await root.addProject({ name: 'Orchard', folders: [] });
+
+            expect(spaces.map(space => space.name)).toEqual(['Cloud', 'Garden', 'Orchard']);
+            root.dispose();
+        });
+
+        it('leaves alone a Space that a project here is linked to', async () => {
+            const { root, spaces, state } = await openCloudSpace(refused);
+            await root.addProject({ name: 'Garden', folders: [] });
+            state.links = [{ projectId: 'p1', backendId: 'backend_team', spaceId: 'new_1' }];
+
+            await root.addProject({ name: 'Orchard', folders: [] });
+
+            expect(spaces.map(space => space.name)).toEqual(['Cloud', 'Garden', 'Orchard']);
+            root.dispose();
+        });
+
+        it('makes one Space however often it is tried while the daemon is away', async () => {
+            const { root, spaces, state } = await openCloudSpace(() => async () => {
+                state.daemonDown = true;
+                throw new Error('fetch failed');
+            });
+
+            for (let tries = 0; tries < 3; tries++)
+                expect(await root.addProject({ name: 'Garden', folders: [] })).toMatchObject({ ok: false });
+
+            expect(spaces.map(space => space.name)).toEqual(['Cloud', 'Garden']);
             root.dispose();
         });
     });
