@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Input } from '@clowdy/components/Input';
+import { GridList, GridListItem } from '@clowdy/components/List';
 import { SortableList, type SortableListDropContext } from '@clowdy/components/SortableList';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
@@ -20,6 +21,8 @@ export interface FolderListProps<T> {
     items: readonly T[];
     getKey: (item: T) => string;
     getPath: (item: T) => string;
+    getSpaceFolderId?: (item: T) => string | undefined;
+    isMain?: (item: T) => boolean;
     /** The short name `folderNames` gives it among the folders: the row's title, and what a screen reader hears while it is dragged. */
     getName: (item: T) => string;
     /** Lines under a folder's path: a warning. */
@@ -62,6 +65,8 @@ export function FolderList<T>({
     items,
     getKey,
     getPath,
+    getSpaceFolderId,
+    isMain,
     getName,
     renderDetails,
     renderActions,
@@ -113,7 +118,8 @@ export function FolderList<T>({
             removeBusy={isBusy}
             name={getName(item)}
             path={getPath(item)}
-            isMain={index === 0}
+            isMain={isMain ? isMain(item) : index === 0}
+            spaceFolderId={getSpaceFolderId?.(item)}
             onRemove={remove && (canRemove?.(item) ?? true) ? () => remove(item, index) : undefined}
             actions={renderActions?.(item)}
         >
@@ -136,11 +142,17 @@ export function FolderList<T>({
             {(item, { index }) => row(item, index)}
         </SortableList>
     ) : (
-        <div className={styles.list}>
+        <GridList
+            className={styles.list}
+            aria-label={m.desktop_settings_copy_folders()}
+            keyboardNavigationBehavior="tab"
+        >
             {items.map((item, index) => (
-                <div key={getKey(item)}>{row(item, index)}</div>
+                <GridListItem key={getKey(item)} id={getKey(item)} textValue={getName(item)} className={styles.gridRow}>
+                    {row(item, index)}
+                </GridListItem>
             ))}
-        </div>
+        </GridList>
     );
 
     return (

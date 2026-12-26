@@ -223,6 +223,66 @@ test('Stage B2: unified tunnel streams interactive WS, blocks non-owners and adm
     }
 });
 
+test('the enrolled owner can attach and rediscover a folder on that daemon without changing the catalog', async () => {
+    const f = await fixture();
+    const root = realpathSync(tempDir('enrolled-folder'));
+    const discovery = { backendId: f.backendId, spaceId: f.space.id, folders: [{ id: 'folder', git: null }] };
+    const post = (action: string, body: unknown) =>
+        f.remote(f.client.token, `backend-worker/space-folders/${action}`, 'POST', {
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+        });
+    const attached = await post('attach', {
+        ...discovery,
+        spaceName: 'Main',
+        folders: [{ id: 'folder', name: 'Existing directory', git: null, path: root }],
+    });
+    expect(attached.status).toBe(200);
+    const result = (await attached.json()) as { projectId: string };
+    const discovered = await post('discover', discovery);
+    const catalog = await f.call(f.client.token, `/v1/spaces/${f.space.id}/folders`);
+    const snapshot = await f.remote(f.client.token, 'snapshot');
+    expect({
+        discovery: await discovered.json(),
+        catalog: await catalog.json(),
+        snapshot: await snapshot.json(),
+    }).toMatchObject({
+        discovery: { folders: [{ folderId: 'folder', linkedPath: root, candidates: [] }] },
+        catalog: [],
+        snapshot: {
+            projects: expect.arrayContaining([
+                expect.objectContaining({ id: result.projectId, folders: [{ id: expect.any(String), path: root }] }),
+            ]),
+            spaceLinks: [{ backendId: f.backendId, spaceId: f.space.id, projectId: result.projectId }],
+        },
+    });
+});
+
+test.each(['another backend', 'an inaccessible Space'])('an enrolled owner cannot attach under %s', async scope => {
+    const f = await fixture();
+    const worker = (await import('../src/backend/client')).workerStoreFor(f.h.config.dataDir);
+    worker.saveMembership({
+        backendId: 'other-backend',
+        machineId: 'other-machine',
+        url: f.url,
+        ca: null,
+        token: 'other',
+    });
+    const backendId = scope === 'another backend' ? 'other-backend' : f.backendId;
+    const spaceId = scope === 'an inaccessible Space' ? 'elsewhere' : f.space.id;
+    const result = await f.remote(f.client.token, 'backend-worker/space-folders/attach', 'POST', {
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+            backendId,
+            spaceId,
+            spaceName: 'Elsewhere',
+            folders: [{ id: 'folder', name: 'Existing directory', git: null, path: tempDir('unenrolled-folder') }],
+        }),
+    });
+    const snapshot = (await (await f.remote(f.client.token, 'snapshot')).json()) as { spaceLinks?: unknown[] };
+    expect({ status: result.status, links: snapshot.spaceLinks ?? [] }).toEqual({ status: 403, links: [] });
+});
+
 test('Stage B3: POST /v1/machines/:id/spaces/:spaceId/ensure provisions folders idempotently and enforces Space access', async () => {
     const f = await fixture();
     const { bob } = await setupOtherMember(f);

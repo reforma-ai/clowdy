@@ -18,6 +18,12 @@ export interface ActorContext {
     readonly backendId?: string;
     readonly userId?: string;
     readonly visibleProjectIds?: ReadonlySet<string>;
+    /** Present for machine owners connecting through an enrolled worker. */
+    readonly workerScope?: {
+        readonly backendId: string;
+        readonly machineId: string;
+        readonly spaceIds: ReadonlySet<string>;
+    };
 }
 
 export const LOCAL_OWNER_ACTOR: ActorContext = { owner: true };

@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 import type { BackendId, BackendMachine, BackendRoutes } from './backend';
 
 /**
@@ -60,24 +62,44 @@ export interface WorkerMapFolderRequest {
     rootPath: string;
 }
 
-/** Machine-owner local discovery; Git metadata and physical paths never leave this daemon. */
-export interface WorkerSpaceFolderDiscoveryRequest {
-    backendId: string;
-    spaceId: string;
-    folders: { id: string; git: { url: string } | null }[];
-}
+const spaceFolderScope = {
+    backendId: z.string().min(1).max(200),
+    spaceId: z.string().min(1).max(200),
+};
+const spaceFolder = z.strictObject({
+    id: z.string().min(1).max(200),
+    git: z.strictObject({ url: z.string().min(1).max(2000) }).nullable(),
+});
+export const workerSpaceFolderDiscoverySchema = z.strictObject({
+    ...spaceFolderScope,
+    folders: z.array(spaceFolder).max(500),
+});
+
+/** Machine-owner discovery of checkout paths on the daemon; it never changes the cloud folder catalog. */
+export type WorkerSpaceFolderDiscoveryRequest = z.infer<typeof workerSpaceFolderDiscoverySchema>;
 
 export interface WorkerSpaceFolderDiscoveryResult {
     folders: { folderId: string; linkedPath?: string; candidates: string[] }[];
 }
 
+export const workerSpaceFolderAttachSchema = z.strictObject({
+    ...spaceFolderScope,
+    spaceName: z.string().trim().min(1).max(200),
+    folders: z
+        .array(
+            spaceFolder.extend({
+                name: z.string().min(1).max(200),
+                path: z.string().min(1).max(4096),
+                // The current path registered in this Space's project when explicitly relinking it.
+                previousPath: z.string().min(1).max(4096).optional(),
+            })
+        )
+        .min(1)
+        .max(500),
+});
+
 /** Explicitly selected existing paths. This operation never clones or changes the cloud folder catalog. */
-export interface WorkerSpaceFolderAttachRequest {
-    backendId: string;
-    spaceId: string;
-    spaceName: string;
-    folders: { id: string; name: string; git: { url: string } | null; path: string }[];
-}
+export type WorkerSpaceFolderAttachRequest = z.infer<typeof workerSpaceFolderAttachSchema>;
 
 export interface WorkerSpaceFolderAttachResult {
     projectId: string;

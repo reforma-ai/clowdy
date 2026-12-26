@@ -4,6 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-25
 
+- Use one **Edit folders** list to connect, locate, or clone a Space's folders on this computer or an enrolled device. Open the relevant folder there when chat preparation needs attention (awaiting integration).
 - Give a worktree a custom name in the chat sidebar and clear it to show the current branch again. Names are saved on this device (awaiting integration).
 - Open a shared Space on desktop to find local checkouts, connect existing folders or clone selected repositories into the folders you choose. Shared tasks stay available during setup. When Personal is your only Space, an optional introduction explains how Spaces group folders and share work with a team (awaiting integration).
 

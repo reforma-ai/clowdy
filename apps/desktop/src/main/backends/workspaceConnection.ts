@@ -21,6 +21,7 @@ import {
     type ErrorCode,
     FS_VERSION_HEADER,
     INTERACTIVE_SUBPROTOCOL,
+    isBackendWorkspaceSpaceFolderOperation,
     isTerminalSize,
     MAX_FS_FILE_BYTES,
     MAX_TERMINAL_INPUT_BYTES,
@@ -607,14 +608,16 @@ export class WorkspaceConnection {
             sendFailure(res, 400, 'invalid', 'Unsupported workspace route');
             return;
         }
-        const direct = this.#direct;
+        const spaceFolderSetup = isBackendWorkspaceSpaceFolderOperation(route.operation);
+        // These operations need the backend's current Space authorization as well as the machine owner credential.
+        const direct = spaceFolderSetup ? undefined : this.#direct;
         const target = this.#target;
         if (!direct && !target) {
             sendFailure(res, 503, 'unavailable', 'The workspace is currently unavailable');
             return;
         }
         const viaDirect = direct !== undefined;
-        if (!viaDirect && !this.#operations.has(route.operation)) {
+        if (!viaDirect && (!this.#operations.has(route.operation) || (spaceFolderSetup && !this.#capabilities))) {
             sendFailure(res, 501, 'unavailable', 'This workspace does not support this operation', {
                 reason: 'unsupported',
             });

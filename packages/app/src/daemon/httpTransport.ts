@@ -156,6 +156,8 @@ export interface HttpTransportOptions {
     isLocal?: boolean;
     /** True when requests go through the collaboration backend's `/v1/machines/:id/daemon` tunnel directly. */
     backendTunnel?: boolean;
+    /** True for a machine-scoped desktop workspace proxy. */
+    enrolled?: boolean;
     /** Optional single-flight bearer refresh when HTTP or WS auth fails with 401 (used by Web sessions). */
     refreshToken?: () => Promise<string | null>;
     /** For tests. */
@@ -330,6 +332,7 @@ export class HttpTransport implements Transport {
     #token: string;
     #headers: Record<string, string>;
     #channel: ChannelConfig;
+    readonly #enrolled: boolean;
     readonly #refreshToken?: () => Promise<string | null>;
     #inflightRefresh?: Promise<string | null>;
     readonly #fetch: FetchRequest;
@@ -358,6 +361,7 @@ export class HttpTransport implements Transport {
         channel,
         isLocal = true,
         backendTunnel = false,
+        enrolled = false,
         refreshToken,
         fetch: fetchImpl = (...args) => fetch(...args),
         sleep = sleepFor,
@@ -367,6 +371,7 @@ export class HttpTransport implements Transport {
         this.#basePath = basePathOf(this.#base);
         this.#token = token;
         this.#channel = resolveChannelConfig({ channel, isLocal, backendTunnel });
+        this.#enrolled = enrolled;
         this.#headers = headersFor(token, this.#channel);
         this.#refreshToken = refreshToken;
         const address = () => ({ url: this.#base, token: this.#token });
@@ -1602,18 +1607,21 @@ export class HttpTransport implements Transport {
         request: WorkerSpaceFolderDiscoveryRequest,
         signal?: AbortSignal
     ): Promise<WorkerSpaceFolderDiscoveryResult> {
-        this.#requireLocalSpaceFolders();
+        this.#requireSpaceFolderSetup();
         return this.#write(ROUTES.backendWorkerSpaceFoldersDiscover, request, signal);
     }
 
     async attachSpaceFolders(request: WorkerSpaceFolderAttachRequest): Promise<WorkerSpaceFolderAttachResult> {
-        this.#requireLocalSpaceFolders();
+        this.#requireSpaceFolderSetup();
         return this.#write(ROUTES.backendWorkerSpaceFoldersAttach, request);
     }
 
-    #requireLocalSpaceFolders(): void {
-        if (!this.capabilities.localFilesystem) {
-            throw new TransportError('Open Clowdy on this computer to connect local folders', 403);
+    #requireSpaceFolderSetup(): void {
+        if (!this.capabilities.localFilesystem && !this.#enrolled && this.#channel.kind !== 'cloud-web') {
+            throw new TransportError(
+                'Open Clowdy on this computer or select an enrolled device to connect folders',
+                403
+            );
         }
     }
 

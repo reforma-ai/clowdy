@@ -96,44 +96,48 @@ const attach = {
     folders: [{ id: 'cloud-folder', name: 'Plain', git: null, path: '/fixture/plain' }],
 };
 
-it('discovers and attaches through authenticated local routes without a cloud folder write', async () => {
-    const calls: { url: string; method: string; authorization: string | null; body: unknown }[] = [];
-    const transport = new TestHttpTransport({
-        url: 'http://127.0.0.1:4310',
-        token: 'fixture',
-        fetch: (async (input, init = {}) => {
-            calls.push({
-                url: String(input),
-                method: init.method ?? 'GET',
-                authorization: new Headers(init.headers).get('authorization'),
-                body: JSON.parse(init.body as string),
-            });
-            return Response.json(
-                String(input).endsWith('/discover')
-                    ? { folders: [{ folderId: 'cloud-folder', candidates: [] }] }
-                    : { projectId: 'local-project' }
-            );
-        }) as typeof fetch,
-    });
-    expect(await transport.discoverSpaceFolders(request)).toEqual({
-        folders: [{ folderId: 'cloud-folder', candidates: [] }],
-    });
-    expect(await transport.attachSpaceFolders(attach)).toEqual({ projectId: 'local-project' });
-    expect(calls).toEqual([
-        {
-            url: 'http://127.0.0.1:4310/v1/backend-worker/space-folders/discover',
-            method: 'POST',
-            authorization: 'Bearer fixture',
-            body: request,
-        },
-        {
-            url: 'http://127.0.0.1:4310/v1/backend-worker/space-folders/attach',
-            method: 'POST',
-            authorization: 'Bearer fixture',
-            body: attach,
-        },
-    ]);
-});
+it.each([{}, { isLocal: false, enrolled: true }, { backendTunnel: true }])(
+    'discovers and attaches on the authenticated daemon %j without a catalog write',
+    async options => {
+        const calls: { url: string; method: string; authorization: string | null; body: unknown }[] = [];
+        const transport = new TestHttpTransport({
+            url: 'http://127.0.0.1:4310',
+            token: 'fixture',
+            ...options,
+            fetch: (async (input, init = {}) => {
+                calls.push({
+                    url: String(input),
+                    method: init.method ?? 'GET',
+                    authorization: new Headers(init.headers).get('authorization'),
+                    body: JSON.parse(init.body as string),
+                });
+                return Response.json(
+                    String(input).endsWith('/discover')
+                        ? { folders: [{ folderId: 'cloud-folder', candidates: [] }] }
+                        : { projectId: 'local-project' }
+                );
+            }) as typeof fetch,
+        });
+        expect(await transport.discoverSpaceFolders(request)).toEqual({
+            folders: [{ folderId: 'cloud-folder', candidates: [] }],
+        });
+        expect(await transport.attachSpaceFolders(attach)).toEqual({ projectId: 'local-project' });
+        expect(calls).toEqual([
+            {
+                url: 'http://127.0.0.1:4310/v1/backend-worker/space-folders/discover',
+                method: 'POST',
+                authorization: 'Bearer fixture',
+                body: request,
+            },
+            {
+                url: 'http://127.0.0.1:4310/v1/backend-worker/space-folders/attach',
+                method: 'POST',
+                authorization: 'Bearer fixture',
+                body: attach,
+            },
+        ]);
+    }
+);
 
 it('cancels a local discovery request through its signal', async () => {
     const controller = new AbortController();

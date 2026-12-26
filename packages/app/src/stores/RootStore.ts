@@ -259,6 +259,13 @@ export interface DaemonProjectBinding {
     state?: ProjectState;
 }
 
+type EnsuredSpace = {
+    peer: EnrolledDaemonSession;
+    project: Project;
+    state: ProjectState;
+    folders: BackendSpaceEnsureResult['folders'];
+};
+
 export interface DaemonMachineChoice {
     daemonId: string;
     isLocal: boolean;
@@ -1083,10 +1090,7 @@ export class RootStore {
     readonly #enrolledConnecting = new Map<string, Promise<EnrolledDaemonSession>>();
     readonly #openingEnrolledTokens = observable.map<string, symbol>({}, { deep: false });
     readonly #restoringPendingTokens = observable.map<string, symbol>({}, { deep: false });
-    readonly #enrolledEnsuring = new Map<
-        string,
-        Promise<{ peer: EnrolledDaemonSession; project: Project; state: ProjectState }>
-    >();
+    readonly #enrolledEnsuring = new Map<string, Promise<EnsuredSpace>>();
     readonly #peerResyncSeq = new Map<string, number>();
     /** The resync running for each device, joined by any other reason to resync it while it runs. */
     readonly #peerResyncing = new Map<string, { peer: EnrolledDaemonSession; seq: number; promise: Promise<void> }>();
@@ -2764,7 +2768,7 @@ export class RootStore {
         uiProjectId: ProjectId,
         preferredDaemonId?: string,
         folderIds?: readonly string[]
-    ): Promise<DaemonProjectBinding | undefined> {
+    ): Promise<(DaemonProjectBinding & { ensuredFolders?: BackendSpaceEnsureResult['folders'] }) | undefined> {
         const choices = this.spaceMachineChoices(uiProjectId);
         const usable = (choice: DaemonMachineChoice) => choice.online && choice.status !== 'revoked';
         const choice = preferredDaemonId
@@ -2780,7 +2784,8 @@ export class RootStore {
             spaceId: choice.spaceId,
             ...(folderIds?.length && { folderIds }),
         });
-        return this.projectBindings(uiProjectId).find(binding => binding.daemonId === ensured.peer.daemonId);
+        const binding = this.projectBindings(uiProjectId).find(binding => binding.daemonId === ensured.peer.daemonId);
+        return binding && { ...binding, ensuredFolders: ensured.folders };
     }
 
     /** Resolves which daemon project binding is active for the currently displayed chat, run, or draft in `uiProjectId`. */
@@ -2957,8 +2962,31 @@ export class RootStore {
         }
     }
 
+    spaceFolderDeviceProject(
+        space: Pick<WorkerSpaceFolderAttachRequest, 'backendId' | 'spaceId'>,
+        daemonId: string
+    ): Project | undefined {
+        const local = daemonId === this.daemons.primaryId;
+        const peer = local ? undefined : this.enrolled.get(daemonId);
+        const links = local ? this.#backends?.worker.links : peer?.spaceLinks;
+        const link = links?.find(item => item.backendId === space.backendId && item.spaceId === space.spaceId);
+        return link && (local ? this.projects : peer?.projects)?.find(project => project.id === link.projectId);
+    }
+
     /** An attachment consumes cloud identities; its local projection must not be published as a new catalog. */
-    async attachSpaceFolders(input: WorkerSpaceFolderAttachRequest): Promise<void> {
+    async attachSpaceFolders(input: WorkerSpaceFolderAttachRequest, daemonId = this.daemons.primaryId): Promise<void> {
+        if (daemonId !== this.daemons.primaryId) {
+            const peer = this.enrolled.get(daemonId);
+            if (!peer || this.daemons.entryOf(daemonId)?.status !== 'connected') {
+                throw new Error(m.desktop_settings_space_remote_unavailable());
+            }
+            const attached = await peer.gatedTransport.attachSpaceFolders(input);
+            if (this.enrolled.get(daemonId) !== peer) return;
+            await this.#resyncPeer(peer, { supersede: true });
+            const project = peer.projects.find(candidate => candidate.id === attached.projectId);
+            if (project && this.enrolled.get(daemonId) === peer) await this.#ensurePeerProjectLoaded(peer, project);
+            return;
+        }
         if (this.cloudOnly || !this.transport.isLocal) throw new Error('A local daemon is required');
         const key = JSON.stringify([input.backendId, input.spaceId]);
         this.#attachingSpaceFolders.set(key, (this.#attachingSpaceFolders.get(key) ?? 0) + 1);
@@ -3778,7 +3806,7 @@ export class RootStore {
         backendId?: string;
         spaceId: string;
         folderIds?: readonly string[];
-    }): Promise<{ peer: EnrolledDaemonSession; project: Project; state: ProjectState }> {
+    }): Promise<EnsuredSpace> {
         if (this.remoteDevicesPaused) return Promise.reject(new Error(m.desktop_connections_remote_devices_paused()));
         const revision = this.#remoteDevicesRevision;
         const daemonId = enrolledDaemonId(connectionId, machineId);
@@ -3814,7 +3842,7 @@ export class RootStore {
                 const state = await this.#ensurePeerProjectLoaded(peer, project);
                 if (revision !== this.#remoteDevicesRevision)
                     throw new Error(m.desktop_connections_remote_devices_paused());
-                return { peer, project, state };
+                return { peer, project, state, folders: ensured.folders ?? [] };
             } catch (error) {
                 if (revision !== this.#remoteDevicesRevision) throw error;
                 const message = error instanceof Error ? error.message : 'This remote machine is unavailable';

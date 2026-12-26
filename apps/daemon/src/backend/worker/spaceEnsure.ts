@@ -61,7 +61,7 @@ export async function withSpaceProvisionLock<T>(
     }
 }
 
-/** Materializes approved roots only; caller holds the Space lock. Never provisions or publishes folders. */
+/** Materializes approved roots and moves folders by native ID. Caller holds the Space lock. */
 export async function materializeSpaceProject(
     services: Services,
     worker: WorkerStore,
@@ -101,12 +101,10 @@ export async function materializeSpaceProject(
         }
     } else {
         const entries = project.folders.map(folder => {
-            const path = relocated.get(realpath(folder.path));
+            const path = relocated.get(folder.id);
             return { id: folder.id, ...(path && { path }) };
         });
-        const known = new Set(
-            project.folders.map(folder => relocated.get(realpath(folder.path)) ?? realpath(folder.path))
-        );
+        const known = new Set(project.folders.map(folder => relocated.get(folder.id) ?? realpath(folder.path)));
         const missing = rootPaths.filter(root => !known.has(realpath(root)));
         if (missing.length > 0 || entries.some(entry => entry.path)) {
             const updated = await executeCommandAsync(
@@ -115,6 +113,7 @@ export async function materializeSpaceProject(
                     requestId: crypto.randomUUID(),
                     type: 'project.update',
                     projectId: project.id,
+                    expectedFolders: project.folders.map(({ id, path }) => ({ id, path })),
                     folders: [...entries, ...missing.map(path => ({ path }))],
                 },
                 LOCAL_OWNER_ACTOR

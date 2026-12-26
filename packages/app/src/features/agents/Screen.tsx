@@ -22,8 +22,11 @@ import { newChatDraftKey } from '../chats/composerDrafts';
 import { transferDraftFiles } from '../chats/useComposerFiles';
 import { refreshFolderGit } from '../openWith/useFolderGit';
 import { thisComputerName } from '../remote/remoteView';
+import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog';
 import { useProjectsInfo } from '../settings/projects/useProjectsInfo';
 import { useSidePanel } from '../sidePanel';
+import { spaceFolderSetupAccount } from '../spaceFolders/SpaceFolderSetup';
+import { spaceFolderSetupConnection } from '../spaceFolders/SpaceFolders';
 import { AgentList } from './AgentList';
 import { chatFolder, draftTarget, orchestratorOf, resolveSelection, visibleChats } from './agentTree';
 import { ChatFolder } from './ChatFolder';
@@ -64,6 +67,7 @@ export function Screen() {
     const [machineError, setMachineError] = useState<{
         daemonId: string;
         folderId?: FolderId;
+        backendFolderId?: string;
         folderName?: string;
         message: string;
     } | null>(null);
@@ -261,7 +265,11 @@ export function Screen() {
     }, []);
 
     const handlePickMachine = useCallback(
-        async (choice: DaemonMachineChoice, overrideFolderId?: FolderId, options?: { auto?: boolean }) => {
+        async (
+            choice: DaemonMachineChoice,
+            overrideFolderId?: FolderId,
+            options?: { auto?: boolean; backendFolderId?: string }
+        ) => {
             if (!choice.isLocal && disableRemoteReason) return;
             const canUsePickedFolder = () =>
                 (choice.isLocal ? null : choice.daemonId) === ui.draftDaemonId || !ui.draftHasAnnotations;
@@ -369,6 +377,7 @@ export function Screen() {
             const initialTarget = resolveTarget(initialFolders, initialGitUrls);
 
             if (
+                !options?.backendFolderId &&
                 choice.binding?.state &&
                 initialTarget.alreadyHasFolder &&
                 (hasLocalFolders || initialFolders.length > 0)
@@ -392,6 +401,7 @@ export function Screen() {
             }
             let errorFolderId = initialTarget.pickedFolder?.id;
             let errorFolderName = initialTarget.pickedName;
+            let backendFolderId: string | undefined;
             setEnsuringState({
                 daemonId: choice.daemonId,
                 folderId: errorFolderId,
@@ -422,7 +432,7 @@ export function Screen() {
                         ? { daemonId: choice.daemonId, folderId: pickedFolder?.id, folderName: pickedName }
                         : current
                 );
-                if (choice.binding?.state && alreadyHasFolder) {
+                if (!options?.backendFolderId && choice.binding?.state && alreadyHasFolder) {
                     const peerFolderId =
                         existingMatchIndex > 0
                             ? (choice.binding.project.folders[existingMatchIndex]?.id ?? null)
@@ -441,15 +451,17 @@ export function Screen() {
                         ? await spaceFolderBindings(root.backends, space.backendId, space.spaceId, liveSourceFolders)
                         : undefined;
                 if (attempt !== pickAttemptRef.current || !canUsePickedFolder()) return;
-                let resolvedFolderId = pickedFolder
-                    ? resolveBackendFolderId(
-                          liveSourceFolders,
-                          effectiveSpaceFolders,
-                          pickedFolder.id,
-                          effectiveGitUrls,
-                          folderBindings
-                      )
-                    : undefined;
+                let resolvedFolderId =
+                    options?.backendFolderId ??
+                    (pickedFolder
+                        ? resolveBackendFolderId(
+                              liveSourceFolders,
+                              effectiveSpaceFolders,
+                              pickedFolder.id,
+                              effectiveGitUrls,
+                              folderBindings
+                          )
+                        : undefined);
                 if (
                     pickedFolder &&
                     !resolvedFolderId &&
@@ -486,6 +498,7 @@ export function Screen() {
                 if (!root.cloudOnly && !resolvedFolderId) {
                     throw new Error(m.desktop_conversation_couldn_t_prepare_this_machine());
                 }
+                backendFolderId = resolvedFolderId;
                 const ensured = await root.ensureSpaceMachine(
                     spaceProject.id,
                     choice.daemonId,
@@ -493,8 +506,15 @@ export function Screen() {
                 );
                 if (!ensured) throw new Error(m.desktop_conversation_couldn_t_prepare_this_machine());
                 if (attempt !== pickAttemptRef.current || !canUsePickedFolder()) return;
-                const ensuredNames = folderNames(ensured.project.folders);
-                const ensuredIndex = pickedName ? ensuredNames.indexOf(pickedName) : -1;
+                const matched = ensured.ensuredFolders?.find(folder => folder.backendFolderId === resolvedFolderId);
+                const ensuredIndex = matched
+                    ? ensured.project.folders.findIndex(folder => folder.id === matched.id)
+                    : pickedName
+                      ? folderNames(ensured.project.folders).indexOf(pickedName)
+                      : -1;
+                if (resolvedFolderId && ensuredIndex === -1 && (matched || ensured.project.folders.length > 1)) {
+                    throw new Error(m.desktop_conversation_couldn_t_prepare_this_machine());
+                }
                 const peerFolderId = ensuredIndex > 0 ? (ensured.project.folders[ensuredIndex]?.id ?? null) : null;
                 moveDraftToDevice(choice.daemonId, peerFolderId, ensured.project.id, ensured.transport);
             } catch (error) {
@@ -502,6 +522,7 @@ export function Screen() {
                 setMachineError({
                     daemonId: choice.daemonId,
                     folderId: errorFolderId,
+                    backendFolderId,
                     folderName: errorFolderName,
                     message:
                         error instanceof Error ? error.message : m.desktop_conversation_couldn_t_prepare_this_machine(),
@@ -649,7 +670,9 @@ export function Screen() {
                     resolvedRetryFolderId ? [resolvedRetryFolderId] : undefined
                 );
             } else {
-                void handlePickMachine(retryTarget, machineError?.folderId);
+                void handlePickMachine(retryTarget, machineError?.folderId, {
+                    backendFolderId: machineError?.backendFolderId,
+                });
             }
         });
     const isGitSetupError = Boolean(
@@ -658,8 +681,54 @@ export function Screen() {
                 machineError.message
             )
     );
+    const folderScope = root.spaceForUiProject(spaceProject.id);
+    const folderConnection = spaceFolderSetupConnection(root, folderScope);
+    const canEditDeviceFolders = Boolean(folderConnection);
+    const openMachineFolders =
+        folderScope && folderConnection && machineError && failedChoice?.online
+            ? () => {
+                  const account = spaceFolderSetupAccount(folderConnection);
+                  const attempt = pickAttemptRef.current;
+                  const draftId = ui.draftId;
+                  const navigationVersion = ui.navigationVersion;
+                  openSpaceFoldersDialog({
+                      root,
+                      project: spaceProject.project,
+                      initialDaemonId: machineError.daemonId,
+                      preparation: {
+                          folderId: machineError.backendFolderId,
+                          folderName: machineError.folderName,
+                          message: machineError.message,
+                          retry:
+                              retryMachine &&
+                              (() => {
+                                  const activeSpace =
+                                      root.selectedProjectId && root.spaceForUiProject(root.selectedProjectId);
+                                  if (
+                                      !root.disposed &&
+                                      attempt === pickAttemptRef.current &&
+                                      draftId === ui.draftId &&
+                                      navigationVersion === ui.navigationVersion &&
+                                      activeSpace &&
+                                      activeSpace.backendId === folderScope.backendId &&
+                                      activeSpace.spaceId === folderScope.spaceId &&
+                                      spaceFolderSetupConnection(root, folderScope, account) &&
+                                      root
+                                          .availableCreateMachines({
+                                              ownerOnly: true,
+                                              preferredDaemonId: machineError.daemonId,
+                                          })
+                                          .some(machine => machine.daemonId === machineError.daemonId)
+                                  )
+                                      retryMachine();
+                              }),
+                      },
+                  });
+              }
+            : undefined;
     const canOpenMachineGitSettings = Boolean(
-        isGitSetupError &&
+        !openMachineFolders &&
+            isGitSetupError &&
             machineError &&
             root
                 .availableCreateMachines({ ownerOnly: true, preferredDaemonId: machineError.daemonId })
@@ -938,10 +1007,26 @@ export function Screen() {
                         }
                         description={ensuringMachine ? undefined : machineError?.message}
                         action={
-                            retryMachine && (
-                                <Button variant="bordered" onPress={retryMachine} isDisabled={Boolean(ensuringMachine)}>
-                                    {root.cloudOnly ? m.web_try_again() : m.desktop_retry()}
+                            openMachineFolders || (canEditDeviceFolders && !ensuringMachine) ? (
+                                <Button
+                                    variant="bordered"
+                                    onPress={
+                                        openMachineFolders ??
+                                        (() => openSpaceFoldersDialog({ root, project: spaceProject.project }))
+                                    }
+                                >
+                                    {m.desktop_settings_edit_space_folders_action()}
                                 </Button>
+                            ) : (
+                                retryMachine && (
+                                    <Button
+                                        variant="bordered"
+                                        onPress={retryMachine}
+                                        isDisabled={Boolean(ensuringMachine)}
+                                    >
+                                        {root.cloudOnly ? m.web_try_again() : m.desktop_retry()}
+                                    </Button>
+                                )
                             )
                         }
                     />
@@ -974,6 +1059,7 @@ export function Screen() {
                             machineErrorName={machineErrorName}
                             machineErrorFolderName={machineError?.folderName}
                             onRetryMachine={retryMachine}
+                            onSetUpMachineFolders={openMachineFolders}
                             onSetUpMachineGit={openMachineGitSettings}
                             onDismissMachineError={() => setMachineError(null)}
                             onCancelEnsure={cancelEnsure}

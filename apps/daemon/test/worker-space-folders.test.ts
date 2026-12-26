@@ -6,7 +6,7 @@ import { materializeSpaceProject, WorkerSpaceEnsurer, withSpaceProvisionLock } f
 import { WorkerSpaceFolders } from '../src/backend/worker/spaceFolders';
 import { WorkerStore } from '../src/backend/worker/store';
 import { requireProject } from '../src/domain/projects';
-import { cleanTempDirs, git, makeRepo, startHarness, tempDir } from './helpers';
+import { cleanTempDirs, GateEngine, gateEngines, git, makeRepo, startHarness, tempDir, waitFor } from './helpers';
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -17,8 +17,8 @@ afterAll(cleanTempDirs);
 const source = { url: 'https://example.test/team/repo.git' };
 const input = { backendId: 'backend', spaceId: 'space', folders: [{ id: 'cloud', git: source }] };
 
-async function fixture() {
-    const h = await startHarness();
+async function fixture(engine?: GateEngine) {
+    const h = await startHarness({}, engine ? { engines: gateEngines(engine) } : undefined);
     const data = tempDir('space-folder-worker');
     const worker = new WorkerStore(data);
     cleanup.push(
@@ -183,6 +183,151 @@ test('attachment replaces a stale mapping and project path without dropping unre
         { folderId: 'cloud', linkedPath: f.repo, candidates: [] },
     ]);
     expect(f.worker.folderLinks('backend', 'space')).toHaveLength(2);
+});
+
+test('explicit relink moves an unmapped project folder while preserving its ID and position', async () => {
+    const f = await fixture();
+    const previousPath = makeRepo(f.home, 'previous');
+    const keep = makeRepo(f.home, 'keep');
+    const project = f.h.ok('project.add', { folders: [keep, previousPath] }).project;
+    f.worker.link(project.id, 'backend', 'space');
+
+    const result = await f.folders.attach({
+        ...input,
+        spaceName: 'Cloud',
+        folders: [{ id: 'cloud', name: 'Repository', git: source, path: f.repo, previousPath }],
+    });
+    expect({
+        projectId: result.projectId,
+        folders: requireProject(f.h.daemon.services.store, project.id).folders,
+        discovered: await f.folders.discover(input),
+    }).toEqual({
+        projectId: project.id,
+        folders: [project.folders[0], { id: project.folders[1].id, path: f.repo }],
+        discovered: { folders: [{ folderId: 'cloud', linkedPath: f.repo, candidates: [] }] },
+    });
+});
+
+test('attachment rejects two selected folder identities for the same canonical directory', async () => {
+    const f = await fixture();
+    const alias = join(f.home, 'alias');
+    symlinkSync(f.repo, alias, 'dir');
+
+    await expect(
+        f.folders.attach({
+            ...input,
+            spaceName: 'Cloud',
+            folders: [
+                { id: 'cloud', name: 'Repository', git: source, path: f.repo },
+                { id: 'other', name: 'Other', git: null, path: alias },
+            ],
+        })
+    ).rejects.toMatchObject({ code: 'conflict' });
+    expect({
+        project: f.worker.projectOf('backend', 'space'),
+        links: f.worker.folderLinks('backend', 'space'),
+    }).toEqual({ project: undefined, links: [] });
+});
+
+test('attachment rejects a canonical directory already bound to another folder identity', async () => {
+    const f = await fixture();
+    const { projectId } = await f.attach();
+    const alias = join(f.home, 'alias');
+    symlinkSync(f.repo, alias, 'dir');
+
+    await expect(
+        f.folders.attach({
+            ...input,
+            spaceName: 'Cloud',
+            folders: [{ id: 'other', name: 'Other', git: null, path: alias }],
+        })
+    ).rejects.toMatchObject({ code: 'conflict' });
+    expect({
+        mapped: f.worker.folderLinks('backend', 'space').map(({ folderId, rootPath }) => [folderId, rootPath]),
+        paths: requireProject(f.h.daemon.services.store, projectId).folders.map(folder => folder.path),
+    }).toEqual({ mapped: [['cloud', f.repo]], paths: [f.repo] });
+});
+
+test.each([
+    { explicit: false, missing: false },
+    { explicit: true, missing: false },
+    { explicit: false, missing: true },
+])('relink refuses a prior root shared via a saved alias %j', async ({ explicit, missing }) => {
+    const f = await fixture();
+    const previousPath = makeRepo(f.home, 'previous');
+    const alias = join(f.home, 'alias');
+    symlinkSync(previousPath, alias, 'dir');
+    const project = f.h.ok('project.add', { folders: [previousPath] }).project;
+    f.worker.link(project.id, 'backend', 'space');
+    f.worker.mapFolder('backend', 'space', 'cloud', previousPath);
+    f.worker.mapFolder('backend', 'space', 'other', alias);
+    if (missing) rmSync(previousPath, { recursive: true });
+
+    await expect(
+        f.folders.attach({
+            ...input,
+            spaceName: 'Cloud',
+            folders: [
+                { id: 'cloud', name: 'Repository', git: source, path: f.repo, ...(explicit && { previousPath }) },
+            ],
+        })
+    ).rejects.toMatchObject({ code: 'conflict' });
+    expect({
+        folders: requireProject(f.h.daemon.services.store, project.id).folders,
+        mapped: f.worker.folderLinks('backend', 'space').map(({ folderId, rootPath }) => [folderId, rootPath]),
+    }).toEqual({
+        folders: project.folders,
+        mapped: [
+            ['cloud', previousPath],
+            ['other', alias],
+        ],
+    });
+});
+
+test('explicit relink refuses a previous path from a different Space project', async () => {
+    const f = await fixture();
+    const keep = makeRepo(f.home, 'keep');
+    const previousPath = makeRepo(f.home, 'other');
+    const project = f.h.ok('project.add', { folders: [keep] }).project;
+    const other = f.h.ok('project.add', { folders: [previousPath] }).project;
+    f.worker.link(project.id, 'backend', 'space');
+    f.worker.link(other.id, 'backend', 'other-space');
+
+    await expect(
+        f.folders.attach({
+            ...input,
+            spaceName: 'Cloud',
+            folders: [{ id: 'cloud', name: 'Repository', git: source, path: f.repo, previousPath }],
+        })
+    ).rejects.toMatchObject({ code: 'conflict' });
+    expect({
+        requested: requireProject(f.h.daemon.services.store, project.id).folders,
+        other: requireProject(f.h.daemon.services.store, other.id).folders,
+        links: f.worker.folderLinks('backend', 'space'),
+    }).toEqual({ requested: project.folders, other: other.folders, links: [] });
+});
+
+test('explicit relink refuses to move the main folder during an unfinished run', async () => {
+    const gate = new GateEngine();
+    const f = await fixture(gate);
+    const previousPath = makeRepo(f.home, 'running');
+    const project = f.h.ok('project.add', { folders: [previousPath] }).project;
+    f.worker.link(project.id, 'backend', 'space');
+    const chat = f.h.ok('chat.create', { projectId: project.id }).chat;
+    f.h.ok('chat.send', { chatId: chat.id, text: 'Working in this folder' });
+    await waitFor(() => gate.isStarted('Working in this folder'), 'a run in the main folder');
+
+    await expect(
+        f.folders.attach({
+            ...input,
+            spaceName: 'Cloud',
+            folders: [{ id: 'cloud', name: 'Repository', git: source, path: f.repo, previousPath }],
+        })
+    ).rejects.toMatchObject({ code: 'conflict' });
+    expect({
+        folders: requireProject(f.h.daemon.services.store, project.id).folders,
+        links: f.worker.folderLinks('backend', 'space'),
+    }).toEqual({ folders: project.folders, links: [] });
 });
 
 test('a mismatched selection fails before any mapping and a later valid retry succeeds', async () => {

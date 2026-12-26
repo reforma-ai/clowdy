@@ -25,6 +25,15 @@ import {
 import { supportsWorkspace, WORKSPACE_CONTRACT_REVISION } from './workspaceCapabilities';
 
 describe('workspace route boundary', () => {
+    test.each(['discover', 'attach'])('admits owner-only Space folder %s on HTTP', action => {
+        const target = `/v1/backend-worker/space-folders/${action}`;
+        expect(classifyBackendWorkspaceRoute('POST', target, 'http')).toMatchObject({
+            operation: `space-folders-${action}`,
+            ownerOnly: true,
+        });
+        expect(classifyBackendWorkspaceRoute('POST', target, 'sse')).toBeNull();
+    });
+
     test.each([
         ['GET', 'annotation-drafts', 'annotation-drafts-get', false],
         ['DELETE', 'annotation-drafts', 'annotation-drafts-delete', false],
@@ -860,6 +869,20 @@ test('server update apply accepts only a selected numeric version', () => {
 });
 
 describe('declarative operation registry and failure envelope', () => {
+    test('carries an explicit registered previous path for a relink and refuses unknown fields', () => {
+        const attach = {
+            backendId: 'backend',
+            spaceId: 'space',
+            spaceName: 'Space',
+            folders: [{ id: 'folder', name: 'Folder', git: null, path: '/new', previousPath: '/old' }],
+        };
+        const parsed = parseBackendWorkspaceBody('space-folders-attach', JSON.stringify(attach));
+        expect(JSON.parse(parsed ?? 'null')).toEqual(attach);
+        expect(
+            parseBackendWorkspaceBody('space-folders-attach', JSON.stringify({ ...attach, machineId: 'elsewhere' }))
+        ).toBeNull();
+    });
+
     test('derives live operations, git-history, body specs, and deadlines from one registry', () => {
         expect(BACKEND_WORKSPACE_OPERATIONS.map(spec => spec.operation)).toEqual([
             ...BACKEND_WORKSPACE_LIVE_OPERATIONS,

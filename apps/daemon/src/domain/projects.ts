@@ -1,7 +1,7 @@
 import { createHmac, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { chatsForRemovedFolders, isTerminalRunStatus, mainFolder, normalizeAutopilotProfiles } from '@clowdy/protocol';
 
 import {
@@ -259,14 +259,30 @@ function prepareFolder(folder: string): boolean {
     return true;
 }
 
-function canonicalMissingAware(target: string): string {
-    try {
-        return realpathSync.native(target);
-    } catch {
-        const parent = dirname(target);
-        if (parent === target) return target;
-        return join(canonicalMissingAware(parent), basename(target));
+/** Canonicalizes a saved path even if its checkout has gone, including aliases to the missing checkout. */
+export function canonicalMissingAware(target: string): string {
+    const links = new Set<string>();
+    function canonical(path: string): string {
+        try {
+            return realpathSync.native(path);
+        } catch {
+            const parent = dirname(path);
+            if (parent === path) return path;
+            const fallback = join(canonical(parent), basename(path));
+            if (links.has(fallback)) return fallback;
+            let link: string;
+            try {
+                link = readlinkSync(fallback);
+            } catch {
+                return fallback;
+            }
+            links.add(fallback);
+            const resolved = canonical(resolve(dirname(fallback), link));
+            links.delete(fallback);
+            return resolved;
+        }
     }
+    return canonical(target);
 }
 
 /**

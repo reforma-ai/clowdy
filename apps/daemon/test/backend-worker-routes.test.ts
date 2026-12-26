@@ -198,10 +198,10 @@ test('maps folders and cleans up project_links on project.delete', async () => {
     expect(workerStoreFor(harness.config.dataDir).linkOf(project.id)).toBeUndefined();
 });
 
-test('folder discovery and attachment are physically local owner-only routes with no upstream writes', async () => {
-    const { LOCAL_OWNER_ACTOR, memberActor } = await import('../src/actor');
+test('local owner folder discovery and attachment require authentication and make no upstream writes', async () => {
+    const { memberActor } = await import('../src/actor');
     const { startServer } = await import('../src/http/server');
-    const { classifyBackendWorkspaceRoute, ROUTES } = await import('@clowdy/protocol');
+    const { ROUTES } = await import('@clowdy/protocol');
     const { tempDir } = await import('./helpers');
     const h = await startHarness();
     cleanup.push(() => h.stop());
@@ -241,17 +241,7 @@ test('folder discovery and attachment are physically local owner-only routes wit
         body: JSON.stringify(body),
     });
     const url = `http://127.0.0.1:${server.port}`;
-    expect(classifyBackendWorkspaceRoute('POST', ROUTES.backendWorkerSpaceFoldersDiscover, 'http')).toBeNull();
-    expect(classifyBackendWorkspaceRoute('POST', ROUTES.backendWorkerSpaceFoldersAttach, 'http')).toBeNull();
     expect((await fetch(`${url}${ROUTES.backendWorkerSpaceFoldersDiscover}`, init(discovery, false))).status).toBe(401);
-    expect(
-        (
-            await server.dispatch(
-                new Request(`${url}${ROUTES.backendWorkerSpaceFoldersDiscover}`, init(discovery)),
-                LOCAL_OWNER_ACTOR
-            )
-        ).status
-    ).toBe(403);
     expect(
         (
             await server.dispatch(
@@ -259,7 +249,7 @@ test('folder discovery and attachment are physically local owner-only routes wit
                 memberActor('local-test', 'other')
             )
         ).status
-    ).toBe(403);
+    ).toBe(401);
     expect(
         (await fetch(`${url}${ROUTES.backendWorkerSpaceFoldersAttach}`, init({ ...attachment, backendId: 'unpaired' })))
             .status
