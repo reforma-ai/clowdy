@@ -10,7 +10,7 @@ import type { CloneJob } from './cloneJob';
 export function ProgressLine({ role, children }: { role?: 'status'; children: ReactNode }) {
     return (
         <Box direction="row" align="center" gap="xs">
-            <Spinner size="xs" aria-hidden="true" />
+            <Spinner size="xxs" aria-hidden="true" />
             <Text role={role} variant="sm" color="secondary">
                 {children}
             </Text>
