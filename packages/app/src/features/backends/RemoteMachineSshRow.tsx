@@ -594,6 +594,7 @@ export function RemoteMachineSshRow({
         environment.distro ??
         paired?.machine.capabilities?.distro;
     const RowIcon = distro ? linuxDistroIcon(distro) : Server;
+    const canRename = !paired || (paired.isOwner && !paired.needsCode);
     const sshAutoUpdate =
         environment.transport !== 'direct' &&
         status.state === 'connected' &&
@@ -610,10 +611,7 @@ export function RemoteMachineSshRow({
                         <RowIcon size={16} />
                     </div>
                     <div className={styles.pairedIdentity}>
-                        <DeviceName
-                            name={displayName}
-                            onRename={!paired || (paired.isOwner && !paired.needsCode) ? rename : undefined}
-                        />
+                        <DeviceName name={displayName} onRename={canRename ? rename : undefined} />
                         <Text variant="xs" color="secondary" truncate>
                             {subtitle}
                         </Text>
@@ -674,6 +672,7 @@ export function RemoteMachineSshRow({
                                         void call('disconnect', () => bridge.disconnect(environment.id));
                                     } else if (key === 'update') triggerUpdate();
                                     else if (key === 'auto-update') return;
+                                    else if (key === 'rename') rename();
                                     else if (key === 'edit') {
                                         openEnvironmentDialog({
                                             bridge,
@@ -747,6 +746,7 @@ export function RemoteMachineSshRow({
                                         request={autoUpdate}
                                     />
                                 )}
+                                {canRename && <MenuItem id="rename" text={m.common_rename()} icon={<EditPen />} />}
                                 <MenuItem
                                     id="edit"
                                     text={m.desktop_connections_edit_ssh_connection()}

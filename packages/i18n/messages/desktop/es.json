@@ -1077,8 +1077,6 @@
             }
         }
     ],
-    "desktop_settings_project_no_items": "Todavía no hay chats ni tareas",
-    "desktop_settings_project_holdings": "{chats}, {tasks}",
     "desktop_settings_project_personal_note": "Tu Space personal contiene chats que no pertenecen a ningún repositorio. No se puede renombrar ni eliminar.",
     "desktop_connections_show_in_folder": "Mostrar en carpeta",
     "desktop_connections_new_tab": "Nueva pestaña",
@@ -1296,7 +1294,6 @@
     "desktop_connections_retired": "Retirada",
     "desktop_connections_something_went_wrong": "Algo salió mal",
     "desktop_connections_fingerprint": "Huella",
-    "desktop_connections_to_verify_on_the_server_run_this_command": "Ejecuta este comando en el servidor para comprobar la huella",
     "desktop_connections_trust_and_connect": "Aceptar la clave y conectar",
     "desktop_connections_reconnecting_for": "Reconectando durante",
     "desktop_connections_the_server_restarted": "El servidor se reinició",
@@ -4436,6 +4433,7 @@
     "desktop_space_folders_fix": "Resolver",
     "desktop_space_folders_change": "Cambiar carpeta…",
     "desktop_space_folders_choose_folder": "Elegir carpeta…",
+    "desktop_space_folders_clone_again": "Clonar de nuevo",
     "desktop_space_folders_agents_working": "Hay agentes trabajando aquí",
     "desktop_space_folders_more": "Más acciones para {name}",
     "desktop_space_folders_missing": "No encontrada: {path}",
@@ -4516,6 +4514,7 @@
     "desktop_space_only_here_tasks": "Este Space solo está en este dispositivo. Conéctalo en sus ajustes para usar tareas.",
     "desktop_personal_organization_people_note": "Los Space aquí son privados. Crea una organización de equipo para invitar personas y compartir Space.",
     "desktop_space_personal_organization_description": "Este Space está en tu organización personal. Muévelo a una organización de equipo para compartirlo.",
+    "desktop_space_create_organization": "Crear organización…",
     "desktop_space_create_organization_and_move": "Crear organización y mover",
     "desktop_space_create_organization_and_move_title": "Crear organización y mover «{name}»",
     "desktop_space_connect_choose_organization": "Elige qué organización alojará este Space",

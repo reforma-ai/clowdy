@@ -10,7 +10,7 @@ import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Desktop, More, Mug, Plug, Plus, Trash } from '@clowdy/icons/14';
+import { Desktop, EditPen, More, Mug, Plug, Plus, Trash } from '@clowdy/icons/14';
 import { OsLinux, OsWindows } from '@clowdy/icons/assets';
 import { Apple } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
@@ -871,7 +871,9 @@ export const MachinesPage = observer(function MachinesPage() {
                                                         size="md"
                                                         selectionAppearance="control"
                                                         onAction={key => {
-                                                            if (key === 'remove') {
+                                                            if (key === 'rename') {
+                                                                openRenameMachineDialog(backends, connection, item);
+                                                            } else if (key === 'remove') {
                                                                 confirmRemoveMachine(connection, item);
                                                             }
                                                         }}
@@ -889,6 +891,12 @@ export const MachinesPage = observer(function MachinesPage() {
                                                                 <MenuSeparator />
                                                             </>
                                                         )}
+                                                        <MenuItem
+                                                            id="rename"
+                                                            text={m.common_rename()}
+                                                            icon={<EditPen />}
+                                                        />
+                                                        <MenuSeparator />
                                                         <MenuItem
                                                             id="remove"
                                                             text={m.common_remove()}
@@ -937,11 +945,16 @@ export const MachinesPage = observer(function MachinesPage() {
                                 {hasMachines &&
                                     (remoteEntries.length > 1 ? (
                                         <SortableList
+                                            className={styles.machinesSortableList}
                                             aria-label={m.desktop_connections_remote_machines()}
                                             items={remoteEntries}
                                             getKey={entry => entry.key}
                                             getTextValue={entry => entry.name}
-                                            getDragHandleOptions={() => ({ variant: 'surface', edgeOffset: '10' })}
+                                            getDragHandleOptions={() => ({
+                                                variant: 'surface',
+                                                edgeOffset: '10',
+                                                alignment: 'top',
+                                            })}
                                             onChange={items =>
                                                 deviceOrder.setOrder(
                                                     items.map(entry => ({

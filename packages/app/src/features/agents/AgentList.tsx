@@ -85,6 +85,7 @@ import { hasQuestionDraftForChat } from '../chats/existingChatJournal';
 import { forkChat } from '../chats/forkChat';
 import { startHandoff } from '../chats/handoff';
 import { workspaceHead } from '../openWith/workspaceHead';
+import { isFolderMissing } from '../settings/projects/projectView';
 import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog';
 import { ProviderIcon } from '../settings/providers/ProviderIcon';
 import { isSideChat } from '../sideChats/sideChatsStore';
@@ -875,9 +876,12 @@ export function AgentList({
         // Another device is set up in the folders window, and says nothing of what is missing here.
         if (!binding.isLocal) return undefined;
         const info = infoByDaemon?.get(binding.daemonId) ?? projectInfo;
-        const setup = info?.folders.find(folder => folder.folderId === folderId)?.setup;
+        const read = info?.folders.find(folder => folder.folderId === folderId);
+        const setup = read?.setup;
         const isCloning = spaceClones.isRunning(binding.project.id, folderId) || Boolean(setup?.cloning);
-        return setup || isCloning ? { isCloning } : undefined;
+        // The personal Space makes its folder again by itself.
+        const isGone = isFolderMissing(read) && !binding.project.personal;
+        return setup || isCloning || isGone ? { isCloning } : undefined;
     };
     const loadedDevices: DeviceSection[] = [];
     const deviceDrafts = new Set<NewChatDraft>();
@@ -1420,7 +1424,7 @@ export function AgentList({
 
     const select = (id: string) => {
         const entry = entries.find(candidate => entryKey(candidate) === id);
-        // A folder with nothing in it yet has no page worth opening: the window with the Space's folders gets it ready.
+        // A folder with nothing in it yet, or gone from the disk, has no page worth opening: the window with the Space's folders gets it ready.
         const place =
             entry?.kind === 'group'
                 ? { folderId: entry.group.folder.id, binding: entry.binding }

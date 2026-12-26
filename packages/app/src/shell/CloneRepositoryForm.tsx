@@ -25,6 +25,8 @@ export interface CloneRepositoryProps {
      * once it is made, whatever has become of the list meanwhile.
      */
     onClone: (job: CloneJob) => void;
+    /** The folder the repository goes back into, for one that is gone from the disk. Absent: the user chooses where it goes. */
+    destination?: string;
 }
 
 /** Opens the clone form over the folder list that requested it. */
@@ -83,11 +85,11 @@ function targetParts(
 /**
  * The destination follows the daemon's answer for the repository URL and folder. Clone closes the dialog and runs with a cancellable progress notification.
  */
-export function CloneRepositoryForm({ transport, onClone }: CloneRepositoryProps) {
+export function CloneRepositoryForm({ transport, onClone, destination }: CloneRepositoryProps) {
     const home = homeFolder.forTransport(transport);
     const { modal } = useModalContext();
     const [url, setUrl] = useState('');
-    const [folder, setFolder] = useState('');
+    const [folder, setFolder] = useState(destination ?? '');
     const [answer, setAnswer] = useState<TargetAnswer>();
     // The default folder as the daemon last named it, which says where an unchosen folder is while the address changes.
     const [known, setKnown] = useState<string>();
@@ -103,7 +105,7 @@ export function CloneRepositoryForm({ transport, onClone }: CloneRepositoryProps
     const inputs = `${address}\n${chosen}`;
     const current = answer?.key === inputs ? answer : undefined;
     const target = current?.target;
-    const path = target?.path;
+    const path = target?.path && (destination ?? target.path);
     const canClone = path !== undefined && !target?.blocked;
     const failure = kept?.inputs === inputs ? kept : undefined;
 
@@ -160,7 +162,7 @@ export function CloneRepositoryForm({ transport, onClone }: CloneRepositoryProps
     };
 
     const preview = address && answer?.folder === chosen ? answer.target : undefined;
-    const previewPath = preview?.path;
+    const previewPath = preview?.path && (destination ?? preview.path);
     const parts = preview && previewPath ? targetParts(previewPath, preview.folder, home) : undefined;
     const base = target?.folder ?? (chosen || known);
     const pathText = parts ? (
@@ -177,7 +179,7 @@ export function CloneRepositoryForm({ transport, onClone }: CloneRepositoryProps
         current?.error ??
         target?.blocked ??
         (current && address && !path ? m.desktop_settings_clone_invalid_url() : '');
-    const showTypedPreview = !pick && previewPath && comparable(previewPath) !== comparable(chosen);
+    const showTypedPreview = !pick && !destination && previewPath && comparable(previewPath) !== comparable(chosen);
 
     return (
         <DialogLayout
@@ -211,13 +213,13 @@ export function CloneRepositoryForm({ transport, onClone }: CloneRepositoryProps
                     <Text variant="heading-5" id={destinationLabel}>
                         {m.desktop_settings_clone_to()}
                     </Text>
-                    {chosen && (
+                    {chosen && !destination && (
                         <Button variant="inline" size="sm" onPress={reset}>
                             {m.desktop_settings_folder_use_default()}
                         </Button>
                     )}
                 </div>
-                {pick ? (
+                {pick || destination ? (
                     <div className={styles.destinationRow}>
                         <div className={styles.destination} aria-live="polite" aria-busy={!current}>
                             <Folder aria-hidden className={styles.folderIcon} />
@@ -225,9 +227,11 @@ export function CloneRepositoryForm({ transport, onClone }: CloneRepositoryProps
                                 {pathText}
                             </Text>
                         </div>
-                        <Button ref={browseButton} variant="bordered" onPress={pick}>
-                            {m.desktop_settings_clone_browse()}
-                        </Button>
+                        {!destination && (
+                            <Button ref={browseButton} variant="bordered" onPress={pick}>
+                                {m.desktop_settings_clone_browse()}
+                            </Button>
+                        )}
                     </div>
                 ) : (
                     <Input

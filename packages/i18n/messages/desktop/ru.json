@@ -1108,8 +1108,6 @@
             }
         }
     ],
-    "desktop_settings_project_no_items": "Пока нет чатов и задач",
-    "desktop_settings_project_holdings": "{chats}, {tasks}",
     "desktop_settings_project_personal_note": "Ваш личный Space предназначен для чатов без репозитория. Его нельзя переименовать или удалить.",
     "desktop_connections_show_in_folder": "Показать в папке",
     "desktop_connections_new_tab": "Новая вкладка",
@@ -1327,7 +1325,6 @@
     "desktop_connections_retired": "Больше не поддерживается",
     "desktop_connections_something_went_wrong": "Что-то пошло не так",
     "desktop_connections_fingerprint": "Отпечаток",
-    "desktop_connections_to_verify_on_the_server_run_this_command": "Чтобы проверить отпечаток, выполните эту команду на сервере",
     "desktop_connections_trust_and_connect": "Подтвердить ключ и подключиться",
     "desktop_connections_reconnecting_for": "Восстанавливаем подключение:",
     "desktop_connections_the_server_restarted": "Сервер перезапущен",
@@ -4576,6 +4573,7 @@
     "desktop_space_folders_fix": "Исправить",
     "desktop_space_folders_change": "Изменить папку…",
     "desktop_space_folders_choose_folder": "Выбрать папку…",
+    "desktop_space_folders_clone_again": "Клонировать заново",
     "desktop_space_folders_agents_working": "Здесь работают агенты",
     "desktop_space_folders_more": "Другие действия для {name}",
     "desktop_space_folders_missing": "Не найдена: {path}",
@@ -4659,6 +4657,7 @@
     "desktop_space_only_here_tasks": "Этот Space есть только на этом устройстве. Подключите его в настройках, чтобы вести задачи.",
     "desktop_personal_organization_people_note": "Space здесь остаются личными. Создайте командную организацию, чтобы приглашать людей и делиться Space.",
     "desktop_space_personal_organization_description": "Этот Space находится в вашей личной организации. Перенесите его в командную организацию, чтобы делиться им.",
+    "desktop_space_create_organization": "Создать организацию…",
     "desktop_space_create_organization_and_move": "Создать организацию и перенести",
     "desktop_space_create_organization_and_move_title": "Создать организацию и перенести «{name}»",
     "desktop_space_connect_choose_organization": "Выберите организацию, в которой будет размещён этот Space",

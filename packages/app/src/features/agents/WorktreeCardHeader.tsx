@@ -16,7 +16,7 @@ import { gitFactsOf, gitStatusComparison } from '../changes/gitFacts';
 import { openInFiles } from '../files/openInFiles';
 import { OpenWithMenu, useFolderGit, useFolderRepair } from '../openWith';
 import { spaceClones } from '../spaceFolders/spaceClones';
-import { useFolderSetupState } from '../spaceFolders/useFolderSetupState';
+import { useFolderSetupState, useIsFolderGone } from '../spaceFolders/useFolderSetupState';
 import { openInTerminal } from '../terminal/openInTerminal';
 import { terminalsStoreOf, useBusyTerminalCount } from '../terminal/useTerminalsStore';
 import { worktreeCache } from '../worktrees/worktreeCache';
@@ -111,6 +111,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
     const setupState = useFolderSetupState(cardTransport, project.id, ownFolderId);
     const isCloning =
         ownFolderId !== undefined && (spaceClones.isRunning(project.id, ownFolderId) || Boolean(setupState?.cloning));
+    const needsSetup = Boolean(setupState || (ownFolderId && card.missing && !project.project.personal));
     const [archiveOpen, setArchiveOpen] = useState(false);
     const [aheadMenuOpen, setAheadMenuOpen] = useState(false);
     const rowRef = useRef<HTMLDivElement>(null);
@@ -262,7 +263,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
             text={
                 isCloning
                     ? m.desktop_space_folders_open_cloning({ name: title })
-                    : setupState
+                    : needsSetup
                       ? m.desktop_space_folders_open_setup({ name: title })
                       : title
             }
@@ -300,7 +301,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
             data-collapsed={collapsed || undefined}
             className={styles.worktreeHeader}
             data-missing={card.missing || undefined}
-            data-setup={Boolean(setupState || isCloning) || undefined}
+            data-setup={needsSetup || isCloning || undefined}
             data-pending={card.pending || undefined}
             data-open={contextMenu.isOpen || archiveOpen || aheadMenuOpen || undefined}
             onContextMenu={openContextMenu}
@@ -433,7 +434,9 @@ function WorktreeCardMenu({
     const contextTransport = usePlaceTransport({ projectId: project.id });
     const cardTransport = card.transport ?? contextTransport;
     const folderGit = useFolderGit(project.id, card.folder.id);
-    const repair = useFolderRepair(card.folder, !!card.main && card.missing);
+    const isFolderGone = useIsFolderGone(cardTransport, project.id, card.folder.id);
+    const isGone = card.missing || (!!card.main && isFolderGone);
+    const repair = useFolderRepair(card.folder, !!card.main && isGone);
     // OpenWithMenu only offers in-app Files/Terminal when the target's workspace ID equals the current
     // place. A never-opened external tree has no record: the card key is only a nonmatching identity,
     // never a workspace ID sent to the daemon. A real draft row or recorded workspace can be opened here.
@@ -463,7 +466,7 @@ function WorktreeCardMenu({
         extra.unshift({ id: 'rename-worktree', label: m.common_rename(), icon: <EditPen />, run: onRename });
     }
     const openPlace = async (tab: 'files' | 'terminal') => {
-        if (card.missing || card.pending || card.workspace?.ready === false) return;
+        if (isGone || card.pending || card.workspace?.ready === false) return;
         const isCurrent = beginCheckoutPanelNavigation(root, ui, project.id);
         const place = await resolveCardPlace(root, ui, project, card, cardTransport, isCurrent);
         if (!place) return;
@@ -482,7 +485,7 @@ function WorktreeCardMenu({
                 kind: 'directory',
                 workspace: card.main ? undefined : workspace,
             }}
-            missing={card.missing}
+            missing={isGone}
             repair={repair}
             notReady={card.pending || card.workspace?.ready === false}
             git={git}

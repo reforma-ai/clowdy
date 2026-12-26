@@ -144,21 +144,3 @@ export function failureAdvice(failure: RemoteFailure, environment: RemoteEnviron
             };
     }
 }
-
-/** The file of the server's public host key for a key type SSH reports, which the person compares the fingerprint with (`ssh-keygen -lf <file>` on the server). */
-export function hostKeyFile(keyType: string): string {
-    const kind = /^ssh-ed25519\b/.test(keyType)
-        ? 'ed25519'
-        : /^ssh-rsa\b/.test(keyType)
-          ? 'rsa'
-          : /^ecdsa-/.test(keyType)
-            ? 'ecdsa'
-            : 'ed25519';
-
-    return `/etc/ssh/ssh_host_${kind}_key.pub`;
-}
-
-/** The command the server's owner runs to see the fingerprint of the host key the app was shown. */
-export function fingerprintCommand(keyType: string): string {
-    return `ssh-keygen -lf ${hostKeyFile(keyType)}`;
-}

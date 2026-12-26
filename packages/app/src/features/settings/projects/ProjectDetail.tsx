@@ -12,6 +12,7 @@ import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { Close } from '@clowdy/icons/12';
+import { Business, HomeFilled, Plus } from '@clowdy/icons/14';
 import { NO_PROJECT_ICON } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useRef, useState } from 'react';
@@ -182,6 +183,7 @@ function NameRow({ project, onRename, onUpload, onReset }: { project: Project } 
 
 function OrganizationRow({ choice: { space }, admin }: { choice: SharedSpace; admin: SpaceAdmin }) {
     const currentOrg = admin.organizations.find(org => org.id === space.teamId);
+    const canChange = admin.canCreateOrganization || admin.organizations.length > 1;
 
     const openCreateAndMove = () => {
         openFormDialog({
@@ -205,42 +207,55 @@ function OrganizationRow({ choice: { space }, admin }: { choice: SharedSpace; ad
                     ? m.desktop_space_personal_organization_description()
                     : m.desktop_space_organization_description()
             }
-            controlWidth={admin.canCreateOrganization ? undefined : true}
+            controlWidth={canChange || undefined}
         >
-            <div className={styles.orgControls}>
-                {admin.organizations.length > 1 ? (
-                    <Select
-                        aria-label={m.desktop_connections_team()}
-                        selectedKey={space.teamId}
-                        items={admin.organizations}
-                        isDisabled={admin.pending}
-                        onSelectionChange={(key: unknown) => {
-                            const target = admin.organizations.find(org => org.id === key);
-                            if (!target || target.id === space.teamId) return;
-                            openConfirmModal({
-                                title: m.desktop_space_move_title({ name: space.name, organization: target.name }),
-                                message: m.desktop_space_move_message({ organization: target.name }),
-                                confirmLabel: m.desktop_space_move_confirm(),
-                                destructive: true,
-                                onConfirm: async () => void (await admin.update({ targetTeamId: target.id })),
-                            });
-                        }}
-                    >
-                        {org => (
-                            <ListBoxItem id={org.id} textValue={org.name}>
-                                {org.name}
-                            </ListBoxItem>
-                        )}
-                    </Select>
-                ) : (
-                    currentOrg && <Text color="secondary">{currentOrg.name}</Text>
-                )}
-                {admin.canCreateOrganization && (
-                    <Button variant="bordered" size="sm" isDisabled={admin.pending} onPress={openCreateAndMove}>
-                        {m.desktop_space_create_organization_and_move()}
-                    </Button>
-                )}
-            </div>
+            {canChange ? (
+                <Select
+                    aria-label={m.desktop_connections_team()}
+                    size="sm"
+                    selectedKey={space.teamId}
+                    items={admin.organizations}
+                    isDisabled={admin.pending}
+                    onSelectionChange={(key: unknown) => {
+                        const target = admin.organizations.find(org => org.id === key);
+                        if (!target || target.id === space.teamId) return;
+                        openConfirmModal({
+                            title: m.desktop_space_move_title({ name: space.name, organization: target.name }),
+                            message: m.desktop_space_move_message({ organization: target.name }),
+                            confirmLabel: m.desktop_space_move_confirm(),
+                            destructive: true,
+                            onConfirm: async () => void (await admin.update({ targetTeamId: target.id })),
+                        });
+                    }}
+                    action={
+                        admin.canCreateOrganization
+                            ? {
+                                  text: m.desktop_space_create_organization(),
+                                  icon: <Plus />,
+                                  onAction: openCreateAndMove,
+                              }
+                            : undefined
+                    }
+                >
+                    {org => (
+                        <ListBoxItem
+                            id={org.id}
+                            text={org.name}
+                            icon={
+                                org.personal ? (
+                                    <HomeFilled width={14} height={14} />
+                                ) : (
+                                    <Business width={14} height={14} />
+                                )
+                            }
+                        />
+                    )}
+                </Select>
+            ) : (
+                <Text variant="sm" color="secondary" truncate>
+                    {currentOrg?.name}
+                </Text>
+            )}
         </SettingsLayout.Row>
     );
 }

@@ -1083,8 +1083,6 @@
             }
         }
     ],
-    "desktop_settings_project_no_items": "No chats or tasks yet",
-    "desktop_settings_project_holdings": "{chats}, {tasks}",
     "desktop_settings_project_personal_note": "Your personal space is for chats that belong to no repository. It cannot be renamed or removed.",
     "desktop_connections_show_in_folder": "Show in folder",
     "desktop_connections_new_tab": "New tab",
@@ -1302,7 +1300,6 @@
     "desktop_connections_retired": "Retired",
     "desktop_connections_something_went_wrong": "Something went wrong",
     "desktop_connections_fingerprint": "Fingerprint",
-    "desktop_connections_to_verify_on_the_server_run_this_command": "To verify on the server, run this command",
     "desktop_connections_trust_and_connect": "Trust and connect",
     "desktop_connections_reconnecting_for": "Reconnecting for",
     "desktop_connections_the_server_restarted": "The server restarted",
@@ -4435,6 +4432,7 @@
     "desktop_space_folders_fix": "Fix",
     "desktop_space_folders_change": "Change folder…",
     "desktop_space_folders_choose_folder": "Choose folder…",
+    "desktop_space_folders_clone_again": "Clone again",
     "desktop_space_folders_agents_working": "Agents are working here",
     "desktop_space_folders_more": "More actions for {name}",
     "desktop_space_folders_missing": "Not found: {path}",
@@ -4514,6 +4512,7 @@
     "desktop_space_only_here_tasks": "This Space is only on this device. Connect it in its settings to use tasks.",
     "desktop_personal_organization_people_note": "Spaces here stay private. Create a team organization to invite people and share Spaces.",
     "desktop_space_personal_organization_description": "This Space is in your personal organization. Move it to a team organization to share with others.",
+    "desktop_space_create_organization": "Create organization…",
     "desktop_space_create_organization_and_move": "Create organization and move",
     "desktop_space_create_organization_and_move_title": "Create organization and move “{name}”",
     "desktop_space_connect_choose_organization": "Choose which organization will host this Space",

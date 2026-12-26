@@ -262,3 +262,145 @@ describe('SettingsLayout as a window the host holds', () => {
         expect(host.textContent).toBe('Alone');
     });
 });
+
+describe('SettingsLayout section motion', () => {
+    const ITEMS_FOR_MOTION = [
+        { id: 'appearance', label: 'Appearance', group: 'General' },
+        { id: 'chat', label: 'Chat', group: 'General' },
+        { id: 'projects', label: 'Projects', group: 'Workspace' },
+    ];
+
+    const settle = (ms: number) =>
+        act(async () => {
+            await new Promise(resolve => setTimeout(resolve, ms));
+        });
+
+    function parseTranslateY(element: Element): number {
+        const transform = (element as HTMLElement).style.transform;
+        const match = /translateY\((-?\d+(?:\.\d+)?)px\)/.exec(transform);
+
+        if (match) {
+            return Number(match[1]);
+        }
+
+        if (transform === 'none') {
+            return 0;
+        }
+
+        throw new Error(`Expected numeric translateY in transform, got: "${transform}"`);
+    }
+
+    function renderMotionLayout(
+        selectedId: string,
+        stack: { id: string; label: string }[] = [],
+        renderBody: (id: string) => React.ReactNode = id => (
+            <>
+                <SettingsLayout.Intro>{`Intro ${id}`}</SettingsLayout.Intro>
+                <div data-testid={`body-${id}`}>{`Body ${id}`}</div>
+            </>
+        )
+    ) {
+        act(() => {
+            root.render(
+                <SettingsLayout items={ITEMS_FOR_MOTION} selectedId={selectedId} stack={stack}>
+                    <SettingsLayout.Sidebar title="Settings" />
+                    <SettingsLayout.Content>{renderBody(selectedId)}</SettingsLayout.Content>
+                </SettingsLayout>
+            );
+        });
+    }
+
+    function sectionLayers() {
+        const viewport = host.querySelector('[class*="viewport"]');
+        return viewport ? [...viewport.children].filter(el => el.querySelector('[data-testid^="body-"]') !== null) : [];
+    }
+
+    function paneLayers() {
+        const viewport = host.querySelector('[class*="viewport"]');
+        return viewport ? [...viewport.children].filter(el => el.querySelector('[data-testid^="pane-"]') !== null) : [];
+    }
+
+    it('glides exiting and entering sections in sidebar direction, marks exiting inert, and unmounts after exit', async () => {
+        renderMotionLayout('appearance');
+        renderMotionLayout('chat');
+
+        await settle(40);
+
+        const layersDown = sectionLayers();
+        const exitingDown = layersDown.find(el => el.hasAttribute('data-exiting'))!;
+        const enteringDown = layersDown.find(el => !el.hasAttribute('data-exiting'))!;
+
+        expect(layersDown).toHaveLength(2);
+        expect(exitingDown).toBeDefined();
+        expect(enteringDown).toBeDefined();
+        expect(exitingDown.hasAttribute('inert')).toBe(true);
+        expect(enteringDown.hasAttribute('inert')).toBe(false);
+        expect(parseTranslateY(exitingDown)).toBeLessThan(0);
+        expect(parseTranslateY(enteringDown)).toBeGreaterThan(0);
+
+        await settle(260);
+        expect(sectionLayers()).toHaveLength(1);
+        expect(host.querySelector('[data-testid="body-chat"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="body-appearance"]')).toBeNull();
+
+        renderMotionLayout('projects');
+        await settle(260);
+        renderMotionLayout('appearance');
+
+        await settle(40);
+
+        const layersUp = sectionLayers();
+        const exitingUp = layersUp.find(el => el.hasAttribute('data-exiting'))!;
+        const enteringUp = layersUp.find(el => !el.hasAttribute('data-exiting'))!;
+
+        expect(parseTranslateY(exitingUp)).toBeGreaterThan(0);
+        expect(parseTranslateY(enteringUp)).toBeLessThan(0);
+    });
+
+    it('handles rapid A -> B -> A switching and settles with a single active layer', async () => {
+        renderMotionLayout('appearance');
+        renderMotionLayout('chat');
+        await settle(40);
+        renderMotionLayout('appearance');
+        await settle(40);
+
+        const activeLayer = sectionLayers().find(el => !el.hasAttribute('data-exiting'));
+        expect(activeLayer?.textContent).toContain('Body appearance');
+
+        await settle(260);
+        expect(sectionLayers()).toHaveLength(1);
+        expect(host.querySelector('[data-testid="body-appearance"]')).not.toBeNull();
+    });
+
+    it('cross-fades an open pane out vertically with its exiting section while keeping only the incoming Intro', async () => {
+        const renderWithPane = (id: string) => (
+            <>
+                <SettingsLayout.Intro>{`Intro ${id}`}</SettingsLayout.Intro>
+                <SettingsLayout.Pane paneKey={id === 'projects' ? 'detail' : undefined}>
+                    <SettingsLayout.Intro>{`Pane Intro ${id}`}</SettingsLayout.Intro>
+                    <div data-testid={`pane-${id}`}>{`Pane ${id}`}</div>
+                </SettingsLayout.Pane>
+                <div data-testid={`body-${id}`}>{`Body ${id}`}</div>
+            </>
+        );
+
+        renderMotionLayout('projects', [{ id: 'detail', label: 'Detail' }], renderWithPane);
+        expect(host.querySelector('[data-testid="pane-projects"]')).not.toBeNull();
+
+        renderMotionLayout('chat', [], renderWithPane);
+        await settle(40);
+
+        const description = host.querySelector('[class*="description"]')!;
+        const exitingPane = paneLayers().find(el => el.hasAttribute('data-exiting'))!;
+
+        expect(description.textContent).toBe('Intro chat');
+        expect(exitingPane).toBeDefined();
+        expect(exitingPane.hasAttribute('inert')).toBe(true);
+        expect((exitingPane as HTMLElement).style.transform).not.toContain('translateX(32px)');
+        expect(parseTranslateY(exitingPane)).toBeGreaterThan(0);
+
+        await settle(260);
+        expect(host.querySelector('[data-testid="pane-projects"]')).toBeNull();
+        expect(paneLayers()).toHaveLength(0);
+    });
+});

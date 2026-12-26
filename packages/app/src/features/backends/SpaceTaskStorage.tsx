@@ -135,6 +135,7 @@ export function TaskStorageSettings({ connectionId, spaceId }: { connectionId: s
             <Select
                 aria-label={label}
                 size="sm"
+                placeholder=""
                 isDisabled={!settings?.canEdit || busy}
                 items={periods}
                 selectedKey={selected === undefined ? null : String(selected)}

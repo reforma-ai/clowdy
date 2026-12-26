@@ -48,7 +48,7 @@ import {
     type SharedSpacesResult,
     sharedConnectionGone,
 } from '../features/backends/sharedSpaceDirectory';
-import { portableGitUrl, syncLocalSpaceFolders } from '../features/backends/spaceSync';
+import { goneFolderIds, portableGitUrl, syncLocalSpaceFolders } from '../features/backends/spaceSync';
 import { BackendTaskSource, isTaskCommand } from '../features/backends/taskSource';
 import { keepEqual } from '../features/changes/keepEqual';
 import { currentPullRequestAttribution, syncGitAutoSync } from '../features/changes/sourceControlPreferences';
@@ -95,6 +95,7 @@ import type {
     AutopilotLevel,
     AutopilotLevelProfiles,
     AutopilotPreferences,
+    BackendBrowserDirectory,
     BackendBrowserOrganization,
     BackendInvitation,
     BackendMachinePlatform,
@@ -458,6 +459,20 @@ export class RootStore {
 
     set sharedSpaces(choices: SharedSpace[]) {
         this.allSharedSpaces = choices;
+    }
+
+    /** What the window read last of the signed-in user's account on `backendId`, for a page to show at once while it reads the account again. */
+    lastAccountRead(
+        backendId: string,
+        userId: string
+    ): Pick<BackendBrowserDirectory, 'organizations' | 'spaces'> | undefined {
+        // The reads are not observable, what is made of them is: a screen that shows this follows the next read by it.
+        void [this.organizations, this.allBackendSpaces.size];
+        for (const { connection, organizations, rawSpaces } of this.#sharedReads.values()) {
+            if (connection.backendId === backendId && connection.user?.id === userId)
+                return { organizations, spaces: rawSpaces };
+        }
+        return undefined;
     }
 
     get navigationProjects(): Project[] {
@@ -3956,6 +3971,7 @@ export class RootStore {
             backends: this.#backends,
             project,
             folderRemoteUrls,
+            goneFolderIds: goneFolderIds(info),
             removedFolderNames: options?.removedFolderNames,
             refreshSource: () => {
                 const source = this.#states.get(project.id)?.source;

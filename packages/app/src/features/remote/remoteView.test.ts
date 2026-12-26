@@ -1,14 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-    addressOf,
-    failureAdvice,
-    fingerprintCommand,
-    hostKeyFile,
-    STATUS_COMMAND,
-    statusView,
-    thisComputerName,
-} from './remoteView';
+import { addressOf, failureAdvice, STATUS_COMMAND, statusView, thisComputerName } from './remoteView';
 
 import type { RemoteEnvironment, RemoteFailure, RemoteStatus } from '../../bridge/remote';
 
@@ -110,18 +102,5 @@ describe('failureAdvice', () => {
             // Two sentences or more end with a period.
             expect(advice.body.endsWith('.')).toBe(true);
         }
-    });
-});
-
-describe('host key file', () => {
-    it('is the public key file of the type SSH reports', () => {
-        expect(hostKeyFile('ssh-ed25519')).toBe('/etc/ssh/ssh_host_ed25519_key.pub');
-        expect(hostKeyFile('ssh-rsa')).toBe('/etc/ssh/ssh_host_rsa_key.pub');
-        expect(hostKeyFile('ecdsa-sha2-nistp256')).toBe('/etc/ssh/ssh_host_ecdsa_key.pub');
-        expect(hostKeyFile('something-new')).toBe('/etc/ssh/ssh_host_ed25519_key.pub');
-    });
-
-    it('gives the command that prints the fingerprint on the server', () => {
-        expect(fingerprintCommand('ssh-ed25519')).toBe('ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub');
     });
 });
