@@ -22,7 +22,7 @@ export interface FolderSetupRow {
     /** Where it is on the device; absent for a folder the user took out of the Space there. */
     path?: string;
     origin?: WorkerSpaceFolderPlace['origin'];
-    /** The copies of its repository on the device, when there are several to choose from. */
+    /** The copies of its repository on the device, when each is in use by another Space and the user has to choose. */
     candidates: string[];
     failure?: CloneFailure;
 }

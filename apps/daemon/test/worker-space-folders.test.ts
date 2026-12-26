@@ -7,6 +7,7 @@ import {
     realpathSync,
     rmSync,
     symlinkSync,
+    utimesSync,
     writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -61,6 +62,9 @@ async function fixture(engine?: GateEngine) {
     return { h, data, home, repo, worker, folders, membership, attach };
 }
 
+/** The copies the search finds, whichever was used last. */
+const copiesOf = async (folders: WorkerSpaceFolders) => (await folders.discover(input)).folders[0]!.candidates.sort();
+
 test('discovery proposes separate clones but collapses linked worktrees to their primary checkout', async () => {
     const f = await fixture();
     const clone = makeRepo(f.home, 'separate');
@@ -70,9 +74,7 @@ test('discovery proposes separate clones but collapses linked worktrees to their
     git(fork, 'remote', 'add', 'origin', 'https://example.test/other/repo.git');
     const config = readFileSync(join(f.repo, '.git/config'), 'utf8');
     writeFileSync(join(f.repo, '.git/config'), `${config}\n[include]\n path = /does/not/exist\n`);
-    expect(await f.folders.discover(input)).toEqual({
-        folders: [{ folderId: 'cloud', candidates: [f.repo, clone].sort() }],
-    });
+    expect(await copiesOf(f.folders)).toEqual([f.repo, clone].sort());
     expect(f.worker.folderLinks('backend', 'space')).toEqual([]);
 });
 
@@ -106,9 +108,7 @@ test('unattended discovery includes ordinary Clowdy clones but skips managed roo
     const external = makeRepo(tempDir('outside-home'), 'outside');
     git(external, 'remote', 'add', 'origin', source.url);
     symlinkSync(external, join(f.home, 'symlink'), 'dir');
-    expect(await f.folders.discover(input)).toEqual({
-        folders: [{ folderId: 'cloud', candidates: [existing, f.repo].sort() }],
-    });
+    expect(await copiesOf(f.folders)).toEqual([existing, f.repo].sort());
 });
 
 test('discovery reuses project and worker roots outside home and accepts cancellation', async () => {
@@ -119,9 +119,7 @@ test('discovery reuses project and worker roots outside home and accepts cancell
     const mapped = realpathSync(makeRepo(tempDir('mapped-outside-home'), 'mapped'));
     git(mapped, 'remote', 'add', 'origin', source.url);
     f.worker.mapFolder('backend', 'another-space', 'another-folder', mapped);
-    expect(await f.folders.discover(input)).toEqual({
-        folders: [{ folderId: 'cloud', candidates: [external, mapped, f.repo].sort() }],
-    });
+    expect(await copiesOf(f.folders)).toEqual([external, mapped, f.repo].sort());
     const controller = new AbortController();
     controller.abort();
     await expect(f.folders.discover(input, controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
@@ -499,21 +497,35 @@ test('placing links the checkout that is on the disk and makes an empty folder f
     expect(await f.place()).toEqual(result);
 });
 
-test('placing offers several checkouts instead of taking one, and never uses a folder with files', async () => {
+test('placing takes the last used of several checkouts, and never uses a folder with files', async () => {
     const f = await placeFixture();
     const clone = makeRepo(f.home, 'separate');
     git(clone, 'remote', 'add', 'origin', source.url);
-    mkdirSync(join(f.projects, 'repo'), { recursive: true });
-    writeFileSync(join(f.projects, 'repo', 'mine.txt'), 'mine');
+    const usedAt = (repo: string, at: string) =>
+        utimesSync(join(repo, '.git', 'logs', 'HEAD'), new Date(at), new Date(at));
+    usedAt(f.repo, '2026-01-01');
+    usedAt(clone, '2026-02-01');
 
-    expect((await f.place([f.cloud])).folders).toEqual([
-        {
-            folderId: 'cloud',
-            path: join(f.projects, 'repo-2'),
-            origin: 'placed',
-            candidates: [f.repo, clone].sort(),
-        },
+    expect((await f.place([f.cloud])).folders).toEqual([{ folderId: 'cloud', path: clone, origin: 'found' }]);
+
+    mkdirSync(join(f.projects, 'other'), { recursive: true });
+    writeFileSync(join(f.projects, 'other', 'mine.txt'), 'mine');
+    expect((await f.place([f.cloud, f.other])).folders).toEqual([
+        { folderId: 'cloud', path: clone, origin: 'found' },
+        { folderId: 'other', path: join(f.projects, 'other-2'), origin: 'placed' },
     ]);
+});
+
+test('a Space that comes back takes a checkout over the empty folder it had', async () => {
+    const f = await placeFixture();
+    const { projectId } = await f.place([f.other]);
+    f.h.ok('project.delete', { projectId: projectId! });
+    const late = makeRepo(f.home, 'late');
+    git(late, 'remote', 'add', 'origin', f.other.git.url);
+
+    expect((await f.place([f.other])).folders).toEqual([{ folderId: 'other', path: late, origin: 'found' }]);
+    expect(f.paths()).toEqual([late]);
+    expect(existsSync(join(f.projects, 'other'))).toBe(false);
 });
 
 test('a checkout another Space works in is offered and never taken by itself', async () => {

@@ -95,6 +95,13 @@ async function repository(path: string): Promise<{ identity?: string; common: st
     }
 }
 
+/** When the clone was last committed to, checked out or pulled. The index says nothing: a mere `git status` writes it. */
+const lastUsed = (common: string): Promise<number> =>
+    stat(join(common, 'logs', 'HEAD')).then(
+        info => info.mtimeMs,
+        () => 0
+    );
+
 const SKIP = new Set(['node_modules', 'vendor', 'Library', 'AppData', 'Applications', '$RECYCLE.BIN']);
 const within = (path: string, root: string) => {
     const rel = relative(root, path);
@@ -157,7 +164,7 @@ export class WorkerSpaceFolders {
         return { folders };
     }
 
-    /** The checkouts of each folder's repository on this machine, by folder ID. Folders without a repository are not looked for. */
+    /** The checkouts of each folder's repository on this machine, by folder ID, the last used one first. Folders without a repository are not looked for. */
     private async search(
         folders: WorkerSpaceFolderDiscoveryRequest['folders'],
         signal?: AbortSignal
@@ -219,9 +226,18 @@ export class WorkerSpaceFolders {
                 if (error instanceof Error && error.name === 'AbortError') throw error;
             }
         }
-        return new Map(
-            [...identities].map(([id, identity]) => [id, [...(found.get(identity)?.values() ?? [])].sort()] as const)
-        );
+        const ordered = new Map<string, string[]>();
+        for (const [identity, copies] of found) {
+            const used = await Promise.all(
+                [...copies].map(async ([common, path]) => ({ path, at: await lastUsed(common) }))
+            );
+            used.sort((a, b) => b.at - a.at || (a.path < b.path ? -1 : 1));
+            ordered.set(
+                identity,
+                used.map(({ path }) => path)
+            );
+        }
+        return new Map([...identities].map(([id, identity]) => [id, [...(ordered.get(identity) ?? [])]] as const));
     }
 
     async attach(input: WorkerSpaceFolderAttachRequest, signal?: AbortSignal): Promise<WorkerSpaceFolderAttachResult> {
@@ -416,17 +432,16 @@ export class WorkerSpaceFolders {
                 const path = matched.get(folder.id);
                 // A copy that another Space works in is offered and never taken without asking.
                 const candidates = (found.get(folder.id) ?? []).filter(item => !own.has(item));
-                const free = candidates.filter(item => !taken.has(item));
-                const only = free.length === 1 ? free[0] : undefined;
-                const choices = !only && candidates.length > 0 && { candidates };
+                const free = candidates.find(item => !taken.has(item));
+                const choices = !free && candidates.length > 0 && { candidates };
                 const origin = link?.origin && { origin: link.origin };
 
                 if (path !== undefined) {
                     result.set(folder.id, { folderId: folder.id, path, ...origin, ...choices });
-                    if (link && movable.has(folder.id) && only) {
-                        moved.push({ ...folder, path: only, origin: 'found' });
-                        taken.add(only);
-                        own.add(only);
+                    if (link && movable.has(folder.id) && free) {
+                        moved.push({ ...folder, path: free, origin: 'found' });
+                        taken.add(free);
+                        own.add(free);
                     }
                     // The repository of a link follows the Space, and a link follows a folder the user moved by other means. A folder that is gone gets one, to clone it again.
                     else if (link ? link.gitUrl !== gitUrl || linked !== path : gitUrl && !(await directory(path)))
@@ -438,11 +453,11 @@ export class WorkerSpaceFolders {
                     result.set(folder.id, { folderId: folder.id, ...choices });
                     continue;
                 }
-                const kept = link && (await directory(link.rootPath));
+                const kept = link && !(free && movable.has(folder.id)) && (await directory(link.rootPath));
                 const next = kept
                     ? { path: kept, origin: link.origin }
-                    : only
-                      ? { path: only, origin: 'found' as const }
+                    : free
+                      ? { path: free, origin: 'found' as const }
                       : {
                             path: await this.freePath((projectsDir ??= await this.projectsDir()), folder, taken),
                             origin: 'placed' as const,
