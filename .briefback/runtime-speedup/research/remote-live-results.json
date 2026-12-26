@@ -1,0 +1,1237 @@
+{
+  "before": {
+    "stores": "c545b5c3fa44cf32839a261ddf715245b921a88a",
+    "revision": "181a5f7c8f084a2e65614e9ddb744b286edb8fd1",
+    "sourceHashes": {
+      "packages/app/src/stores/RootStore.ts": "40aea0c7685877b11b2256dc086f80fa44f33d4c089936dea2d64ed3148327d7",
+      "packages/app/src/stores/DaemonSession.ts": "0f63cac24ffca8e49874b810ff723847003229b3eae1d9d7b7ee91a94f114ad1",
+      "packages/app/src/stores/ProjectState.ts": "9e9425d7d242622a5583aa500664049ff08b2414a6b0e90ca36b7db7c6c04ee6",
+      "packages/app/src/stores/ActivityStore.ts": "0d2690b03af8e7931634651225b9a45c8cb5e39be331fb88de660e0cff280d40"
+    },
+    "samples": 3,
+    "scope": "Real isolated scratch daemon; production RootStore/ProjectState/HttpTransport/StreamStore under Bun; loopback TCP latency proxy; synthetic notes only; no Electron renderer, production data, or cloud"
+  },
+  "after": {
+    "stores": "current",
+    "revision": "181a5f7c8f084a2e65614e9ddb744b286edb8fd1",
+    "sourceHashes": {
+      "packages/app/src/stores/RootStore.ts": "fac796c2159dc6831b227ee3613da3e8a83de64cbdad136d383ca6b7953c7a68",
+      "packages/app/src/stores/DaemonSession.ts": "fc99cbe61b0d06665e21d827dd5eeb51302d64ec9b9aadb60138b839683d92e5",
+      "packages/app/src/stores/ProjectState.ts": "e88854593bd8b06af7c7eefe0679efee8d37edbb3fd47d8c9053c7523efa94f6",
+      "packages/app/src/stores/ActivityStore.ts": "af42281e6ed7014de306a7a3035b112d45dc788e0b9a610770f16ab8f65d79db"
+    },
+    "samples": 3,
+    "scope": "Real isolated scratch daemon; production RootStore/ProjectState/HttpTransport/StreamStore under Bun; loopback TCP latency proxy; synthetic notes only; no Electron renderer, production data, or cloud"
+  },
+  "results": [
+    {
+      "rtt": 0,
+      "stallMs": 0,
+      "before": {
+        "connectMs": 20.130584,
+        "recoveryMs": 27.327999999999975,
+        "requests": 4,
+        "snapshots": 2,
+        "payloadBytesIn": 27775,
+        "payloadBytesOut": 655,
+        "initialRows": 251,
+        "link": {
+          "connections": 2,
+          "peakOpen": 2,
+          "bytesUp": 1339,
+          "bytesDown": 28243
+        },
+        "representativeSequence": [
+          {
+            "at": 4.079375000000027,
+            "direction": "in",
+            "type": "ready",
+            "bytes": 268
+          },
+          {
+            "at": 4.109542000000147,
+            "direction": "out",
+            "type": "request",
+            "path": "/v1/snapshot",
+            "bytes": 115
+          },
+          {
+            "at": 8.33941700000014,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 61
+          },
+          {
+            "at": 8.347999999999956,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 62
+          },
+          {
+            "at": 8.364542000000029,
+            "direction": "in",
+            "type": "response",
+            "bytes": 1729
+          },
+          {
+            "at": 8.647834000000103,
+            "direction": "out",
+            "type": "request",
+            "path": "/v1/projects/prj_01MARBN928GD5DT56DXCPV28SM/snapshot",
+            "bytes": 155
+          },
+          {
+            "at": 12.689292000000023,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 61
+          },
+          {
+            "at": 12.694834000000128,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 62
+          },
+          {
+            "at": 12.704666999999972,
+            "direction": "in",
+            "type": "response",
+            "bytes": 1692
+          },
+          {
+            "at": 12.972959000000174,
+            "direction": "out",
+            "type": "request",
+            "path": "/v1/runs/run_01MARBN92C549BPSACQZ3S594J/items?history=changes&cursor=52896874-40ec-41ba-ba31-1aa51bc01d6f.read%3A251",
+            "bytes": 219
+          },
+          {
+            "at": 16.53862500000014,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 61
+          },
+          {
+            "at": 16.551709000000074,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 62
+          },
+          {
+            "at": 16.56095900000014,
+            "direction": "in",
+            "type": "response",
+            "bytes": 528
+          },
+          {
+            "at": 21.989667000000054,
+            "direction": "in",
+            "type": "ready",
+            "bytes": 268
+          },
+          {
+            "at": 22.012292000000116,
+            "direction": "out",
+            "type": "subscribe",
+            "cursor": 266,
+            "bytes": 55
+          },
+          {
+            "at": 22.032167000000072,
+            "direction": "out",
+            "type": "request",
+            "path": "/v1/agents",
+            "bytes": 111
+          },
+          {
+            "at": 25.40083400000003,
+            "direction": "in",
+            "type": "subscribed",
+            "bytes": 56
+          },
+          {
+            "at": 25.413500000000113,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 61
+          },
+          {
+            "at": 25.425208999999995,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 62
+          },
+          {
+            "at": 25.471416999999974,
+            "direction": "in",
+            "type": "response",
+            "bytes": 22742
+          }
+        ],
+        "assertions": [
+          "allLoadedIDsInOrder",
+          "updatedItem",
+          "removedItemAbsent",
+          "replacementAtReusedSeq",
+          "chatRename",
+          "noDuplicateIDs",
+          "olderBoundaryRetained"
+        ]
+      },
+      "after": {
+        "connectMs": 8.759165999999823,
+        "recoveryMs": 11.408790999999837,
+        "requests": 0,
+        "snapshots": 0,
+        "payloadBytesIn": 2150,
+        "payloadBytesOut": 55,
+        "initialRows": 251,
+        "link": {
+          "connections": 1,
+          "peakOpen": 1,
+          "bytesUp": 386,
+          "bytesDown": 2385
+        },
+        "representativeSequence": [
+          {
+            "at": 3.378041000000053,
+            "direction": "in",
+            "type": "ready",
+            "bytes": 268
+          },
+          {
+            "at": 3.388541000000032,
+            "direction": "out",
+            "type": "subscribe",
+            "cursor": 262,
+            "bytes": 55
+          },
+          {
+            "at": 6.476166000000035,
+            "direction": "in",
+            "type": "subscribed",
+            "bytes": 56
+          },
+          {
+            "at": 6.504832999999962,
+            "direction": "in",
+            "type": "event",
+            "bytes": 332
+          },
+          {
+            "at": 6.839541000000054,
+            "direction": "in",
+            "type": "event",
+            "bytes": 234
+          },
+          {
+            "at": 7.0215409999999565,
+            "direction": "in",
+            "type": "event",
+            "bytes": 325
+          },
+          {
+            "at": 7.0593750000000455,
+            "direction": "in",
+            "type": "event",
+            "bytes": 935
+          }
+        ],
+        "assertions": [
+          "allLoadedIDsInOrder",
+          "updatedItem",
+          "removedItemAbsent",
+          "replacementAtReusedSeq",
+          "chatRename",
+          "noDuplicateIDs",
+          "olderBoundaryRetained"
+        ]
+      }
+    },
+    {
+      "rtt": 80,
+      "stallMs": 0,
+      "before": {
+        "connectMs": 250.7549160000001,
+        "recoveryMs": 661.1471670000028,
+        "requests": 4,
+        "snapshots": 2,
+        "payloadBytesIn": 27779,
+        "payloadBytesOut": 655,
+        "initialRows": 251,
+        "link": {
+          "connections": 2,
+          "peakOpen": 2,
+          "bytesUp": 1339,
+          "bytesDown": 28247
+        },
+        "representativeSequence": [
+          {
+            "at": 166.49562500000002,
+            "direction": "in",
+            "type": "ready",
+            "bytes": 268
+          },
+          {
+            "at": 166.531291,
+            "direction": "out",
+            "type": "request",
+            "path": "/v1/snapshot",
+            "bytes": 115
+          },
+          {
+            "at": 259.35512500000004,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 61
+          },
+          {
+            "at": 259.3840829999999,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 62
+          },
+          {
+            "at": 259.42145800000003,
+            "direction": "in",
+            "type": "response",
+            "bytes": 1730
+          },
+          {
+            "at": 259.89875000000006,
+            "direction": "out",
+            "type": "request",
+            "path": "/v1/projects/prj_01MARBN928GD5DT56DXCPV28SM/snapshot",
+            "bytes": 155
+          },
+          {
+            "at": 345.744375,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 61
+          },
+          {
+            "at": 345.76241600000003,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 62
+          },
+          {
+            "at": 345.7989580000001,
+            "direction": "in",
+            "type": "response",
+            "bytes": 1693
+          },
+          {
+            "at": 346.1670409999999,
+            "direction": "out",
+            "type": "request",
+            "path": "/v1/runs/run_01MARBN92C549BPSACQZ3S594J/items?history=changes&cursor=52896874-40ec-41ba-ba31-1aa51bc01d6f.read%3A254",
+            "bytes": 219
+          },
+          {
+            "at": 428.6652909999998,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 61
+          },
+          {
+            "at": 428.681458,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 62
+          },
+          {
+            "at": 428.695416,
+            "direction": "in",
+            "type": "response",
+            "bytes": 530
+          },
+          {
+            "at": 591.955958,
+            "direction": "in",
+            "type": "ready",
+            "bytes": 268
+          },
+          {
+            "at": 591.9810000000002,
+            "direction": "out",
+            "type": "subscribe",
+            "cursor": 270,
+            "bytes": 55
+          },
+          {
+            "at": 592.0045,
+            "direction": "out",
+            "type": "request",
+            "path": "/v1/agents",
+            "bytes": 111
+          },
+          {
+            "at": 675.701708,
+            "direction": "in",
+            "type": "subscribed",
+            "bytes": 56
+          },
+          {
+            "at": 675.7125409999999,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 61
+          },
+          {
+            "at": 675.7197500000002,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 62
+          },
+          {
+            "at": 675.7999580000001,
+            "direction": "in",
+            "type": "response",
+            "bytes": 22742
+          }
+        ],
+        "assertions": [
+          "allLoadedIDsInOrder",
+          "updatedItem",
+          "removedItemAbsent",
+          "replacementAtReusedSeq",
+          "chatRename",
+          "noDuplicateIDs",
+          "olderBoundaryRetained"
+        ]
+      },
+      "after": {
+        "connectMs": 249.78341699999964,
+        "recoveryMs": 245.32908300000054,
+        "requests": 0,
+        "snapshots": 0,
+        "payloadBytesIn": 2153,
+        "payloadBytesOut": 55,
+        "initialRows": 251,
+        "link": {
+          "connections": 1,
+          "peakOpen": 1,
+          "bytesUp": 386,
+          "bytesDown": 2388
+        },
+        "representativeSequence": [
+          {
+            "at": 161.634458,
+            "direction": "in",
+            "type": "ready",
+            "bytes": 268
+          },
+          {
+            "at": 161.66283299999986,
+            "direction": "out",
+            "type": "subscribe",
+            "cursor": 266,
+            "bytes": 55
+          },
+          {
+            "at": 243.250041,
+            "direction": "in",
+            "type": "subscribed",
+            "bytes": 56
+          },
+          {
+            "at": 243.28391599999986,
+            "direction": "in",
+            "type": "event",
+            "bytes": 333
+          },
+          {
+            "at": 243.35974999999985,
+            "direction": "in",
+            "type": "event",
+            "bytes": 234
+          },
+          {
+            "at": 243.45862499999998,
+            "direction": "in",
+            "type": "event",
+            "bytes": 326
+          },
+          {
+            "at": 243.49149999999986,
+            "direction": "in",
+            "type": "event",
+            "bytes": 936
+          }
+        ],
+        "assertions": [
+          "allLoadedIDsInOrder",
+          "updatedItem",
+          "removedItemAbsent",
+          "replacementAtReusedSeq",
+          "chatRename",
+          "noDuplicateIDs",
+          "olderBoundaryRetained"
+        ]
+      }
+    },
+    {
+      "rtt": 250,
+      "stallMs": 0,
+      "before": {
+        "connectMs": 762.562625,
+        "recoveryMs": 2027.1426249999995,
+        "requests": 4,
+        "snapshots": 2,
+        "payloadBytesIn": 27783,
+        "payloadBytesOut": 655,
+        "initialRows": 251,
+        "link": {
+          "connections": 2,
+          "peakOpen": 2,
+          "bytesUp": 1339,
+          "bytesDown": 28251
+        },
+        "representativeSequence": [
+          {
+            "at": 505.12754099999984,
+            "direction": "in",
+            "type": "ready",
+            "bytes": 268
+          },
+          {
+            "at": 505.1809999999996,
+            "direction": "out",
+            "type": "request",
+            "path": "/v1/snapshot",
+            "bytes": 115
+          },
+          {
+            "at": 758.7862909999994,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 61
+          },
+          {
+            "at": 758.8014579999999,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 62
+          },
+          {
+            "at": 758.8297080000002,
+            "direction": "in",
+            "type": "response",
+            "bytes": 1731
+          },
+          {
+            "at": 759.0389580000001,
+            "direction": "out",
+            "type": "request",
+            "path": "/v1/projects/prj_01MARBN928GD5DT56DXCPV28SM/snapshot",
+            "bytes": 155
+          },
+          {
+            "at": 1011.7391659999994,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 61
+          },
+          {
+            "at": 1011.756625,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 62
+          },
+          {
+            "at": 1011.7781249999998,
+            "direction": "in",
+            "type": "response",
+            "bytes": 1694
+          },
+          {
+            "at": 1012.1269160000002,
+            "direction": "out",
+            "type": "request",
+            "path": "/v1/runs/run_01MARBN92C549BPSACQZ3S594J/items?history=changes&cursor=52896874-40ec-41ba-ba31-1aa51bc01d6f.read%3A257",
+            "bytes": 219
+          },
+          {
+            "at": 1267.9788330000001,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 61
+          },
+          {
+            "at": 1267.9972499999994,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 62
+          },
+          {
+            "at": 1268.0112499999996,
+            "direction": "in",
+            "type": "response",
+            "bytes": 532
+          },
+          {
+            "at": 1772.737416,
+            "direction": "in",
+            "type": "ready",
+            "bytes": 268
+          },
+          {
+            "at": 1772.786083,
+            "direction": "out",
+            "type": "subscribe",
+            "cursor": 274,
+            "bytes": 55
+          },
+          {
+            "at": 1772.8554999999997,
+            "direction": "out",
+            "type": "request",
+            "path": "/v1/agents",
+            "bytes": 111
+          },
+          {
+            "at": 2025.2434159999993,
+            "direction": "in",
+            "type": "subscribed",
+            "bytes": 56
+          },
+          {
+            "at": 2025.2555409999995,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 61
+          },
+          {
+            "at": 2025.263,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 62
+          },
+          {
+            "at": 2025.3317079999997,
+            "direction": "in",
+            "type": "response",
+            "bytes": 22742
+          }
+        ],
+        "assertions": [
+          "allLoadedIDsInOrder",
+          "updatedItem",
+          "removedItemAbsent",
+          "replacementAtReusedSeq",
+          "chatRename",
+          "noDuplicateIDs",
+          "olderBoundaryRetained"
+        ]
+      },
+      "after": {
+        "connectMs": 760.5956249999999,
+        "recoveryMs": 760.5328750000003,
+        "requests": 0,
+        "snapshots": 0,
+        "payloadBytesIn": 2156,
+        "payloadBytesOut": 55,
+        "initialRows": 251,
+        "link": {
+          "connections": 1,
+          "peakOpen": 1,
+          "bytesUp": 386,
+          "bytesDown": 2391
+        },
+        "representativeSequence": [
+          {
+            "at": 502.54037500000004,
+            "direction": "in",
+            "type": "ready",
+            "bytes": 268
+          },
+          {
+            "at": 502.56670799999984,
+            "direction": "out",
+            "type": "subscribe",
+            "cursor": 270,
+            "bytes": 55
+          },
+          {
+            "at": 754.829667,
+            "direction": "in",
+            "type": "subscribed",
+            "bytes": 56
+          },
+          {
+            "at": 754.8554169999998,
+            "direction": "in",
+            "type": "event",
+            "bytes": 334
+          },
+          {
+            "at": 754.9436249999999,
+            "direction": "in",
+            "type": "event",
+            "bytes": 234
+          },
+          {
+            "at": 755.0419999999999,
+            "direction": "in",
+            "type": "event",
+            "bytes": 327
+          },
+          {
+            "at": 755.0910829999998,
+            "direction": "in",
+            "type": "event",
+            "bytes": 937
+          }
+        ],
+        "assertions": [
+          "allLoadedIDsInOrder",
+          "updatedItem",
+          "removedItemAbsent",
+          "replacementAtReusedSeq",
+          "chatRename",
+          "noDuplicateIDs",
+          "olderBoundaryRetained"
+        ]
+      }
+    },
+    {
+      "rtt": 250,
+      "stallMs": 1000,
+      "before": {
+        "connectMs": 764.158625,
+        "recoveryMs": 2656.972582999999,
+        "requests": 4,
+        "snapshots": 2,
+        "payloadBytesIn": 27783,
+        "payloadBytesOut": 655,
+        "initialRows": 251,
+        "link": {
+          "connections": 2,
+          "peakOpen": 2,
+          "bytesUp": 1339,
+          "bytesDown": 28251
+        },
+        "representativeSequence": [
+          {
+            "at": 1133.4667500000005,
+            "direction": "in",
+            "type": "ready",
+            "bytes": 268
+          },
+          {
+            "at": 1133.6311250000008,
+            "direction": "out",
+            "type": "request",
+            "path": "/v1/snapshot",
+            "bytes": 115
+          },
+          {
+            "at": 1417.3047500000002,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 61
+          },
+          {
+            "at": 1417.3287499999997,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 62
+          },
+          {
+            "at": 1417.356584,
+            "direction": "in",
+            "type": "response",
+            "bytes": 1731
+          },
+          {
+            "at": 1432.8375839999999,
+            "direction": "out",
+            "type": "request",
+            "path": "/v1/projects/prj_01MARBN928GD5DT56DXCPV28SM/snapshot",
+            "bytes": 155
+          },
+          {
+            "at": 1756.392667000001,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 61
+          },
+          {
+            "at": 1756.454084,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 62
+          },
+          {
+            "at": 1756.5167919999994,
+            "direction": "in",
+            "type": "response",
+            "bytes": 1694
+          },
+          {
+            "at": 1765.834584000001,
+            "direction": "out",
+            "type": "request",
+            "path": "/v1/runs/run_01MARBN92C549BPSACQZ3S594J/items?history=changes&cursor=52896874-40ec-41ba-ba31-1aa51bc01d6f.read%3A260",
+            "bytes": 219
+          },
+          {
+            "at": 2018.2104169999993,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 61
+          },
+          {
+            "at": 2018.2539590000006,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 62
+          },
+          {
+            "at": 2018.326250000001,
+            "direction": "in",
+            "type": "response",
+            "bytes": 532
+          },
+          {
+            "at": 2522.5905840000005,
+            "direction": "in",
+            "type": "ready",
+            "bytes": 268
+          },
+          {
+            "at": 2522.646584000001,
+            "direction": "out",
+            "type": "subscribe",
+            "cursor": 278,
+            "bytes": 55
+          },
+          {
+            "at": 2522.7519170000005,
+            "direction": "out",
+            "type": "request",
+            "path": "/v1/agents",
+            "bytes": 111
+          },
+          {
+            "at": 2784.2974170000007,
+            "direction": "in",
+            "type": "subscribed",
+            "bytes": 56
+          },
+          {
+            "at": 2784.327042,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 61
+          },
+          {
+            "at": 2784.5289999999995,
+            "direction": "in",
+            "type": "request-state",
+            "bytes": 62
+          },
+          {
+            "at": 2784.850209000001,
+            "direction": "in",
+            "type": "response",
+            "bytes": 22742
+          }
+        ],
+        "assertions": [
+          "allLoadedIDsInOrder",
+          "updatedItem",
+          "removedItemAbsent",
+          "replacementAtReusedSeq",
+          "chatRename",
+          "noDuplicateIDs",
+          "olderBoundaryRetained"
+        ]
+      },
+      "after": {
+        "connectMs": 757.7978750000002,
+        "recoveryMs": 1384.0745000000006,
+        "requests": 0,
+        "snapshots": 0,
+        "payloadBytesIn": 2156,
+        "payloadBytesOut": 55,
+        "initialRows": 251,
+        "link": {
+          "connections": 1,
+          "peakOpen": 1,
+          "bytesUp": 386,
+          "bytesDown": 2391
+        },
+        "representativeSequence": [
+          {
+            "at": 1126.3751250000005,
+            "direction": "in",
+            "type": "ready",
+            "bytes": 268
+          },
+          {
+            "at": 1126.3964580000002,
+            "direction": "out",
+            "type": "subscribe",
+            "cursor": 274,
+            "bytes": 55
+          },
+          {
+            "at": 1379.3200000000006,
+            "direction": "in",
+            "type": "subscribed",
+            "bytes": 56
+          },
+          {
+            "at": 1379.3474999999999,
+            "direction": "in",
+            "type": "event",
+            "bytes": 334
+          },
+          {
+            "at": 1379.446167,
+            "direction": "in",
+            "type": "event",
+            "bytes": 234
+          },
+          {
+            "at": 1379.537958,
+            "direction": "in",
+            "type": "event",
+            "bytes": 327
+          },
+          {
+            "at": 1379.621583,
+            "direction": "in",
+            "type": "event",
+            "bytes": 937
+          }
+        ],
+        "assertions": [
+          "allLoadedIDsInOrder",
+          "updatedItem",
+          "removedItemAbsent",
+          "replacementAtReusedSeq",
+          "chatRename",
+          "noDuplicateIDs",
+          "olderBoundaryRetained"
+        ]
+      }
+    }
+  ],
+  "finalValidation": {
+    "reason": "After final RootStore change: resume retries agent metadata only when agentsStatus is not ready. The measured successful-metadata path is unchanged; earlier three-sample medians remain applicable.",
+    "command": "REMOTE_LIVE_SAMPLES=1 bun .briefback/runtime-speedup/tools/remote-live-run.ts current /tmp/clo959-remote-live-final.json",
+    "exitCode": 0,
+    "stores": "current",
+    "samples": 1,
+    "scope": "Real isolated scratch daemon; production RootStore/ProjectState/HttpTransport/StreamStore under Bun; loopback TCP latency proxy; synthetic notes only; no Electron renderer, production data, or cloud",
+    "results": [
+      {
+        "rtt": 0,
+        "stallMs": 0,
+        "sample": 0,
+        "connectMs": 17.657625000000053,
+        "recoveryMs": 11.60241700000006,
+        "beforeCursor": 262,
+        "afterCursor": 266,
+        "requests": 0,
+        "snapshots": 0,
+        "payloadBytesIn": 2150,
+        "payloadBytesOut": 55,
+        "link": {
+          "connections": 1,
+          "peakOpen": 1,
+          "bytesUp": 386,
+          "bytesDown": 2385
+        },
+        "sequence": [
+          {
+            "at": 3.3742919999999685,
+            "direction": "in",
+            "type": "ready",
+            "bytes": 268
+          },
+          {
+            "at": 3.3888749999999845,
+            "direction": "out",
+            "type": "subscribe",
+            "cursor": 262,
+            "bytes": 55
+          },
+          {
+            "at": 6.281917000000021,
+            "direction": "in",
+            "type": "subscribed",
+            "bytes": 56
+          },
+          {
+            "at": 6.294917000000055,
+            "direction": "in",
+            "type": "event",
+            "bytes": 332
+          },
+          {
+            "at": 6.502292000000011,
+            "direction": "in",
+            "type": "event",
+            "bytes": 234
+          },
+          {
+            "at": 6.641250000000014,
+            "direction": "in",
+            "type": "event",
+            "bytes": 325
+          },
+          {
+            "at": 6.671832999999992,
+            "direction": "in",
+            "type": "event",
+            "bytes": 935
+          }
+        ],
+        "initialRows": 251,
+        "assertions": [
+          "allLoadedIDsInOrder",
+          "updatedItem",
+          "removedItemAbsent",
+          "replacementAtReusedSeq",
+          "chatRename",
+          "noDuplicateIDs",
+          "olderBoundaryRetained"
+        ]
+      },
+      {
+        "rtt": 80,
+        "stallMs": 0,
+        "sample": 0,
+        "connectMs": 249.00499999999988,
+        "recoveryMs": 249.0111669999999,
+        "beforeCursor": 266,
+        "afterCursor": 270,
+        "requests": 0,
+        "snapshots": 0,
+        "payloadBytesIn": 2153,
+        "payloadBytesOut": 55,
+        "link": {
+          "connections": 1,
+          "peakOpen": 1,
+          "bytesUp": 386,
+          "bytesDown": 2388
+        },
+        "sequence": [
+          {
+            "at": 162.5179579999999,
+            "direction": "in",
+            "type": "ready",
+            "bytes": 268
+          },
+          {
+            "at": 162.54112499999997,
+            "direction": "out",
+            "type": "subscribe",
+            "cursor": 266,
+            "bytes": 55
+          },
+          {
+            "at": 244.34924999999998,
+            "direction": "in",
+            "type": "subscribed",
+            "bytes": 56
+          },
+          {
+            "at": 244.38858299999993,
+            "direction": "in",
+            "type": "event",
+            "bytes": 333
+          },
+          {
+            "at": 244.467083,
+            "direction": "in",
+            "type": "event",
+            "bytes": 234
+          },
+          {
+            "at": 244.5625,
+            "direction": "in",
+            "type": "event",
+            "bytes": 326
+          },
+          {
+            "at": 244.5949579999999,
+            "direction": "in",
+            "type": "event",
+            "bytes": 936
+          }
+        ],
+        "initialRows": 251,
+        "assertions": [
+          "allLoadedIDsInOrder",
+          "updatedItem",
+          "removedItemAbsent",
+          "replacementAtReusedSeq",
+          "chatRename",
+          "noDuplicateIDs",
+          "olderBoundaryRetained"
+        ]
+      },
+      {
+        "rtt": 250,
+        "stallMs": 0,
+        "sample": 0,
+        "connectMs": 760.7458750000001,
+        "recoveryMs": 760.3904590000002,
+        "beforeCursor": 270,
+        "afterCursor": 274,
+        "requests": 0,
+        "snapshots": 0,
+        "payloadBytesIn": 2156,
+        "payloadBytesOut": 55,
+        "link": {
+          "connections": 1,
+          "peakOpen": 1,
+          "bytesUp": 386,
+          "bytesDown": 2391
+        },
+        "sequence": [
+          {
+            "at": 502.7810840000002,
+            "direction": "in",
+            "type": "ready",
+            "bytes": 268
+          },
+          {
+            "at": 502.803625,
+            "direction": "out",
+            "type": "subscribe",
+            "cursor": 270,
+            "bytes": 55
+          },
+          {
+            "at": 754.3725,
+            "direction": "in",
+            "type": "subscribed",
+            "bytes": 56
+          },
+          {
+            "at": 754.3981670000003,
+            "direction": "in",
+            "type": "event",
+            "bytes": 334
+          },
+          {
+            "at": 754.484125,
+            "direction": "in",
+            "type": "event",
+            "bytes": 234
+          },
+          {
+            "at": 754.5945839999999,
+            "direction": "in",
+            "type": "event",
+            "bytes": 327
+          },
+          {
+            "at": 754.6404590000002,
+            "direction": "in",
+            "type": "event",
+            "bytes": 937
+          }
+        ],
+        "initialRows": 251,
+        "assertions": [
+          "allLoadedIDsInOrder",
+          "updatedItem",
+          "removedItemAbsent",
+          "replacementAtReusedSeq",
+          "chatRename",
+          "noDuplicateIDs",
+          "olderBoundaryRetained"
+        ]
+      },
+      {
+        "rtt": 250,
+        "stallMs": 1000,
+        "sample": 0,
+        "connectMs": 757.0397089999997,
+        "recoveryMs": 1383.4960409999994,
+        "beforeCursor": 274,
+        "afterCursor": 278,
+        "requests": 0,
+        "snapshots": 0,
+        "payloadBytesIn": 2156,
+        "payloadBytesOut": 55,
+        "link": {
+          "connections": 1,
+          "peakOpen": 1,
+          "bytesUp": 386,
+          "bytesDown": 2391
+        },
+        "sequence": [
+          {
+            "at": 1126.9283749999995,
+            "direction": "in",
+            "type": "ready",
+            "bytes": 268
+          },
+          {
+            "at": 1126.9591659999996,
+            "direction": "out",
+            "type": "subscribe",
+            "cursor": 274,
+            "bytes": 55
+          },
+          {
+            "at": 1379.0379999999996,
+            "direction": "in",
+            "type": "subscribed",
+            "bytes": 56
+          },
+          {
+            "at": 1379.0587909999995,
+            "direction": "in",
+            "type": "event",
+            "bytes": 334
+          },
+          {
+            "at": 1379.1299579999995,
+            "direction": "in",
+            "type": "event",
+            "bytes": 234
+          },
+          {
+            "at": 1379.2131250000002,
+            "direction": "in",
+            "type": "event",
+            "bytes": 327
+          },
+          {
+            "at": 1379.2798329999996,
+            "direction": "in",
+            "type": "event",
+            "bytes": 937
+          }
+        ],
+        "initialRows": 251,
+        "assertions": [
+          "allLoadedIDsInOrder",
+          "updatedItem",
+          "removedItemAbsent",
+          "replacementAtReusedSeq",
+          "chatRename",
+          "noDuplicateIDs",
+          "olderBoundaryRetained"
+        ]
+      }
+    ],
+    "revision": "d0cd5a849dd52aa83d7121a67d705dea901c5b06",
+    "sourceHashes": {
+      "packages/app/src/stores/RootStore.ts": "e96a52667e010f3017be9a6c8d93df06edd3e2f6b5879ffa9e2044c8142fb6c4",
+      "packages/app/src/stores/DaemonSession.ts": "fc99cbe61b0d06665e21d827dd5eeb51302d64ec9b9aadb60138b839683d92e5",
+      "packages/app/src/stores/ProjectState.ts": "e88854593bd8b06af7c7eefe0679efee8d37edbb3fd47d8c9053c7523efa94f6",
+      "packages/app/src/stores/ActivityStore.ts": "af42281e6ed7014de306a7a3035b112d45dc788e0b9a610770f16ab8f65d79db"
+    }
+  }
+}

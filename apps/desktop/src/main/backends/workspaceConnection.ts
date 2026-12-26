@@ -284,32 +284,34 @@ export class WorkspaceConnection {
             authorization: `Bearer ${direct.token}`,
             [PROTOCOL_HEADER]: String(PROTOCOL_VERSION),
         };
-        const health = await probeLoopbackJson({
-            host,
-            port,
-            path: '/v1/health',
-            headers,
-            timeoutMs: DIRECT_PROBE_TIMEOUT_MS,
-            signal: this.#abort.signal,
-            maxBytes: DIRECT_PROBE_MAX_BYTES,
-            acceptStatus: status => status >= 200 && status < 300,
-        });
+        // Both reads must pass before using the route; neither response is needed to issue the other.
+        const [health, auth] = await Promise.all([
+            probeLoopbackJson({
+                host,
+                port,
+                path: '/v1/health',
+                headers,
+                timeoutMs: DIRECT_PROBE_TIMEOUT_MS,
+                signal: this.#abort.signal,
+                maxBytes: DIRECT_PROBE_MAX_BYTES,
+                acceptStatus: status => status >= 200 && status < 300,
+            }),
+            // Health is public: the bearer and worker membership still need their own authenticated read.
+            probeLoopbackJson({
+                host,
+                port,
+                path: '/v1/backend-worker',
+                headers,
+                timeoutMs: DIRECT_PROBE_TIMEOUT_MS,
+                signal: this.#abort.signal,
+                maxBytes: DIRECT_AUTH_PROBE_MAX_BYTES,
+                acceptStatus: status => status >= 200 && status < 300,
+            }),
+        ]);
         if (!health || health.ok !== true) return undefined;
         if (health.protocol !== undefined && health.protocol !== PROTOCOL_VERSION) return undefined;
         if (typeof health.machineId === 'string' && health.machineId !== this.#selection.machineId) return undefined;
         if (typeof health.backendId === 'string' && health.backendId !== this.#selection.backendId) return undefined;
-
-        // `/v1/health` is open on the daemon and skips bearer auth; verify the bearer token (and worker membership when returned).
-        const auth = await probeLoopbackJson({
-            host,
-            port,
-            path: '/v1/backend-worker',
-            headers,
-            timeoutMs: DIRECT_PROBE_TIMEOUT_MS,
-            signal: this.#abort.signal,
-            maxBytes: DIRECT_AUTH_PROBE_MAX_BYTES,
-            acceptStatus: status => status >= 200 && status < 300,
-        });
         if (!auth) return undefined;
         if (Array.isArray(auth.memberships)) {
             const matched = auth.memberships.some(
