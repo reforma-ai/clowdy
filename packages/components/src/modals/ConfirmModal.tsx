@@ -11,6 +11,7 @@ import { Modal, useModalContext, useModalTitleId } from '../Modal';
 import { Show } from '../Show';
 import { Text } from '../Text';
 import { toast } from '../Toast';
+import styles from './ConfirmModal.module.css';
 import { Z_INDEX } from './layers';
 
 import type { ReactNode } from 'react';
@@ -63,6 +64,9 @@ const DEFAULT_MODAL_OPTIONS: ModalOptionsRaw = {
     role: 'alertdialog',
     zIndex: Z_INDEX.confirm,
 };
+
+/** Stands for the text to type while the translated label is taken apart around it. */
+const PLACEHOLDER = '\uFFFC';
 
 let pendingDiscard: Promise<boolean> | null = null;
 
@@ -138,6 +142,7 @@ export const ConfirmModalContent = observer(function ConfirmModalContent({
     actionsSpacing = 'gap',
 }: OpenConfirmModalOptions) {
     const { modal } = useModalContext();
+    const [beforeText, afterText] = m.common_type_to_confirm({ text: PLACEHOLDER }).split(PLACEHOLDER);
     const titleId = useModalTitleId();
     const [isPending, setIsPending] = useState(false);
     const [failure, setFailure] = useState<string | undefined>();
@@ -240,7 +245,11 @@ export const ConfirmModalContent = observer(function ConfirmModalContent({
                 )}
                 {confirmText !== undefined && (
                     <Box as="label" gap="xs">
-                        <Text variant="md">{m.common_type_to_confirm({ text: confirmText })}</Text>
+                        <Text variant="md">
+                            {beforeText}
+                            <code className={styles.confirmText}>{confirmText}</code>
+                            {afterText}
+                        </Text>
                         <Input
                             type="text"
                             autoFocus

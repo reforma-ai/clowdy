@@ -88,6 +88,8 @@ describe('the confirmation dialog', () => {
             });
 
         expect(document.activeElement).toBe(field);
+        expect(field.closest('label')!.textContent).toBe('Type Garden to confirm');
+        expect(field.closest('label')!.querySelector('code')!.textContent).toBe('Garden');
         await enter();
         await type('garden');
         await enter();
