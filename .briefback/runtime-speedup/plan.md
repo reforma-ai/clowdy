@@ -1,0 +1,68 @@
+# Runtime speedup
+
+**Task:** `CLO-955`. **Goal:** cut the slowest everyday waits by about 10x and prove each with the same measurement before
+and after. A stage that finds no 10x reports the real number; no figure is rounded up.
+
+## Evidence (26 December 2026)
+
+Live daemon log (`tools/slow-routes.ts`), only requests that took over 5 s are logged:
+
+- Cheap background reads (under 100 ms of work) logged since 20 December waited a median of 6.6 s and p95 of 14.9 s in the queue.
+  Over the whole log `/v1/servers` runs 1 ms and waits 28 s, `/v1/agents/:id/models` 0 ms and 27 s, `/v1/skills` 2 ms and 18 s.
+- The four background permits of a session (`MAX_INTERACTIVE_BACKGROUND`) are held by slow reads. Slot-seconds since 20 December:
+  worktrees 17,835, pull-requests 10,577, pull-request 3,520, chat pull-requests 2,152.
+- `POST /v1/commands` was logged 69 times at a median of 11-18 s. Not explained yet.
+- Worktree list on a clone of the data with the daemon's own git (`tools/worktree-list.ts`, copied into `apps/daemon` to run):
+  5.5 s and 91 processes for the project with 13 worktrees; `git status` is up to 2.6 s each when four run at once.
+- `git status` in a repository of 68k files, one at a time: 300-320 ms as the daemon runs it, 961 ms in a worktree whose index is
+  stale (`GIT_OPTIONAL_LOCKS=0` never saves the refresh). With a private copy of the index (`GIT_INDEX_FILE`) and
+  `core.untrackedCache=true`: 106-108 ms in all four. The user's index is not touched. fsmonitor was not tried.
+- The `git` wrapper first on the agents' PATH (`cli/shim.ts`) costs about 18 ms a call, the real git 5 ms. The daemon does not use it.
+- Live window while an agent works: renderer about 32 % CPU, GPU process 28-39 %. Suspects, not proven: `Spinner` animates
+  registered custom properties and `Shimmer` animates `background-position`, both restyle and repaint on every frame.
+- `./clowdy dev` builds the renderer with `NODE_ENV=development`, so React runs in development mode in the app the user uses daily.
+- The database is 2.4 GB: `stream_items` 1.4 GB, `tool_images` 441 MB, `events` 259 MB (66k rows).
+
+## Settled
+
+- The daemon decides which permits a route uses, by route, so clients and older servers need no protocol change.
+- Kept results may be shown while they refresh. Reads that a removal, merge, discard or switch acts on always ask git.
+- Never write to a user's repository, index or git config to make a read faster.
+- The backend rewrite (`CLO-941`) is separate: do not restructure `apps/daemon/src/backend` beyond `backend/worker`.
+- Looks do not change unless an effect cannot be made cheap; then keep it as close as possible and say so.
+
+## Stages (independent, each in its own worktree)
+
+| Task | Stage | Owns |
+| --- | --- | --- |
+| `CLO-956` | Request queue | `apps/daemon/src/http/interactive-*`, `packages/protocol/src/interactive.ts`, `packages/app/src/daemon/` |
+| `CLO-957` | Git reads | `apps/daemon/src/git/`, `src/github/`, `src/gitlab/`, `src/lib/cache.ts`, `src/domain/{git,worktrees,workspaces,chatPullRequests}.ts`, `src/cli/shim.ts` |
+| `CLO-958` | UI | `packages/components`, `packages/styles`, `packages/app/src/{stream,shared,shell,features}` except `features/backends` and `features/remote`, `apps/desktop/scripts/dev.ts`, `apps/desktop/vite.config.ts` |
+| `CLO-959` | Remote connections | `apps/desktop/src/main/{backends,remote}`, `packages/app/src/features/{backends,remote}`, `packages/app/src/stores/`, `apps/daemon/src/backend/worker/` |
+| `CLO-960` | Database and commands | `apps/daemon/src/{db,runs,commands,engine,retention.ts,store.ts,daemon.ts}`, `src/http/routes.ts` |
+
+A change needed in another stage's files goes in the report. The coordinating chat integrates, runs the final gate and opens the pull request.
+
+- [ ] CLO-956
+- [ ] CLO-957
+- [ ] CLO-958
+- [ ] CLO-959
+- [ ] CLO-960
+- [ ] Integrated comparison, independent review, visual review, final gate
+
+## Rules for every stage
+
+- **The user's app is live.** Never stop, restart, rebuild or write to it, its checkout (`/Users/bionic/WORK/My/@kachurun/clowdy`) or its data
+  folder. Reading its log or sampling its processes is fine.
+- **A daemon must never start on real data, nor on a clone of it as it is.** Startup kills the processes the database names and connects to
+  the cloud as this machine. Use a scratch `CLOWDY_DATA_DIR` with made-up data, or open a clone in a script that starts no daemon. A clone:
+  `cp -c` of `clowdy.db` and its `-wal` into a private folder of your own under `/tmp`, removed at the end. It holds private chats: print
+  counts, sizes and timings, never contents. Do not load the production cloud.
+- **Measure, then change, then measure the same way.** Other stages use the CPU too: interleave before and after, report medians, and
+  give counts that load cannot move (processes, queries, renders, frames, round trips, bytes) beside the milliseconds. Keep benchmarks
+  worth repeating in `.briefback/runtime-speedup/tools/` and findings in `research/<stage>.md`.
+- **Keep commands quick.** Run independent test files or checks at the same time in one call, a benchmark in about a minute, unless a
+  reliable answer needs longer. Skip no check for speed, and do not start so many at once that the machine is overloaded.
+- Behaviour stays correct: a kept result is dropped when the daemon, a run or a git write changes what it says.
+- Commit each verified slice in your own worktree with the trailer `Co-Authored-By: Clowdy <noreply@clowdy.app>`. Do not push, merge or
+  open a pull request.
