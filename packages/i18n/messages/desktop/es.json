@@ -4489,6 +4489,7 @@
     "desktop_space_setup_required": "Primero configura este Space en este equipo",
     "desktop_space_not_here": "Carpetas sin configurar en este equipo",
     "desktop_space_id_value": "ID: {id}",
+    "desktop_space_order_failed": "No se pudo guardar el orden de tus Spaces",
     "desktop_space_update_failed": "No se pudo actualizar el Space. Comprueba tu acceso e inténtalo de nuevo.",
     "desktop_space_move_title": "¿Mover «{name}» a {organization}?",
     "desktop_space_move_message": "Quienes no pertenecen a {organization} pierden el acceso y sus dispositivos se desconectan de este Space. Las tareas y el historial se mueven con él.",

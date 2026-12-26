@@ -15,15 +15,15 @@ import { useOrganizationDirectory } from '../organization/useDirectory';
 import { ProjectDetail } from './ProjectDetail';
 import { ProjectRow } from './ProjectRow';
 import styles from './ProjectsPage.module.css';
-import { isOnlyHere, openProject, removeProject, reorderProjects } from './projectActions';
+import { isOnlyHere, openProject, removeProject, reorderSpaces } from './projectActions';
 import { projectNote } from './projectView';
 import { useProjectsInfo } from './useProjectsInfo';
 import { useSpaceAdmin } from './useSpaceAdmin';
 
-import type { Project } from '@clowdy/protocol';
+import type { Project, ProjectInfo } from '@clowdy/protocol';
 
 /**
- * Settings > Spaces: one list of every Space of the user, those with folders on this computer first, and the page of the one that is open over it.
+ * Settings > Spaces: one list of every Space of the user in their own order, which they drag, and the page of the one that is open over it.
  */
 export const ProjectsPage = observer(function ProjectsPage() {
     const root = useRootStore();
@@ -85,8 +85,6 @@ export const ProjectsPage = observer(function ProjectsPage() {
     const selected = local ?? (opened && root.sharedProject(opened)) ?? (openId ? root.projectById(openId) : undefined);
     const admin = useSpaceAdmin(choice, directory, reload);
     const spaceKey = choice ? keyOf(choice) : selected?.id;
-    const personal = root.projects.find(project => project.personal);
-    const own = useMemo(() => root.projects.filter(project => !project.personal), [root.projects]);
 
     const note = selected && projectNote(selected, info.get(selected.id));
 
@@ -101,27 +99,12 @@ export const ProjectsPage = observer(function ProjectsPage() {
             .filter(Boolean)
             .join(', ');
     };
-    const hiding = (project: Project) => {
-        if (project.personal) return {};
-        const isHidden = root.isSpaceHidden(project);
-        return { isHidden, onToggleHidden: () => root.setSpaceHidden(project, !isHidden) };
-    };
-    const sharedRow = (choice: SharedSpace) => {
-        const project = root.sharedProject(choice);
-        return (
-            <ProjectRow
-                key={project.id}
-                project={project}
-                info={undefined}
-                note={sharedNote(choice)}
-                isNotHere={!root.cloudOnly}
-                {...hiding(project)}
-                slot={slotOfProject(root.shownProjects, project)}
-                onManage={() => root.ui.openProjectSettings(project.id, project.name)}
-                onOpen={() => openProject(root, project)}
-            />
-        );
-    };
+    // Read here and not in a row's render: the list draws the rows, and it does not follow the stores.
+    const shared = new Map(root.sharedSpaces.map(choice => [root.sharedProject(choice), sharedNote(choice)]));
+    const spaces = root.inSpaceOrder([...root.projects, ...shared.keys()]);
+    const row = (project: Project) => (
+        <SpaceRow key={project.id} project={project} info={info.get(project.id)} sharedNote={shared.get(project)} />
+    );
 
     return (
         <>
@@ -142,54 +125,58 @@ export const ProjectsPage = observer(function ProjectsPage() {
             </SettingsLayout.Pane>
             <SettingsLayout.Page description={m.desktop_settings_extra_organize_related_work_and_repositories()}>
                 <div className={styles.list}>
-                    {personal && (
-                        <ProjectRow
-                            project={personal}
-                            info={info.get(personal.id)}
-                            slot={slotOfProject(root.shownProjects, personal)}
-                            onManage={() => root.ui.openProjectSettings(personal.id)}
-                            onOpen={() => openProject(root, personal)}
+                    {spaces.length === 0 && (
+                        <SettingsLayout.EmptyCard
+                            label={m.desktop_settings_extra_no_spaces_yet()}
+                            action={<AddProjectButton />}
                         />
                     )}
-
-                    {own.length === 0 ? (
-                        !personal &&
-                        root.sharedSpaces.length === 0 && (
-                            <SettingsLayout.EmptyCard
-                                label={m.desktop_settings_extra_no_spaces_yet()}
-                                action={<AddProjectButton />}
-                            />
-                        )
-                    ) : (
-                        <SortableList
-                            aria-label="Spaces"
-                            items={own}
-                            getKey={project => project.id}
-                            getTextValue={project => project.name}
-                            getDragHandleOptions={() => ({ variant: 'surface', edgeOffset: '10' })}
-                            onChange={projects => void reorderProjects(root, projects)}
-                        >
-                            {project => (
-                                <ProjectRow
-                                    project={project}
-                                    info={info.get(project.id)}
-                                    {...hiding(project)}
-                                    slot={slotOfProject(root.shownProjects, project)}
-                                    onManage={() => root.ui.openProjectSettings(project.id)}
-                                    onOpen={() => openProject(root, project)}
-                                    onRemove={
-                                        isOnlyHere(root, project)
-                                            ? () => removeProject(root, project, info.get(project.id))
-                                            : undefined
-                                    }
-                                />
-                            )}
-                        </SortableList>
-                    )}
-                    {root.sharedSpaces.map(sharedRow)}
+                    {spaces.filter(project => project.personal).map(row)}
+                    <SortableList
+                        aria-label="Spaces"
+                        items={spaces.filter(project => !project.personal)}
+                        getKey={project => project.id}
+                        getTextValue={project => project.name}
+                        getDragHandleOptions={() => ({ variant: 'surface', edgeOffset: '10' })}
+                        onChange={projects => void reorderSpaces(root, projects)}
+                    >
+                        {row}
+                    </SortableList>
                 </div>
             </SettingsLayout.Page>
         </>
+    );
+});
+
+interface SpaceRowProps {
+    project: Project;
+    info: ProjectInfo | undefined;
+    /** Where the Space is, for one that is only in the account. */
+    sharedNote: string | undefined;
+}
+
+const SpaceRow = observer(function SpaceRow({ project, info, sharedNote }: SpaceRowProps) {
+    const root = useRootStore();
+    const isShared = sharedNote !== undefined;
+    const isHidden = root.isSpaceHidden(project);
+
+    return (
+        <ProjectRow
+            project={project}
+            info={info}
+            note={sharedNote}
+            isNotHere={isShared && !root.cloudOnly}
+            isHidden={isHidden}
+            onToggleHidden={project.personal ? undefined : () => root.setSpaceHidden(project, !isHidden)}
+            slot={slotOfProject(root.shownProjects, project)}
+            onManage={() => root.ui.openProjectSettings(project.id, isShared ? project.name : undefined)}
+            onOpen={() => openProject(root, project)}
+            onRemove={
+                !isShared && !project.personal && isOnlyHere(root, project)
+                    ? () => removeProject(root, project, info)
+                    : undefined
+            }
+        />
     );
 });
 

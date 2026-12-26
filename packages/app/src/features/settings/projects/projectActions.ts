@@ -124,11 +124,11 @@ export async function removeProjectIcon(root: RootStore, project: Project): Prom
     return setProjectDefaults(root, project, { icon: NO_PROJECT_ICON });
 }
 
-/** Saves the order the person dragged the projects to; the list goes back to the daemon's order when it refuses. */
-export async function reorderProjects(root: RootStore, projects: readonly Project[]): Promise<void> {
-    const result = await root.reorderProjects(projects.map(project => project.id));
+/** Saves the order the person dragged the Spaces to; the list goes back to the order before when it cannot be saved. */
+export async function reorderSpaces(root: RootStore, projects: readonly Project[]): Promise<void> {
+    const failure = await root.reorderSpaces(projects.map(project => project.id));
 
-    if (!result.ok) toast.error({ message: displayError(result.error) });
+    if (failure) toast.error({ message: failure });
 }
 
 const expectedFoldersOf = (project: Project) => project.folders.map(({ id, path }) => ({ id, path }));

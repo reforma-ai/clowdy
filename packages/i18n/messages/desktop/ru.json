@@ -4639,6 +4639,7 @@
     "desktop_space_setup_required": "Сначала настройте этот Space на этом компьютере",
     "desktop_space_not_here": "Папки не настроены на этом компьютере",
     "desktop_space_id_value": "ID: {id}",
+    "desktop_space_order_failed": "Не удалось сохранить порядок Spaces",
     "desktop_space_update_failed": "Не удалось изменить Space. Проверьте доступ и попробуйте ещё раз.",
     "desktop_space_move_title": "Перенести «{name}» в {organization}?",
     "desktop_space_move_message": "Те, кто не состоит в {organization}, потеряют доступ, а их устройства отключатся от этого Space. Задачи и история переедут вместе с ним.",

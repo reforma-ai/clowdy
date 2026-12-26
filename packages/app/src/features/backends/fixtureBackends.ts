@@ -563,6 +563,7 @@ export function fixtureBackends(search = ''): BackendsBridge {
         if (method === 'GET' && path === '/v1/machines') return answer(MACHINES);
         if (method === 'GET' && path === '/v1/teams') return answer([TEAM]);
         if (method === 'GET' && path === '/v1/spaces') return answer(SPACES);
+        if (method === 'PUT' && path === '/v1/space-order') return answer(SPACES);
         if (method === 'POST' && path === '/v1/pairings')
             return answer({ code: 'K7QX-92MD', expiresAt: NOW + 10 * 60_000 });
         const controllerPairingMatch = /^\/v1\/machines\/([^/]+)\/controller-pairings$/.exec(path);

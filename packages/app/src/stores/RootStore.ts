@@ -4,6 +4,7 @@ import {
     chatIdFromReadTargetKey,
     MAX_CHAT_READ_ENTRIES,
     NO_PROJECT_ICON,
+    placeInOrder,
     resolveSpaceAutopilotProfiles,
 } from '@clowdy/protocol';
 import {
@@ -33,7 +34,7 @@ import { onProvisionalRenamed, watchOutboxes } from '../features/backends/backen
 import { accountOf, BackendRequestError } from '../features/backends/backendsStore';
 import { isConnected, localPlatform } from '../features/backends/backendsView';
 import { createCloudWebAuth } from '../features/backends/cloudWebAuth';
-import { deviceOrder } from '../features/backends/deviceOrder';
+import { DeviceOrder, deviceOrder } from '../features/backends/deviceOrder';
 import { watchPersonalSpace } from '../features/backends/personalSpace';
 import {
     flattenSharedReads,
@@ -99,6 +100,7 @@ import type {
     BackendMachinePlatform,
     BackendSpace,
     BackendSpaceEnsureResult,
+    BackendSpaceOrderInput,
     Chat,
     ChatId,
     ChatReadState,
@@ -146,6 +148,7 @@ export type WakeReason = 'resume' | 'online' | 'visible';
 const SELECTED_PROJECT_KEY = 'clowdy:selected-project';
 const SELECTED_ORG_PREFIX = 'clowdy:selected-organization:';
 const HIDDEN_SPACES_KEY = 'clowdy:hidden-spaces';
+const SPACE_ORDER_KEY = 'clowdy:space-order';
 
 export type RootPhase = 'loading' | 'ready' | 'unreachable';
 export type SyncStatus = 'connected' | 'reconnecting';
@@ -430,8 +433,15 @@ export class RootStore {
     #refreshNeedShared = false;
     /** The last good shared-space read of each remote connection, kept while a connection is only unreachable. */
     #sharedReads = new Map<string, SharedConnectionRead>();
-    /** The Spaces hidden on this device (`#hiddenKeysOf`). */
+    /** The Spaces hidden on this device (`#spaceKeysOf`). */
     readonly #hiddenSpaces = observable.set<string>();
+    readonly #spaceOrder: DeviceOrder;
+    #spaceOrderWrite = 0;
+    /** By backend, the order an account is asked to keep, until it answers: it shows over what the account says meanwhile. The next save waits for `sent`. */
+    readonly #pendingSpaceOrders = observable.map<string, { order: string[]; sent: Promise<unknown> }>(undefined, {
+        deep: false,
+    });
+    readonly #spaceOrderOffered = new Set<string>();
     /** The linked Spaces the last read of the account missed, which this computer was asked to check. */
     #missingSpaces = '';
     /** The navigation Project of each shared Space, kept while its name stays so its identity is stable across polls. */
@@ -453,7 +463,7 @@ export class RootStore {
     get navigationProjects(): Project[] {
         const shared = this.sharedSpaces.map(choice => this.sharedProject(choice));
         if (this.organizations.length < 2 || !this.activeOrganizationId) {
-            return [...this.projects, ...shared];
+            return this.inSpaceOrder([...this.projects, ...shared]);
         }
         const activeOrg = this.activeOrganization;
         const scopedLocal = this.projects.filter(project => {
@@ -464,7 +474,147 @@ export class RootStore {
             }
             return Boolean(activeOrg?.personal) || !this.organizations.some(org => org.personal);
         });
-        return [...scopedLocal, ...shared];
+        return this.inSpaceOrder([...scopedLocal, ...shared]);
+    }
+
+    /**
+     * Personal first, then the Spaces as they were arranged on this device, where each account puts its own Spaces in the order it keeps for the person. So the order is the same on every
+     * device, and a Space that is only here, or in another account, stays between the ones it was put between.
+     */
+    inSpaceOrder(projects: readonly Project[]): Project[] {
+        const arranged = this.#spaceOrder.sort(
+            projects.filter(project => !project.personal),
+            project => this.#spaceKeysOf(project.id)
+        );
+        const places = new Map<string, { index: number; project: Project; position: number }[]>();
+        arranged.forEach((project, index) => {
+            const space = this.spaceForUiProject(project.id);
+            if (!space) return;
+            const position = this.#spacePosition(space);
+            places.set(space.backendId, [...(places.get(space.backendId) ?? []), { index, project, position }]);
+        });
+        for (const own of places.values()) {
+            const sorted = [...own].sort((a, b) => a.position - b.position || a.index - b.index);
+            own.forEach(({ index }, at) => {
+                arranged[index] = sorted[at]!.project;
+            });
+        }
+        return [...projects.filter(project => project.personal), ...arranged];
+    }
+
+    /** The place of a Space in its account's order, or past all of them when it has none. */
+    #spacePosition({ backendId, spaceId }: { backendId: string; spaceId: string }): number {
+        const pending = this.#pendingSpaceOrders.get(backendId)?.order.indexOf(spaceId) ?? -1;
+        if (pending >= 0) return pending;
+        return this.allBackendSpaces.get(`${backendId}:${spaceId}`)?.position ?? Number.MAX_SAFE_INTEGER;
+    }
+
+    /** By backend, the Spaces of the account among the projects, in the same order. */
+    #spacesByAccount(projectIds: readonly ProjectId[]): Map<string, string[]> {
+        const accounts = new Map<string, string[]>();
+        for (const id of projectIds) {
+            const space = this.spaceForUiProject(id);
+            if (space) accounts.set(space.backendId, [...(accounts.get(space.backendId) ?? []), space.spaceId]);
+        }
+        return accounts;
+    }
+
+    /**
+     * Puts the Spaces in the order given, at once: here, and in the account whose Spaces changed places, for the person's other devices. A Space that is not named keeps its place. An older
+     * backend keeps no order: the one of this device holds then. Answers what went wrong.
+     */
+    async reorderSpaces(projectIds: readonly ProjectId[]): Promise<string | undefined> {
+        const write = ++this.#spaceOrderWrite;
+        const arranged = this.#spaceOrder.order;
+        const shown = this.inSpaceOrder(projectIds.flatMap(id => this.projectById(id) ?? []));
+        const before = this.#spacesByAccount(shown.map(project => project.id));
+        const changed = [...this.#spacesByAccount(projectIds)].filter(
+            ([backendId, spaceIds]) => !sameJson(before.get(backendId), spaceIds)
+        );
+        const projects = this.projects.filter(project => !project.personal).map(project => project.id);
+        const localIds = projectIds.filter(id => projects.includes(id));
+        const localChanged = !sameJson(
+            projects.filter(id => localIds.includes(id)),
+            localIds
+        );
+
+        this.#spaceOrder.setOrder(projectIds.flatMap(id => this.#spaceKeysOf(id).map(primaryKey => ({ primaryKey }))));
+        const [local, ...saved] = await Promise.all([
+            localChanged ? this.reorderProjects(localIds) : undefined,
+            ...changed.map(([backendId, spaceIds]) => this.#saveSpaceOrder(backendId, spaceIds)),
+        ]);
+        if (local?.ok !== false && saved.every(Boolean)) return undefined;
+        // The Spaces may have been moved again meanwhile: that order stays.
+        if (write === this.#spaceOrderWrite) {
+            this.#spaceOrder.restore(arranged);
+            if (local?.ok) void this.reorderProjects(projects);
+        }
+        return local?.ok === false ? displayError(local.error) : m.desktop_space_order_failed();
+    }
+
+    /** Saves the order in the account, after the saves before it. Answers whether the order holds. */
+    async #saveSpaceOrder(backendId: string, spaceIds: string[]): Promise<boolean> {
+        const connection = this.#backends?.connectionOfBackend(backendId);
+        const read = connection && this.#sharedReads.get(connection.id);
+        if (!connection || !read) return true;
+        const before = this.#pendingSpaceOrders.get(backendId);
+        const current = before?.order ?? read.rawSpaces.filter(space => !space.personal).map(space => space.id);
+        const send = () => this.#sendSpaceOrder(connection.id, { spaceIds });
+        const sent = before ? before.sent.then(send, send) : send();
+        const pending = { order: placeInOrder(current, spaceIds), sent };
+        runInAction(() => this.#pendingSpaceOrders.set(backendId, pending));
+        const settle = () => {
+            if (this.#pendingSpaceOrders.get(backendId) === pending) this.#pendingSpaceOrders.delete(backendId);
+        };
+        try {
+            const spaces = await sent;
+            runInAction(() => {
+                this.#keepSpaces(connection.id, spaces);
+                settle();
+            });
+            return true;
+        } catch (error) {
+            runInAction(settle);
+            return error instanceof BackendRequestError && error.status === 404;
+        }
+    }
+
+    #sendSpaceOrder(connectionId: string, order: BackendSpaceOrderInput): Promise<BackendSpace[]> {
+        return this.#backends!.request<BackendSpace[]>(connectionId, 'PUT', '/v1/space-order', order);
+    }
+
+    /** Puts what an account answered about its Spaces in place of what was read last. A read on its way may be older, so its answer is dropped. */
+    #keepSpaces(connectionId: string, rawSpaces: BackendSpace[]): void {
+        const read = this.#sharedReads.get(connectionId);
+        if (!read || !this.#backends || this.disposed) return;
+        this.#sharedRead++;
+        const { connection, ...lists } = { ...read, rawSpaces };
+        this.#sharedReads = new Map(this.#sharedReads).set(connectionId, { connection, ...lists });
+        const account = accountOf(connection);
+        if (account) this.#backends.cache.save(account, SHARED_PART, lists satisfies SavedSharedRead);
+        this.#applySharedReadResult(flattenSharedReads(this.#backends, this.#sharedReads));
+    }
+
+    /** An account that keeps no order yet takes the one of this device, when it has several of its Spaces: the person arranged them here before accounts kept an order. */
+    #offerSpaceOrder(reads: ReadonlyMap<string, SharedConnectionRead>): void {
+        if (this.phase !== 'ready') return;
+        for (const { connection, rawSpaces } of reads.values()) {
+            const { backendId } = connection;
+            if (!backendId || this.#spaceOrderOffered.has(backendId)) continue;
+            if (rawSpaces.some(space => space.position !== undefined)) continue;
+            const mine = this.inSpaceOrder(this.projects).filter(project => !project.personal);
+            const spaceIds = this.#spacesByAccount(mine.map(project => project.id)).get(backendId) ?? [];
+            if (spaceIds.length < 2) continue;
+            this.#spaceOrderOffered.add(backendId);
+            void this.#sendSpaceOrder(connection.id, { spaceIds, onlyIfUnset: true }).then(
+                () => this.refreshSharedSpaces(true),
+                error => {
+                    // An older backend is asked again when the app starts next, one that was out of reach at the next read.
+                    if (!(error instanceof BackendRequestError && error.status === 404))
+                        this.#spaceOrderOffered.delete(backendId);
+                }
+            );
+        }
     }
 
     /** The Spaces the window lists: without those hidden on this device, except the one that is open. */
@@ -476,14 +626,14 @@ export class RootStore {
     }
 
     isSpaceHidden(project: Pick<Project, 'id' | 'personal'>): boolean {
-        return !project.personal && this.#hiddenKeysOf(project.id).some(key => this.#hiddenSpaces.has(key));
+        return !project.personal && this.#spaceKeysOf(project.id).some(key => this.#hiddenSpaces.has(key));
     }
 
     /** Keeps the Space out of the lists on this device, or puts it back. Leaves a Space that is open for another one. */
     setSpaceHidden(project: Pick<Project, 'id' | 'personal'>, hidden: boolean): void {
         if (project.personal) return;
         this.#readHiddenSpaces();
-        for (const key of this.#hiddenKeysOf(project.id)) {
+        for (const key of this.#spaceKeysOf(project.id)) {
             if (hidden) this.#hiddenSpaces.add(key);
             else this.#hiddenSpaces.delete(key);
         }
@@ -510,8 +660,8 @@ export class RootStore {
         }
     }
 
-    /** A Space is hidden under its project here and under its ID in the account: it stays hidden when it gets a folder here, and when it is deleted there. */
-    #hiddenKeysOf(projectId: ProjectId): string[] {
+    /** A Space is hidden and placed under its project here and under its ID in the account: that holds when it gets a folder here, and when it is deleted there. */
+    #spaceKeysOf(projectId: ProjectId): string[] {
         const space = this.spaceForUiProject(projectId);
         return [projectId, ...(space ? [JSON.stringify([space.backendId, space.spaceId])] : [])];
     }
@@ -707,6 +857,7 @@ export class RootStore {
                     );
                     this.#keepHidden();
                     this.#checkMissingSpaces(reads);
+                    this.#offerSpaceOrder(reads);
                     if (!this.primarySession) this.retryOfflineEnrolledDaemons(false);
                 }
             })
@@ -1260,6 +1411,7 @@ export class RootStore {
         this.#hasEnrolledFactory = Boolean(createEnrolledTransport);
         this.#storage = storage;
         this.#readHiddenSpaces();
+        this.#spaceOrder = new DeviceOrder(storage, SPACE_ORDER_KEY);
         this.#notify = notify;
         this.#activityEvent = activityEvent;
         this.daemons = new DaemonRegistry(transport, {

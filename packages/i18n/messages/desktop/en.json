@@ -4487,6 +4487,7 @@
     "desktop_space_setup_required": "Set up this Space on this computer first",
     "desktop_space_not_here": "Folders not set up on this computer",
     "desktop_space_id_value": "ID: {id}",
+    "desktop_space_order_failed": "Couldn't save the order of your Spaces",
     "desktop_space_update_failed": "Couldn’t update the Space. Check your access and try again.",
     "desktop_space_move_title": "Move “{name}” to {organization}?",
     "desktop_space_move_message": "People who don’t belong to {organization} lose access, and their devices disconnect from this Space. Tasks and history move with it.",

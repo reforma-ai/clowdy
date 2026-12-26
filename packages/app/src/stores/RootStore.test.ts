@@ -1,4 +1,4 @@
-import { defaultAutopilotPolicy, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
+import { defaultAutopilotPolicy, placeInOrder, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
 import { autorun, runInAction } from 'mobx';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -483,6 +483,230 @@ describe('RootStore', () => {
 
             expect(spaces.map(space => space.name)).toEqual(['Cloud', 'Garden']);
             root.dispose();
+        });
+    });
+
+    describe('the order of the Spaces', () => {
+        /** Site, Shop and Blog of one account: the local Spaces are linked to Site and Shop, Blog has no folder here. `position` is what the account keeps. */
+        async function openAccount({
+            order,
+            answer,
+            linked = ['site', 'shop'],
+            cloudOnly = false,
+        }: {
+            order?: string[];
+            answer?: (order: string[]) => unknown;
+            linked?: string[];
+            cloudOnly?: boolean;
+        }) {
+            const account = { order };
+            const puts: { spaceIds: string[]; onlyIfUnset?: boolean }[] = [];
+            const spaces = () =>
+                ['blog', 'shop', 'site']
+                    .map(id => {
+                        const position = account.order?.indexOf(id) ?? -1;
+                        return { id, teamId: 'personal', name: id, ...(position >= 0 && { position }) };
+                    })
+                    .sort((a, b) => (a.position ?? 99) - (b.position ?? 99));
+            const base = new FixtureTransport();
+            const local = (await base.getRootSnapshot()).projects.filter(project => !project.personal);
+            const membership = { backendId: 'backend_team', url: TEAM_BACKEND.url, machineId: 'm1', pinnedCa: false };
+            const transport = overrideTransport(base, {
+                getBackendWorker: async () => ({
+                    memberships: [membership],
+                    links: linked.map((spaceId, index) => ({
+                        projectId: local[index]!.id,
+                        backendId: 'backend_team',
+                        spaceId,
+                    })),
+                }),
+            });
+            const backends = new Backends();
+            const bridge = mockBackends([TEAM_BACKEND], {
+                'GET /v1/spaces': () => ok(spaces()),
+                'PUT /v1/space-order': req => {
+                    const body = req.body as { spaceIds: string[]; onlyIfUnset?: boolean };
+                    puts.push(body);
+                    const refused = answer?.(body.spaceIds);
+                    if (refused) return refused as ReturnType<typeof ok>;
+                    const all = spaces().map(space => space.id);
+                    account.order = body.onlyIfUnset
+                        ? [...body.spaceIds, ...all.filter(id => !body.spaceIds.includes(id))]
+                        : placeInOrder(all, body.spaceIds);
+                    return ok(spaces());
+                },
+            });
+            await backends.start(bridge, cloudOnly ? undefined : transport).loaded;
+            const root = new RootStore(cloudOnly ? createUnavailableTransport() : transport, {
+                storage: memoryStorage(),
+                backends,
+                cloudOnly,
+            });
+            await root.load();
+            if (!cloudOnly) await backends.refreshWorker();
+            await root.refreshSharedSpaces(true);
+            const idOf = (space: string) =>
+                root.navigationProjects.find(project => root.spaceForUiProject(project.id)?.spaceId === space)!.id;
+            const names = () =>
+                root.navigationProjects
+                    .filter(project => !project.personal)
+                    .map(project => root.spaceForUiProject(project.id)?.spaceId ?? project.name);
+            return { root, account, puts, idOf, names };
+        }
+
+        it('is the one of the account, with and without folders here', async () => {
+            const { root, puts, names } = await openAccount({ order: ['blog', 'site', 'shop'] });
+
+            expect(names()).toEqual(['blog', 'site', 'shop']);
+            expect(root.navigationProjects[0]!.personal).toBe(true);
+            expect(puts).toEqual([]);
+            root.dispose();
+        });
+
+        it('is saved in the account when it is changed, and shows at once', async () => {
+            const { root, account, idOf, names } = await openAccount({ order: ['blog', 'site', 'shop'] });
+
+            const saving = root.reorderSpaces(['shop', 'blog', 'site'].map(idOf));
+            expect(names()).toEqual(['shop', 'blog', 'site']);
+
+            expect(await saving).toBeUndefined();
+            expect(account.order).toEqual(['shop', 'blog', 'site']);
+            await root.refreshSharedSpaces(true);
+            expect(names()).toEqual(['shop', 'blog', 'site']);
+            root.dispose();
+        });
+
+        it('goes back when the account cannot save it', async () => {
+            const { root, idOf, names } = await openAccount({
+                order: ['blog', 'site', 'shop'],
+                answer: () => {
+                    throw new Error('offline');
+                },
+            });
+
+            expect(await root.reorderSpaces(['shop', 'blog', 'site'].map(idOf))).toBeTruthy();
+            await settle();
+
+            expect(names()).toEqual(['blog', 'site', 'shop']);
+            root.dispose();
+        });
+
+        it('is saved from the web, where there is no computer to tell', async () => {
+            const { root, account, idOf, names } = await openAccount({
+                order: ['blog', 'site', 'shop'],
+                linked: [],
+                cloudOnly: true,
+            });
+
+            expect(await root.reorderSpaces(['shop', 'blog', 'site'].map(idOf))).toBeUndefined();
+
+            expect(account.order).toEqual(['shop', 'blog', 'site']);
+            expect(names()).toEqual(['shop', 'blog', 'site']);
+            root.dispose();
+        });
+
+        it('shows the last order asked for, whatever a read or an earlier save says', async () => {
+            let refuse = (_: unknown) => {};
+            const { root, account, puts, idOf, names } = await openAccount({
+                order: ['blog', 'site', 'shop'],
+                answer: () =>
+                    puts.length === 1
+                        ? new Promise((_, reject) => {
+                              refuse = reject;
+                          })
+                        : undefined,
+            });
+
+            const first = root.reorderSpaces(['shop', 'blog', 'site'].map(idOf));
+            await root.refreshSharedSpaces(true);
+            expect(names()).toEqual(['shop', 'blog', 'site']);
+            const second = root.reorderSpaces(['shop', 'site', 'blog'].map(idOf));
+            await settle();
+            expect(puts).toHaveLength(1);
+            refuse(new Error('offline'));
+
+            expect(await first).toBeTruthy();
+            expect(names()).toEqual(['shop', 'site', 'blog']);
+            expect(await second).toBeUndefined();
+            expect(account.order).toEqual(['shop', 'site', 'blog']);
+            expect(names()).toEqual(['shop', 'site', 'blog']);
+            root.dispose();
+        });
+
+        it('is kept on this device while the backend is too old to keep one', async () => {
+            const { root, idOf, names } = await openAccount({
+                answer: () => ({ ok: false, status: 404, error: 'not_found' }),
+            });
+
+            expect(await root.reorderSpaces(['shop', 'blog', 'site'].map(idOf))).toBeUndefined();
+            await root.refreshSharedSpaces(true);
+
+            expect(names()).toEqual(['shop', 'blog', 'site']);
+            root.dispose();
+        });
+
+        it('keeps a Space that is only here between the ones it was put between', async () => {
+            const { root, puts, idOf, names } = await openAccount({
+                order: ['shop', 'blog', 'site'],
+                linked: ['site'],
+            });
+            const here = root.projects.find(project => !project.personal && !root.spaceForUiProject(project.id))!;
+
+            await root.reorderSpaces([idOf('blog'), here.id, idOf('site'), idOf('shop')]);
+            await root.refreshSharedSpaces(true);
+
+            expect(names()).toEqual(['blog', here.name, 'site', 'shop']);
+            expect(puts).toEqual([{ spaceIds: ['blog', 'site', 'shop'] }]);
+            root.dispose();
+        });
+
+        it('moves a Space that is only here while the account is out of reach', async () => {
+            const { root, puts, idOf, names } = await openAccount({
+                order: ['shop', 'blog', 'site'],
+                linked: ['site'],
+                answer: () => {
+                    throw new Error('offline');
+                },
+            });
+            const here = root.projects.find(project => !project.personal && !root.spaceForUiProject(project.id))!;
+
+            expect(await root.reorderSpaces([idOf('shop'), here.id, idOf('blog'), idOf('site')])).toBeUndefined();
+
+            expect(names()).toEqual(['shop', here.name, 'blog', 'site']);
+            expect(puts).toEqual([]);
+            root.dispose();
+        });
+
+        it('is offered again after the account was out of reach', async () => {
+            let offline = true;
+            const { root, puts, names } = await openAccount({
+                answer: () => {
+                    if (offline) throw new Error('offline');
+                },
+            });
+            await settle();
+            offline = false;
+            await root.refreshSharedSpaces(true);
+            await settle();
+
+            expect(puts).toHaveLength(2);
+            expect(names()).toEqual(['site', 'shop', 'blog']);
+            root.dispose();
+        });
+
+        it('is offered to an account that has none by a device with several of its Spaces, once', async () => {
+            const { root, puts, names } = await openAccount({});
+            await settle();
+            await root.refreshSharedSpaces(true);
+
+            expect(puts).toEqual([{ spaceIds: ['site', 'shop'], onlyIfUnset: true }]);
+            expect(names()).toEqual(['site', 'shop', 'blog']);
+            root.dispose();
+
+            const fresh = await openAccount({ linked: ['site'] });
+            await settle();
+            expect(fresh.puts).toEqual([]);
+            fresh.root.dispose();
         });
     });
 
