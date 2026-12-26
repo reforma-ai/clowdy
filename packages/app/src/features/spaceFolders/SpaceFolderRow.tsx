@@ -245,11 +245,11 @@ export const SpaceFolderAction = observer(function SpaceFolderAction({
             <Button
                 variant="ghost"
                 size="sm"
-                aria-label={`${m.desktop_space_folders_clone_from_git()}: ${name}`}
+                aria-label={`${m.desktop_space_folders_clone_again()}: ${name}`}
                 isDisabled={isDisabled}
                 onPress={onCloneFromGit}
             >
-                {m.desktop_space_folders_clone_from_git()}
+                {m.desktop_space_folders_clone_again()}
             </Button>
         );
     return (

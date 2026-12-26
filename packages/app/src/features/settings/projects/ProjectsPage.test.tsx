@@ -765,8 +765,8 @@ describe('ProjectsPage project', () => {
         );
 
         expect(rows().map(item => item.textContent)).toEqual([
-            'clowdyNot found: ~/clowdyClone from Git…',
-            'car-rental-apiNot found: ~/car-rental-apiClone from Git…',
+            'clowdyNot found: ~/clowdyClone again',
+            'car-rental-apiNot found: ~/car-rental-apiClone again',
             'notes~/notes',
         ]);
     });
@@ -844,8 +844,8 @@ describe('ProjectsPage, a folder that is gone', () => {
             withFolders(FIXTURE_EMPTY_PROJECT_ID, path)
         );
         const sync = vi.spyOn(store, 'syncProjectFolders');
-        const cloneName = 'Clone from Git…: car-rental-api';
-        expect(container.querySelectorAll('button[aria-label^="Clone from Git…"]')).toHaveLength(1);
+        const cloneName = 'Clone again: car-rental-api';
+        expect(container.querySelectorAll('button[aria-label^="Clone again"]')).toHaveLength(1);
 
         await click(button(cloneName));
         await vi.waitFor(() => expect(document.querySelector('input[aria-label="Repository URL"]')).not.toBeNull());
@@ -862,7 +862,7 @@ describe('ProjectsPage, a folder that is gone', () => {
         await vi.waitFor(() => expect(submit().disabled).toBe(false));
         await click(submit());
 
-        await vi.waitFor(() => expect(container.querySelector('button[aria-label^="Clone from Git…"]')).toBeNull());
+        await vi.waitFor(() => expect(container.querySelector('button[aria-label^="Clone again"]')).toBeNull());
         expect(cloneGit.mock.calls[0]![0]).toEqual({ url, path });
         await vi.waitFor(() =>
             expect(rows().map(item => item.textContent)).toEqual([
