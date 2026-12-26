@@ -33,7 +33,7 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
         completed > 0 && completed === plan.steps.length ? m.desktop_conversation_work_progress_all_set() : title;
 
     return (
-        <ComposerBanner className={styles.workProgress} role="group" aria-label={title}>
+        <ComposerBanner role="group" aria-label={title}>
             <Collapsible as="Fragment" open={expanded} onOpenChange={setExpanded}>
                 {({ state }) => (
                     <>

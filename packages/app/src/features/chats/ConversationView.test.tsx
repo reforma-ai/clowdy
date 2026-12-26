@@ -237,9 +237,12 @@ describe('ConversationView, the live line', () => {
         expect(working()).not.toBeNull();
 
         await draw({ run: { ...run, workPlan: { steps: [first, second] } }, stream });
+        const checklist = group();
+        const banners = container.querySelector('[data-testid="banners"]');
         const composer = container.querySelector('[data-testid="bottom"]');
-        expect(composer && group()?.compareDocumentPosition(composer)).toBe(Node.DOCUMENT_POSITION_PRECEDING);
-        const toggle = group()?.querySelector<HTMLButtonElement>('button[aria-expanded]');
+        expect(banners?.nextElementSibling).toBe(checklist);
+        expect(composer && checklist?.compareDocumentPosition(composer)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+        const toggle = checklist?.querySelector<HTMLButtonElement>('button[aria-expanded]');
         expect(toggle?.getAttribute('aria-expanded')).toBe('false');
         expect(toggle?.textContent).toContain(first.title);
         expect(working()).toBeNull();
