@@ -4495,5 +4495,21 @@
     "desktop_space_move_confirm": "Mover Space",
     "desktop_space_organization_description": "Mueve este Space y sus tareas a otra organización que administras",
     "desktop_space_folders_add_interrupted": "No se pudo añadir la carpeta: cambió el Space o tu conexión. Añádela de nuevo.",
-    "desktop_space_folders_empty_member": "Aún no hay carpetas. Pide a un administrador de la organización que añada una."
+    "desktop_space_folders_empty_member": "Aún no hay carpetas. Pide a un administrador de la organización que añada una.",
+    "desktop_space_delete": "Eliminar Space",
+    "desktop_space_delete_description": "Borra el Space con sus tareas, adjuntos, notas y ajustes para todos sus miembros. Los chats y los archivos se quedan en cada dispositivo.",
+    "desktop_space_delete_title": "¿Eliminar {name}?",
+    "desktop_space_delete_message": "El Space se borra para todos sus miembros, con todas sus tareas, adjuntos, notas y ajustes. No se puede deshacer. Los chats y los archivos se quedan en los dispositivos donde están.",
+    "desktop_space_deleted": "{name} se eliminó",
+    "desktop_space_deleted_kept_here": "{name} se eliminó. Sus chats y archivos siguen en este dispositivo.",
+    "desktop_space_delete_failed": "No se pudo eliminar el Space",
+    "desktop_space_delete_unknown": "El Space ya no existe, o su servidor necesita una actualización para eliminarlo",
+    "desktop_space_show_here": "Mostrar en este dispositivo",
+    "desktop_space_show_here_description": "Desactívalo para quitar el Space de la barra lateral y los menús aquí. No se elimina nada y los demás dispositivos no cambian.",
+    "desktop_space_hide_here": "Ocultar en este dispositivo",
+    "desktop_space_hidden": "Oculto",
+    "desktop_space_hidden_notice": "{name} está oculto en este dispositivo. Puedes volver a mostrarlo en Ajustes, Spaces.",
+    "desktop_space_only_here": "Solo en este dispositivo",
+    "desktop_space_only_here_description": "El Space solo está en este dispositivo. No tiene tareas ni comparte nada hasta que lo conectes.",
+    "desktop_space_only_here_tasks": "Este Space solo está en este dispositivo. Conéctalo en sus ajustes para usar tareas."
 }

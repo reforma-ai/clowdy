@@ -1,10 +1,11 @@
 import { MenuItem } from '@clowdy/components/List';
 import { Popover, type PopoverProps } from '@clowdy/components/Popover';
 import * as m from '@clowdy/i18n/messages';
-import { AddFolder, Archive, Settings, WorktreeFolder } from '@clowdy/icons/14';
+import { AddFolder, Archive, EyeOff, Settings, WorktreeFolder } from '@clowdy/icons/14';
 import { useRef } from 'react';
 
 import { ProjectProvider, useRootStore } from '../../stores';
+import { hideSpace } from '../settings/projects/projectActions';
 import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog';
 import { spaceFolderSetupConnection } from '../spaceFolders/SpaceFolders';
 import { ArchiveList } from './ArchiveButton';
@@ -20,7 +21,7 @@ export function archivedChatsOf(projectState: ProjectState): (Chat & { archivedA
     );
 }
 
-/** The four space-level actions shared by the Space menu and the Space switcher context menu. */
+/** The space-level actions shared by the Space menu and the Space switcher context menu. */
 export function SpaceMenuItems({
     project,
     shared = false,
@@ -68,6 +69,14 @@ export function SpaceMenuItems({
                     text={m.desktop_settings_copy_archived_chats()}
                     icon={<Archive />}
                     onAction={onArchive}
+                />
+            )}
+            {!project.personal && (
+                <MenuItem
+                    id="hide"
+                    text={m.desktop_space_hide_here()}
+                    icon={<EyeOff />}
+                    onAction={() => hideSpace(root, project)}
                 />
             )}
         </>

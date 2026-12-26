@@ -293,14 +293,8 @@ export async function selectAuthorizedSpace(
     }
 }
 
-interface UnusedSpace {
-    spaceId: string;
-    /** Whether it was archived. One that could not be stayed on the account's list, where anyone may have started to use it. */
-    archived: boolean;
-}
-
-/** The Space a connection made for a project that then could not be added, kept for the next one, so that trying again never makes a second. */
-const unusedSpaces = new WeakMap<Backends, Map<string, UnusedSpace>>();
+/** The Space (its ID) a connection made for a project that then could not be added, and could not be deleted either: the next project takes it, so that trying again never makes a second. */
+const unusedSpaces = new WeakMap<Backends, Map<string, string>>();
 
 const accountKey = (connection: BackendConnection) =>
     JSON.stringify([connection.id, connection.backendId, connection.user?.id]);
@@ -308,12 +302,12 @@ const accountKey = (connection: BackendConnection) =>
 const isLinkedHere = (store: Backends, backendId: string | null, spaceId: string) =>
     store.worker.links.some(link => link.backendId === backendId && link.spaceId === spaceId);
 
-/** Whether nobody took up the Space since it was left: no project here is linked to it, and it is still archived or, when it never was, still empty. */
+/** Whether nobody took up the Space since it was left: no project here is linked to it, and it is still empty. */
 async function isStillUnused(
     store: Backends,
     connection: BackendConnection,
     teamId: string,
-    { spaceId, archived }: UnusedSpace
+    spaceId: string
 ): Promise<boolean> {
     await store.refreshWorker();
     if (store.workerFailed) throw new Error(m.desktop_the_daemon_cannot_be_reached());
@@ -322,15 +316,14 @@ async function isStillUnused(
     const path = `/v1/spaces/${encodeURIComponent(spaceId)}`;
     const space = await store.request<BackendSpace>(connection.id, 'GET', path);
     if (space.teamId !== teamId) return false;
-    if (space.archivedAt != null) return true;
-    // It was archived and somebody restored it.
-    if (archived) return false;
 
-    const [folders, { revision }] = await Promise.all([
+    // Notes do not advance the revision.
+    const [folders, { revision }, { notes }] = await Promise.all([
         store.request<unknown[]>(connection.id, 'GET', `${path}/folders`),
         store.request<{ revision: number }>(connection.id, 'GET', `${path}/revision`),
+        store.request<{ notes: unknown[] }>(connection.id, 'GET', `${path}/memory`),
     ]);
-    return folders.length === 0 && revision === 0;
+    return folders.length === 0 && revision === 0 && notes.length === 0;
 }
 
 /** Makes a Space, or takes the one an earlier attempt left, while nobody uses it. */
@@ -351,8 +344,8 @@ async function makeSpace(
                 return await store.request<BackendSpace>(
                     connection.id,
                     'PATCH',
-                    `/v1/spaces/${encodeURIComponent(unused.spaceId)}`,
-                    { name, archived: false }
+                    `/v1/spaces/${encodeURIComponent(unused)}`,
+                    { name }
                 );
         } catch (error) {
             // Refused: it is gone, or no longer this account's to change. Otherwise nothing is known about it: the next try asks again.
@@ -367,9 +360,8 @@ async function makeSpace(
 }
 
 /**
- * Takes a Space just made off the list of the account, when the project it was made for was not added. A backend keeps every Space, so it is archived, and the next
- * Space made on the connection is this one again. One that this computer did link after all, its answer lost on the way, stays. Never fails: what went wrong before
- * it is what the person is told.
+ * Deletes a Space just made, when the project it was made for was not added. One that this computer did link after all, its answer lost on the way, stays. Never fails:
+ * what went wrong before it is what the person is told, and a Space that could not be deleted is the next one made on the connection.
  */
 export async function discardSpace(
     store: Backends,
@@ -382,18 +374,17 @@ export async function discardSpace(
     if (!store.workerFailed && isLinkedHere(store, backendId, spaceId)) return;
 
     // While the links cannot be read the project may be there, so the Space is only remembered: the next try finds out.
-    const archived =
+    const deleted =
         !store.workerFailed &&
-        (await store
-            .request(connection.id, 'PATCH', `/v1/spaces/${encodeURIComponent(spaceId)}`, { archived: true })
-            .then(
-                () => true,
-                () => false
-            ));
+        (await store.request(connection.id, 'DELETE', `/v1/spaces/${encodeURIComponent(spaceId)}`).then(
+            () => true,
+            () => false
+        ));
+    if (deleted) return;
 
-    const spaces = unusedSpaces.get(store) ?? new Map<string, UnusedSpace>();
+    const spaces = unusedSpaces.get(store) ?? new Map<string, string>();
     unusedSpaces.set(store, spaces);
-    spaces.set(accountKey(connection), { spaceId, archived });
+    spaces.set(accountKey(connection), spaceId);
 }
 
 /** Provisions a Space on a connected backend. */

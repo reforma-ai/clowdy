@@ -4493,5 +4493,21 @@
     "desktop_space_move_confirm": "Move Space",
     "desktop_space_organization_description": "Move this Space and its tasks to another organization you administer",
     "desktop_space_folders_add_interrupted": "Couldn’t add the folder: the Space or your connection changed. Add it again.",
-    "desktop_space_folders_empty_member": "No folders yet. Ask an organization administrator to add one."
+    "desktop_space_folders_empty_member": "No folders yet. Ask an organization administrator to add one.",
+    "desktop_space_delete": "Delete Space",
+    "desktop_space_delete_description": "Erases the Space with its tasks, attachments, notes and settings for everyone in it. Chats and files stay on each device.",
+    "desktop_space_delete_title": "Delete {name}?",
+    "desktop_space_delete_message": "The Space is erased for everyone in it, with all its tasks, attachments, notes and settings. This can't be undone. Chats and files stay on the devices they are on.",
+    "desktop_space_deleted": "{name} was deleted",
+    "desktop_space_deleted_kept_here": "{name} was deleted. Its chats and files are still on this device.",
+    "desktop_space_delete_failed": "Couldn't delete the Space",
+    "desktop_space_delete_unknown": "The Space is already gone, or its server needs an update to delete it",
+    "desktop_space_show_here": "Show on this device",
+    "desktop_space_show_here_description": "Turn this off to keep the Space out of the sidebar and menus here. Nothing is deleted, and other devices don't change.",
+    "desktop_space_hide_here": "Hide on this device",
+    "desktop_space_hidden": "Hidden",
+    "desktop_space_hidden_notice": "{name} is hidden on this device. You can show it again in Settings, Spaces.",
+    "desktop_space_only_here": "Only on this device",
+    "desktop_space_only_here_description": "The Space is only on this device. It has no tasks and shares nothing until you connect it.",
+    "desktop_space_only_here_tasks": "This Space is only on this device. Connect it in its settings to use tasks."
 }

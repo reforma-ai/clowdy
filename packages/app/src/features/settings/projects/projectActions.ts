@@ -10,6 +10,7 @@ import { PlaceTransportProvider } from '../../../daemon/usePlaceTransport';
 import { displayError } from '../../../shared/i18nDaemon';
 import { PathText } from '../../../shared/PathText';
 import { isConnected } from '../../backends/backendsView';
+import { spaceSyncStatus } from '../../backends/SpaceBackendSection';
 import { perform } from '../../chats/commands';
 import { nativeFolderDialog } from '../../remote/useRemoteMode';
 import { newMainMessage, removalMessage } from './projectView';
@@ -30,6 +31,21 @@ export function openProject(root: Pick<RootStore, 'selectProject' | 'ui'>, proje
     runInAction(() => {
         root.selectProject(project.id);
         root.ui.closeSettings();
+    });
+}
+
+/** Whether the Space is in no account: it was never connected, or it was deleted there. Only such a Space is removed from this device. */
+export function isOnlyHere(root: Pick<RootStore, 'backends'>, project: Pick<Project, 'id'>): boolean {
+    const { backends } = root;
+    return !backends?.available || (backends.workerStatus === 'ready' && !spaceSyncStatus(backends, project.id).link);
+}
+
+/** Hides the Space on this device, and says where it is shown again. */
+export function hideSpace(root: Pick<RootStore, 'setSpaceHidden'>, project: Project): void {
+    root.setSpaceHidden(project, true);
+    toast.info({
+        message: m.desktop_space_hidden_notice({ name: project.name }),
+        action: { label: m.desktop_conversation_undo(), onPress: () => root.setSpaceHidden(project, false) },
     });
 }
 

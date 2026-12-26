@@ -64,7 +64,9 @@ export function ProjectSelect() {
     const project = useProjectState();
     const [isOpen, setIsOpen] = useState(false);
     const cardRow = useProjectRow(isOpen);
-    const shared = root.sharedSpaces;
+    const hasManyAccounts = new Set(root.sharedSpaces.map(item => item.connection.id)).size > 1;
+    const isShown = (id: string) => root.shownProjects.some(project => project.id === id);
+    const shared = root.sharedSpaces.filter(item => isShown(keyOf(item)));
     useEffect(() => {
         if (isOpen) void root.refreshSharedSpaces();
     }, [isOpen, root]);
@@ -72,7 +74,7 @@ export function ProjectSelect() {
     const held = useRef(false);
     const selected = project.project;
     const personal = root.projects.find(project => project.personal);
-    const own = root.projects.filter(project => !project.personal);
+    const own = root.projects.filter(project => !project.personal && isShown(project.id));
     const cardProject = root.projects.find(project => project.id === cardRow?.dataset.projectRow);
     const spaceActivity = (project: Project) =>
         root.activity.status === 'ready'
@@ -176,7 +178,8 @@ export function ProjectSelect() {
                                 key={keyOf(item)}
                                 id={keyOf(item)}
                                 text={item.space.name}
-                                description={connectionName(item.connection)}
+                                // Two accounts can have a Space of the same name: only then does it say whose it is.
+                                description={hasManyAccounts ? connectionName(item.connection) : undefined}
                                 icon={<Folder />}
                             />
                         ))}

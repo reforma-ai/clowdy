@@ -145,6 +145,7 @@ export const WAKE_DEBOUNCE_MS = 5000;
 export type WakeReason = 'resume' | 'online' | 'visible';
 const SELECTED_PROJECT_KEY = 'clowdy:selected-project';
 const SELECTED_ORG_PREFIX = 'clowdy:selected-organization:';
+const HIDDEN_SPACES_KEY = 'clowdy:hidden-spaces';
 
 export type RootPhase = 'loading' | 'ready' | 'unreachable';
 export type SyncStatus = 'connected' | 'reconnecting';
@@ -429,6 +430,10 @@ export class RootStore {
     #refreshNeedShared = false;
     /** The last good shared-space read of each remote connection, kept while a connection is only unreachable. */
     #sharedReads = new Map<string, SharedConnectionRead>();
+    /** The Spaces hidden on this device (`#hiddenKeysOf`). */
+    readonly #hiddenSpaces = observable.set<string>();
+    /** The linked Spaces the last read of the account missed, which this computer was asked to check. */
+    #missingSpaces = '';
     /** The navigation Project of each shared Space, kept while its name stays so its identity is stable across polls. */
     readonly #sharedProjects = new Map<string, Project>();
 
@@ -460,6 +465,55 @@ export class RootStore {
             return Boolean(activeOrg?.personal) || !this.organizations.some(org => org.personal);
         });
         return [...scopedLocal, ...shared];
+    }
+
+    /** The Spaces the window lists: without those hidden on this device, except the one that is open. */
+    get shownProjects(): Project[] {
+        const shown = this.navigationProjects.filter(
+            project => project.id === this.selectedProjectId || !this.isSpaceHidden(project)
+        );
+        return shown.length > 0 ? shown : this.navigationProjects;
+    }
+
+    isSpaceHidden(project: Pick<Project, 'id' | 'personal'>): boolean {
+        return !project.personal && this.#hiddenKeysOf(project.id).some(key => this.#hiddenSpaces.has(key));
+    }
+
+    /** Keeps the Space out of the lists on this device, or puts it back. Leaves a Space that is open for another one. */
+    setSpaceHidden(project: Pick<Project, 'id' | 'personal'>, hidden: boolean): void {
+        if (project.personal) return;
+        this.#readHiddenSpaces();
+        for (const key of this.#hiddenKeysOf(project.id)) {
+            if (hidden) this.#hiddenSpaces.add(key);
+            else this.#hiddenSpaces.delete(key);
+        }
+        writeStored(this.#storage, HIDDEN_SPACES_KEY, [...this.#hiddenSpaces]);
+        if (!hidden || this.selectedProjectId !== project.id) return;
+        const next =
+            this.navigationProjects.find(other => other.id !== project.id && !this.isSpaceHidden(other)) ??
+            this.projects.find(other => other.personal);
+        if (next) this.selectProject(next.id);
+    }
+
+    /** Another window may have hidden a Space since this one started. */
+    #readHiddenSpaces(): void {
+        const stored = readStored(this.#storage, HIDDEN_SPACES_KEY);
+        if (Array.isArray(stored)) this.#hiddenSpaces.replace(stored.filter(key => typeof key === 'string'));
+    }
+
+    /** A Space hidden before it had a folder here is hidden under its project too, which is what is left once the Space is deleted. */
+    #keepHidden(): void {
+        for (const { projectId } of this.#backends?.worker.links ?? []) {
+            if (this.#hiddenSpaces.has(projectId)) continue;
+            const project = this.projects.find(({ id }) => id === projectId);
+            if (project && this.isSpaceHidden(project)) this.setSpaceHidden(project, true);
+        }
+    }
+
+    /** A Space is hidden under its project here and under its ID in the account: it stays hidden when it gets a folder here, and when it is deleted there. */
+    #hiddenKeysOf(projectId: ProjectId): string[] {
+        const space = this.spaceForUiProject(projectId);
+        return [projectId, ...(space ? [JSON.stringify([space.backendId, space.spaceId])] : [])];
     }
 
     setWorktreeStart(value: WorktreeStart, expectedRevision?: number): void {
@@ -651,6 +705,8 @@ export class RootStore {
                             invitationConnections,
                         })
                     );
+                    this.#keepHidden();
+                    this.#checkMissingSpaces(reads);
                     if (!this.primarySession) this.retryOfflineEnrolledDaemons(false);
                 }
             })
@@ -665,6 +721,23 @@ export class RootStore {
             });
         this.#sharedReading = pending;
         return pending;
+    }
+
+    /** A Space linked here that its account no longer lists was deleted, or is out of reach: this computer finds out which, once for each set of them. */
+    #checkMissingSpaces(reads: ReadonlyMap<string, SharedConnectionRead>): void {
+        const missing = (this.#backends?.worker.links ?? [])
+            .filter(link =>
+                [...reads.values()].some(
+                    ({ connection, rawSpaces }) =>
+                        connection.backendId === link.backendId && !rawSpaces.some(space => space.id === link.spaceId)
+                )
+            )
+            .map(link => `${link.backendId}:${link.spaceId}`)
+            .sort()
+            .join();
+        if (missing === this.#missingSpaces) return;
+        this.#missingSpaces = missing;
+        if (missing) void this.#backends?.verifyLinks();
     }
 
     /** Debounces every automatic directory and shared-Space trigger into one read at a time. */
@@ -927,7 +1000,7 @@ export class RootStore {
                 return;
             }
             this.selectedProjectId = null;
-            const first = this.navigationProjects[0];
+            const first = this.shownProjects[0];
             if (first) this.selectProject(first.id, { instant: true });
         } else if (
             this.phase === 'ready' &&
@@ -938,7 +1011,8 @@ export class RootStore {
         ) {
             const stored = readSelectedProject(this.#storage);
             const restored = stored && this.sharedSpaces.find(choice => keyOf(choice) === stored.projectId);
-            this.selectProject(keyOf(restored ?? this.sharedSpaces[0]), { instant: true });
+            const shown = this.sharedSpaces.find(choice => !this.isSpaceHidden(this.sharedProject(choice)));
+            this.selectProject(keyOf(restored ?? shown ?? this.sharedSpaces[0]), { instant: true });
         }
     }
 
@@ -956,12 +1030,12 @@ export class RootStore {
         ) {
             this.selectedProjectId = null;
             this.#pendingSelection = null;
-            const first = this.navigationProjects[0];
+            const first = this.shownProjects[0];
             if (first) this.selectProject(first.id, { instant: true });
         }
     }
 
-    /** Records directory Spaces (including archived ones) so their uploaded icons resolve cleanly in Settings. */
+    /** Records directory Spaces so their uploaded icons resolve cleanly in Settings. */
     recordDirectorySpaces(backendId: string, spaces: readonly BackendSpace[]): void {
         if (!backendId) return;
         for (const space of spaces) {
@@ -1185,6 +1259,7 @@ export class RootStore {
         this.#backends = backends;
         this.#hasEnrolledFactory = Boolean(createEnrolledTransport);
         this.#storage = storage;
+        this.#readHiddenSpaces();
         this.#notify = notify;
         this.#activityEvent = activityEvent;
         this.daemons = new DaemonRegistry(transport, {
@@ -1921,7 +1996,8 @@ export class RootStore {
     clearPendingSelection(): void {
         this.#pendingSelection = null;
         this.selectedProjectId = null;
-        const next = this.projects.find(project => !project.personal) ?? this.navigationProjects[0];
+        const next =
+            this.projects.find(project => !project.personal && !this.isSpaceHidden(project)) ?? this.shownProjects[0];
         if (next) this.selectProject(next.id, { instant: true });
     }
 
@@ -2901,7 +2977,7 @@ export class RootStore {
             if (!hasPendingRemote && !this.selectedProjectId) {
                 const first =
                     (stored && this.navigationProjects.find(project => project.id === stored.projectId)) ??
-                    this.navigationProjects[0];
+                    this.shownProjects[0];
                 if (first) this.selectProject(first.id);
             }
             return;
@@ -2958,7 +3034,7 @@ export class RootStore {
             // Nothing remembered: the first project of the person's own, and the personal space when there is none.
             const first =
                 (stored && this.projects.find(project => project.id === stored.projectId)) ??
-                this.projects.find(project => !project.personal) ??
+                this.projects.find(project => !project.personal && !this.isSpaceHidden(project)) ??
                 this.projects[0];
 
             if (first) this.selectProject(first.id);

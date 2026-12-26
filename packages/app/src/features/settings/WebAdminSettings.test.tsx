@@ -169,7 +169,6 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
                           const payload = body as {
                               spaceId: string;
                               name?: string;
-                              archived?: boolean;
                               targetTeamId?: string;
                           };
                           spacesState = spacesState.map(space =>
@@ -178,13 +177,15 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
                                         ...space,
                                         ...(payload.name ? { name: payload.name } : {}),
                                         ...(payload.targetTeamId ? { teamId: payload.targetTeamId } : {}),
-                                        ...(payload.archived !== undefined
-                                            ? { archivedAt: payload.archived ? Date.now() : undefined }
-                                            : {}),
                                     }
                                   : space
                           );
                           return { ok: true };
+                      }
+                      if (path === 'spaces/delete' && body) {
+                          const { spaceId } = body as { spaceId: string };
+                          spacesState = spacesState.filter(space => space.id !== spaceId);
+                          return { spaceId };
                       }
                       if (path.startsWith('ai-members?')) return aiMembers;
                       if (path === 'ai-members' && body) {
@@ -543,7 +544,6 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         spacesState = [
             { id: 'spc_personal', teamId: 'org_1', name: 'Personal', createdAt: 1, personal: true },
             { id: 'spc_reforma', teamId: 'org_1', name: 'Reforma', createdAt: 2 },
-            { id: 'spc_old', teamId: 'org_1', name: 'Legacy', createdAt: 3, archivedAt: 1234 },
         ];
         await root.refreshSharedSpaces(true);
 
@@ -563,13 +563,11 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
             await flush();
             await flush();
         });
-        expect(container.textContent).toContain('Show archived');
 
         const spaceRow = (name: string) =>
             [...container.querySelectorAll<HTMLElement>('[data-project-id]')].find(row =>
                 row.textContent?.startsWith(name)
             );
-        expect(spaceRow('Legacy')).toBeUndefined();
         const configureReforma = spaceRow('Reforma');
         await act(async () => {
             configureReforma!.click();
@@ -580,14 +578,34 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         // One page: every section once.
         await vi.waitFor(() => expect(rowTitles()).toContain(m.desktop_settings_copy_ai_members()));
         expect(rowTitles()).toEqual([...new Set(rowTitles())]);
-        expect(container.textContent).toContain(m.web_archive_space());
         // It has no project on a computer to remove.
         expect(container.textContent).not.toContain(m.desktop_settings_copy_remove_space());
 
+        // It is deleted only once its name is typed.
+        const button = (scope: ParentNode) =>
+            [...scope.querySelectorAll<HTMLButtonElement>('button')].find(
+                candidate => candidate.textContent?.trim() === m.desktop_space_delete()
+            )!;
         await act(async () => {
-            root.ui.setSettingsProject(null);
+            button(container).click();
+            await new Promise(resolve => setTimeout(resolve, 120));
+        });
+        const dialog = document.querySelector('[role="alertdialog"]')!;
+        const field = dialog.querySelector('input')!;
+        expect(button(dialog).disabled).toBe(true);
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'Reforma');
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        expect(button(dialog).disabled).toBe(false);
+        await act(async () => {
+            button(dialog).click();
+            await flush();
             await flush();
         });
+        expect(spacesState.map(space => space.id)).toEqual(['spc_personal']);
+        expect(root.ui.settingsProjectId).toBeNull();
+        await vi.waitFor(() => expect(spaceRow('Reforma')).toBeUndefined());
 
         const openPersonal = spaceRow('Personal');
         await act(async () => {

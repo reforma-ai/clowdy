@@ -207,6 +207,8 @@ export interface Transport {
     readonly capabilities?: TransportCapabilities;
     /** Whether this transport talks to the daemon running on this computer (false for SSH and enrolled remote daemons). Defaults to true when omitted. */
     readonly isLocal?: boolean;
+    /** The transport keeps tasks of its own for a Space that is in no account. Only the sample data does: real tasks live on a backend. */
+    readonly hasLocalTasks?: boolean;
     /** Optional diagnostics for a live HTTP connection. */
     subscribeCommunication?: (listener: (status: CommunicationStatus) => void) => () => void;
     /** Reconnects dropped sockets and probes active ones after sleep or a network change. */
@@ -741,6 +743,8 @@ export interface Transport {
     /** Gives every folder of the Space a place there: the checkout it finds, else an empty folder. Looking for them takes seconds. */
     placeSpaceFolders: (request: WorkerSpaceFolderPlaceRequest) => Promise<WorkerSpaceFolderPlaceResult>;
     getBackendWorker: () => Promise<WorkerBackendState>;
+    /** Asks each linked backend whether its Space is still there, and lets go of the deleted ones: their projects go on as local Spaces. */
+    verifyBackendWorkerLinks: () => Promise<WorkerBackendState>;
     /** Reads pending client confirmation requests from this computer's saved enrollment. */
     listPhysicalClientTrustRequests: (backendId: string) => Promise<WorkerPhysicalClientTrustRequests>;
     /** Issues and displays a confirmation code from this computer's saved enrollment. */

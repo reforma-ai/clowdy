@@ -4645,5 +4645,21 @@
     "desktop_space_move_confirm": "Перенести Space",
     "desktop_space_organization_description": "Перенести этот Space и его задачи в другую организацию, которой вы управляете",
     "desktop_space_folders_add_interrupted": "Не удалось добавить папку: изменился Space или подключение. Добавьте её ещё раз.",
-    "desktop_space_folders_empty_member": "Папок пока нет. Попросите администратора организации добавить первую."
+    "desktop_space_folders_empty_member": "Папок пока нет. Попросите администратора организации добавить первую.",
+    "desktop_space_delete": "Удалить Space",
+    "desktop_space_delete_description": "Стирает Space с задачами, вложениями, заметками и настройками у всех участников. Чаты и файлы остаются на устройствах.",
+    "desktop_space_delete_title": "Удалить {name}?",
+    "desktop_space_delete_message": "Space сотрётся у всех участников вместе со всеми задачами, вложениями, заметками и настройками. Отменить это нельзя. Чаты и файлы останутся на своих устройствах.",
+    "desktop_space_deleted": "{name} удалён",
+    "desktop_space_deleted_kept_here": "{name} удалён. Его чаты и файлы остались на этом устройстве.",
+    "desktop_space_delete_failed": "Не удалось удалить Space",
+    "desktop_space_delete_unknown": "Этого Space уже нет, или его сервер нужно обновить, чтобы удалить его",
+    "desktop_space_show_here": "Показывать на этом устройстве",
+    "desktop_space_show_here_description": "Выключите, чтобы убрать Space из боковой панели и меню здесь. Ничего не удалится, на других устройствах всё останется как есть.",
+    "desktop_space_hide_here": "Скрыть на этом устройстве",
+    "desktop_space_hidden": "Скрыт",
+    "desktop_space_hidden_notice": "{name} скрыт на этом устройстве. Вернуть его можно в настройках, в разделе «Spaces».",
+    "desktop_space_only_here": "Только на этом устройстве",
+    "desktop_space_only_here_description": "Space есть только на этом устройстве. Пока он не подключён, в нём нет задач и общего доступа.",
+    "desktop_space_only_here_tasks": "Этот Space есть только на этом устройстве. Подключите его в настройках, чтобы вести задачи."
 }

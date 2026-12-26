@@ -336,29 +336,42 @@ describe('RootStore', () => {
         async function openCloudSpace(command: (base: FixtureTransport) => FixtureTransport['command']) {
             const base = new FixtureTransport();
             const sent = vi.fn(command(base));
-            const spaces = [{ id: 'cloud', teamId: 'personal', name: 'Cloud', archivedAt: null as number | null }];
+            const spaces = [{ id: 'cloud', teamId: 'personal', name: 'Cloud' }];
+            let made = 0;
             // What a test changes on the way: links made here, and requests or a daemon that fail.
-            const state = { links: [] as WorkerBackendLink[], daemonDown: false, archiveFails: false, revision: 0 };
+            const state = {
+                links: [] as WorkerBackendLink[],
+                daemonDown: false,
+                deleteFails: false,
+                revision: 0,
+                notes: [] as object[],
+            };
             const backends = new Backends();
             const bridge = mockBackends([TEAM_BACKEND], {
                 'GET /v1/teams': ok([{ id: 'personal', name: 'Personal' }]),
-                'GET /v1/spaces/new_1': () => ok(spaces[1]),
+                'GET /v1/spaces/new_1': () => ok(spaces.find(space => space.id === 'new_1')),
                 'GET /v1/spaces/new_1/folders': ok([]),
                 'GET /v1/spaces/new_1/revision': () => ok({ revision: state.revision }),
-                'GET /v1/spaces': () => ok(spaces.filter(space => space.archivedAt === null)),
+                'GET /v1/spaces/new_1/memory': () => ok({ notes: state.notes }),
+                'GET /v1/spaces': () => ok([...spaces]),
                 'POST /v1/spaces': req => {
                     const { name } = req.body as { name: string };
-                    const space = { id: `new_${spaces.length}`, teamId: 'personal', name, archivedAt: null };
+                    const space = { id: `new_${++made}`, teamId: 'personal', name };
                     spaces.push(space);
                     return ok(space);
                 },
                 'PATCH /v1/spaces/new_1': req => {
-                    const { archived, name } = req.body as { archived: boolean; name?: string };
-                    const space = spaces[1]!;
-                    if (archived && state.archiveFails) throw new Error('offline');
-                    space.archivedAt = archived ? 1 : null;
-                    if (name) space.name = name;
+                    const space = spaces.find(({ id }) => id === 'new_1')!;
+                    space.name = (req.body as { name: string }).name;
                     return ok(space);
+                },
+                'DELETE /v1/spaces/new_1': () => {
+                    if (state.deleteFails) throw new Error('offline');
+                    spaces.splice(
+                        spaces.findIndex(({ id }) => id === 'new_1'),
+                        1
+                    );
+                    return ok({ spaceId: 'new_1' });
                 },
             });
             const transport = overrideTransport(base, {
@@ -415,65 +428,43 @@ describe('RootStore', () => {
             root.dispose();
         });
 
-        it('leaves no Space behind when the folder is refused, and makes one Space however often it is tried', async () => {
-            let refuse = true;
-            const { root, spaces } = await openCloudSpace(base => async input => {
-                if (refuse && input.type === 'project.add')
-                    return { ok: false, requestId: 'r', error: { code: 'invalid', message: 'No such folder' } };
-                return base.command(input);
-            });
-
-            for (const name of ['Garden', 'Garden']) {
-                expect(await root.addProject({ name, folders: [] })).toMatchObject({
-                    ok: false,
-                    error: { message: 'No such folder' },
-                });
-                expect(spaces.filter(space => space.archivedAt === null).map(space => space.name)).toEqual(['Cloud']);
-            }
-            refuse = false;
-            expect(await root.addProject({ name: 'Orchard', folders: [] })).toMatchObject({ ok: true });
-            expect(spaces).toMatchObject([
-                { id: 'cloud', archivedAt: null },
-                { id: 'new_1', name: 'Orchard', archivedAt: null },
-            ]);
-            root.dispose();
-        });
-
         const refused = () => async () =>
             ({ ok: false, requestId: 'r', error: { code: 'invalid', message: 'No such folder' } }) as const;
 
-        it.each([
-            [
-                'somebody restored',
-                (_state: { revision: number }, space: { archivedAt: number | null }) => {
-                    space.archivedAt = null;
-                },
-                false,
-            ],
-            [
-                'could not be archived and has tasks by now',
-                (state: { revision: number }) => {
-                    state.revision = 4;
-                },
-                true,
-            ],
-        ] as const)('leaves alone a Space that %s', async (_, use, archiveFails) => {
-            const { root, spaces, state } = await openCloudSpace(refused);
-            state.archiveFails = archiveFails;
-            await root.addProject({ name: 'Garden', folders: [] });
-            use(state, spaces[1]!);
-            state.archiveFails = false;
+        it('leaves no Space behind when the folder is refused', async () => {
+            const { root, spaces } = await openCloudSpace(refused);
 
-            await root.addProject({ name: 'Orchard', folders: [] });
+            expect(await root.addProject({ name: 'Garden', folders: [] })).toMatchObject({
+                ok: false,
+                error: { message: 'No such folder' },
+            });
 
-            expect(spaces.map(space => space.name)).toEqual(['Cloud', 'Garden', 'Orchard']);
+            expect(spaces.map(space => space.name)).toEqual(['Cloud']);
             root.dispose();
         });
 
-        it('leaves alone a Space that a project here is linked to', async () => {
+        it('makes one Space however often it is tried while the one before cannot be deleted', async () => {
             const { root, spaces, state } = await openCloudSpace(refused);
+            state.deleteFails = true;
+
+            for (const name of ['Garden', 'Garden', 'Orchard']) await root.addProject({ name, folders: [] });
+
+            expect(spaces.map(space => space.name)).toEqual(['Cloud', 'Orchard']);
+            root.dispose();
+        });
+
+        it.each([
+            ['has tasks by now', { revision: 4 }],
+            ['has a note by now', { notes: [{ name: 'deploy' }] }],
+            [
+                'a project here is linked to',
+                { links: [{ projectId: 'p1', backendId: 'backend_team', spaceId: 'new_1' }] },
+            ],
+        ])('leaves alone a Space it could not delete that %s', async (_, use) => {
+            const { root, spaces, state } = await openCloudSpace(refused);
+            state.deleteFails = true;
             await root.addProject({ name: 'Garden', folders: [] });
-            state.links = [{ projectId: 'p1', backendId: 'backend_team', spaceId: 'new_1' }];
+            Object.assign(state, use);
 
             await root.addProject({ name: 'Orchard', folders: [] });
 
@@ -491,6 +482,130 @@ describe('RootStore', () => {
                 expect(await root.addProject({ name: 'Garden', folders: [] })).toMatchObject({ ok: false });
 
             expect(spaces.map(space => space.name)).toEqual(['Cloud', 'Garden']);
+            root.dispose();
+        });
+    });
+
+    describe('hiding a Space on this device', () => {
+        const shownIds = (root: RootStore) => root.shownProjects.map(project => project.id);
+
+        it('keeps it out of the lists until it is shown again, also after a restart', async () => {
+            const storage = memoryStorage();
+            const root = new RootStore(new FixtureTransport(), { storage });
+            await root.load();
+            const [personal, space] = [root.projects.find(p => p.personal)!, root.projects.find(p => !p.personal)!];
+            root.selectProject(space.id, { instant: true });
+
+            root.setSpaceHidden(space, true);
+
+            // It was open: the window goes on to another Space.
+            expect(root.selectedProjectId).not.toBe(space.id);
+            expect(shownIds(root)).not.toContain(space.id);
+            expect(root.navigationProjects.map(project => project.id)).toContain(space.id);
+            root.setSpaceHidden(personal, true);
+            expect(shownIds(root)).toContain(personal.id);
+            root.dispose();
+
+            const again = new RootStore(new FixtureTransport(), { storage });
+            await again.load();
+            expect(shownIds(again)).not.toContain(space.id);
+            // Opened from Settings or a link it is listed while it is open.
+            again.selectProject(space.id, { instant: true });
+            expect(shownIds(again)).toContain(space.id);
+            again.setSpaceHidden(space, false);
+            again.selectProject(personal.id, { instant: true });
+            expect(shownIds(again)).toContain(space.id);
+            again.dispose();
+        });
+
+        it('goes to the personal space when the hidden one was the last of its organization', async () => {
+            const backends = new Backends();
+            const transport = overrideTransport(new FixtureTransport(), {
+                getBackendWorker: async () => ({ memberships: [], links: [] }),
+            });
+            const bridge = mockBackends([TEAM_BACKEND], {
+                'GET /v1/spaces': ok([{ id: 'site', teamId: 'acme', name: 'Site' }]),
+                'GET /v1/organizations': ok([
+                    { id: 'own', shortId: 'own', name: 'Personal', role: 'admin', personal: true },
+                    { id: 'acme', shortId: 'acme', name: 'Acme', role: 'member' },
+                ]),
+            });
+            await backends.start(bridge, transport).loaded;
+            const root = new RootStore(transport, { storage: memoryStorage(), backends });
+            await root.load();
+            await backends.refreshWorker();
+            await root.refreshSharedSpaces(true);
+            root.setActiveOrganization('acme');
+            const site = root.sharedProject(root.sharedSpaces[0]!);
+            expect(root.navigationProjects.map(project => project.id)).toEqual([site.id]);
+            root.selectProject(site.id, { instant: true });
+
+            root.setSpaceHidden(site, true);
+
+            expect(root.selectedProjectId).toBe(root.projects.find(project => project.personal)!.id);
+            expect(shownIds(root)).not.toContain(site.id);
+            root.dispose();
+        });
+
+        it('starts on a Space that is not hidden, and keeps what another window hid', async () => {
+            const storage = memoryStorage();
+            const [root, other] = [0, 1].map(() => new RootStore(new FixtureTransport(), { storage })) as [
+                RootStore,
+                RootStore,
+            ];
+            await Promise.all([root.load(), other.load()]);
+            const [first, second] = root.projects.filter(p => !p.personal);
+
+            root.setSpaceHidden(first!, true);
+            other.setSpaceHidden(second!, true);
+            root.dispose();
+            other.dispose();
+            delete storage.data['clowdy:selected-project'];
+
+            const again = new RootStore(new FixtureTransport(), { storage });
+            await again.load();
+            expect([first!, second!].map(space => again.isSpaceHidden(space))).toEqual([true, true]);
+            expect(again.selectedProjectId).toBe(again.projects.find(p => p.personal)!.id);
+            again.dispose();
+        });
+
+        it('keeps a Space of the account hidden once it has a folder here, and once it is deleted there', async () => {
+            const base = new FixtureTransport();
+            const membership = { backendId: 'backend_team', url: TEAM_BACKEND.url, machineId: 'm1', pinnedCa: false };
+            let spaces = [{ id: 'site', teamId: 'personal', name: 'Site' }];
+            let links: WorkerBackendLink[] = [];
+            const worker = async () => ({ memberships: [membership], links });
+            const verify = vi.fn(async () => {
+                links = [];
+                return worker();
+            });
+            const backends = new Backends();
+            const transport = overrideTransport(base, { getBackendWorker: worker, verifyBackendWorkerLinks: verify });
+            await backends.start(mockBackends([TEAM_BACKEND], { 'GET /v1/spaces': () => ok(spaces) }), transport)
+                .loaded;
+            const root = new RootStore(transport, { storage: memoryStorage(), backends });
+            const stop = root.startSharedRefresh();
+            await root.load();
+            await backends.refreshWorker();
+            await root.refreshSharedSpaces(true);
+            const local = root.projects.find(project => !project.personal)!;
+
+            root.setSpaceHidden(root.sharedProject(root.sharedSpaces[0]!), true);
+            links = [{ projectId: local.id, backendId: 'backend_team', spaceId: 'site' }];
+            await backends.refreshWorker();
+            expect(root.isSpaceHidden(local)).toBe(true);
+            await root.refreshSharedSpaces(true);
+            expect(verify).not.toHaveBeenCalled();
+
+            // The account no longer lists it: this computer finds out why, once.
+            spaces = [];
+            await root.refreshSharedSpaces(true);
+            await vi.waitFor(() => expect(backends.worker.links).toEqual([]));
+            await root.refreshSharedSpaces(true);
+            expect(verify).toHaveBeenCalledOnce();
+            expect(root.projects).toContainEqual(expect.objectContaining({ id: local.id }));
+            expect(root.isSpaceHidden(local)).toBe(true);
+            stop();
             root.dispose();
         });
     });

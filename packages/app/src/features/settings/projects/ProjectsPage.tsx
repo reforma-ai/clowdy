@@ -1,11 +1,10 @@
 import { Button } from '@clowdy/components/Button';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { SortableList } from '@clowdy/components/SortableList';
-import { Switch } from '@clowdy/components/Switch';
 import * as m from '@clowdy/i18n/messages';
 import { Plus } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo } from 'react';
 
 import { openAddProject } from '../../../shell/projectDialogs';
 import { slotOfProject } from '../../../shell/projectSwitch';
@@ -16,10 +15,12 @@ import { useOrganizationDirectory } from '../organization/useDirectory';
 import { ProjectDetail } from './ProjectDetail';
 import { ProjectRow } from './ProjectRow';
 import styles from './ProjectsPage.module.css';
-import { openProject, removeProject, reorderProjects } from './projectActions';
+import { isOnlyHere, openProject, removeProject, reorderProjects } from './projectActions';
 import { projectNote } from './projectView';
 import { useProjectsInfo } from './useProjectsInfo';
 import { useSpaceAdmin } from './useSpaceAdmin';
+
+import type { Project } from '@clowdy/protocol';
 
 /**
  * Settings > Spaces: one list of every Space of the user, those with folders on this computer first, and the page of the one that is open over it.
@@ -28,23 +29,10 @@ export const ProjectsPage = observer(function ProjectsPage() {
     const root = useRootStore();
     const { info, failed } = useProjectsInfo();
     const { data: directory, reload } = useOrganizationDirectory(root.webAuth);
-    const [showArchived, setShowArchived] = useState(false);
 
     const cloudConnection = root.webAuth
         ? root.backends?.connectionOfBackend(root.webAuth.session.backendId)
         : undefined;
-    const archivedCloudChoices: SharedSpace[] =
-        directory && cloudConnection
-            ? directory.spaces
-                  .filter(
-                      space =>
-                          space.archivedAt != null &&
-                          (root.organizations.length < 2 ||
-                              !root.activeOrganizationId ||
-                              space.teamId === root.activeOrganizationId)
-                  )
-                  .map(space => ({ connection: cloudConnection, space }))
-            : [];
 
     useEffect(() => {
         const targetSpaceId = root.ui.settingsOrganizationSpaceId;
@@ -60,7 +48,6 @@ export const ProjectsPage = observer(function ProjectsPage() {
                 : undefined);
         if (match) {
             root.ui.setSettingsOrganizationSpace(null);
-            if (match.space.archivedAt != null) setShowArchived(true);
             root.ui.openProjectSettings(keyOf(match), match.space.name);
         }
     }, [
@@ -101,10 +88,7 @@ export const ProjectsPage = observer(function ProjectsPage() {
     const personal = root.projects.find(project => project.personal);
     const own = useMemo(() => root.projects.filter(project => !project.personal), [root.projects]);
 
-    const note =
-        choice?.space.archivedAt != null
-            ? m.web_history_is_kept_new_work_is_paused_until_the_space_is_restored()
-            : selected && projectNote(selected, info.get(selected.id));
+    const note = selected && projectNote(selected, info.get(selected.id));
 
     const remotes = (root.backends?.connected ?? []).filter(connection => !connection.ssh);
     const sharedNote = ({ connection, space }: SharedSpace) => {
@@ -112,24 +96,28 @@ export const ProjectsPage = observer(function ProjectsPage() {
         return [
             teams.length > 1 && !space.personal && teams.find(team => team.id === space.teamId)?.name,
             remotes.length > 1 && connectionName(connection),
-            !root.cloudOnly && space.archivedAt == null && m.desktop_space_not_here(),
+            !root.cloudOnly && m.desktop_space_not_here(),
         ]
             .filter(Boolean)
             .join(', ');
     };
+    const hiding = (project: Project) => {
+        if (project.personal) return {};
+        const isHidden = root.isSpaceHidden(project);
+        return { isHidden, onToggleHidden: () => root.setSpaceHidden(project, !isHidden) };
+    };
     const sharedRow = (choice: SharedSpace) => {
         const project = root.sharedProject(choice);
-        const isArchived = choice.space.archivedAt != null;
         return (
             <ProjectRow
                 key={project.id}
                 project={project}
                 info={undefined}
                 note={sharedNote(choice)}
-                isArchived={isArchived}
-                slot={isArchived ? undefined : slotOfProject(root.navigationProjects, project)}
+                {...hiding(project)}
+                slot={slotOfProject(root.shownProjects, project)}
                 onManage={() => root.ui.openProjectSettings(project.id, project.name)}
-                onOpen={isArchived ? undefined : () => openProject(root, project)}
+                onOpen={() => openProject(root, project)}
             />
         );
     };
@@ -157,7 +145,7 @@ export const ProjectsPage = observer(function ProjectsPage() {
                         <ProjectRow
                             project={personal}
                             info={info.get(personal.id)}
-                            slot={slotOfProject(root.navigationProjects, personal)}
+                            slot={slotOfProject(root.shownProjects, personal)}
                             onManage={() => root.ui.openProjectSettings(personal.id)}
                             onOpen={() => openProject(root, personal)}
                         />
@@ -184,23 +172,20 @@ export const ProjectsPage = observer(function ProjectsPage() {
                                 <ProjectRow
                                     project={project}
                                     info={info.get(project.id)}
-                                    slot={slotOfProject(root.navigationProjects, project)}
+                                    {...hiding(project)}
+                                    slot={slotOfProject(root.shownProjects, project)}
                                     onManage={() => root.ui.openProjectSettings(project.id)}
                                     onOpen={() => openProject(root, project)}
-                                    onRemove={() => removeProject(root, project, info.get(project.id))}
+                                    onRemove={
+                                        isOnlyHere(root, project)
+                                            ? () => removeProject(root, project, info.get(project.id))
+                                            : undefined
+                                    }
                                 />
                             )}
                         </SortableList>
                     )}
                     {root.sharedSpaces.map(sharedRow)}
-                    {archivedCloudChoices.length > 0 && (
-                        <>
-                            <Switch className={styles.archived} isSelected={showArchived} onChange={setShowArchived}>
-                                {m.web_show_archived()}
-                            </Switch>
-                            {showArchived && archivedCloudChoices.map(sharedRow)}
-                        </>
-                    )}
                 </div>
             </SettingsLayout.Page>
         </>

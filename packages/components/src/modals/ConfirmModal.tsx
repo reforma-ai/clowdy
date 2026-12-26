@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { Alert, AlertDescription, AlertIcon } from '../Alert';
 import { Box } from '../Box';
 import { Button } from '../Button';
+import { Input } from '../Input';
 import { Modal, useModalContext, useModalTitleId } from '../Modal';
 import { Show } from '../Show';
 import { Text } from '../Text';
@@ -42,6 +43,8 @@ export type OpenConfirmModalOptions = {
     isConfirmDisabled?: boolean;
     /** Tooltip shown on the Confirm button while `isConfirmDisabled` blocks it. */
     confirmDisabledReason?: ReactNode;
+    /** What the person has to type before Confirm works, for an action that must not happen by a stray press. The field takes the focus when the dialog opens. */
+    confirmText?: string;
     onConfirm: () => void | Promise<void>;
     /**
      * A third way out, drawn at the start of the row, apart from Cancel and Confirm at its end: Discard beside Save. Pressing it runs `onPress` and closes the dialog.
@@ -127,8 +130,9 @@ export const ConfirmModalContent = observer(function ConfirmModalContent({
     destructive,
     initialFocus = 'confirm',
     errorIn = 'toast',
-    isConfirmDisabled = false,
+    isConfirmDisabled: isBlocked = false,
     confirmDisabledReason,
+    confirmText,
     onConfirm,
     secondaryAction,
     actionsSpacing = 'gap',
@@ -137,6 +141,8 @@ export const ConfirmModalContent = observer(function ConfirmModalContent({
     const titleId = useModalTitleId();
     const [isPending, setIsPending] = useState(false);
     const [failure, setFailure] = useState<string | undefined>();
+    const [typed, setTyped] = useState('');
+    const isConfirmDisabled = isBlocked || (confirmText !== undefined && typed.trim() !== confirmText.trim());
 
     const handleConfirm = async () => {
         if (isPending || isConfirmDisabled) {
@@ -171,7 +177,7 @@ export const ConfirmModalContent = observer(function ConfirmModalContent({
             <Show when={showCancel}>
                 <Button
                     variant={cancelVariant}
-                    autoFocus={initialFocus === 'cancel'}
+                    autoFocus={confirmText === undefined && initialFocus === 'cancel'}
                     isDisabled={isPending}
                     onPress={() => modal.cancel()}
                 >
@@ -180,7 +186,7 @@ export const ConfirmModalContent = observer(function ConfirmModalContent({
             </Show>
 
             <Button
-                autoFocus={initialFocus === 'confirm' || !showCancel}
+                autoFocus={confirmText === undefined && (initialFocus === 'confirm' || !showCancel)}
                 color={destructive ? 'danger' : confirmColor}
                 isPending={isPending}
                 isDisabled={isPending || isConfirmDisabled}
@@ -231,6 +237,21 @@ export const ConfirmModalContent = observer(function ConfirmModalContent({
                     </Text>
                 ) : (
                     message
+                )}
+                {confirmText !== undefined && (
+                    <Box as="label" gap="xs">
+                        <Text variant="md">{m.common_type_to_confirm({ text: confirmText })}</Text>
+                        <Input
+                            type="text"
+                            autoFocus
+                            variant="bordered"
+                            value={typed}
+                            isDisabled={isPending}
+                            autoComplete="off"
+                            spellCheck={false}
+                            onChange={setTyped}
+                        />
+                    </Box>
                 )}
                 <Show when={failure}>
                     {text => (

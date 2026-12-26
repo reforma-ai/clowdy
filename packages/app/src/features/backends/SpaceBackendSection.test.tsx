@@ -104,10 +104,10 @@ describe('Space backend section', () => {
         expect(text()).toBe('');
     });
 
-    it('shows backend unavailable while the Space has no link', async () => {
+    it('says that a Space with no link is only on this device', async () => {
         await draw([TEAM_BACKEND], []);
 
-        expect(text()).toContain('Backend unavailable');
+        expect(text()).toContain('only on this device');
     });
 
     it('names the backend Space a synced Space goes by', async () => {
@@ -120,7 +120,7 @@ describe('Space backend section', () => {
     it('ignores the link of another Space', async () => {
         await draw([TEAM_BACKEND], [{ projectId: 'p2', backendId: 'backend_team', spaceId: 's1' }]);
 
-        expect(text()).toContain('Backend unavailable');
+        expect(text()).toContain('only on this device');
     });
 
     it('shows a sign-in prompt instead of Backend unavailable when a synced Space backend is signed out', async () => {
@@ -142,7 +142,7 @@ describe('Space backend section', () => {
         expect(text()).not.toContain('Backend unavailable');
     });
 
-    it('hides the Cloud badge in ProjectRow when synced normally and shows Not connected when unlinked', async () => {
+    it('hides the Cloud badge in ProjectRow when synced normally and says that an unlinked Space is only on this device', async () => {
         const [{ ProjectRow }, { RootStore, RootStoreProvider }] = await Promise.all([
             import('../settings/projects/ProjectRow'),
             import('../../stores'),
@@ -192,7 +192,7 @@ describe('Space backend section', () => {
         expect(buttons[0]?.textContent).not.toContain('Cloud');
         expect(buttons[0]?.textContent).not.toContain('Not connected');
         expect(buttons[0]?.querySelector('[data-tone]')).toBeNull();
-        expect(buttons[1]?.textContent).toContain('Not connected');
+        expect(buttons[1]?.textContent).toContain('Only on this device');
         rootStore.dispose();
     });
 

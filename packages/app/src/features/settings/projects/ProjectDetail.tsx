@@ -1,5 +1,4 @@
 import { Button } from '@clowdy/components/Button';
-import { ConfirmButton } from '@clowdy/components/ConfirmButton';
 import { CopyButton } from '@clowdy/components/CopyButton';
 import { Input } from '@clowdy/components/Input';
 import { ListBoxItem } from '@clowdy/components/List';
@@ -7,6 +6,7 @@ import { openConfirmModal } from '@clowdy/components/modals';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Spinner } from '@clowdy/components/Spinner';
+import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { Close } from '@clowdy/icons/12';
@@ -25,6 +25,7 @@ import { SharedAiMembers, SpaceAiMembers } from './AiMembersSection';
 import styles from './ProjectDetail.module.css';
 import { ProjectFolders } from './ProjectFolders';
 import {
+    isOnlyHere,
     removeProject,
     removeProjectIcon,
     renameProject,
@@ -62,7 +63,7 @@ export const ProjectDetail = observer(function ProjectDetail({
 }: ProjectDetailProps) {
     const root = useRootStore();
     const local = root.projects.some(candidate => candidate.id === project.id);
-    const archived = choice?.space.archivedAt != null;
+    const onlyHere = local && !choice && isOnlyHere(root, project);
     const movable = admin && choice && !project.personal && admin.organizations.length > 1;
 
     return (
@@ -78,42 +79,35 @@ export const ProjectDetail = observer(function ProjectDetail({
                             ))}
                         {movable && <OrganizationRow choice={choice} admin={admin} />}
                         {local && <SpaceSyncRow projectId={project.id} projectName={project.name} />}
+                        {!project.personal && <ShownHereRow project={project} />}
                         {choice && <SpaceIdRow id={choice.space.id} />}
                     </SettingsLayout.Card>
                 </SettingsLayout.Section>
             )}
 
-            {!root.cloudOnly && !archived && (
+            {!root.cloudOnly && (
                 <ProjectFolders spaceKey={spaceKey} project={project} info={info} infoFailed={infoFailed} />
             )}
 
-            {!archived && (
-                <>
-                    {choice ? (
-                        <SharedAiMembers connection={choice.connection} spaceId={choice.space.id} />
-                    ) : (
-                        <SpaceAiMembers project={project} />
-                    )}
-                    {choice ? <SharedPreferences choice={choice} /> : <LinkedPreferences projectId={project.id} />}
-                    {local ? (
-                        <SpaceTaskStorage projectId={project.id} />
-                    ) : (
-                        choice && (
-                            <TaskStorageSettings
-                                key={spaceKey}
-                                connectionId={choice.connection.id}
-                                spaceId={choice.space.id}
-                            />
-                        )
-                    )}
-                </>
+            {choice ? (
+                <SharedAiMembers connection={choice.connection} spaceId={choice.space.id} />
+            ) : (
+                <SpaceAiMembers project={project} />
+            )}
+            {choice ? <SharedPreferences choice={choice} /> : <LinkedPreferences projectId={project.id} />}
+            {local ? (
+                <SpaceTaskStorage projectId={project.id} />
+            ) : (
+                choice && (
+                    <TaskStorageSettings key={spaceKey} connectionId={choice.connection.id} spaceId={choice.space.id} />
+                )
             )}
 
-            {!project.personal && (local || admin) && (
+            {!project.personal && (onlyHere || admin) && (
                 <SettingsLayout.Section title={m.desktop_settings_copy_danger_zone()}>
                     <SettingsLayout.Card>
-                        {admin && <ArchiveRow admin={admin} archived={archived} />}
-                        {local && <RemoveRow project={project} info={info} />}
+                        {admin && <DeleteRow project={project} admin={admin} />}
+                        {onlyHere && <RemoveRow project={project} info={info} />}
                     </SettingsLayout.Card>
                 </SettingsLayout.Section>
             )}
@@ -245,32 +239,42 @@ function SpaceIdRow({ id }: { id: string }) {
     );
 }
 
-function ArchiveRow({ admin, archived }: { admin: SpaceAdmin; archived: boolean }) {
-    return archived ? (
-        <SettingsLayout.Row
-            title={m.web_restore_space()}
-            description={m.web_bring_it_back_to_clowdy_with_its_history_and_access()}
-        >
-            <Button size="sm" isPending={admin.pending} onPress={() => void admin.update({ archived: false })}>
-                {m.web_restore_space()}
-            </Button>
+/** Whether the Space is in the lists of this device. It says nothing about the account, so everyone has it. */
+const ShownHereRow = observer(function ShownHereRow({ project }: { project: Project }) {
+    const root = useRootStore();
+
+    return (
+        <SettingsLayout.Row title={m.desktop_space_show_here()} description={m.desktop_space_show_here_description()}>
+            <Switch
+                aria-label={m.desktop_space_show_here()}
+                isSelected={!root.isSpaceHidden(project)}
+                onChange={shown => root.setSpaceHidden(project, !shown)}
+            />
         </SettingsLayout.Row>
-    ) : (
-        <SettingsLayout.Row
-            title={m.web_archive_space()}
-            description={m.web_hide_it_in_clowdy_and_stop_new_work_history_and_access_stay_and_an_administrator_can_restore_it()}
-        >
-            <ConfirmButton
-                variant="bordered"
+    );
+});
+
+function DeleteRow({ project, admin }: { project: Project; admin: SpaceAdmin }) {
+    return (
+        <SettingsLayout.Row title={m.desktop_space_delete()} description={m.desktop_space_delete_description()}>
+            <Button
+                color="danger"
                 size="sm"
-                confirmVariant="filled"
-                confirmColor="danger"
-                confirmLabel={m.web_confirm_archive_space()}
                 isDisabled={admin.pending}
-                onConfirm={async () => void (await admin.update({ archived: true }))}
+                onPress={() =>
+                    openConfirmModal({
+                        title: m.desktop_space_delete_title({ name: project.name }),
+                        message: m.desktop_space_delete_message(),
+                        confirmLabel: m.desktop_space_delete(),
+                        confirmText: project.name,
+                        errorIn: 'dialog',
+                        destructive: true,
+                        onConfirm: admin.remove,
+                    })
+                }
             >
-                {m.web_archive_space()}
-            </ConfirmButton>
+                {m.desktop_space_delete()}
+            </Button>
         </SettingsLayout.Row>
     );
 }

@@ -118,6 +118,8 @@ export const SpaceSyncRow = observer(function SpaceSyncRow({
                 ? m.desktop_connections_synced_as_v0_on_v1({ v0: spaceName, v1: targetName })
                 : m.desktop_connections_synced_with_v0_desc({ v0: targetName });
 
+        if (!link && backends.workerStatus === 'ready') return m.desktop_space_only_here_description();
+
         if (needsSignIn) return signInHint;
 
         return isAccountMismatch

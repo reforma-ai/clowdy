@@ -387,6 +387,7 @@ function fixtureFolderArchiveKey(projectId: string, removed: ReadonlySet<string>
 
 export class FixtureTransport implements Transport {
     isLocal = true;
+    readonly hasLocalTasks = true;
     readonly #data: FixtureData;
     readonly #folderRemovalTokens = new Map<string, { key: string; token: string }>();
     #systemSkillsEnabled = true;
@@ -3273,6 +3274,11 @@ export class FixtureTransport implements Transport {
 
     async getBackendWorker(): Promise<WorkerBackendState> {
         return structuredClone(this.#backendWorker);
+    }
+
+    /** The fixture has no backend to ask: every Space it is linked to is there. */
+    async verifyBackendWorkerLinks(): Promise<WorkerBackendState> {
+        return this.getBackendWorker();
     }
 
     async listPhysicalClientTrustRequests(): Promise<WorkerPhysicalClientTrustRequests> {

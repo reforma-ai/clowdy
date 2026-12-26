@@ -4,7 +4,7 @@ import { Popover } from '@clowdy/components/Popover';
 import { Badge } from '@clowdy/components/Tag';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { Cloud, Folder, More, Sliders, Trash } from '@clowdy/icons/14';
+import { Cloud, Eye, EyeOff, Folder, More, Sliders, Trash } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 
 import { CommandHotkey } from '../../../hotkeys/CommandHotkey';
@@ -17,9 +17,11 @@ import styles from './ProjectRow.module.css';
 import { holdingMarks } from './projectView';
 
 import type { Project, ProjectInfo } from '@clowdy/protocol';
+import type { ReactNode } from 'react';
 
 const CONFIGURE = 'configure';
 const OPEN = 'open';
+const HIDE = 'hide';
 const REMOVE = 'remove';
 
 export interface ProjectRowProps {
@@ -27,18 +29,26 @@ export interface ProjectRowProps {
     info: ProjectInfo | undefined;
     /** Shows the project's page in Settings. */
     onManage: () => void;
-    /** Leaves Settings for the project itself. Absent for an archived Space. */
-    onOpen?: () => void;
+    /** Leaves Settings for the project itself. */
+    onOpen: () => void;
     /** The place of the project in the keys that switch to it (`projectSwitch`): its hint shows before the actions. Absent for a project past the last key. */
     slot?: number;
-    /** Absent for the personal space: it cannot be removed. */
+    /** Hides the Space on this device, or shows it again. Absent for the personal space. */
+    onToggleHidden?: () => void;
+    /** Absent for a Space of an account, which is deleted on its page, and for the personal space. */
     onRemove?: () => void;
     /** Says where the Space is, for one with no folder on this computer. */
     note?: string;
-    isArchived?: boolean;
+    isHidden?: boolean;
 }
 
-function exceptionBadge(projectId: string): { label: string; color: 'warning' | undefined } | undefined {
+interface ExceptionBadge {
+    label: string;
+    color: 'warning' | undefined;
+    icon?: ReactNode;
+}
+
+function exceptionBadge(projectId: string): ExceptionBadge | undefined {
     if (!backends.available || !backends.loaded) return undefined;
 
     const { link, isSyncedRemote, isRemoteOffline, isAccountMismatch, needsSignIn } = spaceSyncStatus(
@@ -47,17 +57,19 @@ function exceptionBadge(projectId: string): { label: string; color: 'warning' | 
     );
 
     if (isSyncedRemote) return undefined;
-    if (needsSignIn) return { label: m.desktop_connections_sign_in(), color: 'warning' };
+    if (needsSignIn) return { label: m.desktop_connections_sign_in(), color: 'warning', icon: <Cloud /> };
     if (isRemoteOffline && !isAccountMismatch)
-        return { label: m.desktop_connections_offline_title(), color: undefined };
+        return { label: m.desktop_connections_offline_title(), color: undefined, icon: <Cloud /> };
     if (!link && backends.workerStatus !== 'ready') return undefined;
 
-    return { label: m.desktop_connections_not_connected(), color: 'warning' };
+    return link
+        ? { label: m.desktop_connections_not_connected(), color: 'warning', icon: <Cloud /> }
+        : { label: m.desktop_space_only_here(), color: undefined };
 }
 
 /**
  * One project of the list: what it holds as marks after its name, and where it is (its main folder, and how many it has besides). A click
- * opens its page in Settings, and its menu configures the project, opens it or removes it. The keys that open the project show before the menu's button.
+ * opens its page in Settings, and its menu configures the project, opens it, hides it or removes it. The keys that open the project show before the menu's button.
  */
 export const ProjectRow = observer(function ProjectRow({
     project,
@@ -65,9 +77,10 @@ export const ProjectRow = observer(function ProjectRow({
     slot,
     onManage,
     onOpen,
+    onToggleHidden,
     onRemove,
     note,
-    isArchived = false,
+    isHidden = false,
 }: ProjectRowProps) {
     const holdings = holdingMarks(info);
     const missing = info?.folders[0]?.exists === false;
@@ -88,13 +101,18 @@ export const ProjectRow = observer(function ProjectRow({
             }
             marks={
                 <>
-                    {isArchived && (
-                        <Badge size="xs" textValue={m.web_archived()}>
-                            {m.web_archived()}
+                    {isHidden && (
+                        <Badge size="xs" icon={<EyeOff />} textValue={m.desktop_space_hidden()}>
+                            {m.desktop_space_hidden()}
                         </Badge>
                     )}
                     {statusBadge && (
-                        <Badge size="xs" color={statusBadge.color} icon={<Cloud />} textValue={statusBadge.label}>
+                        <Badge
+                            size="xs"
+                            color={statusBadge.color}
+                            icon={statusBadge.icon}
+                            textValue={statusBadge.label}
+                        >
                             {statusBadge.label}
                         </Badge>
                     )}
@@ -128,7 +146,8 @@ export const ProjectRow = observer(function ProjectRow({
                             size="md"
                             onAction={key => {
                                 if (key === CONFIGURE) onManage();
-                                else if (key === OPEN) onOpen?.();
+                                else if (key === OPEN) onOpen();
+                                else if (key === HIDE) onToggleHidden?.();
                                 else if (key === REMOVE) onRemove?.();
                             }}
                         >
@@ -137,7 +156,14 @@ export const ProjectRow = observer(function ProjectRow({
                                 text={m.desktop_settings_delegation_configure()}
                                 icon={<Sliders />}
                             />
-                            {onOpen && <MenuItem id={OPEN} text={m.desktop_space_open()} icon={<Folder />} />}
+                            <MenuItem id={OPEN} text={m.desktop_space_open()} icon={<Folder />} />
+                            {onToggleHidden && (
+                                <MenuItem
+                                    id={HIDE}
+                                    text={isHidden ? m.desktop_space_show_here() : m.desktop_space_hide_here()}
+                                    icon={isHidden ? <Eye /> : <EyeOff />}
+                                />
+                            )}
                             {onRemove && <MenuSeparator />}
                             {onRemove && (
                                 <MenuItem

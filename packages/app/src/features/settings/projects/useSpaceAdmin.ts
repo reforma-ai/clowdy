@@ -12,7 +12,6 @@ import type { SharedSpace } from '../../backends/sharedSpaceDirectory';
 
 export interface SpaceChange {
     name?: string;
-    archived?: boolean;
     targetTeamId?: string;
 }
 
@@ -24,6 +23,8 @@ export interface SpaceAdmin {
     update: (change: SpaceChange) => Promise<boolean>;
     uploadIcon: (file: File) => Promise<boolean>;
     resetIcon: () => Promise<boolean>;
+    /** Deletes the Space for everyone and goes back to the list. Rejects with why it could not, for the dialog that asked. */
+    remove: () => Promise<void>;
 }
 
 /** The administrator's side of a cloud Space, or `undefined` for a member and for a Space of another account than the one the directory is of. */
@@ -74,7 +75,7 @@ export function useSpaceAdmin(
                 () => webAuth.request('spaces/update', { teamId: space.teamId, spaceId: space.id, ...change }),
                 m.desktop_space_update_failed()
             );
-            // The title of an archived Space's page has no other source than the name it was opened with.
+            // The page keeps the name it was opened with for a Space that is not listed.
             if (saved && change.name && root.ui.settingsProjectId === keyOf(choice))
                 root.ui.setSettingsProject(root.ui.settingsProjectId, change.name);
             return saved;
@@ -101,5 +102,31 @@ export function useSpaceAdmin(
         },
         resetIcon: () =>
             run(() => backends.request(connection.id, 'DELETE', iconPath), m.desktop_space_update_failed()),
+        remove: async () => {
+            const project = root.projects.find(({ id }) => {
+                const link = backends.linkOf(id);
+                return link?.backendId === connection.backendId && link?.spaceId === space.id;
+            });
+            try {
+                await webAuth.request('spaces/delete', { spaceId: space.id });
+            } catch (error) {
+                const status = webAuth.statusOfError?.(error);
+                if (status === 401) webAuth.onAccountChange();
+                reload(true);
+                throw new Error(status === 404 ? m.desktop_space_delete_unknown() : m.desktop_space_delete_failed());
+            }
+            // This computer asks every backend it is linked to, and one that is away would hold the dialog.
+            void backends.verifyLinks();
+            root.ui.setSettingsProject(null);
+            reload(true);
+            toast.success({
+                message: project
+                    ? m.desktop_space_deleted_kept_here({ name: space.name })
+                    : m.desktop_space_deleted({ name: space.name }),
+                ...(project && {
+                    action: { label: m.desktop_space_hide_here(), onPress: () => root.setSpaceHidden(project, true) },
+                }),
+            });
+        },
     };
 }
