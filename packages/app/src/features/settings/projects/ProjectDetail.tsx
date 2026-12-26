@@ -17,8 +17,6 @@ import { useRef, useState } from 'react';
 import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { useProjectIcon, useRootStore } from '../../../stores';
 import { backends, SpaceSyncRow, spaceSyncStatus } from '../../backends';
-import { LinkedPreferences } from '../../backends/LinkedPreferences';
-import { AdministrationRow, SharedPreferences } from '../../backends/SharedPreferences';
 import { SpaceTaskStorage, TaskStorageSettings } from '../../backends/SpaceTaskStorage';
 import { useDraftField } from '../useDraftField';
 import { SharedAiMembers, SpaceAiMembers } from './AiMembersSection';
@@ -98,17 +96,12 @@ export const ProjectDetail = observer(function ProjectDetail({
                 )
             )}
 
-            {!project.personal && (onlyHere || admin) ? (
+            {!project.personal && (onlyHere || admin) && (
                 <SettingsLayout.Section title={m.desktop_settings_copy_danger_zone()}>
-                    <SettingsLayout.Card divided>
-                        {choice && <AdministrationRow choice={choice} />}
+                    <SettingsLayout.Card>
                         <DeleteRow project={project} admin={admin} info={info} />
                     </SettingsLayout.Card>
                 </SettingsLayout.Section>
-            ) : choice ? (
-                <SharedPreferences choice={choice} />
-            ) : (
-                <LinkedPreferences projectId={project.id} />
             )}
         </>
     );
