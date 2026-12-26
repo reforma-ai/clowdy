@@ -507,26 +507,34 @@ export function DraftChat({
                                                 />
                                             );
                                         })()}
-                                    {target && placeReady && setupState && (
-                                        <Text variant="sm" color="secondary">
-                                            {!clone
-                                                ? m.desktop_conversation_not_a_repository()
-                                                : clone.hasFiles
-                                                  ? m.desktop_space_folders_starts_without_clone()
-                                                  : isCloning || clone.cloning
-                                                    ? m.desktop_settings_clone_pending()
-                                                    : m.desktop_space_folders_clones_first()}
-                                        </Text>
-                                    )}
-                                    {target && placeReady && clone?.hasFiles && (
-                                        <Button
-                                            variant="inline"
-                                            size="sm"
-                                            onPress={() => openSpaceFoldersDialog({ root, project: project.project })}
-                                        >
-                                            {m.desktop_settings_edit_space_folders_action()}
-                                        </Button>
-                                    )}
+                                    {target &&
+                                        placeReady &&
+                                        setupState &&
+                                        (clone?.hasFiles ? (
+                                            <Button
+                                                variant="inline"
+                                                size="sm"
+                                                onPress={() =>
+                                                    openSpaceFoldersDialog({
+                                                        root,
+                                                        project: project.project,
+                                                        initialDaemonId: root.resolveDaemonId({
+                                                            projectId: project.id,
+                                                        }),
+                                                    })
+                                                }
+                                            >
+                                                {m.desktop_space_folders_starts_without_clone()}
+                                            </Button>
+                                        ) : (
+                                            <Text variant="sm" color="secondary">
+                                                {!clone
+                                                    ? m.desktop_conversation_not_a_repository()
+                                                    : isCloning || clone.cloning
+                                                      ? m.desktop_settings_clone_pending()
+                                                      : m.desktop_space_folders_clones_first()}
+                                            </Text>
+                                        ))}
                                     {target && placeReady && !setupState && (
                                         <WorkspaceChips
                                             worktreeStart={root.worktreeStart}

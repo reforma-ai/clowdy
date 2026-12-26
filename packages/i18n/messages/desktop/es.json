@@ -4483,7 +4483,7 @@
     "desktop_space_folders_several_found": "Encontrada en varios lugares, elige uno",
     "desktop_space_folders_moved_to": "Los demás archivos están en {path}",
     "desktop_space_folders_used_elsewhere": "Otro Space ya usa una copia de este repositorio. Elígela o clona una nueva.",
-    "desktop_space_folders_starts_without_clone": "La carpeta tiene otros archivos, así que el repositorio no está clonado",
+    "desktop_space_folders_starts_without_clone": "No se puede clonar: hay otros archivos",
     "desktop_space_folders_unpaired": "Este equipo aún no está conectado a tu cuenta",
     "desktop_space_folders_pair": "Conectar este equipo",
     "desktop_space_setup_required": "Primero configura este Space en este equipo",
