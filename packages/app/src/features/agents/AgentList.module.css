@@ -308,6 +308,12 @@
     corner-shape: superellipse(var(--squircle-value));
     cursor: pointer;
     font-weight: 500;
+    transition: background-color var(--transition-duration-fast);
+}
+
+.group:not([data-selected], [data-highlighted]) .groupTitle:hover,
+.group:not([data-selected], [data-highlighted])[data-open] .groupTitle {
+    background-color: var(--clowdy-listbox-item-bg--hover);
 }
 
 .groupIcon,
@@ -424,16 +430,18 @@
     color: var(--color-warning-text);
 }
 
+/* Size both parts to content when they fit, and shrink only the overflowing part(s) once the pill hits the row limit. */
 .worktreeTitle {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, auto);
     align-items: center;
     gap: var(--spacing-4);
     min-width: 0;
     padding-inline-start: var(--spacing-2);
 }
 
-.worktreeTitle svg {
-    flex-shrink: 0;
+.worktreeTitle:has(.worktreeBranch) {
+    grid-template-columns: minmax(0, auto) auto minmax(0, auto);
 }
 
 .worktreeFolder,
@@ -441,19 +449,12 @@
     min-width: 0;
 }
 
-.worktreeTitle:has(.worktreeBranch) .worktreeFolder {
-    flex: 0 1 auto;
-    max-width: 50%;
-}
-
 .worktreeBranch {
-    flex: 1 1 0;
     color: var(--color-secondary-muted-text);
 }
 
 .worktreeDivider {
     align-self: stretch;
-    flex-shrink: 0;
     width: 1px;
     margin-block: var(--spacing-4);
     background: currentColor;
