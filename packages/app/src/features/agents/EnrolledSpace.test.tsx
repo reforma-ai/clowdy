@@ -2052,8 +2052,6 @@ describe('Enrolled machines in one Space', () => {
                 await vi.waitFor(() => expect(Modal.opened.at(-1)?.windowEl?.textContent).toContain(remotePath));
                 const browser = Modal.opened.at(-1)!.windowEl!;
                 await press(buttonNamed(browser, 'Choose this folder'));
-                expect(attach).not.toHaveBeenCalled();
-                await press(buttonNamed(row()!, m.desktop_connections_connect()));
                 await vi.waitFor(() =>
                     expect(
                         root

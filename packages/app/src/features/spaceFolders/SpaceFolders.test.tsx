@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { Modal } from '@clowdy/components/Modal';
 import * as m from '@clowdy/i18n/messages';
+import { DIFFERENT_REPOSITORY } from '@clowdy/protocol';
 import { Window as HappyWindow } from 'happy-dom';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -75,6 +76,7 @@ async function open(
             { id: 's2', teamId: 'team', name: 'Other Space' },
         ]),
         'GET /v1/spaces/s1/folders': options.failed ? refused('unavailable') : ok(options.folders ?? folders),
+        'POST /v1/spaces/s1/folders': ok({ id: 'f_new', spaceId: 's1', name: 'notes', git: null }),
         'GET /v1/spaces/s2/folders': ok([]),
         'GET /v1/spaces/s1/tasks': ok({ revision: 1, statuses: [], tasks: [], labels: [] }),
         'GET /v1/spaces/s1/revision': ok({ revision: 1 }),
@@ -127,11 +129,98 @@ const byLabel = (name: string, within: ParentNode) =>
     ) ?? null;
 const locate = (name: string, within: ParentNode) =>
     byLabel(m.desktop_settings_project_locate_folder({ name }), within);
+const pick = (name: string, within: ParentNode) => byLabel(m.desktop_space_folders_pick_path({ name }), within);
+const addFolders = () => byLabel(m.desktop_settings_folder_add_folders(), container);
 const cloneIn = (id: string) => byLabel(m.desktop_settings_clone_submit(), row(id));
 
-it('keeps the Shell clear and offers local folder setup inside Edit folders', async () => {
+it('offers the setup of a Space on the screen of its chats and keeps it until the user goes on', async () => {
+    await open({ shell: true });
+    await vi.waitFor(() => expect(row('f_plain')).not.toBeNull());
+    expect(container.textContent).toContain(m.desktop_space_setup_title({ name: 'Opened Space' }));
+    const start = () => byLabel(m.desktop_space_setup_continue(), container);
+    expect(start()).toBeNull();
+
+    await press(pick('Notes', row('f_plain')));
+    await vi.waitFor(() => expect(root.selectedProject?.backendOnly).toBe(false));
+    // The Space has a folder here now, and the others can still be connected.
+    await vi.waitFor(() => expect(start()?.disabled).toBe(false));
+    expect(container.querySelectorAll('[data-space-folder-id]')).toHaveLength(3);
+
+    await press(start());
+    expect({
+        rows: container.querySelectorAll('[data-space-folder-id]').length,
+        title: container.textContent?.includes(m.desktop_space_setup_title({ name: 'Opened Space' })),
+    }).toEqual({ rows: 0, title: false });
+});
+it('leaves the setup once a chat is opened, so New chat does not lead back to it', async () => {
+    await open({ shell: true });
+    await vi.waitFor(() => expect(row('f_plain')).not.toBeNull());
+    await press(pick('Notes', row('f_plain')));
+    await vi.waitFor(() => expect(byLabel(m.desktop_space_setup_continue(), container)?.disabled).toBe(false));
+    const created = await root.command({ type: 'chat.create', projectId: root.selectedProjectId! });
+    if (!created.ok) throw new Error('Could not create the test chat');
+    const { chat } = created.data as { chat: { id: string } };
+    await vi.waitFor(() => expect(root.selectedProject?.chats.has(chat.id)).toBe(true));
+    await act(async () => root.ui.forProject(root.selectedProjectId!).openChat(chat.id));
+    await vi.waitFor(() => expect(root.ui.spaceSetup).toBeNull());
+});
+it('says why a folder in use cannot move to another repository', async () => {
+    const { attach } = await open({
+        folders: [folders[0]!],
+        discovery: async () => ({ folders: [{ folderId: 'f_app', linkedPath: '/kept/app', candidates: [] }] }),
+    });
+    await vi.waitFor(() => expect(row('f_app').textContent).toContain('/kept/app'));
+    attach.mockRejectedValueOnce(
+        new TransportError('The selected folder does not match this repository', 409, undefined, {
+            reason: DIFFERENT_REPOSITORY,
+        })
+    );
+    await press(locate('App', row('f_app')));
+    await vi.waitFor(() => expect(row('f_app').querySelector('[role="alert"]')).not.toBeNull());
+    expect(row('f_app').textContent).toContain('/kept/app');
+});
+it('goes on searching after a folder was connected in the middle of the search', async () => {
+    let calls = 0;
+    const { discover } = await open({
+        discovery: () =>
+            ++calls === 1
+                ? new Promise(() => undefined)
+                : Promise.resolve({ folders: [{ folderId: 'f_app', candidates: ['/existing/app'] }] }),
+    });
+    await vi.waitFor(() => expect(discover).toHaveBeenCalled());
+    await press(pick('Notes', row('f_plain')));
+    await vi.waitFor(() => expect(row('f_app').textContent).toContain('/existing/app'));
+    expect(cloneIn('f_app')).toBeNull();
+});
+it('connects the other found folders when one is refused', async () => {
+    const { attach } = await open({
+        discovery: async () => ({
+            folders: [
+                { folderId: 'f_app', candidates: ['/existing/app'] },
+                { folderId: 'f_docs', candidates: ['/existing/docs'] },
+            ],
+        }),
+    });
+    const original = attach.getMockImplementation();
+    const refuse = new TransportError('Not this one', 409);
+    attach.mockRejectedValueOnce(refuse).mockRejectedValueOnce(refuse);
+    if (original) attach.mockImplementation(original);
+    await vi.waitFor(() => expect(row('f_docs')?.textContent).toContain('/existing/docs'));
+    await press(byLabel(m.desktop_space_folders_connect_all(), container));
+    await vi.waitFor(() => expect(attach).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() => expect(row('f_app').querySelector('[role="alert"]')?.textContent).toContain('Not this one'));
+    expect(root.selectedProject?.project.folders.map(folder => folder.path)).toEqual(['/existing/docs']);
+});
+it('ends the setup by itself once every folder is connected', async () => {
+    await open({ shell: true, folders: [folders[2]!] });
+    await vi.waitFor(() => expect(row('f_plain')).not.toBeNull());
+    await press(pick('Notes', row('f_plain')));
+    await vi.waitFor(() => expect(root.selectedProject?.backendOnly).toBe(false));
+    await vi.waitFor(() => expect(container.querySelector('[data-space-folder-id]')).toBeNull());
+    expect(root.ui.spaceSetup).toBeNull();
+});
+it('offers the same local folder setup inside Edit folders', async () => {
     const { clone, attach } = await open({ shell: true });
-    expect(container.querySelector('[data-space-folder-id]')).toBeNull();
 
     const create = Modal.create.bind(Modal);
     vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
@@ -156,7 +245,7 @@ it('keeps the Shell clear and offers local folder setup inside Edit folders', as
         notesClone: byLabel(m.desktop_settings_clone_submit(), row('f_plain', dialog!)),
     }).toEqual({ tasks: true, localFolders: [], clone: [], attach: [], notesConnect: null, notesClone: null });
 
-    await press(locate('Notes', row('f_plain', dialog!)));
+    await press(pick('Notes', row('f_plain', dialog!)));
     await vi.waitFor(() => {
         expect(dialog?.querySelector('[data-folder-path="/existing/notes"]')).not.toBeNull();
         expect(row('f_app', dialog!)).not.toBeNull();
@@ -171,7 +260,7 @@ it.each([true, false])('distinguishes a failed catalog read from zero folders: %
 it('connects a manually located non-Git folder and preserves the selected Space without publishing the catalog', async () => {
     const { clone, attach, bridge, connection } = await open();
     await vi.waitFor(() => expect(row('f_plain')).not.toBeNull());
-    await press(locate('Notes', row('f_plain')));
+    await press(pick('Notes', row('f_plain')));
     await vi.waitFor(() => expect(root.selectedProject?.backendOnly).toBe(false));
     expect({
         space: root.spaceForUiProject(root.selectedProjectId!),
@@ -205,9 +294,6 @@ it('preserves a saved path and connects only the chosen ambiguous checkout', asy
         saved: row('f_app').textContent?.includes('/kept/app'),
         choices: row('f_docs').querySelectorAll('[aria-haspopup="listbox"]').length,
     }).toEqual({ attached: [], connectApp: null, connectDocs: null, saved: true, choices: 1 });
-    choose.mockResolvedValueOnce(['/picked/docs']);
-    await press(byLabel(m.desktop_space_folders_pick_path({ name: 'Docs' }), row('f_docs')));
-    expect(row('f_docs').getAttribute('data-folder-path')).toBe('/picked/docs');
     await press(row('f_docs').querySelector('[aria-haspopup="listbox"]'));
     await press(document.querySelector('[role="option"][data-key="/two/docs"]'));
     expect(attach).not.toHaveBeenCalled();
@@ -217,6 +303,57 @@ it('preserves a saved path and connects only the chosen ambiguous checkout', asy
             { id: 'f_docs', name: 'Docs', git: { url: 'https://example.com/org/docs.git' }, path: '/two/docs' },
         ])
     );
+});
+it('says what it is doing with every folder and connects all it found at once', async () => {
+    let finish!: (value: WorkerSpaceFolderDiscoveryResult) => void;
+    const { attach, discover } = await open({
+        discovery: () =>
+            new Promise(resolve => {
+                finish = resolve;
+            }),
+    });
+    await vi.waitFor(() => expect(discover).toHaveBeenCalled());
+    const device = root.daemonLabel(root.daemons.primaryId);
+    expect(row('f_app').textContent).toContain(m.desktop_space_folders_searching({ device }));
+    expect(cloneIn('f_app')).toBeNull();
+
+    // Coming back to the window leaves the running search alone.
+    await act(async () => {
+        window.dispatchEvent(new Event('focus'));
+    });
+    expect({ searches: discover.mock.calls.length, aborted: discover.mock.calls[0]![1]!.aborted }).toEqual({
+        searches: 1,
+        aborted: false,
+    });
+
+    await act(async () =>
+        finish({
+            folders: [
+                { folderId: 'f_app', candidates: ['/existing/app'] },
+                { folderId: 'f_docs', candidates: ['/existing/docs'] },
+                { folderId: 'f_plain', candidates: [] },
+            ],
+        })
+    );
+    expect(row('f_app').textContent).toContain(m.desktop_space_folders_found_at());
+    expect(row('f_plain').textContent).toContain(m.desktop_space_folders_not_here());
+    await press(byLabel(m.desktop_space_folders_connect_all(), container));
+    await vi.waitFor(() =>
+        expect(attach.mock.calls.map(([input]) => input.folders.map(folder => folder.path))).toEqual([
+            ['/existing/app', '/existing/docs'],
+        ])
+    );
+});
+it('adds a folder to a Space that has none, as a new folder of the Space', async () => {
+    const { attach } = await open({ folders: [] });
+    await vi.waitFor(() => expect(container.textContent).toContain(m.desktop_space_folders_empty()));
+    await vi.waitFor(() => expect(addFolders()?.disabled).toBe(false));
+    await press(addFolders());
+    await vi.waitFor(() => expect(root.selectedProject?.backendOnly).toBe(false));
+    expect({
+        attached: attach.mock.calls.map(([input]) => input.folders),
+        rows: container.querySelectorAll('[data-space-folder-id]').length,
+    }).toEqual({ attached: [[{ id: 'f_new', name: 'notes', git: null, path: '/existing/notes' }]], rows: 1 });
 });
 it('offers an automatically found checkout and connects it when confirmed', async () => {
     const { attach } = await open({
@@ -235,6 +372,11 @@ it('offers an automatically found checkout and connects it when confirmed', asyn
 
 it('clones each requested folder into its approved destination and retains a successful folder after another fails', async () => {
     const { transport, clone, attach } = await open();
+    attach.mockRejectedValueOnce(
+        new TransportError('The selected folder does not match this repository', 409, undefined, {
+            reason: DIFFERENT_REPOSITORY,
+        })
+    );
     clone.mockImplementation(async input => {
         if (input.url.endsWith('/docs.git')) throw new TransportError('denied', 409);
         return input.path;
@@ -243,16 +385,15 @@ it('clones each requested folder into its approved destination and retains a suc
     choose.mockResolvedValueOnce(['/Users/dev/code']);
     await press(byLabel(m.desktop_space_folders_pick_path({ name: 'App' }), row('f_app')));
     const target = await transport.getGitCloneTarget(folders[0]!.git!.url, '/Users/dev/code');
-    await vi.waitFor(() => expect(cloneIn('f_app')?.disabled).toBe(false));
+    await vi.waitFor(() => expect(row('f_app').getAttribute('data-folder-path')).toBe(target.path));
     expect({
         picks: choose.mock.calls.length,
-        connect: Boolean(byLabel(m.desktop_connections_connect(), row('f_app'))),
-        attached: attach.mock.calls.length,
-    }).toEqual({ picks: 1, connect: true, attached: 0 });
+        connect: byLabel(m.desktop_connections_connect(), row('f_app')),
+        alert: row('f_app').querySelector('[role="alert"]'),
+        cloned: clone.mock.calls.length,
+    }).toEqual({ picks: 1, connect: null, alert: null, cloned: 0 });
+    attach.mockClear();
     await press(cloneIn('f_app'));
-    await vi.waitFor(() => expect(Modal.opened.at(-1)?.windowEl?.textContent).toContain(target.path));
-    expect(clone).not.toHaveBeenCalled();
-    await press(byLabel(m.desktop_settings_clone_submit(), Modal.opened.at(-1)!.windowEl!));
     await vi.waitFor(() => expect(cloneIn('f_app')).toBeNull());
     await vi.waitFor(() => expect(cloneIn('f_docs')?.disabled).toBe(false));
     await press(cloneIn('f_docs'));
@@ -420,7 +561,7 @@ it('connects a non-Git folder by its alias through the real daemon and shows one
             folders: [folders[2]!],
         });
         await vi.waitFor(() => expect(row('f_plain')).not.toBeNull());
-        await press(locate('Notes', row('f_plain')));
+        await press(pick('Notes', row('f_plain')));
         await vi.waitFor(() => expect(root.selectedProject?.backendOnly).toBe(false));
         await vi.waitFor(() => expect(row('f_plain')?.getAttribute('data-folder-path')).toBe(address.folder));
         expect(container.querySelectorAll('[data-folder-path]')).toHaveLength(1);
@@ -460,12 +601,7 @@ it.each([{ git: null }, { git: { url: 'https://example.com/shared/original.git' 
         const catalog = [{ ...folders[2]!, git }];
         const first = await open({ folders: catalog });
         await vi.waitFor(() => expect(row('f_plain')).not.toBeNull());
-        if (git) {
-            await press(byLabel(m.desktop_space_folders_pick_path({ name: 'Notes' }), row('f_plain')));
-            await press(byLabel(m.desktop_connections_connect(), row('f_plain')));
-        } else {
-            await press(locate('Notes', row('f_plain')));
-        }
+        await press(pick('Notes', row('f_plain')));
         await vi.waitFor(() => expect(root.selectedProject?.backendOnly).toBe(false));
         await act(async () => reactRoot.render(null));
         root.dispose();

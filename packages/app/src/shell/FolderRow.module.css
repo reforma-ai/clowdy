@@ -36,6 +36,21 @@
     min-width: 0;
 }
 
+.where {
+    display: flex;
+    gap: var(--spacing-xs);
+    min-width: 0;
+}
+
+.note {
+    flex-shrink: 0;
+}
+
+.path {
+    flex: 1;
+    min-width: 0;
+}
+
 .actions {
     display: flex;
     flex-shrink: 0;

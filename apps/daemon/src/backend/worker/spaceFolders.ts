@@ -1,6 +1,7 @@
 import { lstat, opendir, readFile, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { DIFFERENT_REPOSITORY } from '@clowdy/protocol';
 
 import { getProject, listProjects } from '../../db/projects';
 import { canonicalMissingAware } from '../../domain/projects';
@@ -247,7 +248,9 @@ export class WorkerSpaceFolders {
                 if (folder.git && previous?.directory !== path) {
                     const repo = await repository(path);
                     if (repo?.identity !== repositoryIdentity(folder.git.url)) {
-                        throw conflict('The selected folder does not match this repository');
+                        throw conflict('The selected folder does not match this repository', {
+                            reason: DIFFERENT_REPOSITORY,
+                        });
                     }
                 }
                 selected.push({

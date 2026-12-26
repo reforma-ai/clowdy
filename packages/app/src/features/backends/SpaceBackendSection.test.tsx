@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { press, settle, watching } from '../remote/testing';
-import { SpaceBackendSection } from './SpaceBackendSection';
+import { SpaceSyncRow } from './SpaceBackendSection';
 import {
     CLOUD_IN,
     CLOUD_OUT,
@@ -35,7 +35,7 @@ vi.mock('./backendsStore', async importOriginal => {
 });
 
 const store = () => shared.store as Backends;
-const Section = watching(() => <SpaceBackendSection projectId="p1" projectName="Website" />);
+const Section = watching(() => <SpaceSyncRow projectId="p1" projectName="Website" />);
 
 let container: HTMLDivElement;
 let root: Root;

@@ -1,74 +1,33 @@
 import { Button } from '@clowdy/components/Button';
-import { Chip } from '@clowdy/components/Chip';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { SortableList } from '@clowdy/components/SortableList';
 import { Switch } from '@clowdy/components/Switch';
-import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { Plus } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useMemo, useState } from 'react';
 
-import { CardRow } from '../../../shared/CardRow';
-import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { openAddProject } from '../../../shell/projectDialogs';
 import { slotOfProject } from '../../../shell/projectSwitch';
 import { useRootStore } from '../../../stores';
 import { connectionName } from '../../backends/backendsView';
-import { SharedPreferences } from '../../backends/SharedPreferences';
-import { TaskStorageSettings } from '../../backends/SpaceTaskStorage';
 import { keyOf, type SharedSpace } from '../../backends/sharedSpaceDirectory';
-import { SpaceAdminPane } from '../organization/SpaceAdminPane';
 import { useOrganizationDirectory } from '../organization/useDirectory';
-import { SharedAiMembers } from './AiMembersSection';
 import { ProjectDetail } from './ProjectDetail';
 import { ProjectRow } from './ProjectRow';
 import styles from './ProjectsPage.module.css';
 import { openProject, removeProject, reorderProjects } from './projectActions';
 import { projectNote } from './projectView';
 import { useProjectsInfo } from './useProjectsInfo';
-
-const CloudSpaceAdmin = observer(function CloudSpaceAdmin({ choice }: { choice: SharedSpace }) {
-    const root = useRootStore();
-    const { data, error, reload } = useOrganizationDirectory(root.webAuth);
-    const webAuth = root.webAuth;
-
-    if (
-        !webAuth ||
-        choice.connection.backendId !== webAuth.session.backendId ||
-        (choice.connection.user?.id && choice.connection.user.id !== webAuth.session.userId)
-    ) {
-        return <SharedAiMembers connection={choice.connection} spaceId={choice.space.id} />;
-    }
-
-    if (error) {
-        return <SharedAiMembers connection={choice.connection} spaceId={choice.space.id} />;
-    }
-
-    const org = data?.organizations.find(item => item.id === choice.space.teamId);
-    const space = data?.spaces.find(item => item.id === choice.space.id);
-    if (!space || !org) return null;
-
-    return (
-        <SpaceAdminPane
-            webAuth={webAuth}
-            space={space}
-            admin={org.role === 'admin'}
-            organizations={data?.organizations}
-            connectionId={choice.connection.id}
-            wrapPage={false}
-            onRefresh={reload}
-        />
-    );
-});
+import { useSpaceAdmin } from './useSpaceAdmin';
 
 /**
- * Settings > Spaces: active local & cloud Spaces, Space details, and archived cloud Spaces.
+ * Settings > Spaces: one list of every Space of the user, those with folders on this computer first, and the page of the one that is open over it.
  */
 export const ProjectsPage = observer(function ProjectsPage() {
     const root = useRootStore();
     const { info, failed } = useProjectsInfo();
-    const { data: directory } = useOrganizationDirectory(root.webAuth);
+    const { data: directory, reload } = useOrganizationDirectory(root.webAuth);
     const [showArchived, setShowArchived] = useState(false);
 
     const cloudConnection = root.webAuth
@@ -113,64 +72,82 @@ export const ProjectsPage = observer(function ProjectsPage() {
         cloudConnection,
     ]);
 
-    const selected = root.ui.settingsProjectId ? root.projectById(root.ui.settingsProjectId) : undefined;
-    const shared =
-        root.sharedSpaces.find(choice => keyOf(choice) === root.ui.settingsProjectId) ??
-        archivedCloudChoices.find(choice => keyOf(choice) === root.ui.settingsProjectId) ??
-        root.allSharedSpaces.find(choice => keyOf(choice) === root.ui.settingsProjectId) ??
-        (directory && cloudConnection && root.ui.settingsProjectId
-            ? (() => {
-                  const found = directory.spaces.find(
-                      space => keyOf({ connection: cloudConnection, space }) === root.ui.settingsProjectId
-                  );
-                  return found ? { connection: cloudConnection, space: found } : undefined;
-              })()
-            : undefined);
+    const openId = root.ui.settingsProjectId;
+    const cloudChoices = [
+        ...root.sharedSpaces,
+        ...root.allSharedSpaces,
+        ...(directory && cloudConnection
+            ? directory.spaces.map(space => ({ connection: cloudConnection, space }))
+            : []),
+    ];
+    const opened = openId ? cloudChoices.find(choice => keyOf(choice) === openId) : undefined;
+    const localId =
+        opened &&
+        root.backends?.worker.links.find(
+            link => link.backendId === opened.connection.backendId && link.spaceId === opened.space.id
+        )?.projectId;
+    // A Space opened while it was only in the account goes on as its project here once a folder of it is connected.
+    const local = root.projects.find(project => project.id === (localId ?? openId));
+    const link = local && root.backends?.linkOf(local.id);
+    const choice =
+        opened ??
+        (link &&
+            cloudChoices.find(
+                ({ connection, space }) => connection.backendId === link.backendId && space.id === link.spaceId
+            ));
+    const selected = local ?? (opened && root.sharedProject(opened)) ?? (openId ? root.projectById(openId) : undefined);
+    const admin = useSpaceAdmin(choice, directory, reload);
+    const spaceKey = choice ? keyOf(choice) : selected?.id;
     const personal = root.projects.find(project => project.personal);
     const own = useMemo(() => root.projects.filter(project => !project.personal), [root.projects]);
 
-    const note = selected && projectNote(selected, info.get(selected.id));
+    const note =
+        choice?.space.archivedAt != null
+            ? m.web_history_is_kept_new_work_is_paused_until_the_space_is_restored()
+            : selected && projectNote(selected, info.get(selected.id));
 
-    const cloudSubtitle = (choice: SharedSpace) => {
-        const teams = root.backends?.directories.get(choice.connection.id)?.teams ?? directory?.organizations ?? [];
-        const orgCount = teams.length;
-        const orgName =
-            orgCount > 1 && !choice.space.personal
-                ? teams.find(team => team.id === choice.space.teamId)?.name
-                : undefined;
-        if (root.cloudOnly) return orgName;
-        return [orgName, connectionName(choice.connection)].filter(Boolean).join(', ');
+    const remotes = (root.backends?.connected ?? []).filter(connection => !connection.ssh);
+    const sharedNote = ({ connection, space }: SharedSpace) => {
+        const teams = root.backends?.directories.get(connection.id)?.teams ?? directory?.organizations ?? [];
+        return [
+            teams.length > 1 && !space.personal && teams.find(team => team.id === space.teamId)?.name,
+            remotes.length > 1 && connectionName(connection),
+            !root.cloudOnly && space.archivedAt == null && m.desktop_space_not_here(),
+        ]
+            .filter(Boolean)
+            .join(', ');
     };
-
-    const displayedCloudSpaces = showArchived ? [...root.sharedSpaces, ...archivedCloudChoices] : root.sharedSpaces;
+    const sharedRow = (choice: SharedSpace) => {
+        const project = root.sharedProject(choice);
+        const isArchived = choice.space.archivedAt != null;
+        return (
+            <ProjectRow
+                key={project.id}
+                project={project}
+                info={undefined}
+                note={sharedNote(choice)}
+                isArchived={isArchived}
+                slot={isArchived ? undefined : slotOfProject(root.navigationProjects, project)}
+                onManage={() => root.ui.openProjectSettings(project.id, project.name)}
+                onOpen={isArchived ? undefined : () => openProject(root, project)}
+            />
+        );
+    };
 
     return (
         <>
-            <SettingsLayout.Pane paneKey={selected?.id ?? (shared && keyOf(shared))}>
-                {shared && (
-                    <>
-                        {!root.cloudOnly && (
-                            <SettingsLayout.Intro>{connectionName(shared.connection)}</SettingsLayout.Intro>
-                        )}
-                        {root.webAuth ? (
-                            <CloudSpaceAdmin choice={shared} />
-                        ) : (
-                            <SharedAiMembers connection={shared.connection} spaceId={shared.space.id} />
-                        )}
-                        {!shared.space.archivedAt && <SharedPreferences choice={shared} />}
-                        {!shared.space.archivedAt && (
-                            <TaskStorageSettings
-                                key={keyOf(shared)}
-                                connectionId={shared.connection.id}
-                                spaceId={shared.space.id}
-                            />
-                        )}
-                    </>
-                )}
-                {selected && (
+            <SettingsLayout.Pane paneKey={spaceKey}>
+                {selected && spaceKey && (
                     <>
                         {note && <SettingsLayout.Intro>{note}</SettingsLayout.Intro>}
-                        <ProjectDetail project={selected} info={info.get(selected.id)} infoFailed={failed} />
+                        <ProjectDetail
+                            project={selected}
+                            spaceKey={spaceKey}
+                            choice={choice}
+                            admin={admin}
+                            info={info.get(selected.id)}
+                            infoFailed={failed && Boolean(local)}
+                        />
                     </>
                 )}
             </SettingsLayout.Pane>
@@ -180,7 +157,7 @@ export const ProjectsPage = observer(function ProjectsPage() {
                         <ProjectRow
                             project={personal}
                             info={info.get(personal.id)}
-                            slot={slotOfProject(root.projects, personal)}
+                            slot={slotOfProject(root.navigationProjects, personal)}
                             onManage={() => root.ui.openProjectSettings(personal.id)}
                             onOpen={() => openProject(root, personal)}
                         />
@@ -207,7 +184,7 @@ export const ProjectsPage = observer(function ProjectsPage() {
                                 <ProjectRow
                                     project={project}
                                     info={info.get(project.id)}
-                                    slot={slotOfProject(root.projects, project)}
+                                    slot={slotOfProject(root.navigationProjects, project)}
                                     onManage={() => root.ui.openProjectSettings(project.id)}
                                     onOpen={() => openProject(root, project)}
                                     onRemove={() => removeProject(root, project, info.get(project.id))}
@@ -215,60 +192,14 @@ export const ProjectsPage = observer(function ProjectsPage() {
                             )}
                         </SortableList>
                     )}
-                    {(displayedCloudSpaces.length > 0 || archivedCloudChoices.length > 0 || showArchived) && (
-                        <SettingsLayout.Section
-                            title="Cloud Spaces"
-                            action={
-                                root.webAuth && (archivedCloudChoices.length > 0 || showArchived) ? (
-                                    <Switch isSelected={showArchived} onChange={setShowArchived}>
-                                        {m.web_show_archived()}
-                                    </Switch>
-                                ) : undefined
-                            }
-                        >
-                            <div className={styles.list}>
-                                {displayedCloudSpaces.map(choice => {
-                                    const subtitle = cloudSubtitle(choice);
-                                    return (
-                                        <CardRow
-                                            key={keyOf(choice)}
-                                            icon={<ProjectIcon project={root.sharedProject(choice)} size={20} />}
-                                            title={
-                                                <Text variant="md" weight="medium" truncate>
-                                                    {choice.space.name}
-                                                </Text>
-                                            }
-                                            marks={
-                                                choice.space.archivedAt != null ? (
-                                                    <Chip tone="neutral" size="xs">
-                                                        {m.web_archived()}
-                                                    </Chip>
-                                                ) : undefined
-                                            }
-                                            actions={
-                                                <Button
-                                                    variant="bordered"
-                                                    color="secondary"
-                                                    size="sm"
-                                                    aria-label={`Configure ${choice.space.name} on ${connectionName(choice.connection)}`}
-                                                    onPress={() =>
-                                                        root.ui.openProjectSettings(keyOf(choice), choice.space.name)
-                                                    }
-                                                >
-                                                    {m.desktop_settings_delegation_configure()}
-                                                </Button>
-                                            }
-                                        >
-                                            {subtitle && (
-                                                <Text variant="sm" color="secondary" truncate>
-                                                    {subtitle}
-                                                </Text>
-                                            )}
-                                        </CardRow>
-                                    );
-                                })}
-                            </div>
-                        </SettingsLayout.Section>
+                    {root.sharedSpaces.map(sharedRow)}
+                    {archivedCloudChoices.length > 0 && (
+                        <>
+                            <Switch className={styles.archived} isSelected={showArchived} onChange={setShowArchived}>
+                                {m.web_show_archived()}
+                            </Switch>
+                            {showArchived && archivedCloudChoices.map(sharedRow)}
+                        </>
                     )}
                 </div>
             </SettingsLayout.Page>

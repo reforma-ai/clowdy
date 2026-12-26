@@ -101,6 +101,9 @@ export const workerSpaceFolderAttachSchema = z.strictObject({
 /** Explicitly selected existing paths. This operation never clones or changes the cloud folder catalog. */
 export type WorkerSpaceFolderAttachRequest = z.infer<typeof workerSpaceFolderAttachSchema>;
 
+/** `details.reason` of the conflict when a folder chosen for a Space folder holds another repository, or none. */
+export const DIFFERENT_REPOSITORY = 'different_repository';
+
 export interface WorkerSpaceFolderAttachResult {
     projectId: string;
 }

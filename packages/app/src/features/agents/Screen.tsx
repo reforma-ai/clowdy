@@ -36,6 +36,7 @@ import { FirstDevice } from './FirstDevice';
 import { ProjectSidebar } from './ProjectSidebar';
 import { RunDetail } from './RunDetail';
 import styles from './Screen.module.css';
+import { SpaceSetup, spaceSetupKey } from './SpaceSetup';
 import { spaceSwitcher } from './spaceSwitcherPreference';
 import { useSidebarWorktrees } from './useSidebarWorktrees';
 import { useEnrolledBindingsData } from './useSpaceBindingsData';
@@ -683,7 +684,6 @@ export function Screen() {
     );
     const folderScope = root.spaceForUiProject(spaceProject.id);
     const folderConnection = spaceFolderSetupConnection(root, folderScope);
-    const canEditDeviceFolders = Boolean(folderConnection);
     const openMachineFolders =
         folderScope && folderConnection && machineError && failedChoice?.online
             ? () => {
@@ -803,7 +803,18 @@ export function Screen() {
         machineChoices.some(isChoiceLoading) ||
         autoEnsurePending;
 
-    if (!machineError) {
+    const hasPlace = Boolean(activeProject && !activeProject.backendOnly && activeProject.project.folders.length > 0);
+    // Its first folder gives the Space a project here, which loads behind the setup that goes on.
+    const setupOpen = Boolean(folderScope && folderConnection && root.ui.spaceSetup === spaceSetupKey(folderScope));
+    // The user went on: another device came up with the Space, or a chat is open in a Space that has a folder here.
+    const leftSetup =
+        setupOpen && hasPlace && (activeBinding?.isLocal === false || Boolean(chat || run || ui.checkout));
+    const settingUp = setupOpen && !leftSetup;
+    useEffect(() => {
+        if (leftSetup) root.ui.setSpaceSetup(null);
+    }, [root, leftSetup]);
+
+    if (!machineError && !settingUp) {
         if (
             !spaceProject.backendOnly &&
             (!activeBinding || activeBinding.isLocal) &&
@@ -996,8 +1007,12 @@ export function Screen() {
                             }
                         />
                     )
-                ) : (!activeProject || activeProject.backendOnly || activeProject.project.folders.length === 0) &&
-                  !anyDeviceLoading ? (
+                ) : folderScope &&
+                  folderConnection &&
+                  !openMachineFolders &&
+                  (settingUp || (!hasPlace && !anyDeviceLoading)) ? (
+                    <SpaceSetup space={folderScope} project={spaceProject} ui={ui} error={machineError?.message} />
+                ) : !hasPlace && !anyDeviceLoading ? (
                     <PanelEmptyState
                         className={styles.empty}
                         title={
@@ -1007,14 +1022,8 @@ export function Screen() {
                         }
                         description={ensuringMachine ? undefined : machineError?.message}
                         action={
-                            openMachineFolders || (canEditDeviceFolders && !ensuringMachine) ? (
-                                <Button
-                                    variant="bordered"
-                                    onPress={
-                                        openMachineFolders ??
-                                        (() => openSpaceFoldersDialog({ root, project: spaceProject.project }))
-                                    }
-                                >
+                            openMachineFolders ? (
+                                <Button variant="bordered" onPress={openMachineFolders}>
                                     {m.desktop_settings_edit_space_folders_action()}
                                 </Button>
                             ) : (

@@ -1950,6 +1950,8 @@ export class UiStore {
     /** Sub-pane open inside Settings > Account (e.g. `'sessions'`). */
     settingsAccountSection: 'sessions' | null = null;
     settingsWorktreeTarget?: { projectId: ProjectId; folderId?: FolderId };
+    /** The Space being set up on this computer (`spaceSetupKey`): its setup screen stays until the user is done, also once its first folder is connected. */
+    spaceSetup: string | null = null;
     readonly worktreeNames: WorktreeNames;
     readonly #projects = new Map<ProjectId, ProjectUi>();
     readonly #globalPanel: SidePanelState;
@@ -2007,6 +2009,10 @@ export class UiStore {
             }),
             value => writeStored(storage, GLOBAL_PANEL_KEY, value)
         );
+    }
+
+    setSpaceSetup(key: string | null): void {
+        this.spaceSetup = key;
     }
 
     forProject(projectId: ProjectId): ProjectUi {

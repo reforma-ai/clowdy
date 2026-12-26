@@ -9,6 +9,7 @@ function setupRow(id: string, name: string, url?: string, setup?: Partial<Folder
     return {
         folder: { id, name, spaceId: 'space', git: url ? { url } : null },
         linked: false,
+        searched: true,
         candidates: [],
         destination: '',
         ...setup,
@@ -48,7 +49,7 @@ describe('mergeSpaceFolderRows', () => {
 
     it.each([
         { linked: true, path: '/managed/app' },
-        { linked: false, path: '/discovered/app', candidates: ['/discovered/app'] },
+        { linked: false, searched: true, path: '/discovered/app', candidates: ['/discovered/app'] },
     ])('pairs a uniquely matching repository with the checkout already in use: $path', mapping => {
         const [view] = folderViews(
             { folders: [{ id: 'local', path: '/current/renamed' }] },

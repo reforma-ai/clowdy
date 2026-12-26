@@ -1,0 +1,18 @@
+.scroll {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    overflow: auto;
+    padding: var(--spacing-xl);
+}
+
+/* Centred while it fits; a long list of folders scrolls from its top. */
+.setup {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xl);
+    width: 100%;
+    max-width: 34rem;
+    margin: auto;
+}

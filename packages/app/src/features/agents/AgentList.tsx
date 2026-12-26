@@ -86,6 +86,7 @@ import { startHandoff } from '../chats/handoff';
 import { workspaceHead } from '../openWith/workspaceHead';
 import { ProviderIcon } from '../settings/providers/ProviderIcon';
 import { isSideChat } from '../sideChats/sideChatsStore';
+import { spaceFolderSetupConnection } from '../spaceFolders/SpaceFolders';
 import { taskDraftDoc } from '../tasks/commands';
 import styles from './AgentList.module.css';
 import { WorktreeArchiveButton } from './ArchiveButton';
@@ -1106,6 +1107,8 @@ export function AgentList({
         ...orphanDrafts.map(draft => ({ kind: 'draft' as const, draft })),
         ...devices.flatMap(device => device.entries),
     ];
+    const canSetUpHere =
+        project.backendOnly && Boolean(spaceFolderSetupConnection(root, root.spaceForUiProject(project.id)));
     const hasReadyDevice = loadedBindings.some(
         binding => binding.status === 'connected' && binding.state.status === 'ready'
     );
@@ -1980,7 +1983,9 @@ export function AgentList({
                                 <PanelEmptyRow>
                                     {hasReadyDevice
                                         ? m.desktop_workspace_no_chats_yet()
-                                        : m.desktop_conversation_chats_unavailable()}
+                                        : canSetUpHere
+                                          ? m.desktop_space_not_here()
+                                          : m.desktop_conversation_chats_unavailable()}
                                 </PanelEmptyRow>
                             )
                         }

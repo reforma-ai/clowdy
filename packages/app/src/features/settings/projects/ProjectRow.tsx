@@ -5,7 +5,6 @@ import { Badge } from '@clowdy/components/Tag';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { Cloud, Folder, More, Sliders, Trash } from '@clowdy/icons/14';
-import { mainFolder } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 
 import { CommandHotkey } from '../../../hotkeys/CommandHotkey';
@@ -28,12 +27,15 @@ export interface ProjectRowProps {
     info: ProjectInfo | undefined;
     /** Shows the project's page in Settings. */
     onManage: () => void;
-    /** Leaves Settings for the project itself. */
-    onOpen: () => void;
+    /** Leaves Settings for the project itself. Absent for an archived Space. */
+    onOpen?: () => void;
     /** The place of the project in the keys that switch to it (`projectSwitch`): its hint shows before the actions. Absent for a project past the last key. */
     slot?: number;
     /** Absent for the personal space: it cannot be removed. */
     onRemove?: () => void;
+    /** Says where the Space is, for one with no folder on this computer. */
+    note?: string;
+    isArchived?: boolean;
 }
 
 function exceptionBadge(projectId: string): { label: string; color: 'warning' | undefined } | undefined {
@@ -64,12 +66,14 @@ export const ProjectRow = observer(function ProjectRow({
     onManage,
     onOpen,
     onRemove,
+    note,
+    isArchived = false,
 }: ProjectRowProps) {
     const holdings = holdingMarks(info);
     const missing = info?.folders[0]?.exists === false;
-    const path = mainFolder(project).path;
+    const path = project.folders[0]?.path;
     const more = project.folders.length - 1;
-    const statusBadge = exceptionBadge(project.id);
+    const statusBadge = path === undefined ? undefined : exceptionBadge(project.id);
 
     return (
         <CardRow
@@ -84,6 +88,11 @@ export const ProjectRow = observer(function ProjectRow({
             }
             marks={
                 <>
+                    {isArchived && (
+                        <Badge size="xs" textValue={m.web_archived()}>
+                            {m.web_archived()}
+                        </Badge>
+                    )}
                     {statusBadge && (
                         <Badge size="xs" color={statusBadge.color} icon={<Cloud />} textValue={statusBadge.label}>
                             {statusBadge.label}
@@ -119,7 +128,7 @@ export const ProjectRow = observer(function ProjectRow({
                             size="md"
                             onAction={key => {
                                 if (key === CONFIGURE) onManage();
-                                else if (key === OPEN) onOpen();
+                                else if (key === OPEN) onOpen?.();
                                 else if (key === REMOVE) onRemove?.();
                             }}
                         >
@@ -128,7 +137,7 @@ export const ProjectRow = observer(function ProjectRow({
                                 text={m.desktop_settings_delegation_configure()}
                                 icon={<Sliders />}
                             />
-                            <MenuItem id={OPEN} text={m.desktop_space_open()} icon={<Folder />} />
+                            {onOpen && <MenuItem id={OPEN} text={m.desktop_space_open()} icon={<Folder />} />}
                             {onRemove && <MenuSeparator />}
                             {onRemove && (
                                 <MenuItem
@@ -144,17 +153,25 @@ export const ProjectRow = observer(function ProjectRow({
                 </MenuTrigger>
             }
         >
-            <span
-                className={styles.where}
-                title={more > 0 ? project.folders.map(folder => folder.path).join('\n') : path}
-            >
-                <PathText path={path} variant="sm" color="secondary" />
-                {more > 0 && (
-                    <Text variant="sm" color="secondary" className={styles.more}>
-                        {m.desktop_settings_project_more_folders({ count: more })}
+            {path === undefined ? (
+                note && (
+                    <Text variant="sm" color="secondary" truncate>
+                        {note}
                     </Text>
-                )}
-            </span>
+                )
+            ) : (
+                <span
+                    className={styles.where}
+                    title={more > 0 ? project.folders.map(folder => folder.path).join('\n') : path}
+                >
+                    <PathText path={path} variant="sm" color="secondary" />
+                    {more > 0 && (
+                        <Text variant="sm" color="secondary" className={styles.more}>
+                            {m.desktop_settings_project_more_folders({ count: more })}
+                        </Text>
+                    )}
+                </span>
+            )}
         </CardRow>
     );
 });

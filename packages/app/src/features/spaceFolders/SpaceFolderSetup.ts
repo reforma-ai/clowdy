@@ -1,10 +1,12 @@
 import * as m from '@clowdy/i18n/messages';
-import { makeAutoObservable, observableRef, runInAction } from 'mobx';
+import { DIFFERENT_REPOSITORY, folderNames } from '@clowdy/protocol';
+import { makeAutoObservable, observableRef, runInAction, when } from 'mobx';
 
 import { TransportError } from '../../daemon/transport';
 import { type CloneFailure, CloneJob, reasonOf } from '../../shell/cloneJob';
 import { pairThisComputer } from '../backends/backendActions';
 import { isConnected } from '../backends/backendsView';
+import { portableGitUrl } from '../backends/spaceSync';
 
 import type { BackendFolder, GitCloneTarget, WorkerSpaceFolderAttachRequest } from '@clowdy/protocol';
 import type { BackendConnection } from '../../bridge/backends';
@@ -18,6 +20,8 @@ export interface FolderSetupRow {
     folder: BackendFolder;
     path?: string;
     linked: boolean;
+    /** The device answered whether it has the folder, or could not be asked. Until then the row says it is being looked for. */
+    searched: boolean;
     candidates: string[];
     destination: string;
     target?: GitCloneTarget;
@@ -26,12 +30,25 @@ export interface FolderSetupRow {
     job?: CloneJob;
 }
 
+interface FolderConnection {
+    folder: BackendFolder;
+    path: string;
+    previousPath?: string;
+}
+
+/** The daemon refused a folder because it holds another repository, or none. */
+function isDifferentRepository(details: unknown): boolean {
+    return (details as { reason?: unknown } | undefined)?.reason === DIFFERENT_REPOSITORY;
+}
+
 /** One opened Space and account. Local paths never go to the backend's folder catalog. */
 export class SpaceFolderSetup {
     rows: FolderSetupRow[] = [];
     status: 'loading' | 'ready' | 'failed' = 'loading';
     error = '';
     discovering = false;
+    /** This computer is not a machine of the account, so it cannot be searched until the user connects it. */
+    unpaired = false;
     busy = false;
     attaching = false;
     private checkedDevice = false;
@@ -158,6 +175,7 @@ export class SpaceFolderSetup {
                 this.rows = folders.map(folder => ({
                     folder,
                     linked: false,
+                    searched: false,
                     candidates: [],
                     destination: '',
                 }));
@@ -188,9 +206,18 @@ export class SpaceFolderSetup {
             const paired = backends.worker.memberships.some(
                 item => item.backendId === this.backendId && item.url === this.connection.url
             );
-            if (this.transport.isLocal && !paired) {
+            const unpaired = Boolean(this.transport.isLocal) && !paired;
+            runInAction(() => {
+                this.unpaired = unpaired;
+            });
+            if (unpaired) {
                 if (!pair) return;
                 await pairThisComputer(backends, this.connection);
+                // The first look at this computer starts now: what the rows said without one does not hold.
+                runInAction(() => {
+                    this.unpaired = false;
+                    this.rows = this.rows.map(row => (row.linked || row.path ? row : { ...row, searched: false }));
+                });
             }
             if (!this.isCurrent() || controller.signal.aborted) return;
             const result = await this.transport.discoverSpaceFolders(
@@ -229,8 +256,16 @@ export class SpaceFolderSetup {
             if (this.discovery === controller)
                 runInAction(() => {
                     this.discovering = false;
+                    // A search that was cut short says nothing of the folders it did not reach (`release`).
+                    if (!controller.signal.aborted)
+                        this.rows = this.rows.map(row => (row.searched ? row : { ...row, searched: true }));
                 });
         }
+    }
+
+    /** Looks again when the window gets the focus. A search that runs is left to finish: restarting it on every switch would never end it. */
+    refresh(): void {
+        if (!this.busy && !this.discovering && this.status === 'ready') void this.find(false);
     }
 
     cancelDiscovery(): void {
@@ -238,9 +273,22 @@ export class SpaceFolderSetup {
         this.discovering = false;
     }
 
-    async choosePath(id: string, destination: string): Promise<void> {
+    /** Ends an operation on the folders, and goes on with the search it cut short. */
+    private release(): void {
+        this.busy = false;
+        if (this.rows.some(row => !row.searched)) void this.find(false);
+    }
+
+    /**
+     * The user picked a folder for the row. The repository itself is connected. Any other folder becomes the place to clone into, unless `canClone` is off: for a folder in use
+     * the row says why it cannot move there.
+     */
+    async choosePath(id: string, path: string, previousPath?: string, canClone = true): Promise<void> {
         if (this.busy || !this.canAttach || !this.isCurrent()) return;
-        this.update(id, { destination, target: undefined, targetError: undefined, failure: undefined });
+        await this.connect(id, path, previousPath);
+        const failure = this.rows.find(row => row.folder.id === id)?.failure;
+        if (!canClone || !this.isCurrent() || !isDifferentRepository(failure?.details)) return;
+        this.update(id, { destination: path, target: undefined, targetError: undefined, failure: undefined });
         await this.refreshTargets();
     }
 
@@ -269,11 +317,11 @@ export class SpaceFolderSetup {
         }
     }
 
-    private async attach(row: FolderSetupRow, path: string, operation: number, previousPath?: string): Promise<void> {
-        if (!this.isCurrent() || operation !== this.operation) return;
+    /** Connects the folders in one request, so a Space with several does not open half set up. Answers whether it did: not once the Space or the account changed. */
+    private async attach(items: readonly FolderConnection[], operation: number): Promise<boolean> {
+        if (!this.isCurrent() || operation !== this.operation) return false;
         if (this.transport.isLocal) await pairThisComputer(this.root.backends!, this.connection);
-        if (!this.isCurrent() || operation !== this.operation) return;
-        const { id, name, git } = row.folder;
+        if (!this.isCurrent() || operation !== this.operation) return false;
         runInAction(() => {
             this.attaching = true;
         });
@@ -283,7 +331,13 @@ export class SpaceFolderSetup {
                     backendId: this.backendId,
                     spaceId: this.spaceId,
                     spaceName: this.spaceName,
-                    folders: [{ id, name, git, path, ...(previousPath && { previousPath }) }],
+                    folders: items.map(({ folder: { id, name, git }, path, previousPath }) => ({
+                        id,
+                        name,
+                        git,
+                        path,
+                        ...(previousPath && { previousPath }),
+                    })),
                 },
                 this.daemonId
             );
@@ -292,22 +346,28 @@ export class SpaceFolderSetup {
                 this.attaching = false;
             });
         }
-        if (!this.isCurrent() || operation !== this.operation) return;
-        runInAction(() => this.update(id, { path, linked: true, destination: '', failure: undefined }));
+        if (!this.isCurrent() || operation !== this.operation) return true;
+        runInAction(() => {
+            for (const { folder, path } of items)
+                this.update(folder.id, { path, linked: true, searched: true, destination: '', failure: undefined });
+        });
         // A chosen alias can resolve to the actual folder path on the device.
         const project = this.root.spaceFolderDeviceProject(this, this.daemonId);
-        if (project?.folders.some(folder => folder.path === path)) return;
+        const aliases = items.filter(({ path }) => !project?.folders.some(folder => folder.path === path));
+        if (!aliases.length) return true;
         const result = await this.transport
             .discoverSpaceFolders({
                 backendId: this.backendId,
                 spaceId: this.spaceId,
-                folders: [{ id, git: null }],
+                folders: aliases.map(({ folder }) => ({ id: folder.id, git: null })),
             })
             .catch(() => undefined);
-        const linkedPath = result?.folders.find(folder => folder.folderId === id)?.linkedPath;
-        if (linkedPath && this.isCurrent() && operation === this.operation) {
-            runInAction(() => this.update(id, { path: linkedPath }));
-        }
+        if (!result || !this.isCurrent() || operation !== this.operation) return true;
+        runInAction(() => {
+            for (const { folderId, linkedPath } of result.folders)
+                if (linkedPath) this.update(folderId, { path: linkedPath });
+        });
+        return true;
     }
 
     async connect(id: string, path?: string, previousPath?: string): Promise<void> {
@@ -319,16 +379,107 @@ export class SpaceFolderSetup {
         this.busy = true;
         this.update(id, { failure: undefined });
         try {
-            await this.attach(row, chosen, operation, previousPath);
+            await this.attach([{ folder: row.folder, path: chosen, previousPath }], operation);
         } catch (error) {
             if (this.isCurrent() && operation === this.operation) {
                 runInAction(() => this.attachFailure(id, error));
             }
         } finally {
-            runInAction(() => {
-                this.busy = false;
-            });
+            this.release();
         }
+    }
+
+    /** Connects every folder the search found, at the paths the rows show. */
+    async connectAll(items: readonly { id: string; previousPath?: string }[]): Promise<void> {
+        if (!this.isCurrent() || !this.canAttach || this.busy) return;
+        const chosen = items.flatMap(({ id, previousPath }) => {
+            const row = this.rows.find(item => item.folder.id === id);
+            return row?.path && !row.linked ? [{ folder: row.folder, path: row.path, previousPath }] : [];
+        });
+        if (!chosen.length) return;
+        const operation = ++this.operation;
+        this.cancelDiscovery();
+        this.busy = true;
+        for (const { folder } of chosen) this.update(folder.id, { failure: undefined });
+        try {
+            await this.attach(chosen, operation);
+        } catch (error) {
+            const message = this.connectionMessage(error);
+            if (message) {
+                if (this.isCurrent() && operation === this.operation) runInAction(() => this.attachFailure('', error));
+                return;
+            }
+            // One folder refuses the whole request: each on its own connects the others and says on its row what is wrong with it.
+            for (const item of chosen) {
+                if (!this.isCurrent() || operation !== this.operation) return;
+                try {
+                    await this.attach([item], operation);
+                } catch (failure) {
+                    if (this.isCurrent() && operation === this.operation)
+                        runInAction(() => this.attachFailure(item.folder.id, failure));
+                }
+            }
+        } finally {
+            this.release();
+        }
+    }
+
+    /**
+     * Adds a folder of this device to a Space that has no project here yet. A checkout of a repository the Space already lists is
+     * connected to that entry; any other folder becomes a new entry of the Space. Throws with the reason when it cannot be added.
+     */
+    async add(path: string): Promise<void> {
+        // A clone that ends while another folder is being connected or cloned joins after it.
+        await when(() => !this.busy || !this.isCurrent());
+        if (!this.isCurrent() || !this.canAttach) throw new Error(m.desktop_space_folders_add_interrupted());
+        const operation = ++this.operation;
+        this.cancelDiscovery();
+        this.busy = true;
+        try {
+            for (const { folder } of this.rows.filter(row => !row.linked && row.folder.git)) {
+                try {
+                    if (await this.attach([{ folder, path }], operation)) return;
+                    throw new Error(m.desktop_space_folders_add_interrupted());
+                } catch (error) {
+                    if (!isDifferentRepository(reasonOf(error).details)) throw error;
+                }
+                if (!this.isCurrent() || operation !== this.operation)
+                    throw new Error(m.desktop_space_folders_add_interrupted());
+            }
+            const catalog = `/v1/spaces/${encodeURIComponent(this.spaceId)}/folders`;
+            const request = <T>(method: 'POST' | 'PATCH' | 'DELETE', url: string, body?: unknown) =>
+                this.root.backends!.request<T>(this.connection.id, method, url, body);
+            const folder = await request<BackendFolder>('POST', catalog, { name: folderNames([{ path }])[0] ?? path });
+            const entry = `${catalog}/${encodeURIComponent(folder.id)}`;
+            runInAction(() => {
+                this.rows = [...this.rows, { folder, linked: false, searched: true, candidates: [], destination: '' }];
+            });
+            try {
+                if (!(await this.attach([{ folder, path }], operation)))
+                    throw new Error(m.desktop_space_folders_add_interrupted());
+            } catch (error) {
+                runInAction(() => {
+                    this.rows = this.rows.filter(row => row.folder.id !== folder.id);
+                });
+                await request('DELETE', entry).catch(() => undefined);
+                throw error;
+            }
+            // Other devices clone the folder from its repository, which only this device can read.
+            const project = this.root.spaceFolderDeviceProject(this, this.daemonId);
+            const added = project?.folders.find(item => item.path === this.rowPath(folder.id));
+            const info = project && (await this.transport.getProjectsInfo().catch(() => undefined));
+            const remote = info
+                ?.find(item => item.projectId === project?.id)
+                ?.folders.find(item => item.folderId === added?.id)?.remoteUrl;
+            const gitUrl = portableGitUrl(remote);
+            if (gitUrl) await request('PATCH', entry, { name: folder.name, gitUrl }).catch(() => undefined);
+        } finally {
+            this.release();
+        }
+    }
+
+    private rowPath(id: string): string | undefined {
+        return this.rows.find(row => row.folder.id === id)?.path;
     }
 
     async clone(id: string, approved: string, previousPath?: string): Promise<void> {
@@ -368,7 +519,7 @@ export class SpaceFolderSetup {
             if (!this.isCurrent() || operation !== this.operation) return;
             if (path) {
                 runInAction(() => this.update(id, { path, destination: '' }));
-                await this.attach(row, path, operation, previousPath);
+                await this.attach([{ folder: row.folder, path, previousPath }], operation);
             } else {
                 runInAction(() => this.update(id, { failure: job.failure }));
             }
@@ -378,10 +529,8 @@ export class SpaceFolderSetup {
             }
         } finally {
             this.activeJob = undefined;
-            runInAction(() => {
-                this.busy = false;
-                this.update(id, { job: undefined });
-            });
+            this.update(id, { job: undefined });
+            this.release();
         }
     }
 

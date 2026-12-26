@@ -14,6 +14,8 @@ export interface FolderRowProps {
     /** The short name `folderNames` gives it among the project's folders. */
     name: string;
     path: string;
+    /** What the path is when the folder is not in use there: found, or where a clone goes. Stands alone while there is no path. */
+    pathNote?: string;
     spaceFolderId?: string;
     /** The first folder of a project, where its agents work. */
     isMain?: boolean;
@@ -35,6 +37,7 @@ export interface FolderRowProps {
 export function FolderRow({
     name,
     path,
+    pathNote,
     spaceFolderId,
     isMain = false,
     children,
@@ -74,7 +77,21 @@ export function FolderRow({
     );
     const details = (
         <>
-            {path && <PathText path={path} variant="sm" color="secondary" />}
+            {(path || pathNote) && (
+                <span className={styles.where}>
+                    {pathNote && (
+                        <Text
+                            variant="sm"
+                            color="secondary"
+                            className={path ? styles.note : undefined}
+                            truncate={!path}
+                        >
+                            {pathNote}
+                        </Text>
+                    )}
+                    {path && <PathText path={path} variant="sm" color="secondary" className={styles.path} />}
+                </span>
+            )}
             {children}
         </>
     );

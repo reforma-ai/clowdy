@@ -1,6 +1,7 @@
 import { afterAll, afterEach, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { DIFFERENT_REPOSITORY } from '@clowdy/protocol';
 
 import { materializeSpaceProject, WorkerSpaceEnsurer, withSpaceProvisionLock } from '../src/backend/worker/spaceEnsure';
 import { WorkerSpaceFolders } from '../src/backend/worker/spaceFolders';
@@ -227,6 +228,20 @@ test('attachment rejects two selected folder identities for the same canonical d
         project: f.worker.projectOf('backend', 'space'),
         links: f.worker.folderLinks('backend', 'space'),
     }).toEqual({ project: undefined, links: [] });
+});
+
+test('attachment names the reason when a folder holds another repository or none', async () => {
+    const f = await fixture();
+    const other = { url: 'https://example.com/another/repository.git' };
+
+    for (const folder of [
+        { id: 'cloud', name: 'Repository', git: other, path: f.repo },
+        { id: 'cloud', name: 'Repository', git: source, path: f.home },
+    ])
+        await expect(f.folders.attach({ ...input, spaceName: 'Cloud', folders: [folder] })).rejects.toMatchObject({
+            code: 'conflict',
+            details: { reason: DIFFERENT_REPOSITORY },
+        });
 });
 
 test('attachment rejects a canonical directory already bound to another folder identity', async () => {

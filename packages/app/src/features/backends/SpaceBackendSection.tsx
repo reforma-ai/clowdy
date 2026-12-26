@@ -184,22 +184,3 @@ export const SpaceSyncRow = observer(function SpaceSyncRow({
         </SettingsLayout.Row>
     );
 });
-
-/** Standalone `Space` card used for the Personal Space, which has no Name row. */
-export const SpaceBackendSection = observer(function SpaceBackendSection({
-    projectId,
-    projectName,
-}: {
-    projectId: string;
-    projectName: string;
-}) {
-    if (!backends.available) return null;
-
-    return (
-        <SettingsLayout.Section title="Space">
-            <SettingsLayout.Card>
-                <SpaceSyncRow projectId={projectId} projectName={projectName} />
-            </SettingsLayout.Card>
-        </SettingsLayout.Section>
-    );
-});

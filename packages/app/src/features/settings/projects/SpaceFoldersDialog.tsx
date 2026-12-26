@@ -1,4 +1,6 @@
+import { Box } from '@clowdy/components/Box';
 import { Modal } from '@clowdy/components/Modal';
+import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 
 import { RootStoreProvider } from '../../../stores';
@@ -38,8 +40,24 @@ export function openSpaceFoldersDialog(options: SpaceFoldersEditorProps): void {
                     <SpaceFoldersEditor
                         {...options}
                         preparation={preparation}
-                        title={m.desktop_settings_edit_space_folders()}
                         isOpen={() => active}
+                        frame={(device, content) => (
+                            <>
+                                <Box
+                                    direction="row"
+                                    align="center"
+                                    justify="between"
+                                    gap="md"
+                                    className={styles.heading}
+                                >
+                                    <Text variant="heading-3" truncate>
+                                        {m.desktop_settings_edit_space_folders()}
+                                    </Text>
+                                    {device}
+                                </Box>
+                                {content}
+                            </>
+                        )}
                     />
                 </div>
             </RootStoreProvider>
