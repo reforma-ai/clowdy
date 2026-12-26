@@ -30,6 +30,10 @@ function fixture() {
     const dataDir = mkdtempSync(join(tmpdir(), 'clowdy-worker-cache-'));
     let unavailable = false;
     let conflict = false;
+    let revoked = false;
+    let refusalBody: string | undefined;
+    let refusalDelayMs = 0;
+    let forbidden: string | undefined;
     let delayWrite = false;
     let writeDelayMs = 0;
     let writeStarted: (() => void) | undefined;
@@ -55,6 +59,12 @@ function fixture() {
         async fetch(request) {
             attempts++;
             if (unavailable) return Response.json({ error: 'unavailable' }, { status: 503 });
+            if (revoked) {
+                if (refusalDelayMs) await new Promise(resolve => setTimeout(resolve, refusalDelayMs));
+                return refusalBody === undefined
+                    ? Response.json({ error: 'unauthorized' }, { status: 401 })
+                    : new Response(refusalBody, { status: 401 });
+            }
             const path = new URL(request.url).pathname;
             const body =
                 request.method === 'GET' || request.method === 'DELETE'
@@ -69,6 +79,10 @@ function fixture() {
             }
             if (request.method !== 'GET' && conflict)
                 return Response.json({ error: 'conflict', message: 'Revision changed' }, { status: 409 });
+            if (request.method !== 'GET' && forbidden !== undefined && body.title === forbidden) {
+                if (writeDelayMs) await new Promise(resolve => setTimeout(resolve, writeDelayMs));
+                return Response.json({ error: 'forbidden' }, { status: 403 });
+            }
             if (key && dedup.has(key)) return Response.json(dedup.get(key));
             if (path.endsWith('/assignees')) return Response.json([]);
             if (path.endsWith('/local-chats'))
@@ -210,6 +224,14 @@ function fixture() {
         },
         refuse: () => {
             conflict = true;
+        },
+        revoke: (value: boolean, options: { body?: string; delayMs?: number } = {}) => {
+            revoked = value;
+            refusalBody = options.body;
+            refusalDelayMs = options.delayMs ?? 0;
+        },
+        forbid: (title: string) => {
+            forbidden = title;
         },
         delay: () => {
             delayWrite = true;
@@ -530,4 +552,122 @@ test('unrelated writes and memory caches survive a 409, slow drains (>1.5s) fini
     f.online();
     await flushWorkerOutbox(f.pair());
     expect(f.board.tasks.some(item => item.title === 'Kept on re-pair')).toBe(true);
+});
+
+test('refused credentials fail the write being made and keep the ones queued before', async () => {
+    const f = fixture();
+    await f.client().request('GET', '/tasks');
+    f.offline();
+    await f.client().request<BackendTask>('POST', '/tasks', { title: 'Queued offline' });
+    f.online();
+    f.revoke(true);
+    // The rest after the outage is over once the worker looks at the backend again.
+    await flushWorkerOutbox(f.pair());
+
+    const refused = f.client().request<BackendTask>('POST', '/tasks', { title: 'Refused' });
+    await expect(refused).rejects.toMatchObject({ code: 'unauthorized' });
+    expect(f.pair().queuedWrites('backend', true)).toMatchObject([{ body: { title: 'Queued offline' } }]);
+
+    f.revoke(false);
+    f.pair().saveMembership({ ...f.pair().membership('backend')!, token: 'paired-again' });
+    await flushWorkerOutbox(f.pair());
+    expect(f.board.tasks.map(task => task.title)).toEqual(['Queued offline']);
+    const accepted = await f.client().request<BackendTask>('POST', '/tasks', { title: 'After pairing again' });
+    expect(accepted.id).toBe('server-task');
+});
+
+test('credentials refused while the write is sent leave nothing of it behind', async () => {
+    const f = fixture();
+    await f.client().request('GET', '/tasks');
+    f.revoke(true);
+    await expect(f.client().request('POST', '/tasks', { title: 'Refused' })).rejects.toMatchObject({
+        code: 'unauthorized',
+    });
+    expect(f.pair().queuedWrites('backend', true)).toHaveLength(0);
+    f.revoke(false);
+    await flushWorkerOutbox(f.pair());
+    expect(f.board.tasks).toHaveLength(0);
+});
+
+test('a write the backend forbids fails alone and does not hold the ones behind it', async () => {
+    const f = fixture();
+    await f.client().request('GET', '/tasks');
+    f.offline();
+    await f.client().request<BackendTask>('POST', '/tasks', { title: 'Forbidden' });
+    await f.client().request<BackendTask>('POST', '/tasks', { title: 'Allowed' });
+    f.online();
+    f.forbid('Forbidden');
+    await flushWorkerOutbox(f.pair());
+    expect(f.board.tasks.map(task => task.title)).toEqual(['Allowed']);
+    expect(f.pair().queuedWrites('backend', true)).toMatchObject([{ state: 'failed', body: { title: 'Forbidden' } }]);
+});
+
+test('a 401 that is not JSON keeps the queue as well', async () => {
+    const f = fixture();
+    await f.client().request('GET', '/tasks');
+    f.offline();
+    await f.client().request<BackendTask>('POST', '/tasks', { title: 'Queued offline' });
+    f.online();
+    f.revoke(true, { body: '<html>Sign in</html>' });
+    await flushWorkerOutbox(f.pair());
+    expect(f.pair().queuedWrites()).toHaveLength(1);
+});
+
+test('recording a chat on a task created before a slow refusal leaves the task on the board', async () => {
+    const f = fixture();
+    await f.client().request('GET', '/tasks');
+    f.revoke(true, { delayMs: 1700 });
+    const created = await f.client().request<BackendTask>('POST', '/tasks', { title: 'Answered late' });
+    await expect(f.client().request('POST', `/tasks/${created.id}/local-chats`, {})).rejects.toMatchObject({
+        code: 'unauthorized',
+    });
+    const board = await f.client().request<BackendTaskBoard>('GET', '/tasks');
+    expect(board.tasks.map(task => task.title)).toEqual(['Answered late']);
+    expect(f.pair().queuedWrites()).toHaveLength(1);
+});
+
+test('an outage after a refusal queues writes again', async () => {
+    const f = fixture();
+    await f.client().request('GET', '/tasks');
+    f.revoke(true);
+    await expect(f.client().request('POST', '/tasks', { title: 'Refused' })).rejects.toThrow();
+    f.revoke(false);
+    f.offline();
+    const realNow = Date.now;
+    // Past the rest that followed the refusal, so the read asks the backend and meets the outage.
+    Date.now = () => realNow() + 31_000;
+    try {
+        await expect(f.client().request('GET', '/tasks')).rejects.toMatchObject({ code: 'unavailable' });
+        f.pair().cacheResponse('backend', 'space', 'owner', '/v1/spaces/space/tasks', f.board);
+        const queued = await f.client().request<BackendTask>('POST', '/tasks', { title: 'Queued' });
+        expect(queued.id.startsWith('pending_')).toBe(true);
+    } finally {
+        Date.now = realNow;
+    }
+});
+
+test('a write forbidden to the old credentials is tried again with the new ones', async () => {
+    const f = fixture();
+    await f.client().request('GET', '/tasks');
+    f.offline();
+    await f.client().request<BackendTask>('POST', '/tasks', { title: 'Forbidden' });
+    f.online();
+    f.forbid('Forbidden');
+    f.slowWrites(200);
+    const started = f.nextWrite();
+    const flight = flushWorkerOutbox(f.pair());
+    await started;
+    f.pair().saveMembership({ ...f.pair().membership('backend')!, token: 'paired-again' });
+    await flight;
+    expect(f.pair().queuedWrites()).toHaveLength(1);
+});
+
+test('two calls with one key are both refused', async () => {
+    const f = fixture();
+    await f.client().request('GET', '/tasks');
+    f.revoke(true);
+    const create = () => f.client().request('POST', '/tasks', { title: 'Once', idempotencyKey: 'key-1' });
+    const answers = await Promise.allSettled([create(), create()]);
+    expect(answers.map(answer => answer.status)).toEqual(['rejected', 'rejected']);
+    expect(f.pair().queuedWrites('backend', true)).toHaveLength(0);
 });
