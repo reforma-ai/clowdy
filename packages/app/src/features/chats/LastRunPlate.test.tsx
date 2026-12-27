@@ -138,7 +138,7 @@ describe('the Last run plate', () => {
         await draw();
 
         expect(plate()).not.toBeNull();
-        expect(header()?.textContent).toBe('Last run changes7 files+178−29');
+        expect(header()?.textContent).toBe('7 files changed+178−29');
         expect(header()?.getAttribute('aria-expanded')).toBe('false');
         expect(rows()).toHaveLength(0);
     });
@@ -173,7 +173,7 @@ describe('the Last run plate', () => {
         });
         await draw();
 
-        expect(header()?.textContent).toBe('Last run changes1 file+38');
+        expect(header()?.textContent).toBe('1 file changed+38');
         expect(rows()).toHaveLength(0);
         await act(async () => header()!.click());
         expect(rows()).toHaveLength(1);

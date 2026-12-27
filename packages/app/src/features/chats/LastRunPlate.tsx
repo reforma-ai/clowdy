@@ -132,26 +132,33 @@ function RunFiles({
     );
 }
 
-function RunTotals({ changes }: { changes: RepositoryChanges }) {
+function RunLineTotals({ changes }: { changes: RepositoryChanges }) {
     const totals = plateTotals(changes);
+    if (!totals.additions && !totals.deletions) return null;
 
+    return (
+        <span className={styles.counts}>
+            {totals.additions && (
+                <Text variant="xs" color="success">
+                    {totals.additions}
+                </Text>
+            )}
+            {totals.deletions && (
+                <Text variant="xs" color="danger">
+                    {totals.deletions}
+                </Text>
+            )}
+        </span>
+    );
+}
+
+function RunTotals({ changes }: { changes: RepositoryChanges }) {
     return (
         <>
             <Text variant="xs" color="secondary">
                 {filesWords(changes.fileCount)}
             </Text>
-            <span className={styles.counts}>
-                {totals.additions && (
-                    <Text variant="xs" color="success">
-                        {totals.additions}
-                    </Text>
-                )}
-                {totals.deletions && (
-                    <Text variant="xs" color="danger">
-                        {totals.deletions}
-                    </Text>
-                )}
-            </span>
+            <RunLineTotals changes={changes} />
         </>
     );
 }
@@ -176,8 +183,11 @@ function RunPlate({
                 {({ state }) => (
                     <>
                         <CollapsibleTrigger asChild>
-                            <ComposerBannerHeader expanded={state.isExpanded} summary={<RunTotals changes={changes} />}>
-                                {m.desktop_last_run_changes()}
+                            <ComposerBannerHeader
+                                expanded={state.isExpanded}
+                                summary={<RunLineTotals changes={changes} />}
+                            >
+                                {m.desktop_shell_result_files_changed({ count: changes.fileCount })}
                             </ComposerBannerHeader>
                         </CollapsibleTrigger>
                         <RunFiles changes={changes} place={place} onOpen={onOpen} />
