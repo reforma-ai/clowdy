@@ -394,6 +394,46 @@ describe('RootStore device recovery', () => {
         }
     });
 
+    it('recovers a device whose event counter started again after its database was reset', async () => {
+        const { root, peer, remoteBase, feeds } = await setup();
+        try {
+            const subscriptions = feeds.length;
+            const { cursor } = await remoteBase.getRootSnapshot();
+            peer.cursor = cursor + 1_000;
+            feeds.at(-1)!('resync');
+            await settle();
+            expect(peer.cursor).toBe(cursor);
+            expect(feeds.length).toBe(subscriptions + 1);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('follows the feed again when the projects were refreshed during a recovery', async () => {
+        const { root, peer, feeds } = await setup();
+        try {
+            const subscriptions = feeds.length;
+            const state = peer.states.get(FIXTURE_PROJECT_ID)!;
+            const load = state.load.bind(state);
+            let release!: () => void;
+            const gate = new Promise<void>(resolve => {
+                release = resolve;
+            });
+            vi.spyOn(state, 'load').mockImplementationOnce(async () => {
+                await gate;
+                return load();
+            });
+            feeds.at(-1)!('resync');
+            await settle();
+            await root.refreshAttachedSpace(peer.daemonId);
+            release();
+            await settle();
+            expect(feeds.length).toBe(subscriptions + 1);
+        } finally {
+            root.dispose();
+        }
+    });
+
     it('defaults to a provisionable device instead of an unlinked computer without a binding', async () => {
         const { root, peer } = await setup({ desktop: true });
         try {

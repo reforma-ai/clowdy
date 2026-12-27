@@ -246,28 +246,24 @@ export class DaemonSession {
         this.autopilotProfilesRevision++;
     }
 
-    /** Refreshes the project catalog without restarting the feed or open streams. Recovery supplies its complete read. */
-    async refreshProjects(
-        active: () => boolean,
-        read: () => Promise<RootSnapshot | undefined> = () => this.gatedTransport.getRootSnapshot()
-    ): Promise<RootSnapshot | undefined> {
+    /** Refreshes the project catalog without restarting the feed or open streams. A read older than the feed is taken again. */
+    async refreshProjects(active: () => boolean): Promise<RootSnapshot | undefined> {
         const revision = this.reloadRevision;
         const request = ++this.#projectReads;
         let snapshot: RootSnapshot | undefined;
         for (let attempt = 0; attempt < 3; attempt++) {
-            snapshot = await read();
-            if (
-                !snapshot ||
-                this.#disposed ||
-                revision !== this.reloadRevision ||
-                !active() ||
-                request < this.#appliedProjectRead
-            )
+            snapshot = await this.gatedTransport.getRootSnapshot();
+            if (this.#disposed || revision !== this.reloadRevision || !active() || request < this.#appliedProjectRead)
                 return undefined;
             if (snapshot.cursor >= this.cursor) break;
             snapshot = undefined;
         }
         if (!snapshot) throw new Error('The device changed while its projects were being read');
+        this.#applyProjects(snapshot, request);
+        return snapshot;
+    }
+
+    #applyProjects(snapshot: RootSnapshot, request: number): void {
         this.#appliedProjectRead = request;
         runInAction(() => {
             this.home = snapshot.home;
@@ -279,7 +275,6 @@ export class DaemonSession {
                 if (state) state.project = project;
             }
         });
-        return snapshot;
     }
 
     /** Initial load and recovery share cancellation, joining, snapshot reads and retry. */
@@ -300,11 +295,11 @@ export class DaemonSession {
         this.reloadStartedAt = Date.now();
         const work = (async () => {
             try {
-                const snapshot = await this.refreshProjects(active, () =>
-                    this.resync(active, callbacks.beforeReload, state => !state.backendOnly)
-                );
+                const snapshot = await this.resync(active, callbacks.beforeReload, state => !state.backendOnly);
                 if (!snapshot || !active()) return undefined;
                 runInAction(() => {
+                    // The feed is stopped and follows from this snapshot, so it wins over every other read, even with a lower cursor: a device whose database was reset counts from the start again.
+                    this.#applyProjects(snapshot, ++this.#projectReads);
                     this.phase = 'ready';
                     this.loadError = '';
                     this.offlineStale = false;
