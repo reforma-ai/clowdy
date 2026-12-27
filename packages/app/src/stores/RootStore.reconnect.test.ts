@@ -187,7 +187,7 @@ describe('RootStore shared Spaces on a flaky network', () => {
 });
 
 describe('RootStore device recovery', () => {
-    async function setup() {
+    async function setup({ desktop = false, failFirstSnapshot = false } = {}) {
         const remoteBase = new FixtureTransport();
         const feeds: Array<(status: FeedStatus) => void> = [];
         let onRemoteEvent: ((event: ClowdyEvent) => void) | undefined;
@@ -196,7 +196,7 @@ describe('RootStore device recovery', () => {
         let holdFeed = false;
         let snapshots = 0;
         let gate: Promise<void> | undefined;
-        let failing = false;
+        let failing = failFirstSnapshot;
         let agentsFailing = false;
         const wakes = vi.fn();
         const remote: Transport = overrideTransport(remoteBase, {
@@ -256,23 +256,26 @@ describe('RootStore device recovery', () => {
         await backends.start(bridge, undefined).loaded;
         await backends.refresh();
         const ensures: string[] = [];
-        const root = new RootStore(createUnavailableTransport('Local unavailable', false), {
-            storage: memoryStorage(),
-            notify,
-            backends,
-            cloudOnly: true,
-            ensureWorkspace: async ({ machineId }) => {
-                ensures.push(machineId);
-                return {
-                    daemonId: `enrolled:team:${machineId}`,
-                    url: 'https://team.clowdy.app/v1/machines/mach_remote/daemon',
-                    token: 'tkn',
-                    status: 'connected',
-                    backendTunnel: true,
-                };
-            },
-            createEnrolledTransport: () => remote,
-        });
+        const root = new RootStore(
+            desktop ? new FixtureTransport() : createUnavailableTransport('Local unavailable', false),
+            {
+                storage: memoryStorage(),
+                notify,
+                backends,
+                cloudOnly: !desktop,
+                ensureWorkspace: async ({ machineId }) => {
+                    ensures.push(machineId);
+                    return {
+                        daemonId: `enrolled:team:${machineId}`,
+                        url: 'https://team.clowdy.app/v1/machines/mach_remote/daemon',
+                        token: 'tkn',
+                        status: 'connected',
+                        backendTunnel: true,
+                    };
+                },
+                createEnrolledTransport: () => remote,
+            }
+        );
         await root.load();
         await root.refreshSharedSpaces(true);
         const peer = await root.openEnrolledDaemon({
@@ -315,6 +318,19 @@ describe('RootStore device recovery', () => {
             },
         };
     }
+
+    it('retries a failed first device snapshot on desktop without a wake or manual retry', async () => {
+        const { root, peer, failSnapshots } = await setup({ desktop: true, failFirstSnapshot: true });
+        try {
+            expect(peer.phase).toBe('unreachable');
+            failSnapshots(false);
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(peer.phase).toBe('ready');
+            expect(peer.projects.some(project => project.id === FIXTURE_PROJECT_ID)).toBe(true);
+        } finally {
+            root.dispose();
+        }
+    });
 
     it('shows the run device permissions and applies a profile to connected daemons from the web app', async () => {
         const { root, peer, remoteBase } = await setup();

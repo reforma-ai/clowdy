@@ -68,7 +68,7 @@ import { homeFolder } from '../shared/homeFolder';
 import { displayError } from '../shared/i18nDaemon';
 import { ActivityStore } from './ActivityStore';
 import { BrowserSettingsStore } from './BrowserSettingsStore';
-import { DaemonSession } from './DaemonSession';
+import { DaemonSession, sortProjects } from './DaemonSession';
 import { GitHubStore } from './GitHubStore';
 import { GitLabStore } from './GitLabStore';
 import { HiddenFoldersStore, toKeyList } from './hiddenFolders';
@@ -115,6 +115,7 @@ import type {
     ProjectSnapshot,
     ProjectUiOrder,
     ProjectUiOrderInput,
+    RootSnapshot,
     WorkerBackendLink,
     WorkerSpaceFolderAttachRequest,
     WorkerSpaceFolderPlaceRequest,
@@ -350,16 +351,6 @@ function sameStructure(a: unknown, b: unknown): boolean {
 function sameSharedSpaces(a: readonly SharedSpace[], b: readonly SharedSpace[]): boolean {
     if (a.length !== b.length) return false;
     return a.every((choice, index) => keyOf(choice) === keyOf(b[index]!) && sameJson(choice.space, b[index]!.space));
-}
-
-function sortProjects(projects: readonly Project[]): Project[] {
-    return [...projects].sort(
-        (a, b) =>
-            Number(b.personal === true) - Number(a.personal === true) ||
-            a.position - b.position ||
-            a.createdAt - b.createdAt ||
-            a.id.localeCompare(b.id)
-    );
 }
 
 /** What `project.add` answers: the project added, or the one that already had the same folders (`existing`). */
@@ -931,7 +922,7 @@ export class RootStore {
                     this.#keepHidden();
                     this.#checkMissingSpaces(reads);
                     this.#offerSpaceOrder(reads);
-                    if (!this.primarySession) this.retryOfflineEnrolledDaemons(false);
+                    this.retryOfflineEnrolledDaemons(false);
                 }
             })
             .finally(() => {
@@ -985,7 +976,7 @@ export class RootStore {
         const work = (async () => {
             if (directory) {
                 await backends.refresh();
-                if (this.cloudOnly) this.retryOfflineEnrolledDaemons(false);
+                this.retryOfflineEnrolledDaemons(false);
             }
             await this.refreshSharedSpaces();
         })().finally(() => {
@@ -1392,9 +1383,6 @@ export class RootStore {
     readonly #openingEnrolledTokens = observable.map<string, symbol>({}, { deep: false });
     readonly #restoringPendingTokens = observable.map<string, symbol>({}, { deep: false });
     readonly #enrolledEnsuring = new Map<string, Promise<EnsuredSpace>>();
-    readonly #peerResyncSeq = new Map<string, number>();
-    /** The resync running for each device, joined by any other reason to resync it while it runs. */
-    readonly #peerResyncing = new Map<string, { peer: EnrolledDaemonSession; seq: number; promise: Promise<void> }>();
     /** A short workspace outage can resume its feed while all cached state is still intact. */
     readonly #peerResumeCursors = new Map<string, number>();
     /** The resumed feeds the device has not answered yet; `done` when its last state is shown again, or cannot be. */
@@ -1436,15 +1424,10 @@ export class RootStore {
     #bannerTimer: ReturnType<typeof setTimeout> | undefined;
     #communicationTimer: ReturnType<typeof setTimeout> | undefined;
     #unsubscribeCommunication: (() => void) | undefined;
-    #resyncTimer: ReturnType<typeof setTimeout> | undefined;
-    #resyncSeq = 0;
     /** The feed answered `connected` since it was last followed or lost. */
     #feedLive = false;
     #lastFeedStatus: FeedStatus | undefined;
     #feedRecoveryTimer: ReturnType<typeof setTimeout> | undefined;
-    #resyncFailing = false;
-    /** When the resync under way started; undefined while none runs (one waiting for `RESYNC_RETRY_MS` does not count). */
-    #resyncStartedAt: number | undefined;
     #activityRetryTimer: ReturnType<typeof setTimeout> | undefined;
     #activityRefreshId = 0;
     #activityRefreshing = false;
@@ -3252,22 +3235,12 @@ export class RootStore {
 
         try {
             const prefixRevision = branchPrefix.revision;
-            const profilesRevision = this.autopilotProfilesRevision;
-            const snapshot = await this.transport.getRootSnapshot();
+            const snapshot = await this.#reloadSession(this.primarySession);
+            if (!snapshot) return;
             // An old opt-out is imported before this window starts a chat; a failed import is retried by the PR controls.
             await currentPullRequestAttribution(this.transport).catch(() => undefined);
             await syncGitAutoSync(this.transport).catch(() => undefined);
 
-            homeFolder.set(snapshot.home);
-            homeFolder.setFor(this.transport, snapshot.home);
-            runInAction(() => {
-                this.projects = sortProjects(snapshot.projects);
-                this.setWorktreeStart(snapshot.worktreeStart ?? 'base');
-                this.setAutopilotProfiles(snapshot.autopilotProfiles ?? {}, profilesRevision);
-                this.activity.applySnapshot(snapshot.activity, this.projects, snapshot.cursor);
-                this.phase = 'ready';
-                this.loadError = '';
-            });
             if (Object.keys(snapshot.autopilotProfiles ?? {}).length === 0) {
                 const legacyProfiles = readAutopilotProfiles(this.#storage);
                 if (Object.keys(legacyProfiles).length > 0) {
@@ -3276,8 +3249,6 @@ export class RootStore {
             }
             this.#connectBranchPrefix(snapshot.branchPrefix, prefixRevision);
             this.memory.connect(snapshot.memory, this.transport);
-            this.#follow(snapshot.cursor);
-            void this.refreshAgents();
 
             const stored = readSelectedProject(this.#storage);
             if (
@@ -4373,14 +4344,8 @@ export class RootStore {
                 await resuming;
                 return existing;
             }
-            const resyncing = existing && !replaced ? this.#peerResyncing.get(existing.daemonId) : undefined;
-            if (
-                existing &&
-                resyncing?.peer === existing &&
-                resyncing.seq === this.#peerResyncSeq.get(existing.daemonId)
-            ) {
-                // The device is resyncing already over this transport: one full reload per reconnect.
-                await resyncing.promise;
+            if (existing instanceof DaemonSession && !replaced && existing.reloadPromise) {
+                await existing.reloadPromise;
                 return existing;
             }
             if (existing && replaced) this.#disposePeer(existing);
@@ -4420,57 +4385,12 @@ export class RootStore {
                 return peer;
             }
 
-            const connect = (async () => {
-                try {
-                    const snapshot = await peer.gatedTransport.getRootSnapshot();
-                    if (
-                        this.disposed ||
-                        this.enrolled.get(peer.daemonId) !== peer ||
-                        this.daemons.entryOf(peer.daemonId)?.status !== 'connected'
-                    ) {
-                        return peer;
-                    }
-                    homeFolder.setFor(peer.transport, snapshot.home);
-                    homeFolder.setFor(peer.gatedTransport, snapshot.home);
-                    clearTimeout(peer.offlineStaleTimer);
-                    peer.offlineStaleTimer = undefined;
-                    runInAction(() => {
-                        peer.phase = 'ready';
-                        peer.loadError = '';
-                        peer.offlineStale = false;
-                        peer.home = snapshot.home;
-                        peer.projects = keepEqual(peer.projects, sortProjects(snapshot.projects));
-                        peer.spaceLinks = keepEqual(peer.spaceLinks, snapshot.spaceLinks ?? []);
-                        if (peer instanceof DaemonSession) {
-                            peer.setWorktreeStart(snapshot.worktreeStart ?? 'base');
-                            peer.setAutopilotProfiles(snapshot.autopilotProfiles ?? {});
-                        }
-                        peer.cursor = snapshot.cursor;
-                    });
-                    this.#indexPeerProjects(peer);
-                    runInAction(() => {
-                        this.activity.applyPeerSnapshot(
-                            peer.daemonId,
-                            snapshot.activity,
-                            peer.projects,
-                            snapshot.cursor
-                        );
-                    });
-                    this.#followPeer(peer, snapshot.cursor);
-                    void this.refreshPeerAgents(peer);
-                    this.#syncLoadedPeerProjects(peer, Boolean(existing && !replaced));
-                    void peer.streams.reloadAll().catch(() => undefined);
-                } catch (error) {
-                    runInAction(() => {
-                        peer.phase = 'unreachable';
-                        peer.loadError = error instanceof Error ? error.message : String(error);
-                    });
-                }
-                return peer;
-            })().finally(() => {
-                if (this.#enrolledConnecting.get(peer.daemonId) === connect)
-                    this.#enrolledConnecting.delete(peer.daemonId);
-            });
+            const connect = this.#resyncPeer(peer)
+                .then(() => peer)
+                .finally(() => {
+                    if (this.#enrolledConnecting.get(peer.daemonId) === connect)
+                        this.#enrolledConnecting.delete(peer.daemonId);
+                });
 
             this.#enrolledConnecting.set(peer.daemonId, connect);
             const ready = await connect;
@@ -4629,16 +4549,19 @@ export class RootStore {
         }
     }
 
-    #followPeer(peer: EnrolledDaemonSession, cursor: number): void {
-        peer.follow?.(
+    #followSession(session: DaemonSession, cursor: number): void {
+        const peer = session === this.primarySession ? undefined : (session as EnrolledDaemonSession);
+        if (!peer) this.#feedCursor = cursor;
+        session.follow(
             cursor,
             event => {
                 // An event is an answer too, and the state it changes has to be there for it.
-                this.#showResumedPeer(peer);
-                this.#handleSessionEvent(peer, event);
+                if (peer) this.#showResumedPeer(peer);
+                this.#handleSessionEvent(session, event);
             },
             status => {
-                if (status === 'connected') this.#showResumedPeer(peer);
+                if (!peer) this.handleFeedStatus(status);
+                else if (status === 'connected') this.#showResumedPeer(peer);
                 else if (status === 'resync')
                     void this.#resyncPeer(peer).finally(() => this.#finishResume(peer.daemonId));
             }
@@ -4756,116 +4679,90 @@ export class RootStore {
         });
     }
 
-    /**
-     * One resync per device at a time: a reconnect reports itself several ways (the workspace status, the feed's `resync`, an open that
-     * retries), and each used to reload the whole device. A call while a resync of the same session runs, or while `openEnrolledDaemon`
-     * still loads it, joins that work instead. A cancelled resync (the device went offline, or was replaced) is not joined, and `supersede`
-     * (the device's address changed) starts over.
-     */
     #resyncPeer(peer: EnrolledDaemonSession, { supersede = false }: { supersede?: boolean } = {}): Promise<void> {
-        const running = this.#peerResyncing.get(peer.daemonId);
-        if (!supersede && running && running.peer === peer && running.seq === this.#peerResyncSeq.get(peer.daemonId)) {
-            return running.promise;
-        }
-        const connecting = this.#enrolledConnecting.get(peer.daemonId);
-        if (!supersede && connecting && this.enrolled.get(peer.daemonId) === peer) {
-            return connecting.then(() => {
-                // The open this joined failed while the device still reports connected: retry as a failed resync would.
-                if (
-                    this.disposed ||
-                    this.enrolled.get(peer.daemonId) !== peer ||
-                    peer.phase === 'ready' ||
-                    this.daemons.entryOf(peer.daemonId)?.status !== 'connected'
-                ) {
-                    return;
-                }
-                clearTimeout(peer.resyncTimer);
-                peer.resyncTimer = setTimeout(() => void this.#resyncPeer(peer), RESYNC_RETRY_MS);
-            });
-        }
-        const seq = (this.#peerResyncSeq.get(peer.daemonId) ?? 0) + 1;
-        const promise = this.#runPeerResync(peer, seq).finally(() => {
-            if (this.#peerResyncing.get(peer.daemonId)?.promise === promise) this.#peerResyncing.delete(peer.daemonId);
-        });
-        this.#peerResyncing.set(peer.daemonId, { peer, seq, promise });
-        return promise;
+        return this.#reloadSession(peer as DaemonSession, supersede).then(() => undefined);
     }
 
-    async #runPeerResync(peer: EnrolledDaemonSession, seq: number): Promise<void> {
-        this.#peerResyncSeq.set(peer.daemonId, seq);
+    #reloadSession(session: DaemonSession, supersede = false): Promise<RootSnapshot | undefined> {
+        const primary = session === this.primarySession;
+        const peer = primary ? undefined : (session as EnrolledDaemonSession);
+        if (primary) this.activity.resyncing = true;
+        const prefixRevision = branchPrefix.revision;
         const active = () =>
             !this.disposed &&
-            this.enrolled.get(peer.daemonId) === peer &&
-            this.#peerResyncSeq.get(peer.daemonId) === seq &&
-            this.daemons.entryOf(peer.daemonId)?.status === 'connected';
-        if (!active()) return;
-        this.#peerResumeCursors.delete(peer.daemonId);
-        try {
-            const snapshot = await peer.resync?.(active, current => {
-                homeFolder.setFor(peer.transport, current.home);
-                homeFolder.setFor(peer.gatedTransport, current.home);
-                runInAction(() => {
-                    for (const [id, state] of [...peer.states.entries()]) {
-                        if (!current.projects.some(project => project.id === id)) {
-                            peer.streams.forget([...state.runs.keys()]);
-                            state.source?.dispose();
-                            this.#clearProjectIndexes(id, peer.daemonId, state);
-                            if (this.#enrolledUiStates.get(id) === state) this.#enrolledUiStates.delete(id);
-                            peer.states.delete(id);
+            this.daemons.sessions.get(session.daemonId) === session &&
+            this.daemons.entryOf(session.daemonId)?.status === 'connected';
+        if (!active()) return Promise.resolve(undefined);
+        if (peer) this.#peerResumeCursors.delete(peer.daemonId);
+        return session.reload(
+            {
+                active,
+                beforeReload: snapshot => {
+                    for (const [id, state] of session.states) {
+                        if (!state.backendOnly && !snapshot.projects.some(project => project.id === id)) {
+                            this.#dropSessionProject(session, id);
                         }
                     }
-                    for (const project of peer.projects) {
+                    for (const project of session.projects) {
                         if (
-                            !current.projects.some(candidate => candidate.id === project.id) &&
-                            this.#projectDaemons.get(project.id) === peer.daemonId
-                        ) {
+                            !snapshot.projects.some(candidate => candidate.id === project.id) &&
+                            this.#projectDaemons.get(project.id) === session.daemonId
+                        )
                             this.#projectDaemons.delete(project.id);
-                        }
                     }
-                });
-            });
-            if (!snapshot) return;
-            clearTimeout(peer.offlineStaleTimer);
-            peer.offlineStaleTimer = undefined;
-            runInAction(() => {
-                peer.phase = 'ready';
-                peer.loadError = '';
-                peer.offlineStale = false;
-                peer.home = snapshot.home;
-                peer.projects = keepEqual(peer.projects, sortProjects(snapshot.projects));
-                peer.spaceLinks = keepEqual(peer.spaceLinks, snapshot.spaceLinks ?? []);
-                if (peer instanceof DaemonSession) {
-                    peer.setWorktreeStart(snapshot.worktreeStart ?? 'base');
-                    peer.setAutopilotProfiles(snapshot.autopilotProfiles ?? {});
-                }
-                peer.cursor = snapshot.cursor;
-                this.activity.applyPeerSnapshot(peer.daemonId, snapshot.activity, peer.projects, snapshot.cursor);
-            });
-            this.#indexPeerProjects(peer);
-            for (const state of peer.states.values()) {
-                this.#syncPeerSource(peer, state);
-                this.#indexPeerState(peer, state);
-            }
-            this.#syncLoadedPeerProjects(peer, false);
-            this.#followPeer(peer, snapshot.cursor);
-            void this.refreshPeerAgents(peer);
-            void peer.models.reloadOpened(undefined, { background: true });
-            peer.github.changed();
-            peer.gitlab.changed();
-            void this.#flushPendingSpaceEnsure(peer).catch(() => undefined);
-        } catch (error) {
-            if (!active()) return;
-            if (isMachineConnectivityError(error)) {
-                this.applyWorkspaceStatus({
-                    daemonId: peer.daemonId,
-                    status: 'offline',
-                    error: error instanceof Error ? error.message : 'This machine is offline',
-                });
-                return;
-            }
-            clearTimeout(peer.resyncTimer);
-            peer.resyncTimer = setTimeout(() => void this.#resyncPeer(peer), RESYNC_RETRY_MS);
-        }
+                },
+                publish: snapshot => {
+                    clearTimeout(session.offlineStaleTimer);
+                    session.offlineStaleTimer = undefined;
+                    homeFolder.setFor(session.transport, snapshot.home);
+                    homeFolder.setFor(session.gatedTransport, snapshot.home);
+                    if (primary) {
+                        homeFolder.set(snapshot.home);
+                        this.#connectBranchPrefix(snapshot.branchPrefix, prefixRevision);
+                        this.memory.connect(snapshot.memory, session.transport);
+                        this.activity.applySnapshot(snapshot.activity, session.projects, snapshot.cursor);
+                        this.activity.resyncing = false;
+                    } else {
+                        this.activity.applyPeerSnapshot(
+                            session.daemonId,
+                            snapshot.activity,
+                            session.projects,
+                            snapshot.cursor
+                        );
+                        this.#indexPeerProjects(peer!);
+                        for (const state of session.states.values()) {
+                            this.#syncPeerSource(peer!, state);
+                            this.#indexPeerState(peer!, state);
+                        }
+                        this.#syncLoadedPeerProjects(peer!, false);
+                        void this.#flushPendingSpaceEnsure(peer!).catch(() => undefined);
+                    }
+                    this.#followSession(session, snapshot.cursor);
+                },
+                failed: error => {
+                    if (session.phase !== 'ready' || !primary) {
+                        session.phase = 'unreachable';
+                        session.loadError = displayError(error);
+                    }
+                    if (peer && isMachineConnectivityError(error)) {
+                        this.applyWorkspaceStatus({
+                            daemonId: session.daemonId,
+                            status: 'offline',
+                            error: displayError(error),
+                        });
+                    }
+                },
+                retry: () => {
+                    if (this.disposed) return;
+                    const status = this.daemons.entryOf(session.daemonId)?.status;
+                    if (status === 'revoked' || status === 'failed') return;
+                    if (status === 'connected') void this.#reloadSession(session);
+                    else if (peer) void this.retryEnrolledDaemon(session.daemonId);
+                },
+            },
+            RESYNC_RETRY_MS,
+            supersede
+        );
     }
 
     /** Updates an active daemon's loopback address without reloading the Electron window. */
@@ -5028,7 +4925,7 @@ export class RootStore {
     #disposePeer(peer: EnrolledDaemonSession): void {
         this.#peerResumeCursors.delete(peer.daemonId);
         this.#finishResume(peer.daemonId);
-        this.#peerResyncSeq.set(peer.daemonId, (this.#peerResyncSeq.get(peer.daemonId) ?? 0) + 1);
+        if (peer instanceof DaemonSession) peer.cancelReload();
         peer.dispose?.();
         if (peer instanceof DaemonSession) this.daemons.unregisterSession(peer);
         peer.offlineStaleTimer = undefined;
@@ -5071,7 +4968,7 @@ export class RootStore {
             return undefined;
         const { promise: done, resolve: finish } = Promise.withResolvers<void>();
         this.#peerResuming.set(peer.daemonId, { done, finish });
-        this.#followPeer(peer, cursor);
+        this.#followSession(peer as DaemonSession, cursor);
         return done;
     }
 
@@ -5124,7 +5021,7 @@ export class RootStore {
                 !peer.offlineStale &&
                 (this.#peerResumeCursors.has(peer.daemonId) ||
                     (peer.phase === 'ready' &&
-                        !this.#peerResyncing.has(peer.daemonId) &&
+                        !(peer instanceof DaemonSession && peer.reloadPromise) &&
                         !this.#enrolledConnecting.has(peer.daemonId)));
             if (resumable) {
                 this.#peerResumeCursors.set(peer.daemonId, peer.cursor);
@@ -5133,7 +5030,7 @@ export class RootStore {
                 this.#peerResumeCursors.delete(peer.daemonId);
             }
             this.#finishResume(peer.daemonId);
-            this.#peerResyncSeq.set(peer.daemonId, (this.#peerResyncSeq.get(peer.daemonId) ?? 0) + 1);
+            if (peer instanceof DaemonSession) peer.cancelReload();
             peer.unsubscribe?.();
             peer.unsubscribe = undefined;
             clearTimeout(peer.resyncTimer);
@@ -5175,7 +5072,7 @@ export class RootStore {
     dispose(): void {
         if (this.disposed) return;
         this.disposed = true;
-        this.#resyncSeq++;
+        this.primarySession?.cancelReload();
         this.#pendingReadUpdates.clear();
         this.#draftSyncProjects.clear();
         this.#uiOrderSync.clear();
@@ -5202,7 +5099,6 @@ export class RootStore {
         this.#unsubscribeCommunication?.();
         clearTimeout(this.#communicationTimer);
         clearTimeout(this.#bannerTimer);
-        clearTimeout(this.#resyncTimer);
         clearTimeout(this.#feedRecoveryTimer);
         clearTimeout(this.#refreshTimer);
         this.#refreshTimer = undefined;
@@ -5264,11 +5160,12 @@ export class RootStore {
     #recoverFeed(): void {
         this.#feedRecoveryTimer = undefined;
         if (this.disposed || this.#feedLive) return;
-        const running = this.#resyncStartedAt !== undefined && Date.now() - this.#resyncStartedAt < RESYNC_STALL_MS;
+        const startedAt = this.primarySession?.reloadStartedAt;
+        const running = startedAt !== undefined && Date.now() - startedAt < RESYNC_STALL_MS;
         if (this.phase === 'ready' && !running) {
             connectionLog(`The change feed has been down for ${FEED_RECOVERY_MS / 1000} s; taking everything again`);
             // The daemon answers reads but the feed stays down: the sockets are probed at once. While reads fail too, their own backoff goes on.
-            if (!this.#resyncFailing) this.transport.wake?.();
+            if (!this.primarySession?.reloadFailing) this.transport.wake?.();
             void this.#resync();
         }
         this.#armFeedRecovery();
@@ -5293,16 +5190,6 @@ export class RootStore {
             },
             revision
         );
-    }
-
-    #follow(cursor: number): void {
-        this.#feedCursor = cursor;
-        this.primarySession?.follow(
-            cursor,
-            event => this.handleEvent(event),
-            status => this.handleFeedStatus(status)
-        );
-        this.#unsubscribe = this.primarySession?.unsubscribe;
     }
 
     /** Reconcile the compact activity snapshot while the feed replays its backlog after a disconnect. */
@@ -5338,88 +5225,29 @@ export class RootStore {
         }
     }
 
-    /** The daemon no longer holds the events after our cursor: take every snapshot again, then follow from there. */
+    /** Reloads this computer through the same session lifecycle as every other device. */
     async #resync(): Promise<void> {
-        const seq = ++this.#resyncSeq;
-        const active = () => !this.disposed && this.#resyncSeq === seq;
-        this.#feedLive = false;
-        clearTimeout(this.#resyncTimer);
-        this.activity.resyncing = true;
-        this.#resyncStartedAt = Date.now();
-
-        try {
-            const prefixRevision = branchPrefix.revision;
-            const worktreeRevision = this.worktreeStartRevision;
-            const profilesRevision = this.autopilotProfilesRevision;
-            const snapshot = await this.primarySession?.resync(
-                active,
-                current => {
-                    this.#connectBranchPrefix(current.branchPrefix, prefixRevision);
-                    this.memory.connect(current.memory, this.transport);
-                    homeFolder.set(current.home);
-                    homeFolder.setFor(this.transport, current.home);
-                    runInAction(() => {
-                        for (const id of [...this.#states.keys()]) {
-                            if (
-                                !this.#states.get(id)?.backendOnly &&
-                                !current.projects.some(project => project.id === id)
-                            )
-                                this.#dropProject(id);
-                        }
-                    });
-                },
-                state => !state.backendOnly
-            );
-            if (!snapshot) return;
-            runInAction(() => {
-                this.projects = sortProjects(snapshot.projects);
-                this.setWorktreeStart(snapshot.worktreeStart ?? 'base', worktreeRevision);
-                this.setAutopilotProfiles(snapshot.autopilotProfiles ?? {}, profilesRevision);
-                this.activity.applySnapshot(snapshot.activity, this.projects, snapshot.cursor);
-                this.activity.resyncing = false;
-            });
-            this.#resyncFailing = false;
-            connectionLog(`Resynced at cursor ${snapshot.cursor}; following the change feed`);
-            this.#follow(snapshot.cursor);
-            void this.refreshAgents();
-            // A `models.changed` or `agents.changed` may have been lost in the gap, and the lists that were opened follow it.
-            void this.models.reloadOpened(undefined, { background: true });
-            // So may a `github.changed` and a `gitlab.changed`.
-            this.github.changed();
-            this.gitlab.changed();
-        } catch (error) {
-            if (!active()) return;
-            // Once per outage: the retry runs every couple of seconds while the daemon is away.
-            if (!this.#resyncFailing)
-                connectionLog(
-                    `The resync failed and is tried again: ${error instanceof Error ? error.message : String(error)}`
-                );
-            this.#resyncFailing = true;
-            clearTimeout(this.#resyncTimer);
-            this.#resyncTimer = setTimeout(() => void this.#resync(), RESYNC_RETRY_MS);
-        } finally {
-            if (this.#resyncSeq === seq) this.#resyncStartedAt = undefined;
-        }
+        if (this.primarySession) await this.#reloadSession(this.primarySession, true);
     }
 
     /** The project is gone from the daemon: its state, streams and remembered window go, and a window that was on it moves to the first project. */
     #dropProject(projectId: ProjectId): void {
-        const state = this.#states.get(projectId);
+        if (this.primarySession) this.#dropSessionProject(this.primarySession, projectId);
+    }
 
-        if (state) this.streams.forget([...state.runs.keys()]);
-        this.#clearProjectIndexes(projectId, this.daemons.primaryId, state);
-        this.#uiOrderSync.delete(`${this.daemons.primaryId}\0${projectId}`);
-
-        this.#states.delete(projectId);
-        this.projects = this.projects.filter(project => project.id !== projectId);
+    #dropSessionProject(session: DaemonSession, projectId: ProjectId): void {
+        const state = session.states.get(projectId);
+        if (state) session.streams.forget([...state.runs.keys()]);
+        state?.source?.dispose();
+        this.#clearProjectIndexes(projectId, session.daemonId, state);
+        this.#uiOrderSync.delete(`${session.daemonId}\0${projectId}`);
+        if (this.#enrolledUiStates.get(projectId) === state) this.#enrolledUiStates.delete(projectId);
+        session.states.delete(projectId);
+        session.projects = session.projects.filter(project => project.id !== projectId);
         this.ui.forgetProject(projectId);
-
         if (this.selectedProjectId !== projectId) return;
-
         this.selectedProjectId = null;
-
-        const next = this.projects[0];
-
+        const next = this.navigationProjects[0];
         if (next) this.selectProject(next.id);
     }
 }

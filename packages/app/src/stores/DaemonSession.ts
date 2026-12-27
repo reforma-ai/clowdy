@@ -78,6 +78,10 @@ export class DaemonSession {
     unsubscribe?: () => void;
     resyncTimer?: ReturnType<typeof setTimeout>;
     offlineStaleTimer?: ReturnType<typeof setTimeout>;
+    reloadPromise?: Promise<RootSnapshot | undefined>;
+    reloadStartedAt?: number;
+    reloadFailing = false;
+    reloadRevision = 0;
     #agentsSeq = 0;
     #agentsInflight: Promise<void> | undefined;
     #agentsScheduled = false;
@@ -118,6 +122,9 @@ export class DaemonSession {
             unsubscribe: false,
             resyncTimer: false,
             offlineStaleTimer: false,
+            reloadPromise: false,
+            reloadStartedAt: false,
+            reloadRevision: false,
         });
     }
 
@@ -168,6 +175,69 @@ export class DaemonSession {
         this.autopilotProfilesRevision++;
     }
 
+    /** Initial load and recovery share cancellation, joining, snapshot reads and retry. */
+    reload(
+        callbacks: {
+            active: () => boolean;
+            beforeReload: (snapshot: RootSnapshot) => void;
+            publish: (snapshot: RootSnapshot) => void;
+            failed: (error: unknown) => void;
+            retry: () => void;
+        },
+        retryMs: number,
+        supersede = false
+    ): Promise<RootSnapshot | undefined> {
+        if (!supersede && this.reloadPromise) return this.reloadPromise;
+        const revision = ++this.reloadRevision;
+        const active = () => !this.#disposed && revision === this.reloadRevision && callbacks.active();
+        this.reloadStartedAt = Date.now();
+        const work = (async () => {
+            try {
+                const snapshot = await this.resync(active, callbacks.beforeReload, state => !state.backendOnly);
+                if (!snapshot || !active()) return undefined;
+                runInAction(() => {
+                    this.phase = 'ready';
+                    this.loadError = '';
+                    this.offlineStale = false;
+                    this.home = snapshot.home;
+                    this.projects = keepEqual(this.projects, sortProjects(snapshot.projects));
+                    this.spaceLinks = keepEqual(this.spaceLinks, snapshot.spaceLinks ?? []);
+                    this.cursor = snapshot.cursor;
+                    callbacks.publish(snapshot);
+                    this.reloadFailing = false;
+                });
+                void this.refreshAgents(callbacks.active);
+                void this.models.reloadOpened(undefined, { background: true });
+                this.github.changed();
+                this.gitlab.changed();
+                return snapshot;
+            } catch (error) {
+                if (!active()) return undefined;
+                runInAction(() => {
+                    this.reloadFailing = true;
+                    callbacks.failed(error);
+                });
+                clearTimeout(this.resyncTimer);
+                if (!this.#disposed) this.resyncTimer = setTimeout(callbacks.retry, retryMs);
+                return undefined;
+            } finally {
+                if (revision === this.reloadRevision) {
+                    this.reloadPromise = undefined;
+                    this.reloadStartedAt = undefined;
+                }
+            }
+        })();
+        this.reloadPromise = work;
+        return work;
+    }
+
+    cancelReload(): void {
+        this.reloadRevision++;
+        this.reloadPromise = undefined;
+        this.reloadStartedAt = undefined;
+        clearTimeout(this.resyncTimer);
+    }
+
     /** Takes a complete snapshot and reloads opened projects and streams before the caller publishes it. */
     async resync(
         active: () => boolean,
@@ -179,15 +249,19 @@ export class DaemonSession {
         this.unsubscribe = undefined;
         clearTimeout(this.resyncTimer);
         if (!isActive()) return undefined;
+        const worktreeRevision = this.worktreeStartRevision;
+        const profilesRevision = this.autopilotProfilesRevision;
         const snapshot = await this.gatedTransport.getRootSnapshot();
         if (!isActive()) return undefined;
-        beforeReload(snapshot);
+        runInAction(() => beforeReload(snapshot));
         const [loaded] = await Promise.all([
             Promise.all([...this.states.values()].filter(includeState).map(state => state.load())),
             this.streams.reloadAll().catch(() => undefined),
         ]);
         if (!isActive()) return undefined;
         if (loaded.includes(false)) throw new Error('A space did not reload');
+        this.setWorktreeStart(snapshot.worktreeStart ?? 'base', worktreeRevision);
+        this.setAutopilotProfiles(snapshot.autopilotProfiles ?? {}, profilesRevision);
         return isActive() ? snapshot : undefined;
     }
 
@@ -271,6 +345,7 @@ export class DaemonSession {
     dispose(): void {
         if (this.#disposed) return;
         this.#disposed = true;
+        this.cancelReload();
         this.#agentsSeq++;
         this.#pendingModelChanges.clear();
         this.unsubscribe?.();
@@ -281,4 +356,14 @@ export class DaemonSession {
         this.offlineStaleTimer = undefined;
         this.streams.dispose();
     }
+}
+
+export function sortProjects(projects: readonly Project[]): Project[] {
+    return [...projects].sort(
+        (a, b) =>
+            Number(b.personal === true) - Number(a.personal === true) ||
+            a.position - b.position ||
+            a.createdAt - b.createdAt ||
+            a.id.localeCompare(b.id)
+    );
 }
