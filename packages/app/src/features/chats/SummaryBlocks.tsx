@@ -2,7 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { Meter, ProgressBar } from '@clowdy/components/ProgressBar';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
-import { Collapse, Oclock } from '@clowdy/icons/14';
+import { Oclock } from '@clowdy/icons/14';
 
 import { formatDuration, formatMessageTime, StatusDot } from '../../shared';
 import { useNow } from '../../shared/useNow';
@@ -58,7 +58,7 @@ function RunDurationBadge({ timing }: { timing: ChatRunTiming }) {
     );
 }
 
-/** Usage, run duration, and hover-revealed compact action, with a loading state while a reading is being replaced. */
+/** Usage, run duration, and inline summarize action, with a loading state while a reading is being replaced. */
 export function SummaryContext({
     chat,
     run,
@@ -102,22 +102,18 @@ export function SummaryContext({
                     <SummaryRow
                         inlineAction={
                             compacts.available ? (
-                                <span className={styles.compact}>
-                                    <Button
-                                        size="xs"
-                                        variant="filling"
-                                        color="secondary"
-                                        iconOnly
-                                        aria-label={m.desktop_conversation_compact_context()}
-                                        tooltip={m.desktop_conversation_summarize()}
-                                        disabledReason={compacts.disabledReason}
-                                        isDisabled={!fill || compacts.queued}
-                                        isPending={isPending}
-                                        onPress={() => void compact()}
-                                    >
-                                        <Collapse />
-                                    </Button>
-                                </span>
+                                <Button
+                                    variant="inline"
+                                    color="secondary"
+                                    className={styles.compact}
+                                    aria-label={m.desktop_conversation_compact_context()}
+                                    disabledReason={compacts.disabledReason}
+                                    isDisabled={!fill || compacts.queued}
+                                    isPending={isPending}
+                                    onPress={() => void compact()}
+                                >
+                                    {`(${m.desktop_conversation_summarize()})`}
+                                </Button>
                             ) : undefined
                         }
                         detail={
