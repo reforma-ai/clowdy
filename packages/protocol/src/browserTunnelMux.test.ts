@@ -106,8 +106,47 @@ describe('browser tunnel flows', () => {
         expect(first).toBeLessThan(BROWSER_TUNNEL_FLOW_WINDOW);
         fast.write('hello');
         expect(f.bytes(2)).toBe(5);
-        f.receive({ type: 'credit', flowId: 1, bytes: 1000 + BROWSER_TUNNEL_FRAME_COST });
-        expect(f.bytes(1)).toBe(first + 1000);
+        // Pieces as small as this credit would stay small for the rest of a transfer.
+        f.receive({ type: 'credit', flowId: 1, bytes: 1000 });
+        expect(f.bytes(1)).toBe(first);
+        f.receive({ type: 'credit', flowId: 1, bytes: BROWSER_TUNNEL_MAX_DATA_BYTES });
+        expect(f.bytes(1)).toBeGreaterThan(first + BROWSER_TUNNEL_MAX_DATA_BYTES / 2);
+    });
+
+    test('keep their speed while the tunnel is quiet', () => {
+        let now = 0;
+        vi.spyOn(performance, 'now').mockImplementation(() => now);
+        try {
+            const f = end();
+            const flow = f.mux.open('site', 80);
+            /** Sends, and takes all of it after so long. Tells how much went out at once. */
+            const send = (size: number, took: number) => {
+                f.take();
+                flow.write(Buffer.alloc(size));
+                const first = f.bytes(1);
+                now += took;
+                for (let frames = f.take(); frames.length; frames = f.take()) {
+                    for (const frame of frames) {
+                        if (frame.type !== 'data') continue;
+                        const bytes = frame.data.byteLength + BROWSER_TUNNEL_FRAME_COST;
+                        f.receive({ type: 'credit', flowId: 1, bytes });
+                    }
+                }
+                return first;
+            };
+            for (let round = 0; round < 6; round++) send(1024 * 1024, 20);
+            // One queue, after which the pace is lowered now and then to notice a lasting one.
+            send(1024 * 1024, 200);
+            const before = send(1024 * 1024, 20);
+            for (let ping = 0; ping < 10; ping++) {
+                now += 5100;
+                // A slow answer to a small message says nothing about the pace either.
+                send(4, ping % 2 ? 20 : 200);
+            }
+            expect(send(1024 * 1024, 20)).toBeGreaterThan(before / 3);
+        } finally {
+            vi.restoreAllMocks();
+        }
     });
 
     /** Downloads over a link with a round trip and a rate, and tells how much was on the way at most in its last half. */

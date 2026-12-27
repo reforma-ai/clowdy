@@ -31,9 +31,9 @@ async function fixture(
         upstreams.push(socket);
         return reach(socket, signal);
     });
-    const agent = new Agent({ keepAlive: true });
+    const browser = new Agent({ keepAlive: true });
     cleanup.push(async () => {
-        agent.destroy();
+        browser.destroy();
         await proxy.close();
     });
     const { username, password } = proxy.authenticate({
@@ -44,20 +44,28 @@ async function fixture(
         realm: 'clowdy-remote',
     })!;
     const authorization = `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`;
-    const send = async (path: string, { method = 'GET', body = '', host = 'site.test' } = {}) => {
+    const send = async (
+        path: string,
+        { method = 'GET', body = '', host = 'site.test', login = '', agent = browser } = {}
+    ) => {
         const outgoing = request({
             host: '127.0.0.1',
             port: proxy.port,
             method,
             path: `http://${host}${path}`,
-            headers: { host, 'proxy-authorization': authorization, 'content-length': body.length },
+            headers: {
+                host,
+                'proxy-authorization': authorization,
+                'content-length': body.length,
+                ...(login && { authorization: login }),
+            },
             agent,
         });
         outgoing.end(body);
         const [response] = (await once(outgoing, 'response')) as [IncomingMessage];
         return { status: response.statusCode, body: await text(response) };
     };
-    return { proxy, upstreams, send, authorization };
+    return { proxy, upstreams, send, authorization, browser };
 }
 
 it('asks one site for many files over one connection, and each site over its own', async () => {
@@ -94,6 +102,32 @@ it('never repeats a request that may change something, nor one a new connection 
     await send('/first');
     expect((await send('/fails', { method: 'POST', body: 'order' })).status).toBe(502);
     expect(seen).toEqual(['GET /fails', 'GET /first', 'POST /fails']);
+});
+
+it('keeps a login that belongs to a connection with the client that signed in', async () => {
+    const asked = new WeakSet<Socket>();
+    const signedIn = new WeakSet<Socket>();
+    const { send, upstreams, browser } = await fixture((req, res) => {
+        const { authorization } = req.headers;
+        if (authorization === 'NTLM ask') asked.add(req.socket);
+        if (authorization === 'NTLM answer' && asked.has(req.socket)) signedIn.add(req.socket);
+        res.writeHead(signedIn.has(req.socket) ? 200 : 401).end();
+    });
+    const other = new Agent({ keepAlive: true });
+    try {
+        expect((await send('/')).status).toBe(401);
+        expect((await send('/', { login: 'NTLM ask' })).status).toBe(401);
+        expect((await send('/', { login: 'NTLM answer' })).status).toBe(200);
+        expect((await send('/next')).status).toBe(200);
+        expect((await send('/form', { method: 'POST', body: 'a' })).status).toBe(200);
+        expect((await send('/', { agent: other })).status).toBe(401);
+        expect(upstreams[1]!.destroyed).toBe(false);
+        // The login ends with the client.
+        browser.destroy();
+        await vi.waitFor(() => expect(upstreams[1]!.destroyed).toBe(true));
+    } finally {
+        other.destroy();
+    }
 });
 
 it('drops a kept connection when the site speaks out of turn or goes away', async () => {

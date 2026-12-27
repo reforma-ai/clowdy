@@ -66,8 +66,8 @@ class Flow extends Duplex {
     data?: Uint8Array;
     sent?: () => void;
     queued = false;
-    /** One sent packet whose round trip is measured: the credit that answers it, and whether it used the pace up. */
-    probe?: { at: number; missing: number; full: boolean };
+    /** One sent packet whose round trip is measured: the credit that answers it, and how much of the pace was in use. */
+    probe?: { at: number; missing: number; full: boolean; busy: boolean };
     sentEof = false;
     receivedEof = false;
     peerReset = false;
@@ -129,6 +129,8 @@ export class BrowserTunnelMux {
     #fastest = Number.POSITIVE_INFINITY;
     #fastestBefore = Number.POSITIVE_INFINITY;
     #fastestSince = 0;
+    /** The pace decided how fast data went during this window. */
+    #busy = false;
     #flushing = false;
     #closed = false;
     readonly #owner = {
@@ -234,13 +236,20 @@ export class BrowserTunnelMux {
         const left = (this.#options.sendLimit ?? Number.POSITIVE_INFINITY) - this.#inFlight;
         const most = Math.min(this.#pace, Math.max(RESERVE, Math.floor((left + onWay) / 2)));
         const room = most - onWay - BROWSER_TUNNEL_FRAME_COST;
-        if (room <= 0) return void this.#held.push(flow);
+        // Credit comes back in the pieces that were sent, so a small one would come back and be sent again for good.
+        const least = Math.min(BROWSER_TUNNEL_MAX_DATA_BYTES, Math.max(RESERVE - BROWSER_TUNNEL_FRAME_COST, most >> 3));
+        if (onWay && room < Math.min(data.byteLength, least)) return void this.#held.push(flow);
         const part = data.subarray(0, Math.min(room, BROWSER_TUNNEL_MAX_DATA_BYTES));
         flow.credit -= cost(part);
         this.#inFlight += cost(part);
         const missing = onWay + cost(part);
         // The first packets of a flow find an empty link, which tells nothing about a full one.
-        flow.probe ??= { at: performance.now(), missing, full: missing + cost(part) > this.#pace };
+        flow.probe ??= {
+            at: performance.now(),
+            missing,
+            full: missing + BROWSER_TUNNEL_FRAME_COST + least > this.#pace,
+            busy: this.#inFlight * 2 > this.#pace,
+        };
         this.#send({ type: 'data', flowId: flow.id, data: part });
         if (part.byteLength === data.byteLength) return this.#finish(flow);
         flow.data = data.subarray(part.byteLength);
@@ -299,16 +308,19 @@ export class BrowserTunnelMux {
             this.#fastest = Number.POSITIVE_INFINITY;
             this.#fastestSince = now;
             // A lasting queue would pass for the path itself, so let it run dry once per window.
-            if (this.#growth < 2 && this.#pace > MIN_PACE) {
+            if (this.#busy && this.#growth < 2 && this.#pace > MIN_PACE) {
                 this.#pace = Math.max(MIN_PACE, this.#pace >> 1);
                 this.#pacedAt = now;
             }
+            this.#busy = false;
         }
         this.#fastest = Math.min(this.#fastest, took);
         // A packet from before the last change says nothing about it.
         if (probe.at < this.#pacedAt) return;
         const queues = took > Math.min(this.#fastest, this.#fastestBefore) * 1.25 + QUEUE_MS;
-        if (!queues && !probe.full) return;
+        // A pace that nobody uses is not to blame for a slow answer, and proves nothing with a fast one.
+        if (queues ? !probe.busy : !probe.full) return;
+        this.#busy = true;
         if (queues) this.#growth = 1.25;
         this.#pace = queues
             ? Math.max(MIN_PACE, Math.round(this.#pace * 0.8))

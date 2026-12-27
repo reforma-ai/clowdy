@@ -32,7 +32,7 @@ const SOCKET_METHODS = {
         else this.once('finish', () => this.destroy());
     },
 };
-/** Logins that belong to a connection. Whoever used it next would be signed in as this user. */
+/** Logins that belong to a connection. Another client that used it next would be signed in as this user. */
 const CONNECTION_LOGIN = /^\s*(?:ntlm|negotiate)\b/i;
 /** A request the proxy may repeat when it met a connection the site was closing. */
 const REPEATABLE = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -282,6 +282,18 @@ export async function openBrowserProxy(connect: BrowserStreamConnector): Promise
     /** A page asks one site for many files, and a new connection for each costs the site a round trip and a slot. */
     const pool = new UpstreamAgent(open, idle, { keepAlive: true, maxFreeSockets: MAX_IDLE_PER_SITE });
     const single = new UpstreamAgent(open, idle);
+    /** Clients that sign in to a connection keep one of their own, since the login takes several requests on it. */
+    const signedIn = new WeakMap<Socket, UpstreamAgent>();
+    function ownAgent(client: Socket): UpstreamAgent {
+        let agent = signedIn.get(client);
+        if (!agent) {
+            const own = new UpstreamAgent(open, idle, { keepAlive: true, maxFreeSockets: 1 });
+            signedIn.set(client, own);
+            client.once('close', () => own.destroy());
+            agent = own;
+        }
+        return agent;
+    }
 
     server.maxConnections = 64;
     server.headersTimeout = 5000;
@@ -326,7 +338,8 @@ export async function openBrowserProxy(connect: BrowserStreamConnector): Promise
             outbound = current;
             current.on('error', () => {
                 if (outbound !== current || res.destroyed) return;
-                if (repeatable && current.reusedSocket && !res.headersSent && !disabled) send(single);
+                if (repeatable && current.reusedSocket && !res.headersSent && !disabled)
+                    send(agent === pool ? single : agent);
                 else if (!res.headersSent) fail(disabled ? 503 : 502);
                 else res.destroy();
             });
@@ -344,7 +357,9 @@ export async function openBrowserProxy(connect: BrowserStreamConnector): Promise
         res.once('close', () => {
             if (!res.writableFinished) outbound.destroy();
         });
-        send(repeatable && !CONNECTION_LOGIN.test(req.headers.authorization ?? '') ? pool : single);
+        const login = CONNECTION_LOGIN.test(req.headers.authorization ?? '');
+        const own = login ? ownAgent(req.socket) : signedIn.get(req.socket);
+        send(own ?? (repeatable ? pool : single));
         if (repeatable) return void req.resume();
         let length = 0;
         req.on('data', chunk => {
