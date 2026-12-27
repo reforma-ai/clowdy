@@ -741,30 +741,36 @@ export class RootStore {
 
     async saveAutopilotProfiles(
         profiles: Partial<AutopilotLevelProfiles>,
-        { silent = false }: { silent?: boolean } = {}
+        { silent = false, transport = this.transport }: { silent?: boolean; transport?: Transport } = {}
     ): Promise<boolean> {
+        const session = this.sessionForTransport(transport);
+        if (!session) return false;
         const plain = toJS(profiles);
-        const previous = this.autopilotProfiles;
-        this.setAutopilotProfiles(plain);
+        const previous = session.autopilotProfiles;
+        session.setAutopilotProfiles(plain);
         const result = await this.#commandOn(
-            this.transport,
+            transport,
             { type: 'settings.setAutopilotProfiles', profiles: plain },
-            LOCAL_DAEMON_ID
+            session.daemonId
         );
         if (result.ok) {
             const saved = (result.data as { profiles?: Partial<AutopilotLevelProfiles> } | undefined)?.profiles;
-            if (saved) this.setAutopilotProfiles(saved);
+            if (saved) session.setAutopilotProfiles(saved);
             return true;
         }
-        this.setAutopilotProfiles(previous);
+        session.setAutopilotProfiles(previous);
         if (!silent) toast.error({ message: displayError(result.error) });
         return false;
     }
 
-    /** Effective Autopilot profiles for a space: per-space overrides layered over global profiles. */
-    profilesForProject(projectId?: ProjectId): Partial<AutopilotLevelProfiles> {
-        const project = projectId ? this.projectById(projectId) : undefined;
-        return resolveSpaceAutopilotProfiles(this.autopilotProfiles, project?.settings.autopilotProfiles);
+    /** Profiles of the device that runs this project, layered with that device's project override. */
+    profilesForProject(projectId?: ProjectId, transport?: Transport): Partial<AutopilotLevelProfiles> {
+        const binding = projectId ? this.activePlaceBinding(this.uiProjectIdFor(projectId)) : undefined;
+        const target = transport ?? binding?.transport ?? this.transportFor(projectId ? { projectId } : undefined);
+        const session = this.sessionForTransport(target);
+        const nativeId = transport ? projectId : (binding?.project.id ?? projectId);
+        const project = session?.projects.find(project => project.id === nativeId);
+        return resolveSpaceAutopilotProfiles(session?.autopilotProfiles ?? {}, project?.settings.autopilotProfiles);
     }
 
     #applyUpdatedProject(updated: Project): void {
@@ -828,19 +834,25 @@ export class RootStore {
 
     async applyAutopilotProfileToAll(level: AutopilotLevel, preferences: AutopilotPreferences): Promise<boolean> {
         const plainPrefs = toJS(preferences);
-        const nextGlobal: Partial<AutopilotLevelProfiles> = {
-            ...toJS(this.autopilotProfiles),
-            [level]: plainPrefs,
-        };
-        const globalOk = await this.saveAutopilotProfiles(nextGlobal);
-        if (!globalOk) return false;
+        const sessions = [...this.daemons.sessions.values()].filter(
+            session => this.daemons.entryOf(session.daemonId)?.status === 'connected'
+        );
+        const globalResults = await Promise.all(
+            sessions.map(session =>
+                this.saveAutopilotProfiles(
+                    {
+                        ...toJS(session.autopilotProfiles),
+                        [level]: plainPrefs,
+                    },
+                    { transport: session.gatedTransport }
+                )
+            )
+        );
+        if (!globalResults.every(Boolean)) return false;
 
         const targets = new Map<ProjectId, Project>();
-        for (const project of this.projects) targets.set(project.id, project);
-        for (const peer of this.enrolled.values()) {
-            for (const project of peer.projects) {
-                if (!targets.has(project.id)) targets.set(project.id, project);
-            }
+        for (const session of sessions) {
+            for (const project of session.projects) targets.set(project.id, project);
         }
 
         const spaceResults = await Promise.all(
@@ -852,7 +864,7 @@ export class RootStore {
             )
         );
 
-        return globalOk && spaceResults.every(Boolean);
+        return sessions.length > 0 && spaceResults.every(Boolean);
     }
 
     sharedProject(choice: SharedSpace): Project {
@@ -3858,180 +3870,133 @@ export class RootStore {
         input: { name?: string; folders: string[]; teamId?: string },
         { select = true, daemonId }: { select?: boolean; daemonId?: string } = {}
     ): Promise<CommandResult<AddedProject>> {
-        const enrolled = daemonId && daemonId !== LOCAL_DAEMON_ID ? parseEnrolledDaemonId(daemonId) : undefined;
-        if (enrolled) {
-            let peer: EnrolledDaemonSession;
-            try {
-                peer = await this.openEnrolledDaemon(enrolled);
-            } catch (error) {
-                return {
-                    ok: false,
-                    requestId: 'unsent',
-                    error: {
-                        code: 'unavailable',
-                        message: error instanceof Error ? error.message : m.desktop_settings_space_remote_unavailable(),
-                    },
-                };
-            }
-            const knownRemote =
-                input.folders.length > 0 &&
-                peer.projects.find(
-                    project =>
-                        project.folders.length === input.folders.length &&
-                        project.folders.every(folder => input.folders.includes(folder.path))
-                );
-            if (knownRemote) {
-                await this.#ensurePeerProjectLoaded(peer, knownRemote);
-                if (select) this.selectProject(knownRemote.id, { daemonId: peer.daemonId });
-                return { ok: true, requestId: 'existing', data: { project: knownRemote, existing: true } };
-            }
-            let remoteBackend: { backendId: string; spaceId: string } | undefined;
-            if (this.#backends?.available) {
-                try {
-                    const name = input.name || input.folders[0]?.split(/[\\/]/).filter(Boolean).at(-1);
-                    if (!name) throw new Error('Enter a Space name');
-                    remoteBackend = await prepareSpaceForMachine(
-                        this.#backends,
-                        enrolled.connectionId,
-                        name,
-                        input.teamId
-                    );
-                } catch (error) {
-                    return {
-                        ok: false,
-                        requestId: 'unsent',
-                        error: {
-                            code: 'unavailable',
-                            message:
-                                error instanceof Error ? error.message : m.desktop_connections_backend_unavailable(),
-                        },
-                    };
-                }
-            }
-            const remoteResult = await this.#commandOn(
-                peer.transport,
-                {
-                    type: 'project.add',
-                    ...(remoteBackend && { backend: remoteBackend }),
-                    ...(input.name && { name: input.name }),
-                    ...(input.folders.length > 0 && { folders: input.folders }),
-                },
-                peer.daemonId
-            );
-            // An answer that never came says nothing about the project: it may be there, linked to the Space.
-            const unanswered = !remoteResult.ok && remoteResult.error.code === 'unavailable';
-            if (!unanswered) await this.#discardUnusedSpace(remoteBackend, remoteResult);
-            if (!remoteResult.ok) return remoteResult;
-            const { project, existing } = remoteResult.data as { project: Project; existing?: boolean };
-            await this.#resyncPeer(peer).catch(() => undefined);
-            const refreshedProject = peer.projects.find(candidate => candidate.id === project.id) ?? project;
-            await this.#ensurePeerProjectLoaded(peer, refreshedProject).catch(() => undefined);
-            if (select) {
-                this.selectProject(refreshedProject.id, { daemonId: peer.daemonId });
-                this.ui.forProject(refreshedProject.id).setDraftDaemon(peer.daemonId);
-            }
-            return { ...remoteResult, data: { project: refreshedProject, existing: existing === true } };
-        }
-
         let backend: { backendId: string; spaceId: string } | undefined;
-        const known =
-            input.folders.length > 0 &&
-            this.projects.find(
-                project =>
-                    project.folders.length === input.folders.length &&
-                    project.folders.every(folder => input.folders.includes(folder.path))
-            );
-        if (this.#backends?.available && known) {
-            const link = this.#backends.linkOf(known.id);
-            const knownBackend =
-                link && link.backendId !== 'local' ? this.#backends.connectionOfBackend(link.backendId) : undefined;
-            const remote = this.#backends.activeRemote;
-            if (
-                !known.personal &&
-                (!link || link.backendId === 'local' || !knownBackend) &&
-                remote &&
-                isConnected(remote)
-            ) {
-                const name = input.name || known.name;
-                try {
-                    const linked = await prepareRemoteSpace(this.#backends, remote, name, input.teamId);
+        let session: DaemonSession | undefined;
+        let known: Project | undefined;
+        try {
+            const target = daemonId ?? this.daemons.primaryId;
+            const enrolled = parseEnrolledDaemonId(target);
+            if (enrolled) await this.openEnrolledDaemon(enrolled);
+            session = this.sessionForTransport(this.daemons.transportOf(target));
+            if (!session || session.phase !== 'ready' || this.daemons.entryOf(target)?.status !== 'connected') {
+                throw new Error(m.desktop_settings_space_remote_unavailable());
+            }
+            known =
+                input.folders.length > 0
+                    ? session.projects.find(
+                          project =>
+                              project.folders.length === input.folders.length &&
+                              project.folders.every(folder => input.folders.includes(folder.path))
+                      )
+                    : undefined;
+            const backends = this.#backends;
+            const link =
+                known &&
+                (session.spaceLinks.find(link => link.projectId === known!.id) ??
+                    (session === this.primarySession ? backends?.linkOf(known.id) : undefined));
+            const linked = link && link.backendId !== 'local' && backends?.connectionOfBackend(link.backendId);
+            if (backends?.available && !known?.personal && !linked) {
+                const name = input.name || known?.name || input.folders[0]?.split(/[\\/]/).filter(Boolean).at(-1);
+                if (!name) throw new Error('Enter a Space name');
+                const connection = session.connectionId
+                    ? backends.connectionOf(session.connectionId)
+                    : backends.activeRemote;
+                if (!connection || !isConnected(connection))
+                    throw new Error(m.desktop_connections_backend_unavailable());
+                backend =
+                    session === this.primarySession
+                        ? await prepareRemoteSpace(backends, connection, name, input.teamId)
+                        : await prepareSpaceForMachine(backends, connection.id, name, input.teamId);
+                if (known) {
                     try {
-                        await this.transport.linkProjectToBackend(known.id, linked);
+                        await session.gatedTransport.linkProjectToBackend(known.id, backend);
                     } catch (error) {
-                        await discardSpace(this.#backends, linked);
+                        // A transport error may mean the link succeeded, so only a definitive refusal may remove it.
+                        if (!isMachineConnectivityError(error)) await discardSpace(backends, backend);
                         throw error;
                     }
-                } catch (error) {
-                    return {
-                        ok: false,
-                        requestId: 'unsent',
-                        error: {
-                            code: 'unavailable',
-                            message:
-                                error instanceof Error ? error.message : m.desktop_connections_backend_unavailable(),
-                        },
-                    };
                 }
-                await this.#backends.refreshWorker();
             }
-            if (select) this.selectProject(known.id);
-            return { ok: true, requestId: 'existing', data: { project: known, existing: true } };
+        } catch (error) {
+            return {
+                ok: false,
+                requestId: 'unsent',
+                error: {
+                    code: 'unavailable',
+                    message: error instanceof Error ? error.message : m.desktop_connections_backend_unavailable(),
+                },
+            };
         }
-        if (this.#backends?.available) {
-            try {
-                const name = input.name || input.folders[0]?.split(/[\\/]/).filter(Boolean).at(-1);
-                if (!name) throw new Error('Enter a Space name');
-                const remote = this.#backends.activeRemote;
-                if (!remote || !isConnected(remote)) throw new Error(m.desktop_connections_backend_unavailable());
-                backend = await prepareRemoteSpace(this.#backends, remote, name, input.teamId);
-            } catch (error) {
-                return {
-                    ok: false,
-                    requestId: 'unsent',
-                    error: {
-                        code: 'unavailable',
-                        message: error instanceof Error ? error.message : m.desktop_connections_backend_unavailable(),
-                    },
-                };
-            }
-        }
-        const result = await this.command({
-            type: 'project.add',
-            ...(backend && { backend }),
-            ...(input.name && { name: input.name }),
-            ...(input.folders.length > 0 && { folders: input.folders }),
-        });
-
-        await this.#discardUnusedSpace(backend, result);
+        const result: CommandResult<AddedProject> = known
+            ? { ok: true, requestId: 'existing', data: { project: known, existing: true } }
+            : ((await this.#commandOn(
+                  session.gatedTransport,
+                  {
+                      type: 'project.add',
+                      ...(backend && { backend }),
+                      ...(input.name && { name: input.name }),
+                      ...(input.folders.length > 0 && { folders: input.folders }),
+                  },
+                  session.daemonId
+              )) as CommandResult<AddedProject>);
+        if (!known) await this.#discardUnusedSpace(backend, result, session.gatedTransport);
         if (!result.ok) return result;
-
-        const { project, existing } = result.data as { project: Project; existing?: boolean };
-        if (backend) await this.#backends?.refreshWorker();
-
+        const { project, existing } = result.data;
+        if (session === this.primarySession && backend) await this.#backends?.refreshWorker();
         try {
-            const { projects } = await this.transport.getRootSnapshot();
-
+            const snapshot = await session.gatedTransport.getRootSnapshot();
             runInAction(() => {
-                this.projects = sortProjects(projects);
-
-                if (select && projects.some(candidate => candidate.id === project.id)) this.selectProject(project.id);
+                session.projects = sortProjects(snapshot.projects);
+                session.spaceLinks = snapshot.spaceLinks ?? session.spaceLinks;
             });
         } catch {
-            // The command went through; the `project.upserted` event adds the project.
+            // The command succeeded; its event can still arrive after the answer.
         }
-
-        if (backend) void this.syncProjectFolders(project);
-
-        return { ...result, data: { project, existing: existing === true } };
+        // Keep a confirmed link even when an older daemon omits links from its snapshot.
+        if (backend)
+            runInAction(() => {
+                session.spaceLinks = [
+                    ...session.spaceLinks.filter(link => link.projectId !== project.id),
+                    { projectId: project.id, ...backend },
+                ];
+            });
+        const refreshed = session.projects.find(candidate => candidate.id === project.id) ?? project;
+        if (session !== this.primarySession) {
+            const peer = session as EnrolledDaemonSession;
+            this.#indexPeerProjects(peer);
+            await this.#ensurePeerProjectLoaded(peer, refreshed).catch(() => undefined);
+        }
+        if (this.#backends) await this.refreshSharedSpaces(true);
+        if (select) {
+            const uiId =
+                session === this.primarySession
+                    ? project.id
+                    : this.#resolveUiProjectForPending(session as EnrolledDaemonSession, project.id);
+            if (uiId) {
+                this.selectProject(uiId, { daemonId: session.daemonId });
+                this.ui.forProject(uiId).setDraftDaemon(session.daemonId);
+            }
+        }
+        if (backend || session.spaceLinks.some(link => link.projectId === project.id)) {
+            await this.syncProjectFolders(refreshed);
+        }
+        return { ...result, data: { project: refreshed, existing: existing === true } };
     }
 
     /** Takes away the cloud Space made for a project the daemon then did not add, or already had. */
     async #discardUnusedSpace(
         space: { backendId: string; spaceId: string } | undefined,
-        result: CommandResult
+        result: CommandResult,
+        transport: Transport
     ): Promise<void> {
         if (!space || !this.#backends) return;
-        if (!result.ok || (result.data as { existing?: boolean }).existing) await discardSpace(this.#backends, space);
+        if (!result.ok || (result.data as { existing?: boolean }).existing) {
+            await discardSpace(
+                this.#backends,
+                space,
+                !result.ok && result.error.code === 'unavailable' ? transport : undefined
+            );
+        }
     }
 
     /** Reconciles the local Space's folder names and portable `origin` git URLs with its linked backend. */

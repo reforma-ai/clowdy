@@ -316,10 +316,51 @@ describe('RootStore device recovery', () => {
         };
     }
 
+    it('shows the run device permissions and applies a profile to connected daemons from the web app', async () => {
+        const { root, peer, remoteBase } = await setup();
+        try {
+            expect(root.profilesForProject(FIXTURE_PROJECT_ID).safe?.permissions).toBe('ask');
+            const preferences = {
+                ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')),
+                permissions: 'accept-edits' as const,
+            };
+            expect(await root.applyAutopilotProfileToAll('safe', preferences)).toBe(true);
+            expect((await remoteBase.getRootSnapshot()).autopilotProfiles?.safe?.permissions).toBe('accept-edits');
+            expect(root.sessionForTransport(peer.transport)?.autopilotProfiles.safe?.permissions).toBe('accept-edits');
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('selects the shared Space key when opening an existing project on another device', async () => {
+        const { root, peer } = await setup();
+        try {
+            const project = peer.projects.find(project => project.id === FIXTURE_PROJECT_ID)!;
+            const spaceKey = keyOf(root.allSharedSpaces[0]!);
+            expect(
+                (
+                    await root.addProject(
+                        { folders: project.folders.map(folder => folder.path) },
+                        {
+                            daemonId: peer.daemonId,
+                        }
+                    )
+                ).ok
+            ).toBe(true);
+            expect(root.selectedProjectId).toBe(spaceKey);
+            expect(root.projectUi(spaceKey).draftDaemonId).toBe(peer.daemonId);
+            await root.refreshSharedSpaces();
+            expect(root.selectedProjectId).toBe(spaceKey);
+        } finally {
+            root.dispose();
+        }
+    });
+
     it('shows a device notice once and skips notices older than its snapshot', async () => {
         const { root, peer, notify, emit } = await setup();
         try {
             const event = {
+                at: Date.now(),
                 cursor: peer.cursor + 1,
                 projectId: FIXTURE_PROJECT_ID,
                 data: { type: 'notice' as const, level: 'warn' as const, text: 'Usage limit reached' },
