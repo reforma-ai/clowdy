@@ -486,7 +486,7 @@
 }
 
 .deviceSection:not(:first-child) {
-    margin-top: var(--spacing-md);
+    margin-top: var(--spacing-xs);
 }
 
 .deviceSection[data-collapsed] + .deviceSection {
@@ -540,6 +540,8 @@
 
 .deviceIcon {
     flex-shrink: 0;
+    width: var(--spacing-16);
+    height: var(--spacing-16);
 }
 
 .deviceToggle {
