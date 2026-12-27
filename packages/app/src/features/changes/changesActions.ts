@@ -245,7 +245,7 @@ export function cloneRepositoryButton(
     };
 }
 
-/** Show progress, then prefer the branch's origin over its base. Fetch is the fallback. */
+/** Show progress, prefer publishing or pulling incoming upstream commits, then update from the base before pushing. Fetch is the fallback. */
 export function syncButton(
     status: GitStatus | undefined,
     running: RemoteActionId | undefined,
@@ -381,6 +381,8 @@ export function syncButton(
         };
 
     const { ahead, behind } = tracking.upstream;
+    if (behind === 0 && updateView) return updateView;
+
     if (ahead > 0 || behind > 0) {
         const kind = ahead > 0 ? (behind > 0 ? 'sync' : 'push') : 'pull';
         const label =
@@ -403,16 +405,14 @@ export function syncButton(
         };
     }
 
-    return (
-        updateView ?? {
-            kind: 'fetch',
-            get label() {
-                return m.desktop_workspace_fetch_origin_text();
-            },
-            line: fetched,
-            action: 'fetch',
-        }
-    );
+    return {
+        kind: 'fetch',
+        get label() {
+            return m.desktop_workspace_fetch_origin_text();
+        },
+        line: fetched,
+        action: 'fetch',
+    };
 }
 
 /** Incoming changes take precedence. An unknown nondefault target keeps the normal Sync action. */

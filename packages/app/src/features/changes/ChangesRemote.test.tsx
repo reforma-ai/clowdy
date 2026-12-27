@@ -553,7 +553,6 @@ describe('the sync button in the sidebar', () => {
     });
 
     it.each([
-        ['ahead', 'Push 2 commits', 2, 0, 'Last fetched 3 minutes ago'],
         ['behind', 'Pull 2 commits', 0, 2, 'Last fetched 3 minutes ago'],
         ['diverged', 'Pull & Push 1 commit', 1, 2, '2 commits to pull and 1 commit to push'],
     ] as const)(
@@ -587,6 +586,26 @@ describe('the sync button in the sidebar', () => {
             expect(status()).toBeNull();
         }
     );
+
+    it('recommends Update from the base before pushing unpushed commits and syncs once after merging', async () => {
+        await start({ gitWrites: { clean: true, remote: 'ahead' } });
+        const update = vi.spyOn(transport, 'updateGit');
+        const sync = vi.spyOn(transport, 'syncGit');
+        const pr = vi.spyOn(transport, 'getGitPullRequest');
+
+        expect(syncButton()).toBe(buttonOf(updateLabel));
+        expect(syncCopy()).toBe(`${updateLabel}Last fetched 3 minutes ago`);
+        expect(buttonOf('Push 2 commits')).toBeUndefined();
+
+        await press(syncButton());
+        await settle();
+
+        expect(update).toHaveBeenCalledExactlyOnceWith(FIXTURE_PROJECT_ID, place, true);
+        expect(sync).toHaveBeenCalledTimes(1);
+        expect(await read()).toMatchObject({ upstream: { ahead: 0, behind: 0 }, base: { behind: 0 } });
+        expect(pr).toHaveBeenCalled();
+        expect(status()).toBeNull();
+    });
 
     it('keeps the explicit Pull and its incoming count in the menu', async () => {
         await start({ gitWrites: { clean: true, remote: 'behind' } });
@@ -634,7 +653,7 @@ describe('the sync button in the sidebar', () => {
         await settle();
         expect(alert()?.textContent).toContain('Push rejected');
         expect(alert()?.textContent).toContain('Fetch first');
-        expect(syncButton().getAttribute('aria-label')).toBe('Push 2 commits');
+        expect(syncButton().getAttribute('aria-label')).toBe(updateLabel);
         expect(sync).not.toHaveBeenCalled();
     });
 
@@ -914,7 +933,7 @@ describe('the sync button in the sidebar', () => {
         ]);
     });
 
-    it('follows Push with Update and recommends merging into an unprotected base after syncing', async () => {
+    it('prefers Update from the base over Push and recommends merging into an unprotected base after syncing', async () => {
         await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'ahead' } });
         await press(container.querySelector<HTMLButtonElement>('button[aria-label^="Comparison base:"]')!);
         await settle();
@@ -926,12 +945,9 @@ describe('the sync button in the sidebar', () => {
         const update = vi.spyOn(transport, 'updateGit');
         const primary = syncButton();
 
-        expect(primary.getAttribute('aria-label')).toBe('Push 2 commits');
-        expect(buttonOf('Update from dev')).toBeUndefined();
-        await press(primary);
-        await settle();
         expect(syncButton()).toBe(primary);
         expect(primary.getAttribute('aria-label')).toBe('Update from dev');
+        expect(buttonOf('Push 2 commits')).toBeUndefined();
         expect(primary.querySelector('svg')).toBeNull();
         expect(
             container.querySelector('button[aria-label="Comparison base: dev"]')?.previousElementSibling?.textContent
@@ -950,6 +966,7 @@ describe('the sync button in the sidebar', () => {
         expect(update).toHaveBeenCalledExactlyOnceWith(FIXTURE_PROJECT_ID, place, true);
         const result = await update.mock.results[0]?.value;
         expect(result).toMatchObject({ state: 'done', updatedHead: { branch, commit: expect.any(String) } });
+        expect(sync).toHaveBeenCalledTimes(1);
         expect(sync).toHaveBeenLastCalledWith(
             FIXTURE_PROJECT_ID,
             place,
