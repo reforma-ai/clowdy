@@ -2,6 +2,7 @@ import { useCallback, useMemo } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { pathForCheckout } from '../../stream/toolView';
 import { chatPlace, placePath } from '../sidePanel/currentPlace';
 import { openChat, openRun } from './archiveChat';
 import { chatProvider, startedChatProvider } from './chatProvider';
@@ -23,7 +24,7 @@ export function useStreamLinks(chat?: Chat): ConversationLinks {
     const project = useProjectState();
     const ui = useProjectUi();
     const transport = usePlaceTransport(chat ? { projectId: project.id, chatId: chat.id } : undefined);
-    const { agents } = typeof root.agentsFor === 'function' ? root.agentsFor({ transport }) : { agents: root.agents };
+    const { agents } = root.agentsFor({ transport });
     const skillOfName = useSkillLookup();
     const place = chat ? chatPlace(project.project.folders, chat) : undefined;
     const folderId = place?.folder.id;
@@ -42,14 +43,14 @@ export function useStreamLinks(chat?: Chat): ConversationLinks {
         async (path: string, signal?: AbortSignal) => {
             if (!folderId) throw new Error('Image unavailable');
             const ref = { folderId, workspaceId };
-            const resolved = await transport.resolvePath(project.id, ref, path, signal);
+            const resolved = await transport.resolvePath(project.id, ref, pathForCheckout(path, cwd), signal);
             if (resolved.kind !== 'file' || resolved.relative === null) throw new Error('Image unavailable');
             const file = await transport
                 .fileSystem(project.id, ref.folderId, ref.workspaceId)
                 .read(resolved.relative, signal);
             return file.kind === 'binary' ? file.blob : new Blob([file.text]);
         },
-        [transport, project.id, folderId, workspaceId]
+        [transport, project.id, folderId, workspaceId, cwd]
     );
 
     return useMemo(

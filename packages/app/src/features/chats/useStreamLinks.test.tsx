@@ -55,6 +55,11 @@ describe('useStreamLinks', () => {
             expect(first.annotationBlob).toBeTypeOf('function');
             expect(first.imagePathBlob).toBeTypeOf('function');
 
+            // Agents name images by the full path; a daemon behind the relay takes only paths inside the checkout.
+            const resolvePath = vi.spyOn(store.transport, 'resolvePath');
+            await first.imagePathBlob!(`${first.cwd}/shot.png`).catch(() => undefined);
+            expect(resolvePath.mock.calls[0]?.[2]).toBe('shot.png');
+
             const currentChat = state.chats.get('c-1')!;
             await act(async () => {
                 state.chats.set('c-1', {

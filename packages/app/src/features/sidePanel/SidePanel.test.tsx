@@ -482,6 +482,27 @@ describe('the corner at the top of the rail', () => {
 });
 
 describe('the side panel of the window', () => {
+    it('does not open the native Browser when the selected place has no daemon binding', async () => {
+        const previous = Object.getOwnPropertyDescriptor(window, 'desktop');
+        const command = vi.fn(async () => ({ tabs: [], selectedId: null }));
+        const binding = vi.spyOn(store, 'panelPlaceBinding').mockReturnValue(undefined);
+        Object.defineProperty(window, 'desktop', {
+            configurable: true,
+            value: { browser: { command, onState: () => () => {}, onFocusAddress: () => () => {} } },
+        });
+        try {
+            act(() => ui().openSidePanelTab('browser'));
+            await draw(<Frame />);
+            expect(panel()?.querySelector('[data-tab="browser"]')).not.toBeNull();
+            expect(panel()?.querySelector('[data-browser-toast-anchor]')).toBeNull();
+            expect(command).not.toHaveBeenCalled();
+        } finally {
+            binding.mockRestore();
+            if (previous) Object.defineProperty(window, 'desktop', previous);
+            else delete (window as { desktop?: unknown }).desktop;
+        }
+    });
+
     it('is not there until the person opens it, and the page it sits beside is', async () => {
         await draw(
             <Layout>

@@ -4,11 +4,12 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import * as m from '@clowdy/i18n/messages';
 import { LAST_USED } from '@clowdy/protocol';
 
-import { useAgents } from '../../stores';
+import { useRootStore } from '../../stores';
+import { daemonAgentsState } from '../../stores/daemonScope';
 import { isUsableProvider, providerAgents } from './providers/providerView';
+import { selectedSettingsTransport } from './SettingsDaemonScope';
 
 import type { AutopilotLevel, ChatMode } from '@clowdy/protocol';
-import type { ReactNode } from 'react';
 
 const LEVELS: ReadonlyArray<{ id: AutopilotLevel; label: () => string }> = [
     { id: 'off', label: () => m.desktop_autopilot_manual() },
@@ -23,22 +24,24 @@ export interface NewChatChoicesProps {
     mode: string;
     onEngineChange: (next: string) => void;
     onModeChange: (next: string) => void;
-    children?: ReactNode;
 }
 
 /**
  * The New chats section, in Settings > Chat: the agent a new chat starts
- * with and its Autopilot preset. "Last used" starts it where the last chat left off on this computer; a chat can still choose for itself.
+ * with, out of those the device chosen in Settings has, and its Autopilot preset. "Last used" starts it where the last chat left off on this computer; a chat can still choose for itself.
  */
-export function NewChatChoices({ engine, mode, onEngineChange, onModeChange, children }: NewChatChoicesProps) {
-    const { agents } = useAgents();
-    const providers = providerAgents(agents);
+export function NewChatChoices({ engine, mode, onEngineChange, onModeChange }: NewChatChoicesProps) {
+    const root = useRootStore();
+    const transport = selectedSettingsTransport(root);
+    const providers = providerAgents(transport ? daemonAgentsState(root, transport).agents : []);
     const agentChoices = [
         { id: LAST_USED, label: m.desktop_last_used() },
         ...providers.filter(isUsableProvider).map(agent => ({ id: agent.id, label: agent.name })),
     ];
     const selected = agentChoices.some(choice => choice.id === engine);
     const unavailableName = providers.find(agent => agent.id === engine)?.name ?? engine;
+    // Until the device answers, nothing is known of what it lacks.
+    const missing = transport ? m.desktop_name_unavailable({ name: unavailableName }) : unavailableName;
     const selectedMode = mode === 'autopilot' ? 'safe' : mode === 'default' ? 'off' : mode;
     const modeChoices = [
         { id: LAST_USED, label: m.desktop_last_used() },
@@ -61,7 +64,7 @@ export function NewChatChoices({ engine, mode, onEngineChange, onModeChange, chi
                         size="sm"
                         items={agentChoices}
                         selectedKey={selected ? engine : null}
-                        placeholder={selected ? undefined : m.desktop_name_unavailable({ name: unavailableName })}
+                        placeholder={selected ? undefined : missing}
                         onSelectionChange={(key: unknown) => {
                             if (typeof key === 'string' && key !== engine) onEngineChange(key);
                         }}
@@ -86,7 +89,6 @@ export function NewChatChoices({ engine, mode, onEngineChange, onModeChange, chi
                         {choice => <ListBoxItem id={choice.id} text={choice.label} />}
                     </Select>
                 </SettingsLayout.Row>
-                {children}
             </SettingsLayout.Card>
         </SettingsLayout.Section>
     );

@@ -137,14 +137,12 @@ export async function startHandoff({
         const checkpoint = await historyCheckpoint(items);
         if (!stillOpen()) return false;
         const engine = chatProvider(chat, run);
-        const rawDaemonId =
-            typeof root.resolveDaemonId === 'function'
-                ? root.resolveDaemonId({ projectId: chat.projectId, chatId: chat.id })
-                : undefined;
-        const daemonId = rawDaemonId && rawDaemonId !== root.daemons?.primaryId ? rawDaemonId : undefined;
+        const rawDaemonId = root.resolveDaemonId({ projectId: chat.projectId, chatId: chat.id });
+        const daemonId = rawDaemonId;
         const folderId = chat.folderId ?? null;
         const workspace = chat.workspace?.ready ? { mode: 'existing' as const, path: chat.workspace.path } : null;
-        const matches = ui.newChatDrafts.findPlaces(folderId, workspace, daemonId);
+        const matches = [...ui.newChatDrafts.findPlaces(folderId, workspace, daemonId)];
+        if (!matches.length) matches.push(...ui.newChatDrafts.findPlaces(folderId, workspace));
         if (matches.length > 1) {
             toast.error({
                 message: m.desktop_multiple_drafts_use_this_location_finish_or_move_one_before_handing_off(),
@@ -152,6 +150,8 @@ export async function startHandoff({
             return false;
         }
         const existing = matches[0];
+        if (existing && !existing.daemonId && daemonId)
+            ui.newChatDrafts.updatePlace(existing.id, folderId, workspace, daemonId);
         const existingKey = existing ? `${newChatDraftKey(ui.projectId)}:${existing.id}` : undefined;
         if (
             existing &&

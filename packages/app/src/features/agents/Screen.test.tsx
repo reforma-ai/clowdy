@@ -75,6 +75,9 @@ vi.mock('../changes/BranchList', async importOriginal => ({
 vi.mock('./ProjectMenu', async importOriginal => ({
     ProjectMenu: observer((await importOriginal<typeof import('./ProjectMenu')>()).ProjectMenu),
 }));
+vi.mock('./ChatFolder', async importOriginal => ({
+    ChatFolder: observer((await importOriginal<typeof import('./ChatFolder')>()).ChatFolder),
+}));
 vi.mock('./BranchPullRequestBadge', async importOriginal => ({
     BranchPullRequestBadge: observer(
         (await importOriginal<typeof import('./BranchPullRequestBadge')>()).BranchPullRequestBadge
@@ -605,6 +608,7 @@ describe('a side panel that covers the chat', () => {
         await draw(() => {
             open();
             ui().openSidePanelTab('tasks');
+            ui().setSidePanelSize('wide');
         });
 
         expect(ui().sidePanelCoversChat).toBe(true);
@@ -729,7 +733,8 @@ describe('the new-chat row', () => {
             await draw();
 
             expect(command).toHaveBeenCalledWith(
-                expect.objectContaining({ type: 'chat.create', engine: 'codex', mode: 'default' })
+                expect.objectContaining({ type: 'chat.create', engine: 'codex', mode: 'default' }),
+                store.daemons.primaryId
             );
             expect(project().chats.get(ui().chatId!)).toMatchObject({ engine: 'codex', mode: 'default' });
         } finally {
@@ -811,6 +816,9 @@ describe('the new-chat row', () => {
         expect(field()).not.toBeNull();
 
         await press(rowOf(`@draft:${draft}`).querySelector<HTMLElement>('button[aria-label="Close draft"]')!);
+        await vi.waitFor(() =>
+            expect(store.ui.forProject(FIXTURE_EMPTY_PROJECT_ID).newChatDrafts.get(draft!)).toBeUndefined()
+        );
         await draw();
         expect(container.textContent).toContain(m.desktop_workspace_no_chats_yet());
         expect(buttonNamed(m.desktop_conversation_new_chat())).not.toBeNull();
@@ -887,7 +895,7 @@ describe('grouped by folder', () => {
     /** The select under the new-chat page's message box, and the rows of its list. */
     const folderSelect = () => container.querySelector<HTMLButtonElement>('button[aria-label^="Folder: "]');
     /** The read only line of a chat that is made, in the place the select had. */
-    const folderLine = () => container.querySelector<HTMLElement>('[role="img"][aria-label^="Current place:"]');
+    const folderLine = () => container.querySelector<HTMLElement>('button[aria-label^="Current place:"]');
     const folderItem = (name: string) =>
         [...document.body.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find(row => row.textContent === name)!;
     const layoutMenu = async () => {
@@ -1349,33 +1357,6 @@ describe('grouped by folder', () => {
             expect(editor().getText()).toBe(words);
         });
 
-        it('adds no read of what the daemon knows of the folders when the page opens: the list and the page share the one', async () => {
-            const transport = new FixtureTransport({ data: twoFolders() });
-            const read = vi.spyOn(transport, 'getProjectsInfo');
-            // The folder line reads the git facts of its one project (the branch): that is a read of its own, cheap, and not the one of every project that these tests watch.
-            const allProjects = () => read.mock.calls.filter(([projectId]) => projectId === undefined).length;
-
-            await restart({ transport });
-
-            const reads = allProjects();
-
-            expect(reads).toBe(1);
-
-            await press(buttonNamed('New chat in car-rental'));
-            await draw();
-            await press(buttonNamed('New chat in car-rental-api'));
-            await draw();
-            await draw(() => {
-                ui().openChat('c-2');
-                ui().setChatListLayout('simple');
-            });
-            await press(buttonNamed('New chat'));
-            await draw();
-
-            expect(folderSelect()?.textContent).toContain('car-rental-api');
-            expect(allProjects()).toBe(reads);
-        });
-
         it('makes the chat in the folder that was picked there', async () => {
             const before = new Set(project().chats.keys());
 
@@ -1473,7 +1454,7 @@ describe('grouped by folder', () => {
             await vi.waitFor(() =>
                 expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('~/car-rental-api')
             );
-            // Read only: nothing in it opens a list or takes a press.
+            // Existing chats expose place actions separately from the new-chat folder selector.
             expect(folderSelect()).toBeNull();
             expect(folderLine()?.querySelector('button, [tabindex]')).toBeNull();
 
@@ -1540,7 +1521,7 @@ describe('grouped by folder', () => {
             await restart({ grouping: false });
             await draw(() => ui().openChat('c-2'));
 
-            expect(folderLine()?.textContent).toBe('car-rental-api, feature/payments');
+            expect(folderLine()?.textContent).toBe('car-rental-apifeature/payments');
 
             await draw(() => ui().setChatListLayout('folder'));
             expect(folderLine()?.textContent).toBe('feature/payments');
@@ -1563,18 +1544,18 @@ describe('grouped by folder', () => {
 
             await draw(() => ui().setGroupByFolder(false));
 
-            expect(folderLine()?.textContent).toBe('car-rental, main');
+            expect(folderLine()?.textContent).toBe('car-rentalmain');
         });
     });
 
-    it('reads what the daemon knows of the folders once, when the screen opens, whether the list is grouped or not, and not again on a timer', async () => {
+    it('shares the selected project read across layouts and refreshes it once a minute', async () => {
         vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
 
         try {
             const transport = new FixtureTransport({ data: twoFolders() });
             const read = vi.spyOn(transport, 'getProjectsInfo');
-            // The folder line's own read of its project (the branch) is not counted: this is about the read of every project.
-            const allProjects = () => read.mock.calls.filter(([projectId]) => projectId === undefined).length;
+            // The selected project is shared by the sidebar and its place controls.
+            const allProjects = () => read.mock.calls.filter(([projectId]) => projectId === FIXTURE_PROJECT_ID).length;
 
             await restart({ grouping: false, transport });
             expect(allProjects()).toBe(1);
@@ -1583,7 +1564,7 @@ describe('grouped by folder', () => {
             expect(allProjects()).toBe(1);
 
             await act(async () => void vi.advanceTimersByTime(60_000));
-            expect(allProjects()).toBe(1);
+            expect(allProjects()).toBe(2);
         } finally {
             vi.useRealTimers();
         }
@@ -2632,7 +2613,7 @@ describe('a chat that works in a worktree', () => {
         expect(
             container.querySelector('[aria-label="Current place: car-rental, Worktree, branch clowdy/ab12cd34"]')
                 ?.textContent
-        ).toBe('car-rental, clowdy/ab12cd34');
+        ).toBe('car-rentalclowdy/ab12cd34');
         await draw(() => ui().setChatListLayout('worktree'));
         expect(
             container.querySelector('[aria-label="Current place: Worktree, branch clowdy/ab12cd34"]')?.textContent
@@ -4091,6 +4072,7 @@ describe('worktree cards', () => {
             'Open in Terminal',
             'Open in…',
             'separator',
+            'Rename',
             'Remove worktree…',
         ]);
     });

@@ -69,23 +69,7 @@ export function taskDraftDoc({ key, title }: Task): ComposerDoc {
  * so the person picks the agent and the model and changes where it works before sending. The chat works in a new worktree unless they choose otherwise.
  * Returns whether the page was opened (false for a task the project does not have).
  */
-export function startTask(
-    project: ProjectState,
-    ui: ProjectUi,
-    taskId: TaskId,
-    root?: Pick<RootStore, 'spaceMachineChoices' | 'backends'> &
-        Partial<
-            Pick<
-                RootStore,
-                | 'ensureSpaceMachine'
-                | 'ensureEnrolledSpace'
-                | 'openEnrolledDaemon'
-                | 'spaceForUiProject'
-                | 'transport'
-                | 'cloudOnly'
-            >
-        >
-): boolean {
+export function startTask(project: ProjectState, ui: ProjectUi, taskId: TaskId, root?: RootStore): boolean {
     const task = project.tasks.get(taskId);
 
     if (!task) return false;
@@ -109,25 +93,8 @@ export function startTask(
             return false;
         }
         if (project.backendOnly) {
-            const choices = root?.spaceMachineChoices(project.id) ?? [];
-            const isSelectable = (choice: (typeof choices)[number]) =>
-                choice.online &&
-                choice.status !== 'offline' &&
-                choice.status !== 'revoked' &&
-                choice.status !== 'failed' &&
-                choice.status !== 'unavailable';
-            const existingDaemonId = ui.newChatDrafts?.drafts.find(draft => draft.taskId === task.id)?.daemonId;
-            const kept = existingDaemonId
-                ? choices.find(choice => choice.daemonId === existingDaemonId && isSelectable(choice))
-                : undefined;
-            const ready =
-                kept ??
-                choices.find(
-                    choice => isSelectable(choice) && choice.status === 'connected' && Boolean(choice.binding?.state)
-                ) ??
-                choices.find(choice => isSelectable(choice) && choice.status === 'connected') ??
-                choices.find(choice => isSelectable(choice) && Boolean(choice.binding?.state)) ??
-                choices.find(isSelectable);
+            const existingDaemonId = ui.newChatDrafts.drafts.find(draft => draft.taskId === task.id)?.daemonId;
+            const ready = root?.preferredSpaceMachine(project.id, existingDaemonId);
             if (!ready) {
                 toast.error({
                     get message() {
@@ -136,9 +103,8 @@ export function startTask(
                 });
                 return false;
             }
-            ui.openTaskDraft(task.id, taskDraftDoc(task), { mode: 'new' }, ready.isLocal ? null : ready.daemonId);
+            ui.openTaskDraft(task.id, taskDraftDoc(task), { mode: 'new' }, ready.daemonId);
             if (!ready.isLocal && !ready.binding?.state && ready.connectionId && ready.machineId) {
-                const spaceId = ready.spaceId ?? project.source.target?.spaceId;
                 const sourceFolders = [...(project.source.folders?.values() ?? [])];
                 const localFolders = project.project.folders ?? [];
                 const gitFolderIds = new Set(sourceFolders.filter(f => Boolean(f.git?.url)).map(f => f.id));
@@ -150,33 +116,9 @@ export function startTask(
                     matchedFolderIds[0] ??
                     sourceFolders.find(f => Boolean(f.git?.url))?.id ??
                     sourceFolders[0]?.id;
-                if (typeof root?.ensureSpaceMachine === 'function') {
-                    void root
-                        .ensureSpaceMachine(
-                            project.id,
-                            ready.daemonId,
-                            resolvedFolderId ? [resolvedFolderId] : undefined
-                        )
-                        .catch(() => undefined);
-                } else if (spaceId && typeof root?.ensureEnrolledSpace === 'function') {
-                    void root
-                        .ensureEnrolledSpace({
-                            connectionId: ready.connectionId,
-                            machineId: ready.machineId,
-                            backendId: ready.backendId ?? project.source.target?.backendId,
-                            spaceId,
-                            ...(resolvedFolderId && { folderIds: [resolvedFolderId] }),
-                        })
-                        .catch(() => undefined);
-                } else if (typeof root?.openEnrolledDaemon === 'function') {
-                    void root
-                        .openEnrolledDaemon({
-                            connectionId: ready.connectionId,
-                            machineId: ready.machineId,
-                            backendId: ready.backendId ?? project.source.target?.backendId,
-                        })
-                        .catch(() => undefined);
-                }
+                void root
+                    ?.ensureSpaceMachine(project.id, ready.daemonId, resolvedFolderId ? [resolvedFolderId] : undefined)
+                    .catch(() => undefined);
             }
             return true;
         }

@@ -1,7 +1,12 @@
 import { afterAll, afterEach, expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { FS_VERSION_HEADER, TERMINAL_SUBPROTOCOL, terminalTokenProtocol } from '@clowdy/protocol';
+import {
+    FS_VERSION_HEADER,
+    TERMINAL_SUBPROTOCOL,
+    terminalTokenProtocol,
+    WORKSPACE_CONTRACT_REVISION,
+} from '@clowdy/protocol';
 
 import { WorkspaceConnection } from '../../desktop/src/main/backends/workspaceConnection';
 import { cleanup, closeFixtures, confirmFixtureClient, fixture, frames } from './backend-workspace-fixture';
@@ -35,7 +40,7 @@ test('actual main adapter reaches disposable enrolled native workspace as owner 
     cleanup.push(() => adapter.stop());
     await adapter.start();
     expect(adapter.status).toBe('connected');
-    expect(adapter.capabilities?.revision).toBe(1);
+    expect(adapter.capabilities?.revision).toBe(WORKSPACE_CONTRACT_REVISION);
     expect(adapter.capabilities?.operations).toContain('path-resolve');
     const address = adapter.address!;
     const request = (path: string, init: RequestInit = {}) =>

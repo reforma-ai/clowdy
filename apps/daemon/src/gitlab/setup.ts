@@ -112,7 +112,7 @@ export class GitLabSetupService {
                 [DEVICE_ID, { login: { args: ['auth', 'login', '--hostname', GITLAB_COM, '--device'] } }],
             ]),
             announce: () => this.#announce(),
-            onSignedIn: () => void this.#signedIn(this.#deviceHost),
+            onSignedIn: () => this.#signedIn(this.#deviceHost),
             now: this.#now,
             cwd: tmpdir(),
             timeoutMs: options.loginTimeoutMs,

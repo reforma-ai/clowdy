@@ -9,6 +9,7 @@ import { useState } from 'react';
 
 import { displayError } from '../../shared/i18nDaemon';
 import { useAgents, useRootStore } from '../../stores';
+import { daemonCommand, useTargetTransport } from '../../stores/daemonScope';
 
 export const SharedAgentSwitch = observer(function SharedAgentSwitch({
     id,
@@ -22,6 +23,7 @@ export const SharedAgentSwitch = observer(function SharedAgentSwitch({
     description: string;
 }) {
     const root = useRootStore();
+    const transport = useTargetTransport();
     const { agents, status, refresh } = useAgents();
     const [saving, setSaving] = useState(false);
     const values = agents.flatMap(
@@ -30,7 +32,7 @@ export const SharedAgentSwitch = observer(function SharedAgentSwitch({
     const mixed = values.some(Boolean) && values.some(value => !value);
     async function setEnabled(enabled: boolean) {
         setSaving(true);
-        const result = await root.command({ type: 'agents.setSharedSetting', id, enabled });
+        const result = await daemonCommand(root, transport, { type: 'agents.setSharedSetting', id, enabled });
         if (result.ok) await refresh();
         else toast.error({ message: displayError(result.error) });
         setSaving(false);

@@ -21,6 +21,7 @@ export * from './git';
 export * from './github';
 export * from './gitlab';
 export * from './gitSites';
+export * from './hostedBrowser';
 export * from './interactive';
 export * from './mcp';
 export * from './messages';

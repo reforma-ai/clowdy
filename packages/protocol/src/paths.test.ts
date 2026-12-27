@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { backendDataDir, daemonDataDir, userConfigDir } from './paths';
+import { backendDataDir, daemonDataDir, isSafeRelativePath, userConfigDir } from './paths';
 
 describe('daemonDataDir', () => {
     test('macOS keeps the daemon under Application Support', () => {
@@ -147,5 +147,30 @@ describe('userConfigDir', () => {
                 env: { CLOWDY_DATA_DIR: '/tmp/isolated', CLOWDY_CONFIG_DIR: '/tmp/cfg' },
             })
         ).toBe('/tmp/cfg');
+    });
+});
+
+describe('isSafeRelativePath', () => {
+    test('accepts POSIX relative paths including backslashes and non-NUL control characters', () => {
+        expect(isSafeRelativePath('src/app.ts')).toBe(true);
+        expect(isSafeRelativePath('we\\ird.ts')).toBe(true);
+        expect(isSafeRelativePath('tab\tname.ts')).toBe(true);
+        expect(isSafeRelativePath('', { allowEmpty: true })).toBe(true);
+    });
+
+    test.each([
+        '',
+        '/etc/passwd',
+        'src/',
+        '../secret',
+        'a/../b',
+        'a/./b',
+        'a//b',
+        'a\0b',
+        'C:/Windows/win.ini',
+        'c:\\foo',
+        'a'.repeat(4097),
+    ])('refuses unsafe relative path %j', path => {
+        expect(isSafeRelativePath(path)).toBe(false);
     });
 });

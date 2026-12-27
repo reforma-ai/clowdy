@@ -6,7 +6,7 @@ const { EventEmitter, once } = require('node:events');
 const { readFileSync, writeFileSync } = require('node:fs');
 const { createServer: createHttpServer, request } = require('node:http');
 const path = require('node:path');
-const { app, BrowserWindow, session } = require('electron');
+const { app, BrowserWindow, net, session } = require('electron');
 
 const root = process.env.CLO932_DIR;
 assert(root && path.isAbsolute(root));
@@ -193,6 +193,57 @@ async function checkProxyCredentialsStayInPartition(proxy) {
     console.log('PASS the browser proxy refused a challenge from a different Electron partition');
 }
 
+async function checkWorkerProxyAuth() {
+    const { partition, proxy } = await remoteSession('b');
+    const tab = openTab(await makeViews(partition));
+    await tab.loadURL(page);
+    assert.equal(tab.getTitle(), 'remote-b');
+    await execute(tab, 'window.authWorker = new SharedWorker("/shared.js").port');
+    const workerFetch = () => execute(tab, `new Promise(resolve => {
+        authWorker.onmessage = event => resolve(event.data);
+        authWorker.postMessage('/marker?' + crypto.randomUUID());
+    })`);
+    assert.equal(await workerFetch(), 'remote-b');
+
+    await partition.clearAuthCache();
+    let challengedWithoutContents = false;
+    const onLogin = (_event, contents, details, challenge) => {
+        if (!contents && proxy.authenticate(challenge) && new URL(details.url).pathname === '/marker') {
+            challengedWithoutContents = true;
+        }
+    };
+    app.on('login', onLogin);
+    try {
+        assert.equal(await workerFetch(), 'blocked');
+        assert(challengedWithoutContents, 'expected a proxy challenge without a WebContents');
+    } finally {
+        app.removeListener('login', onLogin);
+    }
+    console.log('PASS the browser proxy denies a cold worker challenge without a WebContents');
+
+    let answered = false;
+    const status = await new Promise((resolve, reject) => {
+        const probe = net.request({ url: `${origin}/marker`, session: partition, redirect: 'error' });
+        probe.on('login', (challenge, reply) => {
+            const credentials = proxy.authenticate(challenge);
+            if (!credentials) return reply();
+            answered = true;
+            reply(credentials.username, credentials.password);
+        });
+        probe.on('response', response => {
+            response.on('error', reject);
+            response.on('end', () => resolve(response.statusCode));
+            response.resume();
+        });
+        probe.on('error', reject);
+        probe.end();
+    });
+    assert.equal(status, 200);
+    assert(answered, 'the main-process request did not answer the proxy challenge');
+    assert.equal(await workerFetch(), 'remote-b');
+    console.log('PASS a main-process request in the same session restores proxy access for the existing worker');
+}
+
 async function daemonMarker(route) {
     const response = await fetch(`${route.connection.address.url}/marker`, { signal: AbortSignal.timeout(3000) });
     assert.equal(response.status, 200);
@@ -325,6 +376,12 @@ async function run() {
     assert(hitsBeforeRemote > 0);
     console.log('PASS desktop tab reaches desktop localhost at the same URL and port');
 
+    if (process.env.CLOWDY_CHECK_BROWSER_WORKER_AUTH === '1') {
+        await checkWorkerProxyAuth();
+        assert.deepEqual(desktopHits.slice(hitsBeforeRemote), [], 'unexpected requests reached Desktop');
+        return;
+    }
+
     const aConfig = path.join(root, 'ssh-a.conf');
     const originalAConfig = `${readFileSync(aConfig, 'utf8')}    ForkAfterAuthentication yes\n`;
     const bConfig = readFileSync(path.join(root, 'ssh-b.conf'), 'utf8');
@@ -357,6 +414,9 @@ async function run() {
     assert.equal(await execute(aTab, "fetch('/proxy-header').then(response => response.text())"), 'false');
     assert.equal(aViews.controlVisible, false);
     assert.equal(aViews.agentVisible(opened.tabId, 'fixture'), false);
+    assert.equal(aViews.agentInBackground(opened.tabId, 'fixture'), true);
+    // Keep animation frames available to the agent cursor in the off-screen fixture.
+    aTab.setBackgroundThrottling(false);
     const observed = await action({ type: 'observe', full: true });
     const button = observed.text.match(/(\d+) button "Fixture button"/);
     assert(button, observed.text);

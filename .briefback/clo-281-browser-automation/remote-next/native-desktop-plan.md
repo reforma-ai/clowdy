@@ -23,12 +23,13 @@ The current SSH connection resolves the host in `apps/desktop/src/main/remote/co
 
 ## 2. Use that device's route in native tabs
 
-**Task:** CLO-935. **Depends on:** CLO-934.
+**Task:** CLO-935. **Depends on:** CLO-934 and the CLO-982 release gate.
 
 - [x] Authenticate the browser-facing proxy and revoke its pending and open streams while retaining its port. CLO-973 covers the HTTP proxy and its connection to the SSH carrier's private Unix SOCKS socket. The existing fixture exercises it under `BrowserViews`.
 - [x] Suppress speculative DNS before Desktop starts Chromium renderers. Per-view settings did not reach a fresh child renderer. CLO-979 (`647f1cb53`) verifies that the process-level setting covers the routed page, its cross-site frame, and the child tab while ordinary Desktop DNS remains active.
 - [x] CLO-981 (`f7501adc0`) binds the proxy to one adopted `RemoteConnection`. A foreground OpenSSH process carries the normal daemon port forward, a private daemon probe socket, and a private browser SOCKS socket. The daemon check through the private socket precedes opening the proxy. [Carrier verification](../research/native-ssh-prototype.md#authentication-and-lifetime-of-the-ssh-carrier).
 - [x] Prepare an idle Electron profile with the confirmed fixed proxy for HTTP, HTTPS, WebSocket, and secure WebSocket. Scope proxy login credentials to that profile and revoke them with the route. The native fixture calls the main-process setup before it constructs the views. [Profile verification](../research/native-ssh-prototype.md#route-setup-before-browser-views).
+- [x] Verify how a worker behaves after the profile's proxy authentication cache is cleared. The challenge from the worker fails closed, and a main-process request bound to the same session restores access. Validate this on any runtime candidate before relying on it for profile startup or reconnect. [Worker authentication check](../research/native-ssh-prototype.md#worker-proxy-authentication-after-a-cache-reset).
 - [ ] CLO-982 checks network paths outside normal HTTP traffic. Keep the proxy and authorization in main even when the tab is active. [Network acceptance criteria and Electron 46 beta result](../research/native-ssh-prototype.md#webrtc-containment-on-electron-46-beta).
 - [ ] Bind `BrowserViews` and restored tabs to the selected device on every entry point. The current app sends project selection through `packages/app/src/features/browser/BrowserLinks.tsx`. The side panel derives worktree routing with `panelPlaceTarget`. Resolve the saved SSH enrollment from the authorized `BackendService` workspace, and revalidate that device on each adopted carrier before reusing its profile. Use the existing Browser surface for readiness and errors. Scope permissions, data, and traffic to the selected isolated session.
 - [ ] Check that Chromium can only use the selected route. Test page and worker requests, remote DNS, loopback, WebRTC, QUIC, disconnect with live connections, stale routes and advertised proxy port replacement. Check persisted cookies and switching the same project between two devices and Desktop. The unchanged Windows SSH path requires equivalent tests before a Windows browser route is enabled.
@@ -51,4 +52,4 @@ The current SSH connection resolves the host in `apps/desktop/src/main/remote/co
 **Task:** CLO-980. This experiment can run independently of native routing.
 
 - [x] In a disposable Linux device with no display, navigate Chromium to its own `localhost`, capture and acknowledge a tab frame, and send input to the same tab. Reattach a viewer and confirm it sees the updated page.
-- [x] [Record the proof and remaining integration scope](../research/remote-browser-runtime.md#headless-linux-fixture). The server owns the runtime and the tab. An authenticated viewer and an integration with the existing Browser panel are future product work.
+- [x] [Record the proof](../research/remote-browser-runtime.md#headless-linux-fixture). The server owns the runtime and the tab. The [device-hosted preview plan](hosted-browser-plan.md) records the completed runtime and Browser panel integration in CLO-992 and CLO-993.

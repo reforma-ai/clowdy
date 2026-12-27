@@ -116,16 +116,18 @@ const spaceNotes = async () => {
 
 describe('the Memory page', () => {
     it('turns memory off and on again on the daemon', async () => {
-        const toggle = container.querySelector<HTMLInputElement>('input[role="switch"]')!;
-
-        expect(toggle.checked).toBe(true);
+        const toggle = await vi.waitFor(() => {
+            const found = container.querySelector<HTMLInputElement>('input[role="switch"]')!;
+            expect(found.checked).toBe(true);
+            return found;
+        });
 
         await press(toggle);
-        expect(store.memory.enabled).toBe(false);
+        expect(toggle.checked).toBe(false);
         expect((await transport.getRootSnapshot()).memory?.enabled).toBe(false);
 
         await press(toggle);
-        expect(store.memory.enabled).toBe(true);
+        expect(toggle.checked).toBe(true);
         expect((await transport.getRootSnapshot()).memory?.enabled).toBe(true);
     });
 

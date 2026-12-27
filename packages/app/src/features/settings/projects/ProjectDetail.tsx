@@ -21,7 +21,7 @@ import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { useProjectIcon, useRootStore } from '../../../stores';
 import { backends, SpaceSyncRow, spaceSyncStatus } from '../../backends';
 import { SpaceTaskStorage, TaskStorageSettings } from '../../backends/SpaceTaskStorage';
-import { spaceFolderEditConnection } from '../../spaceFolders/SpaceFolders';
+import { spaceFolderConnection } from '../../spaceFolders/SpaceFolders';
 import { useDraftField } from '../useDraftField';
 import { deleteSpace } from './deleteSpace';
 import styles from './ProjectDetail.module.css';
@@ -29,6 +29,7 @@ import { ProjectFolders } from './ProjectFolders';
 import { isOnlyHere, removeProjectIcon, renameProject, restoreFolderIcon, uploadProjectIcon } from './projectActions';
 
 import type { Project, ProjectInfo } from '@clowdy/protocol';
+import type { RootStore } from '../../../stores';
 import type { SharedSpace } from '../../backends/sharedSpaceDirectory';
 import type { CreateOrganizationAndMoveResult, SpaceAdmin } from './useSpaceAdmin';
 
@@ -59,11 +60,17 @@ export const ProjectDetail = observer(function ProjectDetail({
     const root = useRootStore();
     const local = root.projects.some(candidate => candidate.id === project.id);
     const onlyHere = local && !choice && isOnlyHere(root, project);
+    // The name belongs to the account a Space is in, and to this computer only while it is in none. Without the right to change it, or before it is known who may, it is only shown.
+    const onRename = admin
+        ? (name: string) => admin.update({ name })
+        : onlyHere
+          ? (name: string) => renameProject(root, root.transport, project, name)
+          : undefined;
     const isUnsynced = local && backends.available && !spaceSyncStatus(backends, project.id).isSyncedRemote;
     const showOrganization = Boolean(admin && choice && !project.personal);
     const canEditFolders =
         !root.cloudOnly ||
-        (!project.personal && Boolean(spaceFolderEditConnection(root, root.spaceForUiProject(project.id))));
+        (!project.personal && Boolean(spaceFolderConnection(root, root.spaceForUiProject(project.id))));
 
     return (
         <>
@@ -71,12 +78,13 @@ export const ProjectDetail = observer(function ProjectDetail({
                 <SettingsLayout.Section title="Space" action={choice && <SpaceId id={choice.space.id} />}>
                     {(!project.personal || isUnsynced) && (
                         <SettingsLayout.Card divided>
-                            {!project.personal &&
-                                (local ? (
-                                    <LocalNameRow project={project} />
-                                ) : (
-                                    <SharedNameRow project={project} choice={choice} admin={admin} />
-                                ))}
+                            {!project.personal && (
+                                <NameRow
+                                    project={project}
+                                    onRename={onRename}
+                                    {...(local ? folderIcon(root, project) : accountIcon(choice, admin))}
+                                />
+                            )}
                             {showOrganization && choice && admin && <OrganizationRow choice={choice} admin={admin} />}
                             {isUnsynced && <SpaceSyncRow projectId={project.id} projectName={project.name} />}
                             {!project.personal && <ShownHereRow project={project} />}
@@ -108,58 +116,42 @@ export const ProjectDetail = observer(function ProjectDetail({
     );
 });
 
-function LocalNameRow({ project }: { project: Project }) {
-    const root = useRootStore();
+/** The icon of a Space with folders on this computer can be the favicon of its main folder, so it is changed here, and from here in the account. */
+function folderIcon(root: RootStore, project: Project): IconActions {
     const hasUpload = project.settings.icon != null && project.settings.icon !== NO_PROJECT_ICON;
-
-    return (
-        <NameRow
-            project={project}
-            onRename={name => renameProject(root, project, name)}
-            onUpload={file => uploadProjectIcon(root, project, file)}
-            onReset={() => (hasUpload ? restoreFolderIcon(root, project) : removeProjectIcon(root, project))}
-        />
-    );
+    return {
+        onUpload: file => uploadProjectIcon(root, root.transport, project, file),
+        onReset: () =>
+            hasUpload
+                ? restoreFolderIcon(root, root.transport, project)
+                : removeProjectIcon(root, root.transport, project),
+    };
 }
 
-function SharedNameRow({ project, choice, admin }: { project: Project; choice?: SharedSpace; admin?: SpaceAdmin }) {
-    if (!admin)
-        return (
-            <SettingsLayout.Row
-                title={m.desktop_settings_copy_name()}
-                description={m.desktop_settings_extra_how_the_space_is_listed_in_clowdy()}
-            >
-                <span className={styles.sharedName}>
-                    <ProjectIcon project={project} size={20} />
-                    <Text variant="sm" truncate>
-                        {project.name}
-                    </Text>
-                </span>
-            </SettingsLayout.Row>
-        );
-    return (
-        <NameRow
-            project={project}
-            onRename={name => admin.update({ name })}
-            onUpload={admin.uploadIcon}
-            onReset={choice?.space.iconUpdatedAt != null ? admin.resetIcon : undefined}
-        />
-    );
-}
+/** The icon of a Space that has no folders here is the picture its account has. */
+const accountIcon = (choice?: SharedSpace, admin?: SpaceAdmin): IconActions => ({
+    onUpload: admin?.uploadIcon,
+    onReset: choice?.space.iconUpdatedAt != null ? admin?.resetIcon : undefined,
+});
 
-interface NameActions {
-    onRename: (name: string) => Promise<boolean>;
-    onUpload: (file: File) => Promise<boolean>;
+interface IconActions {
+    onUpload?: (file: File) => Promise<boolean>;
     /** Absent while there is no picture to take away. */
     onReset?: () => Promise<boolean>;
 }
 
+interface NameRowProps extends IconActions {
+    project: Project;
+    /** Absent for someone who may not change the name: they see it, and the icon. */
+    onRename?: (name: string) => Promise<boolean>;
+}
+
 /** Rename on blur or Enter; Escape puts the name back. The draft stays on screen until the saved name arrives. */
-function NameRow({ project, onRename, onUpload, onReset }: { project: Project } & NameActions) {
+function NameRow({ project, onRename, onUpload, onReset }: NameRowProps) {
     const { fieldProps } = useDraftField(project.name, async draft => {
         const name = draft.trim();
 
-        if (!name || name === project.name) return true;
+        if (!name || name === project.name || !onRename) return true;
 
         // A refused name goes back to the saved one; an accepted one stays until the answer replaces the value.
         return !(await onRename(name));
@@ -169,19 +161,28 @@ function NameRow({ project, onRename, onUpload, onReset }: { project: Project } 
         <SettingsLayout.Row
             title={m.desktop_settings_copy_name()}
             description={m.desktop_settings_extra_how_the_space_is_listed_in_clowdy()}
-            controlWidth
+            controlWidth={onRename ? true : undefined}
         >
-            <Input
-                {...fieldProps}
-                type="text"
-                aria-label={m.web_space_name()}
-                maxLength={200}
-                size="sm"
-                variant="bordered"
-                className={styles.nameField}
-            >
-                <IconField slot="prefix" project={project} onUpload={onUpload} onReset={onReset} />
-            </Input>
+            {onRename && onUpload ? (
+                <Input
+                    {...fieldProps}
+                    type="text"
+                    aria-label={m.web_space_name()}
+                    maxLength={200}
+                    size="sm"
+                    variant="bordered"
+                    className={styles.nameField}
+                >
+                    <IconField slot="prefix" project={project} onUpload={onUpload} onReset={onReset} />
+                </Input>
+            ) : (
+                <span className={styles.sharedName}>
+                    <ProjectIcon project={project} size={20} />
+                    <Text variant="sm" truncate>
+                        {project.name}
+                    </Text>
+                </span>
+            )}
         </SettingsLayout.Row>
     );
 }
@@ -369,7 +370,7 @@ function DeleteRow({ project, admin, info }: { project: Project; admin?: SpaceAd
                 disabledReason={isWorking ? m.desktop_space_agents_working() : undefined}
                 onPress={() => {
                     setPending(true);
-                    void deleteSpace(root, project, { admin, info }).finally(() => setPending(false));
+                    void deleteSpace(root, root.transport, project, { admin, info }).finally(() => setPending(false));
                 }}
             >
                 {m.desktop_space_delete()}
@@ -390,7 +391,7 @@ const IconField = observer(function IconField({
     slot,
     onUpload,
     onReset,
-}: { project: Project; slot?: string } & Pick<NameActions, 'onUpload' | 'onReset'>) {
+}: { project: Project; slot?: string } & IconActions & Required<Pick<IconActions, 'onUpload'>>) {
     const file = useRef<HTMLInputElement>(null);
     const shown = useProjectIcon(project);
     const [uploading, setUploading] = useState(false);

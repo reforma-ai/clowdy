@@ -10,7 +10,7 @@ import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Desktop, EditPen, More, Mug, Plug, Plus, Trash } from '@clowdy/icons/14';
+import { Desktop, EditPen, More, Plug, Plus, Trash } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 
@@ -21,6 +21,9 @@ import { useOptionalRootStore } from '../../stores';
 import { reasonOf } from '../remote/remoteActions';
 import { remoteEnvironments } from '../remote/remoteStore';
 import { thisComputerInSentence, thisComputerName } from '../remote/remoteView';
+import { DatabaseMaintenanceRow } from '../settings/DatabaseMaintenanceRow';
+import { DeviceSettingsSection } from '../settings/SettingsDaemonScope';
+import { SleepModeRow } from '../settings/SleepModeRow';
 import styles from './Backends.module.css';
 import { CloudSection } from './BackendsPage';
 import {
@@ -52,13 +55,9 @@ import {
     ServerAutoUpdateMenuSection,
     ServerUpdateMenuSection,
 } from './ServerAutoUpdateMenu';
+import { deviceChoices } from './useDevice';
 
-import type {
-    BackendClientTrustStatus,
-    BackendMachineView,
-    SleepMode,
-    WorkerPhysicalClientTrustCode,
-} from '@clowdy/protocol';
+import type { BackendClientTrustStatus, BackendMachineView, WorkerPhysicalClientTrustCode } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 import type { BackendConnection } from '../../bridge/backends';
 import type { ComputerInfo } from '../../bridge/bridge';
@@ -323,22 +322,6 @@ export const MachinesPage = observer(function MachinesPage() {
     const remoteDevicesPaused = Boolean(root?.remoteDevicesPaused);
     const setRemoteDevicesPaused = !root?.cloudOnly && window.desktop?.backends?.setRemoteDevicesPaused;
     const [computerInfo, setComputerInfo] = useState<ComputerInfo>();
-    const [sleepMode, setSleepMode] = useState<SleepMode>();
-    const [savingSleep, setSavingSleep] = useState(false);
-
-    useEffect(() => {
-        if (!root?.transport || root.cloudOnly) return;
-        let active = true;
-        void root.transport
-            .getPowerSettings()
-            .then(settings => {
-                if (active) setSleepMode(settings.sleepMode);
-            })
-            .catch(() => undefined);
-        return () => {
-            active = false;
-        };
-    }, [root]);
 
     useEffect(() => {
         let active = true;
@@ -539,19 +522,6 @@ export const MachinesPage = observer(function MachinesPage() {
         });
     };
 
-    const onToggleKeepAwake = async (next: boolean) => {
-        if (!root?.transport || savingSleep) return;
-        setSavingSleep(true);
-        try {
-            const updated = await root.transport.setSleepMode(next ? 'always' : 'while-working');
-            setSleepMode(updated.sleepMode);
-        } catch (error) {
-            toast.error({ message: reasonOf(error) });
-        } finally {
-            setSavingSleep(false);
-        }
-    };
-
     const toggleRemoteDevices = async (enabled: boolean) => {
         if (!setRemoteDevicesPaused) return;
         setSettingRemoteDevices(true);
@@ -621,21 +591,6 @@ export const MachinesPage = observer(function MachinesPage() {
                                         onChange={next => void onToggleRemoteControl(next)}
                                     />
                                 </SettingsLayout.Row>
-                                {remoteControlOn && (
-                                    <SettingsLayout.Row
-                                        searchId="machines.keep-awake"
-                                        icon={<Mug size={16} />}
-                                        title={m.desktop_connections_keep_v0_awake({ v0: computerPhrase })}
-                                        description={m.desktop_connections_prevent_idle_sleep_while_remote_access_is_enabled()}
-                                    >
-                                        <Switch
-                                            size="sm"
-                                            isDisabled={!root?.transport || sleepMode === undefined || savingSleep}
-                                            isSelected={sleepMode === 'always'}
-                                            onChange={next => void onToggleKeepAwake(next)}
-                                        />
-                                    </SettingsLayout.Row>
-                                )}
                             </>
                         )}
                     </SettingsLayout.Card>
@@ -986,6 +941,12 @@ export const MachinesPage = observer(function MachinesPage() {
                         );
                     }}
                 </RemoteDevicesSection>
+            )}
+            {root && deviceChoices(root).devices.length > 0 && (
+                <DeviceSettingsSection>
+                    <SleepModeRow />
+                    <DatabaseMaintenanceRow />
+                </DeviceSettingsSection>
             )}
         </SettingsLayout.Page>
     );

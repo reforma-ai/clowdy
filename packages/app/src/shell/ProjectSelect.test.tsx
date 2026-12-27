@@ -194,7 +194,7 @@ describe('ProjectSelect', () => {
 
     it('hides stale Space activity while reconnecting', async () => {
         await withActivity();
-        act(() => void (store.activity.resyncing = true));
+        act(() => store.handleFeedStatus('reconnecting'));
         await flush();
 
         const row = items().find(item => item.getAttribute('aria-label') === 'Car Rental')!;

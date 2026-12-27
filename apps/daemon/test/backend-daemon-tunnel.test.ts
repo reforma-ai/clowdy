@@ -97,6 +97,16 @@ test('Stage B2: unified tunnel streams interactive WS, blocks non-owners and adm
         ).status
     ).toBe(200);
 
+    const previewPath = `projects/${shared.project.id}/browser-preview`;
+    const closePreview = {
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'close', sessionId: crypto.randomUUID() }),
+    };
+    const closed = await f.remote(f.client.token, previewPath, 'POST', closePreview);
+    expect(closed.status).toBe(200);
+    expect(await closed.json()).toEqual({});
+    expect((await f.remote(bob.credential.token, previewPath, 'POST', closePreview)).status).toBe(404);
+
     // Owner opens interactive WebSocket tunnel.
     const aliceWs = await openInteractive(f, f.client.token);
 
@@ -147,11 +157,28 @@ test('Stage B2: unified tunnel streams interactive WS, blocks non-owners and adm
             'alice saw own chat event'
         );
 
-        // Admin routes denied on tunnel for ALL callers, including owner.
-        expect((await f.remote(f.client.token, 'power')).status).toBe(400);
+        // Owner-only daemon settings routes work for the machine owner over HTTP and interactive WS.
+        expect((await f.remote(f.client.token, 'power')).status).toBe(200);
+        expect((await f.remote(f.client.token, 'archive-retention')).status).toBe(200);
+        expect((await f.remote(f.client.token, 'archive-retention/preview?value=7')).status).toBe(200);
+        expect((await f.remote(f.client.token, 'database')).status).toBe(200);
+
+        const settingsCmd = await f.remote(f.client.token, 'commands', 'POST', {
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                requestId: 'owner-wt-start-1',
+                type: 'settings.setWorktreeStart',
+                value: 'base',
+            }),
+        });
+        expect(settingsCmd.status).toBe(200);
+        expect(await settingsCmd.json()).toMatchObject({ ok: true, requestId: 'owner-wt-start-1' });
+
+        // Local-only routes stay denied on tunnel for ALL callers, including owner.
+        expect((await f.remote(f.client.token, 'browser-settings')).status).toBe(400);
         expect((await f.remote(f.client.token, 'shutdown', 'POST')).status).toBe(400);
 
-        // Admin route also denied inside interactive WS.
+        // Local-only route also denied inside interactive WS.
         aliceWs.socket.send(
             JSON.stringify({
                 v: INTERACTIVE_VERSION,
@@ -159,7 +186,7 @@ test('Stage B2: unified tunnel streams interactive WS, blocks non-owners and adm
                 id: 'req-admin',
                 lane: 'control',
                 method: 'GET',
-                path: '/v1/power',
+                path: '/v1/browser-settings',
             })
         );
         await waitFor(
@@ -504,13 +531,56 @@ test('interactive tunnel enforces parseBackendWorkspaceBody, delivers >1 MiB res
         });
         expect(ownerAgent.status).toBe(200);
 
-        const badCmd2 = await sendReq(aliceWs, 'bad-2', 'POST', '/v1/commands', {
+        const deleteWithWorkspace = await sendReq(aliceWs, 'del-ws', 'POST', '/v1/commands', {
             requestId: 'r-del-ws',
             type: 'chat.delete',
-            chatId: 'cht_1',
+            chatId: 'cht_missing_for_ws',
             removeWorkspace: true,
         });
-        expect(badCmd2.status).toBe(400);
+        expect(deleteWithWorkspace.status).toBe(404);
+        expect(deleteWithWorkspace.body).toMatchObject({
+            ok: false,
+            requestId: 'r-del-ws',
+            error: { code: 'not_found' },
+        });
+
+        const updateFolder = await sendReq(aliceWs, 'upd-folder', 'POST', '/v1/commands', {
+            requestId: 'r-upd-folder',
+            type: 'project.updateFolder',
+            projectId: shared.project.id,
+            folderId: shared.folderId,
+            settings: { baseBranch: 'main' },
+        });
+        expect(updateFolder.status).toBe(200);
+        expect(updateFolder.body).toMatchObject({ ok: true, requestId: 'r-upd-folder' });
+
+        const compactMissing = await sendReq(aliceWs, 'compact-1', 'POST', '/v1/commands', {
+            requestId: 'r-compact-1',
+            type: 'chat.compact',
+            chatId: 'cht_missing',
+        });
+        expect(compactMissing.status).toBe(404);
+        expect(compactMissing.body).toMatchObject({
+            ok: false,
+            requestId: 'r-compact-1',
+            error: { code: 'not_found' },
+        });
+
+        const promoteMissing = await sendReq(aliceWs, 'promote-1', 'POST', '/v1/commands', {
+            requestId: 'r-promote-1',
+            type: 'chat.promote',
+            chatId: 'cht_missing',
+        });
+        expect(promoteMissing.status).toBe(404);
+        expect(promoteMissing.body).toMatchObject({
+            ok: false,
+            requestId: 'r-promote-1',
+            error: { code: 'not_found' },
+        });
+
+        const terminalsAll = await sendReq(aliceWs, 'terms-all', 'GET', '/v1/terminals');
+        expect(terminalsAll.status).toBe(200);
+        expect(Array.isArray(terminalsAll.body)).toBe(true);
 
         const badCmd3 = await sendReq(aliceWs, 'bad-3', 'POST', '/v1/commands', {
             requestId: 'r-rem-ws',
@@ -521,6 +591,40 @@ test('interactive tunnel enforces parseBackendWorkspaceBody, delivers >1 MiB res
             chatDisposition: 'archive',
         });
         expect(badCmd3.status).toBe(400);
+        expect(badCmd3.body).toMatchObject({ ok: false, requestId: 'r-rem-ws', error: { code: 'invalid' } });
+
+        const localOnlyWs = await sendReq(aliceWs, 'local-only-ws', 'POST', '/v1/commands', {
+            requestId: 'r-del-prj-ws',
+            type: 'project.delete',
+            projectId: shared.project.id,
+        });
+        expect(localOnlyWs.status).toBe(400);
+        expect(localOnlyWs.body).toMatchObject({
+            ok: false,
+            requestId: 'r-del-prj-ws',
+            error: {
+                code: 'invalid',
+                message: 'Deleting a Space stays on this device; copies on other devices remain local',
+            },
+        });
+
+        const localOnlyHttp = await f.remote(f.client.token, 'commands', 'POST', {
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                requestId: 'r-del-prj-http',
+                type: 'project.delete',
+                projectId: shared.project.id,
+            }),
+        });
+        expect(localOnlyHttp.status).toBe(400);
+        expect(await localOnlyHttp.json()).toMatchObject({
+            ok: false,
+            requestId: 'r-del-prj-http',
+            error: {
+                code: 'invalid',
+                message: 'Deleting a Space stays on this device; copies on other devices remain local',
+            },
+        });
 
         // >1 MiB JSON response (~1.6 MiB) delivered intact over tunneled /v1/interactive without dropping or closing!
         const bigResp = await sendReq(aliceWs, 'big-resp', 'GET', `/v1/runs/${bigRun.id}/items`);
@@ -645,6 +749,29 @@ test('BackendDaemonTunnel errors response stream on mid-stream worker error inst
             () => {}
         );
         expect([health.status, await health.json()]).toEqual([409, { error: 'incompatible' }]);
+        // A worker from before contract revision 2 is not sent a command it would drop.
+        peer.data.operations = ['snapshot', 'workspace-command'];
+        const refused = await tunnel.request(
+            f.client.token,
+            f.machine.id,
+            new Request('http://127.0.0.1/v1/commands', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({
+                    type: 'settings.setWorktreeStart',
+                    requestId: 'req_older_device',
+                    value: 'base',
+                }),
+            }),
+            'commands',
+            '',
+            () => {}
+        );
+        expect([refused.status, await refused.json()]).toMatchObject([
+            501,
+            { requestId: 'req_older_device', error: { details: { reason: 'unsupported' } } },
+        ]);
+        peer.data.operations = ['snapshot'];
         const reqPromise = tunnel.request(
             f.client.token,
             f.machine.id,
@@ -771,4 +898,132 @@ test('WorkerSpaceEnsurer records folder_links for provisioned checkouts and isol
     expect(links.some(l => l.folderId === 'fld_mapped' && realpathSync(l.rootPath) === realpathSync(existing))).toBe(
         true
     );
+});
+
+test('DR1: project.add with backend succeeds over HTTP only for the carrying backend and an accessible Space, and emits project.spaceLink.changed', async () => {
+    const f = await fixture();
+    const aliceWs = await openInteractive(f, f.client.token);
+    try {
+        aliceWs.socket.send(JSON.stringify({ v: INTERACTIVE_VERSION, type: 'subscribe', id: 'sub-dr1', cursor: 0 }));
+        await waitFor(() => aliceWs.frames.some(frame => frame.type === 'subscribed'), 'dr1 subscribed');
+
+        // Create a brand new Space AFTER /v1/interactive opened, plus an inaccessible Space in another team.
+        const freshSpace = await f.store.db.write(tx =>
+            f.store.createSpace(tx, f.client.principal, f.team.id, 'Fresh Remote Space')
+        );
+        const otherTeam = await f.store.db.write(tx => f.store.createTeam(tx, f.admin.principal, 'Other Org'));
+        const otherUser = await f.store.db.write(tx => f.store.createUser(tx, f.admin.principal, 'Other'));
+        await f.store.db.write(tx =>
+            f.store.setMembership(tx, f.admin.principal, otherTeam.id, otherUser.user.id, 'admin')
+        );
+        const forbiddenSpace = await f.store.db.write(tx =>
+            f.store.createSpace(
+                tx,
+                { kind: 'client', backendId: f.backendId, userId: otherUser.user.id },
+                otherTeam.id,
+                'Forbidden Space'
+            )
+        );
+
+        // Sending project.add with backend over /v1/interactive is refused so stale WS spaceIds cannot bypass fresh checks.
+        aliceWs.socket.send(
+            JSON.stringify({
+                v: INTERACTIVE_VERSION,
+                type: 'request',
+                id: 'ws-linked-add',
+                lane: 'control',
+                method: 'POST',
+                path: '/v1/commands',
+                body: {
+                    requestId: 'dr1-ws-denied',
+                    type: 'project.add',
+                    name: 'Via WS',
+                    folders: [],
+                    backend: { backendId: f.backendId, spaceId: freshSpace.id },
+                },
+            })
+        );
+        await waitFor(
+            () => aliceWs.frames.some(frame => frame.id === 'ws-linked-add' && frame.type === 'response'),
+            'ws linked add refused'
+        );
+        const wsResp = aliceWs.frames.find(frame => frame.id === 'ws-linked-add' && frame.type === 'response') as {
+            status: number;
+            body: unknown;
+        };
+        expect(wsResp.status).toBe(403);
+        expect(wsResp.body).toMatchObject({ ok: false, requestId: 'dr1-ws-denied', error: { code: 'unauthorized' } });
+
+        // Wrong backendId over HTTP is refused with requestId.
+        const wrongBackend = await f.remote(f.client.token, 'commands', 'POST', {
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                requestId: 'dr1-wrong-backend',
+                type: 'project.add',
+                name: 'Wrong Backend',
+                folders: [],
+                backend: { backendId: 'other-backend', spaceId: freshSpace.id },
+            }),
+        });
+        expect(wrongBackend.status).toBe(403);
+        expect(await wrongBackend.json()).toMatchObject({
+            ok: false,
+            requestId: 'dr1-wrong-backend',
+            error: { code: 'unauthorized' },
+        });
+
+        // Inaccessible Space over HTTP is refused with requestId.
+        const wrongSpace = await f.remote(f.client.token, 'commands', 'POST', {
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                requestId: 'dr1-wrong-space',
+                type: 'project.add',
+                name: 'Forbidden Space',
+                folders: [],
+                backend: { backendId: f.backendId, spaceId: forbiddenSpace.id },
+            }),
+        });
+        expect(wrongSpace.status).toBe(403);
+        expect(await wrongSpace.json()).toMatchObject({
+            ok: false,
+            requestId: 'dr1-wrong-space',
+            error: { code: 'unauthorized' },
+        });
+
+        // Fresh accessible Space on the carrying backend succeeds, links the project, and publishes project.spaceLink.changed.
+        const okResp = await f.remote(f.client.token, 'commands', 'POST', {
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                requestId: 'dr1-ok-1234',
+                type: 'project.add',
+                name: 'Fresh Remote Space',
+                folders: [],
+                backend: { backendId: f.backendId, spaceId: freshSpace.id },
+            }),
+        });
+        expect(okResp.status).toBe(200);
+        const added = (await okResp.json()) as { ok: true; requestId: string; data: { project: { id: string } } };
+        expect(added.ok).toBe(true);
+        const projectId = added.data.project.id;
+
+        const { workerStoreFor } = await import('../src/backend/client');
+        expect(workerStoreFor(f.h.config.dataDir).linkOf(projectId)).toMatchObject({
+            projectId,
+            spaceId: freshSpace.id,
+        });
+
+        await waitFor(
+            () =>
+                aliceWs.frames.some(
+                    frame =>
+                        frame.type === 'event' &&
+                        (frame.event as { projectId?: string; data?: { type?: string; link?: unknown } })?.projectId ===
+                            projectId &&
+                        (frame.event as { data?: { type?: string } })?.data?.type === 'project.spaceLink.changed'
+                ),
+            'project.spaceLink.changed received over interactive feed'
+        );
+    } finally {
+        aliceWs.socket.close();
+    }
 });

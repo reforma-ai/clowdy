@@ -20,7 +20,7 @@ const toasts = vi.hoisted(() => ({
     error: vi.fn(),
     closeProgress: vi.fn(),
 }));
-vi.mock('../../stores', () => ({ useRootStore: () => ({ transport }) }));
+vi.mock('../../stores/daemonScope', () => ({ useTargetTransport: () => transport }));
 vi.mock('@clowdy/components/modals', () => ({ openConfirmModal: vi.fn() }));
 vi.mock('@clowdy/components/Toast', () => ({ toast: toasts }));
 
@@ -96,7 +96,7 @@ describe('sizes', () => {
     });
 });
 
-describe('Settings > About > Maintenance > Database', () => {
+describe('the Database row of a device', () => {
     it('shows what the file and its WAL take and how much of it is unused, with what compacting does', async () => {
         await open();
 

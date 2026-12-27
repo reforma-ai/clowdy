@@ -77,9 +77,7 @@ export function sortBindingsByDevice<
 ): T[] {
     const choiceRank = new Map((machineChoices ?? []).map((choice, index) => [choice.daemonId, index]));
     const orderKeysOf = (item: { daemonId: string; machineId?: string; backendId?: string }) =>
-        typeof root.deviceOrderKeys === 'function'
-            ? root.deviceOrderKeys(item)
-            : (item.machineId ?? parseEnrolledDaemonId(item.daemonId)?.machineId ?? item.daemonId);
+        root.deviceOrderKeys(item);
 
     return [...bindings].sort((a, b) => {
         if (a.isLocal !== b.isLocal) return a.isLocal ? -1 : 1;
@@ -93,10 +91,15 @@ export function sortBindingsByDevice<
         if (ra !== undefined && rb !== undefined && ra !== rb) return ra - rb;
         if (ra !== undefined && rb === undefined) return -1;
         if (ra === undefined && rb !== undefined) return 1;
-        const nameA = a.name ?? (typeof root.daemonLabel === 'function' ? root.daemonLabel(a.daemonId) : a.daemonId);
-        const nameB = b.name ?? (typeof root.daemonLabel === 'function' ? root.daemonLabel(b.daemonId) : b.daemonId);
+        const nameA = a.name ?? root.daemonLabel(a.daemonId);
+        const nameB = b.name ?? root.daemonLabel(b.daemonId);
         return nameA.localeCompare(nameB) || a.daemonId.localeCompare(b.daemonId);
     });
+}
+
+/** This computer keeps its unlabelled sidebar group on desktop. */
+export function showsDeviceHeader(cloudOnly: boolean | undefined, device: { isLocal: boolean }): boolean {
+    return Boolean(cloudOnly) || !device.isLocal;
 }
 
 export type LoadedProjectBinding = DaemonProjectBinding & { state: ProjectState };
@@ -111,8 +114,8 @@ export function loadedProjectBindings(
         Boolean(
             binding.state &&
                 !binding.state.backendOnly &&
-                (binding.isLocal || binding.state.status === 'ready') &&
-                !root.isRemovedDevice?.(binding.daemonId)
+                binding.state.status === 'ready' &&
+                !root.isRemovedDevice(binding.daemonId)
         )
     );
     return sortBindingsByDevice(root, rawBindings, machineChoices);
@@ -182,22 +185,13 @@ export function collectHiddenFolders({
     activityLive: boolean;
     totalFolders: number;
 } {
-    if (spaceProject.project.personal || typeof root.isFolderHidden !== 'function') {
+    if (spaceProject.project.personal) {
         return { sections: [], activityTone: undefined, activityLive: false, totalFolders: 0 };
     }
 
-    const primaryId = root.daemons?.primaryId ?? 'local';
-    const fallbackBinding: DaemonProjectBinding = {
-        daemonId: primaryId,
-        isLocal: !root.cloudOnly && root.transport?.isLocal !== false,
-        status: 'connected',
-        transport: root.transport,
-        project: spaceProject.project,
-        state: spaceProject,
-    };
     const loadedBindings = loadedProjectBindings(
         root,
-        bindings && bindings.length > 0 ? bindings : [fallbackBinding],
+        bindings ?? root.projectBindings(spaceProject.id),
         machineChoices
     );
 
@@ -232,10 +226,7 @@ export function collectHiddenFolders({
         const agentsByRoot = nativeAgentsByRoot(bState.runs.values());
         const agentsOf = (target: Chat): readonly Run[] =>
             (target.orchestratorRunId !== undefined && agentsByRoot.get(target.orchestratorRunId)) || NO_RUNS;
-        const chatCompletions =
-            typeof root.activity?.chatCompletionsForDaemon === 'function'
-                ? root.activity.chatCompletionsForDaemon(binding.daemonId)
-                : root.activity?.chatCompletions;
+        const chatCompletions = root.activity.chatCompletionsForDaemon(binding.daemonId);
 
         for (const chat of bChats) {
             const folderId = groupFolderOf(bState.chats, bFolders, chat.id) ?? mainFolder(bState.project)?.id;
@@ -259,7 +250,7 @@ export function collectHiddenFolders({
         totalFolders += hiddenEntries.length;
         sections.push({
             daemonId: binding.daemonId,
-            machineName: typeof root.daemonLabel === 'function' ? root.daemonLabel(binding.daemonId) : binding.daemonId,
+            machineName: root.daemonLabel(binding.daemonId),
             isLocal: binding.isLocal,
             binding,
             folders: hiddenEntries,

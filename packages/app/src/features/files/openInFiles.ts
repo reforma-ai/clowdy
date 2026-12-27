@@ -19,10 +19,7 @@ export async function filesManagerOf(
 ): Promise<FileManager> {
     const { filesStoreOf } = await import('./useFilesStore');
 
-    const transport =
-        typeof root.transportFor === 'function'
-            ? root.transportFor({ projectId, workspaceId: place.workspace?.id })
-            : root.transport;
+    const transport = root.transportFor({ projectId, workspaceId: place.workspace?.id });
     return filesStoreOf(root, transport).startedManagerOf(projectId, place, kind);
 }
 
@@ -114,10 +111,7 @@ export async function openInFiles(
         if (initial.filterQuery) await initial.filter('');
         const { filesStoreOf } = await import('./useFilesStore');
         if (stale()) return true;
-        const placeTransport =
-            typeof root.transportFor === 'function'
-                ? root.transportFor({ projectId, workspaceId: place.workspace?.id })
-                : root.transport;
+        const placeTransport = root.transportFor({ projectId, workspaceId: place.workspace?.id });
         filesStoreOf(root, placeTransport).clearOtherReveals(initial);
         initial.tree.revealPath(relative || null);
         if (!treeLayout.open) treeLayout.toggle();

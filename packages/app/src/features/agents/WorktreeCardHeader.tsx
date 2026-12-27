@@ -62,7 +62,7 @@ async function resolveCardPlace(
             return undefined;
         }
         if (!isCurrent()) return undefined;
-        if (selected?.id && typeof root.rememberWorkspaceDaemon === 'function') {
+        if (selected?.id) {
             root.rememberWorkspaceDaemon(selected.id, root.resolveDaemonId({ projectId: project.id }));
         }
     }
@@ -107,8 +107,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
     const ui = useProjectUi();
     const contextTransport = usePlaceTransport({ projectId: project.id });
     const cardTransport = card.transport ?? contextTransport;
-    // A folder of another device is set up in the folders window, and says nothing of what is missing here.
-    const ownFolderId = card.main && cardTransport.isLocal ? card.folder.id : undefined;
+    const ownFolderId = card.main ? card.folder.id : undefined;
     const setupState = useFolderSetupState(cardTransport, project.id, ownFolderId);
     const isCloning =
         ownFolderId !== undefined && (spaceClones.isRunning(project.id, ownFolderId) || Boolean(setupState?.cloning));
@@ -117,7 +116,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
     const [aheadMenuOpen, setAheadMenuOpen] = useState(false);
     const rowRef = useRef<HTMLDivElement>(null);
     const contextMenu = useRowContextMenu({ rowSelector: '[role="row"][data-key]' });
-    const secondaryReady = typeof root.secondaryDataReady === 'boolean' ? root.secondaryDataReady : true;
+    const secondaryReady = root.secondaryDataReady;
     const draft = ui.draftWorkspaceRow;
     const workspaceId = card.main
         ? undefined
@@ -168,8 +167,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
         card.workspace?.ready !== false &&
         card.daemonStatus !== 'offline' &&
         card.daemonStatus !== 'revoked';
-    const daemonConnected =
-        card.isLocal !== false || card.daemonStatus === undefined || card.daemonStatus === 'connected';
+    const daemonConnected = card.daemonStatus === undefined || card.daemonStatus === 'connected';
     const busyTerminalCount = useBusyTerminalCount(
         cardTransport,
         project.id,
@@ -202,7 +200,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
                 card.folder.id === mainFolder(project.project).id ? null : card.folder.id,
                 card.main ? null : { mode: 'existing', path: card.path },
                 null,
-                card.isLocal === false ? card.daemonId : null
+                card.daemonId
             ));
     const branch = card.main
         ? undefined
@@ -466,7 +464,7 @@ function WorktreeCardMenu({
     if (onRename) {
         extra.unshift({ id: 'rename-worktree', label: m.common_rename(), icon: <EditPen />, run: onRename });
     }
-    if (card.main && !project.project.personal && typeof root.setFolderHidden === 'function') {
+    if (card.main && !project.project.personal) {
         const spaceProjectId = ui.projectId ?? project.id;
         const daemonId = card.daemonId ?? root.daemons.primaryId;
         const deviceName = card.machineName ?? root.daemonLabel(daemonId);

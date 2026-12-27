@@ -46,12 +46,12 @@ export const ui = () => page.store.ui.forProject(page.store.selectedProjectId ??
 export const project = () => page.store.selectedProject!;
 
 /** Draws the screen, after `before` if there is one, in the same step: the observer does that in the app, where a key that changes the store is drawn before the next frame. */
-export const draw = (before?: () => void) =>
+export const draw = (before?: () => void, opts?: { inPanel?: boolean }) =>
     act(async () => {
         before?.();
         reactRoot.render(
             <RootStoreProvider value={page.store}>
-                <Screen />
+                <Screen inPanel={opts?.inPanel} />
             </RootStoreProvider>
         );
     });

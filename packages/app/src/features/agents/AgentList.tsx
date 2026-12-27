@@ -119,25 +119,31 @@ import { BranchPullRequestBadge } from './BranchPullRequestBadge';
 import { ChatIcon, ChatStatus } from './ChatIcon';
 import { ChatListCard } from './ChatListCard';
 import { chatListPreferences } from './chatListPreferences';
-import { chatActivityOf, folderHiddenKeys, loadedProjectBindings, sortBindingsByDevice } from './hiddenFoldersView';
-import { openNewChat } from './openNewChat';
+import {
+    chatActivityOf,
+    folderHiddenKeys,
+    loadedProjectBindings,
+    showsDeviceHeader,
+    sortBindingsByDevice,
+} from './hiddenFoldersView';
+import { openNewChat, startNewChat } from './openNewChat';
 import { openWorktreeWorkspace } from './openWorktreeWorkspace';
 import { ProjectMenu } from './ProjectMenu';
 import { RowFold } from './RowFold';
 import { SubagentMenu } from './SubagentMenu';
 import { spaceSwitcher } from './spaceSwitcherPreference';
 import { useChatListOrder } from './useChatListOrder';
+import { EMPTY_BINDING_DATA, type SpaceBindingData } from './useSpaceBindingsData';
 import { WorktreeCardHeader } from './WorktreeCardHeader';
 import { samePath, worktreeLabel } from './workspaceChoice';
 import { chatWorktreeKey, type WorktreeCard, worktreeCards, worktreeKey, worktreeRank } from './worktreeCards';
 
-import type { Chat, ChatId, FolderId, FolderWorktrees, ProjectInfo, Run } from '@clowdy/protocol';
+import type { Chat, ChatId, FolderId, ProjectInfo, Run } from '@clowdy/protocol';
 import type { Transport } from '../../daemon/transport';
 import type { ProjectState } from '../../stores';
 import type { DaemonMachineChoice, DaemonProjectBinding } from '../../stores/RootStore';
 
 const NO_RUNS: readonly Run[] = [];
-const NO_MISSING: ReadonlySet<FolderId> = new Set();
 
 /** The ids of the rows a grouped list adds: the heading of a folder's group, and the row of a group with no chat. Chat ids never look like them. */
 const GROUP_PREFIX = '@folder:';
@@ -166,7 +172,7 @@ type ListEntry =
       }
     | { kind: 'empty'; key: string; folderId: FolderId }
     /** In a list without folder headings: a folder of the Space that is not ready on this computer. */
-    | { kind: 'setup'; key: string; name: string; isCloning: boolean }
+    | { kind: 'setup'; key: string; name: string; isCloning: boolean; binding: DaemonProjectBinding }
     | {
           kind: 'archive';
           key: string;
@@ -249,37 +255,21 @@ interface ChatActions {
  */
 export function AgentList({
     selection,
-    chats,
-    missing,
     isCovered,
-    projectInfo,
-    sidebarWorktrees,
-    unsettledWorkspaces,
     bindings,
     machineChoices,
-    worktreesByDaemon,
-    unsettledByDaemon,
-    infoByDaemon,
-    missingByDaemon,
+    dataOf = () => EMPTY_BINDING_DATA,
     activeBinding,
     ensuringMachine,
     devicesLoading = false,
     preview = false,
 }: {
     selection: AgentSelection;
-    chats: readonly Chat[];
-    missing: ReadonlySet<FolderId>;
     /** The side panel is in the place of the chat, so the list is a plate of its own. */
     isCovered: boolean;
-    projectInfo?: ProjectInfo;
-    sidebarWorktrees?: readonly FolderWorktrees[];
-    unsettledWorkspaces?: ReadonlySet<string>;
-    bindings?: readonly DaemonProjectBinding[];
+    bindings: readonly DaemonProjectBinding[];
     machineChoices?: readonly DaemonMachineChoice[];
-    worktreesByDaemon?: ReadonlyMap<string, readonly FolderWorktrees[]>;
-    unsettledByDaemon?: ReadonlyMap<string, ReadonlySet<string>>;
-    infoByDaemon?: ReadonlyMap<string, ProjectInfo>;
-    missingByDaemon?: ReadonlyMap<string, ReadonlySet<FolderId>>;
+    dataOf?: (daemonId: string) => SpaceBindingData;
     activeBinding?: DaemonProjectBinding;
     ensuringMachine?: string | null;
     devicesLoading?: boolean;
@@ -307,26 +297,15 @@ export function AgentList({
     const list = useRef<HTMLDivElement>(null);
     const contextMenu = useContextMenu();
     const transport = usePlaceTransport({ projectId: project.id });
-    const fallbackBinding: DaemonProjectBinding = {
-        daemonId: root.daemons.primaryId,
-        isLocal: !root.cloudOnly && root.transport.isLocal !== false,
-        status: 'connected',
-        transport,
-        project: project.project,
-        state: project,
-    };
     const isTerminalStatus = (status: DaemonMachineChoice['status']) =>
         status === 'offline' || status === 'revoked' || status === 'failed' || status === 'unavailable';
-    const isDaemonConnecting = (daemonId: string) =>
-        typeof root.isEnrolledDaemonConnecting === 'function' && root.isEnrolledDaemonConnecting(daemonId);
-    const loadedBindings = loadedProjectBindings(root, bindings ?? [fallbackBinding], machineChoices);
-    const defaultBinding = loadedBindings[0] ?? fallbackBinding;
+    const isDaemonConnecting = (daemonId: string) => root.isEnrolledDaemonConnecting(daemonId);
+    const loadedBindings = loadedProjectBindings(root, bindings, machineChoices);
+    const defaultBinding = loadedBindings[0];
     const chatBinding = new Map<ChatId, DaemonProjectBinding & { state: ProjectState }>();
     const allChats = new Map<ChatId, Chat>();
     for (const binding of loadedBindings) {
-        const info = binding.isLocal
-            ? (infoByDaemon?.get(binding.daemonId) ?? projectInfo)
-            : infoByDaemon?.get(binding.daemonId);
+        const info = dataOf(binding.daemonId).info;
         if (info) {
             const histories = branchPullRequestsOf(binding.transport);
             for (const workspace of info.workspaces ?? []) {
@@ -352,13 +331,8 @@ export function AgentList({
             if (!chat.orchestratorRunId) return false;
             const chatTransport =
                 chatBinding.get(chat.id)?.transport ??
-                (typeof root.transportFor === 'function'
-                    ? root.transportFor({ projectId: chat.projectId, chatId: chat.id })
-                    : root.transport);
-            const { agents, status } =
-                typeof root.agentsFor === 'function'
-                    ? root.agentsFor({ transport: chatTransport })
-                    : { agents: root.agents, status: root.agentsStatus };
+                root.transportFor({ projectId: chat.projectId, chatId: chat.id });
+            const { agents, status } = root.agentsFor({ transport: chatTransport });
             return chatWritability(chat, runOf(chat), agents, status).writable;
         },
         branch: (chat, handoff) =>
@@ -468,15 +442,15 @@ export function AgentList({
         ({ daemonId }) =>
             !daemonId ||
             daemonId === root.daemons.primaryId ||
-            (!root.remoteDevicesPaused && !root.isRemovedDevice?.(daemonId))
+            (!root.remoteDevicesPaused && !root.isRemovedDevice(daemonId))
     );
     const draftScopeProjectId = ui.projectId ?? project.id;
     const draftKeyOf = (draft: NewChatDraft) => `${newChatDraftKey(draftScopeProjectId)}:${draft.id}`;
     const draftAddress = (draft: NewChatDraft) => {
-        if (draft.daemonId && root.isRemovedDevice?.(draft.daemonId)) return undefined;
+        if (draft.daemonId && root.isRemovedDevice(draft.daemonId)) return undefined;
         const binding = draft.daemonId
-            ? (bindings ?? [fallbackBinding]).find(item => item.daemonId === draft.daemonId)
-            : (loadedBindings.find(item => item.isLocal) ?? defaultBinding);
+            ? bindings.find(item => item.daemonId === draft.daemonId)
+            : root.defaultPlaceBinding(ui.projectId);
         if (!binding) return undefined;
         const projectId = binding.project.id;
         const key = draftKeyOf(draft);
@@ -516,7 +490,7 @@ export function AgentList({
     const bindingOfDraft = (draft: NewChatDraft) =>
         draft.daemonId
             ? loadedBindings.find(b => b.daemonId === draft.daemonId)
-            : (loadedBindings.find(b => b.isLocal) ?? loadedBindings[0]);
+            : root.defaultPlaceBinding(ui.projectId);
     const draftFolder = (draft: NewChatDraft) => {
         const targetFolders = bindingOfDraft(draft)?.project.folders ?? project.project.folders;
         return (targetFolders.find(folder => folder.id === draft.folderId) ?? mainFolder({ folders: targetFolders }))
@@ -556,7 +530,7 @@ export function AgentList({
         const bState = binding.state;
         const bFolders = bState.project.folders;
         const hiddenIds = new Set<FolderId>();
-        if (!project.project.personal && typeof root.isFolderHidden === 'function') {
+        if (!project.project.personal) {
             for (const folder of bFolders) {
                 if (root.isFolderHidden(project.id, binding.daemonId, folderHiddenKeys(project, bFolders, folder.id))) {
                     hiddenIds.add(folder.id);
@@ -564,22 +538,13 @@ export function AgentList({
             }
         }
         hiddenByDaemon.set(binding.daemonId, hiddenIds);
-        const bChats =
-            bindings === undefined && binding === loadedBindings[0]
-                ? chats
-                : visibleChats([...bState.chats.values()], ui.chatOrder);
-        const bWorktrees = binding.isLocal
-            ? (worktreesByDaemon?.get(binding.daemonId) ?? sidebarWorktrees)
-            : worktreesByDaemon?.get(binding.daemonId);
-        const bUnsettled = binding.isLocal
-            ? (unsettledByDaemon?.get(binding.daemonId) ?? unsettledWorkspaces)
-            : unsettledByDaemon?.get(binding.daemonId);
-        const bInfo = binding.isLocal
-            ? (infoByDaemon?.get(binding.daemonId) ?? projectInfo)
-            : infoByDaemon?.get(binding.daemonId);
-        const bMissing = binding.isLocal
-            ? (missingByDaemon?.get(binding.daemonId) ?? missing)
-            : (missingByDaemon?.get(binding.daemonId) ?? NO_MISSING);
+        const bChats = visibleChats([...bState.chats.values()], ui.chatOrder);
+        const {
+            worktrees: bWorktrees,
+            unsettledWorkspaces: bUnsettled,
+            info: bInfo,
+            missing: bMissing,
+        } = dataOf(binding.daemonId);
         const machineName = root.daemonLabel(binding.daemonId);
         const stamp = (card: WorktreeCard): WorktreeCard => ({
             ...card,
@@ -716,8 +681,7 @@ export function AgentList({
             ? `${card.key}@${encodeURIComponent(card.daemonId)}`
             : card.key;
     const scopeDaemon = (daemonId: string) => (loadedBindings.length > 1 ? daemonId : undefined);
-    const orderedChats =
-        bindings !== undefined && allChats.size > 0 ? visibleChats([...allChats.values()], ui.chatOrder) : chats;
+    const orderedChats = visibleChats([...allChats.values()], ui.chatOrder);
     const pendingMoves = useRef(new Set<ChatId>());
     const moveTargets = new Map<
         string,
@@ -749,7 +713,7 @@ export function AgentList({
     );
     if (grouped && !groupedByWorktree) {
         for (const { group, binding } of groups) {
-            const missingFolders = missingByDaemon?.get(binding.daemonId) ?? (binding.isLocal ? missing : NO_MISSING);
+            const missingFolders = dataOf(binding.daemonId).missing;
             if (binding.status !== 'connected' || missingFolders.has(group.folder.id)) continue;
             moveTargets.set(groupKey(group.folder.id, scopeDaemon(binding.daemonId)), {
                 folderId: group.folder.id,
@@ -840,11 +804,8 @@ export function AgentList({
         rowsOf(roots, ownerState).map(row => ({ kind: 'row', row }));
     allArchived.sort((a, b) => b.archivedAt - a.archivedAt);
     for (const list of archivedByCard.values()) list.sort((a, b) => b.archivedAt - a.archivedAt);
-    const showDeviceHeader = (binding: DaemonProjectBinding) => Boolean(root.cloudOnly) || !binding.isLocal;
     const needsSetup = (binding: DaemonProjectBinding, folderId: FolderId) => {
-        // Another device is set up in the folders window, and says nothing of what is missing here.
-        if (!binding.isLocal) return undefined;
-        const info = infoByDaemon?.get(binding.daemonId) ?? projectInfo;
+        const info = dataOf(binding.daemonId).info;
         const read = info?.folders.find(folder => folder.folderId === folderId);
         const setup = read?.setup;
         const isCloning = spaceClones.isRunning(binding.project.id, folderId) || Boolean(setup?.cloning);
@@ -860,10 +821,7 @@ export function AgentList({
         const bState = binding.state;
         const bFolders = bState.project.folders;
         const hiddenIds = hiddenByDaemon.get(binding.daemonId) ?? new Set<FolderId>();
-        const bChats =
-            bindings === undefined && binding === loadedBindings[0]
-                ? chats
-                : visibleChats([...bState.chats.values()], ui.chatOrder);
+        const bChats = visibleChats([...bState.chats.values()], ui.chatOrder);
         const visibleBChats =
             hiddenIds.size > 0
                 ? bChats.filter(chat => {
@@ -905,7 +863,6 @@ export function AgentList({
 
         const allFoldersHiddenOnDevice = bFolders.length > 0 && hiddenIds.size === bFolders.length;
         if (
-            !binding.isLocal &&
             !visibleBChats.length &&
             !visibleBDrafts.length &&
             (allFoldersHiddenOnDevice || !bArchived.length) &&
@@ -1015,7 +972,8 @@ export function AgentList({
                         ? [
                               {
                                   kind: 'setup' as const,
-                                  key: `${SETUP_PREFIX}${folder.id}`,
+                                  key: `${SETUP_PREFIX}${folder.id}@${encodeURIComponent(binding.daemonId)}`,
+                                  binding,
                                   name: names[index] ?? folder.path,
                                   isCloning: setup.isCloning,
                               },
@@ -1032,7 +990,7 @@ export function AgentList({
             machineName: root.daemonLabel(binding.daemonId),
             status: binding.status,
             ...(binding.error && { error: binding.error }),
-            showHeader: showDeviceHeader(binding),
+            showHeader: showsDeviceHeader(root.cloudOnly, binding),
             entries: bEntries,
             archived: bArchived,
             state: binding.state,
@@ -1072,58 +1030,51 @@ export function AgentList({
 
     const devices = loadedDevices.filter(device => device.entries.length > 0);
     const syncItems: SyncDeviceItem[] = [];
-    if (
-        bindings !== undefined ||
-        (machineChoices && machineChoices.length > 0) ||
-        devicesLoading ||
-        Boolean(ensuringMachine)
-    ) {
-        const seenSyncIds = new Set<string>();
-        const bindingById = new Map((bindings ?? []).map(binding => [binding.daemonId, binding]));
-        for (const binding of bindings ?? []) {
-            seenSyncIds.add(binding.daemonId);
-            if (root.isRemovedDevice?.(binding.daemonId)) continue;
-            const ensuring = ensuringMachine === binding.daemonId;
-            const loadingState =
-                !isTerminalStatus(binding.status) && (!binding.state || binding.state.status === 'loading');
-            const connecting =
-                binding.status === 'connecting' ||
-                (!isTerminalStatus(binding.status) && isDaemonConnecting(binding.daemonId));
-            const loading = ensuring || loadingState || connecting;
-            const failed = isTerminalStatus(binding.status) || binding.state?.status === 'failed';
-            syncItems.push({
-                daemonId: binding.daemonId,
-                machineId: binding.machineId,
-                ...(binding.backendId && { backendId: binding.backendId }),
-                isLocal: binding.isLocal,
-                name: root.daemonLabel(binding.daemonId),
-                state: loading ? 'loading' : failed ? 'failed' : 'done',
-                reconnecting: loading && !ensuring && !loadingState,
-            });
-        }
-        for (const choice of machineChoices ?? []) {
-            if (seenSyncIds.has(choice.daemonId) || bindingById.has(choice.daemonId)) continue;
-            const ensuring = ensuringMachine === choice.daemonId;
-            const loading =
-                ensuring ||
-                choice.status === 'connecting' ||
-                (!isTerminalStatus(choice.status) && choice.online && isDaemonConnecting(choice.daemonId));
-            const failed = isTerminalStatus(choice.status) && choice.status !== 'offline';
-            if (!loading && !choice.online && !failed) continue;
-            seenSyncIds.add(choice.daemonId);
-            syncItems.push({
-                daemonId: choice.daemonId,
-                machineId: choice.machineId,
-                ...(choice.backendId && { backendId: choice.backendId }),
-                isLocal: choice.isLocal,
-                name: choice.name || root.daemonLabel(choice.daemonId),
-                state: loading ? 'loading' : failed ? 'failed' : 'done',
-                reconnecting: loading && !ensuring,
-            });
-        }
-        const sortedSyncItems = sortBindingsByDevice(root, syncItems, machineChoices);
-        syncItems.splice(0, syncItems.length, ...sortedSyncItems);
+    const seenSyncIds = new Set<string>();
+    const bindingById = new Map(bindings.map(binding => [binding.daemonId, binding]));
+    for (const binding of bindings) {
+        seenSyncIds.add(binding.daemonId);
+        if (root.isRemovedDevice(binding.daemonId)) continue;
+        const ensuring = ensuringMachine === binding.daemonId;
+        const loadingState =
+            !isTerminalStatus(binding.status) && (!binding.state || binding.state.status === 'loading');
+        const connecting =
+            binding.status === 'connecting' ||
+            (!isTerminalStatus(binding.status) && isDaemonConnecting(binding.daemonId));
+        const loading = ensuring || loadingState || connecting;
+        const failed = isTerminalStatus(binding.status) || binding.state?.status === 'failed';
+        syncItems.push({
+            daemonId: binding.daemonId,
+            machineId: binding.machineId,
+            ...(binding.backendId && { backendId: binding.backendId }),
+            isLocal: binding.isLocal,
+            name: root.daemonLabel(binding.daemonId),
+            state: loading ? 'loading' : failed ? 'failed' : 'done',
+            reconnecting: loading && !ensuring && !loadingState,
+        });
     }
+    for (const choice of machineChoices ?? []) {
+        if (seenSyncIds.has(choice.daemonId) || bindingById.has(choice.daemonId)) continue;
+        const ensuring = ensuringMachine === choice.daemonId;
+        const loading =
+            ensuring ||
+            choice.status === 'connecting' ||
+            (!isTerminalStatus(choice.status) && choice.online && isDaemonConnecting(choice.daemonId));
+        const failed = isTerminalStatus(choice.status) && choice.status !== 'offline';
+        if (!loading && !choice.online && !failed) continue;
+        seenSyncIds.add(choice.daemonId);
+        syncItems.push({
+            daemonId: choice.daemonId,
+            machineId: choice.machineId,
+            ...(choice.backendId && { backendId: choice.backendId }),
+            isLocal: choice.isLocal,
+            name: choice.name || root.daemonLabel(choice.daemonId),
+            state: loading ? 'loading' : failed ? 'failed' : 'done',
+            reconnecting: loading && !ensuring,
+        });
+    }
+    const sortedSyncItems = sortBindingsByDevice(root, syncItems, machineChoices);
+    syncItems.splice(0, syncItems.length, ...sortedSyncItems);
     const isSyncing =
         Boolean(devicesLoading) ||
         (!root.remoteDevicesPaused && Boolean(ensuringMachine)) ||
@@ -1183,12 +1134,12 @@ export function AgentList({
                 return (
                     !checkout.workspace &&
                     entry.group.folder.id === checkout.folder.id &&
-                    (entry.binding.isLocal ? null : entry.binding.daemonId) === checkout.daemonId
+                    entry.binding.daemonId === checkout.daemonId
                 );
             if (entry.kind !== 'worktree') return false;
             const { card } = entry;
             return (
-                (card.isLocal === false ? card.daemonId : null) === checkout.daemonId &&
+                card.daemonId === checkout.daemonId &&
                 card.folder.id === checkout.folder.id &&
                 (checkout.workspace
                     ? !card.main &&
@@ -1232,7 +1183,11 @@ export function AgentList({
     const openedState = opened ? stateOfChat(opened) : project;
     const openedFolders = openedState.project.folders;
     const ancestors = opened ? ancestorChats(openedState.chats, opened.id) : [];
-    const rootChat = opened && [opened, ...ancestors].find(chat => chats.some(root => root.id === chat.id));
+    const rootChat =
+        opened &&
+        [opened, ...ancestors].find(chat =>
+            visibleChats([...openedState.chats.values()], ui.chatOrder).some(root => root.id === chat.id)
+        );
     const selectedCard =
         groupedByWorktree && rootChat
             ? (chatWorktreeKey(rootChat, cards) ?? mainCards.find(card => card.roots.includes(rootChat))?.key)
@@ -1387,13 +1342,13 @@ export function AgentList({
             ui.openCheckout({
                 folder: group.folder,
                 title: group.name,
-                daemonId: binding.isLocal ? null : binding.daemonId,
+                daemonId: binding.daemonId,
             });
             return;
         }
 
         const { card } = entry;
-        const daemonId = card.isLocal === false ? (card.daemonId ?? null) : null;
+        const daemonId = card.daemonId ?? null;
         if (card.main) {
             ui.openCheckout({ folder: card.folder, title: card.folderName, daemonId });
             return;
@@ -1414,8 +1369,7 @@ export function AgentList({
                 card.workspace ??
                 (await openWorktreeWorkspace(card.transport ?? transport, projectId, card.folder.id, card.path));
             if (!isCurrent()) return;
-            if (typeof root.rememberWorkspaceDaemon === 'function')
-                root.rememberWorkspaceDaemon(workspace.id, daemonId ?? root.daemons.primaryId);
+            root.rememberWorkspaceDaemon(workspace.id, daemonId ?? root.daemons.primaryId);
             ui.openCheckout({ folder: card.folder, workspace, title: worktreeLabel(card), daemonId });
         } catch (error) {
             if (isCurrent())
@@ -1438,7 +1392,11 @@ export function AgentList({
                     }
                   : undefined;
         if (entry?.kind === 'setup' || (place?.binding && needsSetup(place.binding, place.folderId))) {
-            openSpaceFoldersDialog({ root, project: project.project });
+            openSpaceFoldersDialog({
+                root,
+                project: project.project,
+                initialDaemonId: entry?.kind === 'setup' ? entry.binding.daemonId : place?.binding?.daemonId,
+            });
             return;
         }
         if (entry?.kind === 'group' || entry?.kind === 'worktree') {
@@ -1478,12 +1436,9 @@ export function AgentList({
         ownerBinding: DaemonProjectBinding & { state: ProjectState },
         archived: (Chat & { archivedAt: number })[]
     ) => {
-        const bMissing = ownerBinding.isLocal
-            ? (missingByDaemon?.get(ownerBinding.daemonId) ?? missing)
-            : (missingByDaemon?.get(ownerBinding.daemonId) ?? NO_MISSING);
+        const bMissing = dataOf(ownerBinding.daemonId).missing;
         const isMissing = bMissing.has(group.folder.id);
-        const startChat = () =>
-            openNewChat(ownerBinding.state, ui, group.folder.id, ownerBinding.isLocal ? null : ownerBinding.daemonId);
+        const startChat = () => openNewChat(ownerBinding.state, ui, group.folder.id, ownerBinding.daemonId);
 
         return (
             <WorktreeCardHeader
@@ -1759,9 +1714,7 @@ export function AgentList({
                             isChatMoveTarget={order.placeDrop === entry.domKey}
                             archivedChats={archived}
                             branchKey={cardBranchKey(
-                                entry.card.isLocal === false
-                                    ? infoByDaemon?.get(entry.card.daemonId ?? '')
-                                    : (infoByDaemon?.get(entry.card.daemonId ?? '') ?? projectInfo),
+                                dataOf(entry.card.daemonId ?? '').info,
                                 entry.card,
                                 branchPullRequestsOf(entry.card.transport ?? transport)
                             )}
@@ -1867,17 +1820,12 @@ export function AgentList({
         const ownerBinding = chatBinding.get(chat.id) ?? defaultBinding;
         const ownerState = ownerBinding.state;
         const ownerFolders = ownerState.project.folders;
-        const ownerInfo = ownerBinding.isLocal
-            ? (infoByDaemon?.get(ownerBinding.daemonId) ?? projectInfo)
-            : infoByDaemon?.get(ownerBinding.daemonId);
+        const ownerInfo = dataOf(ownerBinding.daemonId).info;
         const ownerHistories = branchPullRequestsOf(ownerBinding.transport);
         const ownerAgentsByRoot = nativeAgentsByRoot(ownerState.runs.values());
         const ownerAgentsOf = (target: Chat): readonly Run[] =>
             (target.orchestratorRunId !== undefined && ownerAgentsByRoot.get(target.orchestratorRunId)) || NO_RUNS;
-        const chatCompletions =
-            typeof root.activity.chatCompletionsForDaemon === 'function'
-                ? root.activity.chatCompletionsForDaemon(ownerBinding.daemonId)
-                : root.activity.chatCompletions;
+        const chatCompletions = root.activity.chatCompletionsForDaemon(ownerBinding.daemonId);
         const { run, agentsInside, threads, unread } = chatActivityOf({
             chat,
             state: ownerState,
@@ -2021,19 +1969,7 @@ export function AgentList({
                     aria-label={m.desktop_conversation_new_chat()}
                     className={styles.newChat}
                     isDisabled={(root.remoteDevicesPaused && project.backendOnly) || hasNoFolders}
-                    onPress={() => {
-                        const candidateState = activeBinding ? activeBinding.state : defaultBinding.state;
-                        const targetState =
-                            candidateState && !candidateState.backendOnly && candidateState.project.folders.length > 0
-                                ? candidateState
-                                : undefined;
-                        openNewChat(
-                            targetState,
-                            ui,
-                            undefined,
-                            activeBinding && !activeBinding.isLocal ? activeBinding.daemonId : null
-                        );
-                    }}
+                    onPress={() => startNewChat(root)}
                 >
                     <Plus aria-hidden="true" /> {m.desktop_conversation_new_chat()}
                 </Button>

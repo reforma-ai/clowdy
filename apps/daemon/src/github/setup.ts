@@ -147,7 +147,7 @@ export class GitHubSetupService {
             // The browser flow: no terminal is there, so `gh` prints its one-time code and the page to enter it on, and waits for the answer.
             providers: new Map([[SIGN_IN_ID, { login: { args: ['auth', 'login', '--web', '--hostname', HOST] } }]]),
             announce: () => this.#announce(),
-            onSignedIn: () => void this.#signedIn(),
+            onSignedIn: () => this.#signedIn(),
             now: this.#now,
             cwd: tmpdir(),
             timeoutMs: options.loginTimeoutMs,

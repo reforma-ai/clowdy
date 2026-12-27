@@ -21,6 +21,7 @@ export interface DaemonEntry {
     transport: Transport;
     status: DaemonEntryStatus;
     error?: string;
+    retryAt?: number;
 }
 
 export interface DaemonRegistryOptions {
@@ -37,13 +38,13 @@ function statusMessage(status: DaemonEntryStatus, error?: string): string {
         case 'revoked':
             return 'Workspace access was revoked';
         case 'offline':
-            return 'This machine is offline';
+            return 'This device is offline';
         case 'connecting':
-            return 'Connecting to this machine';
+            return 'Connecting to this device';
         case 'failed':
-            return "Couldn't reach this machine";
+            return "Couldn't reach this device";
         default:
-            return 'This machine is unavailable';
+            return 'This device is unavailable';
     }
 }
 
@@ -84,7 +85,6 @@ export class DaemonRegistry {
                     url: binding.url,
                     token: binding.token,
                     isLocal: false,
-                    enrolled: true,
                     ...(binding.backendTunnel && { backendTunnel: true }),
                     ...(binding.refreshToken && { refreshToken: binding.refreshToken }),
                 }));
@@ -115,7 +115,7 @@ export class DaemonRegistry {
             return entry.transport;
         }
         if (key === LOCAL_DAEMON_ID) return this.primary;
-        return this.#unavailableTransport(key, 'This machine is unavailable');
+        return this.#unavailableTransport(key, 'This device is unavailable');
     }
 
     entryOf(daemonId: string | undefined): DaemonEntry | undefined {
@@ -194,11 +194,12 @@ export class DaemonRegistry {
         const status = entryStatus(binding.status);
         const resolvedDaemonId = binding.daemonId || daemonId;
         const previous = this.entries.get(resolvedDaemonId);
-        // Reuse the existing enrolled transport while non-connected so failed probes neither leak HttpTransport listeners nor replace live peer sessions.
-        const transport =
-            status !== 'connected' && previous?.kind === 'enrolled' && !this.#unavailableOwners.has(previous.transport)
-                ? previous.transport
-                : this.#wrap(this.#createEnrolledTransport(binding));
+        const reusable =
+            previous?.kind === 'enrolled' &&
+            !this.#unavailableOwners.has(previous.transport) &&
+            (status !== 'connected' || typeof previous.transport.setAddress === 'function');
+        const transport = reusable ? previous.transport : this.#wrap(this.#createEnrolledTransport(binding));
+        if (reusable && status === 'connected') transport.setAddress?.({ url: binding.url, token: binding.token });
         const entry: DaemonEntry = {
             daemonId: resolvedDaemonId,
             kind: 'enrolled',

@@ -80,7 +80,9 @@ async function start(base: Transport = transport) {
 const card = (name: string) => container.querySelector<HTMLElement>(`section[aria-label="${name}"]`)!;
 const button = (within: ParentNode, label: string) =>
     [...within.querySelectorAll<HTMLElement>('button, a')].find(
-        element => element.textContent?.trim() === label || element.getAttribute('aria-label') === label
+        element =>
+            !element.closest('[inert]') &&
+            (element.textContent?.trim() === label || element.getAttribute('aria-label') === label)
     );
 const press = (element: HTMLElement | undefined) => act(async () => element!.click());
 const switchOf = (within: ParentNode, label: string) => named<HTMLInputElement>(within, 'input', label)!;
@@ -162,7 +164,7 @@ describe('the cards', () => {
             customCommand: { command: 'old', args: ['acp', '--flag'] },
         });
         await start(new FixtureTransport({ data }));
-        const command = vi.spyOn(store, 'command').mockResolvedValue({ ok: true, requestId: '1', data: {} });
+        const command = vi.spyOn(store.transport, 'command').mockResolvedValue({ ok: true, requestId: '1', data: {} });
         const field = card('Custom').querySelector<HTMLInputElement>('input[type="text"]')!;
         await act(async () => {
             Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'new acp --flag');
@@ -180,7 +182,7 @@ describe('the cards', () => {
     it('adds a custom agent from one command line', async () => {
         const getAgentModels = vi.fn(async () => ({ state: 'unavailable' as const, models: [] }));
         await start(overrideTransport(transport, { getAgentModels }));
-        const command = vi.spyOn(store, 'command').mockResolvedValue({ ok: true, requestId: '1', data: {} });
+        const command = vi.spyOn(store.transport, 'command').mockResolvedValue({ ok: true, requestId: '1', data: {} });
         const custom = card('Custom');
         await press(switchOf(custom, 'Use Custom in Clowdy'));
         const field = custom.querySelector<HTMLInputElement>('input[type="text"]')!;
@@ -209,7 +211,7 @@ describe('the cards', () => {
         const pending = new Promise<CommandResult>(resolve => {
             finish = resolve;
         });
-        const command = vi.spyOn(store, 'command').mockReturnValueOnce(pending);
+        const command = vi.spyOn(store.transport, 'command').mockReturnValueOnce(pending);
         const custom = card('Custom');
         await press(switchOf(custom, 'Use Custom in Clowdy'));
         const field = custom.querySelector<HTMLInputElement>('input[type="text"]')!;
@@ -359,7 +361,7 @@ describe('the cards', () => {
         expect(button(disabledCustom, 'Save')).toBeUndefined();
         expect(button(disabledCustom, 'Advanced')).toBeDefined();
 
-        const command = vi.spyOn(store, 'command');
+        const command = vi.spyOn(store.transport, 'command');
         await press(switchOf(disabledCustom, 'Use Custom in Clowdy'));
         expect(command).toHaveBeenCalledWith({ type: 'agent.update', id: 'custom', enabled: true });
         await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'custom')?.enabled).toBe(true));
@@ -381,7 +383,7 @@ describe('the cards', () => {
         expect(card('Codex').textContent).toContain('Not installed');
         expect(card('Codex').textContent).not.toContain('turn on to install');
         expect(button(card('Codex'), 'Open installation guide')).toBeUndefined();
-        const command = vi.spyOn(store, 'command');
+        const command = vi.spyOn(store.transport, 'command');
         await press(switchOf(card('Codex'), 'Use Codex in Clowdy'));
         expect(command).toHaveBeenCalledWith({ type: 'agents.refresh' });
         const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
@@ -398,8 +400,8 @@ describe('the cards', () => {
         codex.canInstall = true;
         delete codex.path;
         await start(new FixtureTransport({ data }));
-        const origCommand = store.command.bind(store);
-        const command = vi.spyOn(store, 'command').mockImplementation(async cmd => {
+        const origCommand = store.transport.command.bind(store.transport);
+        const command = vi.spyOn(store.transport, 'command').mockImplementation(async cmd => {
             if (cmd.type === 'agents.refresh') {
                 codex.status = 'ready';
                 codex.path = '/usr/bin/codex';
@@ -423,7 +425,7 @@ describe('the cards', () => {
                 delete agent.path;
             })
         );
-        const command = vi.spyOn(store, 'command');
+        const command = vi.spyOn(store.transport, 'command');
         await press(switchOf(card('Codex'), 'Use Codex in Clowdy'));
         expect(command).toHaveBeenCalledTimes(1);
         expect(command).toHaveBeenCalledWith({ type: 'agents.refresh' });
@@ -447,7 +449,7 @@ describe('the cards', () => {
                 delete agent.usage;
             })
         );
-        const command = vi.spyOn(store, 'command');
+        const command = vi.spyOn(store.transport, 'command');
         await press(switchOf(card('Cursor'), 'Use Cursor in Clowdy'));
         expect(command).toHaveBeenCalledTimes(1);
         expect(command).toHaveBeenCalledWith({ type: 'agents.refresh' });
@@ -502,7 +504,7 @@ describe('the cards', () => {
                 agent.release = { state: 'available', latestVersion: '1.2.3' };
             })
         );
-        const command = vi.spyOn(store, 'command');
+        const command = vi.spyOn(store.transport, 'command');
         await press(button(card('Codex'), 'Update available'));
         expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'codex', action: 'update' });
     });
@@ -516,7 +518,7 @@ describe('the cards', () => {
             })
         );
         expect(card('Codex').textContent).toContain('v0.166.0');
-        const command = vi.spyOn(store, 'command');
+        const command = vi.spyOn(store.transport, 'command');
         await press(button(card('Codex'), 'Update available'));
         expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'codex', action: 'update' });
         await vi.waitFor(() =>
@@ -567,7 +569,7 @@ describe('the cards', () => {
             })
         );
         expect(button(card('Cursor'), 'Update available')).toBeUndefined();
-        const command = vi.spyOn(store, 'command');
+        const command = vi.spyOn(store.transport, 'command');
         await press(button(card('Cursor'), 'Update'));
         expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'cursor', action: 'update' });
         await vi.waitFor(() =>
@@ -591,7 +593,7 @@ describe('the cards', () => {
         }
         await start(new FixtureTransport({ data }));
         expect(container.textContent).toContain('2 updates are available');
-        const command = vi.spyOn(store, 'command');
+        const command = vi.spyOn(store.transport, 'command');
         await press(button(container, 'Update all'));
         expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'codex', action: 'update' });
         expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'cursor', action: 'update' });
@@ -812,7 +814,7 @@ describe('the switch of a provider', () => {
     it('turns it off through the daemon, and then its usage is gone and the card says it is off', async () => {
         await start();
 
-        const command = vi.spyOn(store, 'command');
+        const command = vi.spyOn(store.transport, 'command');
 
         await press(switchOf(card('Codex'), 'Use Codex in Clowdy'));
         await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'codex')?.enabled).toBe(false));
@@ -855,7 +857,7 @@ describe('the switch of a provider', () => {
     ])('sends a provider setting by its id and shows the new value for %s', async (name, id, label, settingId) => {
         await start();
 
-        const command = vi.spyOn(store, 'command');
+        const command = vi.spyOn(store.transport, 'command');
 
         expect(switchOf(card(name), label).checked).toBe(false);
         await press(switchOf(card(name), label));
@@ -1051,6 +1053,27 @@ describe('signing in with a code pasted back', () => {
 
         expect(card('Codex').querySelector('input[aria-label^="Paste"]')).toBeNull();
         expect(button(card('Codex'), 'Submit code')).toBeUndefined();
+    });
+
+    it('keeps the spinner, and no Sign in button, while the account of a finished sign-in is read', async () => {
+        await start(
+            withAgent('claude', agent => {
+                agent.signIn = { status: 'signed-out', checkedAt: 1 };
+                agent.signInSession = {
+                    step: 'waiting',
+                    finishing: true,
+                    startedAt: Date.now(),
+                    url: 'https://claude.ai/oauth/authorize?id=abc',
+                };
+            })
+        );
+
+        const claude = card('Claude Code');
+
+        expect(claude.textContent).toContain('Finishing sign-in…');
+        expect(claude.textContent).not.toContain('Not signed in');
+        expect(button(claude, 'Sign in')).toBeUndefined();
+        expect(button(claude, 'Open Claude')).toBeUndefined();
     });
 
     it('sends what was pasted to the daemon as one command, and empties the box at once', async () => {
@@ -1446,7 +1469,7 @@ describe('the advanced settings', () => {
                 Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, text);
                 area.dispatchEvent(new Event('input', { bubbles: true }));
             });
-        const command = vi.spyOn(store, 'command');
+        const command = vi.spyOn(store.transport, 'command');
 
         // The program Clowdy found is the box's placeholder, and there is nothing to reset.
         expect(card('Claude Code').querySelector<HTMLInputElement>('input[type="text"]')!.placeholder).toBe(
@@ -1520,7 +1543,7 @@ describe('the advanced settings', () => {
         await openAdvanced();
         await typeEnv('');
 
-        const command = vi.spyOn(store, 'command');
+        const command = vi.spyOn(store.transport, 'command');
 
         await press(button(card('Claude Code'), 'Save'));
 
@@ -1619,7 +1642,7 @@ describe('the advanced settings', () => {
         await vi.waitFor(() => expect(card('Claude Code').querySelector('textarea')).not.toBeNull());
 
         const field = () => card('Claude Code').querySelector<HTMLInputElement>('input[type="text"]')!;
-        const command = vi.spyOn(store, 'command');
+        const command = vi.spyOn(store.transport, 'command');
 
         await act(async () => {
             Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(), '/tmp/other');
@@ -2105,7 +2128,7 @@ describe('the missing provider dialog', () => {
         await press(switchOf(card('Codex'), 'Use Codex in Clowdy'));
         const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
         expect(button(dialog, 'Install')).toBeDefined();
-        const command = vi.spyOn(store, 'command');
+        const command = vi.spyOn(store.transport, 'command');
         await press(button(dialog, 'Install globally'));
         expect(command).toHaveBeenCalledWith({
             type: 'agent.maintain',
@@ -2120,7 +2143,7 @@ describe('the missing provider dialog', () => {
         expect(button(card('Codex'), 'Install')).toBeUndefined();
         expect(button(card('Codex'), 'Open installation guide')).toBeUndefined();
         expect(card('Codex').textContent).not.toContain('Install in the selected environment');
-        const command = vi.spyOn(store, 'command');
+        const command = vi.spyOn(store.transport, 'command');
         await press(switchOf(card('Codex'), 'Use Codex in Clowdy'));
         expect(command).toHaveBeenCalledWith({ type: 'agents.refresh' });
         const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;

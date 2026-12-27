@@ -15,6 +15,8 @@ const HTTP_ONLY: readonly RegExp[] = [
     /^\/v1\/database\/compact$/,
     // Pairing this daemon with a collaboration backend and linking projects to it.
     /^\/v1\/backend-worker(?:\/.*)?$/,
+    // Browser frames can exceed the interactive socket's JSON response budget.
+    /^\/v1\/projects\/[^/]+\/browser-preview$/,
     /^\/v1\/projects\/[^/]+\/icon$/,
     /^\/v1\/git\/avatar$/,
     /^\/v1\/projects\/[^/]+\/fs\/(?:file|watch|watch-socket)$/,

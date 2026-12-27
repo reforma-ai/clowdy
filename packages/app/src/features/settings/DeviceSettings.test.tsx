@@ -1,0 +1,249 @@
+// @vitest-environment happy-dom
+import { Modal } from '@clowdy/components/Modal';
+import { toast } from '@clowdy/components/Toast';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
+import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { TransportError } from '../../daemon/transport';
+import { RootStore, RootStoreProvider, type SettingsPage } from '../../stores';
+import { Backends } from '../backends/backendsStore';
+import { CLOUD_IN, machine, mockBackends, ok } from '../backends/testing';
+import { named } from './accessibleName';
+import { SettingsWindow } from './SettingsWindow';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const SERVER = 'enrolled:cloud:m_server';
+const UPDATE = 'Update Clowdy on this device to use this feature';
+let container: HTMLDivElement;
+let view: Root;
+let root: RootStore;
+let mac: FixtureTransport;
+let server: FixtureTransport;
+let stop: (() => void) | undefined;
+
+beforeEach(async () => {
+    const create = Modal.create.bind(Modal);
+    vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
+    mac = new FixtureTransport();
+    server = Object.assign(new FixtureTransport(), { isLocal: false });
+    const backends = new Backends();
+    const started = backends.start(
+        mockBackends([CLOUD_IN], {
+            'GET /v1/machines': () => ok([machine({ id: 'm_server', name: 'Server', workspace: { access: 'owner' } })]),
+            'GET /v1/spaces': ok([{ id: 'space_site', teamId: 'team', name: 'Website' }]),
+            'GET /v1/teams': ok([]),
+        }),
+        mac
+    );
+    stop = started.stop;
+    await started.loaded;
+    root = new RootStore(mac, {
+        backends,
+        ensureWorkspace: async ({ machineId }) => {
+            if (machineId !== 'm_server') throw new Error('Server is offline');
+            return { daemonId: SERVER, url: 'http://127.0.0.1:49999', token: 'tok', status: 'connected' };
+        },
+        createEnrolledTransport: () => server,
+    });
+    await root.load();
+    await backends.refresh();
+    root.ui.setSettingsDaemonId(SERVER);
+    container = document.body.appendChild(document.createElement('div'));
+    view = createRoot(container);
+});
+afterEach(async () => {
+    for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
+    act(() => view.unmount());
+    root.dispose();
+    stop?.();
+    container.remove();
+    vi.restoreAllMocks();
+});
+
+async function open(page: SettingsPage) {
+    root.ui.openSettings(page);
+    await act(async () =>
+        view.render(
+            <RootStoreProvider value={root}>
+                <SettingsWindow />
+            </RootStoreProvider>
+        )
+    );
+}
+const control = async <T extends HTMLElement>(tag: string, name: string) => {
+    await vi.waitFor(() => {
+        const found = named<HTMLButtonElement>(container, tag, name);
+        expect(found).not.toBeNull();
+        expect(found!.disabled).toBe(false);
+    });
+    return named<T>(container, tag, name)!;
+};
+const press = (target: HTMLElement) => act(async () => target.click());
+async function choose(name: string, option: string) {
+    await press(await control('button', name));
+    await press(
+        [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.textContent === option)!
+    );
+}
+
+it('names the device that has the folders of a Space this computer has not', async () => {
+    const getRootSnapshot = server.getRootSnapshot.bind(server);
+    server.getRootSnapshot = async () => ({
+        ...(await getRootSnapshot()),
+        spaceLinks: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_cloud', spaceId: 'space_site' }],
+    });
+    await root.refreshSharedSpaces(true);
+    await open('projects');
+    expect(container.textContent).toContain('Folders not set up on this computer');
+    await act(async () => void (await root.openEnrolledDaemon({ connectionId: 'cloud', machineId: 'm_server' })));
+    await vi.waitFor(() => expect(container.textContent).toContain('Folders on Server'));
+});
+
+it('lists the worktrees of the device chosen with the Space, when two devices have the same Space ID', async () => {
+    await root.openEnrolledDaemon({ connectionId: 'cloud', machineId: 'm_server' });
+    const here = vi.spyOn(mac, 'getProjectWorktrees');
+    const there = vi.spyOn(server, 'getProjectWorktrees');
+    await open('worktrees');
+    await vi.waitFor(() => expect(here).toHaveBeenCalled());
+    expect(there).not.toHaveBeenCalled();
+    here.mockClear();
+
+    const { name } = root.projects.find(({ id }) => id === FIXTURE_PROJECT_ID)!;
+    await press(container.querySelector<HTMLElement>('button[aria-label="Space"]')!);
+    await press(
+        [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+            item => item.textContent === `${name} (Server)`
+        )!
+    );
+    await vi.waitFor(() => expect(there).toHaveBeenCalledWith(FIXTURE_PROJECT_ID));
+    expect(here).not.toHaveBeenCalled();
+});
+
+describe('the settings of a device', () => {
+    it('keeps the sleep mode and the database of the chosen device on its own page', async () => {
+        const read = vi.spyOn(server, 'getDatabaseInfo');
+        await open('machines');
+        await choose('Sleep mode', 'Always keep awake');
+
+        await vi.waitFor(async () => expect(await server.getPowerSettings()).toEqual({ sleepMode: 'always' }));
+        expect(await mac.getPowerSettings()).not.toEqual({ sleepMode: 'always' });
+        expect(read).toHaveBeenCalled();
+    });
+
+    it('sets how the chosen device treats its chats, and not this computer', async () => {
+        await open('chat');
+        await choose('Delete archived chats', 'Never');
+        await vi.waitFor(async () => expect(await server.getArchiveRetention()).toEqual({ value: 'never' }));
+        expect(await mac.getArchiveRetention()).not.toEqual({ value: 'never' });
+
+        const here = vi.spyOn(mac, 'command');
+        const there = vi.spyOn(server, 'command');
+        await press(await control('input', 'Suggest next messages'));
+        await choose('Title provider', 'Cursor');
+        const types = there.mock.calls.map(([command]) => command.type);
+        expect(types).toContain('agents.setSharedSetting');
+        expect(types).toContain('agents.setChatTitleProvider');
+        expect(here).not.toHaveBeenCalled();
+    });
+
+    it('switches the memory of the chosen device, and not of this computer', async () => {
+        await open('memory');
+        await press(await control('input', 'Use memory'));
+        await vi.waitFor(async () => expect((await server.getRootSnapshot()).memory?.enabled).toBe(false));
+        expect((await mac.getRootSnapshot()).memory?.enabled).toBe(true);
+    });
+
+    it('puts the memory switch back when the device refuses it', async () => {
+        const refused = vi.spyOn(toast, 'error').mockImplementation(() => '');
+        vi.spyOn(server, 'command').mockResolvedValue({
+            ok: false,
+            requestId: 'r',
+            error: { code: 'invalid', message: 'No' },
+        });
+        await open('memory');
+        const toggle = await control<HTMLInputElement>('input', 'Use memory');
+        await press(toggle);
+        await vi.waitFor(() => expect(refused).toHaveBeenCalled());
+        expect(toggle.checked).toBe(true);
+    });
+
+    it('asks to update a device from before memory', async () => {
+        const read = server.getRootSnapshot.bind(server);
+        server.getRootSnapshot = async () => ({ ...(await read()), memory: undefined });
+        await open('memory');
+        await vi.waitFor(() =>
+            expect(container.textContent).toContain('Update Clowdy on this device to use this feature')
+        );
+        expect(named<HTMLInputElement>(container, 'input', 'Use memory')!.disabled).toBe(true);
+    });
+
+    it('offers new chats the agents the chosen device has', async () => {
+        const read = server.getAgents.bind(server);
+        server.getAgents = async () => (await read()).filter(agent => agent.id !== 'codex');
+        await act(async () => void (await root.openEnrolledDaemon({ connectionId: 'cloud', machineId: 'm_server' })));
+        await vi.waitFor(() => expect(root.enrolled.get(SERVER)!.agents.length).toBeGreaterThan(0));
+        await open('chat');
+        await press(await control('button', 'Agent'));
+        const offered = [...document.querySelectorAll('[role="option"]')].map(option => option.textContent);
+        expect(offered).toContain('Claude Code');
+        expect(offered).not.toContain('Codex');
+    });
+
+    it.each(['worktrees', 'source-control'] as const)(
+        'starts worktrees of the chosen device from the branch set in %s',
+        async page => {
+            await open(page);
+            await choose('Start from', 'Base branch');
+            await vi.waitFor(async () => expect((await server.getRootSnapshot()).worktreeStart).toBe('base'));
+            expect((await mac.getRootSnapshot()).worktreeStart).not.toBe('base');
+            expect(root.worktreeStart).toBe('checkout');
+        }
+    );
+
+    it('sets the sync of the chosen device', async () => {
+        await open('source-control');
+        await press(await control('input', 'Sync after commit and merge'));
+        await vi.waitFor(async () => expect(await server.getGitAutoSync()).toEqual({ enabled: false }));
+        expect(await mac.getGitAutoSync()).toEqual({ enabled: true });
+    });
+
+    it('sets the roles and limits of the chosen device', async () => {
+        const here = vi.spyOn(mac, 'command');
+        await open('delegation');
+        await press(await control('input', 'Prefer same provider as parent chat'));
+        await vi.waitFor(async () =>
+            expect((await server.getRootSnapshot()).delegation?.preferParentProvider).toBe(true)
+        );
+        expect(here).not.toHaveBeenCalled();
+    });
+
+    it('says that a device from before a setting has to be updated, and keeps its row off', async () => {
+        const old = () => Promise.reject(new TransportError(UPDATE, 400, undefined, { reason: 'unsupported' }));
+        Object.assign(server, { getPowerSettings: old, getDatabaseInfo: old, getGitAutoSync: old });
+        await open('machines');
+        await vi.waitFor(() => expect(container.textContent!.split(UPDATE)).toHaveLength(3));
+        expect(named<HTMLButtonElement>(container, 'button', 'Sleep mode')?.disabled).toBe(true);
+        expect(
+            [...container.querySelectorAll('button')].find(item => item.textContent === 'Compact database')?.disabled
+        ).toBe(true);
+    });
+
+    it('keeps the preferences of this window while the device is offline, and writes to no other one', async () => {
+        const here = vi.spyOn(mac, 'getArchiveRetention');
+        root.ui.setSettingsDaemonId('enrolled:cloud:m_gone');
+        await open('chat');
+        await vi.waitFor(() => expect(container.textContent).toContain('Try again'));
+
+        expect(named(container, 'input', 'Swipe a message to reply')).not.toBeNull();
+        expect(named(container, 'button', 'Delete archived chats')).toBeNull();
+        expect(here).not.toHaveBeenCalled();
+
+        await act(async () => root.ui.showSettingsPage('source-control'));
+        expect(named(container, 'input', 'Smart mode')).not.toBeNull();
+        expect(named(container, 'input', 'Sync after commit and merge')).toBeNull();
+    });
+});

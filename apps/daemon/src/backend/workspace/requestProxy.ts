@@ -6,6 +6,7 @@ import {
     isBackendWorkspaceLiveOperation,
     validateBackendWorkspaceJsonBody,
     WORKSPACE_INCOMPATIBLE_ERROR,
+    workspaceCommandRevision,
 } from '@clowdy/protocol';
 
 import { BackendError } from '../errors';
@@ -175,18 +176,79 @@ export class TunnelRequestProxy {
         const begin = async () => {
             try {
                 let body = request.body;
+                let linkedProjectAdd: { requestId: string; backendId: string; spaceId: string } | undefined;
                 if (kind === 'json') {
                     const read = await readCapped(body, limit, bodyAbort.signal);
                     if (!this.requests.has(requestId)) return;
                     if (read === 'too_large') throw new BackendError('too_large');
-                    const checked =
+                    const checked: ReturnType<typeof validateBackendWorkspaceJsonBody> =
                         read === 'failed'
-                            ? ({ ok: false, reason: 'invalid' } as const)
+                            ? { ok: false, reason: 'invalid' }
                             : validateBackendWorkspaceJsonBody(route.operation, read.text, access.access === 'owner');
                     if (!checked.ok) {
+                        if (route.operation === 'workspace-command') {
+                            const p = this.finish(requestId);
+                            if (p) {
+                                p.download.end();
+                                const code = checked.reason === 'owner_only' ? 'unauthorized' : 'invalid';
+                                const status = checked.reason === 'owner_only' ? 403 : 400;
+                                const message =
+                                    checked.message ??
+                                    (checked.reason === 'owner_only'
+                                        ? 'Only the machine owner can run this command'
+                                        : 'This daemon request body is not supported');
+                                p.resolve(
+                                    Response.json(
+                                        daemonFailureEnvelope(
+                                            code,
+                                            message,
+                                            undefined,
+                                            undefined,
+                                            checked.requestId ?? ''
+                                        ),
+                                        { status }
+                                    )
+                                );
+                            }
+                            return;
+                        }
                         throw checked.reason === 'owner_only'
                             ? new BackendError('forbidden', 'Only the machine owner can run this command')
                             : new BackendError('invalid', 'This daemon request body is not supported');
+                    }
+                    if (route.operation === 'workspace-command') {
+                        const parsedCommand = JSON.parse(checked.canonical) as {
+                            type?: unknown;
+                            requestId?: string;
+                            backend?: { backendId: string; spaceId: string };
+                        };
+                        // The worker of an older device would drop it without saying why.
+                        if ((peer.data.workspaceRevision ?? 0) < workspaceCommandRevision(parsedCommand)) {
+                            const p = this.finish(requestId);
+                            if (p) {
+                                p.download.end();
+                                p.resolve(
+                                    Response.json(
+                                        daemonFailureEnvelope(
+                                            'unavailable',
+                                            'This daemon request body is not supported',
+                                            undefined,
+                                            { reason: 'unsupported' },
+                                            parsedCommand.requestId ?? ''
+                                        ),
+                                        { status: 501 }
+                                    )
+                                );
+                            }
+                            return;
+                        }
+                        if (parsedCommand.type === 'project.add' && parsedCommand.backend) {
+                            linkedProjectAdd = {
+                                requestId: parsedCommand.requestId ?? '',
+                                backendId: parsedCommand.backend.backendId,
+                                spaceId: parsedCommand.backend.spaceId,
+                            };
+                        }
                     }
                     body = new Response(checked.canonical).body;
                 }
@@ -213,6 +275,30 @@ export class TunnelRequestProxy {
                     this.host.isStopped()
                 )
                     return;
+                if (
+                    linkedProjectAdd &&
+                    (access.access !== 'owner' ||
+                        linkedProjectAdd.backendId !== this.host.store.backendId ||
+                        !spaceIds.includes(linkedProjectAdd.spaceId))
+                ) {
+                    const p = this.finish(requestId);
+                    if (p) {
+                        p.download.end();
+                        p.resolve(
+                            Response.json(
+                                daemonFailureEnvelope(
+                                    'unauthorized',
+                                    'This Space is unavailable through the selected backend',
+                                    undefined,
+                                    undefined,
+                                    linkedProjectAdd.requestId
+                                ),
+                                { status: 403 }
+                            )
+                        );
+                    }
+                    return;
+                }
                 if (
                     !this.host.send(peer, {
                         type: 'request',

@@ -21,6 +21,7 @@ import { setFolderSettings } from './projectActions';
 import { isWorkspaceSaved, type WorkspaceFields, workspaceFields, workspacePatch } from './projectView';
 
 import type { FolderGit, FolderId, ProjectId } from '@clowdy/protocol';
+import type { Transport } from '../../../daemon/transport';
 import type { RootStore } from '../../../stores';
 
 // The permalink also works from builds made before the guide reaches the release branch.
@@ -28,6 +29,8 @@ const WORKTREE_SETUP_GUIDE = `${GITHUB_URL}/blob/6bab7bc1442506d1c231813858b3144
 
 export interface FolderWorkspaceDialogProps {
     root: RootStore;
+    /** The device whose folder it is. */
+    transport: Transport;
     projectId: ProjectId;
     folderId: FolderId;
     /** The folder's short name among the project's folders, for the heading. */
@@ -63,7 +66,7 @@ type FolderDraft = ReturnType<typeof createFolderDraft>;
 
 /** Opens the settings of one folder. */
 export function openFolderSettings(props: FolderWorkspaceDialogProps): void {
-    const project = props.root.projectById(props.projectId);
+    const project = props.root.projectsFor(props.transport).find(({ id }) => id === props.projectId);
     const folder = project?.folders.find(folder => folder.id === props.folderId);
     const draft = createFolderDraft({
         folderName: folder?.settings?.name ?? '',
@@ -83,9 +86,9 @@ export function openFolderSettings(props: FolderWorkspaceDialogProps): void {
 
 type FolderTabProps = FolderWorkspaceDialogProps & { draft: FolderDraft };
 
-function FolderWorkspaceForm({ root, projectId, folderId, name, section, draft }: FolderTabProps) {
+function FolderWorkspaceForm({ root, transport, projectId, folderId, name, section, draft }: FolderTabProps) {
     const { modal } = useModalContext();
-    const project = root.projectById(projectId);
+    const project = root.projectsFor(transport).find(({ id }) => id === projectId);
     const naming = section === 'name';
     const folder = project?.folders.find(candidate => candidate.id === folderId);
     const defaultName =
@@ -105,13 +108,13 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, section, draft }
     useEffect(
         () =>
             reaction(
-                () => root.projectById(projectId) !== undefined,
+                () => root.projectsFor(transport).some(({ id }) => id === projectId),
                 present => {
                     if (!present) modal.cancel();
                 },
                 { fireImmediately: true }
             ),
-        [root, projectId, modal]
+        [root, transport, projectId, modal]
     );
 
     // What the repository has, for the placeholder and the note about a branch it lacks. A folder git cannot be asked about shows neither.
@@ -119,19 +122,17 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, section, draft }
         if (naming) return;
         let current = true;
 
-        root.transportFor({ projectId })
-            .getFolderGit(projectId, folderId)
-            .then(
-                answer => {
-                    if (current) setGit(answer);
-                },
-                () => undefined
-            );
+        transport.getFolderGit(projectId, folderId).then(
+            answer => {
+                if (current) setGit(answer);
+            },
+            () => undefined
+        );
 
         return () => {
             current = false;
         };
-    }, [root, projectId, folderId, naming]);
+    }, [transport, projectId, folderId, naming]);
 
     const saved = folder?.settings;
     const pendingChanges = naming ? folderName.trim() !== (saved?.name ?? '') : !isWorkspaceSaved(fields, saved);
@@ -152,6 +153,7 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, section, draft }
 
         const done = await setFolderSettings(
             root,
+            transport,
             { id: projectId },
             { id: folderId },
             naming ? { name: folderName.trim() || null } : workspacePatch(fields)

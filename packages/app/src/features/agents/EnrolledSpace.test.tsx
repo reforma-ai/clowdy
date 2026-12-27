@@ -17,6 +17,7 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
 import { TransportError } from '../../daemon/transport';
 import { PlaceTransportProvider, useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
+import { Shell } from '../../shell/Shell';
 import { ProjectProvider, ProjectUiProvider, RootStore, RootStoreProvider } from '../../stores';
 import { Backends } from '../backends/backendsStore';
 import { fixtureBackends } from '../backends/fixtureBackends';
@@ -34,7 +35,7 @@ import { DraftChat } from './DraftChat';
 import { DraftFolderSelect } from './DraftFolderSelect';
 import { DraftMachineSelect } from './DraftMachineSelect';
 import { Screen } from './Screen';
-import { type EnrolledBindingsData, useEnrolledBindingsData } from './useSpaceBindingsData';
+import { type SpaceBindingsData, useSpaceBindingsData } from './useSpaceBindingsData';
 import { WorktreeCardHeader } from './WorktreeCardHeader';
 import { worktreeKey } from './worktreeCards';
 
@@ -99,7 +100,7 @@ describe('Enrolled machines in one Space', () => {
         vi.restoreAllMocks();
     });
 
-    function createMultiMachineSetup(opts?: { prelinked?: boolean }) {
+    function createMultiMachineSetup(opts?: { prelinked?: boolean; snapshot?: Partial<RootSnapshot> }) {
         const connection: BackendConnection = {
             id: 'team',
             kind: 'remote',
@@ -164,15 +165,18 @@ describe('Enrolled machines in one Space', () => {
         const remoteWrapped = overrideTransport(remoteTransport, {
             isLocal: false,
             getRootSnapshot: async () =>
-                makeRemoteSnapshot({
-                    id: 'prj_remote',
-                    name: 'Remote Site',
-                    folders: [{ id: 'fld_remote', path: '/home/build/site' }],
-                    taskPrefix: 'REM',
-                    settings: {},
-                    createdAt: 100,
-                    position: 0,
-                }),
+                Object.assign(
+                    makeRemoteSnapshot({
+                        id: 'prj_remote',
+                        name: 'Remote Site',
+                        folders: [{ id: 'fld_remote', path: '/home/build/site' }],
+                        taskPrefix: 'REM',
+                        settings: {},
+                        createdAt: 100,
+                        position: 0,
+                    }),
+                    opts?.snapshot
+                ),
         });
 
         const root = new RootStore(localTransport, {
@@ -443,7 +447,7 @@ describe('Enrolled machines in one Space', () => {
         );
 
         expect(container.querySelector('[data-machine-badge]')).toBeNull();
-        expect(container.querySelector('[aria-label="Machine: Build box"]')).not.toBeNull();
+        expect(container.querySelector('[aria-label="Machine: Build box"]'), 'device chip').not.toBeNull();
 
         root.dispose();
     });
@@ -544,55 +548,308 @@ describe('Enrolled machines in one Space', () => {
         }
     });
 
-    it('waits until an enrolled remote card daemonStatus is connected before observing terminals', async () => {
-        const { root, remoteWrapped } = createMultiMachineSetup();
+    it.each([false, true])(
+        'waits for the card device to connect before observing terminals (local: %s)',
+        async isLocal => {
+            const { root, remoteWrapped } = createMultiMachineSetup();
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+            const cardTransport = isLocal ? localTransport : remoteWrapped;
+            const list = vi.spyOn(cardTransport, 'listTerminals');
+            const renderCard = (daemonStatus: 'connecting' | 'connected') =>
+                act(async () =>
+                    reactRoot.render(
+                        <RootStoreProvider value={root}>
+                            <ProjectUiProvider value={ui}>
+                                <ProjectProvider value={root.selectedProject!}>
+                                    <GridList aria-label="Worktrees">
+                                        <WorktreeCardHeader
+                                            card={{
+                                                key: 'remote-main',
+                                                main: true,
+                                                folder: { id: 'fld_remote', path: '/home/build/site' },
+                                                folderName: 'site',
+                                                path: '/home/build/site',
+                                                missing: false,
+                                                pending: false,
+                                                used: true,
+                                                roots: [],
+                                                linkedChats: [],
+                                                daemonId: 'enrolled:team:machine_build',
+                                                isLocal,
+                                                machineName: 'Build box',
+                                                daemonStatus,
+                                                transport: cardTransport,
+                                            }}
+                                            collapsed={false}
+                                            onToggle={() => {}}
+                                            archivedChats={[]}
+                                        />
+                                    </GridList>
+                                </ProjectProvider>
+                            </ProjectUiProvider>
+                        </RootStoreProvider>
+                    )
+                );
+
+            await renderCard('connecting');
+            expect(list).not.toHaveBeenCalled();
+
+            await renderCard('connected');
+            expect(list).toHaveBeenCalledWith(FIXTURE_PROJECT_ID);
+
+            root.dispose();
+        }
+    );
+
+    it('opens folder placement when this computer has no copy of the Space', async () => {
+        const { root, backends, bridge } = createMultiMachineSetup();
+        const started = backends.start(bridge);
+        await started.loaded;
+        await backends.refreshDirectory(backends.connectionOf('team')!);
         await root.load();
-        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
-        const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
-        const list = vi.spyOn(remoteWrapped, 'listTerminals');
-        const renderCard = (daemonStatus: 'connecting' | 'connected') =>
-            act(async () =>
+        runInAction(() => {
+            root.sharedSpaces = [
+                {
+                    connection: backends.connectionOf('team')!,
+                    space: { id: 'space_site', name: 'Remote Site', teamId: 'team_design' },
+                },
+            ];
+        });
+        const project = root.navigationProjects.find(
+            project => root.spaceForUiProject(project.id)?.spaceId === 'space_site'
+        )!;
+        root.selectProject(project.id, { instant: true });
+        const daemonId = 'enrolled:team:machine_build';
+        await vi.waitFor(() =>
+            expect(root.projectBindings(project.id).find(binding => binding.daemonId === daemonId)?.state).toBeDefined()
+        );
+        await root
+            .projectBindings(project.id)
+            .find(binding => binding.daemonId === daemonId)!
+            .state!.load();
+        act(() => root.projectUi(project.id).openDraft([], null, null, null, daemonId));
+        const ObservedScreen = observer(Screen);
+        try {
+            await act(async () =>
                 reactRoot.render(
                     <RootStoreProvider value={root}>
-                        <ProjectUiProvider value={ui}>
-                            <ProjectProvider value={root.selectedProject!}>
-                                <GridList aria-label="Worktrees">
-                                    <WorktreeCardHeader
-                                        card={{
-                                            key: 'remote-main',
-                                            main: true,
-                                            folder: { id: 'fld_remote', path: '/home/build/site' },
-                                            folderName: 'site',
-                                            path: '/home/build/site',
-                                            missing: false,
-                                            pending: false,
-                                            used: true,
-                                            roots: [],
-                                            linkedChats: [],
-                                            daemonId: 'enrolled:team:machine_build',
-                                            isLocal: false,
-                                            machineName: 'Build box',
-                                            daemonStatus,
-                                            transport: remoteWrapped,
-                                        }}
-                                        collapsed={false}
-                                        onToggle={() => {}}
-                                        archivedChats={[]}
-                                    />
-                                </GridList>
-                            </ProjectProvider>
-                        </ProjectUiProvider>
+                        <ObservedScreen />
                     </RootStoreProvider>
                 )
             );
+            await press(container.querySelector('[aria-label="Machine: Build box"]')!);
+            await press(document.querySelector('[role="menuitemradio"][data-key="local"]')!);
+            await vi.waitFor(() => expect(Modal.opened.at(-1)?.windowEl).toBeDefined());
+            expect(Modal.opened.at(-1)!.windowEl!.textContent).toContain(thisComputerName());
+            expect(ensureCalls).toEqual([]);
+        } finally {
+            for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
+            root.dispose();
+            started.stop();
+        }
+    });
 
-        await renderCard('connecting');
-        expect(list).not.toHaveBeenCalled();
+    it('uses the draft device worktree start setting', async () => {
+        await localTransport.command({ type: 'settings.setWorktreeStart', value: 'base' });
+        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup({
+            snapshot: { worktreeStart: 'checkout' },
+        });
+        const repository = await localTransport.getFolderGit(FIXTURE_PROJECT_ID, 'fld_car_rental');
+        vi.spyOn(remoteWrapped, 'getFolderGit').mockResolvedValue(repository);
+        vi.spyOn(remoteWrapped, 'getGitHead').mockResolvedValue({ branch: 'device-branch' });
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('team')!);
+        runInAction(() => {
+            backends.worker = {
+                memberships: [],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+            };
+        });
+        await root.load();
+        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+        const daemonId = 'enrolled:team:machine_build';
+        await vi.waitFor(() =>
+            expect(
+                root.projectBindings(FIXTURE_PROJECT_ID).find(binding => binding.daemonId === daemonId)?.state
+            ).toBeDefined()
+        );
+        await root
+            .projectBindings(FIXTURE_PROJECT_ID)
+            .find(binding => binding.daemonId === daemonId)!
+            .state!.load();
+        expect(root.sessionForTransport(remoteWrapped)?.worktreeStart).toBe('checkout');
+        act(() => root.projectUi(FIXTURE_PROJECT_ID).openDraft([], null, { mode: 'new' }, null, daemonId));
+        const ObservedScreen = observer(Screen);
+        try {
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ObservedScreen />
+                    </RootStoreProvider>
+                )
+            );
+            await vi.waitFor(() =>
+                expect(container.querySelector('[aria-label^="Where it runs:"]')?.getAttribute('aria-label')).toBe(
+                    'Where it runs: New worktree from device-branch'
+                )
+            );
+        } finally {
+            root.dispose();
+        }
+    });
 
-        await renderCard('connected');
-        expect(list).toHaveBeenCalledWith(FIXTURE_PROJECT_ID);
+    it.each(['loading', 'failed'] as const)('keeps another device usable while this computer is %s', async status => {
+        const { root, backends, bridge } = createMultiMachineSetup();
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('team')!);
+        runInAction(() => {
+            backends.worker = {
+                memberships: [],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+            };
+        });
+        await root.load();
+        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+        await vi.waitFor(() => expect(root.enrolled.has('enrolled:team:machine_build')).toBe(true));
+        const local = root.selectedProject!;
+        await local.load();
+        const remote = root.projectBindings(FIXTURE_PROJECT_ID).find(binding => !binding.isLocal)!;
+        await remote.state!.load();
+        act(() => {
+            root.projectUi(FIXTURE_PROJECT_ID).openChat('cht_remote_1');
+            runInAction(() => {
+                local.status = status;
+                local.error = 'Local snapshot failed';
+            });
+        });
+        try {
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <Shell />
+                    </RootStoreProvider>
+                )
+            );
+            await vi.waitFor(() =>
+                expect(container.querySelector('[data-device-section="enrolled:team:machine_build"]')).not.toBeNull()
+            );
+            expect(container.textContent).toContain('Remote deploy check');
+            expect(container.querySelector('[data-device-section="local"]')).toBeNull();
+            expect(root.projectUi(FIXTURE_PROJECT_ID).chatId).toBe('cht_remote_1');
+        } finally {
+            root.dispose();
+        }
+    });
 
-        root.dispose();
+    it.each(['footer', 'menu'] as const)('shows archives of all loaded devices from the %s', async entry => {
+        const { root, backends, bridge } = createMultiMachineSetup();
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('team')!);
+        runInAction(() => {
+            backends.worker = {
+                memberships: [],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+            };
+        });
+        await root.load();
+        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+        const daemonId = 'enrolled:team:machine_build';
+        await vi.waitFor(() =>
+            expect(root.projectBindings(FIXTURE_PROJECT_ID).find(b => b.daemonId === daemonId)?.state).toBeDefined()
+        );
+        const binding = root.projectBindings(FIXTURE_PROJECT_ID).find(b => b.daemonId === daemonId)!;
+        await binding.state!.load();
+        await root.command({ type: 'chat.setArchived', chatId: 'cht_remote_1', archived: true });
+        const ObservedScreen = observer(Screen);
+        try {
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ObservedScreen />
+                    </RootStoreProvider>
+                )
+            );
+            if (entry === 'menu') {
+                await press(buttonNamed(container, m.desktop_conversation_space_menu()));
+                await press(
+                    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+                        item => item.dataset.key === 'archive'
+                    )!
+                );
+            } else {
+                await press(container.querySelector('[data-archived-chats-trigger]')!);
+            }
+            const row = () =>
+                document.querySelector<HTMLElement>('[aria-label="Archived chats"] [data-key="cht_remote_1"]');
+            await vi.waitFor(() => expect(row()).not.toBeNull());
+            await press(row()!);
+            await vi.waitFor(() => expect(root.projectUi(FIXTURE_PROJECT_ID).chatId).toBe('cht_remote_1'));
+            expect(binding.state!.chats.get('cht_remote_1')?.archivedAt).toBeUndefined();
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it.each([false, true])('shows folder setup on a device while cloning: %s', async cloning => {
+        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('team')!);
+        runInAction(() => {
+            backends.worker = {
+                memberships: [],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+            };
+        });
+        await root.load();
+        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+        const daemonId = 'enrolled:team:machine_build';
+        await vi.waitFor(() =>
+            expect(root.projectBindings(FIXTURE_PROJECT_ID).find(b => b.daemonId === daemonId)?.state).toBeDefined()
+        );
+        const binding = root.projectBindings(FIXTURE_PROJECT_ID).find(b => b.daemonId === daemonId)!;
+        await binding.state!.load();
+        const info = {
+            projectId: binding.project.id,
+            chats: 1,
+            tasks: 0,
+            activeRuns: 0,
+            folders: [
+                {
+                    folderId: 'fld_remote',
+                    exists: false,
+                    chats: 1,
+                    setup: { cloneUrl: 'https://example.com/site.git', ...(cloning && { cloning: true as const }) },
+                },
+            ],
+        };
+        vi.spyOn(remoteWrapped, 'getProjectsInfo').mockResolvedValue([info]);
+        await projectsInfoOf(remoteWrapped).refreshProject(binding.project.id);
+        const ui = root.projectUi(FIXTURE_PROJECT_ID);
+        try {
+            for (const layout of ['worktree', 'folder', 'simple'] as const) {
+                act(() => ui.setChatListLayout(layout));
+                await act(async () =>
+                    reactRoot.render(
+                        <RootStoreProvider value={root}>
+                            <AgentList
+                                selection={{ draft: false, chat: undefined, run: undefined }}
+                                isCovered={false}
+                                bindings={root.projectBindings(FIXTURE_PROJECT_ID)}
+                                dataOf={id => ({ info: id === daemonId ? info : undefined, missing: new Set() })}
+                            />
+                        </RootStoreProvider>
+                    )
+                );
+                const device = container.querySelector(`[data-device-section="${daemonId}"]`)!;
+                expect(
+                    device.querySelector(layout === 'simple' ? '[data-key^="@setup:"]' : '[data-setup]')
+                ).not.toBeNull();
+            }
+        } finally {
+            root.dispose();
+        }
     });
 
     it('groups sidebar devices under muted headers in desktop multi-machine and single-device web modes without card badges', async () => {
@@ -633,8 +890,6 @@ describe('Enrolled machines in one Space', () => {
                                 <PlaceTransportProvider value={localTransport}>
                                     <AgentList
                                         selection={{ chat: undefined, run: undefined, draft: false }}
-                                        chats={[...spaceProject.chats.values()]}
-                                        missing={new Set()}
                                         isCovered={false}
                                         bindings={bindings}
                                     />
@@ -767,8 +1022,6 @@ describe('Enrolled machines in one Space', () => {
                                 <PlaceTransportProvider value={localTransport}>
                                     <AgentList
                                         selection={{ chat: undefined, run: undefined, draft: false }}
-                                        chats={[...spaceProject.chats.values()]}
-                                        missing={new Set()}
                                         isCovered={false}
                                         bindings={localOnlyBindings}
                                     />
@@ -850,8 +1103,6 @@ describe('Enrolled machines in one Space', () => {
                                 <PlaceTransportProvider value={webBinding.transport}>
                                     <AgentList
                                         selection={{ chat: undefined, run: undefined, draft: false }}
-                                        chats={[...webBinding.state!.chats.values()]}
-                                        missing={new Set()}
                                         isCovered={false}
                                         bindings={bindings}
                                     />
@@ -1056,7 +1307,7 @@ describe('Enrolled machines in one Space', () => {
         root.dispose();
     });
 
-    it('useEnrolledBindingsData shares ProjectsInfoStore with useFolderGit and refreshes infoByDaemon on onFolderGitRefresh', async () => {
+    it('useSpaceBindingsData shares ProjectsInfoStore with useFolderGit and refreshes infoByDaemon on onFolderGitRefresh', async () => {
         const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
         try {
             await backends.start(bridge).loaded;
@@ -1084,10 +1335,10 @@ describe('Enrolled machines in one Space', () => {
                 },
             ]);
 
-            let latestData: EnrolledBindingsData | undefined;
+            let latestData: SpaceBindingsData | undefined;
             function Probe() {
                 const bindings = root.projectBindings(FIXTURE_PROJECT_ID);
-                latestData = useEnrolledBindingsData(root, bindings, false, true);
+                latestData = useSpaceBindingsData(root, bindings, false, true);
                 const git = useFolderGit('prj_remote', 'fld_remote');
                 return (
                     <div>
@@ -1127,11 +1378,31 @@ describe('Enrolled machines in one Space', () => {
                 projectsInfoOf(remoteWrapped).get('prj_remote')
             );
 
+            vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+            // Re-mount with the timer controlled, without a Git event or window focus.
+            await act(async () => reactRoot.render(null));
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <PlaceTransportProvider value={remoteWrapped}>
+                            <Probe />
+                        </PlaceTransportProvider>
+                    </RootStoreProvider>
+                )
+            );
+            remoteBranch = 'feat/polled-branch';
+            await act(async () => {
+                vi.advanceTimersByTime(60_000);
+            });
+            expect(container.querySelector('[data-daemon-branch]')?.textContent).toBe('feat/polled-branch');
+            vi.useRealTimers();
+
             // Identical answer on focus preserves infoByDaemon Map identity.
             const infoMapBeforeFocus = latestData?.infoByDaemon;
             await act(async () => void window.dispatchEvent(new Event('focus')));
             expect(latestData?.infoByDaemon).toBe(infoMapBeforeFocus);
         } finally {
+            vi.useRealTimers();
             root.dispose();
         }
     });
@@ -1193,7 +1464,9 @@ describe('Enrolled machines in one Space', () => {
             expect.objectContaining({ method: 'POST', path: '/v1/machines/machine_build/spaces' })
         );
 
-        await addFolders(root, createdRemoteProject, ['/srv/gpu-data']);
+        await addFolders(root, root.daemons.transportOf('enrolled:team:machine_build'), createdRemoteProject, [
+            '/srv/gpu-data',
+        ]);
         expect(commandSpy).toHaveBeenCalledWith({
             type: 'project.update',
             projectId: 'prj_remote_new',
@@ -1239,7 +1512,7 @@ describe('Enrolled machines in one Space', () => {
                         choices={[
                             {
                                 daemonId: 'local',
-                                name: 'This computer',
+                                name: thisComputerName(),
                                 isLocal: true,
                                 online: true,
                                 linked: true,
@@ -1270,7 +1543,6 @@ describe('Enrolled machines in one Space', () => {
                         selectedId="f_git"
                         missing={new Set()}
                         remoteNoGitIds={new Set(['f_notes'])}
-                        isRemoteMachine
                         onPick={onPickFolder}
                     />
                 </>
@@ -1283,7 +1555,7 @@ describe('Enrolled machines in one Space', () => {
 
         const folderTrigger = host.querySelector('[aria-label="Folder: app"]') as HTMLButtonElement;
         act(() => folderTrigger.click());
-        expect(document.body.textContent).toContain('No git remote, runs on this computer only');
+        expect(document.body.textContent).toContain(m.desktop_conversation_folder_no_git_remote());
 
         act(() => uiRoot.unmount());
         host.remove();
@@ -1536,8 +1808,6 @@ describe('Enrolled machines in one Space', () => {
                             <PlaceTransportProvider value={localTransport}>
                                 <AgentList
                                     selection={{ chat: undefined, run: undefined, draft: false }}
-                                    chats={[...spaceProject.chats.values()]}
-                                    missing={new Set()}
                                     isCovered={false}
                                     bindings={bindings}
                                     machineChoices={machineChoices}
@@ -2080,11 +2350,7 @@ describe('Enrolled machines in one Space', () => {
                 });
                 await press(buttonNamed(editor, m.common_retry()));
             } else {
-                await press(buttonNamed(container, m.desktop_conversation_set_up_git()));
-                expect(root.ui.settingsOpen).toBe(true);
-                expect(root.ui.settingsPage).toBe('source-control');
-                expect(root.ui.settingsDaemonId).toBe('enrolled:team:machine_build');
-                await press(buttonNamed(container, m.web_try_again()));
+                await press(buttonNamed(container, m.desktop_retry()));
                 await vi.waitFor(() => expect(attempts).toBe(2));
             }
             await vi.waitFor(() =>
@@ -2195,6 +2461,82 @@ describe('Enrolled machines in one Space', () => {
         }
     });
 
+    it('keeps an existing non-git folder across devices and lists the selected device folders', async () => {
+        const localData = createFixtureData();
+        localData.projects
+            .find(project => project.id === FIXTURE_PROJECT_ID)!
+            .folders.push({ id: 'local_notes', path: '/Users/dev/notes' });
+        localTransport = new FixtureTransport({ data: localData });
+        const { root, backends, bridge } = createMultiMachineSetup();
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('team')!);
+        runInAction(() => {
+            backends.worker = {
+                memberships: [],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+            };
+        });
+        await root.load();
+        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+        const daemonId = 'enrolled:team:machine_build';
+        await vi.waitFor(() =>
+            expect(root.projectBindings(FIXTURE_PROJECT_ID).find(b => b.daemonId === daemonId)?.state).toBeDefined()
+        );
+        const binding = root.projectBindings(FIXTURE_PROJECT_ID).find(b => b.daemonId === daemonId)!;
+        await binding.state!.load();
+        await root.command({
+            type: 'project.update',
+            projectId: 'prj_remote',
+            folders: [{ id: 'fld_remote' }, { path: '/home/build/notes' }, { path: '/home/build/device-only' }],
+        });
+        const remoteNotes = binding.state!.project.folders.find(folder => folder.path.endsWith('/notes'))!;
+        const ui = root.projectUi(FIXTURE_PROJECT_ID);
+        act(() => ui.openDraft([], 'local_notes'));
+        const ObservedScreen = observer(Screen);
+        try {
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ObservedScreen />
+                    </RootStoreProvider>
+                )
+            );
+            await press(container.querySelector('[aria-label="Machine: This Mac"]')!);
+            await press(document.querySelector(`[role="menuitemradio"][data-key="${daemonId}"]`)!);
+            await vi.waitFor(() =>
+                expect({ device: ui.draftDaemonId, folder: ui.draftFolderId }).toEqual({
+                    device: daemonId,
+                    folder: remoteNotes.id,
+                })
+            );
+            expect(ensureCalls).toEqual([]);
+            expect(container.querySelector('[aria-label="Folder: notes"]'), 'folder chip').not.toBeNull();
+            await press(container.querySelector('[aria-label="Folder: notes"]')!);
+            expect(
+                document
+                    .querySelector('[role="menuitemradio"][data-key="' + remoteNotes.id + '"]')
+                    ?.getAttribute('aria-disabled')
+            ).not.toBe('true');
+            expect(document.body.textContent).toContain('device-only');
+            await press(container.querySelector('[aria-label="Folder: notes"]')!);
+            expect(container.querySelector('[aria-label="Machine: Build box"]'), 'device chip').not.toBeNull();
+            await press(container.querySelector('[aria-label="Machine: Build box"]')!);
+            expect(
+                [...document.querySelectorAll('[role="menuitemradio"]')].map(item => item.getAttribute('data-key')),
+                'local choice'
+            ).toContain('local');
+            await press(document.querySelector('[role="menuitemradio"][data-key="local"]')!);
+            await vi.waitFor(() =>
+                expect({ device: ui.draftDaemonId, folder: ui.draftFolderId }).toEqual({
+                    device: root.daemons.primaryId,
+                    folder: 'local_notes',
+                })
+            );
+        } finally {
+            root.dispose();
+        }
+    });
+
     it('settles transferred draft files after navigating away and preserves restored attachments across rapid device switches', async () => {
         const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
         let resolveFetch!: (blob: Blob) => void;
@@ -2295,7 +2637,7 @@ describe('Enrolled machines in one Space', () => {
                     el.textContent?.includes('This Mac')
                 ) as HTMLElement
             );
-            await vi.waitFor(() => expect(ui.draftDaemonId).toBeNull());
+            await vi.waitFor(() => expect(ui.draftDaemonId).toBe(root.daemons.primaryId));
             await act(async () => {
                 ui.openChat('cht_remote_1');
             });
@@ -2394,7 +2736,7 @@ describe('Enrolled machines in one Space', () => {
             await vi.waitFor(() => {
                 expect(container.querySelector('[aria-label="Machine: This Mac"]')).not.toBeNull();
             });
-            expect(root.ui.forProject(FIXTURE_PROJECT_ID).draftDaemonId).toBeNull();
+            expect(root.ui.forProject(FIXTURE_PROJECT_ID).draftDaemonId).toBe(root.daemons.primaryId);
 
             // A late failure from the abandoned background ensure must not surface an error banner
             await act(async () => {
@@ -2626,7 +2968,7 @@ describe('Enrolled machines in one Space', () => {
 
             // Retry must retry `docs` specifically, not skip because `app` is already cloned
             const tryAgainBtn = [...container.querySelectorAll('button')].find(
-                b => b.textContent === m.web_try_again()
+                b => b.textContent === m.desktop_retry()
             )!;
             await press(tryAgainBtn);
             await vi.waitFor(() =>
@@ -2938,8 +3280,6 @@ describe('Enrolled machines in one Space', () => {
                                     <PlaceTransportProvider value={localBase}>
                                         <AgentList
                                             selection={{ chat: undefined, run: undefined, draft: false }}
-                                            chats={[...spaceProject.chats.values()]}
-                                            missing={new Set()}
                                             isCovered={false}
                                             bindings={root.projectBindings(FIXTURE_PROJECT_ID)}
                                         />
@@ -3026,6 +3366,22 @@ describe('Enrolled machines in one Space', () => {
                 )
             );
 
+            await act(async () => {
+                ui.openChat(remoteChatId);
+                runInAction(() => {
+                    remoteBinding!.state!.status = 'failed';
+                    remoteBinding!.state!.error = 'Snapshot denied';
+                });
+            });
+            expect(container.textContent).toContain('Snapshot denied');
+            expect(container.textContent).not.toContain(m.desktop_conversation_this_remote_machine_is_offline());
+            await act(async () => {
+                runInAction(() => {
+                    remoteBinding!.state!.status = 'ready';
+                });
+                ui.openDraft([], null, null, null, daemonId);
+            });
+
             // Remote machine goes offline while New chat targets it: DraftChat and machine switcher stay available.
             await act(async () => root.applyWorkspaceStatus({ daemonId, status: 'offline', error: 'Connection lost' }));
 
@@ -3041,7 +3397,7 @@ describe('Enrolled machines in one Space', () => {
 
             // Switching to an existing chat on that offline machine still shows the offline screen.
             await act(async () => ui.openChat(remoteChatId));
-            expect(container.textContent).toContain(m.desktop_conversation_this_remote_machine_is_offline());
+            expect(container.textContent).toContain(m.desktop_conversation_device_offline({ name: 'Build box' }));
 
             // Switching back to the offline draft and closing it from the sidebar removes it locally with no error toast.
             await act(async () => ui.openDraft([], null, null, null, daemonId));
@@ -3066,7 +3422,7 @@ describe('Enrolled machines in one Space', () => {
             );
             expect(localOption).toBeDefined();
             await press(localOption);
-            expect(ui.draftDaemonId).toBeNull();
+            expect(ui.draftDaemonId).toBe(root.daemons.primaryId);
             expect(container.querySelector('button[aria-label^="Machine: "]')?.textContent).toContain(
                 thisComputerName()
             );

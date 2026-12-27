@@ -53,6 +53,8 @@ export type BackendTaskUpdate =
 
 export type EventData =
     | { type: 'project.upserted'; project: Project; statuses: TaskStatus[] }
+    /** The project (the event's `projectId`) gained, changed, or lost its backend Space link. */
+    | { type: 'project.spaceLink.changed'; link: WorkerBackendLink | null }
     /** The project (the event's `projectId`) and everything in it is gone from the daemon; its folder is untouched. */
     | { type: 'project.deleted' }
     | { type: 'settings.worktreeStart.changed'; value: WorktreeStart }

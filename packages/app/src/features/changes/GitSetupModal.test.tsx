@@ -196,7 +196,16 @@ describe('GitSetupModal & spaceClones recovery', () => {
             status: 'connected' as const,
             ssh: false,
         };
-        const setup = new SpaceFolderSetup(missingRoot, connection as never, 'b_1', 's_1', 'Clowdy');
+        const setup = new SpaceFolderSetup(
+            missingRoot,
+            connection as never,
+            'b_1',
+            's_1',
+            'Clowdy',
+            undefined,
+            missingRoot.daemons.primaryId,
+            missingTransport
+        );
         const entry: SpaceFolderEntry = {
             name: 'clowdy',
             setup,

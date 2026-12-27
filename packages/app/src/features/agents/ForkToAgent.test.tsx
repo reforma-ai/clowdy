@@ -28,7 +28,8 @@ vi.mock('../../stream/Markdown', () => ({ Markdown: ({ text }: { text: string })
  * first message is sent. The test build has no MobX observer plugin, so the screen is drawn again by hand after a change, as the observer does in the app.
  */
 
-const draftKey = () => `${newChatDraftKey(FIXTURE_PROJECT_ID)}:${ui().newChatDrafts.findPlace(null, null)?.id ?? ''}`;
+const draftKey = () =>
+    `${newChatDraftKey(FIXTURE_PROJECT_ID)}:${ui().draftId ?? ui().newChatDrafts.findPlace(null, null, store.daemons.primaryId)?.id ?? ''}`;
 
 const memoryStorage = (): KeyValueStorage => {
     const data: Record<string, string> = {};

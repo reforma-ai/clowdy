@@ -174,6 +174,12 @@ If the last health check refuses, the existing release and service stay in place
 
 The unit is rewritten at every install and upgrade, so keep your own settings in `~/.config/clowdy/server.env` (mode 0600, created by the installer), one `KEY=value` per line, read at every start. Examples: `CLOWDY_ENGINE=claude`, `CLOWDY_DATA_DIR=/srv/clowdy/data`, `PATH=...`, an API key an agent needs. The variables are the daemon's (see `apps/daemon/AGENTS.md`, Environment). Restart the service after a change.
 
+### Device browser preview
+
+On a Linux device, install Chromium or Chromium Headless Shell and make sure it can run under the account that runs the daemon with Chromium's sandbox enabled. Set `CLOWDY_HOSTED_BROWSER` in `~/.config/clowdy/server.env` to the executable's absolute path, then restart the service. Use a daemon and client from a build that includes the device browser preview. The Web client also needs a backend that supports the preview workspace operation.
+
+As the machine owner, open **Browser** on a worktree served by that device and enter a URL. The hosted tab opens `localhost` on the Linux device. It supports navigation, clicks and scrolling in a temporary profile, which is discarded when the viewer closes. Text entry inside the page, saved tabs and agent actions are outside this preview.
+
 ## Agents on the server
 
 With the app connected to this host (Settings > Connections), Settings > Providers lists the agents found on the host and works on them there: Install, Update and Sign in run on the host, as the account that runs the service. What the host needs for each button:

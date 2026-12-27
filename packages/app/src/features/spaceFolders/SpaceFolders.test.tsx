@@ -6,6 +6,7 @@ import { Modal } from '@clowdy/components/Modal';
 import * as m from '@clowdy/i18n/messages';
 import { DIFFERENT_REPOSITORY } from '@clowdy/protocol';
 import { Window as HappyWindow } from 'happy-dom';
+import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -23,6 +24,7 @@ import { CLOUD_IN, mockBackends, ok, refused } from '../backends/testing';
 import { projectsInfoOf } from '../openWith/projectsInfoStore';
 import { press } from '../remote/testing';
 import { SpaceFoldersEditor } from '../settings/projects/SpaceFoldersEditor';
+import { SpaceFolderSetup } from './SpaceFolderSetup';
 import { placementFailure } from './SpaceFolders';
 import { SpaceClones } from './spaceClones';
 
@@ -34,6 +36,10 @@ import type {
     WorkerSpaceFolderPlaceRequest,
 } from '@clowdy/protocol';
 import type { Editor } from '@tiptap/core';
+
+vi.mock('../agents/AgentList', async importOriginal => ({
+    AgentList: observer((await importOriginal<typeof import('../agents/AgentList')>()).AgentList),
+}));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let container: HTMLDivElement;
@@ -828,3 +834,21 @@ it('moves a folder to an alias through the real daemon and shows one canonical p
         }
     }
 }, 30_000);
+
+it('stops setup when this computer is no longer connected in the registry', async () => {
+    const { transport, connection } = await open();
+    const setup = new SpaceFolderSetup(
+        root,
+        connection,
+        connection.backendId!,
+        's1',
+        'Opened Space',
+        undefined,
+        root.daemons.primaryId,
+        transport
+    );
+    expect(setup.isCurrent()).toBe(true);
+    root.daemons.entryOf(root.daemons.primaryId)!.status = 'offline';
+    expect(setup.isCurrent()).toBe(false);
+    setup.dispose();
+});

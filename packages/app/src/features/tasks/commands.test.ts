@@ -1,12 +1,13 @@
 import { docMentions } from '@clowdy/components/RichInput';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { RootStore } from '../../stores/RootStore';
 import { messageOf } from '../chats/composerDrafts';
 import { copyWithToast, sendCommand, sendEach, startTask, taskDraftDoc } from './commands';
 
 import type { CommandResult, Task } from '@clowdy/protocol';
 import type { CommandInput } from '../../daemon/transport';
-import type { ProjectState, ProjectUi, RootStore } from '../../stores';
+import type { ProjectState, ProjectUi } from '../../stores';
 
 const toasts = vi.hoisted(() => ({
     error: vi.fn<(options: { message: string }) => void>(),
@@ -119,7 +120,7 @@ describe('startTask', () => {
     const project = { tasks: new Map([[task.id, task]]) } as unknown as ProjectState;
 
     it('opens the new-chat page for the task in a new worktree, and sends nothing', () => {
-        const ui = { openTaskDraft: vi.fn() } as unknown as ProjectUi;
+        const ui = { newChatDrafts: { drafts: [] }, openTaskDraft: vi.fn() } as unknown as ProjectUi;
 
         expect(startTask(project, ui, 't-1')).toBe(true);
         expect(ui.openTaskDraft).toHaveBeenCalledExactlyOnceWith('t-1', taskDraftDoc(task), { mode: 'new' });
@@ -133,7 +134,7 @@ describe('startTask', () => {
             tasks: new Map([[task.id, task]]),
             source: { supports: () => true, whyNot: () => undefined },
         } as unknown as ProjectState;
-        const ui = { openTaskDraft: vi.fn() } as unknown as ProjectUi;
+        const ui = { newChatDrafts: { drafts: [] }, openTaskDraft: vi.fn() } as unknown as ProjectUi;
 
         expect(startTask(linked, ui, 't-1')).toBe(false);
         expect(ui.openTaskDraft).not.toHaveBeenCalled();
@@ -150,11 +151,14 @@ describe('startTask', () => {
             tasks: new Map([[task.id, task]]),
             source: { target: { backendId: 'backend_team', spaceId: 'space_site' }, supports: () => true },
         } as unknown as ProjectState;
-        const ui = { openTaskDraft: vi.fn() } as unknown as ProjectUi;
-        const ensureEnrolledSpace = vi.fn().mockResolvedValue(undefined);
+        const ui = { newChatDrafts: { drafts: [] }, openTaskDraft: vi.fn() } as unknown as ProjectUi;
+        const ensureSpaceMachine = vi.fn().mockResolvedValue(undefined);
         const mockRoot = {
             backends: { connections: [{ backendId: 'backend_team', user: { id: 'u1', name: 'Max' } }] },
+            spaceForUiProject: () => undefined,
+            preferredSpaceMachine: RootStore.prototype.preferredSpaceMachine,
             spaceMachineChoices: () => [
+                { daemonId: 'local', isLocal: true, online: true, status: 'connected', linked: false },
                 {
                     daemonId: 'enrolled:team:m1',
                     isLocal: false,
@@ -166,7 +170,7 @@ describe('startTask', () => {
                     spaceId: 'space_site',
                 },
             ],
-            ensureEnrolledSpace,
+            ensureSpaceMachine,
         } as unknown as Parameters<typeof startTask>[3];
 
         expect(startTask(remoteOnly, ui, 't-1', mockRoot)).toBe(true);
@@ -176,16 +180,11 @@ describe('startTask', () => {
             { mode: 'new' },
             'enrolled:team:m1'
         );
-        expect(ensureEnrolledSpace).toHaveBeenCalledWith({
-            connectionId: 'team',
-            machineId: 'm1',
-            backendId: 'backend_team',
-            spaceId: 'space_site',
-        });
+        expect(ensureSpaceMachine).toHaveBeenCalledWith('["team","space_site"]', 'enrolled:team:m1', undefined);
     });
 
     it('passes the resolved git folder ID when starting a task on an unprovisioned remote machine', () => {
-        const ensureEnrolledSpace = vi.fn().mockResolvedValue(undefined);
+        const ensureSpaceMachine = vi.fn().mockResolvedValue(undefined);
         const foldersMap = new Map([
             ['bf_docs', { id: 'bf_docs', name: 'docs', git: null }],
             ['bf_api', { id: 'bf_api', name: 'api', git: { url: 'git@github.com:acme/api.git' } }],
@@ -207,9 +206,11 @@ describe('startTask', () => {
                 supports: () => true,
             },
         } as unknown as ProjectState;
-        const ui = { openTaskDraft: vi.fn() } as unknown as ProjectUi;
+        const ui = { newChatDrafts: { drafts: [] }, openTaskDraft: vi.fn() } as unknown as ProjectUi;
         const mockRoot = {
             backends: { connections: [{ backendId: 'backend_team', user: { id: 'u1', name: 'Max' } }] },
+            spaceForUiProject: () => undefined,
+            preferredSpaceMachine: RootStore.prototype.preferredSpaceMachine,
             spaceMachineChoices: () => [
                 {
                     daemonId: 'enrolled:team:m1',
@@ -222,17 +223,11 @@ describe('startTask', () => {
                     spaceId: 'space_site',
                 },
             ],
-            ensureEnrolledSpace,
+            ensureSpaceMachine,
         } as unknown as Parameters<typeof startTask>[3];
 
         expect(startTask(multiFolderProject, ui, 't-1', mockRoot)).toBe(true);
-        expect(ensureEnrolledSpace).toHaveBeenCalledWith({
-            connectionId: 'team',
-            machineId: 'm1',
-            backendId: 'backend_team',
-            spaceId: 'space_site',
-            folderIds: ['bf_api'],
-        });
+        expect(ensureSpaceMachine).toHaveBeenCalledWith('p1', 'enrolled:team:m1', ['bf_api']);
     });
 
     it('skips an offline bound proxy machine and picks a connected machine for backend-only Spaces', () => {
@@ -243,9 +238,11 @@ describe('startTask', () => {
             tasks: new Map([[task.id, task]]),
             source: { target: { backendId: 'backend_team', spaceId: 'space_site' }, supports: () => true },
         } as unknown as ProjectState;
-        const ui = { openTaskDraft: vi.fn() } as unknown as ProjectUi;
+        const ui = { newChatDrafts: { drafts: [] }, openTaskDraft: vi.fn() } as unknown as ProjectUi;
         const mockRoot = {
             backends: { connections: [{ backendId: 'backend_team', user: { id: 'u1', name: 'Max' } }] },
+            spaceForUiProject: () => undefined,
+            preferredSpaceMachine: RootStore.prototype.preferredSpaceMachine,
             spaceMachineChoices: () => [
                 {
                     daemonId: 'enrolled:team:m_offline',
@@ -269,7 +266,7 @@ describe('startTask', () => {
                     spaceId: 'space_site',
                 },
             ],
-            ensureEnrolledSpace: vi.fn().mockResolvedValue(undefined),
+            ensureSpaceMachine: vi.fn().mockResolvedValue(undefined),
         } as unknown as Parameters<typeof startTask>[3];
 
         expect(startTask(remoteOnly, ui, 't-1', mockRoot)).toBe(true);
@@ -282,7 +279,7 @@ describe('startTask', () => {
     });
 
     it('opens nothing for a task the project does not have', () => {
-        const ui = { openTaskDraft: vi.fn() } as unknown as ProjectUi;
+        const ui = { newChatDrafts: { drafts: [] }, openTaskDraft: vi.fn() } as unknown as ProjectUi;
 
         expect(startTask(project, ui, 't-404')).toBe(false);
         expect(ui.openTaskDraft).not.toHaveBeenCalled();

@@ -16,14 +16,11 @@ function flush(): void {
     for (const { notification, root } of pending.splice(0)) {
         if (notificationPreferences.scope === 'none') continue;
         if (notification.body === 'Chat replied' && !notificationPreferences.intermediateReply) continue;
-        const uiProjectId =
-            typeof root.uiProjectIdFor === 'function'
-                ? root.uiProjectIdFor(notification.projectId)
-                : notification.projectId;
+        const uiProjectId = root.uiProjectIdFor(notification.projectId);
         const project =
             root.projects.find(candidate => candidate.id === notification.projectId) ??
             root.navigationProjects?.find(candidate => candidate.id === uiProjectId) ??
-            root.projectState?.(notification.projectId)?.project;
+            root.projectState(notification.projectId)?.project;
         // Older shells can report a failure without the event kind.
         const kind =
             notification.kind ??

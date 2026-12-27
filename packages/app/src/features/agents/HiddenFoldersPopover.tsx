@@ -19,7 +19,7 @@ import { DeviceIcon } from '../backends/DeviceIcon';
 import { ChatIcon, ChatStatus } from './ChatIcon';
 import { chatListPreferences } from './chatListPreferences';
 import styles from './HiddenFoldersPopover.module.css';
-import { collectHiddenFolders, type HiddenDeviceSection } from './hiddenFoldersView';
+import { collectHiddenFolders, type HiddenDeviceSection, showsDeviceHeader } from './hiddenFoldersView';
 
 const FOLDER_PREFIX = '@hidden-folder:';
 const CHAT_PREFIX = '@hidden-chat:';
@@ -33,9 +33,8 @@ export const HiddenFoldersButton = observer(function HiddenFoldersButton() {
     const triggerRef = useRef<HTMLButtonElement>(null);
     const [isOpen, setIsOpen] = useState(false);
 
-    const bindings = typeof root.projectBindings === 'function' ? root.projectBindings(spaceProject.id) : undefined;
-    const machineChoices =
-        typeof root.spaceMachineChoices === 'function' ? root.spaceMachineChoices(spaceProject.id) : undefined;
+    const bindings = root.projectBindings(spaceProject.id);
+    const machineChoices = root.spaceMachineChoices(spaceProject.id);
 
     const { sections, activityTone, activityLive, totalFolders } = collectHiddenFolders({
         root,
@@ -122,8 +121,6 @@ const HiddenFoldersList = observer(function HiddenFoldersList({
     const root = useRootStore();
     const spaceProject = useProjectState();
     const ui = useProjectUi();
-    const showDeviceHeaders =
-        Boolean(root.cloudOnly) || sections.length > 1 || sections.some(section => !section.isLocal);
     const showWorkProgress = chatListPreferences.showWorkProgress;
 
     const folderEntryId = (daemonId: string, folderId: string) =>
@@ -150,7 +147,7 @@ const HiddenFoldersList = observer(function HiddenFoldersList({
             ui.openCheckout({
                 folder: item.folder,
                 title: item.name,
-                daemonId: section.isLocal ? null : section.daemonId,
+                daemonId: section.daemonId,
             });
             onClose();
             return;
@@ -217,7 +214,7 @@ const HiddenFoldersList = observer(function HiddenFoldersList({
                 onAction={key => handleAction(String(key))}
             >
                 {sections.map(section => {
-                    if (!showDeviceHeaders) return renderFolderRows(section);
+                    if (!showsDeviceHeader(root.cloudOnly, section)) return renderFolderRows(section);
                     return (
                         <GridListSection
                             key={`@hidden-device:${section.daemonId}`}

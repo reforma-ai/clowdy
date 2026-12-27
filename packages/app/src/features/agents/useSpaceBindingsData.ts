@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { projectsInfoOf } from '../openWith/projectsInfoStore';
 import { onFolderGitRefresh } from '../openWith/useFolderGit';
+import { isFolderMissing } from '../settings/projects/projectView';
 import { onTidyFinished } from '../worktrees/confirmTidyWorktrees';
 import { worktreeCache } from '../worktrees/worktreeCache';
 import {
@@ -10,29 +11,56 @@ import {
     retainSettledTokens,
     sameReadyTokens,
     unsettledWorkspaceIds,
-} from './useSidebarWorktrees';
+} from './workspaceReadiness';
 
 import type { FolderWorktrees, ProjectInfo } from '@clowdy/protocol';
 import type { DaemonProjectBinding, RootStore } from '../../stores/RootStore';
 
-export interface EnrolledBindingsData {
+export interface SpaceBindingData {
+    worktrees?: readonly FolderWorktrees[];
+    unsettledWorkspaces?: ReadonlySet<string>;
+    info?: ProjectInfo;
+    missing: ReadonlySet<string>;
+}
+
+export const EMPTY_BINDING_DATA: SpaceBindingData = { missing: new Set() };
+
+export interface SpaceBindingsData {
     worktreesByDaemon: ReadonlyMap<string, readonly FolderWorktrees[]>;
     unsettledByDaemon: ReadonlyMap<string, ReadonlySet<string>>;
     infoByDaemon: ReadonlyMap<string, ProjectInfo>;
+    missingByDaemon: ReadonlyMap<string, ReadonlySet<string>>;
+    dataOf: (daemonId: string) => SpaceBindingData;
+}
+
+const sameEntries = <T>(a: ReadonlyMap<string, T>, b: ReadonlyMap<string, T>) =>
+    a.size === b.size && [...a].every(([id, value]) => b.get(id) === value);
+
+/**
+ * Publishes the answers of the daemons when they changed. React may draw once more even for a state that stays the same, so an answer
+ * that brings nothing new does not reach it.
+ */
+function publisher<T>(publish: (update: (current: ReadonlyMap<string, T>) => ReadonlyMap<string, T>) => void) {
+    let shown: ReadonlyMap<string, T> | undefined;
+    return (next: ReadonlyMap<string, T>) => {
+        if (shown && sameEntries(shown, next)) return;
+        shown = next;
+        publish(current => (sameEntries(current, next) ? current : next));
+    };
 }
 
 /**
- * Reads sidebar worktrees and folder info (`ProjectInfo`) for every connected enrolled peer binding in a Space.
- * Keeps a constant hook signature regardless of how many enrolled machines are online.
+ * Reads sidebar worktrees and folder info (`ProjectInfo`) for every daemon binding in a Space.
+ * Keeps a constant hook signature regardless of how many devices are online.
  */
-export function useEnrolledBindingsData(
+export function useSpaceBindingsData(
     root: RootStore,
     bindings: readonly DaemonProjectBinding[],
     worktreesEnabled: boolean,
     infoEnabled = true
-): EnrolledBindingsData {
-    const enrolled = bindings.filter(binding => !binding.isLocal && binding.state);
-    const key = enrolled
+): SpaceBindingsData {
+    const scopedBindings = bindings.filter(binding => binding.state && !binding.state.backendOnly);
+    const key = scopedBindings
         .map(binding => {
             const chats = [...(binding.state?.chats.values() ?? [])]
                 .filter(chat => chat.workspace)
@@ -42,7 +70,7 @@ export function useEnrolledBindingsData(
                 )
                 .join(',');
             const folders = binding.project.folders.map(f => `${f.id}:${f.path}`).join(',');
-            return `${binding.daemonId}:${binding.project.id}:${binding.status}:${folders}:${chats}`;
+            return `${binding.daemonId}:${binding.project.id}:${binding.status}:${binding.state?.status}:${folders}:${chats}`;
         })
         .join('|');
 
@@ -56,7 +84,7 @@ export function useEnrolledBindingsData(
 
     const unsettledByDaemon = new Map<string, ReadonlySet<string>>();
     if (worktreesEnabled) {
-        for (const binding of enrolled) {
+        for (const binding of scopedBindings) {
             const ready = readyWorkspaceTokens(binding.state!.chats.values());
             const settled = settledByDaemon.get(binding.daemonId);
             const unsettled = unsettledWorkspaceIds(
@@ -68,7 +96,7 @@ export function useEnrolledBindingsData(
     }
 
     useEffect(() => {
-        if (!worktreesEnabled || enrolled.length === 0) {
+        if (!worktreesEnabled || scopedBindings.length === 0) {
             setWorktreesByDaemon(current => (current.size === 0 ? current : new Map()));
             setSettledByDaemon(current => (current.size === 0 ? current : new Map()));
             return;
@@ -76,12 +104,14 @@ export function useEnrolledBindingsData(
         let disposed = false;
         const cleanups: Array<() => void> = [];
         const readyByDaemon = new Map(
-            enrolled.map(binding => [binding.daemonId, readyWorkspaceTokens(binding.state!.chats.values())] as const)
+            scopedBindings.map(
+                binding => [binding.daemonId, readyWorkspaceTokens(binding.state!.chats.values())] as const
+            )
         );
         setSettledByDaemon(current => {
             let changed = false;
             const next = new Map<string, { projectId: string; tokens: ReadyWorkspaceTokens }>();
-            for (const binding of enrolled) {
+            for (const binding of scopedBindings) {
                 const entry = current.get(binding.daemonId);
                 if (!entry || entry.projectId !== binding.project.id) {
                     if (entry) changed = true;
@@ -94,13 +124,15 @@ export function useEnrolledBindingsData(
             if (next.size !== current.size) changed = true;
             return changed ? next : current;
         });
-        const settleDaemon = (binding: (typeof enrolled)[number]) => {
-            if (binding.status === 'offline' || binding.status === 'revoked') return;
+        const settled = new Set<string>();
+        const settleDaemon = (binding: (typeof scopedBindings)[number]) => {
+            if (binding.status !== 'connected' || binding.state?.status !== 'ready') return;
             const ready = readyByDaemon.get(binding.daemonId)!;
             void worktreeCache(binding.transport)
                 .project(binding.project.id)
                 .then(ok => {
-                    if (disposed || !ok) return;
+                    if (disposed || !ok || settled.has(binding.daemonId)) return;
+                    settled.add(binding.daemonId);
                     setSettledByDaemon(current => {
                         const existing = current.get(binding.daemonId);
                         if (existing?.projectId === binding.project.id && sameReadyTokens(existing.tokens, ready)) {
@@ -112,20 +144,21 @@ export function useEnrolledBindingsData(
                     });
                 });
         };
+        const publish = publisher(setWorktreesByDaemon);
         const sync = () => {
             if (disposed) return;
             const next = new Map<string, readonly FolderWorktrees[]>();
-            for (const binding of enrolled) {
+            for (const binding of scopedBindings) {
                 const cache = worktreeCache(binding.transport);
                 const folders = cache.projects.entry(binding.project.id).value.folders;
                 if (folders) next.set(binding.daemonId, folders);
             }
-            setWorktreesByDaemon(next);
+            publish(next);
         };
         const refreshAll = () => {
-            for (const binding of enrolled) settleDaemon(binding);
+            for (const binding of scopedBindings) settleDaemon(binding);
         };
-        for (const binding of enrolled) {
+        for (const binding of scopedBindings) {
             const cache = worktreeCache(binding.transport);
             cleanups.push(cache.projects.subscribe(binding.project.id, sync));
             settleDaemon(binding);
@@ -133,10 +166,10 @@ export function useEnrolledBindingsData(
         sync();
         window.addEventListener('focus', refreshAll);
         const stopTidy = onTidyFinished((owner, id) => {
-            if (owner === root && enrolled.some(b => b.project.id === id)) refreshAll();
+            if (owner === root && scopedBindings.some(b => b.project.id === id)) refreshAll();
         });
         const stopGit = onFolderGitRefresh(id => {
-            for (const binding of enrolled) {
+            for (const binding of scopedBindings) {
                 if (binding.project.id === id) settleDaemon(binding);
             }
         });
@@ -147,48 +180,49 @@ export function useEnrolledBindingsData(
             stopGit();
             window.removeEventListener('focus', refreshAll);
         };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [root, worktreesEnabled, key]);
 
     useEffect(() => {
-        if (!infoEnabled || enrolled.length === 0) {
-            if (enrolled.length === 0) setInfoByDaemon(current => (current.size === 0 ? current : new Map()));
+        if (!infoEnabled || scopedBindings.length === 0) {
+            if (scopedBindings.length === 0) setInfoByDaemon(current => (current.size === 0 ? current : new Map()));
             return;
         }
         let disposed = false;
         const cleanups: Array<() => void> = [];
+        const publish = publisher(setInfoByDaemon);
         const sync = () => {
             if (disposed) return;
-            setInfoByDaemon(current => {
-                const next = new Map<string, ProjectInfo>();
-                for (const binding of enrolled) {
-                    const match = projectsInfoOf(binding.transport).get(binding.project.id);
-                    if (match) next.set(binding.daemonId, match);
-                }
-                if (
-                    next.size === current.size &&
-                    [...next].every(([daemonId, value]) => current.get(daemonId) === value)
-                ) {
-                    return current;
-                }
-                return next;
-            });
+            const next = new Map<string, ProjectInfo>();
+            for (const binding of scopedBindings) {
+                const match = projectsInfoOf(binding.transport).get(binding.project.id);
+                if (match) next.set(binding.daemonId, match);
+            }
+            publish(next);
         };
-        const refreshBinding = (binding: (typeof enrolled)[number]) => {
-            if (binding.status === 'offline' || binding.status === 'revoked') return;
+        const refreshBinding = (binding: (typeof scopedBindings)[number]) => {
+            if (binding.status !== 'connected' || binding.state?.status !== 'ready') return;
             void projectsInfoOf(binding.transport).refreshProject(binding.project.id);
         };
         const refreshAll = () => {
-            for (const binding of enrolled) refreshBinding(binding);
+            for (const binding of scopedBindings) refreshBinding(binding);
         };
-        for (const binding of enrolled) {
+        for (const binding of scopedBindings) {
             cleanups.push(projectsInfoOf(binding.transport).subscribe(sync));
             refreshBinding(binding);
         }
         sync();
-        window.addEventListener('focus', refreshAll);
+        const onFocus = () => {
+            for (const binding of scopedBindings) {
+                if (binding.status === 'connected' && binding.state?.status === 'ready')
+                    void projectsInfoOf(binding.transport).refreshAll();
+            }
+        };
+        window.addEventListener('focus', onFocus);
+        const timer = setInterval(() => {
+            if (!document.hidden) refreshAll();
+        }, 60_000);
         const stopGit = onFolderGitRefresh(id => {
-            for (const binding of enrolled) {
+            for (const binding of scopedBindings) {
                 if (binding.project.id === id) refreshBinding(binding);
             }
         });
@@ -196,10 +230,25 @@ export function useEnrolledBindingsData(
             disposed = true;
             for (const stop of cleanups) stop();
             stopGit();
-            window.removeEventListener('focus', refreshAll);
+            window.removeEventListener('focus', onFocus);
+            clearInterval(timer);
         };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [infoEnabled, key]);
 
-    return { worktreesByDaemon, unsettledByDaemon, infoByDaemon };
+    const unsettledKey = JSON.stringify([...unsettledByDaemon].map(([id, values]) => [id, [...values]]));
+    return useMemo(() => {
+        const missingByDaemon = new Map(
+            [...infoByDaemon].map(([daemonId, info]) => [
+                daemonId,
+                new Set(info.folders.filter(isFolderMissing).map(folder => folder.folderId)),
+            ])
+        );
+        const dataOf = (daemonId: string): SpaceBindingData => ({
+            worktrees: worktreesByDaemon.get(daemonId),
+            unsettledWorkspaces: unsettledByDaemon.get(daemonId),
+            info: infoByDaemon.get(daemonId),
+            missing: missingByDaemon.get(daemonId) ?? EMPTY_BINDING_DATA.missing,
+        });
+        return { worktreesByDaemon, unsettledByDaemon, infoByDaemon, missingByDaemon, dataOf };
+    }, [worktreesByDaemon, infoByDaemon, unsettledKey]);
 }

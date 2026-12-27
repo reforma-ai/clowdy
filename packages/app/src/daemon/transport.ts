@@ -726,6 +726,11 @@ export interface Transport {
     getHealth: (signal?: AbortSignal) => Promise<Health>;
     getPowerSettings: () => Promise<PowerSettings>;
     getBrowserSettings: () => Promise<BrowserSettings>;
+    hostedBrowser?: (
+        projectId: ProjectId,
+        request: import('@clowdy/protocol').HostedBrowserRequest,
+        signal?: AbortSignal
+    ) => Promise<import('@clowdy/protocol').HostedBrowserReply>;
     setBrowserSiteAccess: (siteAccess: BrowserSiteAccess, revision: string) => Promise<BrowserSettings>;
     /** Turns the built-in browser on or off for the whole daemon. `revision` is the one the last read gave; a stale one is refused. */
     setBrowserEnabled: (enabled: boolean, revision: string) => Promise<BrowserSettings>;
@@ -849,10 +854,16 @@ export class TransportError extends Error {
 }
 
 /** What the relay, and a machine behind it, answer to a request they are too old to know. It is an ordinary refusal, told apart by its words alone. */
-const UNKNOWN_REQUEST = /^This (?:daemon request is not supported|machine does not support this daemon request)$/;
+const UNKNOWN_REQUEST =
+    /^(?:This (?:daemon request(?: body)? is not supported|machine does not support this daemon request|workspace does not support this operation)|Unsupported workspace route)$/;
 
 /** Whether a device refused a request because its Clowdy, or the relay to it, is from before the request. */
 export const isUnknownRequest = (error: unknown): boolean =>
-    error instanceof TransportError && (error.status === 501 || UNKNOWN_REQUEST.test(error.message));
+    error instanceof TransportError &&
+    (error.status === 501 || UNKNOWN_REQUEST.test(error.message) || isUnsupportedRefusal(error));
+
+/** Whether a refusal says that the device does not know the request: nothing of it was done. */
+export const isUnsupportedRefusal = ({ details }: { details?: unknown }): boolean =>
+    typeof details === 'object' && details !== null && (details as { reason?: unknown }).reason === 'unsupported';
 
 export type { GitHubRepositoryAccessMode };

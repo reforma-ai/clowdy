@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { affectedChats, removalConsequence } from './worktreeActions';
+import { affectedChats, readWorktree, removalConsequence, runWorktreeRemoval } from './worktreeActions';
 
 import type { Chat } from '@clowdy/protocol';
+import type { RootStore } from '../../stores';
 
 function chat(id: string, extra: Partial<Chat> = {}): Chat {
     return {
@@ -64,5 +65,39 @@ describe('affectedChats', () => {
             archive: '1 chat and 2 threads will be archived, including 1 in another worktree',
             delete: '1 chat and 3 threads will be permanently deleted',
         });
+    });
+});
+
+describe('the device of a removal', () => {
+    it('reads and removes on the device whose list is shown, not on the one that owns the Space ID', async () => {
+        const row = {
+            path: '/wt',
+            head: '',
+            main: false,
+            missing: false,
+            changes: 0,
+            submodules: false,
+            managed: true,
+            chats: [],
+        };
+        const transport = (rows: object[]) => ({
+            getProjectWorktrees: vi.fn(async () => [{ folderId: 'fld', worktrees: rows }]),
+            getProjectSnapshot: vi.fn(async () => ({ chats: [], runs: [] })),
+        });
+        const owner = transport([]);
+        const shown = transport([row]);
+        const command = vi.fn(async () => ({ ok: true, requestId: 'r', data: {} }));
+        const root = {
+            command,
+            transportFor: ({ daemonId }: { daemonId?: string }) => (daemonId === 'other' ? shown : owner),
+        } as unknown as RootStore;
+
+        const read = await readWorktree({ root, projectId: 'p', daemonId: 'other', folderId: 'fld', path: '/wt' });
+        const removal = { type: 'workspace.remove', projectId: 'p', folderId: 'fld', path: '/wt' } as const;
+        await runWorktreeRemoval(root, removal, 'other');
+
+        expect(read.worktree).toBe(row);
+        expect(owner.getProjectWorktrees).not.toHaveBeenCalled();
+        expect(command).toHaveBeenCalledWith(removal, 'other');
     });
 });

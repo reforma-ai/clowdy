@@ -8,6 +8,7 @@ import { useEffect, useId } from 'react';
 import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { useRootStore } from '../../stores';
 import { gitLabHostName } from '../settings/gitlab/gitLabView';
+import { openDeviceSettings } from '../settings/openDeviceSettings';
 import styles from './GitHubSetup.module.css';
 import { gitFactsOf } from './gitFacts';
 
@@ -35,15 +36,15 @@ export function gitLabSetupStatus(facts: Pick<PlaceFacts, 'access' | 'repo'>): s
 export function GitLabSetup({ facts }: { facts: PlaceFacts }) {
     const root = useRootStore();
     const transport = useOptionalPlaceTransport() ?? root.transport;
-    const gitlab = typeof root.gitlabFor === 'function' ? root.gitlabFor(transport) : root.gitlab;
+    const gitlab = root.gitlabFor(transport);
     const statusId = useId();
     const { key } = facts;
 
     useEffect(() => {
-        if (gitlab !== root.gitlab && gitlab.status === 'idle' && typeof gitlab.refresh === 'function') {
+        if (gitlab.status === 'idle' && typeof gitlab.refresh === 'function') {
             void gitlab.refresh();
         }
-    }, [gitlab, root.gitlab]);
+    }, [gitlab]);
 
     useEffect(
         () =>
@@ -75,7 +76,7 @@ export function GitLabSetup({ facts }: { facts: PlaceFacts }) {
                 variant="bordered"
                 color="secondary"
                 aria-describedby={statusId}
-                onPress={() => root.ui.openSettings('source-control')}
+                onPress={() => openDeviceSettings(root, 'source-control', transport)}
             >
                 {m.desktop_gitlab_setup()}
             </Button>

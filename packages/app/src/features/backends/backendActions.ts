@@ -1,6 +1,8 @@
 import * as m from '@clowdy/i18n/messages';
 import { friendlyDeviceName } from '@clowdy/lib/string';
 
+import type { Transport } from '../../daemon/transport';
+
 export { friendlyDeviceName };
 
 import { reasonOf } from '../remote/remoteActions';
@@ -293,8 +295,8 @@ export async function selectAuthorizedSpace(
     }
 }
 
-/** The Space (its ID) a connection made for a project that then could not be added, and could not be deleted either: the next project takes it, so that trying again never makes a second. */
-const unusedSpaces = new WeakMap<Backends, Map<string, string>>();
+/** The Space (its ID) an account made for a project that a device then could not add, and that could not be deleted either: the next project of that device takes it, so that trying again never makes a second. */
+const unusedSpaces = new WeakMap<Backends, Map<string, Map<Transport | undefined, string>>>();
 
 const accountKey = (connection: BackendConnection) =>
     JSON.stringify([connection.id, connection.backendId, connection.user?.id]);
@@ -307,11 +309,18 @@ async function isStillUnused(
     store: Backends,
     connection: BackendConnection,
     teamId: string,
-    spaceId: string
+    spaceId: string,
+    transport?: Transport
 ): Promise<boolean> {
-    await store.refreshWorker();
-    if (store.workerFailed) throw new Error(m.desktop_the_daemon_cannot_be_reached());
-    if (isLinkedHere(store, connection.backendId, spaceId)) return false;
+    if (transport) {
+        const snapshot = await transport.getRootSnapshot();
+        const links = snapshot.spaceLinks ?? (await transport.getBackendWorker()).links;
+        if (links.some(link => link.backendId === connection.backendId && link.spaceId === spaceId)) return false;
+    } else {
+        await store.refreshWorker();
+        if (store.workerFailed) throw new Error(m.desktop_the_daemon_cannot_be_reached());
+        if (isLinkedHere(store, connection.backendId, spaceId)) return false;
+    }
 
     const path = `/v1/spaces/${encodeURIComponent(spaceId)}`;
     const space = await store.request<BackendSpace>(connection.id, 'GET', path);
@@ -331,16 +340,16 @@ async function makeSpace(
     store: Backends,
     connection: BackendConnection,
     teamId: string,
-    name: string
+    name: string,
+    transport?: Transport
 ): Promise<BackendSpace> {
-    const spaces = unusedSpaces.get(store);
-    const key = accountKey(connection);
-    const unused = spaces?.get(key);
+    const spaces = unusedSpaces.get(store)?.get(accountKey(connection));
+    const unused = spaces?.get(transport);
 
     if (spaces && unused) {
-        spaces.delete(key);
+        spaces.delete(transport);
         try {
-            if (await isStillUnused(store, connection, teamId, unused))
+            if (await isStillUnused(store, connection, teamId, unused, transport))
                 return await store.request<BackendSpace>(
                     connection.id,
                     'PATCH',
@@ -350,7 +359,7 @@ async function makeSpace(
         } catch (error) {
             // Refused: it is gone, or no longer this account's to change. Otherwise nothing is known about it: the next try asks again.
             if (!(error instanceof BackendRequestError && error.status >= 400 && error.status < 500)) {
-                spaces.set(key, unused);
+                spaces.set(transport, unused);
                 throw error;
             }
         }
@@ -361,30 +370,50 @@ async function makeSpace(
 
 /**
  * Deletes a Space just made, when the project it was made for was not added. One that this computer did link after all, its answer lost on the way, stays. Never fails:
- * what went wrong before it is what the person is told, and a Space that could not be deleted is the next one made on the connection.
+ * what went wrong before it is what the person is told, and a Space that could not be deleted is the next one made for that device.
  */
 export async function discardSpace(
     store: Backends,
-    { backendId, spaceId }: { backendId: string; spaceId: string }
+    { backendId, spaceId }: { backendId: string; spaceId: string },
+    transport?: Transport,
+    /** Whether the device took the Space, as far as its answer says; without it the device is asked. */
+    taken?: 'no' | 'maybe'
 ): Promise<void> {
     const connection = store.connectionOfBackend(backendId);
     if (!connection) return;
 
-    await store.refreshWorker().catch(() => undefined);
-    if (!store.workerFailed && isLinkedHere(store, backendId, spaceId)) return;
+    let linksKnown = taken === 'no';
+    try {
+        if (linksKnown) {
+            // A device that does not know the request cannot always say its links either.
+        } else if (transport) {
+            const snapshot = await transport.getRootSnapshot();
+            const links = snapshot.spaceLinks ?? (await transport.getBackendWorker()).links;
+            if (links.some(link => link.backendId === backendId && link.spaceId === spaceId)) return;
+            linksKnown = true;
+        } else {
+            await store.refreshWorker();
+            linksKnown = !store.workerFailed;
+            if (linksKnown && isLinkedHere(store, backendId, spaceId)) return;
+        }
+    } catch {
+        // An unavailable device may already own the Space; keep it until its links can be read.
+    }
 
     // While the links cannot be read the project may be there, so the Space is only remembered: the next try finds out.
     const deleted =
-        !store.workerFailed &&
+        taken !== 'maybe' &&
+        linksKnown &&
         (await store.request(connection.id, 'DELETE', `/v1/spaces/${encodeURIComponent(spaceId)}`).then(
             () => true,
             () => false
         ));
     if (deleted) return;
 
-    const spaces = unusedSpaces.get(store) ?? new Map<string, string>();
-    unusedSpaces.set(store, spaces);
-    spaces.set(accountKey(connection), spaceId);
+    const accounts = unusedSpaces.get(store) ?? new Map<string, Map<Transport | undefined, string>>();
+    unusedSpaces.set(store, accounts);
+    const key = accountKey(connection);
+    accounts.set(key, (accounts.get(key) ?? new Map<Transport | undefined, string>()).set(transport, spaceId));
 }
 
 /** Reads current admin-level teams for a connected backend directly from the server. */
@@ -398,7 +427,10 @@ export async function prepareSpaceForMachine(
     store: Backends,
     connectionId: string,
     name: string,
-    teamId?: string
+    teamId?: string,
+    /** The device the Space is made for. */
+    transport?: Transport,
+    beforeCreate?: () => Promise<unknown>
 ): Promise<{ backendId: string; spaceId: string }> {
     const connection = store.connectionOf(connectionId);
     const backendId = connection?.backendId;
@@ -409,10 +441,14 @@ export async function prepareSpaceForMachine(
     const teams = (await store.request<BackendTeam[]>(connection.id, 'GET', '/v1/teams')).filter(
         team => team.role !== 'member'
     );
-    const chosenTeam = teamId ? teams.find(team => team.id === teamId) : teams.length === 1 ? teams[0] : undefined;
+    const chosenTeam = teamId
+        ? teams.find(team => team.id === teamId)
+        : (teams.find(team => team.name === 'Personal') ?? teams[0]);
     if (!chosenTeam) throw new Error('Choose an authorized Space in Settings');
     assertCurrentConnection(store, connection);
-    const space = await makeSpace(store, connection, chosenTeam.id, name);
+    await beforeCreate?.();
+    assertCurrentConnection(store, connection);
+    const space = await makeSpace(store, connection, chosenTeam.id, name, transport);
     assertCurrentConnection(store, connection);
     return { backendId, spaceId: space.id };
 }
@@ -422,24 +458,12 @@ export async function prepareRemoteSpace(
     store: Backends,
     connection: BackendConnection,
     name: string,
-    teamId?: string
+    teamId?: string,
+    transport?: Transport
 ): Promise<{ backendId: string; spaceId: string }> {
-    const backendId = connection.backendId;
-    if (!backendId || !isConnected(connection)) throw new Error('Backend connection unavailable');
-    const teams = (await store.request<BackendTeam[]>(connection.id, 'GET', '/v1/teams')).filter(
-        team => team.role !== 'member'
+    return prepareSpaceForMachine(store, connection.id, name, teamId, transport, () =>
+        pairThisComputer(store, connection)
     );
-    const chosenTeam = teamId
-        ? teams.find(team => team.id === teamId)
-        : (teams.find(team => team.name === 'Personal') ?? teams[0]);
-    if (!chosenTeam) throw new Error('No team is available to host this Space');
-    assertCurrentConnection(store, connection);
-    // Before the Space: a computer that cannot be paired leaves none behind.
-    await pairThisComputer(store, connection);
-    assertCurrentConnection(store, connection);
-    const space = await makeSpace(store, connection, chosenTeam.id, name);
-    assertCurrentConnection(store, connection);
-    return { backendId, spaceId: space.id };
 }
 
 /** The Spaces the member may use on a backend, and the teams a new one could belong to. */

@@ -19,7 +19,6 @@ export interface SettingsSearchPageMeta {
 export interface SettingsSearchContext {
     cloudOnly?: boolean;
     hasRemoteAccess?: boolean;
-    hasKeepAwake?: boolean;
     hasRemoteDevices?: boolean;
     hasReleaseChannel?: boolean;
     canClearBrowsingData?: boolean;
@@ -175,14 +174,6 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'chat.archive-retention',
         label: m.desktop_settings_extra_delete_archived_chats,
         keywords: 'archive retention cleanup',
-    },
-    {
-        id: 'chat.sleep-mode',
-        pageId: 'chat',
-        targetId: 'chat.sleep-mode',
-        label: m.desktop_settings_copy_sleep_mode,
-        description: m.desktop_settings_sleep_prevent_desc,
-        keywords: 'awake caffeinate power',
     },
 
     // Dictation
@@ -498,15 +489,6 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         when: context => !context.cloudOnly && context.hasRemoteAccess !== false,
     },
     {
-        id: 'machines.keep-awake',
-        pageId: 'machines',
-        targetId: 'machines.keep-awake',
-        label: () => m.desktop_connections_keep_v0_awake({ v0: thisComputerInSentence() }),
-        description: m.desktop_connections_prevent_idle_sleep_while_remote_access_is_enabled,
-        keywords: 'keep awake sleep remote access',
-        when: context => !context.cloudOnly && context.hasKeepAwake === true,
-    },
-    {
         id: 'machines.remote-devices',
         pageId: 'machines',
         targetId: 'machines.remote-devices',
@@ -514,6 +496,21 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         description: m.desktop_connections_connect_to_remote_devices_description,
         keywords: 'ssh host server',
         when: context => context.hasRemoteDevices !== false,
+    },
+    {
+        id: 'machines.sleep-mode',
+        pageId: 'machines',
+        targetId: 'machines.sleep-mode',
+        label: m.desktop_settings_copy_sleep_mode,
+        description: m.desktop_settings_sleep_prevent_desc,
+        keywords: 'awake caffeinate power',
+    },
+    {
+        id: 'machines.database',
+        pageId: 'machines',
+        targetId: 'machines.database',
+        label: m.desktop_settings_extra_database,
+        keywords: 'sqlite compact vacuum maintenance',
     },
 
     // Account
@@ -668,7 +665,6 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'memory.use',
         label: m.desktop_memory_use,
         description: m.desktop_memory_use_description,
-        when: context => !context.cloudOnly,
     },
     {
         id: 'memory.notes',
@@ -770,13 +766,6 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         description: m.desktop_settings_release_channel_description,
         keywords: 'stable dev',
         when: context => context.hasReleaseChannel !== false,
-    },
-    {
-        id: 'about.database',
-        pageId: 'about',
-        targetId: 'about.database',
-        label: m.desktop_settings_extra_database,
-        keywords: 'sqlite compact vacuum maintenance',
     },
     {
         id: 'about.licenses',

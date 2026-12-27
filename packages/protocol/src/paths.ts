@@ -80,3 +80,25 @@ function isDefaultDaemonDataDir({ platform, home, env }: DataDirInput): boolean 
 function trimTrailingSeparators(folder: string): string {
     return folder.replace(/[\\/]+$/, '');
 }
+
+/** Longest relative path a client may name; the file system enforces its own segment limits. */
+export const MAX_RELATIVE_PATH_LENGTH = 4096;
+
+/**
+ * Shared relative-path safety check for the relay and daemon: refuses NUL, leading or trailing `/`,
+ * empty segments, `.` and `..`, Windows drive prefixes (`C:...`), and paths above `MAX_RELATIVE_PATH_LENGTH`.
+ * Platform-specific rules (such as backslashes on Windows or in file-manager `normalizeFsPath`) are enforced by the daemon.
+ */
+export function isSafeRelativePath(value: string, { allowEmpty = false }: { allowEmpty?: boolean } = {}): boolean {
+    if (value === '') return allowEmpty;
+    if (
+        value.length > MAX_RELATIVE_PATH_LENGTH ||
+        value.includes('\0') ||
+        value.startsWith('/') ||
+        value.endsWith('/') ||
+        /^[A-Za-z]:/.test(value)
+    ) {
+        return false;
+    }
+    return value.split('/').every(segment => segment !== '' && segment !== '.' && segment !== '..');
+}

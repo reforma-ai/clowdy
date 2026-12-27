@@ -13,7 +13,6 @@ import { useEffect, useState } from 'react';
 import { LOCAL_DAEMON_ID } from '../../bridge/daemons';
 import { useUpdateStatus } from '../../shared/useUpdateStatus';
 import { useRootStore } from '../../stores';
-import { DatabaseMaintenanceRow } from './DatabaseMaintenanceRow';
 
 import type { ReactNode } from 'react';
 import type { UpdateStatus } from '../../bridge/bridge';
@@ -51,16 +50,6 @@ export function AboutPage() {
             </SettingsLayout.Section>
 
             <UpdatesSection />
-
-            <SettingsLayout.Section
-                searchId="about.maintenance"
-                title={m.desktop_settings_copy_maintenance()}
-                description={m.desktop_settings_extra_keeping_what_clowdy_stores_on_this_computer_small()}
-            >
-                <SettingsLayout.Card>
-                    <DatabaseMaintenanceRow />
-                </SettingsLayout.Card>
-            </SettingsLayout.Section>
 
             <SettingsLayout.Section title={m.desktop_settings_copy_credits()} searchId="about.credits">
                 <SettingsLayout.Card>

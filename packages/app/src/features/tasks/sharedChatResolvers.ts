@@ -1,24 +1,69 @@
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 
-import { backends } from '../backends/backendsStore';
 import { resolveBackendFolderId } from '../backends/spaceSync';
-import { localChatResolver, type TaskChatActivityOptions } from '../backends/taskChatActivity';
+import { activityStatus } from '../backends/taskChatActivity';
 import { openChat } from '../chats/archiveChat';
 import { startedChatProvider } from '../chats/chatProvider';
 
+import type { BackendTaskChatActivity, Chat } from '@clowdy/protocol';
 import type { ProjectState, ProjectUi, RootStore } from '../../stores';
 import type { BackendTaskSource } from '../backends/taskSource';
 
+export interface DeviceChatInfo {
+    title?: string;
+    engine?: Chat['engine'];
+    canOpen: boolean;
+}
+
+export type DeviceChatResolver = (machineId: string, chatId: string) => DeviceChatInfo | undefined;
+
 export interface SharedChatResolvers {
-    localChatOf?: TaskChatActivityOptions['localChatOf'];
-    remoteChatOf?: TaskChatActivityOptions['remoteChatOf'];
-    onOpenLocal?: (localChatId: string) => void;
-    onOpenRemote?: (machineId: string, chatId: string) => void;
+    chatOf?: DeviceChatResolver;
+    onOpenDeviceChat?: (machineId: string, chatId: string) => void;
+}
+
+/** One line of a shared task's Chats section. */
+export interface SharedTaskChatRow {
+    key: string;
+    title: string;
+    engine?: Chat['engine'];
+    who: string;
+    status: string;
+    claim: boolean;
+    chatId?: string;
+    machineId?: string;
+}
+
+/** Maps backend task chat activity to display rows using one device resolver keyed by `machineId`. */
+export function sharedTaskChatRows(
+    activity: readonly BackendTaskChatActivity[],
+    nameOf: (userId: string) => string,
+    chatOf?: DeviceChatResolver
+): SharedTaskChatRow[] {
+    return activity.map((item, index) => {
+        const summary = { who: nameOf(item.creatorUserId), status: activityStatus(item), claim: item.claim };
+        if (item.readable) return { ...summary, key: item.chatId, title: item.title };
+        if (!item.localChat) {
+            return { ...summary, key: `unavailable:${index}`, title: m.desktop_workspace_chat_unavailable() };
+        }
+
+        const { machineId, localChatId } = item.localChat;
+        const base = { ...summary, key: `local:${machineId}:${localChatId || index}` };
+        const resolved = chatOf?.(machineId, localChatId);
+        const canOpen = Boolean(resolved?.canOpen && localChatId);
+        return {
+            ...base,
+            title:
+                resolved?.title ?? (canOpen ? m.desktop_conversation_chat() : m.desktop_workspace_chat_unavailable()),
+            engine: resolved?.engine,
+            ...(canOpen && { chatId: localChatId, machineId }),
+        };
+    });
 }
 
 /**
- * Resolvers and click-to-open handlers for own local and enrolled remote chats in a backend Space.
+ * Unified resolver and click-to-open handler for chats of a shared Space across every device by `machineId`.
  * Shared by `SharedTaskChats` and the task timeline in `DetailPanel` and `ArchivedPanel`.
  */
 export function buildSharedChatResolvers(
@@ -29,23 +74,16 @@ export function buildSharedChatResolvers(
 ): SharedChatResolvers {
     if (!source) return {};
 
-    const baseLocal = localChatResolver(source.target.backendId, backends.worker.memberships, project.chats);
+    const bindingOf = (machineId: string) =>
+        root.projectBindings(project.id).find(candidate => candidate.machineId === machineId);
 
-    const localChatOf: TaskChatActivityOptions['localChatOf'] = (machineId, localChatId) => {
-        const own = baseLocal(machineId, localChatId);
-        if (!own) return undefined;
-        const full = project.chats.get(localChatId);
-        const run = full?.orchestratorRunId ? project.runs.get(full.orchestratorRunId) : undefined;
-        const engine = full ? (startedChatProvider(full, run) ?? full.engine ?? run?.engine) : own.engine;
-        return { title: own.title, engine };
-    };
+    const choiceOf = (machineId: string) =>
+        root.spaceMachineChoices(project.id).find(candidate => candidate.machineId === machineId);
 
-    const remoteChatOf: TaskChatActivityOptions['remoteChatOf'] = (machineId, localChatId) => {
-        const binding = root
-            .projectBindings(project.id)
-            .find(candidate => !candidate.isLocal && candidate.machineId === machineId);
+    const chatOf: DeviceChatResolver = (machineId, chatId) => {
+        const binding = bindingOf(machineId);
         if (binding?.state && binding.state.status === 'ready') {
-            const chat = binding.state.chats.get(localChatId);
+            const chat = binding.state.chats.get(chatId);
             if (!chat) return undefined;
             const run = chat.orchestratorRunId ? binding.state.runs.get(chat.orchestratorRunId) : undefined;
             return {
@@ -59,31 +97,19 @@ export function buildSharedChatResolvers(
                 canOpen: binding.status !== 'offline' && binding.status !== 'revoked',
             };
         }
-        const choice = root
-            .spaceMachineChoices(project.id)
-            .find(candidate => !candidate.isLocal && candidate.machineId === machineId);
+        const choice = choiceOf(machineId);
         return choice?.online && choice.status !== 'revoked' ? { canOpen: true } : undefined;
     };
 
-    const onOpenLocal = (localChatId: string) => {
-        // The member's own local chat lives in the linked project's local chats, not in the shared ones.
-        if (project.backendOnly) return;
-        void openChat(root, project, ui, localChatId);
-    };
-
-    const onOpenRemote = (machineId: string, chatId: string) => {
+    const onOpenDeviceChat = (machineId: string, chatId: string) => {
         void (async () => {
-            const existing = root
-                .projectBindings(project.id)
-                .find(candidate => !candidate.isLocal && candidate.machineId === machineId);
+            const existing = bindingOf(machineId);
             if (existing?.state?.status === 'ready' && existing.status !== 'offline' && existing.status !== 'revoked') {
                 if (existing.state.chats.has(chatId)) await openChat(root, existing.state, ui, chatId);
                 else toast.error({ message: m.desktop_workspace_chat_unavailable() });
                 return;
             }
-            const choice = root
-                .spaceMachineChoices(project.id)
-                .find(candidate => !candidate.isLocal && candidate.machineId === machineId);
+            const choice = choiceOf(machineId);
             if (!choice?.connectionId || !choice.online || choice.status === 'revoked') {
                 toast.error({ message: m.desktop_workspace_this_remote_machine_is_unavailable() });
                 return;
@@ -118,5 +144,5 @@ export function buildSharedChatResolvers(
         })();
     };
 
-    return { localChatOf, remoteChatOf, onOpenLocal, onOpenRemote };
+    return { chatOf, onOpenDeviceChat };
 }

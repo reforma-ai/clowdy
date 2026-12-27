@@ -408,7 +408,7 @@ describe('delegation settings', () => {
     });
 
     it('restores the worker limit when saving fails', async () => {
-        vi.spyOn(store, 'command').mockResolvedValue({
+        vi.spyOn(store.transport, 'command').mockResolvedValue({
             ok: false,
             requestId: 'unsent',
             error: { code: 'unavailable', message: 'Offline' },
@@ -440,7 +440,7 @@ describe('delegation settings', () => {
     });
 
     it('restores a thread limit when saving fails', async () => {
-        vi.spyOn(store, 'command').mockResolvedValue({
+        vi.spyOn(store.transport, 'command').mockResolvedValue({
             ok: false,
             requestId: 'unsent',
             error: { code: 'unavailable', message: 'Offline' },
@@ -528,13 +528,13 @@ describe('delegation settings', () => {
     });
 
     it('saves the final draft effort in one pending role save', async () => {
-        const original = store.command.bind(store);
+        const original = store.transport.command.bind(store.transport);
         let release!: () => void;
         const gate = new Promise<void>(resolve => {
             release = resolve;
         });
         let first = true;
-        vi.spyOn(store, 'command').mockImplementation(async command => {
+        vi.spyOn(store.transport, 'command').mockImplementation(async command => {
             if (command.type === 'settings.setDelegation' && first) {
                 first = false;
                 await gate;
@@ -566,9 +566,9 @@ describe('delegation settings', () => {
             await gate;
             return snapshot;
         });
-        const original = store.command.bind(store);
+        const original = store.transport.command.bind(store.transport);
         let first = true;
-        vi.spyOn(store, 'command').mockImplementation(async command => {
+        vi.spyOn(store.transport, 'command').mockImplementation(async command => {
             if (command.type === 'settings.setDelegation' && first) {
                 first = false;
                 return { ok: false, requestId: 'unsent', error: { code: 'unavailable', message: 'Offline' } };
@@ -592,7 +592,7 @@ describe('delegation settings', () => {
     });
 
     it('restores the last saved choice when saving and reloading both fail', async () => {
-        vi.spyOn(store, 'command').mockResolvedValue({
+        vi.spyOn(store.transport, 'command').mockResolvedValue({
             ok: false,
             requestId: 'unsent',
             error: { code: 'unavailable', message: 'Offline' },

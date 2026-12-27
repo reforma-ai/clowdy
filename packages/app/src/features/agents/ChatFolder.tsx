@@ -1,16 +1,13 @@
 import { MenuTrigger } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
-import { Text } from '@clowdy/components/Text';
-import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
 import { Folder, Version, WorktreeFolder } from '@clowdy/icons/14';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
-import { canOpenPaths, type OpenTarget, OpenWithMenu, useFolderGit, useFolderRepair } from '../openWith';
+import { type OpenTarget, OpenWithMenu, useFolderGit, useFolderRepair } from '../openWith';
 import { useIsFolderGone } from '../spaceFolders/useFolderSetupState';
 import { worktreeMenuExtras } from '../worktrees/worktreeMenuExtras';
-import styles from './ChatFolder.module.css';
 import { ChipTrigger } from './ChipTrigger';
 import { MoveChatWorktreeItem } from './MoveChatWorktreeItem';
 import { openNewChatIn } from './openNewChat';
@@ -35,7 +32,7 @@ export function ChatFolder({ name, folder, missing, workspace, chat, showFolder 
     const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
-    const secondaryReady = typeof root.secondaryDataReady === 'boolean' ? root.secondaryDataReady : true;
+    const secondaryReady = root.secondaryDataReady;
     const git = useFolderGit(project.id, folder.id, workspace, secondaryReady);
     const transport = usePlaceTransport();
     const isFolderGone = useIsFolderGone(transport, project.id, folder.id) && workspace === undefined;
@@ -45,7 +42,6 @@ export function ChatFolder({ name, folder, missing, workspace, chat, showFolder 
     const branch = git?.branch;
     const place = branch ?? (workspace ? m.desktop_conversation_worktree() : undefined);
     // A non-git folder still needs a name when it is the project's only folder.
-    const label = [showFolder || !place ? name : undefined, place].filter(Boolean).join(', ');
     const detail = branch ? (git?.detached ? `detached at ${branch}` : `branch ${branch}`) : undefined;
     const ariaLabel = `Current place: ${[showFolder || !place ? name : undefined, workspace ? m.desktop_conversation_worktree() : undefined, detail].filter(Boolean).join(', ')}`;
     const note = gone
@@ -63,17 +59,6 @@ export function ChatFolder({ name, folder, missing, workspace, chat, showFolder 
     ) : (
         <Folder aria-hidden="true" />
     );
-
-    if (!canOpenPaths()) {
-        return (
-            <Tooltip content={tooltip}>
-                <div role="img" aria-label={ariaLabel} className={styles.folder} data-missing={gone || undefined}>
-                    {icon}
-                    <Text truncate>{label}</Text>
-                </div>
-            </Tooltip>
-        );
-    }
 
     const target: OpenTarget = {
         projectId: project.id,
@@ -107,13 +92,7 @@ export function ChatFolder({ name, folder, missing, workspace, chat, showFolder 
                     }
                     onNewChat={() => {
                         const daemonId = root.resolveDaemonId({ projectId: project.id });
-                        openNewChatIn(
-                            project,
-                            ui,
-                            folder,
-                            workspace,
-                            daemonId === root.daemons.primaryId ? null : daemonId
-                        );
+                        openNewChatIn(project, ui, folder, workspace, daemonId);
                     }}
                     extra={
                         workspace

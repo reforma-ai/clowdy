@@ -6,7 +6,6 @@ import { observer } from 'mobx-react-lite';
 
 import { newChatDefaults } from '../chats/newChatDefaults';
 import { BranchPrefixRow } from './BranchPrefixRow';
-import { WorktreeStartRow } from './WorktreeStartRow';
 
 const CHAT_WORKTREES = [
     {
@@ -29,7 +28,7 @@ const CHAT_WORKTREES = [
     },
 ] as const;
 
-/** Shared settings card for new chat worktrees, starting branch, and branch prefix, shown in both Worktrees and Source control settings. */
+/** The person's own defaults for worktrees, the same on every device: where a new chat starts and the branch prefix. Shown in both Worktrees and Source control settings. */
 export const WorktreeDefaultsCard = observer(function WorktreeDefaultsCard() {
     return (
         <SettingsLayout.Card>
@@ -51,7 +50,6 @@ export const WorktreeDefaultsCard = observer(function WorktreeDefaultsCard() {
                     {option => <ListBoxItem id={option.id} text={option.label} />}
                 </Select>
             </SettingsLayout.Row>
-            <WorktreeStartRow />
             <BranchPrefixRow />
         </SettingsLayout.Card>
     );

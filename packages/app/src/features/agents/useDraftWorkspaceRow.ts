@@ -61,7 +61,7 @@ export function useDraftWorkspaceRow(
                 const { workspace } = (result.ok ? result.data : {}) as { workspace?: ChatWorkspace };
 
                 if (!stale && workspace) {
-                    if (root && typeof root.rememberWorkspaceDaemon === 'function') {
+                    if (root) {
                         root.rememberWorkspaceDaemon(workspace.id, root.resolveDaemonId({ projectId }));
                     }
                     ui.setDraftWorkspaceRow(workspace);

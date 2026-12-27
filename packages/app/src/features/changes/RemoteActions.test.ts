@@ -298,7 +298,8 @@ describe('the moves of a place to and from origin', () => {
         const first = actionsA.run('update');
         const second = actionsB.sync({ branch: 'main' });
 
-        expect(events).toEqual(['update:start']);
+        // The update reads the device's auto sync choice before it starts, and keeps its turn while it does.
+        await vi.waitFor(() => expect(events).toEqual(['update:start']));
         expect(transport.syncGit).not.toHaveBeenCalled();
 
         updateReply.resolve({ state: 'done', action: 'update', pulled: 0 });

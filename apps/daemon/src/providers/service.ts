@@ -104,7 +104,8 @@ export class ProvidersService {
             // The account is read again as soon as the vendor's program says it is done.
             onSignedIn: id => {
                 this.options.onSignedIn?.(id);
-                void this.readNow(id).then(() => this.announce());
+
+                return this.readNow(id);
             },
             now: this.now,
             cwd: options.cwd ?? neutralDir(options.dataDir),

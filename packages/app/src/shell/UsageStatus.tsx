@@ -10,6 +10,8 @@ import { observer } from 'mobx-react-lite';
 import { use, useEffect, useRef, useState } from 'react';
 
 import { useBoundPlaceTransport } from '../daemon/usePlaceTransport';
+import { connectedTransport, deviceChoices } from '../features/backends/useDevice';
+import { openDeviceSettings } from '../features/settings/openDeviceSettings';
 import { ProviderIcon } from '../features/settings/providers/ProviderIcon';
 import {
     accountLine,
@@ -65,14 +67,14 @@ function useUsageTransport(root: RootStore): Transport {
     const projectId = root.selectedProjectId;
     if (projectId) {
         const ui = root.selectedProjectUi;
-        if (ui?.draft && ui.draftDaemonId && typeof root.daemons?.transportOf === 'function') {
+        if (ui?.draft && ui.draftDaemonId) {
             return root.daemons.transportOf(ui.draftDaemonId);
         }
-        if (typeof root.activePlaceBinding === 'function') {
+        {
             const activeBinding = root.activePlaceBinding(projectId);
             if (activeBinding?.transport) return activeBinding.transport;
         }
-        if (!ui?.draft && (ui?.chatId || ui?.runId) && typeof root.transportFor === 'function') {
+        if (!ui?.draft && (ui?.chatId || ui?.runId)) {
             const resolved = root.transportFor({
                 projectId,
                 chatId: ui.chatId,
@@ -83,16 +85,10 @@ function useUsageTransport(root: RootStore): Transport {
         }
     }
 
-    if (root.cloudOnly && root.enrolled) {
-        const selectedPeer =
-            (root.ui.settingsDaemonId ? root.enrolled.get(root.ui.settingsDaemonId) : undefined) ??
-            [...root.enrolled.values()].find(candidate => candidate.phase === 'ready') ??
-            root.enrolled.values().next().value;
-        if (selectedPeer) {
-            return typeof root.daemons?.transportOf === 'function'
-                ? root.daemons.transportOf(selectedPeer.daemonId)
-                : selectedPeer.transport;
-        }
+    if (root.cloudOnly) {
+        const { devices, chosenId } = deviceChoices(root, root.ui.settingsDaemonId);
+        const daemonId = chosenId ?? devices.find(device => connectedTransport(root, device.daemonId))?.daemonId;
+        return connectedTransport(root, daemonId) ?? root.transport;
     }
 
     return root.transport;
@@ -357,14 +353,7 @@ function UsagePopover({ agent, now, isRefreshing, onRefresh, transport }: UsageP
                         onRefresh={onRefresh}
                         onOpenProviders={() => {
                             overlay?.close();
-                            const daemonId =
-                                typeof root.daemons?.daemonIdOf === 'function'
-                                    ? root.daemons.daemonIdOf(transport)
-                                    : undefined;
-                            if (daemonId && typeof root.ui.setSettingsDaemonId === 'function') {
-                                root.ui.setSettingsDaemonId(daemonId);
-                            }
-                            root.ui.openSettings('providers');
+                            openDeviceSettings(root, 'providers', transport);
                         }}
                     />
                 </div>

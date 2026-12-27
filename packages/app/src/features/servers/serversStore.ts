@@ -170,7 +170,7 @@ export class ServersStore {
     #listening = false;
 
     constructor(
-        private readonly transport: Pick<Transport, 'listServers' | 'startServer' | 'stopServer' | 'isLocal'>,
+        private readonly transport: Pick<Transport, 'listServers' | 'startServer' | 'stopServer'>,
         private readonly permits: (action: 'start' | 'stop' | 'open') => boolean = () => true
     ) {}
 
@@ -347,7 +347,7 @@ const stores = new WeakMap<object, ServersStore>();
 
 /** The servers store of a transport: made on first use and kept while the app runs, so every surface of a place reads the same list. */
 export function serversOf(
-    transport: Pick<Transport, 'listServers' | 'startServer' | 'stopServer' | 'isLocal'>,
+    transport: Pick<Transport, 'listServers' | 'startServer' | 'stopServer'>,
     permits?: (action: 'start' | 'stop' | 'open') => boolean
 ): ServersStore {
     let store = stores.get(transport);

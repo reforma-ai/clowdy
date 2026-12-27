@@ -20,17 +20,25 @@ import type {
     ActivityNewChatDraft,
     ActivityRun,
     ActivitySnapshot,
+    Chat,
     ChatReadState,
     ChatReadUpdate,
     ClowdyEvent,
     Project,
     ProjectId,
+    Run,
     SyncedComposerDoc,
     SyncedComposerDraft,
     SyncedNewChatDraft,
 } from '@clowdy/protocol';
 import type { ProjectState } from './ProjectState';
 import type { ProjectUi } from './UiStore';
+
+/** An event to announce, and its chat when that `began` out of sight. */
+export interface MissedActivity {
+    event: ClowdyEvent;
+    began?: ActivityChat;
+}
 
 export interface ActivityEntry {
     id: string;
@@ -66,8 +74,7 @@ interface ActivityContext {
     projectUi: (projectId: ProjectId) => ProjectUi;
     projectState: (projectId: ProjectId) => ProjectState | undefined;
     uiProjectId?: (projectId: ProjectId) => ProjectId;
-    connected: () => boolean;
-    peerConnected?: () => boolean;
+    connected: (daemonId?: string) => boolean;
     isLocalDaemon?: (daemonId?: string) => boolean;
     isRemovedDevice?: (daemonId: string) => boolean;
     syncReadState?: (daemonId: string | undefined, projectId: ProjectId, update: ChatReadUpdate) => void;
@@ -93,7 +100,7 @@ function activityDraftTitle(doc: SyncedComposerDoc): string {
         : firstLine;
 }
 
-interface PeerActivitySource {
+interface ActivitySource {
     supported: boolean;
     chatCompletions: boolean;
     readSyncSupported: boolean;
@@ -107,7 +114,7 @@ interface PeerActivitySource {
 }
 
 interface PausedPeerActivity {
-    source: PeerActivitySource;
+    source: ActivitySource;
     chats: Map<string, ActivityChat>;
     runs: Map<string, ActivityRun>;
     composerDrafts: Map<string, ActivityComposerDraft>;
@@ -129,27 +136,39 @@ export class ActivityStore {
     readonly runs = new Map<string, ActivityRun>();
     readonly remoteComposerDrafts = new Map<string, ActivityComposerDraft>();
     readonly remoteNewChatDrafts = new Map<string, ActivityNewChatDraft>();
-    supported = false;
-    chatCompletions = false;
-    readSyncSupported = false;
-    draftSyncSupported = false;
+    get supported(): boolean {
+        return this.#sources.get(this.primaryId)?.supported ?? false;
+    }
+    get chatCompletions(): boolean {
+        return this.#sources.get(this.primaryId)?.chatCompletions ?? false;
+    }
+    set chatCompletions(value: boolean) {
+        const source = this.#sources.get(this.primaryId);
+        if (source) source.chatCompletions = value;
+    }
+    get readSyncSupported(): boolean {
+        return this.readSyncSupportedForDaemon(this.primaryId);
+    }
+    get draftSyncSupported(): boolean {
+        return this.draftSyncSupportedForDaemon(this.primaryId);
+    }
     loaded = false;
-    resyncing = false;
-    cursor = 0;
+    get cursor(): number {
+        return this.#sources.get(this.primaryId)?.cursor ?? 0;
+    }
     draftRevision = 0;
     readonly #announcedCompletions = new Set<string>();
-    readonly #primaryChats = new Set<string>();
-    readonly #primaryRuns = new Set<string>();
-    readonly #primaryComposerDrafts = new Set<string>();
-    readonly #primaryNewChatDrafts = new Set<string>();
-    readonly #peers = observable.map<string, PeerActivitySource>({}, { deep: false });
+    readonly #sources = observable.map<string, ActivitySource>();
     readonly #pausedPeers = new Map<string, PausedPeerActivity>();
     readonly #unsubscribeDrafts: () => void;
     readonly #unsubscribeFiles: () => void;
     readonly #unsubscribeQuotes: () => void;
     readonly #unsubscribeAnnotations: () => void;
 
-    constructor(private readonly context: ActivityContext) {
+    constructor(
+        private readonly context: ActivityContext,
+        readonly primaryId = 'local'
+    ) {
         makeAutoObservable<ActivityStore, 'context'>(this, {
             context: false,
         });
@@ -161,42 +180,30 @@ export class ActivityStore {
     }
 
     get status(): 'loading' | 'ready' | 'unavailable' {
-        const primaryReady = this.supported && !this.resyncing && this.context.connected();
-        const peerSupported = [...this.#peers.values()].some(peer => peer.supported);
-        if (!this.loaded && !peerSupported) return 'loading';
-
-        if (primaryReady) return 'ready';
-        if (peerSupported && this.context.peerConnected?.()) return 'ready';
-        return 'unavailable';
+        if (!this.loaded && this.#sources.size === 0) return 'loading';
+        return [...this.#sources].some(([id, source]) => source.supported && this.context.connected(id))
+            ? 'ready'
+            : 'unavailable';
     }
 
-    /** Whether the given daemon (or primary when omitted/unknown) reports chat-level completions. */
-    chatCompletionsForDaemon(daemonId?: string): boolean {
-        if (!daemonId) return this.chatCompletions;
-        return this.#peers.get(daemonId)?.chatCompletions ?? this.chatCompletions;
+    chatCompletionsForDaemon(daemonId = this.primaryId): boolean {
+        return (this.#sources.get(daemonId) ?? this.#pausedPeers.get(daemonId)?.source)?.chatCompletions ?? false;
     }
 
-    /** Whether the given daemon supports synced per-actor chat read state (`ActivitySnapshot.readStates`). */
-    readSyncSupportedForDaemon(daemonId?: string): boolean {
-        if (!daemonId) return this.readSyncSupported;
-        const peer = this.#peers.get(daemonId);
-        if (peer) return peer.readSyncSupported;
-        return !daemonId.startsWith('enrolled:') && this.readSyncSupported;
+    readSyncSupportedForDaemon(daemonId = this.primaryId): boolean {
+        return (this.#sources.get(daemonId) ?? this.#pausedPeers.get(daemonId)?.source)?.readSyncSupported ?? false;
     }
 
-    /** Whether the given daemon supports synced per-actor composer and new-chat drafts. */
-    draftSyncSupportedForDaemon(daemonId?: string): boolean {
-        if (!daemonId) return this.draftSyncSupported;
-        const peer = this.#peers.get(daemonId);
-        if (peer) return peer.draftSyncSupported;
-        return !daemonId.startsWith('enrolled:') && this.draftSyncSupported;
+    draftSyncSupportedForDaemon(daemonId = this.primaryId): boolean {
+        return (this.#sources.get(daemonId) ?? this.#pausedPeers.get(daemonId)?.source)?.draftSyncSupported ?? false;
     }
 
     /** Updates the cached remote composer-draft summary after a local push succeeds. */
     recordRemoteComposerDraft(daemonId: string | undefined, draft: SyncedComposerDraft): void {
-        const paused = daemonId ? this.#pausedPeers.get(daemonId) : undefined;
-        const source = daemonId ? (this.#peers.get(daemonId) ?? paused?.source) : undefined;
-        const targetSet = daemonId ? source?.composerDrafts : this.#primaryComposerDrafts;
+        const id = daemonId ?? this.primaryId;
+        const paused = this.#pausedPeers.get(id);
+        const source = this.#sources.get(id) ?? paused?.source;
+        const targetSet = source?.composerDrafts;
         if (syncedComposerDocHasContent(draft.doc) || draft.files.length > 0 || draft.reply !== undefined) {
             (paused?.composerDrafts ?? this.remoteComposerDrafts).set(draft.key, {
                 projectId: draft.projectId,
@@ -213,8 +220,7 @@ export class ActivityStore {
     /** Clears a remote composer-draft summary optimistically when deleted locally. */
     clearRemoteComposerDraft(key: string): void {
         this.remoteComposerDrafts.delete(key);
-        this.#primaryComposerDrafts.delete(key);
-        for (const peer of this.#peers.values()) peer.composerDrafts.delete(key);
+        for (const peer of this.#sources.values()) peer.composerDrafts.delete(key);
         for (const paused of this.#pausedPeers.values()) {
             paused.source.composerDrafts.delete(key);
             paused.composerDrafts.delete(key);
@@ -223,9 +229,10 @@ export class ActivityStore {
 
     /** Updates the cached remote new-chat-draft summary after a local push succeeds. */
     recordRemoteNewChatDraft(daemonId: string | undefined, draft: SyncedNewChatDraft): void {
-        const paused = daemonId ? this.#pausedPeers.get(daemonId) : undefined;
-        const source = daemonId ? (this.#peers.get(daemonId) ?? paused?.source) : undefined;
-        const targetSet = daemonId ? source?.newChatDrafts : this.#primaryNewChatDrafts;
+        const id = daemonId ?? this.primaryId;
+        const paused = this.#pausedPeers.get(id);
+        const source = this.#sources.get(id) ?? paused?.source;
+        const targetSet = source?.newChatDrafts;
         (paused?.newChatDrafts ?? this.remoteNewChatDrafts).set(draft.id, {
             id: draft.id,
             projectId: draft.projectId,
@@ -243,8 +250,7 @@ export class ActivityStore {
     /** Clears a remote new-chat-draft summary optimistically when removed locally. */
     clearRemoteNewChatDraft(draftId: string): void {
         this.remoteNewChatDrafts.delete(draftId);
-        this.#primaryNewChatDrafts.delete(draftId);
-        for (const peer of this.#peers.values()) peer.newChatDrafts.delete(draftId);
+        for (const peer of this.#sources.values()) peer.newChatDrafts.delete(draftId);
         for (const paused of this.#pausedPeers.values()) {
             paused.source.newChatDrafts.delete(draftId);
             paused.newChatDrafts.delete(draftId);
@@ -253,7 +259,7 @@ export class ActivityStore {
 
     /** Re-applies cached enrolled-peer read states after `uiProjectIdFor` resolves shared Spaces. */
     rehydratePeerReadStates(): void {
-        for (const source of this.#peers.values()) {
+        for (const source of this.#sources.values()) {
             for (const [daemonProjectId, readState] of source.readStates) {
                 this.context.projectUi(daemonProjectId).applyRemoteReadState(daemonProjectId, readState);
             }
@@ -262,7 +268,7 @@ export class ActivityStore {
 
     /** Records an updated peer read state returned from `PUT /chat-read` so later rehydration stays current. */
     recordPeerReadState(daemonId: string, projectId: ProjectId, readState: ChatReadState): void {
-        const source = this.#peers.get(daemonId) ?? this.#pausedPeers.get(daemonId)?.source;
+        const source = this.#sources.get(daemonId) ?? this.#pausedPeers.get(daemonId)?.source;
         source?.readStates.set(projectId, readState);
     }
 
@@ -271,50 +277,18 @@ export class ActivityStore {
     }
 
     #chatCompletionsFor(chatId: string): boolean {
-        if (this.#primaryChats.has(chatId)) return this.chatCompletions;
-        for (const peer of this.#peers.values()) {
+        for (const peer of this.#sources.values()) {
             if (peer.chats.has(chatId)) return peer.chatCompletions;
         }
-        return this.chatCompletions;
+        return false;
     }
 
-    /** Replace the view at the root snapshot's cursor; events after it are replayed by the root feed. */
-    applySnapshot(snapshot: ActivitySnapshot | undefined, projects: readonly Project[], cursor: number): void {
-        for (const id of this.#primaryChats) this.chats.delete(id);
-        for (const id of this.#primaryRuns) this.runs.delete(id);
-        for (const key of this.#primaryComposerDrafts) this.remoteComposerDrafts.delete(key);
-        for (const id of this.#primaryNewChatDrafts) this.remoteNewChatDrafts.delete(id);
-        this.#primaryChats.clear();
-        this.#primaryRuns.clear();
-        this.#primaryComposerDrafts.clear();
-        this.#primaryNewChatDrafts.clear();
-        this.cursor = cursor;
-        this.supported = snapshot !== undefined;
-        this.chatCompletions = snapshot?.chatCompletions === true;
-        this.readSyncSupported = snapshot?.readStates !== undefined;
-        this.draftSyncSupported = snapshot?.drafts !== undefined || snapshot?.newDrafts !== undefined;
-        this.loaded = true;
-        if (!snapshot) return;
-
-        // Start tracking completions even for spaces the window has not opened yet.
-        for (const project of projects) this.context.projectUi(project.id);
-        this.#ingestSnapshot(
-            snapshot,
-            this.chatCompletions,
-            this.#primaryChats,
-            this.#primaryRuns,
-            this.#primaryComposerDrafts,
-            this.#primaryNewChatDrafts,
-            projects
-        );
-    }
-
-    /** Replace an enrolled peer's activity view at its snapshot cursor without disturbing the primary or other peers. */
-    applyPeerSnapshot(
-        daemonId: string,
+    /** One activity source per daemon, including this computer. */
+    applySnapshot(
         snapshot: ActivitySnapshot | undefined,
         projects: readonly Project[],
-        cursor: number
+        cursor: number,
+        daemonId = this.primaryId
     ): void {
         this.dropPeer(daemonId);
         const chats = new Set<string>();
@@ -322,7 +296,7 @@ export class ActivityStore {
         const readStates = new Map<ProjectId, ChatReadState>();
         const composerDrafts = new Set<string>();
         const newChatDrafts = new Set<string>();
-        const source: PeerActivitySource = {
+        let source: ActivitySource = {
             supported: snapshot !== undefined,
             chatCompletions: snapshot?.chatCompletions === true,
             readSyncSupported: snapshot?.readStates !== undefined,
@@ -334,26 +308,28 @@ export class ActivityStore {
             composerDrafts,
             newChatDrafts,
         };
-        this.#peers.set(daemonId, source);
+        this.#sources.set(daemonId, source);
+        source = this.#sources.get(daemonId)!;
+        this.loaded = true;
         if (!snapshot) return;
 
         for (const project of projects) this.context.projectUi(project.id);
         this.#ingestSnapshot(
             snapshot,
             source.chatCompletions,
-            chats,
-            runs,
-            composerDrafts,
-            newChatDrafts,
+            source.chats,
+            source.runs,
+            source.composerDrafts,
+            source.newChatDrafts,
             projects,
             daemonId,
-            readStates
+            source.readStates
         );
     }
 
     /** Hides an offline peer's activity while retaining its feed cursor and cached objects for a resumable reconnect. */
     pausePeer(daemonId: string): void {
-        const source = this.#peers.get(daemonId);
+        const source = this.#sources.get(daemonId);
         if (!source) return;
         const paused: PausedPeerActivity = {
             source,
@@ -371,30 +347,96 @@ export class ActivityStore {
         const paused = this.#pausedPeers.get(daemonId);
         if (!paused) return false;
         this.#pausedPeers.delete(daemonId);
-        this.#peers.set(daemonId, paused.source);
+        this.#sources.set(daemonId, paused.source);
         for (const [id, chat] of paused.chats) this.chats.set(id, chat);
         for (const [id, run] of paused.runs) this.runs.set(id, run);
         for (const [key, draft] of paused.composerDrafts) this.remoteComposerDrafts.set(key, draft);
         for (const [id, draft] of paused.newChatDrafts) this.remoteNewChatDrafts.set(id, draft);
+        this.flushPendingReadState(daemonId);
         return true;
+    }
+
+    flushPendingReadState(daemonId: string): void {
+        const source = this.#sources.get(daemonId);
+        if (!source?.readSyncSupported) return;
+        for (const [projectId, remote] of source.readStates) {
+            const chats = [...source.chats].filter(id => this.chats.get(id)?.projectId === projectId);
+            this.context.flushPendingReadState?.(daemonId, projectId, remote, new Set(chats));
+        }
     }
 
     /** Forgets an enrolled peer's visible and paused activity when it is revoked, replaced, or requires a full resync. */
     dropPeer(daemonId: string): void {
         this.#pausedPeers.delete(daemonId);
-        const previous = this.#peers.get(daemonId);
+        const previous = this.#sources.get(daemonId);
         if (!previous) return;
         for (const id of previous.chats) this.chats.delete(id);
         for (const id of previous.runs) this.runs.delete(id);
         for (const key of previous.composerDrafts) this.remoteComposerDrafts.delete(key);
         for (const id of previous.newChatDrafts) this.remoteNewChatDrafts.delete(id);
-        this.#peers.delete(daemonId);
+        this.#sources.delete(daemonId);
     }
 
     /** Whether a peer's activity event is newer than its last applied cursor and ready for notifications. */
     peerAcceptsEvent(daemonId: string, cursor: number): boolean {
-        const source = this.#peers.get(daemonId);
+        const source = this.#sources.get(daemonId);
         return Boolean(source?.supported && cursor > source.cursor);
+    }
+
+    /**
+     * What a snapshot tells that was not known, as the events to announce: at most one for each chat, and only what still holds. A question that is still open comes before a failure, and
+     * that before an answer nobody has read. Takes the read marks of the snapshot, so an answer read on another device is not announced. A chat that `began` meanwhile is
+     * announced only when it waits for the person: its failure may be an old one, of a chat that came back from the archive.
+     */
+    missed(snapshot: ActivitySnapshot | undefined, cursor: number, daemonId: string): MissedActivity[] {
+        if (!snapshot || !this.#sources.get(daemonId)?.supported) return [];
+        const completions = snapshot.chatCompletions === true;
+        const runs = Map.groupBy(
+            snapshot.runs.filter(run => run.parentRunId === undefined),
+            run => run.chatId
+        );
+        return snapshot.chats.flatMap((chat): MissedActivity[] => {
+            const before = this.chats.get(chat.id);
+            if (before?.archivedAt !== undefined || chat.archivedAt !== undefined) return [];
+            const ui = this.context.projectUi(chat.projectId);
+            const readState = snapshot.readStates?.[chat.projectId];
+            if (readState) ui.applyRemoteReadState(chat.projectId, readState);
+            const isNews = (
+                key: string,
+                completion: ActivityChat['completion'],
+                previous: { id: string } | undefined
+            ) => {
+                if (!completion || completion.id === previous?.id) return false;
+                ui.noteChatCompletion(key, completion.id);
+                return ui.hasUnreadChatCompletion({ id: key, completion }, undefined, true);
+            };
+            const changed = (is: (run: ActivityRun) => boolean) =>
+                runs.get(chat.id)?.find(run => {
+                    const known = this.runs.get(run.id);
+                    return is(run) && (known ? !is(known) : !before);
+                });
+            const run =
+                changed(candidate => shownRunStatus(candidate) === 'waiting_user') ??
+                (before && changed(candidate => candidate.status === 'failed')) ??
+                (completions || !before
+                    ? undefined
+                    : changed(candidate => candidate.status === 'succeeded' && ui.hasUnreadCompletion(candidate)));
+            const event = { cursor, at: Date.now(), projectId: chat.projectId };
+            if (run)
+                return [
+                    {
+                        event: { ...event, data: { type: 'run.upserted', run: run as Run } },
+                        ...(!before && { began: chat }),
+                    },
+                ];
+            if (!before) return [];
+            const isDone = completions && isNews(chat.id, chat.completion, before.completion);
+            const { intermediateReply, ...finished } = chat;
+            if (isDone) return [{ event: { ...event, data: { type: 'chat.upserted', chat: finished as Chat } } }];
+            return isNews(`reply:${chat.id}`, intermediateReply, before.intermediateReply)
+                ? [{ event: { ...event, data: { type: 'chat.upserted', chat: chat as Chat } } }]
+                : [];
+        });
     }
 
     #ingestSnapshot(
@@ -473,21 +515,8 @@ export class ActivityStore {
         }
     }
 
-    applyEvent(event: ClowdyEvent): void {
-        if (!this.supported || event.cursor <= this.cursor) return;
-        this.cursor = event.cursor;
-        this.#applyEventToSource(
-            event,
-            this.chatCompletions,
-            this.#primaryChats,
-            this.#primaryRuns,
-            this.#primaryComposerDrafts,
-            this.#primaryNewChatDrafts
-        );
-    }
-
-    applyPeerEvent(daemonId: string, event: ClowdyEvent): void {
-        const source = this.#peers.get(daemonId);
+    applyEvent(event: ClowdyEvent, daemonId = this.primaryId): void {
+        const source = this.#sources.get(daemonId);
         if (!source?.supported || event.cursor <= source.cursor) return;
         source.cursor = event.cursor;
         this.#applyEventToSource(

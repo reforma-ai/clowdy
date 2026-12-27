@@ -3,6 +3,8 @@ import { describe, expect, test } from 'vitest';
 import { daemonFailureEnvelope, MAX_ATTACHMENT_BYTES, PROTOCOL_VERSION } from './api';
 import {
     BACKEND_WORKSPACE_BASE_OPERATIONS,
+    BACKEND_WORKSPACE_COMMAND_POLICY,
+    BACKEND_WORKSPACE_COMMAND_TYPES,
     BACKEND_WORKSPACE_LIVE_OPERATIONS,
     BACKEND_WORKSPACE_OPERATIONS,
     backendWorkspaceBody,
@@ -22,9 +24,31 @@ import {
     parseBackendWorkspaceBody,
     validateBackendWorkspaceJsonBody,
 } from './backendWorkspace';
+import { commandSchema } from './commands';
 import { supportsWorkspace, WORKSPACE_CONTRACT_REVISION } from './workspaceCapabilities';
 
 describe('workspace route boundary', () => {
+    test('allows owner-only browser preview actions for a project and refuses other protocols and commands', () => {
+        const sessionId = 'a8db1f5c-94a2-49c7-a2c0-b2b6d29cc9a5';
+        const route = '/v1/projects/prj_1/browser-preview';
+        const open = { action: 'open', sessionId, url: 'http://localhost:9000/' };
+        expect(classifyBackendWorkspaceRoute('POST', route, 'http')).toMatchObject({
+            operation: 'hosted-browser',
+            ownerOnly: true,
+        });
+        expect(classifyBackendWorkspaceRoute('POST', route, 'websocket')).toBeNull();
+        expect(classifyBackendWorkspaceRoute('POST', `${route}?target=prj_2`, 'http')).toBeNull();
+        expect(JSON.parse(parseBackendWorkspaceBody('hosted-browser', JSON.stringify(open)) ?? 'null')).toEqual(open);
+        for (const action of [
+            { ...open, url: 'file:///tmp/fixture.html' },
+            { ...open, url: 'https://owner:secret@example.test/' },
+            { action: 'evaluate', sessionId, expression: '1 + 1' },
+            { action: 'click', sessionId, x: 1.1, y: 0.5 },
+        ]) {
+            expect(parseBackendWorkspaceBody('hosted-browser', JSON.stringify(action))).toBeNull();
+        }
+    });
+
     test.each(['discover', 'attach'])('admits owner-only Space folder %s on HTTP', action => {
         const target = `/v1/backend-worker/space-folders/${action}`;
         expect(classifyBackendWorkspaceRoute('POST', target, 'http')).toMatchObject({
@@ -103,6 +127,13 @@ describe('workspace route boundary', () => {
             ['GET', '/v1/server-auto-update', 'http'],
             ['POST', '/v1/server-auto-update', 'http'],
             ['GET', '/v1/pull-request-attribution', 'http'],
+            ['GET', '/v1/power', 'http'],
+            ['POST', '/v1/power', 'http'],
+            ['GET', '/v1/archive-retention', 'http'],
+            ['POST', '/v1/archive-retention', 'http'],
+            ['GET', '/v1/archive-retention/preview?value=7', 'http'],
+            ['GET', '/v1/database', 'http'],
+            ['POST', '/v1/database/compact', 'http'],
         ] as const) {
             expect(classifyBackendWorkspaceRoute(ownerTarget[0], ownerTarget[1], ownerTarget[2])).toEqual({
                 operation: expect.any(String),
@@ -114,13 +145,12 @@ describe('workspace route boundary', () => {
         }
 
         for (const denied of [
-            ['GET', '/v1/power', 'http'],
             ['POST', '/v1/shutdown', 'http'],
-            ['GET', '/v1/database', 'http'],
             ['POST', '/v1/backend-worker/pair', 'http'],
             ['GET', '/v1/browser/control', 'websocket'],
             ['GET', '/v1/browser-settings', 'http'],
-            ['GET', '/v1/archive-retention', 'http'],
+            ['GET', '/v1/archive-retention/preview?value=99', 'http'],
+            ['GET', '/v1/archive-retention/preview', 'http'],
             ['GET', '/v1/spaces/spc_1/chats/cht_1/binding', 'http'],
             ['POST', '/v1/spaces/spc_1/chats/cht_1/git/commit', 'http'],
             ['POST', '/v1/spaces/spc_1/chats/cht_1/worktree/removal-preview', 'http'],
@@ -168,7 +198,7 @@ describe('workspace route boundary', () => {
         '/v1/projects/prj_1/fs/file?folderId=fld_1&path=..%2Fsecret',
         '/v1/projects/prj_1/fs/file?folderId=fld_1&path=a%2F..%2Fb',
         '/v1/projects/prj_1/fs/file?folderId=fld_1&path=%2Fetc%2Fpasswd',
-        '/v1/projects/prj_1/fs/file?folderId=fld_1&path=a%5Cb',
+        '/v1/projects/prj_1/fs/file?folderId=fld_1&path=C%3A%2FWindows%2Fwin.ini',
         '/v1/projects/prj_1/fs/file?folderId=fld_1&path=a%00b',
         '/v1/projects/prj_1/fs/file?folderId=fld_1&path=a%2F%2Fb',
         '/v1/projects/prj_1/fs/file?folderId=fld_1&path=a.txt&path=b.txt',
@@ -287,6 +317,9 @@ describe('standard project operations', () => {
         ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=~%2F.ssh'],
         ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=C%3A%5CWindows'],
         ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=..%2Fx'],
+        ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=..%5C..%5CUsers%5Cvictim%5C.ssh%5Cid_ed25519'],
+        ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=~%5C.ssh'],
+        ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=%5C%5Cattacker.example%5Cshare%5Cfile'],
         ['GET', '/v1/projects/prj_1/worktrees?folderId=fld_1&path=tmp%2Ftree'],
         ['GET', '/v1/projects/prj_1/worktrees?path=%2Ftmp%2Ftree'],
         ['GET', '/v1/projects/prj_1/worktrees?folderId=fld_1'],
@@ -323,7 +356,6 @@ describe('standard project operations', () => {
         ['GET', '/v1/git/gitlab/account?host='],
         ['GET', '/v1/projects/prj_1/folder-removal'],
         ['GET', '/v1/servers'],
-        ['GET', '/v1/terminals'],
         ['GET', '/v1/machines'],
         ['GET', '/v1/spaces'],
     ])('refuses %s %s', (method, target) => {
@@ -376,7 +408,7 @@ describe('remote file operation bodies', () => {
         ['fs-folder', { ...at, path: 'a', extra: 1 }],
         ['fs-move', { ...at, moves: [{ from: '/etc/passwd', to: 'a' }] }],
         ['fs-move', { ...at, moves: [{ from: 'a', to: 'b', mode: 'x' }] }],
-        ['fs-copy', { ...at, copies: [{ from: 'a', to: 'b\\c' }] }],
+        ['fs-copy', { ...at, copies: [{ from: 'a', to: 'C:/outside' }] }],
         ['fs-delete', { ...at, paths: [''] }],
         ['fs-delete', { ...at, paths: ['.git/..'] }],
         ['fs-delete', { ...at, paths: Array.from({ length: MAX_BACKEND_WORKSPACE_BATCH + 1 }, (_, i) => `f${i}`) }],
@@ -425,10 +457,11 @@ describe('capability negotiation', () => {
     });
 });
 
-test('terminal management admits only native project selection and validated terminal creation', () => {
+test('terminal management admits native terminal listing (with or without projectId) and validated terminal creation', () => {
     expect(classifyBackendWorkspaceRoute('GET', '/v1/terminals?projectId=p', 'http')?.operation).toBe('terminal-list');
+    expect(classifyBackendWorkspaceRoute('GET', '/v1/terminals', 'http')?.operation).toBe('terminal-list');
     expect(classifyBackendWorkspaceRoute('DELETE', '/v1/terminals/t', 'http')?.operation).toBe('terminal-close');
-    expect(classifyBackendWorkspaceRoute('GET', '/v1/terminals', 'http')).toBeNull();
+    expect(classifyBackendWorkspaceRoute('GET', '/v1/terminals?extra=1', 'http')).toBeNull();
     expect(classifyBackendWorkspaceRoute('DELETE', '/v1/terminals/t?force=1', 'http')).toBeNull();
     const body = { projectId: 'p', folderId: 'f', cols: 80, rows: 24 };
     expect(JSON.parse(parseBackendWorkspaceBody('terminal-create', JSON.stringify(body))!)).toEqual(body);
@@ -459,15 +492,126 @@ describe('ordinary workspace command admission', () => {
         expect(JSON.parse(parseBackendWorkspaceBody('workspace-command', JSON.stringify(command))!)).toEqual(command);
     });
     test.each([
-        { type: 'settings.setWorktreeStart', value: 'new' },
-        { type: 'project.add', backend: { backendId: 'b', spaceId: 's' }, name: 'Linked' },
         { type: 'task.update', taskId: 'task_1', assigneeUserId: 'another' },
-        { type: 'chat.delete', chatId: 'chat_1', removeWorkspace: true },
-        { type: 'settings.setBranchPrefix', prefix: 'other' },
+        { type: 'project.delete', projectId: 'prj_1' },
     ])('refuses out of scope $type', command => {
         expect(
             parseBackendWorkspaceBody('workspace-command', JSON.stringify({ ...command, requestId: 'ordinary-123' }))
         ).toBeNull();
+    });
+    test('admits all settings.* commands and power, archive retention, database routes for owners only', () => {
+        for (const cmd of [
+            { requestId: 'set-delegation', type: 'settings.setDelegation', settings: { preferParentProvider: true } },
+            { requestId: 'set-workflow-c', type: 'settings.setWorkflowConcurrency', value: 4 },
+            { requestId: 'set-thread-lim', type: 'settings.setThreadLimit', key: 'maxThreadDepth', value: 4 },
+            { requestId: 'set-branch-pfx', type: 'settings.setBranchPrefix', prefix: 'dev' },
+            { requestId: 'set-memory-val', type: 'settings.setMemory', enabled: true },
+            { requestId: 'set-wt-start-1', type: 'settings.setWorktreeStart', value: 'base' },
+            { requestId: 'set-autopilot1', type: 'settings.setAutopilotProfiles', profiles: {} },
+        ]) {
+            const raw = JSON.stringify(cmd);
+            expect(validateBackendWorkspaceJsonBody('workspace-command', raw, true)).toEqual({
+                ok: true,
+                canonical: raw,
+            });
+            expect(validateBackendWorkspaceJsonBody('workspace-command', raw, false)).toEqual({
+                ok: false,
+                reason: 'owner_only',
+                message: 'Only the machine owner can run this command',
+                requestId: cmd.requestId,
+            });
+        }
+        expect(parseBackendWorkspaceBody('power-set', JSON.stringify({ sleepMode: 'always' }))).toBe(
+            '{"sleepMode":"always"}'
+        );
+        expect(parseBackendWorkspaceBody('power-set', JSON.stringify({ sleepMode: 'invalid' }))).toBeNull();
+        expect(parseBackendWorkspaceBody('archive-retention-set', JSON.stringify({ value: 14 }))).toBe('{"value":14}');
+        expect(parseBackendWorkspaceBody('archive-retention-set', JSON.stringify({ value: 'never' }))).toBe(
+            '{"value":"never"}'
+        );
+        expect(parseBackendWorkspaceBody('archive-retention-set', JSON.stringify({ value: 99 }))).toBeNull();
+        expect(parseBackendWorkspaceBody('database-compact', '{}')).toBe('{}');
+        expect(parseBackendWorkspaceBody('database-compact', '{"force":true}')).toBeNull();
+    });
+    test('admits project.add with backend for owners only and rejects unknown backend fields', () => {
+        const linkedAdd = JSON.stringify({
+            requestId: 'dr1-add-1',
+            type: 'project.add',
+            backend: { backendId: 'b_1', spaceId: 'spc_1' },
+            name: 'Linked',
+        });
+        expect(validateBackendWorkspaceJsonBody('workspace-command', linkedAdd, true)).toEqual({
+            ok: true,
+            canonical: linkedAdd,
+        });
+        expect(validateBackendWorkspaceJsonBody('workspace-command', linkedAdd, false)).toEqual({
+            ok: false,
+            reason: 'owner_only',
+            message: 'Only the machine owner can run this command',
+            requestId: 'dr1-add-1',
+        });
+        expect(
+            parseBackendWorkspaceBody(
+                'workspace-command',
+                JSON.stringify({
+                    requestId: 'dr1-add-bad',
+                    type: 'project.add',
+                    backend: { backendId: 'b_1', spaceId: 'spc_1', extra: true },
+                    name: 'Linked',
+                })
+            )
+        ).toBeNull();
+    });
+    test('admits chat.compact, chat.promote, chat.delete with removeWorkspace, and owner-only project.updateFolder', () => {
+        for (const cmd of [
+            { requestId: 'dr2-compact', type: 'chat.compact', chatId: 'cht_1' },
+            { requestId: 'dr4-delete', type: 'chat.delete', chatId: 'cht_1', removeWorkspace: true },
+            { requestId: 'dr6-promote', type: 'chat.promote', chatId: 'cht_1' },
+        ]) {
+            expect(validateBackendWorkspaceJsonBody('workspace-command', JSON.stringify(cmd), false)).toEqual({
+                ok: true,
+                canonical: JSON.stringify(cmd),
+            });
+        }
+        const updateFolder = JSON.stringify({
+            requestId: 'dr5-folder',
+            type: 'project.updateFolder',
+            projectId: 'prj_1',
+            folderId: 'fld_1',
+            settings: { baseBranch: 'main', setup: { files: ['.env'], command: 'bun install' } },
+        });
+        expect(validateBackendWorkspaceJsonBody('workspace-command', updateFolder, true)).toEqual({
+            ok: true,
+            canonical: updateFolder,
+        });
+        expect(validateBackendWorkspaceJsonBody('workspace-command', updateFolder, false)).toEqual({
+            ok: false,
+            reason: 'owner_only',
+            message: 'Only the machine owner can run this command',
+            requestId: 'dr5-folder',
+        });
+        for (const bad of [
+            {
+                requestId: 'dr5-bad-setup',
+                type: 'project.updateFolder',
+                projectId: 'prj_1',
+                folderId: 'fld_1',
+                settings: { setup: { files: '.env' } },
+            },
+            {
+                requestId: 'dr5-too-many-files',
+                type: 'project.updateFolder',
+                projectId: 'prj_1',
+                folderId: 'fld_1',
+                settings: { setup: { files: Array.from({ length: 257 }, (_, i) => `f${i}`) } },
+            },
+        ]) {
+            expect(validateBackendWorkspaceJsonBody('workspace-command', JSON.stringify(bad), true)).toEqual({
+                ok: false,
+                reason: 'invalid',
+                requestId: bad.requestId,
+            });
+        }
     });
     test('admits run.decide and extra query flags while blocking arbitrary query keys', () => {
         expect(
@@ -519,7 +663,10 @@ describe('local repository writes', () => {
 
     test.each([
         ['git-viewed-set', { ...place, scope: 'uncommitted', path: 'a.ts', revision: 'blob:1' }],
-        ['git-commit', { ...place, paths: ['a.ts', 'src/b.ts'], message: 'feat: add a\n\nbody' }],
+        [
+            'git-commit',
+            { ...place, paths: ['a.ts', 'src/b.ts', 'we\\ird.ts', 'tab\tname.ts'], message: 'feat: add a\n\nbody' },
+        ],
         ['git-commit', { folderId: 'fld_1', paths: [], message: '', conclude: true }],
         ['git-discard', { ...place, paths: ['a.ts'] }],
         ['git-init', { folderId: 'fld_1' }],
@@ -914,21 +1061,58 @@ describe('declarative operation registry and failure envelope', () => {
         expect(validateBackendWorkspaceJsonBody('workspace-command', ownerCmd, false)).toEqual({
             ok: false,
             reason: 'owner_only',
+            message: 'Only the machine owner can run this command',
+            requestId: 'req-owner-1',
         });
         expect(validateBackendWorkspaceJsonBody('workspace-command', '{bad', false)).toEqual({
             ok: false,
             reason: 'invalid',
         });
 
+        const localCmd = JSON.stringify({ requestId: 'req-local-1', type: 'project.delete', projectId: 'prj_1' });
+        expect(validateBackendWorkspaceJsonBody('workspace-command', localCmd, true)).toEqual({
+            ok: false,
+            reason: 'local_only',
+            message: BACKEND_WORKSPACE_COMMAND_POLICY['project.delete'].reason,
+            requestId: 'req-local-1',
+        });
+
+        const unknownCmd = JSON.stringify({ requestId: 'req-unknown-1', type: 'future.command' });
+        expect(validateBackendWorkspaceJsonBody('workspace-command', unknownCmd, true)).toEqual({
+            ok: false,
+            reason: 'invalid',
+            requestId: 'req-unknown-1',
+        });
+
         const remoteDelete = JSON.stringify({ folderId: 'fld_1', action: 'preview', branch: 'old', remote: true });
         expect(validateBackendWorkspaceJsonBody('git-branch-delete', remoteDelete, false)).toEqual({
             ok: false,
             reason: 'owner_only',
+            message: 'Only the machine owner can run this command',
         });
         expect(validateBackendWorkspaceJsonBody('git-branch-delete', remoteDelete, true)).toEqual({
             ok: true,
             canonical: remoteDelete,
         });
+    });
+
+    test('covers every CommandType exhaustively in BACKEND_WORKSPACE_COMMAND_POLICY', () => {
+        const schemaTypes = commandSchema.options.map(option => option.shape.type.value).sort();
+        const policyTypes = Object.keys(BACKEND_WORKSPACE_COMMAND_POLICY).sort();
+        expect(policyTypes).toEqual(schemaTypes);
+        for (const [type, policy] of Object.entries(BACKEND_WORKSPACE_COMMAND_POLICY)) {
+            if (policy.access === 'local-only') {
+                expect(policy.reason.trim().length).toBeGreaterThan(0);
+                expect(BACKEND_WORKSPACE_COMMAND_TYPES).not.toContain(type);
+            } else {
+                expect(BACKEND_WORKSPACE_COMMAND_TYPES).toContain(type);
+            }
+        }
+        expect(
+            isOwnerOnlyWorkspaceCommand(
+                JSON.stringify({ requestId: 'req-upd-1', type: 'project.update', projectId: 'prj_1', name: 'Renamed' })
+            )
+        ).toBe(true);
     });
 
     test('builds consistent daemonFailureEnvelope payloads', () => {
@@ -1011,6 +1195,10 @@ describe('supportsWorkspace', () => {
         { ok: true, workspace: { operations: [...coreOps, 'path-resolve'], revision: WORKSPACE_CONTRACT_REVISION } },
     ])('accepts valid health payload %j', health => {
         expect(supportsWorkspace(health)).toBe(true);
+    });
+
+    test('still works with a device of revision 1', () => {
+        expect(supportsWorkspace({ ok: true, workspace: { operations: coreOps, revision: 1 } })).toBe(true);
     });
 
     test('checks extra required operations against advertised workspace capabilities', () => {

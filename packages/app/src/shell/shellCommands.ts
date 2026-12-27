@@ -2,7 +2,7 @@ import * as m from '@clowdy/i18n/messages';
 import { folderNames } from '@clowdy/protocol';
 
 import { chatFolder, resolveSelection, visibleChats } from '../features/agents/agentTree';
-import { openNewChat } from '../features/agents/openNewChat';
+import { startNewChat } from '../features/agents/openNewChat';
 import { SETTINGS_COMMAND, SETTINGS_KEYS } from '../features/settings/commands';
 import { openProject } from '../features/settings/projects/projectActions';
 import { SIDE_CHATS_COMMAND, SIDE_CHATS_KEYS } from '../features/sideChats/commands';
@@ -60,7 +60,8 @@ export interface ShellCommandsRoot
         | 'ui'
     > {
     hasActivePlace?: RootStore['hasActivePlace'];
-    activePlaceBinding?: RootStore['activePlaceBinding'];
+    activePlaceBinding: RootStore['activePlaceBinding'];
+    requestedDaemonId: RootStore['requestedDaemonId'];
     panelPlaceBinding?: RootStore['panelPlaceBinding'];
     shownProjects?: RootStore['shownProjects'];
     history: Pick<NavHistory, 'back' | 'forward' | 'canGoBack' | 'canGoForward' | 'canSwitchChat' | 'switchChat'>;
@@ -136,7 +137,10 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             group: 'Browser',
             keys: '$mod+Shift+t',
             inInputs: true,
-            when: () => root.browserSettings.enabled && root.showsProjectScreen && !root.selectedProject?.backendOnly,
+            when: () =>
+                root.browserSettings.enabled &&
+                root.showsProjectScreen &&
+                (root.hasActivePlace ?? !root.backendOnlySelected),
             // In the browser panel the key belongs to its chrome; elsewhere it only reaches a tab the person just closed (the panel may have shut with the last one).
             focus: () => {
                 const ui = root.selectedProjectUi;
@@ -171,7 +175,9 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
                 const store = sideChatsOf(root.selectedProjectId);
                 if (store.docked) {
                     const ui = root.ui.forProject(root.selectedProjectId);
-                    store.rememberPanelTab(panelTabBeforeAsk(root.selectedProject, ui));
+                    store.rememberPanelTab(
+                        panelTabBeforeAsk(root.activePlaceBinding(root.selectedProjectId)?.state, ui)
+                    );
                     ui.toggleSidePanelTab('sideChats');
                 } else store.toggle();
             },
@@ -278,24 +284,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
 
 /** Starts the shell's New chat action from a registered key or a focused native page. */
 export function newChatFromShell(root: ShellCommandsRoot) {
-    if (!root.selectedProjectId) return;
-    const ui = root.ui.forProject(root.selectedProjectId);
-    if (root.selectedProject?.backendOnly || ui.checkout?.daemonId) {
-        const panelBinding = ui.checkout ? undefined : root.panelPlaceBinding?.();
-        const activeBinding = root.activePlaceBinding?.(root.selectedProjectId);
-        const placeBinding =
-            panelBinding?.status === 'connected' && panelBinding.state
-                ? panelBinding
-                : activeBinding?.status === 'connected' && activeBinding.state
-                  ? activeBinding
-                  : undefined;
-        if (!placeBinding?.state) return;
-        root.ui.closeSettings();
-        openNewChat(placeBinding.state, ui, undefined, placeBinding.isLocal ? null : placeBinding.daemonId);
-        return;
-    }
-    root.ui.closeSettings();
-    openNewChat(root.selectedProject, ui);
+    startNewChat(root);
 }
 
 function closeableChatContext(root: ShellCommandsRoot) {
@@ -304,11 +293,13 @@ function closeableChatContext(root: ShellCommandsRoot) {
 
     if (!root.showsProjectScreen || !spaceProject || !ui || ui.checkout) return undefined;
 
-    const activeBinding = root.activePlaceBinding?.(spaceProject.id);
+    const activeBinding = root.activePlaceBinding(spaceProject.id);
 
-    if (activeBinding && !activeBinding.isLocal && activeBinding.status !== 'connected') return undefined;
+    if (activeBinding && activeBinding.status !== 'connected') return undefined;
 
-    const activeProject = activeBinding?.state ?? spaceProject;
+    const requestedDaemonId = root.requestedDaemonId(spaceProject.id);
+    if (!activeBinding && requestedDaemonId) return undefined;
+    const activeProject = activeBinding ? activeBinding.state : spaceProject;
 
     if (!activeProject?.project?.folders?.length) return undefined;
 
@@ -344,12 +335,7 @@ function closeChatToCheckout(root: ShellCommandsRoot): void {
     const folderIndex = folders.findIndex(candidate => candidate.id === place.folder.id);
     const folderName = folderNames(folders)[Math.max(0, folderIndex)] ?? place.folder.path;
     const title = place.workspace ? place.workspace.branch || folderName : folderName;
-    const daemonId =
-        ui.draft && ui.draftDaemonId !== undefined
-            ? ui.draftDaemonId
-            : activeBinding && !activeBinding.isLocal
-              ? activeBinding.daemonId
-              : null;
+    const daemonId = ui.draft && ui.draftDaemonId !== undefined ? ui.draftDaemonId : (activeBinding?.daemonId ?? null);
 
     ui.openCheckout({
         folder: place.folder,

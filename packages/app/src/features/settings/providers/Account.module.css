@@ -63,6 +63,25 @@
     min-width: 0;
 }
 
+/* Both buttons lie in one cell, so the slot keeps the width of the wider one whichever is shown. */
+.pasteAction {
+    display: grid;
+    flex-shrink: 0;
+}
+
+.pasteAction > * {
+    display: grid;
+    grid-area: 1 / 1;
+}
+
+.pasteAction > * > * {
+    width: 100%;
+}
+
+.pasteAction > [inert] {
+    visibility: hidden;
+}
+
 /* The code reads first, its copy icon after it. */
 .code {
     flex-direction: row-reverse;

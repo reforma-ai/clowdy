@@ -61,7 +61,7 @@ function openCommandsDraft(
         projectId,
         ...(readyWorkspace && { workspaceId: readyWorkspace.id }),
     });
-    const daemonId = resolvedDaemonId === root.daemons.primaryId ? null : resolvedDaemonId;
+    const daemonId = resolvedDaemonId;
 
     ui.openNewDraftWithDoc(plainTextToDoc(prompt), folderId, workspace, daemonId);
     if (readyWorkspace) ui.setDraftWorkspaceRow(readyWorkspace);

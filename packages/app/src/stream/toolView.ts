@@ -219,6 +219,15 @@ export function pathInWorkingDirectory(path: string, cwd?: string): string | und
     return target.slice(root.length + 1).replace(/^\/+/, '');
 }
 
+/**
+ * A path as the daemon of the checkout is asked about it: relative when it is inside, since a daemon reached through the relay takes no
+ * other. A backslash is part of a name on POSIX, so such a path stays as written there.
+ */
+export function pathForCheckout(path: string, checkout?: string): string {
+    const windows = /^[a-z]:[\\/]|^\\\\/i.test(checkout ?? '');
+    return windows || !path.includes('\\') ? (pathInWorkingDirectory(path, checkout) ?? path) : path;
+}
+
 /** Shorten child paths and keep the full working directory when displaying its name. */
 export function relativeToolPath(path: string, cwd?: string): string {
     return pathInWorkingDirectory(path, cwd) || path;

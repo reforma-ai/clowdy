@@ -62,7 +62,7 @@ export function BrowserPreview() {
     const panel = useSidePanel();
     const bridge = window.desktop?.browser;
     const project = root.selectedProject;
-    const projectId = project && !project.backendOnly ? root.selectedProjectId : null;
+    const projectId = project && root.hasActivePlace ? (root.selectedProjectId ?? null) : null;
     const browserOpen = panel.open && panel.tab === 'browser';
     const watching =
         !!bridge?.compactPreview &&

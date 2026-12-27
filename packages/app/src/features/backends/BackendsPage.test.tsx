@@ -411,7 +411,7 @@ describe('Sign in and sign out', () => {
 
         expect(options.title).toBe('Sign out of Design team?');
         expect(options.message).toContain('revokes this sign-in on the server');
-        expect(options.message).toContain('Machine enrollment is kept');
+        expect(options.message).toContain('Device enrollment is kept');
         expect(bridge.signOut).not.toHaveBeenCalled();
 
         await options.onConfirm();

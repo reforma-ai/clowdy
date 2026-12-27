@@ -94,10 +94,10 @@ afterEach(() => {
 });
 
 describe('AboutPage', () => {
-    it('has the Clowdy, Updates, Maintenance and Credits sections in that order', async () => {
+    it('has the Clowdy, Updates and Credits sections in that order', async () => {
         await draw();
 
-        expect(sections()).toEqual(['Clowdy', 'Updates', 'Maintenance', 'Credits']);
+        expect(sections()).toEqual(['Clowdy', 'Updates', 'Credits']);
     });
 
     it('shows the selected release channel and follows pushed changes', async () => {
@@ -108,22 +108,10 @@ describe('AboutPage', () => {
         expect(container.querySelector('[aria-label="Release channel"]')?.textContent).toContain('Stable');
     });
 
-    it('leaves archived-chat retention to Chat settings', async () => {
+    it('leaves what a device keeps to the pages with a device picker', async () => {
         await draw();
         expect(container.textContent).not.toContain('Delete archived chats');
-    });
-
-    it('shows the size of the database in Maintenance, with the button that compacts it off while the fixture has agents at work', async () => {
-        await draw();
-
-        const maintenance = [...container.querySelectorAll('section')].find(item => nameOf(item) === 'Maintenance')!;
-        const compact = () =>
-            [...maintenance.querySelectorAll('button')].find(item => item.textContent === 'Compact database');
-
-        await vi.waitFor(() => expect(maintenance.textContent).toContain('Takes 3.5 GB on disk, 2.1 GB of it unused'));
-        // The fixture has runs at work, as the daemon counts them: compacting waits.
-        expect(maintenance.textContent).toContain('Compacting waits until the agents have finished');
-        expect(compact()?.disabled).toBe(true);
+        expect(container.textContent).not.toContain('Compact database');
     });
 
     it('opens the repository, the releases, the license and the licenses file in the browser', async () => {

@@ -238,24 +238,23 @@ export function ConversationView({
 
     const retryStream = useCallback(async () => {
         if (!stream) return;
-        root.wake?.();
+        root.wake();
         const target = {
             runId: run?.id,
             chatId: run?.chatId,
             projectId: run?.projectId,
         };
-        const daemonId =
-            typeof root.resolveDaemonId === 'function' ? root.resolveDaemonId(target) : root.daemons?.primaryId;
-        const transportBefore = typeof root.transportFor === 'function' ? root.transportFor(target) : undefined;
-        if (daemonId && daemonId !== root.daemons?.primaryId && typeof root.retryEnrolledDaemon === 'function') {
+        const daemonId = root.resolveDaemonId(target);
+        const transportBefore = root.transportFor(target);
+        if (daemonId && daemonId !== root.daemons?.primaryId) {
             const uiProjectId = run?.projectId
-                ? (root.uiProjectIdFor?.(run.projectId) ?? run.projectId)
+                ? (root.uiProjectIdFor(run.projectId) ?? run.projectId)
                 : (root.selectedProjectId ?? undefined);
             await root.retryEnrolledDaemon(daemonId, uiProjectId);
-            const transportAfter = typeof root.transportFor === 'function' ? root.transportFor(target) : undefined;
+            const transportAfter = root.transportFor(target);
             // Replacing the enrolled peer swaps to a fresh StreamStore via React's useRunStream; do not reload the disposed old stream.
             if (transportBefore !== undefined && transportAfter !== transportBefore) return;
-        } else if (root.phase === 'unreachable' && typeof root.load === 'function') {
+        } else if (root.phase === 'unreachable') {
             await root.load();
         }
         await stream.reload();

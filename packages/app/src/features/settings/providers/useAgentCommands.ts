@@ -26,7 +26,7 @@ export async function waitForRead(
     lastRead: () => number | undefined,
     before: number | undefined,
     isActive: () => boolean,
-    transport: Transport = root.transport
+    transport: Transport
 ): Promise<void> {
     const giveUpAt = Date.now() + READ_GIVE_UP_MS;
 

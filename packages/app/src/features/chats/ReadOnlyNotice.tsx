@@ -4,7 +4,9 @@ import * as m from '@clowdy/i18n/messages';
 import { Info } from '@clowdy/icons/14';
 import { useState } from 'react';
 
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useRootStore } from '../../stores';
+import { openDeviceSettings } from '../settings/openDeviceSettings';
 import { isRunActive } from './chatRun';
 import styles from './ReadOnlyNotice.module.css';
 import { useHandoff } from './useHandoff';
@@ -26,6 +28,7 @@ export interface ReadOnlyNoticeProps {
  */
 export function ReadOnlyNotice({ chat, run, message }: ReadOnlyNoticeProps) {
     const root = useRootStore();
+    const transport = usePlaceTransport({ projectId: chat.projectId, chatId: chat.id });
     const handOffChat = useHandoff(chat, run);
     const [isHandingOff, setIsHandingOff] = useState(false);
     const { stop, isStopping } = useStopRun(run);
@@ -58,7 +61,11 @@ export function ReadOnlyNotice({ chat, run, message }: ReadOnlyNoticeProps) {
                     <Button color="primary" size="sm" isPending={isHandingOff} onPress={() => void handOff()}>
                         {m.desktop_conversation_hand_off_to_a_new_chat()}
                     </Button>
-                    <Button variant="bordered" size="sm" onPress={() => root.ui.openSettings('providers')}>
+                    <Button
+                        variant="bordered"
+                        size="sm"
+                        onPress={() => openDeviceSettings(root, 'providers', transport)}
+                    >
                         {m.desktop_settings_usage_open_providers()}
                     </Button>
                     {isRunActive(run) && (

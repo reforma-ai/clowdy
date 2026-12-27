@@ -79,7 +79,7 @@ describe('Tasks screen of a linked Space', () => {
         expect(project().taskList.map(task => task.key)).toEqual(['WEB-1', 'WEB-2', 'WEB-3']);
         expect(drawn()).toEqual(expect.arrayContaining(['task_1', 'task_2']));
         // The claim on WEB-3 is the "working" chip of its card.
-        expect(itemOf('task_3')?.textContent).toContain('Working on a machine');
+        expect(itemOf('task_3')?.textContent).toContain('Working on a device');
     });
 
     it('eagerly hydrates a deferred backend task board on mount even while the open chat stream has not settled', async () => {
@@ -92,6 +92,7 @@ describe('Tasks screen of a linked Space', () => {
 
         await mountScreen({
             backends,
+            transport: base => overrideTransport(base, { getItems: () => new Promise(() => undefined) }),
             prepare: window => window.openChat('c-1'),
         });
         await wait();
@@ -318,5 +319,19 @@ describe('Tasks screen of a backend-only Space', () => {
         expect(captured.tasks.size).toBe(0);
         expect(page.container.textContent).not.toContain('Updated on shared board');
         expect(sent).toEqual([]);
+    });
+
+    it('shows the Close panel button when rendered in the side panel, even for a backend-only Space, and hides it as a full page', async () => {
+        await mountLinked(false);
+        await page.store.refreshSharedSpaces();
+        const choice = page.store.sharedSpaces.find(item => item.connection.id === 'team')!;
+        await draw(() => page.store.selectProject(keyOf(choice)), { inPanel: false });
+        await project().source!.refresh();
+        await draw(undefined, { inPanel: false });
+        expect(project().backendOnly).toBe(true);
+        expect(buttonNamed('Close panel')).toBeUndefined();
+
+        await draw(undefined, { inPanel: true });
+        expect(buttonNamed('Close panel')).toBeDefined();
     });
 });

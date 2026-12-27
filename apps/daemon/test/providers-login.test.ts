@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { PROVIDERS } from '../src/providers/builtin';
-import { parseSignInOutput, signInArgs } from '../src/providers/login';
+import { LoginSessions, parseSignInOutput, signInArgs } from '../src/providers/login';
 import { ProvidersService } from '../src/providers/service';
 import { testSpec } from './helpers';
 
@@ -52,6 +52,7 @@ function rig(
     {
         login = { args: ['auth', 'login'] },
         terminalLogin,
+        beforeRead,
         ...options
     }: {
         loginTimeoutMs?: number;
@@ -61,6 +62,8 @@ function rig(
         /** `null`: the provider has no login the daemon can run. */
         login?: Provider['login'] | null;
         terminalLogin?: Provider['terminalLogin'];
+        /** Holds every read of the account until it settles. */
+        beforeRead?: () => Promise<void>;
     } = {}
 ) {
     const marker = join(root, 'signed-in');
@@ -77,10 +80,14 @@ function rig(
         ...testSpec('claude'),
         ...(login && { login }),
         ...(terminalLogin && { terminalLogin }),
-        read: async () => ({
-            signIn: { status: (await Bun.file(marker).exists()) ? 'signed-in' : 'signed-out' },
-            usage: { state: 'unavailable', windows: [] },
-        }),
+        read: async () => {
+            await beforeRead?.();
+
+            return {
+                signIn: { status: (await Bun.file(marker).exists()) ? 'signed-in' : 'signed-out' },
+                usage: { state: 'unavailable', windows: [] },
+            };
+        },
     };
     const service = new ProvidersService({
         registry,
@@ -249,6 +256,66 @@ describe('signing in', () => {
         expect(service.decorate([info()])[0]!.signIn?.status).toBe('signed-in');
         expect(signedIn).toEqual(['claude']);
         expect(announced.length).toBeGreaterThan(2);
+    });
+
+    test('goes on, with nothing left to do or cancel, until the account is read', async () => {
+        let release = () => {};
+        let reads = 0;
+        const { service, session, until } = rig(
+            'echo "Visit https://claude.ai/login?x=1"; read code; touch "$MARKER"; exit 0',
+            {
+                login: { args: ['auth', 'login'], pasteCode: { hint: 'the code the page shows', prompt: /Paste/ } },
+                beforeRead: () => (reads++ === 0 ? Promise.resolve() : new Promise(resolve => (release = resolve))),
+            }
+        );
+        const signIn = () => service.decorate([info()])[0]!.signIn?.status;
+
+        await service.readNow('claude');
+        service.signIn('claude');
+        await until(() => session()?.pasteCode !== undefined);
+        service.submitSignInCode('claude', 'secret-code');
+        await until(() => session()?.finishing === true);
+        await until(() => reads === 2);
+
+        expect(session()).toMatchObject({ step: 'waiting', finishing: true });
+        expect(session()?.pasteCode).toBeUndefined();
+        expect(signIn()).toBe('signed-out');
+
+        service.cancelSignIn('claude');
+        release();
+        await until(() => session()?.step !== 'waiting');
+
+        expect(session()?.step).toBe('done');
+        expect(session()?.finishing).toBeUndefined();
+        expect(signIn()).toBe('signed-in');
+    });
+
+    test('is done without the account when reading it fails or takes too long', async () => {
+        for (const onSignedIn of [() => new Promise<void>(() => {}), () => Promise.reject(new Error('no account'))]) {
+            const logins = new LoginSessions({
+                registry: {
+                    nameOf: () => 'Claude Code',
+                    probeTarget: async () => ({
+                        program: program('claude', 'exit 0'),
+                        env: { PATH: process.env.PATH ?? '' },
+                    }),
+                } as unknown as AgentRegistry,
+                providers: new Map([['claude', { login: { args: [] } }]]),
+                announce: () => {},
+                onSignedIn,
+                cwd: root,
+                accountReadLimitMs: 50,
+            });
+
+            logins.start('claude');
+
+            for (let i = 0; i < 200 && logins.get('claude')?.step !== 'done'; i++) {
+                await new Promise(resolve => setTimeout(resolve, 20));
+            }
+
+            expect(logins.get('claude')).toMatchObject({ step: 'done' });
+            expect(logins.get('claude')?.finishing).toBeUndefined();
+        }
     });
 
     test('reports why a login failed, and can be started again', async () => {

@@ -1,8 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { SettingsLayout, useSettingsLayout } from '@clowdy/components/SettingsLayout';
-import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
-import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { User } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
@@ -12,17 +10,19 @@ import { CardRow } from '../../../shared/CardRow';
 import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { useRootStore } from '../../../stores';
 import { connectionName } from '../../backends/backendsView';
+import { DeviceSettingsSection } from '../SettingsDaemonScope';
 import { MemoryNotesPage } from './MemoryNotes';
 import styles from './MemoryPage.module.css';
+import { MemoryRow } from './MemoryRow';
 import { MemoryCounts, memoryScopes, PERSONAL_SCOPE } from './memoryStore';
 
 /**
- * Settings > Memory: the one switch for agent memory, then "About you" and every Space with its note count, as the Spaces page lists its
+ * Settings > Memory: whether the agents of the chosen device use memory, then "About you" and every Space with its note count, as the Spaces page lists its
  * cloud Spaces. Manage opens the notes of one over the page, on the settings stack.
  */
 export const MemoryPage = observer(function MemoryPage() {
     const root = useRootStore();
-    const { backends, memory } = root;
+    const { backends } = root;
     const { stack, push } = useSettingsLayout();
     const [counts] = useState(() => backends && new MemoryCounts(backends));
     const scopes = memoryScopes(root);
@@ -35,32 +35,13 @@ export const MemoryPage = observer(function MemoryPage() {
         if (onTop) void counts?.refresh(scopes);
     }, [counts, onTop, scopeKeys]);
 
-    const toggle = async (enabled: boolean) => {
-        if (!(await memory.setEnabled(enabled))) toast.error({ message: m.desktop_memory_switch_failed() });
-    };
-
     return (
         <>
             <SettingsLayout.Pane paneKey={open?.key}>{open && <MemoryNotesPage scope={open} />}</SettingsLayout.Pane>
             <SettingsLayout.Page description={m.desktop_memory_description()}>
-                {!root.cloudOnly && (
-                    <SettingsLayout.Card>
-                        <SettingsLayout.Row
-                            searchId="memory.use"
-                            title={m.desktop_memory_use()}
-                            description={
-                                memory.supported ? m.desktop_memory_use_description() : m.desktop_memory_unsupported()
-                            }
-                        >
-                            <Switch
-                                size="sm"
-                                isSelected={memory.enabled}
-                                isDisabled={!memory.supported}
-                                onChange={enabled => void toggle(enabled)}
-                            />
-                        </SettingsLayout.Row>
-                    </SettingsLayout.Card>
-                )}
+                <DeviceSettingsSection>
+                    <MemoryRow />
+                </DeviceSettingsSection>
                 <SettingsLayout.Section title={m.desktop_memory_notes()} searchId="memory.notes">
                     {scopes.length === 0 ? (
                         <SettingsLayout.EmptyCard label={m.desktop_memory_no_scopes()} />

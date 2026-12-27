@@ -32,9 +32,11 @@ import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { ATTACHMENT_DRAG_TYPE } from '../../shared/attachmentDrag';
 import { displayError } from '../../shared/i18nDaemon';
 import { useAgents, useProjectState, useRootStore } from '../../stores';
+import { daemonAutopilotProfiles } from '../../stores/daemonScope';
 import { useWorkspaceBinding } from '../../stores/WorkspaceBinding';
 import { isQuestionPending } from '../../stream/questionDrafts';
 import { folderById } from '../agents/agentTree';
+import { openDeviceSettings } from '../settings/openDeviceSettings';
 import { chatPlace } from '../sidePanel/currentPlace';
 import { AutopilotToggle } from './AutopilotToggle';
 import { reconcileAnnotationCaptures } from './annotationCapture';
@@ -56,11 +58,9 @@ import { ComposerQueue } from './ComposerQueue';
 import { ComposerSendSlot } from './ComposerSendSlot';
 import { ContextRing } from './ContextRing';
 import {
-    readAutopilotProfiles,
     readRememberedAutopilotPolicy,
     readRememberedMode,
     startingAutopilotPolicy,
-    writeAutopilotProfiles,
     writeRememberedAutopilotPolicy,
 } from './chatModeMemory';
 import { isRunActive, isRunBusy } from './chatRun';
@@ -378,7 +378,7 @@ export function Composer({
     const binding = useWorkspaceBinding();
     const transport = useOptionalPlaceTransport() ?? root.transport;
     const deviceReady = start?.deviceReady !== false;
-    const daemonId = start?.daemonId ?? binding?.daemonId ?? root.daemonIdForTransport?.(transport);
+    const daemonId = start?.daemonId ?? binding?.daemonId ?? root.daemonIdForTransport(transport);
     const field = useRef<RichInputHandle>(null);
     const box = useRef<HTMLDivElement>(null);
     const fieldBox = useRef<HTMLDivElement>(null);
@@ -483,18 +483,12 @@ export function Composer({
     }, [key, hidden, draftLocked]);
     // The mode a new chat starts in: what was picked on this page for this project, else the initial level/mode or the last pick.
     const [rememberedPolicy, setRememberedPolicy] = useState(readRememberedAutopilotPolicy);
-    const [rememberedProfiles, setRememberedProfiles] = useState(readAutopilotProfiles);
     const [rememberedMode] = useState(readRememberedMode);
     const [pickedPolicy, setPickedPolicy] = useState<{ projectId: ProjectId | undefined; policy: AutopilotPolicy }>();
     const activeProjectId = chat?.projectId ?? start?.projectId;
-    const activeProject =
-        activeProjectId && typeof root.projectById === 'function' ? root.projectById(activeProjectId) : undefined;
+    const activeProject = root.sessionForTransport(transport)?.projects.find(project => project.id === activeProjectId);
     const spaceProfiles = activeProject ? (activeProject.settings.autopilotProfiles ?? {}) : undefined;
-    const storeProfiles =
-        typeof root.profilesForProject === 'function'
-            ? root.profilesForProject(activeProjectId)
-            : resolveSpaceAutopilotProfiles(root.autopilotProfiles, spaceProfiles);
-    const activeProfiles = typeof root.saveAutopilotProfiles === 'function' ? storeProfiles : rememberedProfiles;
+    const activeProfiles = resolveSpaceAutopilotProfiles(daemonAutopilotProfiles(root, transport), spaceProfiles);
     const draftBase =
         pickedPolicy && pickedPolicy.projectId === start?.projectId
             ? pickedPolicy.policy
@@ -588,19 +582,16 @@ export function Composer({
                 : undefined;
     const setupOnSend = !editMode && !discarding && !unresolved && providerSetupLabel !== undefined;
     const openProviderSettings = () => {
-        const isLocalDaemon =
-            binding && (!daemonId || binding.daemonId === daemonId)
-                ? binding.isLocal
-                : daemonId === root.daemons?.primaryId;
-        if (daemonId && !isLocalDaemon) {
-            const devices = root.availableCreateMachines({ ownerOnly: true, preferredDaemonId: daemonId });
-            if (!devices.some(device => device.daemonId === daemonId)) {
-                toast.error({ message: m.desktop_conversation_provider_settings_unavailable_on_this_device() });
-                return;
-            }
+        if (
+            daemonId &&
+            !root
+                .availableCreateMachines({ ownerOnly: true, preferredDaemonId: daemonId })
+                .some(device => device.daemonId === daemonId)
+        ) {
+            toast.error({ message: m.desktop_conversation_provider_settings_unavailable_on_this_device() });
+            return;
         }
-        if (daemonId) root.ui.setSettingsDaemonId(daemonId);
-        root.ui.openSettings('providers');
+        openDeviceSettings(root, 'providers', transport);
     };
     const provider = agents.find(agent => agent.id === run?.engine);
     const predictionEnabled = provider?.settings?.find(setting => setting.id === 'promptSuggestions')?.value !== false;
@@ -998,8 +989,7 @@ export function Composer({
                 if (animateFirst && activeKey.current === chatKey) {
                     const { runId } = result.data as { runId?: string };
                     if (runId) {
-                        const targetStreams =
-                            typeof root.streamsFor === 'function' ? root.streamsFor({ transport }) : root.streams;
+                        const targetStreams = root.streamsFor({ transport });
                         targetStreams.of(runId).markFirstEntrance();
                     }
                 }
@@ -1134,10 +1124,7 @@ export function Composer({
             if (changedMeanwhile()) return;
         }
 
-        const ui =
-            typeof root.projectUi === 'function'
-                ? root.projectUi(project.project.id)
-                : root.ui?.forProject(project.project.id);
+        const ui = root.projectUi(project.project.id);
         const editorContext = ui && visibleEditorContext(root, project, ui);
         const browserContext = ui && visibleBrowserContext(ui);
         if (!pending && held.length) {
@@ -1354,7 +1341,7 @@ export function Composer({
                     )
                 )
                     throw new Error('Could not save the pending message');
-                const targetDaemonId = daemonId && daemonId !== root.daemons?.primaryId ? daemonId : undefined;
+                const targetDaemonId = daemonId;
                 const create = () => (targetDaemonId ? root.command(command, targetDaemonId) : root.command(command));
                 const created = await (start.around ? start.around(create) : create());
                 if (!created) {
@@ -1406,7 +1393,7 @@ export function Composer({
                 chatId = fresh.chat.id;
             }
 
-            if (!chat && daemonId) root.rememberChatDaemon?.(chatId, daemonId);
+            if (!chat && daemonId) root.rememberChatDaemon(chatId, daemonId);
 
             if (firstMessage.annotations?.length) {
                 firstMessage = {
@@ -1452,8 +1439,7 @@ export function Composer({
             if (!chat) {
                 // Keep the send indicator until the new conversation is ready to show its first message.
                 const { runId } = result.data as { runId?: string };
-                const targetStreams =
-                    typeof root.streamsFor === 'function' ? root.streamsFor({ transport }) : root.streams;
+                const targetStreams = root.streamsFor({ transport });
                 if (runId) {
                     const stream = targetStreams.of(runId);
                     const release = targetStreams.hold(stream);
@@ -2066,7 +2052,7 @@ export function Composer({
                                                 isStopping={isStopping}
                                                 onSend={() => {
                                                     if (boundChatId && openingBoundChat) {
-                                                        if (daemonId) root.rememberChatDaemon?.(boundChatId, daemonId);
+                                                        if (daemonId) root.rememberChatDaemon(boundChatId, daemonId);
                                                         start?.onOpenBoundChat?.(boundChatId);
                                                         return;
                                                     }
@@ -2117,19 +2103,14 @@ export function Composer({
                                     (start?.workspace?.mode === 'new' || start?.workspace?.mode === 'existing')
                                 }
                                 gitContext={personal ? PERSONAL_GIT_CONTEXT : undefined}
-                                onConfigureRole={() => root.ui.openSettings('delegation')}
-                                onProfilesChange={next => {
-                                    if (activeProjectId && typeof root.saveSpaceAutopilotProfiles === 'function') {
-                                        return root.saveSpaceAutopilotProfiles(activeProjectId, next);
-                                    }
-                                    if (typeof root.saveAutopilotProfiles === 'function') {
-                                        return root.saveAutopilotProfiles(next);
-                                    }
-                                    setRememberedProfiles(next);
-                                    writeAutopilotProfiles(next);
-                                }}
+                                onConfigureRole={() => openDeviceSettings(root, 'delegation', transport)}
+                                onProfilesChange={next =>
+                                    activeProjectId
+                                        ? root.saveSpaceAutopilotProfiles(activeProjectId, next)
+                                        : root.saveAutopilotProfiles(next, { transport })
+                                }
                                 onApplyProfileToAll={
-                                    activeProjectId && typeof root.applyAutopilotProfileToAll === 'function'
+                                    activeProjectId
                                         ? (level, preferences) => root.applyAutopilotProfileToAll(level, preferences)
                                         : undefined
                                 }

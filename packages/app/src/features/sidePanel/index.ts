@@ -1,3 +1,4 @@
+export { ActivePlaceProvider } from './ActivePlaceProvider';
 export { resolveCloseTarget, useCloseTarget } from './closeTarget';
 export {
     SIDE_PANEL_COMMAND,

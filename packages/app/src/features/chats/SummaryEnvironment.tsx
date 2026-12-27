@@ -56,7 +56,7 @@ export function WorkspaceMenuButton({ git, pending }: { git: SummaryGit; pending
     const chatActions = workspace && {
         onNewChat: () => {
             const daemonId = root.resolveDaemonId({ projectId: project.id, workspaceId: workspace.id });
-            openNewChatIn(project, ui, folder, workspace, daemonId === root.daemons.primaryId ? null : daemonId);
+            openNewChatIn(project, ui, folder, workspace, daemonId);
         },
         onArchive: () => setArchiveOpen(true),
     };

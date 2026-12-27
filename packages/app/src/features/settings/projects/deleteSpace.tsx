@@ -6,38 +6,37 @@ import * as m from '@clowdy/i18n/messages';
 import { PlaceTransportProvider } from '../../../daemon/usePlaceTransport';
 import { displayError } from '../../../shared/i18nDaemon';
 import { SpaceDeletionForm, type SpaceDeletionFormProps } from '../../../shared/SpaceDeletionForm';
-import { expectedFoldersOf } from './projectActions';
+import { expectedFoldersOf, hasLocalFolders } from './projectActions';
 
 import type { Project, ProjectInfo } from '@clowdy/protocol';
 import type { SpaceDeletionResult } from '../../../bridge/spaceFolders';
+import type { Transport } from '../../../daemon/transport';
 import type { RootStore } from '../../../stores';
 import type { SpaceAdmin } from './useSpaceAdmin';
 
 /**
- * Asks before deleting the Space, and deletes it: from the account for everyone when `admin` is given, and from this device when it is there and the person wants it. The
+ * Asks before deleting the Space, and deletes it: from the account for everyone when `admin` is given, and from the device of `transport` when it is there and the person wants it. The
  * desktop asks in a window of its own, which can also move the folders to Trash.
  */
 export async function deleteSpace(
     root: RootStore,
+    transport: Transport,
     project: Project,
     { admin, info }: { admin?: SpaceAdmin; info?: ProjectInfo }
 ): Promise<void> {
-    const isHere = root.projects.some(candidate => candidate.id === project.id);
+    const isHere = root.projectsFor(transport).some(candidate => candidate.id === project.id);
     let result: SpaceDeletionResult | { canceled: true };
 
     try {
-        const binding = isHere ? root.workspaceBindingFor(project.id) : undefined;
         const confirmHere =
-            binding && (binding.capabilities?.localFilesystem ?? binding.isLocal)
-                ? window.desktop?.confirmSpaceDeletion
-                : undefined;
+            isHere && hasLocalFolders(root, transport) ? window.desktop?.confirmSpaceDeletion : undefined;
         result = confirmHere
             ? await confirmHere({
                   projectId: project.id,
                   expectedFolders: expectedFoldersOf(project),
                   ...(admin && { cloud: admin.cloud }),
               })
-            : await confirmInPage(root, project, isHere, admin, info);
+            : await confirmInPage(root, transport, project, isHere, admin, info);
     } catch (error) {
         toast.error({ message: displayError(error) });
         return;
@@ -65,8 +64,8 @@ export async function deleteSpace(
 }
 
 /** Refuses while agents work, or when the Space's computer does not answer, before the account is touched. */
-async function assertIdle(root: RootStore, { id }: Project): Promise<void> {
-    const info = await root.workspaceBindingFor(id).transport.getProjectsInfo();
+async function assertIdle(transport: Transport, { id }: Project): Promise<void> {
+    const info = await transport.getProjectsInfo();
     if (info.some(({ projectId, activeRuns }) => projectId === id && activeRuns > 0)) {
         throw new Error(m.desktop_space_agents_working());
     }
@@ -75,6 +74,7 @@ async function assertIdle(root: RootStore, { id }: Project): Promise<void> {
 /** The same confirmation as a dialog of the page, where folders cannot go to Trash: the web app, and a Space on another computer. */
 function confirmInPage(
     root: RootStore,
+    transport: Transport,
     project: Project,
     isHere: boolean,
     admin: SpaceAdmin | undefined,
@@ -85,12 +85,12 @@ function confirmInPage(
         let localDeleted = false;
         const onDelete: SpaceDeletionFormProps['onDelete'] = async ({ local }) => {
             if (admin && !cloudDeleted) {
-                if (local) await assertIdle(root, project);
+                if (local) await assertIdle(transport, project);
                 await admin.deleteFromCloud();
                 cloudDeleted = true;
             }
             if (local) {
-                const { ok, ...answer } = await root.command({
+                const { ok, ...answer } = await root.commandFor(transport, {
                     type: 'project.delete',
                     projectId: project.id,
                     expectedFolders: expectedFoldersOf(project),
@@ -124,13 +124,7 @@ function confirmInPage(
             // Leaving says it at once, before the dialog has faded away.
             onCancel: finish,
             onClose: finish,
-            component: isHere ? (
-                <PlaceTransportProvider value={root.workspaceBindingFor(project.id).transport}>
-                    {form}
-                </PlaceTransportProvider>
-            ) : (
-                form
-            ),
+            component: isHere ? <PlaceTransportProvider value={transport}>{form}</PlaceTransportProvider> : form,
         });
     });
 }

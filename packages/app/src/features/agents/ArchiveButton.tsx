@@ -26,8 +26,9 @@ import { Archive, ArrowDown, ArrowUp, More, Search, Trash } from '@clowdy/icons/
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Collection } from 'react-aria-components';
 
+import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import { formatElapsed } from '../../shared';
-import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { ProjectProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { bringBack, openChat, unarchiveChat } from '../chats/archiveChat';
 import { perform } from '../chats/commands';
 import { deleteChat } from '../chats/deleteChat';
@@ -40,6 +41,7 @@ import { RowFold } from './RowFold';
 
 import type { Chat, ChatId } from '@clowdy/protocol';
 import type { CSSProperties, ReactNode } from 'react';
+import type { SpaceArchiveSource } from './SpaceMenu';
 
 /** The width of the list: the project menu's, wider than the column, where titles were cut short. */
 const LIST_WIDTH = 280;
@@ -80,6 +82,7 @@ export function WorktreeArchiveButton({
 
 export function ArchiveList({
     chats,
+    sources,
     onClose,
     onOpenChat,
     showContext = false,
@@ -88,6 +91,7 @@ export function ArchiveList({
     error,
 }: {
     chats: (Chat & { archivedAt: number })[];
+    sources?: readonly SpaceArchiveSource[];
     onClose: () => void;
     onOpenChat?: (chatId: ChatId) => void;
     showContext?: boolean;
@@ -96,7 +100,7 @@ export function ArchiveList({
     error?: string;
 }) {
     const root = useRootStore();
-    const project = useProjectState();
+    const contextProject = useProjectState();
     const ui = useProjectUi();
     const [menuOpenId, setMenuOpenId] = useState<ChatId | null>(null);
     const [query, setQuery] = useState('');
@@ -104,7 +108,23 @@ export function ArchiveList({
     const filter = query.trim().toLocaleLowerCase();
     const [toggled, setToggled] = useState<Set<ChatId>>(() => new Set());
     const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
-    const { groups, children, included, scoped } = archiveTree(chats, project.chats, filter, now);
+    const trees = sources
+        ? sources.map(source => ({ source, tree: archiveTree(source.chats, source.state.chats, filter, now) }))
+        : [{ source: undefined, tree: archiveTree(chats, contextProject.chats, filter, now) }];
+    const groups = trees.flatMap(({ source, tree }) =>
+        tree.groups.map(group => ({
+            ...group,
+            id: `${source?.daemonId ?? ''}:${group.id}`,
+            title:
+                source && sources && sources.length > 1
+                    ? `${root.daemonLabel(source.daemonId)}, ${group.title}`
+                    : group.title,
+        }))
+    );
+    const children = new Map(trees.flatMap(({ tree }) => [...tree.children]));
+    const included = new Map(trees.flatMap(({ tree }) => [...tree.included]));
+    const scoped = new Map(trees.flatMap(({ tree }) => [...tree.scoped]));
+    const ownerOf = (chatId: ChatId) => sources?.find(source => source.state.chats.has(chatId));
     // Search opens matching paths. A manual toggle applies only to the current query.
     const isExpanded = (id: ChatId) => toggled.has(id) !== Boolean(filter);
     const rowsFor = (roots: readonly Chat[]) => {
@@ -166,7 +186,7 @@ export function ArchiveList({
                         onAction={key => {
                             onClose();
                             if (onOpenChat) onOpenChat(String(key));
-                            else void openChat(root, project, ui, String(key));
+                            else void openChat(root, ownerOf(String(key))?.state ?? contextProject, ui, String(key));
                         }}
                     >
                         {groups.map(group => (
@@ -175,7 +195,13 @@ export function ArchiveList({
                                 <Collection items={rowsFor(group.chats)}>
                                     {({ chat, depth }) => {
                                         const hasChildren = (children.get(chat.id)?.length ?? 0) > 0;
-                                        const icon = <ArchiveChatIcon chat={chat} />;
+                                        const owner = ownerOf(chat.id);
+                                        const project = owner?.state ?? contextProject;
+                                        const icon = (
+                                            <ProjectProvider value={project}>
+                                                <ArchiveChatIcon chat={chat} />
+                                            </ProjectProvider>
+                                        );
                                         const archivedAt = scoped.get(chat.id);
                                         const expanded = isExpanded(chat.id);
 
@@ -209,44 +235,56 @@ export function ArchiveList({
                                                 }
                                                 endAffix={
                                                     archivedAt !== undefined ? (
-                                                        <ArchivedEnd
-                                                            chat={chat}
-                                                            isOpen={menuOpenId === chat.id}
-                                                            onOpenChange={open => setMenuOpenId(open ? chat.id : null)}
-                                                            ago={formatElapsed(now - archivedAt)}
-                                                            onDownload={() =>
-                                                                void downloadChat(
-                                                                    root.transportFor({
-                                                                        projectId: project.id,
-                                                                        chatId: chat.id,
-                                                                    }),
-                                                                    chat
-                                                                )
-                                                            }
-                                                            onUnarchive={() =>
-                                                                void (showContext
-                                                                    ? bringBack(root, project, chat)
-                                                                    : unarchiveChat(root, chat))
-                                                            }
-                                                            onPromote={
-                                                                chat.parentChatId
-                                                                    ? () =>
-                                                                          void perform(root, {
-                                                                              type: 'chat.promote',
-                                                                              chatId: chat.id,
-                                                                          })
-                                                                    : undefined
-                                                            }
-                                                            onDelete={() => {
-                                                                onClose();
-                                                                deleteChat(
-                                                                    root,
-                                                                    chat,
-                                                                    orchestratorOf(chat, project.runs) !== undefined,
-                                                                    project.threadsBelow(chat.id).length
-                                                                );
-                                                            }}
-                                                        />
+                                                        <ProjectProvider value={project}>
+                                                            <PlaceTransportProvider
+                                                                value={
+                                                                    owner?.transport ??
+                                                                    root.transportFor({ projectId: project.id })
+                                                                }
+                                                            >
+                                                                <ArchivedEnd
+                                                                    chat={chat}
+                                                                    isOpen={menuOpenId === chat.id}
+                                                                    onOpenChange={open =>
+                                                                        setMenuOpenId(open ? chat.id : null)
+                                                                    }
+                                                                    ago={formatElapsed(now - archivedAt)}
+                                                                    onDownload={() =>
+                                                                        void downloadChat(
+                                                                            root.transportFor({
+                                                                                projectId: project.id,
+                                                                                chatId: chat.id,
+                                                                            }),
+                                                                            chat
+                                                                        )
+                                                                    }
+                                                                    onUnarchive={() =>
+                                                                        void (showContext
+                                                                            ? bringBack(root, project, chat)
+                                                                            : unarchiveChat(root, chat))
+                                                                    }
+                                                                    onPromote={
+                                                                        chat.parentChatId
+                                                                            ? () =>
+                                                                                  void perform(root, {
+                                                                                      type: 'chat.promote',
+                                                                                      chatId: chat.id,
+                                                                                  })
+                                                                            : undefined
+                                                                    }
+                                                                    onDelete={() => {
+                                                                        onClose();
+                                                                        deleteChat(
+                                                                            root,
+                                                                            chat,
+                                                                            orchestratorOf(chat, project.runs) !==
+                                                                                undefined,
+                                                                            project.threadsBelow(chat.id).length
+                                                                        );
+                                                                    }}
+                                                                />
+                                                            </PlaceTransportProvider>
+                                                        </ProjectProvider>
                                                     ) : undefined
                                                 }
                                             >
@@ -328,14 +366,8 @@ function ArchiveChatIcon({ chat }: { chat: Chat }) {
     const project = useProjectState();
     const ui = useProjectUi();
     const run = orchestratorOf(chat, project.runs);
-    const daemonId =
-        typeof root.resolveDaemonId === 'function'
-            ? root.resolveDaemonId({ projectId: chat.projectId, chatId: chat.id })
-            : undefined;
-    const chatCompletions =
-        typeof root.activity.chatCompletionsForDaemon === 'function'
-            ? root.activity.chatCompletionsForDaemon(daemonId)
-            : root.activity.chatCompletions;
+    const daemonId = root.resolveDaemonId({ projectId: chat.projectId, chatId: chat.id });
+    const chatCompletions = root.activity.chatCompletionsForDaemon(daemonId);
 
     return <ChatIcon chat={chat} run={run} unread={ui.hasUnreadChatCompletion(chat, run, chatCompletions)} />;
 }

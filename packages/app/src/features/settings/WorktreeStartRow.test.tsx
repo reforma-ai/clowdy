@@ -1,5 +1,4 @@
 // @vitest-environment happy-dom
-import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it } from 'vitest';
@@ -10,7 +9,6 @@ import { named } from './accessibleName';
 import { WorktreeStartRow } from './WorktreeStartRow';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-const Row = observer(WorktreeStartRow);
 
 it('defaults to checkout and persists the selected base policy in the daemon', async () => {
     const container = document.createElement('div');
@@ -25,7 +23,7 @@ it('defaults to checkout and persists the selected base policy in the daemon', a
         await act(async () =>
             view.render(
                 <RootStoreProvider value={store}>
-                    <Row />
+                    <WorktreeStartRow />
                 </RootStoreProvider>
             )
         );

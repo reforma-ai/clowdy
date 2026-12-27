@@ -6,9 +6,9 @@ import { type Transport, TransportError } from '../../daemon/transport';
 import { refreshFolderGit } from '../openWith';
 import { type RemoteActionId, remoteNotice, syncBlock } from './changesActions';
 import { forgeWords } from './forgeWords';
+import { type AutoSyncTransport, gitAutoSyncOf } from './gitAutoSync';
 import { type PlaceFacts, placeRef } from './gitFacts';
 import { enqueueRepoAction } from './repoQueue';
-import { sourceControlPreferences } from './sourceControlPreferences';
 
 import type { GitRemoteResult, GitSyncProgress, GitSyncResult, GitSyncTarget } from '@clowdy/protocol';
 import type { IObservableValue } from 'mobx';
@@ -17,7 +17,8 @@ import type { IObservableValue } from 'mobx';
 export type RemoteTransport = Pick<
     Transport,
     'fetchGit' | 'pullGit' | 'pushGit' | 'syncGit' | 'updateGit' | 'abortGit'
->;
+> &
+    AutoSyncTransport;
 
 /** How long a conflict notice stays under the button. A failure stays until the person acts again. */
 export const NOTICE_MS = 6000;
@@ -196,7 +197,7 @@ export class RemoteActions {
     async #update(phase: SyncPhase, report: boolean): Promise<RemoteOutcome> {
         const { key, status } = this.facts;
         const place = placeRef(key);
-        const autoSync = sourceControlPreferences.autoSync && syncBlock(status.value) === undefined;
+        const autoSync = (await gitAutoSyncOf(this.transport).known()) && syncBlock(status.value) === undefined;
         const outcome = await this.#perform(
             'update',
             () => this.transport.updateGit(key.projectId, place, autoSync),
