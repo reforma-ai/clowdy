@@ -1,9 +1,14 @@
 import {
+    BROWSER_TUNNEL_MAX_FRAME_BYTES,
     INTERACTIVE_HIGH_WATER_BYTES,
     isTerminalSize,
     MAX_INTERACTIVE_BUFFERED_BYTES,
     MAX_TERMINAL_INPUT_BYTES,
 } from '@clowdy/protocol';
+import {
+    HOSTED_BROWSER_STREAM_MAX_MESSAGE_BYTES,
+    HOSTED_BROWSER_STREAM_MAX_PACKET_BYTES,
+} from '@clowdy/protocol/hostedBrowserStream';
 
 const DEFAULT_FRAME_LIMIT = 16 * 1024 * 1024;
 const BUFFER_HIGH_WATER = 1024 * 1024;
@@ -25,11 +30,13 @@ export function tunnelFrame(data: string | Uint8Array, limit = DEFAULT_FRAME_LIM
 export async function* tunnelFrames(
     stream: ReadableStream<Uint8Array>,
     limit = DEFAULT_FRAME_LIMIT,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    { preventCancel = false } = {}
 ) {
     const reader = stream.getReader();
     const onAbort = () => {
-        void reader.cancel().catch(() => {});
+        if (preventCancel) reader.releaseLock();
+        else void reader.cancel().catch(() => {});
     };
     signal?.addEventListener('abort', onAbort, { once: true });
     if (signal?.aborted) onAbort();
@@ -57,7 +64,7 @@ export async function* tunnelFrames(
         }
     } finally {
         signal?.removeEventListener('abort', onAbort);
-        await reader.cancel().catch(() => {});
+        if (!preventCancel) await reader.cancel().catch(() => {});
         reader.releaseLock();
     }
 }
@@ -73,9 +80,9 @@ export function isValidTerminalInput(data: string | Uint8Array): boolean {
     }
 }
 
-export type TunnelSocketMode = 'terminal' | 'interactive' | 'fs-watch';
+export type TunnelSocketMode = 'terminal' | 'interactive' | 'fs-watch' | 'browser-tunnel' | 'hosted-browser-stream';
 
-/** Backend-side WebSocket <-> tunnel byte stream bridge for interactive, terminal, and watch sockets. */
+/** Backend-side WebSocket <-> tunnel byte stream bridge for workspace sockets. */
 export class TunnelSocketBridge {
     readonly abort = new AbortController();
     readonly input: ReadableStream<Uint8Array>;
@@ -142,6 +149,16 @@ export class TunnelSocketBridge {
             )
                 throw new Error();
             if (this.mode === 'fs-watch') throw new Error();
+            if (
+                this.mode === 'browser-tunnel' &&
+                (typeof raw === 'string' || raw.byteLength > BROWSER_TUNNEL_MAX_FRAME_BYTES)
+            )
+                throw new Error();
+            if (
+                this.mode === 'hosted-browser-stream' &&
+                (typeof raw !== 'string' || Buffer.byteLength(raw) > HOSTED_BROWSER_STREAM_MAX_MESSAGE_BYTES)
+            )
+                throw new Error();
             const frame = tunnelFrame(raw);
             if ((this.#controller.desiredSize ?? 0) < frame.length) throw new Error();
             this.#controller.enqueue(frame);
@@ -163,7 +180,8 @@ export class TunnelSocketBridge {
         this.abort.signal.addEventListener('abort', closed, { once: true });
         try {
             if (this.#closed || !response.body) return;
-            for await (const data of tunnelFrames(response.body)) {
+            const limit = this.mode === 'hosted-browser-stream' ? HOSTED_BROWSER_STREAM_MAX_PACKET_BYTES : undefined;
+            for await (const data of tunnelFrames(response.body, limit)) {
                 if (this.#closed) break;
                 while (
                     !this.#closed &&

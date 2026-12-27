@@ -34,6 +34,10 @@ import {
     type WorkspaceCapabilities,
     workspaceCapabilitiesOf,
 } from '@clowdy/protocol';
+import {
+    HOSTED_BROWSER_STREAM_MAX_MESSAGE_BYTES,
+    HOSTED_BROWSER_STREAM_SUBPROTOCOL,
+} from '@clowdy/protocol/hostedBrowserStream';
 import { WebSocket, WebSocketServer } from 'ws';
 
 import { probeLoopbackJson } from '../localProcess';
@@ -150,6 +154,7 @@ export class WorkspaceConnection {
             if (protocols.has(INTERACTIVE_SUBPROTOCOL)) return INTERACTIVE_SUBPROTOCOL;
             if (protocols.has(TERMINAL_SUBPROTOCOL)) return TERMINAL_SUBPROTOCOL;
             if (protocols.has(FS_WATCH_SUBPROTOCOL)) return FS_WATCH_SUBPROTOCOL;
+            if (protocols.has(HOSTED_BROWSER_STREAM_SUBPROTOCOL)) return HOSTED_BROWSER_STREAM_SUBPROTOCOL;
             return false;
         },
     });
@@ -640,12 +645,21 @@ export class WorkspaceConnection {
             sendFailure(res, 403, 'unauthorized', 'Access to this device was revoked');
             return;
         }
-        const direct = spaceFolderSetup ? undefined : this.#direct;
+        // The streamed viewer must open, control, and close the tab in the same worker scope as its stream.
+        const streamedBrowser =
+            route.operation === 'hosted-browser' && new URLSearchParams(route.target.split('?')[1]).has('stream');
+        const direct = spaceFolderSetup || streamedBrowser ? undefined : this.#direct;
         const target = this.#target;
         const viaDirect = direct !== undefined;
         const unsupportedSpaceFolderSetup =
             spaceFolderSetup && (this.#targetIncompatible || (target && !this.#capabilities));
-        if (unsupportedSpaceFolderSetup || (!viaDirect && target && !this.#operations.has(route.operation))) {
+        const unsupportedHostedStream =
+            streamedBrowser && target && !this.#capabilities?.operations.includes('hosted-browser-stream');
+        if (
+            unsupportedSpaceFolderSetup ||
+            unsupportedHostedStream ||
+            (!viaDirect && target && !this.#operations.has(route.operation))
+        ) {
             sendFailure(
                 res,
                 501,
@@ -827,11 +841,13 @@ export class WorkspaceConnection {
         const route = classifyBackendWorkspaceRoute(req.method, req.url ?? '', 'websocket');
         const initialDirect = this.#direct;
         const initialTarget = this.#target;
-        const canDirect = initialDirect !== undefined;
+        const hostedStream = route?.operation === 'hosted-browser-stream';
+        const canDirect = initialDirect !== undefined && !hostedStream;
         const canTarget =
             initialTarget !== undefined &&
             route !== null &&
             this.#operations.has(route.operation) &&
+            (!hostedStream || this.#capabilities?.operations.includes('hosted-browser-stream') === true) &&
             this.#targetPersistentCount() < MAX_TARGET_PERSISTENT_STREAMS;
         if (
             this.#stopped ||
@@ -846,12 +862,13 @@ export class WorkspaceConnection {
             socket.destroy();
             return;
         }
-        const protocols =
-            route.operation === 'interactive'
-                ? [INTERACTIVE_SUBPROTOCOL]
-                : route.operation === 'fs-watch-socket'
-                  ? [FS_WATCH_SUBPROTOCOL]
-                  : TERMINAL_SUBPROTOCOL;
+        const protocols = hostedStream
+            ? [HOSTED_BROWSER_STREAM_SUBPROTOCOL]
+            : route.operation === 'interactive'
+              ? [INTERACTIVE_SUBPROTOCOL]
+              : route.operation === 'fs-watch-socket'
+                ? [FS_WATCH_SUBPROTOCOL]
+                : TERMINAL_SUBPROTOCOL;
         const abort = new AbortController();
         const streamEntry: ActiveStream = {
             controller: abort,
@@ -987,6 +1004,11 @@ export class WorkspaceConnection {
                                     }
                                     if (bytes.length > MAX_TERMINAL_INPUT_BYTES) throw new Error();
                                 } else if (route.operation === 'fs-watch-socket') {
+                                    throw new Error();
+                                } else if (
+                                    hostedStream &&
+                                    (binary || bytes.length > HOSTED_BROWSER_STREAM_MAX_MESSAGE_BYTES)
+                                ) {
                                     throw new Error();
                                 }
                                 if (upstream.readyState !== WebSocket.OPEN || upstream.bufferedAmount > 1024 * 1024)

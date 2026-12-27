@@ -653,7 +653,10 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 ...options.backendWorker,
                 onConnected: backendId => chatActivityRef?.syncBackend(backendId),
                 ops: defaultWorkerOps,
-                workspaceFetch: createWorkerTunnelHandler(services, workerStore, server.dispatch, options.heartbeatMs),
+                workspaceFetch: createWorkerTunnelHandler(services, workerStore, server.dispatch, options.heartbeatMs, {
+                    protectedLoopbackPorts: () =>
+                        [info.port, mcp.proxyPort, created?.toolBridgePort].filter(port => port !== undefined),
+                }),
                 spaceEnsure: (membership, payload) => spaceEnsurer.ensure(membership, payload),
                 githubResolve: workerGitResolver(
                     services,

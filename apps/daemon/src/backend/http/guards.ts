@@ -7,6 +7,7 @@ import {
     PROTOCOL_VERSION,
     TERMINAL_SUBPROTOCOL,
 } from '@clowdy/protocol';
+import { HOSTED_BROWSER_STREAM_REST, HOSTED_BROWSER_STREAM_SUBPROTOCOL } from '@clowdy/protocol/hostedBrowserStream';
 
 import { isLoopbackHost } from '../../http/guard';
 import { BackendError } from '../errors';
@@ -116,6 +117,8 @@ export function expectedBrowserWs(pathname: string): { subprotocol: string; quer
         return { subprotocol: TERMINAL_SUBPROTOCOL, queryProtocol: PROTOCOL_VERSION };
     if (/^projects\/[^/]+\/fs\/watch-socket$/.test(rest))
         return { subprotocol: FS_WATCH_SUBPROTOCOL, queryProtocol: PROTOCOL_VERSION };
+    if (HOSTED_BROWSER_STREAM_REST.test(rest))
+        return { subprotocol: HOSTED_BROWSER_STREAM_SUBPROTOCOL, queryProtocol: PROTOCOL_VERSION };
     return undefined;
 }
 

@@ -1,0 +1,221 @@
+import { afterAll, expect, test } from 'bun:test';
+
+import { decodeHostedBrowserStreamFrame } from '../../../../../packages/protocol/src/hostedBrowserStream';
+import { cleanTempDirs, startHarness } from '../../../test/helpers';
+import { LOCAL_OWNER_ACTOR, memberActor } from '../../actor';
+import { HostedBrowserStream } from '../../browser/hosted-stream';
+import { conflict } from '../../errors';
+import { tunnelFrame, tunnelFrames } from '../workspace/socket';
+import { hostedBrowserStreamResponse, openHostedBrowserStream } from './hostedBrowserStream';
+
+const sessionId = '11111111-1111-4111-8111-111111111111';
+const tick = () => new Promise(resolve => setTimeout(resolve, 20));
+function fixture(timeout = 2000, control: () => Promise<void> = async () => {}) {
+    const abort = new AbortController();
+    const actions: string[] = [];
+    const stream = new HostedBrowserStream(
+        {
+            present: async frame => ({
+                ...frame,
+                data: Buffer.from([255, 216]),
+                format: 'jpeg',
+                url: 'http://fixture/',
+                controls: { canGoBack: false, canGoForward: false, viewport: null },
+            }),
+            control: async action => {
+                actions.push(action.action);
+                await control();
+            },
+            pause() {},
+            resume() {},
+            active() {},
+            closed() {},
+        },
+        [abort.signal]
+    );
+    let input!: ReadableStreamDefaultController<Uint8Array>;
+    const response = hostedBrowserStreamResponse(
+        stream,
+        sessionId,
+        new ReadableStream({
+            start: c => {
+                input = c;
+            },
+        }),
+        abort.signal,
+        { acknowledgementTimeoutMs: timeout }
+    );
+    const send = (value: unknown) => input.enqueue(tunnelFrame(JSON.stringify(value)));
+    return {
+        stream,
+        actions,
+        output: tunnelFrames(response.body!),
+        send,
+        stop: () => abort.abort(),
+        offer: (sequence: number) =>
+            stream.offer({
+                sequence,
+                revision: 0,
+                data: '',
+                url: 'http://localhost/',
+                crop: { x: 0, y: 0, width: 800, height: 600 },
+            }),
+        ack: (sequence: number) => send({ type: 'ack', version: 1, sequence }),
+        control: (id: number) =>
+            send({
+                type: 'control',
+                version: 1,
+                id,
+                revision: 0,
+                action: { action: 'click', sessionId, x: 0.5, y: 0.25 },
+            }),
+    };
+}
+function frame(result: IteratorResult<string | Uint8Array>) {
+    if (result.done || typeof result.value === 'string') throw new Error('Expected binary frame');
+    return decodeHostedBrowserStreamFrame(result.value);
+}
+test('one unacknowledged frame holds capture reads and newest follows acknowledgement', async () => {
+    const f = fixture();
+    try {
+        f.offer(1);
+        expect(frame(await f.output.next())?.sequence).toBe(1);
+        const next = f.output.next();
+        f.offer(2);
+        f.offer(3);
+        expect(await Promise.race([next.then(() => 'frame'), tick().then(() => 'waiting')])).toBe('waiting');
+        f.ack(1);
+        expect(frame(await next)?.sequence).toBe(3);
+    } finally {
+        f.stop();
+    }
+});
+test('a static page remains usable and expected input conflict leaves viewer open', async () => {
+    const f = fixture(30, async () => {
+        throw conflict('fixture');
+    });
+    try {
+        f.offer(1);
+        await f.output.next();
+        f.ack(1);
+        await tick();
+        await tick();
+        f.control(1);
+        expect(JSON.parse((await f.output.next()).value as string)).toMatchObject({ id: 1, status: 'conflict' });
+        expect(f.stream.closed).toBe(false);
+        expect(f.actions).toEqual(['click']);
+    } finally {
+        f.stop();
+    }
+});
+test('missing acknowledgement detaches with a timeout', async () => {
+    const f = fixture(20);
+    f.offer(1);
+    await f.output.next();
+    expect(JSON.parse((await f.output.next()).value as string)).toEqual({ type: 'end', version: 1, reason: 'timeout' });
+    expect(f.stream.closed).toBe(true);
+    expect((await f.output.next()).done).toBe(true);
+});
+test.each([
+    { type: 'ack', version: 1, sequence: 2 },
+    { type: 'ack', version: 2, sequence: 1 },
+    { type: 'control', version: 1, id: 1, revision: 0, action: { action: 'close', sessionId } },
+])('invalid negotiated message detaches: %j', async message => {
+    const f = fixture();
+    f.offer(1);
+    await f.output.next();
+    f.send(message);
+    expect(JSON.parse((await f.output.next()).value as string)).toMatchObject({ type: 'end', reason: 'invalid' });
+    expect(f.stream.closed).toBe(true);
+    expect(f.actions).toEqual([]);
+});
+test('relay abort interrupts a static frame wait', async () => {
+    const f = fixture();
+    const next = f.output.next();
+    f.stop();
+    await expect(next).rejects.toThrow();
+    expect(f.stream.closed).toBe(true);
+});
+test('ordered controls do not block frame acknowledgements', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => {
+        release = resolve;
+    });
+    const f = fixture(2000, () => gate);
+    try {
+        f.offer(1);
+        await f.output.next();
+        f.ack(1);
+        f.control(1);
+        f.control(2);
+        await tick();
+        expect(f.actions).toEqual(['click']);
+        f.offer(2);
+        expect(frame(await f.output.next())?.sequence).toBe(2);
+        f.ack(2);
+        release();
+        expect(JSON.parse((await f.output.next()).value as string)).toMatchObject({ id: 1, status: 'ok' });
+        expect(JSON.parse((await f.output.next()).value as string)).toMatchObject({ id: 2, status: 'ok' });
+        expect(f.actions).toEqual(['click', 'click']);
+    } finally {
+        release();
+        f.stop();
+    }
+});
+
+test('a bounded control queue detaches a viewer that floods a blocked action', async () => {
+    let release!: () => void;
+    const f = fixture(
+        2000,
+        () =>
+            new Promise<void>(resolve => {
+                release = resolve;
+            })
+    );
+    try {
+        f.offer(1);
+        await f.output.next();
+        f.ack(1);
+        f.control(1);
+        await tick();
+        for (let id = 2; id <= 17; id++) f.control(id);
+        expect(JSON.parse((await f.output.next()).value as string)).toMatchObject({ type: 'end', reason: 'invalid' });
+        expect(f.stream.closed).toBe(true);
+        expect(f.actions).toEqual(['click']);
+    } finally {
+        release?.();
+        f.stop();
+    }
+});
+
+afterAll(cleanTempDirs);
+test('entry point enforces owner, project existence and browser settings before subscribing', async () => {
+    const h = await startHarness();
+    const input = new ReadableStream<Uint8Array>();
+    const signal = new AbortController().signal;
+    try {
+        await expect(
+            openHostedBrowserStream(
+                h.daemon.services,
+                memberActor('backend', 'other', new Set([h.personal.id])),
+                h.personal.id,
+                sessionId,
+                input,
+                signal
+            )
+        ).rejects.toMatchObject({ code: 'unauthorized' });
+        await expect(
+            openHostedBrowserStream(h.daemon.services, LOCAL_OWNER_ACTOR, 'missing', sessionId, input, signal)
+        ).rejects.toMatchObject({ code: 'not_found' });
+        h.store.db
+            .query(
+                "INSERT INTO app_settings (key, value) VALUES ('browserEnabled', 'false') ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+            )
+            .run();
+        await expect(
+            openHostedBrowserStream(h.daemon.services, LOCAL_OWNER_ACTOR, h.personal.id, sessionId, input, signal)
+        ).rejects.toMatchObject({ code: 'unavailable' });
+    } finally {
+        await h.stop();
+    }
+});

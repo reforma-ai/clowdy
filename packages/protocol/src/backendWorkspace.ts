@@ -8,6 +8,7 @@ import {
     workerSpaceFolderPlaceSchema,
 } from './backendWorker';
 import { isNewChatDraftKey } from './browserAnnotations';
+import { BROWSER_TUNNEL_OPERATION, BROWSER_TUNNEL_PATH } from './browserTunnel';
 import {
     chatIdFromComposerDraftKey,
     chatReadUpdateSchema,
@@ -19,7 +20,8 @@ import { type CommandType, commandSchema } from './commands';
 import { MAX_FS_QUERY_LENGTH } from './fs';
 import { MAX_GIT_COMMIT_PATHS, MAX_GIT_DISCARD_PATHS, MAX_GIT_MESSAGE_CHARS, parseGitScope } from './git';
 import { GITHUB_TOOL_IDS } from './github';
-import { hostedBrowserRequestSchema } from './hostedBrowser';
+import { hostedBrowserRequestSchema, hostedBrowserSessionIdSchema } from './hostedBrowser';
+import { HOSTED_BROWSER_STREAM_VERSION } from './hostedBrowserStream';
 import { isSafeRelativePath } from './paths';
 import { SLEEP_MODES } from './power';
 import { serverInputSubmissionSchema } from './servers';
@@ -265,6 +267,8 @@ interface OperationInput<Name extends string = string> {
     readonly required?: readonly string[];
     readonly validateQuery?: (params: ReadonlyMap<string, string>) => boolean;
     readonly ownerOnly?: boolean;
+    /** Requires a server-issued Desktop client credential (excludes `bs:` web browser sessions). */
+    readonly desktopOnly?: boolean;
     readonly body?: BackendWorkspaceBody;
     readonly maxBodyBytes?: number;
     readonly deadlineMs?: number;
@@ -283,6 +287,7 @@ export interface BackendWorkspaceOperationSpec<Name extends string = BackendWork
     readonly required: readonly string[];
     readonly validateQuery?: (params: ReadonlyMap<string, string>) => boolean;
     readonly ownerOnly: boolean;
+    readonly desktopOnly: boolean;
     readonly body: BackendWorkspaceBody;
     readonly maxBodyBytes: number;
     readonly deadlineMs: number;
@@ -311,6 +316,7 @@ function defineOp<const Name extends string>(input: OperationInput<Name>): Backe
         required: input.required ?? [],
         ...(input.validateQuery && { validateQuery: input.validateQuery }),
         ownerOnly: input.ownerOnly === true,
+        desktopOnly: input.desktopOnly === true,
         body,
         maxBodyBytes,
         deadlineMs: input.deadlineMs ?? DEFAULT_DEADLINE_MS,
@@ -521,8 +527,23 @@ const OPERATION_SPECS = [
         method: 'POST',
         path: `${P}/browser-preview`,
         ownerOnly: true,
+        // Stream sessions open and close in the same worker scope as their WebSocket attachment.
+        query: { stream: boolFlag },
         bodySchema: hostedBrowserRequestSchema,
         maxBodyBytes: 4096,
+    }),
+    defineOp({
+        operation: 'hosted-browser-stream',
+        method: 'GET',
+        transport: 'websocket',
+        path: `${P}/browser-preview/stream`,
+        ownerOnly: true,
+        query: {
+            sessionId: value => hostedBrowserSessionIdSchema.safeParse(value).success,
+            version: value => value === String(HOSTED_BROWSER_STREAM_VERSION),
+        },
+        required: ['sessionId', 'version'],
+        body: 'bytes',
     }),
     defineOp({
         operation: 'hosted-browser-setup-get',
@@ -959,6 +980,15 @@ const OPERATION_SPECS = [
         method: 'GET',
         transport: 'websocket',
         path: `/v1/terminals/${ID_TEXT}/stream`,
+        body: 'bytes',
+    }),
+    defineOp({
+        operation: BROWSER_TUNNEL_OPERATION,
+        method: 'GET',
+        transport: 'websocket',
+        path: BROWSER_TUNNEL_PATH,
+        ownerOnly: true,
+        desktopOnly: true,
         body: 'bytes',
     }),
 

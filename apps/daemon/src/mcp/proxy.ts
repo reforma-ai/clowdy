@@ -60,6 +60,10 @@ export class McpProxy {
         private readonly fetchFn: typeof fetch = fetch
     ) {}
 
+    get port(): number | undefined {
+        return this.server?.port;
+    }
+
     /** Registers or returns the local proxy URL for an OAuth-authorized HTTP MCP server. */
     proxyServer(server: McpServerConfig): McpServerConfig {
         if (server.transport !== 'http' || !server.url) return server;
