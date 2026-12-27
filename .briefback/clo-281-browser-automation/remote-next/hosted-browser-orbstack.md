@@ -1,0 +1,12 @@
+# Browser installation prompt and OrbStack startup
+
+CLO-1001 follows the installation flow in CLO-994. The missing-browser state uses the existing Chrome logo, the Chromium installation copy, and the contrast Install action in the existing Browser panel.
+
+- [x] CLO-1002 reproduced the failure and reports the cause. The `clowdy-linux-1` container under OrbStack has Chrome 159.0.8154.112-1. Its deployed daemon runs with UID 0 from a release under `/root`. The same sandboxed launch fails with Chrome's root refusal as UID 0 and renders a document as the existing `clowdy` user (UID 1001). The current Clowdy preview code returned the specific refusal as UID 0 and a JPEG of the device-local page as UID 1001 with a disposable profile. Eleven sandboxed Linux browser tests passed. The Docker 1 daemon and its data were left in place.
+- [x] CLO-1003 adds the logo, the Chromium text and the contrast Install action. The existing terminal opens from the action and the requested address is retried after setup. The app's 18 focused tests and the localization suite passed. Inspected the prompt in light and dark Electron fixtures at 380 px and 320 px.
+
+## Automatic launch follow-up
+
+A disposable launch in Docker 1 dropped the browser process to UID and GID 1001 and cleared its supplementary groups. The preview returned a JPEG with the default Chromium sandbox. This uses an existing account for the probe. A product path needs a dedicated browser identity and private profiles. Any such change must keep the daemon's identity and data independent of the browser process.
+
+Orca usually renders paired remote worktree pages in Desktop while routing their traffic through the remote host. Its server provider tries installed Electron first and can use an explicitly configured Chromium executable. Orca documents running `orca serve` as an unprivileged user. Its extracted Linux AppImage launcher has a separate sandbox fallback for UID 0 and hosts without user namespaces. [Browser overview](https://github.com/stablyai/orca/blob/main/docs/site/content/docs/browser/overview.mdx), [server browser provider](https://github.com/stablyai/orca/blob/ca1d259f3eed164b35690ec631a79cc3f8426871/src/main/orcad/browser-providers/orcad-browser-provider.ts), [installation](https://github.com/stablyai/orca/blob/ca1d259f3eed164b35690ec631a79cc3f8426871/docs/site/content/docs/install.mdx), [AppImage launcher](https://github.com/stablyai/orca/blob/ca1d259f3eed164b35690ec631a79cc3f8426871/src/cli/runtime/app-launch/electron-sandbox-switch.ts).
