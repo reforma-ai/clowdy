@@ -68,6 +68,13 @@ function createRecorder(isLocal = false) {
         if (url.pathname.endsWith('/browser-preview')) {
             return Response.json({});
         }
+        if (url.pathname.endsWith('/browser-target')) {
+            const parsed = body ? (JSON.parse(body) as { action?: string }) : {};
+            if (parsed.action === 'select') return Response.json({ generation: 'gen_1' });
+            return Response.json({
+                target: { sessionId: DRAFT_UUID, tabId: 'tab_1', url: 'http://localhost:3000/' },
+            });
+        }
         if (url.pathname.includes('/git/stash')) {
             const parsed = body ? (JSON.parse(body) as { action?: string }) : {};
             if (parsed.action === 'list') return Response.json({ stashes: [] });
@@ -91,6 +98,7 @@ function createRecorder(isLocal = false) {
         url: 'http://127.0.0.1:4310',
         token: 'parity-token',
         isLocal,
+        workspaceOperations: ['hosted-browser-stream', 'hosted-browser-target'],
         fetch: fetchImpl,
         sleep: async () => undefined,
     });
@@ -338,6 +346,15 @@ const ADMITTED_HTTP_METHODS: Record<string, (t: TestHttpTransport) => Promise<un
     getPowerSettings: t => t.getPowerSettings(),
     setSleepMode: t => t.setSleepMode('while-working'),
     hostedBrowser: t => t.hostedBrowser('prj_1', { action: 'frame', sessionId: DRAFT_UUID }),
+    resolveHostedRunTarget: t => t.resolveHostedRunTarget('prj_1', { runId: 'run_1', tabId: 'tab_1', place: PLACE }),
+    openHostedBrowserTarget: t =>
+        t.openHostedBrowserTarget('prj_1', {
+            sessionId: DRAFT_UUID,
+            url: 'http://localhost:3000/',
+            place: PLACE,
+        }),
+    selectHostedBrowserTarget: t =>
+        t.selectHostedBrowserTarget('prj_1', { sessionId: DRAFT_UUID, tabId: 'tab_1', place: PLACE }),
     getHostedBrowserSetup: t => t.getHostedBrowserSetup(),
     installHostedBrowser: t => t.installHostedBrowser(),
     getGitAutoSync: t => t.getGitAutoSync(),
