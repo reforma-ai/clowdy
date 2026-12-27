@@ -130,14 +130,27 @@ export async function pressBrowserKey(
     if (parsed.type !== 'key') throw new Error('Expected browser key input');
     if (parsed.ref !== null) throw new Error('Browser input requires a focused target');
     const { text, ...key } = keyEvent(parsed.key);
+    await pressBrowserInput(
+        host,
+        'Input.dispatchKeyEvent',
+        { type: 'keyDown', ...key, ...(text && { text, unmodifiedText: text }) },
+        { type: 'keyUp', ...key },
+        check
+    );
+}
+
+/** Releases the original press even if the action loses authorization while it is in flight. */
+export async function pressBrowserInput(
+    host: BrowserInputHost,
+    method: 'Input.dispatchKeyEvent' | 'Input.dispatchMouseEvent',
+    press: object,
+    release: object,
+    check: () => void
+): Promise<void> {
     check();
     let pressed: Promise<unknown>;
     try {
-        pressed = host.send('Input.dispatchKeyEvent', {
-            type: 'keyDown',
-            ...key,
-            ...(text && { text, unmodifiedText: text }),
-        });
+        pressed = host.send(method, press);
     } catch (error) {
         pressed = Promise.reject(error);
     }
@@ -148,7 +161,7 @@ export async function pressBrowserKey(
     let released: Promise<unknown>;
     try {
         // This is cleanup of the press, not another admitted input action.
-        released = host.send('Input.dispatchKeyEvent', { type: 'keyUp', ...key });
+        released = host.send(method, release);
     } catch (error) {
         released = Promise.reject(error);
     }

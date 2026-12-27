@@ -19,7 +19,7 @@ const server = Bun.serve({
             return new Response('ok');
         }
         return new Response(
-            `<title>Hosted grant fixture</title><h1>Granted page</h1><button>Fixture action</button>
+            `<title>Hosted grant fixture</title><h1>Granted page</h1><button style="position:absolute;left:20px;top:100px;width:160px;height:40px" onclick="this.textContent='Clicked';document.querySelector('input').focus()">Fixture action</button>
             <input aria-label="Editor" autofocus oninput="fetch('/value?v='+encodeURIComponent(this.value))">`,
             {
                 headers: { 'content-type': 'text/html' },
@@ -32,7 +32,7 @@ const signal = () => new AbortController().signal;
 const hosted = new HostedBrowser(executable);
 const broker = new BrowserBroker();
 const owner = { runId: 'fixture-run', chatId: 'fixture-space' };
-const original = HostedTab.prototype.agentObservation;
+const original = HostedTab.prototype.agentScreenshot;
 try {
     await hosted.request(
         LOCAL_OWNER_ACTOR,
@@ -74,12 +74,23 @@ try {
         signal()
     );
     assert.match(JSON.stringify(await repl.execute('return await tab.getAXState({full:true})', signal())), /Hi 世界!/);
+    const screenshot = await repl.execute('await tab.getAXState(); return await tab.screenshot()', signal());
+    assert.ok(screenshot.image || screenshot.images?.length, 'Explicit approved screenshot must return pixels');
+    if (process.env.CLOWDY_SCREENSHOT_EVIDENCE) {
+        const image = screenshot.image ?? screenshot.images![0]!;
+        await Bun.write(process.env.CLOWDY_SCREENSHOT_EVIDENCE, Buffer.from(image.data, 'base64'));
+    }
+    const clicked = await repl.execute(
+        'await tab.getAXState(); await tab.click([50,120]); return await tab.getAXState({full:true})',
+        signal()
+    );
+    assert.match(JSON.stringify(clicked), /Clicked/);
     let release!: () => void;
     let started!: () => void;
     const reached = new Promise<void>(resolve => {
         started = resolve;
     });
-    HostedTab.prototype.agentObservation = async function (...args) {
+    HostedTab.prototype.agentScreenshot = async function (...args) {
         const result = await original.apply(this, args);
         started();
         await new Promise<void>(resolve => {
@@ -87,7 +98,7 @@ try {
         });
         return result;
     };
-    const pending = repl.execute('return await tab.getAXState()', signal());
+    const pending = repl.execute('await tab.getAXState(); return await tab.screenshot()', signal());
     const outcome = pending.then(
         () => undefined,
         error => error as Error
@@ -100,7 +111,7 @@ try {
         signal()
     );
     release();
-    assert.ok(await outcome, 'Takeover must reject the held observation');
+    assert.ok(await outcome, 'Takeover must reject the held screenshot');
     assert.equal(broker.valid(owner, grant.leaseId), false);
     const manualViewer = new AbortController();
     const manual = await hosted.subscribe(
@@ -130,11 +141,94 @@ try {
     while (edited !== 'Manual 世界' && Date.now() < editDeadline) await Bun.sleep(20);
     assert.equal(edited, 'Manual 世界');
     manualViewer.abort();
+    HostedTab.prototype.agentScreenshot = original;
+    const deniedOwner = { ...owner, runId: 'denied-run' };
+    const deniedGrant = await hosted.attachAgent(
+        LOCAL_OWNER_ACTOR,
+        owner.chatId,
+        '00000000-0000-4000-8000-000000000020',
+        broker,
+        deniedOwner,
+        signal()
+    );
+    let deniedCaptures = 0;
+    HostedTab.prototype.agentScreenshot = async function (...args) {
+        deniedCaptures++;
+        return original.apply(this, args);
+    };
+    const denied = new BrowserRepl(broker, deniedOwner, async () => false);
+    await assert.rejects(denied.execute('return await tab.screenshot()', signal()));
+    assert.equal(deniedCaptures, 0, 'Denied origin must not reach capture');
+    deniedGrant.release();
+    HostedTab.prototype.agentScreenshot = original;
+    const clickOwner = { ...owner, runId: 'held-click-run' };
+    const clickGrant = await hosted.attachAgent(
+        LOCAL_OWNER_ACTOR,
+        owner.chatId,
+        '00000000-0000-4000-8000-000000000020',
+        broker,
+        clickOwner,
+        signal()
+    );
+    const clickRepl = new BrowserRepl(broker, clickOwner, async () => true);
+    const originalClick = HostedTab.prototype.agentClick;
+    const pointer: string[] = [];
+    let pressReady!: () => void;
+    let pressRelease!: () => void;
+    const pressing = new Promise<void>(resolve => {
+        pressReady = resolve;
+    });
+    HostedTab.prototype.agentClick = async function (...args) {
+        const pipe = (
+            this as unknown as { pipe: { send: (method: string, params?: object, session?: string) => Promise<any> } }
+        ).pipe;
+        const send = pipe.send;
+        pipe.send = async function (method, params, session) {
+            const result = await send.call(this, method, params, session);
+            if (method === 'Input.dispatchMouseEvent') {
+                const type = (params as { type: string }).type;
+                pointer.push(type);
+                if (type === 'mousePressed') {
+                    pressReady();
+                    await new Promise<void>(resolve => {
+                        pressRelease = resolve;
+                    });
+                }
+            }
+            return result;
+        };
+        try {
+            return await originalClick.apply(this, args);
+        } finally {
+            pipe.send = send;
+        }
+    };
+    try {
+        const press = clickRepl.execute('await tab.getAXState(); await tab.click([50,120])', signal());
+        const pressOutcome = press.then(
+            () => undefined,
+            error => error as Error
+        );
+        await pressing;
+        await hosted.request(
+            LOCAL_OWNER_ACTOR,
+            owner.chatId,
+            { action: 'open', sessionId: '00000000-0000-4000-8000-000000000020', url },
+            signal()
+        );
+        pressRelease();
+        assert.ok(await pressOutcome, 'Held press must fail after takeover');
+        assert.ok(pointer.indexOf('mouseReleased') > pointer.indexOf('mousePressed'));
+        assert.equal(broker.valid(clickOwner, clickGrant.leaseId), false);
+    } finally {
+        HostedTab.prototype.agentClick = originalClick;
+    }
+
     console.log(
-        'PASS hosted tab → explicit grant → BrowserRepl observation, detached viewer, held-result takeover, agent Unicode/editing and manual stream keyboard'
+        'PASS hosted tab → explicit grant → BrowserRepl observation, detached viewer, held-screenshot takeover + explicit approval/denial, agent Unicode/editing, manual stream keyboard, CSS coordinate click + held-press takeover'
     );
 } finally {
-    HostedTab.prototype.agentObservation = original;
+    HostedTab.prototype.agentScreenshot = original;
     broker.stop();
     await hosted.stop();
     server.stop(true);

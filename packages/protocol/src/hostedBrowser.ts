@@ -53,6 +53,8 @@ export const hostedBrowserRequestSchema = z.discriminatedUnion('action', [
 ]);
 
 export const hostedBrowserReplySchema = z.object({
+    /** Fresh support for this successfully opened streaming session; absent on legacy replies. */
+    keyboard: z.literal(true).optional(),
     frame: z
         .object({
             jpeg: z

@@ -2,18 +2,21 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { Readable, Writable } from 'node:stream';
-import { insertBrowserText, pressBrowserKey } from '@clowdy/lib/browserInput';
+import { inputAcknowledgement, insertBrowserText, pressBrowserInput, pressBrowserKey } from '@clowdy/lib/browserInput';
 import { BrowserSnapshot, observeBrowserPage } from '@clowdy/lib/browserObservation';
 import {
     BROWSER_CONTRACT_VERSION,
+    browserActionSchema,
     HOSTED_BROWSER_AUTO_SIZE,
     HOSTED_BROWSER_NOT_INSTALLED,
+    MAX_BROWSER_IMAGE_CHARS,
     MAX_HOSTED_BROWSER_JPEG_LENGTH,
 } from '@clowdy/protocol';
 import { CLEAR_EMULATION, emulationCommands } from '@clowdy/protocol/browserEmulation';
 import { hostedBrowserStreamControlSchema } from '@clowdy/protocol/hostedBrowserStream';
 
 import { CommandError, conflict, unavailable } from '../errors';
+import { safeImageDimensions } from '../imageDimensions';
 import { loadHostedBrowserFavicon } from './hosted-favicon';
 import { HostedBrowserStream } from './hosted-stream';
 import { prepareBrowserLaunch } from './launch-profile';
@@ -319,20 +322,112 @@ export class HostedTab {
             if (this.#inputUnsafe || this.pipe.stopped?.aborted || scope.generation !== this.#contextGeneration)
                 throw unavailable('Browser input target changed');
         };
-        const host = {
-            // Key release is cleanup against this original session even after admission was revoked.
-            send: (method: string, params: object) => this.pipe.send(method, params, this.sessionId),
-            failClosed: async () => {
-                this.#inputUnsafe = true;
-                this.onManualInput?.();
-                if (this.onUnsafeInput) await this.onUnsafeInput();
-                else await this.pipe.close();
-            },
-        };
+        const host = this.#agentInputHost();
         if (action.type === 'type') await insertBrowserText(host, action, guard);
         else await pressBrowserKey(host, action, guard);
         guard();
         return this.agentOpened();
+    }
+
+    async agentClick(
+        action: Extract<BrowserAction, { type: 'click' }>,
+        check: () => void,
+        permit?: BrowserContext
+    ): Promise<BrowserResult> {
+        const parsed = browserActionSchema.parse(action);
+        if (
+            parsed.type !== 'click' ||
+            'ref' in parsed.target ||
+            (parsed.button ?? 'left') !== 'left' ||
+            (parsed.count ?? 1) !== 1 ||
+            parsed.modifiers?.length
+        )
+            throw new Error('unsupported');
+        check();
+        const scope = await this.agentContext(check);
+        const same = (context: BrowserContext) =>
+            context.complete &&
+            context.generation === scope.generation &&
+            JSON.stringify(context.top) === JSON.stringify(scope.top);
+        if (!scope.complete || !permit || !same(permit))
+            throw unavailable('Browser page scope changed or is unsupported');
+        const guard = () => {
+            check();
+            if (this.#inputUnsafe || this.pipe.stopped?.aborted || scope.generation !== this.#contextGeneration)
+                throw unavailable('Browser click target changed');
+        };
+        const { x, y } = parsed.target;
+        const geometry = async () => {
+            const metrics = await this.pipe.send('Page.getLayoutMetrics', {}, this.sessionId);
+            guard();
+            const view = (metrics.cssVisualViewport ?? metrics.visualViewport) as Record<string, number>;
+            if (
+                !view ||
+                !Number.isFinite(view.clientWidth) ||
+                !Number.isFinite(view.clientHeight) ||
+                view.clientWidth <= 0 ||
+                view.clientHeight <= 0 ||
+                !Number.isFinite(x) ||
+                !Number.isFinite(y) ||
+                x < 0 ||
+                y < 0 ||
+                x >= view.clientWidth ||
+                y >= view.clientHeight
+            )
+                throw unavailable('Browser click is outside the viewport');
+            const values = ['clientWidth', 'clientHeight', 'pageX', 'pageY', 'offsetX', 'offsetY', 'scale', 'zoom'].map(
+                key => view[key]
+            );
+            if (values.some(value => value !== undefined && !Number.isFinite(value)))
+                throw unavailable('Browser viewport is unavailable');
+            return JSON.stringify(values);
+        };
+        const initial = await geometry();
+        guard();
+        try {
+            await inputAcknowledgement(
+                this.pipe.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }, this.sessionId)
+            );
+        } catch (error) {
+            await this.#unsafeAgentInput();
+            throw error;
+        }
+        guard();
+        if ((await geometry()) !== initial) throw unavailable('Browser viewport changed');
+        if (!same(await this.agentContext(guard))) throw unavailable('Browser page scope changed');
+        guard();
+        if ((await geometry()) !== initial) throw unavailable('Browser viewport changed');
+        guard();
+        const mouse = { x, y, button: 'left', clickCount: 1 };
+        await pressBrowserInput(
+            this.#agentInputHost(),
+            'Input.dispatchMouseEvent',
+            { type: 'mousePressed', buttons: 1, ...mouse },
+            { type: 'mouseReleased', buttons: 0, ...mouse },
+            guard
+        );
+        guard();
+        if ((await geometry()) !== initial) throw unavailable('Browser viewport changed');
+        if (!same(await this.agentContext(guard))) throw unavailable('Browser page scope changed');
+        guard();
+        if ((await geometry()) !== initial) throw unavailable('Browser viewport changed');
+        guard();
+        return this.agentOpened();
+    }
+
+    #agentInputHost() {
+        return {
+            // Releases run on this original session even after admission ends.
+            send: (method: string, params: object) => this.pipe.send(method, params, this.sessionId),
+            failClosed: () => this.#unsafeAgentInput(),
+        };
+    }
+
+    async #unsafeAgentInput(): Promise<void> {
+        this.#inputUnsafe = true;
+        this.onManualInput?.();
+        if (this.onUnsafeInput) await this.onUnsafeInput();
+        else await this.pipe.close();
     }
 
     /** Complete only for a stable, top-only web page; framed and opaque scopes stay diagnostic. */
@@ -415,6 +510,86 @@ export class HostedTab {
             guard
         );
         return { ...result, tabId: this.targetId };
+    }
+
+    /** Full viewport at native scale; the viewer's scaled Auto crop is intentionally separate. */
+    async agentScreenshot(
+        action: Extract<BrowserAction, { type: 'screenshot' }>,
+        check: () => void,
+        permit?: BrowserContext
+    ): Promise<BrowserResult> {
+        const parsed = browserActionSchema.parse(action);
+        if (parsed.type !== 'screenshot' || parsed.clip || parsed.fullPage) throw new Error('unsupported');
+        check();
+        const scope = await this.agentContext(check);
+        const same = (context: BrowserContext) =>
+            context.complete &&
+            context.generation === scope.generation &&
+            JSON.stringify(context.top) === JSON.stringify(scope.top);
+        if (!scope.complete || !permit || !same(permit))
+            throw unavailable('Browser page scope changed or is unsupported');
+        const guard = () => {
+            check();
+            if (scope.generation !== this.#contextGeneration) throw unavailable('Browser page changed');
+        };
+        const metrics = await this.pipe.send('Page.getLayoutMetrics', {}, this.sessionId);
+        guard();
+        const viewport = (metrics.cssVisualViewport ?? metrics.visualViewport) as {
+            clientWidth?: number;
+            clientHeight?: number;
+        };
+        const ratio = await this.pipe.send(
+            'Runtime.evaluate',
+            { expression: 'devicePixelRatio', returnByValue: true },
+            this.sessionId
+        );
+        guard();
+        const dpr = (ratio.result as { value?: number })?.value;
+        const width = (viewport?.clientWidth ?? 0) * (dpr ?? 0);
+        const height = (viewport?.clientHeight ?? 0) * (dpr ?? 0);
+        if (
+            !Number.isFinite(width) ||
+            !Number.isFinite(height) ||
+            width < 1 ||
+            height < 1 ||
+            width > 4000 ||
+            height > 4000 ||
+            width * height > 16_000_000
+        )
+            throw unavailable('Browser viewport is too large to capture');
+        const { data } = await this.pipe.send(
+            'Page.captureScreenshot',
+            {
+                format: 'jpeg',
+                quality: JPEG_QUALITY,
+                fromSurface: true,
+                captureBeyondViewport: false,
+            },
+            this.sessionId
+        );
+        guard();
+        if (
+            typeof data !== 'string' ||
+            !data ||
+            data.length > Math.min(MAX_BROWSER_IMAGE_CHARS, MAX_HOSTED_BROWSER_JPEG_LENGTH)
+        )
+            throw unavailable('The page capture is too large or invalid');
+        const bytes = Buffer.from(data, 'base64');
+        if (
+            bytes.toString('base64') !== data ||
+            bytes.length < 4 ||
+            bytes[0] !== 0xff ||
+            bytes[1] !== 0xd8 ||
+            bytes[bytes.length - 2] !== 0xff ||
+            bytes[bytes.length - 1] !== 0xd9 ||
+            !safeImageDimensions(bytes, 'image/jpeg', 4000)
+        )
+            throw unavailable('The page capture is too large or invalid');
+        guard();
+        const finalScope = await this.agentContext(guard);
+        guard();
+        if (!same(finalScope)) throw unavailable('Browser page scope changed or is unsupported');
+        return { ...this.agentOpened(), image: { mimeType: 'image/jpeg', data } };
     }
 
     agentOpened(): BrowserResult {
@@ -1058,6 +1233,30 @@ export class HostedBrowser {
                         check();
                         probe = { leaseId: message.leaseId, context: result };
                         broker.reply(connection, message.leaseId, message.actionId, { ...result, complete: false });
+                    } else if (action.type === 'click') {
+                        const result = await tab.agentClick(
+                            action,
+                            () => {
+                                check();
+                                if (!broker.canAct(owner, message.leaseId))
+                                    throw unavailable('Browser attachment ended');
+                            },
+                            probe?.leaseId === message.leaseId ? probe.context : undefined
+                        );
+                        check();
+                        broker.reply(connection, message.leaseId, message.actionId, result);
+                    } else if (action.type === 'screenshot') {
+                        const result = await tab.agentScreenshot(
+                            action,
+                            () => {
+                                check();
+                                if (!broker.canAct(owner, message.leaseId))
+                                    throw unavailable('Browser attachment ended');
+                            },
+                            probe?.leaseId === message.leaseId ? probe.context : undefined
+                        );
+                        check();
+                        broker.reply(connection, message.leaseId, message.actionId, result);
                     } else if (action.type === 'type' || action.type === 'key') {
                         const result = await tab.agentInput(
                             action,
@@ -1104,7 +1303,7 @@ export class HostedBrowser {
             const opened = await broker.openAttached(owner, projectId, tab.agentOpened().url, signal, connection, {
                 type: 'hello',
                 version: BROWSER_CONTRACT_VERSION,
-                actions: ['open', 'observe', 'context', 'type', 'key'],
+                actions: ['open', 'observe', 'context', 'type', 'key', 'screenshot', 'click'],
             });
             return { ...opened, release };
         } catch (error) {

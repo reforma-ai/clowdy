@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 
-import { hostedBrowserRequestSchema } from './hostedBrowser';
+import { hostedBrowserReplySchema, hostedBrowserRequestSchema } from './hostedBrowser';
 
 const sessionId = '11111111-1111-4111-8111-111111111111';
 test('Auto viewport accepts bounded content size while legacy null stays unchanged', () => {
@@ -27,4 +27,10 @@ test('Auto dimensions cannot accompany explicit emulation', () => {
             autoSize: { width: 320, height: 602 },
         }).success
     ).toBe(false);
+});
+
+test('keyboard advertisement requires an explicit positive marker and preserves legacy replies', () => {
+    expect(hostedBrowserReplySchema.parse({})).toEqual({});
+    expect(hostedBrowserReplySchema.parse({ keyboard: true })).toEqual({ keyboard: true });
+    expect(hostedBrowserReplySchema.safeParse({ keyboard: 'true' }).success).toBe(false);
 });

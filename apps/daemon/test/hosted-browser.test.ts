@@ -442,3 +442,26 @@ test.skipIf(!hasChromium).each(viewports)(
     },
     30_000
 );
+
+test('keyboard support is advertised only by successful streaming opens', async () => {
+    const h = await startHarness();
+    const browser = new HostedBrowser();
+    browser.request = async () => ({});
+    h.daemon.services.hostedBrowser = browser;
+    const sessionId = randomUUID();
+    const open: HostedBrowserRequest = { action: 'open', sessionId, url: 'http://localhost/' };
+    const path = ROUTES.hostedBrowser(h.personal.id);
+    try {
+        expect(await (await h.fetch(path, post(open))).json()).toEqual({});
+        expect(await (await h.fetch(`${path}?stream=1`, post(open))).json()).toEqual({ keyboard: true });
+        expect(await (await h.fetch(`${path}?stream=1`, post({ action: 'frame', sessionId }))).json()).toEqual({});
+        browser.request = async () => {
+            throw new Error('fixture');
+        };
+        const failed = await h.fetch(`${path}?stream=1`, post(open));
+        expect(failed.ok).toBe(false);
+        expect(((await failed.json()) as { keyboard?: unknown }).keyboard).toBeUndefined();
+    } finally {
+        await h.stop();
+    }
+});

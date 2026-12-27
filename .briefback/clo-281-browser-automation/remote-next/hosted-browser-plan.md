@@ -48,6 +48,8 @@ Verify scroll and typing, moving content, real panel sizes, detaching and reatta
 
 The [integrated favicon check](clo-1017-favicon-integration.md) passed with Chromium and the existing Browser panel through an enrolled relay. The device retrieves public same-origin PNGs and sends a bounded 32×32 icon with the stream. Missing, unsupported or slow icons use the standard placeholder. Navigation, stream detachment and viewer replacement discard stale icon results. This optional metadata ships with the first coupled stream client and worker. The earlier HTTP polling preview does not depend on it. Keyboard input is tracked separately in this stage.
 
+[Keyboard verification](clo-1017-keyboard-report.md) covers typing, editing keys, composition and paste events with a disposable enrolled relay and sandboxed Chromium. Only a successful streaming open from a capable runtime enables the focused input. Stale actions and actions queued before a refusal are discarded. A fresh click returns focus for new input.
+
 ## CLO-1018 — Compare capture rate and video encoding
 
 Depends on CLO-1013 and can run alongside stream integration. Compare Chromium-side capture limiting with a send-side cap at the same visible update rate. Use a native browser decoder to verify what the viewer sees. Compare a practical low-latency inter-frame codec if the fixture can capture and encode through a representative Linux path. Keep the page, viewport and visual quality checks matched. Record the extra encoding and deployment costs, measured bandwidth and tail latency before selecting any production encoder.
