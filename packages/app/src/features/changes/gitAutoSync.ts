@@ -3,6 +3,7 @@ import { makeAutoObservable, runInAction } from 'mobx';
 import { browserStorage, readStored, removeStored } from '../../stores/storage';
 
 import type { Transport } from '../../daemon/transport';
+import type { DaemonSession } from '../../stores/DaemonSession';
 
 /** Where the window kept the choice for this computer before its daemon did. */
 const LEGACY_KEY = 'clowdy:push-after-commit-and-merge';
@@ -92,12 +93,20 @@ export class GitAutoSync {
 const kept = new WeakMap<AutoSyncTransport, GitAutoSync>();
 
 /** The one the window holds for the device of `transport`, read when it is first asked for. */
-export function gitAutoSyncOf(transport: AutoSyncTransport): GitAutoSync {
-    let autoSync = kept.get(transport);
+export function gitAutoSyncOf(
+    transport: AutoSyncTransport,
+    session?: Pick<DaemonSession, 'transport' | 'gatedTransport'>
+): GitAutoSync {
+    let autoSync =
+        (session && (kept.get(session.transport) ?? kept.get(session.gatedTransport))) ?? kept.get(transport);
     if (!autoSync) {
         autoSync = new GitAutoSync(transport);
         kept.set(transport, autoSync);
         void autoSync.read();
+    }
+    if (session) {
+        kept.set(session.transport, autoSync);
+        kept.set(session.gatedTransport, autoSync);
     }
     return autoSync;
 }

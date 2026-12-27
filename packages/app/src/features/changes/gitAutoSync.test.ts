@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { overrideTransport } from '../../daemon/testing';
+import { DaemonSession } from '../../stores/DaemonSession';
 import { GitAutoSync, gitAutoSyncOf } from './gitAutoSync';
 
 const LEGACY = 'clowdy:push-after-commit-and-merge';
@@ -10,6 +12,18 @@ beforeEach(() => localStorage.clear());
 afterEach(() => localStorage.clear());
 
 describe('Sync after commit and merge', () => {
+    it('shares a device choice between its raw and gated transports', async () => {
+        const raw = new FixtureTransport();
+        const gated = overrideTransport(raw, {});
+        const session = new DaemonSession('device', 'enrolled', raw, gated);
+        const panel = gitAutoSyncOf(raw);
+        await panel.read();
+        await gitAutoSyncOf(gated, session).save(false);
+        expect(gitAutoSyncOf(raw)).toBe(gitAutoSyncOf(gated));
+        expect(await panel.known()).toBe(false);
+        session.dispose();
+    });
+
     it('is the choice of each device, one value for everything that asks about it', async () => {
         const mac = new FixtureTransport();
         const server = Object.assign(new FixtureTransport(), { isLocal: false });
