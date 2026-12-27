@@ -74,6 +74,7 @@ export function NewChatChoices({ engine, mode, onEngineChange, onModeChange }: N
                 </SettingsLayout.Row>
 
                 <SettingsLayout.Row
+                    searchId="chat.default-mode"
                     title={m.desktop_conversation_autopilot()}
                     description={m.desktop_settings_extra_whether_a_new_chat_decides_on_its_own_last_used_keeps_the_choice_of_your_previous_chat()}
                 >
