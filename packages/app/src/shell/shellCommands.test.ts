@@ -523,6 +523,31 @@ describe('new chat', () => {
         expect(ui.forProject('p').chatId).toBe('c-1');
     });
 
+    it.each(['connected', 'offline'] as const)('keeps Cmd+N on the active device when it is %s', status => {
+        Object.defineProperty(root, 'activePlaceBinding', {
+            value: () => ({ daemonId: 'device-2', isLocal: false, status }),
+            configurable: true,
+        });
+        ui.forProject('p').openChat('device-chat');
+
+        press({ key: 'n', code: 'KeyN', metaKey: true });
+
+        expect({ draft: ui.forProject('p').draft, daemonId: ui.forProject('p').draftDaemonId }).toEqual({
+            draft: true,
+            daemonId: 'device-2',
+        });
+    });
+
+    it('offers reopening browser tabs for a Space on another device', () => {
+        Object.defineProperty(root, 'hasActivePlace', { value: true });
+        runInAction(() => {
+            root.backendOnlySelected = true;
+        });
+        Object.defineProperty(root, 'selectedProject', { value: { backendOnly: true } });
+        const command = shellCommands(root).find(command => command.id === 'browser.reopen')!;
+        expect(command.when?.()).toBe(true);
+    });
+
     it('works on the Russian layout, where the key at N types "т"', () => {
         press({ key: 'т', code: 'KeyN', metaKey: true });
 

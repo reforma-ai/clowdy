@@ -4,7 +4,7 @@ import { newChatDefaults } from '../chats/newChatDefaults';
 import { groupFolderOf, resolveSelection, visibleChats } from './agentTree';
 
 import type { ChatWorkspace, FolderId, ProjectFolder } from '@clowdy/protocol';
-import type { ProjectState, ProjectUi } from '../../stores';
+import type { ProjectState, ProjectUi, RootStore } from '../../stores';
 
 /** A folder action starts in its checkout; the shortcut uses the open chat's place. */
 export function openNewChat(
@@ -86,5 +86,23 @@ export function openNewChatIn(
         workspace ? { mode: 'existing', path: workspace.path } : null,
         null,
         daemonId
+    );
+}
+
+/** All Space entry points start beside the active place, including an unavailable device. */
+export function startNewChat(
+    root: Pick<RootStore, 'selectedProjectId' | 'selectedProject' | 'ui'> & {
+        activePlaceBinding?: RootStore['activePlaceBinding'];
+    }
+): void {
+    if (!root.selectedProjectId) return;
+    const ui = root.ui.forProject(root.selectedProjectId);
+    const binding = root.activePlaceBinding?.(root.selectedProjectId);
+    root.ui.closeSettings();
+    openNewChat(
+        binding ? binding.state : root.selectedProject,
+        ui,
+        undefined,
+        binding && !binding.isLocal ? binding.daemonId : null
     );
 }

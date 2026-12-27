@@ -3026,6 +3026,22 @@ describe('Enrolled machines in one Space', () => {
                 )
             );
 
+            await act(async () => {
+                ui.openChat(remoteChatId);
+                runInAction(() => {
+                    remoteBinding!.state!.status = 'failed';
+                    remoteBinding!.state!.error = 'Snapshot denied';
+                });
+            });
+            expect(container.textContent).toContain('Snapshot denied');
+            expect(container.textContent).not.toContain(m.desktop_conversation_this_remote_machine_is_offline());
+            await act(async () => {
+                runInAction(() => {
+                    remoteBinding!.state!.status = 'ready';
+                });
+                ui.openDraft([], null, null, null, daemonId);
+            });
+
             // Remote machine goes offline while New chat targets it: DraftChat and machine switcher stay available.
             await act(async () => root.applyWorkspaceStatus({ daemonId, status: 'offline', error: 'Connection lost' }));
 
@@ -3041,7 +3057,7 @@ describe('Enrolled machines in one Space', () => {
 
             // Switching to an existing chat on that offline machine still shows the offline screen.
             await act(async () => ui.openChat(remoteChatId));
-            expect(container.textContent).toContain(m.desktop_conversation_this_remote_machine_is_offline());
+            expect(container.textContent).toContain(m.desktop_conversation_device_offline({ name: 'Build box' }));
 
             // Switching back to the offline draft and closing it from the sidebar removes it locally with no error toast.
             await act(async () => ui.openDraft([], null, null, null, daemonId));

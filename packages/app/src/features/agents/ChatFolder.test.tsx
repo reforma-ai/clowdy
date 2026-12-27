@@ -214,14 +214,12 @@ describe('the folder of a chat', () => {
         expect((await tooltipFor(label)).textContent).toBe('Working in main worktree~/car-rentalDetached HEAD');
     });
 
-    it('is read only outside the desktop app: its name, the path on hover, and nothing to press', async () => {
+    it('opens place actions without the desktop bridge and starts a chat there', async () => {
         await draw({});
-
-        const line = container.querySelector<HTMLElement>('[role="img"][aria-label^="Current place:"]');
-
-        expect(line?.textContent).toBe('web, main');
-        expect((await tooltipFor(line!)).textContent).toBe('Working in main worktree~/car-rental');
-        expect(container.querySelector('button')).toBeNull();
+        expect(pill()).not.toBeNull();
+        await press(pill()!);
+        await press(item(m.desktop_conversation_new_chat()));
+        expect(store.selectedProjectUi?.draft).toBe(true);
     });
 
     it('is a pill that opens a menu in the desktop app: the file manager and the editor, the first the computer has until others are picked', async () => {

@@ -873,7 +873,7 @@ export function Screen() {
             ? m.desktop_conversation_workspace_access_was_revoked()
             : (unavailableBinding?.error ??
               (failedRemoteBinding ? activeBinding?.state?.error : undefined) ??
-              m.desktop_conversation_this_remote_machine_is_offline())
+              m.desktop_conversation_device_offline({ name: root.daemonLabel(targetUnavailableDaemonId!) }))
         : undefined;
     const offlineDraftRetry = draftHasUnavailableTarget
         ? failedRemoteBinding
@@ -987,7 +987,9 @@ export function Screen() {
                         title={
                             unavailableBinding.status === 'revoked'
                                 ? m.desktop_conversation_workspace_access_was_revoked()
-                                : m.desktop_conversation_this_remote_machine_is_offline()
+                                : m.desktop_conversation_device_offline({
+                                      name: root.daemonLabel(unavailableBinding.daemonId),
+                                  })
                         }
                         description={unavailableBinding.error}
                         action={
@@ -1004,7 +1006,9 @@ export function Screen() {
                 ) : failedRemoteBinding && !draftHasUnavailableTarget ? (
                     <PanelEmptyState
                         className={styles.empty}
-                        title={m.desktop_conversation_this_remote_machine_is_offline()}
+                        title={m.desktop_conversation_space_load_failed_on_device({
+                            name: root.daemonLabel(activeBinding!.daemonId),
+                        })}
                         description={activeBinding?.state?.error}
                         action={
                             <Button variant="bordered" onPress={() => void activeBinding?.state?.load()}>

@@ -120,7 +120,7 @@ import { ChatIcon, ChatStatus } from './ChatIcon';
 import { ChatListCard } from './ChatListCard';
 import { chatListPreferences } from './chatListPreferences';
 import { chatActivityOf, folderHiddenKeys, loadedProjectBindings, sortBindingsByDevice } from './hiddenFoldersView';
-import { openNewChat } from './openNewChat';
+import { startNewChat } from './openNewChat';
 import { openWorktreeWorkspace } from './openWorktreeWorkspace';
 import { ProjectMenu } from './ProjectMenu';
 import { RowFold } from './RowFold';
@@ -2021,19 +2021,7 @@ export function AgentList({
                     aria-label={m.desktop_conversation_new_chat()}
                     className={styles.newChat}
                     isDisabled={(root.remoteDevicesPaused && project.backendOnly) || hasNoFolders}
-                    onPress={() => {
-                        const candidateState = activeBinding ? activeBinding.state : defaultBinding.state;
-                        const targetState =
-                            candidateState && !candidateState.backendOnly && candidateState.project.folders.length > 0
-                                ? candidateState
-                                : undefined;
-                        openNewChat(
-                            targetState,
-                            ui,
-                            undefined,
-                            activeBinding && !activeBinding.isLocal ? activeBinding.daemonId : null
-                        );
-                    }}
+                    onPress={() => startNewChat(root)}
                 >
                     <Plus aria-hidden="true" /> {m.desktop_conversation_new_chat()}
                 </Button>
