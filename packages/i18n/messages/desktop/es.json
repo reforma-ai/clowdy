@@ -4450,7 +4450,6 @@
     "desktop_space_folders_place_failed": "No se pudieron preparar las carpetas de este Space",
     "desktop_space_folders_open_setup": "{name}, falta configurarla. Abrir carpetas",
     "desktop_space_folders_open_cloning": "{name}, clonando. Abrir carpetas",
-    "desktop_space_folders_clones_first": "Primero se clonará el repositorio",
     "desktop_space_folders_cloned": [
         {
             "declarations": ["input count", "local category = count: plural"],

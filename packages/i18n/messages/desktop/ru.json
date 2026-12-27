@@ -4590,7 +4590,6 @@
     "desktop_space_folders_place_failed": "Не удалось настроить папки этого Space",
     "desktop_space_folders_open_setup": "{name}, нужна настройка. Открыть папки",
     "desktop_space_folders_open_cloning": "{name}, клонируется. Открыть папки",
-    "desktop_space_folders_clones_first": "Сначала репозиторий будет клонирован",
     "desktop_space_folders_cloned": [
         {
             "declarations": ["input count", "local category = count: plural"],

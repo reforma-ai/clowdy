@@ -4449,7 +4449,6 @@
     "desktop_space_folders_place_failed": "Couldn’t set up the folders of this Space",
     "desktop_space_folders_open_setup": "{name}, needs setup. Open folders",
     "desktop_space_folders_open_cloning": "{name}, cloning. Open folders",
-    "desktop_space_folders_clones_first": "The repository will be cloned first",
     "desktop_space_folders_cloned": [
         {
             "declarations": ["input count", "local category = count: plural"],

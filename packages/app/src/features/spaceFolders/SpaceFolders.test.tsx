@@ -6,9 +6,15 @@ import { Modal } from '@clowdy/components/Modal';
 import * as m from '@clowdy/i18n/messages';
 import { DIFFERENT_REPOSITORY } from '@clowdy/protocol';
 import { Window as HappyWindow } from 'happy-dom';
+import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+// The build makes every component follow the stores; the tests do it for the one that has to.
+vi.mock('../agents/DraftChat', async importOriginal => ({
+    DraftChat: observer((await importOriginal<typeof import('../agents/DraftChat')>()).DraftChat),
+}));
 
 import { createFixtureData } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
@@ -315,7 +321,7 @@ it('places the folders again when the Space is opened after it was removed from 
 });
 it('clones the folder of a new chat before the first message, and keeps the words when the clone fails', async () => {
     const { clone, transport } = await open({ shell: true, folders: [folders[0]!] });
-    await vi.waitFor(() => expect(container.textContent).toContain(m.desktop_space_folders_clones_first()));
+    await vi.waitFor(() => expect(byLabel(m.desktop_settings_copy_clone_repository(), container)).not.toBeNull());
     const ui = root.ui.forProject(root.selectedProjectId!);
     const command = vi.spyOn(transport, 'command');
     const created = () => command.mock.calls.filter(([sent]) => sent.type === 'chat.create').length;
@@ -340,6 +346,24 @@ it('clones the folder of a new chat before the first message, and keeps the word
     await vi.waitFor(() => expect(created()).toBe(1), 5000);
     await vi.waitFor(() => expect(ui.draft).toBe(false));
 });
+it('clones the repository of a new chat from the button under the message, without sending anything', async () => {
+    const { clone } = await open({ shell: true, folders: [folders[0]!] });
+    const held = heldClones(clone);
+    const main = () => container.querySelector('main')!;
+    // The header has one too, which names itself for screen readers.
+    const button = () =>
+        [...main().querySelectorAll<HTMLButtonElement>('button:not([aria-label])')].find(
+            el => el.textContent === m.desktop_settings_copy_clone_repository()
+        ) ?? null;
+    await vi.waitFor(() => expect(button()).not.toBeNull());
+    await press(button());
+    await vi.waitFor(() => expect(clone).toHaveBeenCalledTimes(1));
+    expect(button()).toBeNull();
+    expect(main().textContent).toContain(m.desktop_settings_clone_pending());
+    await held.finish(APP);
+    await vi.waitFor(() => expect(main().textContent).not.toContain(m.desktop_settings_clone_pending()), 5000);
+    expect({ button: button(), chats: root.selectedProject!.chats.size }).toEqual({ button: null, chats: 0 });
+}, 10_000);
 it('offers to clone the repository in Info, where a folder with none has Create repository', async () => {
     const { clone } = await open({ shell: true, folders: [folders[0]!] });
     const held = heldClones(clone);
