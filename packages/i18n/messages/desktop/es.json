@@ -4528,7 +4528,5 @@
     "desktop_git_setup_modal_auth_description": "Este repositorio parece privado o necesita acceso a Git. Conecta GitHub CLI o Clowdy GitHub App abajo e inténtalo de nuevo.",
     "desktop_git_setup_modal_missing_git_description": "Git aún no está instalado en este dispositivo. Instálalo abajo e inténtalo de nuevo.",
     "desktop_git_setup_modal_host_key_description": "La clave SSH de este servidor ha cambiado. Conecta GitHub abajo o actualiza known_hosts en el servidor e inténtalo de nuevo.",
-    "desktop_git_setup_modal_grant_description": "Concede acceso a Clowdy a {repo} en GitHub o inicia sesión con GitHub CLI abajo e inténtalo de nuevo",
-    "desktop_git_setup_modal_ssh_hint": "O añade una clave SSH en {device} si prefieres usar SSH",
-    "desktop_git_setup_modal_ssh_hint_here": "O añade una clave SSH en este dispositivo si prefieres usar SSH"
+    "desktop_git_setup_modal_grant_description": "Concede acceso a Clowdy a {repo} en GitHub o inicia sesión con GitHub CLI abajo e inténtalo de nuevo"
 }

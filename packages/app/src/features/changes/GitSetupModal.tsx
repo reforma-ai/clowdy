@@ -4,7 +4,6 @@ import { Button } from '@clowdy/components/Button';
 import { Modal, useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
-import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { AttentionCircle } from '@clowdy/icons/14';
 
@@ -53,9 +52,6 @@ function GitSetupModalBody({ root, transport, deviceName, failure, onRetry }: Gi
     const title = resolvedDevice
         ? m.desktop_git_setup_modal_title_device({ device: resolvedDevice })
         : m.desktop_git_setup_modal_title();
-    const sshHint = resolvedDevice
-        ? m.desktop_git_setup_modal_ssh_hint({ device: resolvedDevice })
-        : m.desktop_git_setup_modal_ssh_hint_here();
 
     const content = (
         <DialogLayout
@@ -107,9 +103,6 @@ function GitSetupModalBody({ root, transport, deviceName, failure, onRetry }: Gi
                         <GitHubAppConnection transport={transport} settings />
                     </SettingsLayout.Card>
                 )}
-                <Text variant="xs" color="secondary">
-                    {sshHint}
-                </Text>
             </Box>
         </DialogLayout>
     );

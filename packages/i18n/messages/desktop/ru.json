@@ -4671,7 +4671,5 @@
     "desktop_git_setup_modal_auth_description": "Похоже, репозиторий приватный или на устройстве не настроен доступ к Git. Подключи GitHub CLI или Clowdy GitHub App ниже и попробуй снова.",
     "desktop_git_setup_modal_missing_git_description": "Git ещё не установлен на этом устройстве. Установи его ниже и попробуй снова.",
     "desktop_git_setup_modal_host_key_description": "SSH-ключ этого сервера изменился. Подключи GitHub ниже или обнови known_hosts на сервере и попробуй снова.",
-    "desktop_git_setup_modal_grant_description": "Выдай Clowdy доступ к {repo} на GitHub или войди через GitHub CLI ниже и попробуй снова",
-    "desktop_git_setup_modal_ssh_hint": "Или добавь SSH-ключ на {device}, если предпочитаешь SSH",
-    "desktop_git_setup_modal_ssh_hint_here": "Или добавь SSH-ключ на этом устройстве, если предпочитаешь SSH"
+    "desktop_git_setup_modal_grant_description": "Выдай Clowdy доступ к {repo} на GitHub или войди через GitHub CLI ниже и попробуй снова"
 }
