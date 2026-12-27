@@ -679,6 +679,34 @@ describe('HttpTransport commands', () => {
         expect(new Set(calls.map(call => JSON.parse(String(call.init.body)).requestId)).size).toBe(2);
     });
 
+    it('sends project.add with backend over HTTP instead of the interactive socket for fresh Space authorization', async () => {
+        const { open, sockets } = scriptedSockets();
+        const { fetchImpl, calls } = scriptedFetch([
+            call => json({ ok: true, requestId: JSON.parse(String(call.init.body)).requestId, data: {} }),
+        ]);
+        const transport = new HttpTransport({
+            url: 'http://daemon',
+            token: 'secret',
+            isLocal: false,
+            fetch: fetchImpl,
+            openSocket: open,
+        });
+        try {
+            const result = await transport.command({
+                type: 'project.add',
+                name: 'Linked',
+                backend: { backendId: 'b_1', spaceId: 'spc_1' },
+                requestId: 'dr1-http-1',
+            });
+            expect(result).toMatchObject({ ok: true, requestId: 'dr1-http-1' });
+            expect(calls).toHaveLength(1);
+            expect(calls[0]!.url).toBe('http://daemon/v1/commands');
+            expect(sockets).toHaveLength(0);
+        } finally {
+            transport.close();
+        }
+    });
+
     it('returns a refusal as a result and does not retry it', async () => {
         const refusal = { ok: false, requestId: 'x', error: { code: 'conflict', message: 'The file changed on disk' } };
         const { fetchImpl, calls } = scriptedFetch([json(refusal, 409)]);

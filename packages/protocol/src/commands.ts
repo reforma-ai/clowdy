@@ -644,7 +644,10 @@ export const commandSchema = z.discriminatedUnion('type', [
     z.object({
         ...base,
         type: z.literal('project.add'),
-        backend: z.object({ backendId: z.string().min(1).max(200), spaceId: z.string().min(1).max(200) }).optional(),
+        backend: z
+            .object({ backendId: z.string().min(1).max(200), spaceId: z.string().min(1).max(200) })
+            .strict()
+            .optional(),
         name: z.string().min(1).optional(),
         folders: z.array(z.string().min(1)).max(MAX_PROJECT_FOLDERS).optional(),
     }),

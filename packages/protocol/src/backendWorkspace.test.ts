@@ -484,12 +484,40 @@ describe('ordinary workspace command admission', () => {
     });
     test.each([
         { type: 'settings.setWorktreeStart', value: 'new' },
-        { type: 'project.add', backend: { backendId: 'b', spaceId: 's' }, name: 'Linked' },
         { type: 'task.update', taskId: 'task_1', assigneeUserId: 'another' },
         { type: 'settings.setBranchPrefix', prefix: 'other' },
     ])('refuses out of scope $type', command => {
         expect(
             parseBackendWorkspaceBody('workspace-command', JSON.stringify({ ...command, requestId: 'ordinary-123' }))
+        ).toBeNull();
+    });
+    test('admits project.add with backend for owners only and rejects unknown backend fields', () => {
+        const linkedAdd = JSON.stringify({
+            requestId: 'dr1-add-1',
+            type: 'project.add',
+            backend: { backendId: 'b_1', spaceId: 'spc_1' },
+            name: 'Linked',
+        });
+        expect(validateBackendWorkspaceJsonBody('workspace-command', linkedAdd, true)).toEqual({
+            ok: true,
+            canonical: linkedAdd,
+        });
+        expect(validateBackendWorkspaceJsonBody('workspace-command', linkedAdd, false)).toEqual({
+            ok: false,
+            reason: 'owner_only',
+            message: 'Only the machine owner can run this command',
+            requestId: 'dr1-add-1',
+        });
+        expect(
+            parseBackendWorkspaceBody(
+                'workspace-command',
+                JSON.stringify({
+                    requestId: 'dr1-add-bad',
+                    type: 'project.add',
+                    backend: { backendId: 'b_1', spaceId: 'spc_1', extra: true },
+                    name: 'Linked',
+                })
+            )
         ).toBeNull();
     });
     test('admits chat.compact, chat.promote, chat.delete with removeWorkspace, and owner-only project.updateFolder', () => {

@@ -552,6 +552,7 @@ export class HttpTransport implements Transport {
             body?: unknown;
             signal?: AbortSignal;
             headers?: Record<string, string>;
+            httpOnly?: boolean;
         } = {}
     ): Promise<{ status: number; body: unknown }> {
         if (method !== 'GET') this.#underWay.clear();
@@ -582,6 +583,7 @@ export class HttpTransport implements Transport {
             };
         };
         if (
+            options.httpOnly ||
             !lane ||
             (serialized !== undefined && byteLength(serialized) > socket.limits.maxRequestBytes - ENVELOPE_BYTES)
         )
@@ -1859,7 +1861,9 @@ export class HttpTransport implements Transport {
             if (attempt > 1) await this.#sleep(COMMAND_RETRY_MS * (attempt - 1));
 
             try {
-                const { status, body: result } = await this.#answer('POST', ROUTES.commands, { body });
+                // Linked Space creation needs fresh per-request Space authorization on HTTP (the interactive socket holds the grants from when it opened).
+                const httpOnly = command.type === 'project.add' && command.backend !== undefined;
+                const { status, body: result } = await this.#answer('POST', ROUTES.commands, { body, httpOnly });
 
                 const errorRecord =
                     result && typeof result === 'object' && 'error' in result && typeof result.error === 'object'

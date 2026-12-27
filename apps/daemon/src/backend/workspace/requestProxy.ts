@@ -175,6 +175,7 @@ export class TunnelRequestProxy {
         const begin = async () => {
             try {
                 let body = request.body;
+                let linkedProjectAdd: { requestId: string; backendId: string; spaceId: string } | undefined;
                 if (kind === 'json') {
                     const read = await readCapped(body, limit, bodyAbort.signal);
                     if (!this.requests.has(requestId)) return;
@@ -214,6 +215,20 @@ export class TunnelRequestProxy {
                             ? new BackendError('forbidden', 'Only the machine owner can run this command')
                             : new BackendError('invalid', 'This daemon request body is not supported');
                     }
+                    if (route.operation === 'workspace-command') {
+                        const parsedCommand = JSON.parse(checked.canonical) as {
+                            type?: unknown;
+                            requestId?: string;
+                            backend?: { backendId: string; spaceId: string };
+                        };
+                        if (parsedCommand.type === 'project.add' && parsedCommand.backend) {
+                            linkedProjectAdd = {
+                                requestId: parsedCommand.requestId ?? '',
+                                backendId: parsedCommand.backend.backendId,
+                                spaceId: parsedCommand.backend.spaceId,
+                            };
+                        }
+                    }
                     body = new Response(checked.canonical).body;
                 }
                 const pending = this.requests.get(requestId);
@@ -239,6 +254,30 @@ export class TunnelRequestProxy {
                     this.host.isStopped()
                 )
                     return;
+                if (
+                    linkedProjectAdd &&
+                    (access.access !== 'owner' ||
+                        linkedProjectAdd.backendId !== this.host.store.backendId ||
+                        !spaceIds.includes(linkedProjectAdd.spaceId))
+                ) {
+                    const p = this.finish(requestId);
+                    if (p) {
+                        p.download.end();
+                        p.resolve(
+                            Response.json(
+                                daemonFailureEnvelope(
+                                    'unauthorized',
+                                    'This Space is unavailable through the selected backend',
+                                    undefined,
+                                    undefined,
+                                    linkedProjectAdd.requestId
+                                ),
+                                { status: 403 }
+                            )
+                        );
+                    }
+                    return;
+                }
                 if (
                     !this.host.send(peer, {
                         type: 'request',

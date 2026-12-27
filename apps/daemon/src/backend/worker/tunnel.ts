@@ -180,6 +180,23 @@ function openInteractiveTunnel(
                     if (!checked.ok) {
                         return bodyValidationFailure(route.operation, checked);
                     }
+                    if (route.operation === 'workspace-command') {
+                        const parsed = JSON.parse(checked.canonical) as {
+                            type?: unknown;
+                            requestId?: string;
+                            backend?: unknown;
+                        };
+                        // Linked Space creation requires a fresh per-request Space authorization on HTTP.
+                        if (parsed.type === 'project.add' && parsed.backend !== undefined) {
+                            return failure(
+                                'unauthorized',
+                                'This Space link requires a direct HTTP request',
+                                undefined,
+                                parsed.requestId ?? '',
+                                403
+                            );
+                        }
+                    }
                     const nextHeaders = new Headers(request.headers);
                     nextHeaders.set('content-type', 'application/json');
                     return dispatch(
