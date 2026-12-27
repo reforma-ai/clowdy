@@ -357,11 +357,10 @@ async function makeSpace(
                     { name }
                 );
         } catch (error) {
-            // Refused: it is gone, or no longer this account's to change. Otherwise nothing is known about it: the next try asks again.
-            if (!(error instanceof BackendRequestError && error.status >= 400 && error.status < 500)) {
+            // Refused: it is gone, or no longer this account's to change. Otherwise nothing is known about it, as when the device it was made for is offline: a later try asks
+            // again, and this one makes its own.
+            if (!(error instanceof BackendRequestError && error.status >= 400 && error.status < 500))
                 spaces.set(key, unused);
-                throw error;
-            }
         }
     }
 

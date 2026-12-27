@@ -701,7 +701,8 @@ export function createRoutes(context: RouteContext): Route[] {
                         : [];
                 return json({
                     ...rootSnapshot(store, actor),
-                    ...(links.length > 0 && { spaceLinks: links }),
+                    // Also when there are none: a snapshot without them is one of an older daemon.
+                    spaceLinks: links,
                     threadLimits: readThreadLimits(store.db, services.config),
                     workflowMaxConcurrentAgents: readWorkflowConcurrency(
                         store.db,

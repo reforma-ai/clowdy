@@ -9,6 +9,7 @@ import {
     linkProjectToBackend,
     pairThisComputer,
     prepareRemoteSpace,
+    prepareSpaceForMachine,
     renameMachine,
     selectAuthorizedSpace,
     unpairMachine,
@@ -71,6 +72,23 @@ describe('discarding unused Spaces', () => {
         });
         await discardSpace(store, { backendId: TEAM_BACKEND.backendId!, spaceId: 'new_space' }, remote, false);
         expect(spaces.has('new_space')).toBe(linked);
+    });
+
+    it('makes a new Space when the one left behind on another device cannot be checked', async () => {
+        let made = 0;
+        await start({
+            'GET /v1/teams': ok([{ id: 'team', name: 'Personal', role: 'owner' }]),
+            'POST /v1/spaces': () => ok({ id: `space_${++made}`, name: 'Next', teamId: 'team', createdAt: 1 }),
+        });
+        const offline = overrideTransport(new FixtureTransport(), {
+            getRootSnapshot: async () => {
+                throw new Error('The device is offline');
+            },
+        });
+        await discardSpace(store, { backendId: TEAM_BACKEND.backendId!, spaceId: 'left' }, offline, false);
+
+        expect(await prepareSpaceForMachine(store, TEAM_BACKEND.id, 'Next')).toMatchObject({ spaceId: 'space_1' });
+        expect(await prepareSpaceForMachine(store, TEAM_BACKEND.id, 'Another')).toMatchObject({ spaceId: 'space_2' });
     });
 });
 
