@@ -77,7 +77,7 @@ interface OpenPicker {
  * tree list, or the project's archive in place of it, with a detail panel for the open task (read only for an archived one). `useTasksScope` holds what the scope and its
  * view are; this component wires the keys, the focus and the pieces.
  */
-export function Screen() {
+export function Screen({ inPanel = false }: { inPanel?: boolean } = {}) {
     const root = useRootStore();
     const labelOf = useRunLabel();
     const project = useProjectState();
@@ -486,7 +486,7 @@ export function Screen() {
                     isArchive={isArchive}
                     onArchiveChange={showArchive}
                     canArchive={source?.supports('archive') ?? true}
-                    canClose={!project.backendOnly}
+                    canClose={inPanel}
                     sync={source && <TasksSyncStatus source={source} />}
                 />
 

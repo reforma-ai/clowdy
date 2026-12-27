@@ -1,14 +1,21 @@
 // @vitest-environment happy-dom
+import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createFixtureData, FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { overrideTransport } from '../../daemon/testing';
 import { RootStore, RootStoreProvider } from '../../stores';
+import { Backends } from '../backends/backendsStore';
+import { fixtureBackends } from '../backends/fixtureBackends';
 import { BrowserPreview, PREVIEW_HEIGHT, PREVIEW_WIDTH } from './BrowserPreview';
 import { browserPreviewRoute } from './browserPreviewRoute';
 
+import type { BackendMachineView, Project, RootSnapshot } from '@clowdy/protocol';
+import type { BackendConnection, BackendsBridge, BackendWorkspaceBinding } from '../../bridge/backends';
 import type { BrowserCommand, BrowserState, BrowserTabState } from '../../bridge/browser';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -469,5 +476,144 @@ describe('the compact browser preview', () => {
 
         await act(async () => dock.remove());
         await settle();
+    });
+
+    it.each([
+        ['with a local project', true],
+        ['without a local project', false],
+    ])('shows the agent preview in a Space on a second device (%s)', async (_label, withLocalProject) => {
+        const localTransport = new FixtureTransport({ data: createFixtureData() });
+        const remoteProject: Project = {
+            id: 'prj_remote',
+            name: 'Remote Site',
+            folders: [{ id: 'fld_remote', path: '/home/build/site' }],
+            taskPrefix: 'REM',
+            settings: {},
+            createdAt: 100,
+            position: 0,
+        };
+        const remoteData = createFixtureData();
+        remoteData.projects = [remoteProject];
+        remoteData.chats = [
+            {
+                id: 'cht_remote_1',
+                projectId: 'prj_remote',
+                folderId: 'fld_remote',
+                title: 'Remote chat',
+                mode: 'default',
+                createdAt: 200,
+                updatedAt: 200,
+            },
+        ];
+        const remoteSnapshot: RootSnapshot = {
+            home: '/home/build',
+            projects: [remoteProject],
+            spaceLinks: [{ projectId: 'prj_remote', backendId: 'backend_team', spaceId: 'space_site' }],
+            cursor: 1,
+        };
+        const remoteTransport = overrideTransport(new FixtureTransport({ data: remoteData }), {
+            isLocal: false,
+            getRootSnapshot: async () => remoteSnapshot,
+        });
+        const connection: BackendConnection = {
+            id: 'team',
+            kind: 'remote',
+            name: 'Design team',
+            url: 'https://backend.example:8443',
+            backendId: 'backend_team',
+            user: { id: 'user_max', name: 'Max' },
+            ca: null,
+            status: 'connected',
+        };
+        const remoteMachine: BackendMachineView = {
+            id: 'machine_build',
+            name: 'Build box',
+            ownerUserId: 'user_max',
+            platform: 'linux',
+            arch: 'x64',
+            capabilities: null,
+            online: true,
+            lastSeenAt: Date.now(),
+            workspace: { access: 'owner' },
+        };
+        const bridge: BackendsBridge = {
+            ...fixtureBackends(),
+            list: async () => [connection],
+            request: (async ({ method, path }) => {
+                if (method === 'GET' && path === '/v1/machines')
+                    return { ok: true, status: 200, body: [remoteMachine] };
+                if (method === 'GET' && path === '/v1/teams')
+                    return { ok: true, status: 200, body: [{ id: 'team_design', name: 'Design team' }] };
+                return { ok: false, status: 404, error: { code: 'not_found', message: 'Not found' } };
+            }) as BackendsBridge['request'],
+        };
+        const backends = new Backends();
+        const remoteRoot = new RootStore(localTransport, {
+            storage: memory(),
+            backends,
+            ensureWorkspace: async ({ connectionId, machineId }): Promise<BackendWorkspaceBinding> => ({
+                daemonId: `enrolled:${connectionId}:${machineId}`,
+                url: 'http://127.0.0.1:49999',
+                token: 'tok',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => remoteTransport,
+        });
+        try {
+            await backends.start(bridge).loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [
+                        {
+                            backendId: 'backend_team',
+                            machineId: 'machine_mac',
+                            url: 'https://backend.example:8443',
+                            pinnedCa: false,
+                        },
+                    ],
+                    links: withLocalProject
+                        ? [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }]
+                        : [],
+                };
+            });
+            await remoteRoot.load();
+            if (!withLocalProject) {
+                runInAction(() => {
+                    remoteRoot.sharedSpaces = [
+                        {
+                            connection: backends.connectionOf('team')!,
+                            space: { id: 'space_site', name: 'Remote Site', teamId: 'team_design' },
+                        },
+                    ];
+                });
+            }
+            const uiProject = remoteRoot.navigationProjects.find(
+                project => remoteRoot.spaceForUiProject(project.id)?.spaceId === 'space_site'
+            )!;
+            remoteRoot.selectProject(uiProject.id, { instant: true });
+            await vi.waitFor(() =>
+                expect(
+                    remoteRoot
+                        .projectBindings(uiProject.id)
+                        .some(binding => !binding.isLocal && binding.state?.status === 'ready')
+                ).toBe(true)
+            );
+            runInAction(() => remoteRoot.ui.forProject(uiProject.id).openChat('cht_remote_1'));
+
+            act(() => root.unmount());
+            root = createRoot(container);
+            act(() =>
+                root.render(
+                    <RootStoreProvider value={remoteRoot}>
+                        <Preview />
+                    </RootStoreProvider>
+                )
+            );
+            await settle();
+            expect(card()).not.toBeNull();
+        } finally {
+            remoteRoot.dispose();
+        }
     });
 });

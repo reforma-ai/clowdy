@@ -319,4 +319,18 @@ describe('Tasks screen of a backend-only Space', () => {
         expect(page.container.textContent).not.toContain('Updated on shared board');
         expect(sent).toEqual([]);
     });
+
+    it('shows the Close panel button when rendered in the side panel, even for a backend-only Space, and hides it as a full page', async () => {
+        await mountLinked(false);
+        await page.store.refreshSharedSpaces();
+        const choice = page.store.sharedSpaces.find(item => item.connection.id === 'team')!;
+        await draw(() => page.store.selectProject(keyOf(choice)), { inPanel: false });
+        await project().source!.refresh();
+        await draw(undefined, { inPanel: false });
+        expect(project().backendOnly).toBe(true);
+        expect(buttonNamed('Close panel')).toBeUndefined();
+
+        await draw(undefined, { inPanel: true });
+        expect(buttonNamed('Close panel')).toBeDefined();
+    });
 });

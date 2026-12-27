@@ -14,9 +14,9 @@ export function BrowserLinks() {
         const browser = window.desktop?.browser;
         if (!browser) return;
         const stop = reaction(
-            // With the built-in browser off, or no space open, there is no panel to show a link in: main then sends every link to the system browser.
+            // With the built-in browser off, or no active place open, there is no panel to show a link in: main then sends every link to the system browser.
             () =>
-                root.selectedProjectId && !root.backendOnlySelected && root.browserSettings.enabled
+                root.selectedProjectId && root.hasActivePlace && root.browserSettings.enabled
                     ? browserPreference.destinations
                     : SYSTEM_LINK_DESTINATIONS,
             destinations => void browser.setLinkDestinations(destinations),
@@ -31,7 +31,7 @@ export function BrowserLinks() {
         document.addEventListener('keydown', interaction, true);
         // The browser shows the tabs of the space the window shows, and a tab opened now belongs to it.
         const stopSpace = reaction(
-            () => (root.selectedProject?.backendOnly ? null : (root.selectedProjectId ?? null)),
+            () => (root.selectedProjectId && root.hasActivePlace ? root.selectedProjectId : null),
             space => {
                 scopeChangedAt = Date.now();
                 void browser.command({ type: 'space', space }).catch(() => undefined);
@@ -40,7 +40,7 @@ export function BrowserLinks() {
         );
         const stopChat = reaction(
             () => {
-                if (!root.selectedProjectId || root.selectedProject?.backendOnly) return null;
+                if (!root.selectedProjectId || !root.hasActivePlace) return null;
                 const projectUi = root.ui.forProject(root.selectedProjectId);
                 return projectUi.draft ? null : projectUi.chatId;
             },
@@ -49,7 +49,7 @@ export function BrowserLinks() {
         );
         const off = browser.onOpenLink(url => {
             // A link that was on its way when the browser was turned off goes to the system browser, as main now sends the rest.
-            if (!root.browserSettings.enabled || root.backendOnlySelected) {
+            if (!root.browserSettings.enabled || !root.hasActivePlace) {
                 window.open(url, '_blank', 'noopener');
                 return;
             }
@@ -65,7 +65,7 @@ export function BrowserLinks() {
                 request.space === root.selectedProjectId &&
                 root.browserSettings.enabled &&
                 root.showsProjectScreen &&
-                !root.selectedProject?.backendOnly &&
+                root.hasActivePlace &&
                 (request.action === 'newChat' ||
                     (root.selectedProjectUi?.sidePanelOpen === true &&
                         root.selectedProjectUi.sidePanelTab === 'browser')) &&
@@ -92,7 +92,7 @@ export function BrowserLinks() {
         });
         const offControl = browser.onControlRequested?.(chatId => {
             const projectId = root.selectedProjectId;
-            if (!browser.compactPreview && root.browserSettings.enabled && !root.backendOnlySelected && projectId) {
+            if (!browser.compactPreview && root.browserSettings.enabled && root.hasActivePlace && projectId) {
                 const projectUi = root.ui.forProject(projectId);
                 if (!projectUi.draft && projectUi.chatId === chatId) projectUi.openSidePanelTab('browser');
             }

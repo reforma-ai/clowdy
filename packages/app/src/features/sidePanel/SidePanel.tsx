@@ -167,7 +167,7 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
                         )}
                     {chosen === 'tasks' && (
                         <Suspense fallback={<PanelLoadingState />}>
-                            <TasksTab />
+                            <TasksTab inPanel />
                         </Suspense>
                     )}
                     {chosen === 'changes' &&
