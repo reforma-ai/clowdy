@@ -47,6 +47,37 @@ describe('native activity boundary', () => {
         };
         expect(parseNativeActivitySnapshot(enriched)).toEqual(enriched);
     });
+    it('accepts what the Dynamic Island shows and rejects a row it cannot draw', () => {
+        const entry = {
+            id: 'chat',
+            title: 'Chat',
+            kind: 'chat' as const,
+            engine: 'codex',
+            depth: 1,
+            space: 'Space',
+            tone: 'accent' as const,
+            ring: false,
+            live: true,
+            progress: { completed: 1, total: 3 },
+            projectId: 'space',
+            chatId: 'chat',
+        };
+        const group = {
+            title: 'Space',
+            waiting: false,
+            icon: { hue: 210 },
+            iconDataUrl: 'data:image/png;base64,AAAA',
+            entries: [entry],
+        };
+        const parse = (island: unknown) => parseNativeActivitySnapshot({ ...snapshot, island });
+        expect(parse([{ ...group, token: 'secret' }])).toEqual({ ...snapshot, island: [group] });
+        expect(parse([])).toEqual({ ...snapshot, island: [] });
+        expect(parseNativeActivitySnapshot({ ...snapshot, automatic: true })).toEqual({ ...snapshot, automatic: true });
+        expect(parse([{ ...group, iconDataUrl: 'https://example.com/a.png' }])).toBeUndefined();
+        expect(parse([{ ...group, entries: [{ ...entry, tone: 'pink' }] }])).toBeUndefined();
+        expect(parse([{ ...group, entries: [{ ...entry, progress: { completed: -1, total: 3 } }] }])).toBeUndefined();
+        expect(parse([{ ...group, entries: Array(9).fill(entry) }])).toBeUndefined();
+    });
     it('rejects a target belonging to another space', () => {
         expect(
             parseNativeActivitySnapshot({ ...snapshot, groups: [{ ...snapshot.groups[0], projectId: 'other' }] })

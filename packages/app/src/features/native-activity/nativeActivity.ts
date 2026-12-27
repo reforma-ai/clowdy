@@ -2,6 +2,7 @@ import { reaction } from 'mobx';
 
 import { keyOf } from '../backends/sharedSpaceDirectory';
 import { isNativePlacement, notificationPreferences } from '../notifications/notificationPreferences';
+import { islandGroups } from './islandGroups';
 
 import type {
     NativeActivityGroupIcon,
@@ -76,6 +77,7 @@ export function nativeActivitySnapshot(
                 ? [{ projectId: project.id, name: project.name, icon: projectGroupIcon(root, project), entries }]
                 : [];
         }),
+        ...(enabled && placement === 'dynamic-island' && { island: ready ? islandGroups(root) : [] }),
     };
 }
 
@@ -119,8 +121,15 @@ export function watchNativeActivity(root: RootStore): () => void {
             const effective = notificationPreferences.effectiveIndicator();
             const enabled = isNativePlacement(effective);
             // Preserve the requested native placement (e.g. 'notch' while clamshelled) so main keeps the screen observer alive.
-            const placement: NativeActivityPlacement = isNativePlacement(desired) ? desired : 'menu-bar';
-            return nativeActivitySnapshot(root, enabled, placement, notificationPreferences.hideIdleActivity);
+            const placement: NativeActivityPlacement = isNativePlacement(desired)
+                ? desired
+                : isNativePlacement(effective)
+                  ? effective
+                  : 'menu-bar';
+            return {
+                ...nativeActivitySnapshot(root, enabled, placement, notificationPreferences.hideIdleActivity),
+                ...(desired === 'auto' && { automatic: true }),
+            };
         },
         snapshot => {
             void bridge.update(snapshot).catch(error => console.warn('Could not update native activity:', error));

@@ -1,5 +1,5 @@
 import { Button } from '@clowdy/components/Button';
-import { GridListItem, RowControls } from '@clowdy/components/List';
+import { GridListItem, listBoxItemDataShow, RowControls } from '@clowdy/components/List';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown, ChevronRight } from '@clowdy/icons/8';
 
@@ -24,8 +24,14 @@ export function GroupHeader({ name, icon, collapsed, onToggle, text, className, 
             onContextMenu={onContextMenu}
         >
             <span className={styles.groupTitle} data-list-highlight-target="">
-                <span className={styles.groupIcon}>{icon}</span>
-                <RowControls className={styles.groupFold} onContextMenu={onContextMenu}>
+                <span className={styles.groupIcon} data-show={listBoxItemDataShow.itemRest}>
+                    {icon}
+                </span>
+                <RowControls
+                    className={styles.groupFold}
+                    data-show={listBoxItemDataShow.itemHover}
+                    onContextMenu={onContextMenu}
+                >
                     <Button
                         variant="filling"
                         color="secondary"

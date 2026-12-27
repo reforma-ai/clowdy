@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { inflateSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { NativeActivitySnapshot } from '../shared/nativeActivity';
+import type { NativeActivitySnapshot, NativeIslandGroup } from '../shared/nativeActivity';
 
 /** Each image remembers how it was made, so a test reads the look the tray shows. */
 interface FakeImage {
@@ -281,7 +281,7 @@ describe('native activity tray', () => {
             })
         );
 
-        expect(native.capabilities()).toEqual({ tray: true, notch: true, dynamicIsland: false });
+        expect(native.capabilities()).toEqual({ tray: true, notch: true, dynamicIsland: false, islandDisplay: false });
 
         native.update({
             ...snapshot({ working: 2, unread: 1, attention: 1, drafts: 3 }),
@@ -336,7 +336,12 @@ describe('native activity tray', () => {
         // Clamshell / external-only display: falls back to the tray automatically and restores when reopened.
         notchAvailable = false;
         callbacks!.onAvailabilityChange(false);
-        expect(onCapabilitiesChange).toHaveBeenCalledWith({ tray: true, notch: false, dynamicIsland: false });
+        expect(onCapabilitiesChange).toHaveBeenCalledWith({
+            tray: true,
+            notch: false,
+            dynamicIsland: false,
+            islandDisplay: false,
+        });
         expect(trays).toHaveLength(1);
         expect(updates.at(-1)).toEqual({ visible: false, idle: true, indicators: [] });
 
@@ -358,7 +363,7 @@ describe('native activity tray', () => {
             attention: number;
             drafts: number;
             headline: string;
-            entriesJson: string;
+            groupsJson: string;
         }> = [];
         const ends: boolean[] = [];
         const dismisses: string[] = [];
@@ -383,56 +388,31 @@ describe('native activity tray', () => {
             })
         );
 
-        expect(native.capabilities()).toEqual({ tray: true, notch: true, dynamicIsland: true });
+        expect(native.capabilities()).toEqual({ tray: true, notch: true, dynamicIsland: true, islandDisplay: false });
 
+        const waiting: NativeIslandGroup = {
+            title: 'Need your attention',
+            waiting: true,
+            entries: [
+                {
+                    id: 'c2',
+                    title: 'Approve deploy',
+                    kind: 'chat',
+                    depth: 0,
+                    space: 'Clowdy',
+                    tone: 'accent',
+                    ring: false,
+                    live: false,
+                    projectId: 'p1',
+                    chatId: 'c2',
+                },
+            ],
+        };
         native.update({
             ...snapshot({ working: 2, unread: 1, attention: 1, drafts: 3 }),
             placement: 'dynamic-island',
             hideWhenIdle: true,
-            groups: [
-                {
-                    projectId: 'p1',
-                    name: 'Clowdy',
-                    icon: { hue: 145 },
-                    entries: [
-                        {
-                            id: 'c1',
-                            title: 'Run tests',
-                            kind: 'chat',
-                            engine: 'claude',
-                            target: { projectId: 'p1', chatId: 'c1' },
-                            depth: 0,
-                            working: true,
-                            unread: false,
-                            attention: false,
-                            draft: true,
-                            context: false,
-                        },
-                        {
-                            id: 'c2',
-                            title: 'Approve deploy',
-                            target: { projectId: 'p1', chatId: 'c2' },
-                            depth: 0,
-                            working: false,
-                            unread: false,
-                            attention: true,
-                            draft: false,
-                            context: false,
-                        },
-                        {
-                            id: 'c3',
-                            title: 'Unsent draft',
-                            target: { projectId: 'p1', chatId: 'c3' },
-                            depth: 0,
-                            working: false,
-                            unread: false,
-                            attention: false,
-                            draft: true,
-                            context: false,
-                        },
-                    ],
-                },
-            ],
+            island: [waiting],
         });
 
         expect(native.enabled).toBe(true);
@@ -445,36 +425,7 @@ describe('native activity tray', () => {
             attention: 1,
             drafts: 3,
         });
-        expect(JSON.parse(updates[0].entriesJson)).toEqual([
-            {
-                id: 'c2',
-                projectId: 'p1',
-                chatId: 'c2',
-                title: 'Approve deploy',
-                kind: 'chat',
-                engine: '',
-                depth: 0,
-                project: 'Clowdy',
-                projectHue: 145,
-                projectPersonal: false,
-                status: 'attention',
-                draft: false,
-            },
-            {
-                id: 'c1',
-                projectId: 'p1',
-                chatId: 'c1',
-                title: 'Run tests',
-                kind: 'chat',
-                engine: 'claude',
-                depth: 0,
-                project: 'Clowdy',
-                projectHue: 145,
-                projectPersonal: false,
-                status: 'working',
-                draft: false,
-            },
-        ]);
+        expect(JSON.parse(updates[0].groupsJson)).toEqual([waiting]);
 
         expect(
             native.notify({
@@ -514,6 +465,61 @@ describe('native activity tray', () => {
         expect(ends).toContain(false);
 
         native.dispose();
+    });
+
+    it('tells once when a display with an island comes or goes', () => {
+        let island = false;
+        const onCapabilitiesChange = vi.fn();
+        const native = new NativeActivity(
+            { open: () => {}, onCapabilitiesChange, quit: () => {} },
+            () => undefined,
+            () => ({
+                hasNotch: () => false,
+                hasIsland: () => island,
+                create: () => ({ update: () => {}, dispose: () => {} }),
+            }),
+            () => undefined
+        );
+        native.displaysChanged();
+        onCapabilitiesChange.mockClear();
+        native.displaysChanged();
+        expect(onCapabilitiesChange).not.toHaveBeenCalled();
+        island = true;
+        native.displaysChanged();
+        native.displaysChanged();
+        expect(onCapabilitiesChange.mock.calls).toEqual([
+            [{ tray: true, notch: false, dynamicIsland: false, islandDisplay: true }],
+        ]);
+    });
+
+    it('waits without a tray icon when the automatic place loses its notch, and tells when the notch is back', () => {
+        let notch = true;
+        let onAvailabilityChange: ((available: boolean) => void) | undefined;
+        const onCapabilitiesChange = vi.fn();
+        const native = new NativeActivity(
+            { open: () => {}, onCapabilitiesChange, quit: () => {} },
+            () => undefined,
+            () => ({
+                hasNotch: () => notch,
+                create: callbacks => {
+                    onAvailabilityChange = callbacks.onAvailabilityChange;
+                    return { update: () => {}, dispose: () => {} };
+                },
+            }),
+            () => undefined
+        );
+        const automatic = { ...snapshot({ working: 1 }), automatic: true, placement: 'notch' as const };
+        native.displaysChanged();
+        native.update(automatic);
+        notch = false;
+        onAvailabilityChange!(false);
+        expect(trays).toHaveLength(0);
+        native.update({ ...automatic, enabled: false, placement: 'menu-bar' });
+        // The lid opened again before the check that follows a display change.
+        notch = true;
+        native.displaysChanged();
+        expect(onCapabilitiesChange).toHaveBeenLastCalledWith(expect.objectContaining({ notch: true }));
+        expect(onCapabilitiesChange).toHaveBeenCalledTimes(3);
     });
 
     it('ends Live Activity synchronously when disposed', () => {

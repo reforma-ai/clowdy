@@ -35,7 +35,7 @@ export class NewChatDefaults {
         this.engine = typeof engine === 'string' && engine !== '' ? engine : undefined;
         const parsedLevel = LEVELS.find(choice => choice === level);
         const parsedMode =
-            mode === null || level === null ? undefined : (MODES.find(choice => choice === mode) ?? 'default');
+            mode === null || level === null ? undefined : (MODES.find(choice => choice === mode) ?? 'autopilot');
         this.autopilotLevel =
             parsedLevel ?? (parsedMode === 'default' ? 'off' : parsedMode === 'autopilot' ? 'safe' : undefined);
         this.mode =

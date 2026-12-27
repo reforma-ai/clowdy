@@ -10,14 +10,6 @@ struct ClowdyLiveActivityBundle: WidgetBundle {
     }
 }
 
-private enum Tone {
-    static let brandAccent = Color(red: 0xd9 / 255.0, green: 0x73 / 255.0, blue: 0x48 / 255.0)
-    static let working = Color(red: 0x5c / 255.0, green: 0x9b / 255.0, blue: 0x6c / 255.0)
-    static let unread = Color(red: 0xd9 / 255.0, green: 0xa4 / 255.0, blue: 0x41 / 255.0)
-    static let attention = Color(red: 0x8c / 255.0, green: 0x8a / 255.0, blue: 0xfa / 255.0)
-    static let failure = Color(red: 0xe0 / 255.0, green: 0x6c / 255.0, blue: 0x55 / 255.0)
-}
-
 private func notificationTone(for kind: String) -> Color {
     switch kind {
     case "attention": return Tone.attention
@@ -175,300 +167,6 @@ private struct CounterPill: View {
     }
 }
 
-private struct EntryStatusDot: View {
-    let status: String
-
-    var body: some View {
-        switch status {
-        case "working":
-            Circle().fill(Tone.working).frame(width: 8, height: 8)
-        case "inside":
-            Circle().stroke(Tone.working, lineWidth: 1.5).frame(width: 8, height: 8)
-        case "unread":
-            Circle().fill(Tone.unread).frame(width: 8, height: 8)
-        case "attention":
-            Circle().fill(Tone.attention).frame(width: 8, height: 8)
-        default:
-            Circle().fill(.clear).frame(width: 8, height: 8)
-        }
-    }
-}
-
-private struct EntryGroup: Identifiable {
-    let project: String
-    let projectHue: Int
-    let projectPersonal: Bool
-    let entries: [ClowdyActivityAttributes.Entry]
-    var id: String { project }
-}
-
-private func groupedEntries(_ entries: [ClowdyActivityAttributes.Entry]) -> [EntryGroup] {
-    var order: [String] = []
-    var byProject: [String: [ClowdyActivityAttributes.Entry]] = [:]
-    for entry in entries.prefix(4) {
-        if byProject[entry.project] == nil {
-            order.append(entry.project)
-        }
-        byProject[entry.project, default: []].append(entry)
-    }
-    return order.map { project in
-        let groupEntries = byProject[project] ?? []
-        let first = groupEntries.first
-        return EntryGroup(
-            project: project,
-            projectHue: first?.projectHue ?? -1,
-            projectPersonal: first?.projectPersonal ?? false,
-            entries: groupEntries
-        )
-    }
-}
-
-private func fallbackProjectHue(for name: String) -> Double {
-    var hash: UInt32 = 0
-    for scalar in name.trimmingCharacters(in: .whitespaces).unicodeScalars {
-        hash = hash &* 31 &+ scalar.value
-    }
-    return Double(hash % 360) / 360.0
-}
-
-private struct ProjectBadge: View {
-    let name: String
-    let hue: Int
-    let personal: Bool
-
-    var body: some View {
-        if personal {
-            Image(systemName: "house.fill")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 14, height: 14)
-        } else {
-            let resolvedHue = hue >= 0 ? Double(hue % 360) / 360.0 : fallbackProjectHue(for: name)
-            let initial = name.trimmingCharacters(in: .whitespaces).first.map { String($0).uppercased() } ?? "?"
-            ZStack {
-                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                    .fill(Color(hue: resolvedHue, saturation: 0.45, brightness: 0.85))
-                Text(initial)
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(Color(red: 0.12, green: 0.12, blue: 0.14))
-            }
-            .frame(width: 14, height: 14)
-        }
-    }
-}
-
-private struct AntigravityShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        let s = min(rect.width / 16.0, rect.height / 16.0)
-        let ox = rect.midX - 8.0 * s
-        let oy = rect.midY - 8.0 * s
-        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            CGPoint(x: ox + x * s, y: oy + y * s)
-        }
-        var path = Path()
-        path.move(to: pt(14.1452, 14.6818))
-        path.addCurve(to: pt(15.0997, 13.7273), control1: pt(14.9937, 15.3182), control2: pt(16.2664, 14.894))
-        path.addCurve(to: pt(7.99366, 1.0), control1: pt(11.5998, 10.3333), control2: pt(12.3421, 1.0))
-        path.addCurve(to: pt(0.887603, 13.7273), control1: pt(3.64518, 1.0), control2: pt(4.3876, 10.3333))
-        path.addCurve(to: pt(1.84215, 14.6818), control1: pt(-0.385123, 15.0), control2: pt(0.993664, 15.3182))
-        path.addCurve(to: pt(7.99366, 8.5303), control1: pt(5.13002, 12.4545), control2: pt(4.9179, 8.5303))
-        path.addCurve(to: pt(14.1452, 14.6818), control1: pt(11.0694, 8.5303), control2: pt(10.8573, 12.4545))
-        path.closeSubpath()
-        return path
-    }
-}
-
-private struct CursorShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        let box: CGFloat = 532.09
-        let s = min(rect.width / box, rect.height / box)
-        let ox = rect.midX - (-32.68 + box / 2.0) * s
-        let oy = rect.midY - (box / 2.0) * s
-        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            CGPoint(x: ox + x * s, y: oy + y * s)
-        }
-        var path = Path()
-        path.move(to: pt(457.43, 125.94))
-        path.addLine(to: pt(244.42, 2.96))
-        path.addCurve(to: pt(222.30, 2.96), control1: pt(237.58, -0.99), control2: pt(229.14, -0.99))
-        path.addLine(to: pt(9.30, 125.94))
-        path.addCurve(to: pt(0.0, 142.05), control1: pt(3.55, 129.26), control2: pt(0.0, 135.40))
-        path.addLine(to: pt(0.0, 390.04))
-        path.addCurve(to: pt(9.30, 406.15), control1: pt(0.0, 396.69), control2: pt(3.55, 402.83))
-        path.addLine(to: pt(222.31, 529.13))
-        path.addCurve(to: pt(244.43, 529.13), control1: pt(229.15, 533.08), control2: pt(237.59, 533.08))
-        path.addLine(to: pt(457.44, 406.15))
-        path.addCurve(to: pt(466.74, 390.04), control1: pt(463.19, 402.83), control2: pt(466.74, 396.69))
-        path.addLine(to: pt(466.74, 142.05))
-        path.addCurve(to: pt(457.43, 125.94), control1: pt(466.74, 135.40), control2: pt(463.19, 129.26))
-        path.closeSubpath()
-        path.move(to: pt(444.05, 151.99))
-        path.addLine(to: pt(238.42, 508.15))
-        path.addCurve(to: pt(233.36, 506.79), control1: pt(237.03, 510.55), control2: pt(233.36, 509.57))
-        path.addLine(to: pt(233.36, 273.58))
-        path.addCurve(to: pt(226.83, 262.27), control1: pt(233.36, 268.92), control2: pt(230.87, 264.61))
-        path.addLine(to: pt(24.87, 145.67))
-        path.addCurve(to: pt(26.23, 140.61), control1: pt(22.47, 144.28), control2: pt(23.45, 140.61))
-        path.addLine(to: pt(437.49, 140.61))
-        path.addCurve(to: pt(444.05, 151.99), control1: pt(443.33, 140.61), control2: pt(446.98, 146.94))
-        path.closeSubpath()
-        return path
-    }
-}
-
-private struct ClaudeStarburstView: View {
-    var body: some View {
-        ZStack {
-            ForEach(0..<6, id: \.self) { index in
-                Capsule()
-                    .fill(Color(red: 0xd9 / 255.0, green: 0x77 / 255.0, blue: 0x57 / 255.0))
-                    .frame(width: 1.7, height: 13)
-                    .rotationEffect(.degrees(Double(index) * 30.0))
-            }
-        }
-        .frame(width: 14, height: 14)
-    }
-}
-
-private struct AgentBadge: View {
-    let kind: String
-    let engine: String
-
-    var body: some View {
-        if kind == "subagent" {
-            Image(systemName: "cpu")
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
-                .frame(width: 14, height: 14)
-        } else {
-            switch engine {
-            case "antigravity":
-                AntigravityShape()
-                    .fill(.primary)
-                    .frame(width: 13, height: 13)
-                    .frame(width: 14, height: 14)
-            case "claude":
-                ClaudeStarburstView()
-            case "cursor":
-                CursorShape()
-                    .fill(.primary)
-                    .frame(width: 13, height: 13)
-                    .frame(width: 14, height: 14)
-            case "codex", "openai":
-                Image(systemName: "aqi.medium")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.primary)
-                    .frame(width: 14, height: 14)
-            case "":
-                Image(systemName: "bubble.left")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 14, height: 14)
-            default:
-                Circle()
-                    .stroke(.secondary, lineWidth: 1.4)
-                    .frame(width: 11, height: 11)
-                    .frame(width: 14, height: 14)
-            }
-        }
-    }
-}
-
-private func activityURL(
-    scheme: String,
-    projectId: String? = nil,
-    chatId: String? = nil,
-    source: String? = nil
-) -> URL? {
-    var components = URLComponents()
-    components.scheme = scheme.isEmpty ? "clowdy" : scheme
-    components.host = "activity"
-    var queryItems: [URLQueryItem] = []
-    if let source, !source.isEmpty {
-        queryItems.append(URLQueryItem(name: "source", value: source))
-    }
-    if let projectId, !projectId.isEmpty, let chatId, !chatId.isEmpty {
-        queryItems.append(URLQueryItem(name: "projectId", value: projectId))
-        queryItems.append(URLQueryItem(name: "chatId", value: chatId))
-    }
-    if !queryItems.isEmpty {
-        components.queryItems = queryItems
-    }
-    return components.url
-}
-
-private struct EntryRowContent: View {
-    let entry: ClowdyActivityAttributes.Entry
-
-    var body: some View {
-        HStack(spacing: 8) {
-            AgentBadge(kind: entry.kind, engine: entry.engine)
-            Text(entry.title)
-                .font(.system(size: 13))
-                .lineLimit(1)
-            Spacer(minLength: 12)
-            EntryStatusDot(status: entry.status)
-        }
-        .padding(.leading, 4 + CGFloat(min(max(entry.depth, 0), 4)) * 16)
-        .padding(.trailing, 4)
-        .frame(height: 26)
-        .contentShape(Rectangle())
-    }
-}
-
-private struct GroupedEntriesList: View {
-    let entries: [ClowdyActivityAttributes.Entry]
-    let headline: String
-    let urlScheme: String
-
-    var body: some View {
-        if entries.isEmpty {
-            Text(headline)
-                .font(.system(size: 12.5))
-                .foregroundStyle(.secondary)
-                .frame(height: 24, alignment: .leading)
-        } else {
-            let groups = groupedEntries(entries)
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
-                    if index > 0 {
-                        Divider()
-                            .opacity(0.14)
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        if !group.project.isEmpty {
-                            HStack(spacing: 7) {
-                                ProjectBadge(name: group.project, hue: group.projectHue, personal: group.projectPersonal)
-                                Text(group.project)
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                            .padding(.horizontal, 4)
-                            .frame(height: 22, alignment: .leading)
-                        }
-                        ForEach(group.entries, id: \.id) { entry in
-                            if let url = activityURL(
-                                scheme: urlScheme,
-                                projectId: entry.projectId,
-                                chatId: entry.chatId,
-                                source: "island"
-                            ) {
-                                Link(destination: url) {
-                                    EntryRowContent(entry: entry)
-                                }
-                                .buttonStyle(.plain)
-                            } else {
-                                EntryRowContent(entry: entry)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 private struct AlertNotificationBody: View {
     let alert: ClowdyAlertAttributes.ContentState
     let urlScheme: String
@@ -525,7 +223,12 @@ private struct AlertLeadingIcon: View {
 
     var body: some View {
         if !alert.projectName.isEmpty || alert.projectPersonal {
-            ProjectBadge(name: alert.projectName, hue: alert.projectHue, personal: alert.projectPersonal)
+            ProjectBadge(
+                name: alert.projectName,
+                hue: alert.projectHue,
+                personal: alert.projectPersonal,
+                picture: alert.projectIconPath
+            )
         } else {
             ClowdyMark(size: 14, cColor: .white)
         }
@@ -549,8 +252,8 @@ private struct ExpandedEntriesView: View {
     let context: ActivityViewContext<ClowdyActivityAttributes>
 
     var body: some View {
-        GroupedEntriesList(
-            entries: context.state.entries,
+        ActivityList(
+            groups: context.state.groups,
             headline: context.state.headline,
             urlScheme: context.attributes.urlScheme
         )
@@ -596,8 +299,8 @@ struct ClowdyLiveActivityWidget: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.bottom) {
-                    GroupedEntriesList(
-                        entries: context.state.entries,
+                    ActivityList(
+                        groups: context.state.groups,
                         headline: context.state.headline,
                         urlScheme: context.attributes.urlScheme
                     )

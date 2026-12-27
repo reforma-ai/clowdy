@@ -50,7 +50,6 @@ export interface ActivityEntry {
     unread?: boolean;
     intermediateReply?: boolean;
     attention?: boolean;
-    askingInside?: boolean;
     workingInside?: boolean;
     finishedAt?: number;
     completionId?: string;
@@ -921,7 +920,6 @@ export class ActivityStore {
                 }
             }
             const included = new Set<string>();
-            const askingInside = new Set<string>();
             const workingInside = new Set<string>();
             for (const [key, node] of nodes) {
                 if (node.entry.context) continue;
@@ -931,7 +929,6 @@ export class ActivityStore {
                     visited.add(current);
                     included.add(current);
                     current = nodes.get(current)?.parent;
-                    if (current && node.entry.attention && node.entry.kind === 'chat') askingInside.add(current);
                     if (
                         current &&
                         !node.entry.draftOnly &&
@@ -950,7 +947,6 @@ export class ActivityStore {
                 ordered.push({
                     ...node.entry,
                     depth,
-                    askingInside: askingInside.has(key),
                     workingInside: workingInside.has(key),
                 });
                 for (const [child, candidate] of nodes) {

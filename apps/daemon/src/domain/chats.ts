@@ -250,8 +250,7 @@ export function createChat(store: Store, input: NewChat, workspaces?: Pick<Confi
         const folderId = workspace?.folderId ?? input.folderId;
         const now = Date.now();
         const profiles = effectiveAutopilotProfiles(store.db, input.projectId);
-        const fallbackMode: ChatMode =
-            input.parentChatId || input.workflowRunId !== undefined ? 'autopilot' : 'default';
+        const fallbackMode: ChatMode = 'autopilot';
         const isThreadOrWorker = Boolean(input.parentChatId || input.workflowRunId !== undefined);
         const autopilotPolicy = input.autopilotPolicy
             ? resolveAutopilotPolicy(

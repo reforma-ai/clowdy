@@ -48,7 +48,10 @@ export type NativeActivityPlacement = 'menu-bar' | 'notch' | 'dynamic-island';
 export interface NativeActivityCapabilities {
     tray: boolean;
     notch: boolean;
+    /** Live Activities can be shown, in Apple's island or squeezed into the menu bar. */
     dynamicIsland: boolean;
+    /** A display is on that has Apple's own Dynamic Island around its camera. Older shells do not say. */
+    islandDisplay?: boolean;
 }
 
 export const MAX_PROJECT_ICON_DATA_URL_LENGTH = 64 * 1024;
@@ -69,6 +72,34 @@ export interface NativeActivityGroupIcon {
     personal?: boolean;
 }
 
+export const NATIVE_ISLAND_TONES = ['success', 'warning', 'danger', 'accent', 'neutral'] as const;
+
+/** A row of the system's Dynamic Island, already in the look of the dropdown's row. */
+export interface NativeIslandEntry {
+    id: string;
+    title: string;
+    kind: 'chat' | 'subagent';
+    engine?: string;
+    depth: number;
+    /** The Space's name, on a row that is not under its Space. */
+    space?: string;
+    tone: (typeof NATIVE_ISLAND_TONES)[number];
+    ring: boolean;
+    live: boolean;
+    progress?: { completed: number; total: number };
+    projectId: string;
+    chatId: string;
+}
+
+export interface NativeIslandGroup {
+    title: string;
+    /** The group of what waits for the user, above the Spaces. */
+    waiting: boolean;
+    icon?: NativeActivityGroupIcon;
+    iconDataUrl?: string;
+    entries: NativeIslandEntry[];
+}
+
 export interface NativeActivitySnapshot {
     version: 1;
     enabled: boolean;
@@ -77,6 +108,10 @@ export interface NativeActivitySnapshot {
     status: 'loading' | 'ready' | 'unavailable';
     counts: { working: number; unread: number; attention: number; drafts: number };
     groups: { projectId: string; name: string; icon?: NativeActivityGroupIcon; entries: NativeActivityEntry[] }[];
+    /** The place follows the display, so a disabled snapshot can be only until the lid opens again. */
+    automatic?: boolean;
+    /** What fits in the Dynamic Island, sent only while it is the placement. */
+    island?: NativeIslandGroup[];
 }
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
@@ -96,6 +131,61 @@ function parseGroupIcon(value: unknown): NativeActivityGroupIcon | undefined {
     return parsed;
 }
 
+const isIconDataUrl = (value: unknown): value is string =>
+    typeof value === 'string' &&
+    value.startsWith('data:image/png;base64,') &&
+    value.length <= MAX_PROJECT_ICON_DATA_URL_LENGTH;
+const count = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+
+function parseIslandEntry(value: unknown): NativeIslandEntry | undefined {
+    if (!record(value) || !text(value.id) || !text(value.title) || !text(value.projectId) || !text(value.chatId))
+        return;
+    if (value.kind !== 'chat' && value.kind !== 'subagent') return;
+    if (value.engine !== undefined && !text(value.engine)) return;
+    if (value.space !== undefined && !text(value.space)) return;
+    if (!count(value.depth) || typeof value.ring !== 'boolean' || typeof value.live !== 'boolean') return;
+    const tone = NATIVE_ISLAND_TONES.find(candidate => candidate === value.tone);
+    if (!tone) return;
+    const { progress } = value;
+    if (progress !== undefined && (!record(progress) || !count(progress.completed) || !count(progress.total))) return;
+    return {
+        id: value.id,
+        title: value.title,
+        kind: value.kind,
+        ...(value.engine !== undefined && { engine: value.engine }),
+        depth: value.depth,
+        ...(value.space !== undefined && { space: value.space }),
+        tone,
+        ring: value.ring,
+        live: value.live,
+        ...(progress && { progress: { completed: progress.completed as number, total: progress.total as number } }),
+        projectId: value.projectId,
+        chatId: value.chatId,
+    };
+}
+
+function parseIsland(value: unknown): NativeIslandGroup[] | undefined {
+    if (!Array.isArray(value) || value.length > 8) return;
+    const groups: NativeIslandGroup[] = [];
+    for (const group of value) {
+        if (!record(group) || !text(group.title) || typeof group.waiting !== 'boolean') return;
+        if (!Array.isArray(group.entries) || group.entries.length > 8) return;
+        const icon = group.icon === undefined ? undefined : parseGroupIcon(group.icon);
+        if (group.icon !== undefined && !icon) return;
+        if (group.iconDataUrl !== undefined && !isIconDataUrl(group.iconDataUrl)) return;
+        const entries = group.entries.map(parseIslandEntry);
+        if (!entries.every(entry => entry !== undefined)) return;
+        groups.push({
+            title: group.title,
+            waiting: group.waiting,
+            ...(icon && { icon }),
+            ...(group.iconDataUrl !== undefined && { iconDataUrl: group.iconDataUrl }),
+            entries,
+        });
+    }
+    return groups;
+}
+
 export function parseNativeActivityNotification(value: unknown): NativeActivityNotification | undefined {
     if (!record(value) || !text(value.title) || !text(value.body) || !text(value.projectId) || !value.projectId) return;
     if (!text(value.chatId) || !value.chatId) return;
@@ -112,13 +202,7 @@ export function parseNativeActivityNotification(value: unknown): NativeActivityN
         projectIcon = parseGroupIcon(value.projectIcon);
         if (!projectIcon) return;
     }
-    if (
-        value.projectIconDataUrl !== undefined &&
-        (typeof value.projectIconDataUrl !== 'string' ||
-            !value.projectIconDataUrl.startsWith('data:image/png;base64,') ||
-            value.projectIconDataUrl.length > MAX_PROJECT_ICON_DATA_URL_LENGTH)
-    )
-        return;
+    if (value.projectIconDataUrl !== undefined && !isIconDataUrl(value.projectIconDataUrl)) return;
     return {
         ...(value.kind !== undefined && { kind: value.kind }),
         title: value.title,
@@ -197,6 +281,8 @@ export function parseNativeActivitySnapshot(value: unknown): NativeActivitySnaps
         }
         groups.push({ projectId: group.projectId, name: group.name, ...(icon && { icon }), entries });
     }
+    const island = value.island === undefined ? undefined : parseIsland(value.island);
+    if (value.island !== undefined && !island) return;
     return {
         version: 1,
         enabled: value.enabled,
@@ -210,5 +296,7 @@ export function parseNativeActivitySnapshot(value: unknown): NativeActivitySnaps
             drafts: counts.drafts as number,
         },
         groups,
+        ...(value.automatic === true && { automatic: true }),
+        ...(island && { island }),
     };
 }

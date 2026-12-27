@@ -5,6 +5,8 @@ Major product additions by date, newest first. Dates describe implementation mil
 ## 2026-12-27
 
 - Use Clowdy in a phone's browser: the chat fills the screen, the chat list slides in from the left and Info, Changes, Tasks, Files and Docs from the right, with buttons or a two-finger swipe. Review and commit changes, read files, and open every setting. Dialogs open as drawers from the bottom. Terminal, Browser and Ask stay on larger screens (awaiting integration).
+- Chats and agents that wait for your answer are gathered under **Need your attention** at the top of the activity list, in the header, menu bar, notch and Dynamic Island, with the name of their Space. The Dynamic Island list now looks like the one in the app (awaiting integration).
+- The activity indicator picks its place by itself: the Dynamic Island on a Mac that has one, the notch on a Mac with a notch, and the app header everywhere else. A place you chose before stays, and **Automatic** in Settings → Notifications brings this back (awaiting integration).
 - Open project shortcuts and recently visited pages from the Browser’s new tab. Type a name or address to find either in address bar suggestions. Recent pages belong to the current Space and browsing session (awaiting integration).
 
 - Every device works like this computer: add, rename and remove a Space's folders on it, choose its memory, worktree start, Autopilot, agents and storage settings from **Settings**, open files and images from its chats, and get its notifications. A device you choose stays chosen while it is offline, and Clowdy opens where you left it even when that was a Space on another device. Settings of a device can be changed only by its owner; a device with an older Clowdy asks to be updated (awaiting integration).

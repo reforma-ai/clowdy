@@ -9,7 +9,6 @@ import {
     nativeActivityLabel,
     renderActivityBadge,
     renderActivityRowIcon,
-    rowStatus,
     topActivityIndicators,
     topIslandIndicators,
 } from './nativeActivityBadge';
@@ -149,15 +148,6 @@ describe('native activity badge', () => {
             ].join(', ')
         );
         expect(nativeActivityLabel(none)).toBe(m.main_no_activity());
-    });
-
-    it('picks one row dot in the header order', () => {
-        const flags = { working: true, unread: true, attention: true, context: true };
-        expect(rowStatus(flags)).toBe('attention');
-        expect(rowStatus({ ...flags, attention: false })).toBe('inside');
-        expect(rowStatus({ ...flags, attention: false, context: false })).toBe('unread');
-        expect(rowStatus({ ...flags, attention: false, context: false, unread: false })).toBe('working');
-        expect(rowStatus({ working: false, unread: false, attention: false, context: false })).toBeUndefined();
     });
 
     it('draws row icons of one width per menu, with a ring for work inside and the pen cropped whole', () => {
