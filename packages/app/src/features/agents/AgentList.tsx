@@ -127,7 +127,7 @@ import {
     showsDeviceHeader,
     sortBindingsByDevice,
 } from './hiddenFoldersView';
-import { openNewChat, startNewChat } from './openNewChat';
+import { openNewChat, openNewChatIn, startNewChat } from './openNewChat';
 import { openWorktreeWorkspace } from './openWorktreeWorkspace';
 import { ProjectMenu } from './ProjectMenu';
 import { RowFold } from './RowFold';
@@ -171,7 +171,7 @@ type ListEntry =
           archived: (Chat & { archivedAt: number })[];
           isCollapsed: boolean;
       }
-    | { kind: 'empty'; key: string; folderId: FolderId }
+    | { kind: 'empty'; key: string; folderId: FolderId; daemonId?: string; projectState: ProjectState }
     /** In a list without folder headings: a folder of the Space that is not ready on this computer. */
     | { kind: 'setup'; key: string; name: string; isCloning: boolean; binding: DaemonProjectBinding }
     | {
@@ -956,6 +956,8 @@ export function AgentList({
                                     kind: 'empty' as const,
                                     key: emptyKey(group.folder.id, targetDaemon),
                                     folderId: group.folder.id,
+                                    ...(targetDaemon !== undefined && { daemonId: targetDaemon }),
+                                    projectState: bState,
                                 },
                             ]
                           : []),
@@ -1423,6 +1425,28 @@ export function AgentList({
             void openCheckout(entry);
             return;
         }
+        if (entry?.kind === 'empty') {
+            openNewChat(entry.projectState, ui, entry.folderId, entry.daemonId);
+            return;
+        }
+        if (id.startsWith(EMPTY_PREFIX)) {
+            const domKey = id.slice(EMPTY_PREFIX.length);
+            const worktreeEntry = entries.find(
+                (candidate): candidate is Extract<ListEntry, { kind: 'worktree' }> =>
+                    candidate.kind === 'worktree' && candidate.domKey === domKey
+            );
+            if (worktreeEntry) {
+                const { card } = worktreeEntry;
+                openNewChatIn(
+                    card.projectState ?? project,
+                    ui,
+                    card.folder,
+                    card.main ? undefined : { path: card.path },
+                    card.daemonId
+                );
+            }
+            return;
+        }
         const row = visibleRows.get(id);
         if (id.startsWith(ARCHIVE_PREFIX)) setArchiveOpenKey(id.slice(ARCHIVE_PREFIX.length));
         else if (id.startsWith(WORKING_SUMMARY_PREFIX)) expandFromSummary(id.slice(WORKING_SUMMARY_PREFIX.length), id);
@@ -1770,12 +1794,11 @@ export function AgentList({
                             ) : cardNeedsSetup(entry.card) ? null : (
                                 <GridListItem
                                     id={`${EMPTY_PREFIX}${entry.domKey}`}
-                                    text={m.desktop_conversation_no_chats()}
-                                    icon={<Message />}
+                                    text={m.desktop_conversation_new_chat()}
+                                    icon={<NewChat />}
                                     className={styles.empty}
-                                    isDisabled
                                 >
-                                    <span className={styles.title}>{m.desktop_conversation_no_chats()}</span>
+                                    <span className={styles.title}>{m.desktop_conversation_new_chat()}</span>
                                 </GridListItem>
                             ))}
                     </GridListSection>
@@ -1786,12 +1809,11 @@ export function AgentList({
                     <GridListItem
                         key={entryKey(entry)}
                         id={entryKey(entry)}
-                        text={m.desktop_conversation_no_chats()}
-                        icon={<Message />}
+                        text={m.desktop_conversation_new_chat()}
+                        icon={<NewChat />}
                         className={styles.empty}
-                        isDisabled
                     >
-                        <span className={styles.title}>{m.desktop_conversation_no_chats()}</span>
+                        <span className={styles.title}>{m.desktop_conversation_new_chat()}</span>
                     </GridListItem>
                 );
         }

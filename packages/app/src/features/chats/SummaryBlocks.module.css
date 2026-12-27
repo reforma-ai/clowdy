@@ -1,12 +1,28 @@
 @reference '@clowdy/styles/rulesets';
 
+.contextGroup {
+    min-width: 0;
+}
+
+.contextGroup > [role='group'] > :first-child {
+    min-height: 0;
+    padding-block: var(--spacing-sm) var(--spacing-md);
+}
+
 .contextRow {
     min-width: 0;
+}
+
+.contextRow > :first-child {
+    min-height: 0;
+    padding-block-start: var(--spacing-2);
+    gap: var(--spacing-sm) 0;
 }
 
 .compact {
     display: inline-flex;
     align-items: center;
+    margin-block: calc((var(--spacing-16) - var(--spacing-24)) / 2);
 }
 
 @media (hover: hover) {
@@ -25,7 +41,7 @@
 .timing {
     display: inline-flex;
     align-items: center;
-    gap: var(--spacing-xs);
+    gap: var(--spacing-sm);
     color: var(--color-secondary-muted-text);
     border-radius: calc(var(--radius-xs) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
@@ -40,6 +56,15 @@
     outline-offset: var(--spacing-2);
 }
 
+.timingMark {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: var(--spacing-12);
+    height: var(--spacing-12);
+}
+
 .timingDot,
 .timingIcon {
     flex-shrink: 0;
@@ -49,11 +74,10 @@
     white-space: nowrap;
 }
 
-/* The context reading's bar, under its row: in the width of the row's text. */
+/* The context reading's bar, under its row: in the width of the row's text. Bottom padding comes from InfoTab's footer so left, right, and bottom stay symmetric. */
 .context {
     display: flex;
     flex-direction: column;
-    padding-block-end: var(--spacing-xs);
 }
 
 .contextAction {

@@ -23,7 +23,7 @@
     flex: none;
     max-height: 50%;
     overflow-y: auto;
-    padding-block: var(--spacing-md) var(--spacing-lg);
+    padding-block: var(--spacing-xs) var(--spacing-lg);
     border-block-start: 1px solid var(--color-surface-border);
 }
 
