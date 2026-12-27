@@ -1,5 +1,4 @@
 // @vitest-environment happy-dom
-import { docToPlainText } from '@clowdy/components/RichInput';
 import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
@@ -66,10 +65,7 @@ const controls = (name: string) =>
 const control = (name: string, action: string) =>
     rowOf(name)?.querySelector<HTMLButtonElement>(`[data-action="${action}"]`);
 
-const addShortcut = () => container.querySelector(`button[aria-label="${m.desktop_connections_add_shortcut()}"]`);
-
-const menuItem = (label: string) =>
-    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes(label));
+const editShortcuts = () => container.querySelector(`button[aria-label="${m.desktop_connections_edit_shortcuts()}"]`);
 
 beforeEach(() => {
     vi.useFakeTimers();
@@ -238,7 +234,7 @@ describe('the empty tab card', () => {
         expect(rowOf('bun-install')).toBeUndefined();
     });
 
-    it('offers to add a shortcut when the project lists only commands', async () => {
+    it('offers manual editing when the project lists only commands', async () => {
         await setup({ states: ['stopped', 'stopped', 'stopped'], commands: true });
         const all = (await transport.listServers(FIXTURE_PROJECT_ID, FOLDER)).servers;
 
@@ -250,33 +246,51 @@ describe('the empty tab card', () => {
         await advance(0);
 
         expect(container.querySelector('[role="row"]')).toBeNull();
-        expect(addShortcut()).not.toBeNull();
+        expect(editShortcuts()).not.toBeNull();
     });
 
-    it('opens the existing launch file from the shortcut menu', async () => {
+    it('opens the existing launch file directly from Edit', async () => {
         await setup({ states: ['stopped', 'stopped'] });
         await render(<Card />);
         await advance(0);
 
-        await press(addShortcut());
-        await advance(0);
-        await press(menuItem(m.desktop_workspace_commands_open_file()));
+        await press(editShortcuts());
 
         expect(vi.mocked(openInFiles).mock.calls.map(call => call[3])).toEqual(['.clowdy/launch.json']);
+        expect(document.querySelector('[role="menu"]')).toBeNull();
     });
 
-    it('opens a separate New chat draft when asking the agent from the shortcut menu', async () => {
-        await setup({ states: ['stopped', 'stopped'] });
-        await render(<Card />);
+    it('saves a recent page once in the Clowdy launch file without opening it', async () => {
+        await setup({ none: true });
+        const page = { title: 'Example documentation', url: 'https://example.test/docs?q=setup#install' };
+        const open = vi.fn();
+        const files = transport.fileSystem(FIXTURE_PROJECT_ID, FOLDER.folderId);
+        const claudePath = '.claude/launch.json';
+        const claude = JSON.stringify({
+            configurations: [{ name: page.title, runtimeExecutable: 'npm', url: page.url }],
+        });
+        await files.write(claudePath, claude);
+        const list = vi.spyOn(transport, 'listServers');
+        await render(<Card recent={{ pages: [page], open }} />);
+        await advance(0);
+        const previousReads = list.mock.calls.length;
+
+        const save = rowOf(page.title)?.querySelector('button');
+        expect(save?.getAttribute('aria-label')).toBe(m.desktop_connections_save_shortcut_named({ title: page.title }));
+        await press(save);
+        await advance(0);
+        // The fixture does not load launch file changes into its server list. Repeating the press still writes one link.
+        await press(rowOf(page.title)?.querySelector('button'));
         await advance(0);
 
-        await press(addShortcut());
-        await advance(0);
-        await press(menuItem(m.desktop_workspace_commands_add_link()));
-
-        const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
-        expect(ui.draft).toBe(true);
-        expect(docToPlainText(ui.newChatDrafts.get(ui.draftId!)!.doc)).toBe('Add a link to .clowdy/launch.json: ');
+        const file = await files.read('.clowdy/launch.json');
+        expect(file.kind === 'text' && JSON.parse(file.text).configurations).toEqual([
+            { name: `${page.title} (2)`, url: page.url },
+        ]);
+        expect(await files.read(claudePath)).toMatchObject({ text: claude });
+        expect(list.mock.calls.length).toBeGreaterThan(previousReads);
+        expect(open).not.toHaveBeenCalled();
+        expect(openInFiles).not.toHaveBeenCalled();
     });
 
     it('opens a card with the address, the command and the state of a server when its row is hovered', async () => {
@@ -443,17 +457,17 @@ describe('the empty tab card', () => {
         );
     });
 
-    it('offers the shortcut menu when the project has no launch entries', async () => {
+    it('opens a blank launch file for editing when the project has none', async () => {
         await setup({ none: true });
         await render(<Card />);
         await advance(0);
 
         expect(container.querySelector('[role="row"]')).toBeNull();
-        await press(addShortcut());
-        await advance(0);
-        await press(menuItem(m.desktop_workspace_commands_open_file()));
+        await press(editShortcuts());
 
         expect(vi.mocked(openInFiles).mock.calls.map(call => call[3])).toEqual(['.clowdy/launch.json']);
+        const file = await transport.fileSystem(FIXTURE_PROJECT_ID, FOLDER.folderId).read('.clowdy/launch.json');
+        expect(file.kind === 'text' && JSON.parse(file.text).configurations).toEqual([]);
     });
 
     it('names an unreadable launch file with its reason and opens it, next to the servers that could be read', async () => {

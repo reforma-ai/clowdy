@@ -1,19 +1,20 @@
 import { Button } from '@clowdy/components/Button';
-import { GridList, GridListItem } from '@clowdy/components/List';
+import { GridList, GridListItem, RowActionButton, RowControls } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Plus } from '@clowdy/icons/14';
-import { useEffect, useRef, useState } from 'react';
+import { CodeBraces, Plus } from '@clowdy/icons/14';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useOptionalProjectState, useOptionalRootStore } from '../../stores/hooks';
 import { openInFiles } from '../files/openInFiles';
-import { CommandsEditTrigger } from '../servers/CommandsEditMenu';
+import { EDIT_LAUNCH_FILE_FAILURE } from '../servers/addServer';
+import { saveLaunchConfiguration } from '../servers/launchFile';
 import { ServerGridItem, type ServerHandlers } from '../servers/ServerRow';
 import { whyNotOpenRemoteServer } from '../servers/serverActions';
 import { serverAddress, serverType } from '../servers/serverRows';
-import { SERVERS_STALE_NOTE } from '../servers/serversStore';
+import { SERVERS_STALE_NOTE, serversOf } from '../servers/serversStore';
 import { type ServersView, useServers } from '../servers/useServers';
 import { currentPlace, type Place, placePath } from '../sidePanel/currentPlace';
 import { BrowserFavicon } from './BrowserFavicon';
@@ -64,8 +65,24 @@ export function wrapped(note: string): ReactNode {
     return <span className={styles.wrapped}>{note}</span>;
 }
 
+interface RecentPagesProps {
+    pages: readonly RecentPage[];
+    open: (url: string) => void;
+}
+
+function shortcutUrl(value: string): URL | undefined {
+    const url = recentPageUrl(value);
+    // The launch file limits address length and treats environment placeholders as variables.
+    if (url && url.href.length <= 4096 && !/\$\{env:[A-Za-z_][A-Za-z0-9_]*\}/.test(url.href)) return url;
+}
+
 /** Pages opened in this Space, in recency order. */
-export function BrowserRecentPages({ pages, open }: { pages: readonly RecentPage[]; open: (url: string) => void }) {
+export function BrowserRecentPages({
+    pages,
+    open,
+    save,
+    saving,
+}: RecentPagesProps & { save?: (page: RecentPage, url: URL) => void; saving?: boolean }) {
     if (!pages.length) return null;
     const shown = pages.slice(0, 6);
     const titles = new Map<string, number>();
@@ -76,9 +93,15 @@ export function BrowserRecentPages({ pages, open }: { pages: readonly RecentPage
             <Text as="h2" variant="heading-5" className={styles.recentHeading}>
                 {m.desktop_connections_recently_opened()}
             </Text>
-            <GridList aria-label={m.desktop_connections_recently_opened()} className={styles.list} size="sm">
+            <GridList
+                aria-label={m.desktop_connections_recently_opened()}
+                className={styles.list}
+                size="sm"
+                keyboardNavigationBehavior={save ? 'tab' : undefined}
+            >
                 {shown.map(page => {
                     const host = URL.parse(page.url)?.host;
+                    const savable = save && shortcutUrl(page.url);
                     const address =
                         page.title === host || (titles.get(page.title) ?? 0) > 1 ? serverAddress(page) : host;
                     return (
@@ -90,6 +113,20 @@ export function BrowserRecentPages({ pages, open }: { pages: readonly RecentPage
                             description={address === page.title ? undefined : address}
                             stacked
                             data-align="center"
+                            endAffix={
+                                savable && (
+                                    <RowControls>
+                                        <RowActionButton
+                                            size="xs"
+                                            icon={<Plus aria-hidden="true" />}
+                                            label={m.desktop_connections_save_shortcut_named({ title: page.title })}
+                                            tooltip={m.desktop_connections_add_shortcut()}
+                                            isDisabled={saving}
+                                            onPress={() => save?.(page, savable)}
+                                        />
+                                    </RowControls>
+                                )
+                            }
                             onAction={() => open(page.url)}
                         >
                             {page.title}
@@ -114,9 +151,41 @@ export function BrowserServersCard({
     mode?: OpenMode;
     coversPage?: boolean;
     preview?: ServerTarget & { open: (url: string) => void };
-    recent?: Parameters<typeof BrowserRecentPages>[0];
+    recent?: RecentPagesProps;
 }) {
-    const { explanation, servers, actions, place, openFile, folder } = useBrowserServers(preview);
+    const transport = usePlaceTransport();
+    const { explanation, servers, actions, openFile, folder } = useBrowserServers(preview);
+    const key = servers?.key;
+    const files = useMemo(
+        () => key && transport.fileSystem(key.projectId, key.folderId, key.workspaceId),
+        [key, transport]
+    );
+    const canEdit = !!servers?.settled && actions.canEdit !== false && !files?.capabilities?.readonly;
+    const [saving, setSaving] = useState(false);
+    const saveShortcut = async (page: RecentPage, url: URL) => {
+        if (!canEdit || !key || !files || saving) return;
+        setSaving(true);
+        try {
+            const checkout = key.workspaceId ? transport.fileSystem(key.projectId, key.folderId) : undefined;
+            // biome-ignore lint/suspicious/noControlCharactersInRegex: The launch file rejects these characters in names.
+            const title = page.title.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim() || url.host;
+            await saveLaunchConfiguration(files, checkout, {
+                title,
+                configuration: { url: url.href },
+                targetPath: '.clowdy/launch.json',
+                // This covers a plain link written by another save before the server list catches up.
+                alreadySaved: entry =>
+                    Object.keys(entry).length === 2 &&
+                    typeof entry.url === 'string' &&
+                    shortcutUrl(entry.url)?.href === url.href,
+            });
+            await serversOf(transport).refresh(key);
+        } catch {
+            toast.error({ message: m.desktop_connections_couldn_t_save_shortcut() });
+        } finally {
+            setSaving(false);
+        }
+    };
     const rowActions = preview
         ? { ...actions, whyNotOpen: (server: ServerRow['server']) => whyNotOpenRemoteServer(server, 'device') }
         : actions;
@@ -167,7 +236,7 @@ export function BrowserServersCard({
     };
 
     let body: ReactNode = null;
-    let add: ReactNode = null;
+    let editAction: ReactNode = null;
     let bare = false;
     let shortcutUrls: Set<string> | undefined;
 
@@ -190,30 +259,26 @@ export function BrowserServersCard({
         // Nothing here to run or open: the project lists no entry, or only commands.
         bare = shown.length === 0 && (servers.isEmpty || rows.length > 0);
         shortcutUrls = new Set(
-            shown.map(row => recentPageUrl(row.server.url ?? '')?.href).filter(url => url !== undefined)
+            shown
+                .filter(row => row.server.status !== 'invalid')
+                .map(row => recentPageUrl(row.server.url ?? '')?.href)
+                .filter(url => url !== undefined)
         );
 
-        const addShortcut = actions.canEdit !== false && place && (
-            <CommandsEditTrigger
-                place={place}
-                servers={servers}
-                actions={actions}
-                isEmpty={servers.isEmpty}
-                placement={bare ? 'bottom start' : 'bottom end'}
+        const edit = canEdit && (
+            <Button
+                variant="filled"
+                color={bare ? 'contrast' : 'secondary'}
+                size="xs"
+                aria-label={m.desktop_connections_edit_shortcuts()}
+                className={styles.edit}
+                onPress={() => void actions.addServer(EDIT_LAUNCH_FILE_FAILURE, 'edit')}
             >
-                <Button
-                    variant="filled"
-                    color={bare ? 'contrast' : 'secondary'}
-                    size="xs"
-                    aria-label={m.desktop_connections_add_shortcut()}
-                    className={styles.add}
-                >
-                    <Plus aria-hidden="true" />
-                    {bare ? m.desktop_connections_add_shortcut() : m.desktop_connections_add_shortcut_short()}
-                </Button>
-            </CommandsEditTrigger>
+                <CodeBraces aria-hidden="true" />
+                {bare ? m.desktop_connections_edit_shortcuts() : m.desktop_conversation_edit()}
+            </Button>
         );
-        if (!bare) add = addShortcut;
+        if (!bare) editAction = edit;
 
         body = (
             <>
@@ -262,7 +327,7 @@ export function BrowserServersCard({
                         <Text variant="sm" color="secondary">
                             {m.desktop_connections_shortcuts_empty_hint()}
                         </Text>
-                        {addShortcut}
+                        {edit}
                     </div>
                 )}
                 {servers.stale && (
@@ -295,12 +360,19 @@ export function BrowserServersCard({
                                 <Text as="h2" variant="heading-5">
                                     {m.desktop_connections_browser_shortcuts()}
                                 </Text>
-                                {add}
+                                {editAction}
                             </div>
                             {body}
                         </div>
                     )}
-                    {recent && <BrowserRecentPages pages={recentPages} open={recent.open} />}
+                    {recent && (
+                        <BrowserRecentPages
+                            pages={recentPages}
+                            open={recent.open}
+                            save={canEdit ? saveShortcut : undefined}
+                            saving={saving}
+                        />
+                    )}
                 </div>
             )}
         </section>

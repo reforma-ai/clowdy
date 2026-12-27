@@ -68,7 +68,7 @@ function openCommandsDraft(
     if (readyWorkspace) ui.setDraftWorkspaceRow(readyWorkspace);
 }
 
-/** Shared Edit menu for launch commands, servers, and links across Info, Browser, and Terminal. */
+/** Shared Edit menu for launch commands, servers, and links in Info and Terminal. */
 export function CommandsEditMenu({
     place,
     servers,

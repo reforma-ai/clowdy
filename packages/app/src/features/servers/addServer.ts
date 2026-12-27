@@ -5,6 +5,7 @@ import { SERVER_FILES } from '@clowdy/protocol';
 
 import { openInFiles } from '../files/openInFiles';
 import { isPlaceReady } from '../sidePanel/currentPlace';
+import { EMPTY_LAUNCH_FILE, readLaunchFile } from './launchFile';
 
 import type { ServerContext } from './serverActions';
 
@@ -37,18 +38,22 @@ const refused = (message: string): AddServerResult => ({ ok: false, message });
  * Opens a launch file of the place in the Files tab, to be edited: the first of `.clowdy/launch.json` and `.claude/launch.json` that exists there. With neither it makes
  * `.clowdy/launch.json` (and its folder) with one example entry, and opens that. No program writes into a file that is there: the file is made only where the file system says nothing
  * is, and refuses to replace one that appeared since (`expectedVersion: null`), in which case that one is opened. A file that cannot be read is not guessed to be missing.
- * `failure` titles the toast of a file that cannot be read, written or opened: the settings button of a list that has servers reuses this to open the file for editing.
+ * Manual editing starts with an empty file or an inherited launch file, without adding an example.
+ * `failure` titles the toast of a file that cannot be read, written or opened.
  */
 export async function addServer(
     { root, projectId, place, transport: bound }: ServerContext,
-    failure = 'Couldn’t add a command or link'
+    failure = 'Couldn’t add a command or link',
+    mode?: 'edit'
 ): Promise<AddServerResult> {
     const transport = bound ?? root.transportFor({ projectId, workspaceId: place.workspace?.id });
 
     if (!isPlaceReady(place)) return refused('The worktree is not made yet');
 
     const files = transport.fileSystem(projectId, place.folder.id, place.workspace?.id);
+    const checkout = mode === 'edit' && place.workspace ? transport.fileSystem(projectId, place.folder.id) : undefined;
     let file: string | undefined;
+    let inheritedText: string | undefined;
     // The file that was being read or written when something failed.
     let at: string = SERVER_FILES[0];
     let created = false;
@@ -65,13 +70,20 @@ export async function addServer(
             } catch (error) {
                 if (!FileSystemError.is(error, 'NotFound')) throw error;
             }
+
+            const inherited = checkout && (await readLaunchFile(checkout, candidate));
+            if (inherited) {
+                inheritedText = inherited.text;
+                break;
+            }
         }
 
         if (file === undefined) {
-            file = at = SERVER_FILES[0];
+            file = at = inheritedText === undefined ? SERVER_FILES[0] : at;
+            const initial = inheritedText ?? (mode === 'edit' ? EMPTY_LAUNCH_FILE : LAUNCH_FILE_TEMPLATE);
 
             try {
-                await files.write(file, LAUNCH_FILE_TEMPLATE, { expectedVersion: null });
+                await files.write(file, initial, { expectedVersion: null });
                 created = true;
             } catch (error) {
                 // Another window made it a moment ago: it is the file to open.

@@ -69,6 +69,7 @@
 }
 
 .list {
+    --clowdy-listbox-item-end-inset: var(--spacing-8);
     --clowdy-listbox-item-padding-inline: var(--spacing-8);
     --clowdy-listbox-item-stacked-padding-block: var(--spacing-4);
 }
@@ -85,7 +86,7 @@
     padding: 0 var(--spacing-8) var(--spacing-8);
 }
 
-.add {
+.edit {
     max-inline-size: 100%;
 }
 
