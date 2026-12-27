@@ -3,7 +3,7 @@ import { FileDiffStat } from '@clowdy/components/DiffStat';
 import { GridListItem } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { ChevronDown } from '@clowdy/icons/14';
+import { ChevronDown, Diff } from '@clowdy/icons/14';
 import { useState } from 'react';
 
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
@@ -184,6 +184,7 @@ function RunPlate({
                     <>
                         <CollapsibleTrigger asChild>
                             <ComposerBannerHeader
+                                icon={<Diff />}
                                 expanded={state.isExpanded}
                                 summary={<RunLineTotals changes={changes} />}
                             >

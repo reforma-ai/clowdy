@@ -104,6 +104,13 @@
     justify-content: space-between;
 }
 
+.headerLeading {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    min-width: 0;
+}
+
 .headerTitle {
     min-width: 0;
     overflow: hidden;
