@@ -129,6 +129,7 @@ scratch="$scratch" bun -e '
     const entries = {
         views: "apps/desktop/scripts/check-browser-views-entry.ts",
         agent: "apps/desktop/src/main/browser/browserAgent.ts",
+        proxy: "apps/desktop/src/main/remote/browserSshProxy.ts",
     };
     for (const [name, entry] of Object.entries(entries)) {
         const result = await Bun.build({

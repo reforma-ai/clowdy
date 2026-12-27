@@ -24,13 +24,14 @@ The current SSH connection resolves the host in `apps/desktop/src/main/remote/co
 
 **Task:** CLO-935. **Depends on:** CLO-934.
 
+- [x] Authenticate the browser-facing proxy and revoke its pending and open streams while retaining its port. CLO-973 covers the HTTP proxy and its connection to the SSH carrier's private Unix SOCKS socket. The existing fixture exercises it under `BrowserViews`.
 - [ ] Bind the route to the adopted connection generation and the authorized device in main. `RemoteConnection` and `BackendService` own the connection lifetime and machine binding. Keep route endpoints and credentials out of the renderer bridge.
 - [ ] Bind `BrowserViews` and restored tabs to the selected device on every entry point. The current app sends project selection through `packages/app/src/features/browser/BrowserLinks.tsx`; the side panel derives worktree routing with `panelPlaceTarget`. Use the existing Browser surface for readiness and errors. Scope permissions, data, and traffic to the selected isolated session.
 - [ ] Check that Chromium can only use the selected route. Test page and worker requests, remote DNS, loopback, WebRTC, QUIC, disconnect with live connections, stale routes and advertised proxy port replacement. Check persisted cookies and switching the same project between two devices and Desktop. The unchanged Windows SSH path requires equivalent tests before a Windows browser route is enabled.
 
 **Verify:** Focused main-process and panel selection tests, then a disposable Electron/SSH fixture that opens the existing Browser tab through the actual main-process binding. Use a controlled egress endpoint and measure relevant TCP, UDP and DNS activity outside the profile as well as the successful tunneled requests.
 
-**Blocker:** The fixed SOCKS profile accepted normal web requests through SSH but issued a speculative DNS query from Desktop. The opt-in test linked above reproduces this in the pinned Electron build. Resolve the network boundary before exposing this route to a user or agent.
+**Blocker:** A renderer-local Blink setting stopped speculative DNS in the tested pages. Chromium still attempted a Desktop DNS query for WebRTC over TCP with its non-proxied UDP policy. A response policy blocked that path in ordinary documents, but Chromium terminated a renderer that used WebRTC from a service-worker-generated document. Establish a boundary below the page policy before exposing this route to a user or agent. See [containment experiments](../research/native-ssh-prototype.md#proxy-implementation-and-containment-checks).
 
 ## 3. Admit remote agent actions
 

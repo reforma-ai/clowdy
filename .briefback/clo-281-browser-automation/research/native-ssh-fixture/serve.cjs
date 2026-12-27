@@ -1,7 +1,11 @@
 const marker = process.env.MARKER;
 const port = Number(process.env.HTTP_PORT);
 
-const workerFetch = `async path => (await fetch(path, { cache: 'no-store' })).text()`;
+const workerFetch = `async path => {
+    const response = await fetch(path, { cache: 'no-store' });
+    if (!response.ok) throw new Error('Marker route unavailable');
+    return response.text();
+}`;
 const scripts = {
     '/subresource.js': `window.subresourceMarker = ${JSON.stringify(marker)};`,
     '/dedicated.js': `onmessage = async e => postMessage(await (${workerFetch})(e.data).catch(() => 'blocked'))`,
@@ -21,6 +25,8 @@ function fetch(request, server) {
     const { pathname } = new URL(request.url);
     if (marker === 'egress') return new Response(server.requestIP(request)?.address);
     if (pathname === '/socket' && server.upgrade(request)) return;
+    if (pathname === '/proxy-header') return new Response(String(request.headers.has('proxy-authorization')));
+    if (pathname === '/echo') return request.text().then(body => new Response(body));
     const headers = { 'cache-control': 'no-store', 'content-type': 'text/plain' };
     if (Object.hasOwn(scripts, pathname)) {
         return new Response(scripts[pathname], { headers: { ...headers, 'content-type': 'application/javascript' } });
