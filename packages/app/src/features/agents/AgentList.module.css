@@ -498,7 +498,7 @@
     align-items: center;
     min-width: 0;
     min-height: var(--spacing-40);
-    padding: 0 var(--spacing-4);
+    padding: 0 var(--spacing-6);
     border-block-end: 1px solid var(--color-surface-border);
     cursor: pointer;
     transition: color var(--transition-duration-fast);
@@ -517,7 +517,7 @@
     display: flex;
     flex: 1;
     align-items: center;
-    gap: var(--spacing-4);
+    gap: var(--spacing-6);
     min-width: 0;
 }
 
@@ -543,6 +543,10 @@
 }
 
 .deviceToggle {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    translate: -50% -50%;
     width: var(--spacing-20);
     height: var(--spacing-20);
     padding: 0;
