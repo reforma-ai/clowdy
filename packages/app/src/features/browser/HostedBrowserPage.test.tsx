@@ -794,3 +794,68 @@ it('cancels a held page pointer when focus moves to the address without sending 
         'cancel',
     ]);
 });
+
+it.each([
+    [5, 5],
+    [35, 32],
+])('keeps %i delayed legacy clicks ordered up to %i and wakes polling', async (count, accepted) => {
+    const page = { jpeg: 'YWJj', url: 'http://localhost:5173/' };
+    const replies: Array<(reply: HostedBrowserReply) => void> = [];
+    const request = vi.fn(async (_project: string, action: HostedBrowserRequest): Promise<HostedBrowserReply> => {
+        if (action.action === 'open') return { frame: page };
+        if (action.action === 'frame' || action.action === 'click')
+            return new Promise(resolve => replies.push(resolve));
+        return {};
+    });
+    draw(overrideTransport(new FixtureTransport(), { hostedBrowser: request }), 'legacy-burst');
+    await enter('localhost:5173');
+    const image = container.querySelector('img')!;
+    vi.spyOn(image, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 300));
+    vi.spyOn(image, 'currentSrc', 'get').mockImplementation(() => image.src);
+    await act(async () => vi.advanceTimersByTimeAsync(350));
+    act(() => {
+        for (let i = 1; i <= count; i++)
+            image.dispatchEvent(
+                new MouseEvent('click', {
+                    bubbles: true,
+                    clientX: i * 10,
+                    clientY: 150,
+                })
+            );
+    });
+    for (let i = 0; i <= accepted; i++) await act(async () => replies.shift()!({ frame: page }));
+    expect(request.mock.calls.filter(([, action]) => action.action === 'click').map(([, action]) => action)).toEqual(
+        Array.from({ length: accepted }, (_, i) => expect.objectContaining({ action: 'click', x: (i + 1) / 40 }))
+    );
+    act(() => image.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 240, clientY: 150 })));
+    expect(request.mock.calls.at(-1)![1]).toMatchObject({ action: 'click', x: 0.6 });
+});
+
+it('discards legacy clicks received during a same-address reload', async () => {
+    const page = {
+        jpeg: 'YWJj',
+        url: 'http://localhost:5173/',
+        controls: {
+            canGoBack: false,
+            canGoForward: false,
+            viewport: null,
+        },
+    };
+    let finishReload!: (reply: HostedBrowserReply) => void;
+    const request = vi.fn(async (_project: string, action: HostedBrowserRequest): Promise<HostedBrowserReply> => {
+        if (action.action === 'reload')
+            return new Promise(resolve => {
+                finishReload = resolve;
+            });
+        return { frame: page };
+    });
+    draw(overrideTransport(new FixtureTransport(), { hostedBrowser: request }), 'legacy-reload');
+    await enter('localhost:5173');
+    await act(async () => toolbarButton('Reload').click());
+    const image = container.querySelector('img')!;
+    vi.spyOn(image, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 300));
+    vi.spyOn(image, 'currentSrc', 'get').mockImplementation(() => image.src);
+    act(() => image.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 40, clientY: 150 })));
+    await act(async () => finishReload({ frame: page }));
+    expect(request.mock.calls.some(([, action]) => action.action === 'click')).toBe(false);
+});

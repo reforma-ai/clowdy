@@ -46,7 +46,7 @@ function changesPage(action: Action): action is PageChange {
     return action.action !== 'frame' && action.action !== 'click' && action.action !== 'scroll';
 }
 
-/** A single viewer sends one request at a time, with one slot for input while a frame is on its way. */
+/** A single viewer sends one request at a time, with bounded ordered input while a frame is on its way. */
 function createViewer(
     request: (action: HostedBrowserRequest, signal?: AbortSignal) => Promise<HostedBrowserReply>,
     showFrame: (frame: Frame) => void,
@@ -56,35 +56,47 @@ function createViewer(
     const sessionId = crypto.randomUUID();
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let queued: Action | undefined;
+    const queued: Action[] = [];
     let busy = false;
+    let changing = false;
     let started = false;
     let viewing = false;
+    let pageUrl: string | undefined;
 
     async function run(action: Action): Promise<void> {
         clearTimeout(timer);
         busy = true;
+        changing = changesPage(action);
         started = true;
         try {
             const { frame } = await request({ ...action, sessionId }, controller.signal);
+            if (frame && pageUrl !== undefined && frame.url !== pageUrl) {
+                for (let i = queued.length - 1; i >= 0; i--) {
+                    if (!changesPage(queued[i])) queued.splice(i, 1);
+                }
+            }
+            if (frame) pageUrl = frame.url;
             viewing = true;
-            if (frame && !controller.signal.aborted && !(queued && changesPage(queued))) showFrame(frame);
+            if (frame && !controller.signal.aborted && !queued.some(changesPage)) showFrame(frame);
         } catch (error) {
+            for (let i = queued.length - 1; i >= 0; i--) {
+                if (!changesPage(queued[i])) queued.splice(i, 1);
+            }
             // An older relay can refuse a toolbar command even when the device sends the new frame metadata.
             if (action.action !== 'open' && changesPage(action) && isUnknownRequest(error)) {
                 if (!controller.signal.aborted) controlsUnavailable();
             } else {
                 viewing = false;
-                if (!controller.signal.aborted && queued?.action !== 'open') {
-                    queued = undefined;
+                if (!controller.signal.aborted && queued[0]?.action !== 'open') {
+                    queued.length = 0;
                     showError(error);
                 }
             }
         } finally {
             busy = false;
+            changing = false;
             if (!controller.signal.aborted) {
-                const next = queued;
-                queued = undefined;
+                const next = queued.shift();
                 if (next) void run(next);
                 else if (viewing) timer = setTimeout(() => void run({ action: 'frame' }), FRAME_INTERVAL_MS);
             }
@@ -93,16 +105,22 @@ function createViewer(
 
     return {
         send(action: Action) {
+            if (controller.signal.aborted || (changing && !changesPage(action))) return;
             if (!busy) void run(action);
-            else if (!queued || changesPage(action) || (queued.action === 'scroll' && action.action === 'click')) {
-                queued = action;
-            } else if (queued.action === 'scroll' && action.action === 'scroll') {
-                queued = { ...action, deltaY: boundedScroll(queued.deltaY + action.deltaY) };
+            else if (changesPage(action)) {
+                queued.length = 0;
+                queued.push(action);
+            } else if (!queued.some(changesPage)) {
+                const last = queued.at(-1);
+                if (last?.action === 'scroll' && action.action === 'scroll') {
+                    queued[queued.length - 1] = { ...action, deltaY: boundedScroll(last.deltaY + action.deltaY) };
+                } else if (queued.length < 32) queued.push(action);
             }
         },
         close() {
             if (controller.signal.aborted) return;
             controller.abort();
+            queued.length = 0;
             clearTimeout(timer);
             if (started) void request({ action: 'close', sessionId }).catch(() => undefined);
         },

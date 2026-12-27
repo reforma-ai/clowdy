@@ -428,3 +428,51 @@ it('keeps cancellation active for a second gesture while its release is blocked'
     expect(f.viewer.pointer({ action: 'pointer', phase: 'down', x: 0.3, y: 0.3, button: 'left' })).toBe(true);
     f.viewer.close();
 });
+
+it.each([
+    [5, 5],
+    [35, 33],
+])('preserves %i delayed fallback clicks up to %i without keyboard or pointer support', async (count, accepted) => {
+    const f = fixture();
+    f.viewer.send({ action: 'open', url: frame.url });
+    await Promise.resolve();
+    f.frame();
+    f.viewer.rendered('blob:fixture');
+    for (let i = 1; i <= count; i++) f.viewer.send({ action: 'click', x: i / 40, y: 0.5 });
+    expect(f.connection.control).toHaveBeenCalledTimes(1);
+    for (let i = 0; i < accepted; i++) f.result();
+    expect(f.connection.control.mock.calls.map(([action]) => action)).toEqual(
+        Array.from({ length: accepted }, (_, i) => expect.objectContaining({ action: 'click', x: (i + 1) / 40 }))
+    );
+    f.viewer.close();
+});
+
+it.each(['navigation', 'viewport', 'refusal', 'detach', 'generation'] as const)(
+    'drops delayed marker-absent stream clicks on %s',
+    async reason => {
+        const f = fixture();
+        f.viewer.send({ action: 'open', url: frame.url });
+        await Promise.resolve();
+        f.frame();
+        f.viewer.rendered('blob:fixture');
+        f.viewer.send({ action: 'click', x: 0.1, y: 0.5 });
+        f.viewer.send({ action: 'click', x: 0.2, y: 0.5 });
+        if (reason === 'navigation') {
+            f.viewer.send({ action: 'open', url: 'http://fixture/next' });
+            f.viewer.send({ action: 'click', x: 0.3, y: 0.5 });
+        }
+        if (reason === 'viewport') f.viewer.resize({ width: 650, height: 600 });
+        if (reason === 'refusal')
+            f.handlers().onControlResult?.({
+                type: 'control-result',
+                version: 1,
+                id: 1,
+                status: 'conflict',
+            });
+        if (reason === 'detach') f.viewer.detach();
+        if (reason === 'generation') Object.assign(f.transport, { hostedBrowserGeneration: 1 });
+        f.result();
+        expect(f.connection.control.mock.calls.filter(([action]) => action.action === 'click')).toHaveLength(1);
+        f.viewer.close();
+    }
+);

@@ -311,9 +311,16 @@ export function createHostedStreamViewer(
                 cancelPointer();
                 clearKeys();
             }
-            if (action.action === 'click' && keyboardEnabled && displayed) {
+            if (
+                queued &&
+                queued.action !== 'click' &&
+                queued.action !== 'scroll' &&
+                (action.action === 'click' || action.action === 'scroll')
+            )
+                return;
+            if (action.action === 'click' && displayed) {
                 if (keys.length >= 32) {
-                    disarmKeyboard();
+                    if (keyboardEnabled) disarmKeyboard();
                     return;
                 }
                 keyboardDisarmed = false;
@@ -341,13 +348,6 @@ export function createHostedStreamViewer(
                 }, error);
                 return;
             }
-            if (
-                queued &&
-                queued.action !== 'click' &&
-                queued.action !== 'scroll' &&
-                (action.action === 'click' || action.action === 'scroll')
-            )
-                return;
             if (queued?.action === 'scroll' && action.action === 'scroll') {
                 queued = { ...action, deltaY: Math.max(-1000, Math.min(1000, queued.deltaY + action.deltaY)) };
             } else queued = action;
