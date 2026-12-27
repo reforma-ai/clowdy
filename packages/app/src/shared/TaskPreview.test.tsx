@@ -198,7 +198,7 @@ it('shows the task status pill when status is provided', async () => {
             <TaskPreview
                 title="Task title"
                 description="Task description"
-                status={{ id: 'done', name: 'Done', category: 'done', order: 4 }}
+                status={{ id: 'done', name: 'Done', category: 'done' }}
                 start={{ onPress: () => true }}
             >
                 {id => (
