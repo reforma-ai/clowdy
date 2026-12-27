@@ -18,6 +18,7 @@ import {
     parseGitScope,
     projectUiOrderInputSchema,
     SLEEP_MODES,
+    SSH_KEY_TYPES,
     syncedComposerDraftInputSchema,
     syncedNewChatDraftInputSchema,
 } from '@clowdy/protocol';
@@ -1365,6 +1366,24 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'DELETE',
             pattern: /^\/v1\/gitlab\/hosts$/,
             handle: async (_request, url) => json(await services.gitlab.removeHost(url.searchParams.get('host') ?? '')),
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/ssh-key$/,
+            handle: async (_request, url) => {
+                const type = z.enum(SSH_KEY_TYPES).optional().catch(undefined);
+
+                return json(await services.sshKey.read(type.parse(url.searchParams.get('type') ?? undefined)));
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/ssh-key$/,
+            handle: async request => {
+                const { type } = await readJson(request, z.object({ type: z.enum(SSH_KEY_TYPES).optional() }));
+
+                return json(await services.sshKey.create(type));
+            },
         },
         {
             method: 'GET',

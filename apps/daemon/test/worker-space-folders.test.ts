@@ -15,7 +15,7 @@ import { DIFFERENT_REPOSITORY } from '@clowdy/protocol';
 
 import { folderSetupState } from '../src/backend/worker/folderSetup';
 import { materializeSpaceProject, WorkerSpaceEnsurer, withSpaceProvisionLock } from '../src/backend/worker/spaceEnsure';
-import { WorkerSpaceFolders } from '../src/backend/worker/spaceFolders';
+import { repositoryIdentity, WorkerSpaceFolders } from '../src/backend/worker/spaceFolders';
 import { WorkerStore } from '../src/backend/worker/store';
 import { requireProject } from '../src/domain/projects';
 import { isBeingCloned, reserveClone } from '../src/domain/workspaces';
@@ -82,6 +82,15 @@ test('discovery finds a clone whose address has a login in it', async () => {
     const f = await fixture();
     git(f.repo, 'remote', 'set-url', 'origin', 'https://someone:secret@example.test/team/repo.git');
     expect(await copiesOf(f.folders)).toEqual([f.repo]);
+});
+
+test.each([
+    ['git@ssh.bitbucket.org:acme/app.git', 'https://bitbucket.org/acme/app.git'],
+    ['git@bitbucket.org:acme/app.git', 'https://bitbucket.org/acme/app'],
+    ['git@ssh.dev.azure.com:v3/acme/My%20Site/app', 'https://dev.azure.com/acme/My%20Site/_git/app'],
+])('%s is the repository of its web address', (ssh, web) => {
+    expect(repositoryIdentity(ssh)).toBeDefined();
+    expect(repositoryIdentity(ssh)).toBe(repositoryIdentity(web));
 });
 
 test('discovery restores exact non-Git bindings and leaves stale bindings unresolved', async () => {

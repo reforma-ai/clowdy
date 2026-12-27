@@ -40,6 +40,28 @@ class GitLabStandIn extends GlabStandIn {
     }
 }
 
+withStandIns('a site with no CLI', () => {
+    test.each([
+        ['git@ssh.bitbucket.org:acme/app.git', { host: 'bitbucket.org', owner: 'acme', name: 'app' }],
+        ['https://codeberg.org/acme/app.git', { host: 'codeberg.org', owner: 'acme', name: 'app' }],
+        ['git@ssh.dev.azure.com:v3/acme/site/app', { host: 'dev.azure.com', owner: 'acme/site/_git', name: 'app' }],
+    ])('may push before its form opens, unless the push goes elsewhere: %s', async (address, repo) => {
+        const machine = new GitLabStandIn();
+        const { path, place } = repoOn(address);
+
+        // `unsupported`, not `no_gh`: GitHub CLI is never asked about it.
+        expect(await machine.pullRequests.read(place)).toEqual({
+            isRepository: true,
+            access: 'unsupported',
+            repo,
+            siteCreate: true,
+        });
+
+        git(path, 'remote', 'set-url', '--push', 'origin', 'git@codeberg.org:other/app.git');
+        expect(await machine.pullRequests.read(place)).toEqual({ isRepository: true, access: 'unsupported', repo });
+    });
+});
+
 withStandIns('authenticated host discovery before Changes', () => {
     test('recognizes multiple authenticated hosts despite another failing, and refresh removes stale discoveries', async () => {
         const machine = new GitLabStandIn();

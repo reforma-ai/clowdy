@@ -1,3 +1,12 @@
+import {
+    AZURE_DEVOPS,
+    AZURE_DEVOPS_SSH,
+    BITBUCKET_ORG,
+    BITBUCKET_SSH,
+    gitSiteOf,
+    siteWebAddress,
+} from '@clowdy/protocol';
+
 import type { GitHubRepo } from '@clowdy/protocol';
 
 const HOST = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/;
@@ -6,9 +15,48 @@ const NAME = /^[\w.-]+$/;
 /** GitHub takes ssh on port 443 at this name; the repository is the one of `github.com`. */
 const SSH_OVER_HTTPS_HOST = 'ssh.github.com';
 
+/** What Azure DevOps has in a name besides: its projects often have a space. */
+const AZURE_NAME = /^[\p{L}\p{N}_.-](?:[\p{L}\p{N}_ .-]*[\p{L}\p{N}_.-])?$/u;
+
+/** The address `ssh` takes a repository at, from its web address: Bitbucket and Azure DevOps have another host for it. */
+export function sshAddressOf({ host, owner, name }: GitHubRepo): string | undefined {
+    const hostname = host.replace(/:\d+$/, '');
+    if (hostname === BITBUCKET_ORG) return `git@${BITBUCKET_SSH}:${owner}/${name}.git`;
+    if (hostname !== AZURE_DEVOPS) return `git@${hostname}:${owner}/${name}.git`;
+
+    // A project's own repository may leave the project out of its address.
+    const [, organization, project = name] = /^([^/]+)(?:\/([^/]+))?\/_git$/.exec(owner) ?? [];
+
+    return organization
+        ? `git@${AZURE_DEVOPS_SSH}:v3/${[organization, project, name].map(encodeURIComponent).join('/')}`
+        : undefined;
+}
+
+/** The web address of a repository, with no credential. */
+export function webAddressOf({ host, owner, name }: GitHubRepo, scheme: 'http' | 'https'): string {
+    const path = [...owner.split('/'), name].map(encodeURIComponent).join('/');
+
+    return `${scheme}://${host}/${path}${host === AZURE_DEVOPS ? '' : '.git'}`;
+}
+
+const decoded = (part: string): string => {
+    try {
+        return decodeURIComponent(part);
+    } catch {
+        return '';
+    }
+};
+
 /** The repository a path names, including nested groups on unknown hosts. */
-function repoAt(host: string, path: string): GitHubRepo | undefined {
-    const parts = path.replace(/^\/+|\/+$/g, '').split('/');
+function repoAt(givenHost: string, givenPath: string): GitHubRepo | undefined {
+    const { host, path } = siteWebAddress(givenHost, givenPath);
+    const isAzure = host.toLowerCase() === AZURE_DEVOPS;
+    if (host.toLowerCase() === AZURE_DEVOPS_SSH) return undefined;
+
+    const parts = path
+        .replace(/^\/+|\/+$/g, '')
+        .split('/')
+        .map(part => (isAzure ? decoded(part) : part));
     const lower = host.toLowerCase();
     const last = parts.pop();
     const name = last?.replace(/\.git$/i, '');
@@ -17,7 +65,7 @@ function repoAt(host: string, path: string): GitHubRepo | undefined {
         !name ||
         parts.length === 0 ||
         (parts.length !== 1 && (lower === 'github.com' || lower === SSH_OVER_HTTPS_HOST)) ||
-        [...parts, name].some(part => !NAME.test(part) || /^\.+$/.test(part))
+        [...parts, name].some(part => !(isAzure ? AZURE_NAME : NAME).test(part) || /^\.+$/.test(part))
     )
         return undefined;
 
@@ -85,8 +133,8 @@ export function sameGitRepository(left: GitHubRepo | undefined, right: GitHubRep
     return !!left && !!right && left.host === right.host && left.owner === right.owner && left.name === right.name;
 }
 
-/** GitLab.com is known; other nested paths cannot be used as GitHub owner/repository pairs. */
+/** GitLab.com and the sites of `gitSiteOf` are known and never GitHub's; other nested paths cannot be used as GitHub owner/repository pairs. */
 export function remoteAccess(repo: GitHubRepo): 'unsupported' | 'unknown_host' | undefined {
-    if (repo.host === 'gitlab.com') return 'unsupported';
+    if (repo.host === 'gitlab.com' || gitSiteOf(repo.host)) return 'unsupported';
     return repo.owner.includes('/') ? 'unknown_host' : undefined;
 }

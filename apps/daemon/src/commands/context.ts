@@ -17,6 +17,7 @@ import type { GitPublish as NativeGitPublish } from '../git/nativePublish';
 import type { GitPublish } from '../git/publish';
 import type { PullRequests } from '../git/pullRequest';
 import type { GitRemote } from '../git/remote';
+import type { SshKeyService } from '../git/sshKey';
 import type { GitSwitch } from '../git/switch';
 import type { GitHubAppAuth } from '../github/appAuth';
 import type { GitHubConnection } from '../github/connection';
@@ -113,6 +114,7 @@ export interface Services {
     github: GitHubSetupService;
     /** The install of `glab`, the GitLab hosts and the sign-ins to them, for Settings > Source control. */
     gitlab: GitLabSetupService;
+    sshKey: SshKeyService;
     /** The user's own `glab`, the one door to GitLab. */
     glab: Glab;
     /** GitLab.com and the self-managed GitLab hosts the user added. */

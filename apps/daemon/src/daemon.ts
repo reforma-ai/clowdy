@@ -41,6 +41,7 @@ import { PullRequests as NativePullRequests } from './git/nativePullRequest';
 import { setPrivateIndexDir } from './git/privateIndex';
 import { PullRequests } from './git/pullRequest';
 import { GitRemote } from './git/remote';
+import { SshKeyService } from './git/sshKey';
 import { treeReadsAfterRest } from './git/state';
 import { GitSwitch } from './git/switch';
 import { WriteEnvironment } from './git/writeEnv';
@@ -134,6 +135,7 @@ export interface DaemonOptions {
     github?: GitHubSetupService;
     /** Replaces the user's `glab`; tests use it to put a `glab` of their own in its place. */
     glab?: Glab;
+    sshKey?: SshKeyService;
     /** Replaces the GitHub App connection; tests use it to put a mocked GitHub and a store of their own in the place of the real ones. */
     githubApp?: GitHubAppAuth;
     /** Replaces the environment of the git writes and its search for the signing agent; tests use it to put an `ssh` and a shell of their own in the place of the person's. */
@@ -486,6 +488,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             gitPublish,
             github,
             gitlab,
+            sshKey: options.sshKey ?? new SshKeyService(),
             glab,
             gitLabHosts,
             commitMessages: new CommitMessages({ store, agents, providers, generation: textGeneration }),

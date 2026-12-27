@@ -1,7 +1,7 @@
 import { lstat, mkdir, opendir, readFile, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { DIFFERENT_REPOSITORY, folderNames } from '@clowdy/protocol';
+import { DIFFERENT_REPOSITORY, folderNames, siteWebAddress } from '@clowdy/protocol';
 
 import { getProject, getProjectByFolders, listProjects } from '../../db/projects';
 import { canonicalMissingAware } from '../../domain/projects';
@@ -31,8 +31,11 @@ export function repositoryIdentity(url: string): string | undefined {
     const parsed = new URL(scp ? `ssh://git@${scp[1]}/${scp[2]}` : url);
     const defaultPort = parsed.protocol === 'ssh:' ? '22' : '443';
     const port = parsed.port && parsed.port !== defaultPort ? `:${parsed.port}` : '';
-    const path = parsed.pathname.replace(/^\/+|\/+$/g, '').replace(/\.git$/, '');
-    return path ? `${parsed.hostname.toLowerCase()}${port}/${path}` : undefined;
+    const { host, path } = siteWebAddress(
+        parsed.hostname.toLowerCase(),
+        parsed.pathname.replace(/^\/+|\/+$/g, '').replace(/\.git$/, '')
+    );
+    return path ? `${host}${port}/${path}` : undefined;
 }
 
 async function directory(path: string): Promise<string | undefined> {
