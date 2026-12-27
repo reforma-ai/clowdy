@@ -89,7 +89,7 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
     'shell/shellCommands.ts': [2, 'A command waits for the project of another device.'],
     'stores/ActivityStore.ts': [19, 'Whose notifications and read marks a call without a device means.'],
     'stores/RootStore.ts': [
-        118,
+        115,
         'Starts, reads and closes the session of this computer, and gives the default device where nothing was chosen.',
     ],
     'stores/UiStore.ts': [

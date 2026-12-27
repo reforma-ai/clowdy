@@ -2129,7 +2129,7 @@ export class RootStore {
         const bindings = this.projectBindings(uiProjectId);
         const binding = draftDaemonId
             ? bindings.find(candidate => candidate.daemonId === draftDaemonId)
-            : (bindings.find(candidate => candidate.isLocal) ?? bindings[0]);
+            : this.defaultPlaceBinding(uiProjectId);
         const daemonId = binding?.daemonId ?? draftDaemonId ?? this.resolveDaemonId({ projectId: uiProjectId });
         const resolved = workspaceBinding(this, uiProjectId, binding, daemonId);
         if (!this.#isDraftSyncSupported(resolved.daemonId, resolved.nativeProjectId)) return undefined;
@@ -2911,22 +2911,45 @@ export class RootStore {
         return [...localChoices, ...remoteChoices];
     }
 
+    /**
+     * The device to work on in the Space. `keptId` is the one that was chosen: it is that device, or none while it cannot be used, never another. Without it, a device that has the Space
+     * loaded comes first, then one that has it, then one that can get it.
+     */
+    preferredSpaceMachine(uiProjectId: ProjectId, keptId?: string | null): DaemonMachineChoice | undefined {
+        const usable = this.spaceMachineChoices(uiProjectId).filter(
+            choice => choice.online && choice.status !== 'revoked'
+        );
+        if (keptId) return usable.find(choice => choice.daemonId === keptId);
+        return (
+            usable.find(choice => choice.binding?.state?.status === 'ready') ??
+            usable.find(choice => choice.binding?.state) ??
+            usable.find(choice => choice.linked || Boolean(choice.connectionId && choice.machineId)) ??
+            usable[0]
+        );
+    }
+
+    /** Where the Space is shown when nothing says on which device, such as a draft without one: a device that has it loaded, then the first that has it, also while that is offline. */
+    defaultPlaceBinding(uiProjectId: ProjectId): DaemonProjectBinding | undefined {
+        const bindings = this.projectBindings(uiProjectId).filter(({ daemonId }) => !this.isRemovedDevice(daemonId));
+        return bindings.find(({ state }) => state?.status === 'ready') ?? bindings[0];
+    }
+
+    /** The device the window asks for in the Space: of the open checkout or draft, else the owner of the open run or chat. Nothing when no device was chosen. */
+    requestedDaemonId(uiProjectId: ProjectId | undefined = this.selectedProjectId ?? undefined): string | undefined {
+        if (!uiProjectId) return undefined;
+        const ui = this.ui.forProject(uiProjectId);
+        if (ui.checkout || ui.draft) return ui.checkout?.daemonId ?? ui.draftDaemonId ?? undefined;
+        if (!ui.chatId && !ui.runId) return undefined;
+        return this.resolveDaemonId({ projectId: uiProjectId, chatId: ui.chatId, runId: ui.runId });
+    }
+
     /** Finds and prepares the daemon project for a Space, keeping one machine selection rule for chats and tasks. */
     async ensureSpaceMachine(
         uiProjectId: ProjectId,
         preferredDaemonId?: string,
         folderIds?: readonly string[]
     ): Promise<(DaemonProjectBinding & { ensuredFolders?: BackendSpaceEnsureResult['folders'] }) | undefined> {
-        const choices = this.spaceMachineChoices(uiProjectId);
-        const usable = (choice: DaemonMachineChoice) => choice.online && choice.status !== 'revoked';
-        const choice = preferredDaemonId
-            ? choices.find(candidate => candidate.daemonId === preferredDaemonId && usable(candidate))
-            : (choices.find(candidate => usable(candidate) && candidate.binding?.state) ??
-              choices.find(
-                  candidate =>
-                      usable(candidate) && (candidate.linked || Boolean(candidate.connectionId && candidate.machineId))
-              ) ??
-              choices.find(usable));
+        const choice = this.preferredSpaceMachine(uiProjectId, preferredDaemonId);
         if (!choice) return undefined;
         if (choice.isLocal || (choice.binding?.state && !folderIds?.length)) return choice.binding;
         if (!choice.connectionId || !choice.machineId || !choice.spaceId) return undefined;
@@ -2950,14 +2973,11 @@ export class RootStore {
         if (bindings.length === 0) return undefined;
         const ui = this.ui.forProject(uiProjectId);
         const availableBindings = bindings.filter(binding => !this.isRemovedDevice(binding.daemonId));
-        const preferredReady = () =>
-            availableBindings.find(binding => binding.isLocal && binding.state?.status === 'ready') ??
-            availableBindings.find(binding => binding.state?.status === 'ready') ??
-            availableBindings.find(binding => binding.isLocal && binding.state) ??
-            availableBindings[0];
         if (ui.checkout || ui.draft) {
             const daemonId = ui.checkout?.daemonId ?? ui.draftDaemonId;
-            return daemonId ? bindings.find(binding => binding.daemonId === daemonId) : preferredReady();
+            return daemonId
+                ? bindings.find(binding => binding.daemonId === daemonId)
+                : this.defaultPlaceBinding(uiProjectId);
         }
         const bindingOf = (owners: readonly string[]) =>
             owners.flatMap(owner => bindings.find(binding => binding.daemonId === owner) ?? [])[0];
@@ -2978,7 +2998,7 @@ export class RootStore {
                 return binding;
             }
         }
-        return preferredReady();
+        return this.defaultPlaceBinding(uiProjectId);
     }
 
     /** Resolves the daemon binding shown in the SidePanel (`ui.sidePanelPlace` if explicitly opened, else the active chat/draft). */
