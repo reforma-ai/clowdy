@@ -15,6 +15,7 @@ import { createWorkerTunnelHandler } from './backend/worker/tunnel';
 import { BackendWorker, machinePlatform } from './backend/worker/worker';
 import { BrowserBroker } from './browser/broker';
 import { HostedBrowser } from './browser/hosted';
+import { HostedExecutions } from './browser/hostedExecution';
 import { HostedBrowserSetupService } from './browser/setup';
 import { installShimOrWarn } from './cli/shim';
 import { Checkpointer } from './db/checkpointer';
@@ -212,6 +213,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // Before the run service and the driver: an answer to a question carries files as a message does, and both read where they are.
         const attachments = new AttachmentsService(store, config.dataDir);
         const browser = new BrowserBroker(30_000, store);
+        const hostedExecutions = new HostedExecutions(store);
         const runs = new RunService(store, config, engines, attachments, agents);
         const power = new PowerService(
             config.dataDir,
@@ -246,6 +248,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         });
         let gitRemote: GitRemote | undefined;
         const driver = new RunDriver({
+            beforeLaunch: runId => hostedExecutions.begin(runId),
             store,
             gitNetwork,
             config,
@@ -418,6 +421,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         );
         const services: Services = {
             browser,
+            hostedExecutions,
             hostedBrowser,
             hostedBrowserSetup,
             githubApp,
@@ -530,6 +534,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 // First: every script is let go and nothing more is written, so a run that was working is found by `workflows.recover()` as a crash would leave it. The
                 // workers' runs are still there to be stopped, and the store is still open.
                 await workflows.shutdown();
+                hostedExecutions.stop();
                 browser.stop();
                 await hostedBrowserSetup.stop();
                 await hostedBrowser.stop();

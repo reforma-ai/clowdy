@@ -11,7 +11,7 @@ import {
 } from '@clowdy/protocol';
 import { HOSTED_BROWSER_STREAM_REST } from '@clowdy/protocol/hostedBrowserStream';
 
-import { type ActorContext, LOCAL_OWNER_ACTOR, memberActor } from '../../actor';
+import { type ActorContext, LOCAL_OWNER_ACTOR, memberActor, registerAuthenticatedWorkerAuthority } from '../../actor';
 import { CommandError } from '../../errors';
 import { followFsWatch, openProjectFsWatch } from '../../http/fs-watch-socket';
 import { InteractiveSession } from '../../http/interactive-session';
@@ -34,18 +34,76 @@ const WATCH_HIGH_WATER = 1024 * 1024;
 
 function actorContextOf(workerStore: WorkerStore, membership: WorkerMembership, actor: TunnelActor): ActorContext {
     const current = workerStore.membership(membership.backendId);
-    if (!current || current.machineId !== membership.machineId) {
+    if (
+        !current ||
+        current.machineId !== membership.machineId ||
+        current.token !== membership.token ||
+        current.url !== membership.url ||
+        current.ca !== membership.ca
+    ) {
         throw new Error('Worker membership changed');
     }
     if (actor.owner) {
-        return {
+        const enrollmentId = workerStore.membershipGeneration(membership.backendId);
+        if (!actor.userId || !enrollmentId) throw new Error('Worker owner identity is unavailable');
+        const backendId = membership.backendId;
+        const machineId = membership.machineId;
+        const userId = actor.userId;
+        const spaces = new Set(actor.spaceIds);
+        const projects = new Map<string, string>();
+        const context: ActorContext = {
             ...LOCAL_OWNER_ACTOR,
-            workerScope: {
-                backendId: membership.backendId,
-                machineId: membership.machineId,
-                spaceIds: new Set(actor.spaceIds),
-            },
+            backendId,
+            userId,
+            workerScope: { backendId, machineId, enrollmentId, spaceIds: new Set(spaces) },
         };
+        const assertCurrent = (projectId: string) => {
+            if (workerStore.isClosed || workerStore.membershipGeneration(backendId) !== enrollmentId)
+                throw new Error('Worker enrollment changed');
+            const link = workerStore.linkOf(projectId);
+            if (
+                !link ||
+                link.membership.backendId !== backendId ||
+                link.membership.machineId !== machineId ||
+                !spaces.has(link.spaceId)
+            )
+                throw new Error('Worker project scope changed');
+            const capturedSpace = projects.get(projectId);
+            if (capturedSpace !== undefined && capturedSpace !== link.spaceId)
+                throw new Error('Worker project scope changed');
+            projects.set(projectId, link.spaceId);
+        };
+        registerAuthenticatedWorkerAuthority(
+            context,
+            Object.freeze({
+                backendId,
+                machineId,
+                userId,
+                enrollmentId,
+                assertCurrent,
+                subscribe(projectId: string, onLoss: () => void) {
+                    const changed = () => {
+                        try {
+                            assertCurrent(projectId);
+                        } catch {
+                            onLoss();
+                        }
+                    };
+                    const offMembership = workerStore.subscribeMemberships(id => {
+                        if (id === backendId) changed();
+                    });
+                    const offLink = workerStore.subscribeLinks(id => {
+                        if (id === projectId) changed();
+                    });
+                    changed();
+                    return () => {
+                        offMembership();
+                        offLink();
+                    };
+                },
+            })
+        );
+        return context;
     }
 
     const allowedSpaces = new Set(actor.spaceIds);

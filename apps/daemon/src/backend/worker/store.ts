@@ -84,6 +84,28 @@ export function validBackendUrl(url: string): boolean {
 export class WorkerStore {
     readonly db: Database;
     private closed = false;
+    private readonly membershipListeners = new Set<(backendId: string) => void>();
+    subscribeMemberships(listener: (backendId: string) => void): () => void {
+        this.membershipListeners.add(listener);
+        return () => this.membershipListeners.delete(listener);
+    }
+    private notifyMembership(backendId: string): void {
+        for (const listener of this.membershipListeners) {
+            try {
+                listener(backendId);
+            } catch {
+                /* Revocation must not interrupt enrollment updates. */
+            }
+        }
+    }
+    /** Opaque non-secret identity, rotated on actual enrollment replacement. */
+    membershipGeneration(backendId: string): string | undefined {
+        return (
+            this.db.query('SELECT generation FROM membership_generations WHERE backendId=?').get(backendId) as {
+                generation: string;
+            } | null
+        )?.generation;
+    }
     private readonly linkListeners = new Set<(projectId: string, link: WorkerBackendLink | null) => void>();
 
     get isClosed(): boolean {
@@ -116,6 +138,7 @@ export class WorkerStore {
         this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;
             CREATE TABLE IF NOT EXISTS machine (id INTEGER PRIMARY KEY CHECK(id=1), machineKey TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS memberships (backendId TEXT PRIMARY KEY, url TEXT NOT NULL, machineId TEXT NOT NULL, token TEXT NOT NULL, ca TEXT, createdAt INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS membership_generations (backendId TEXT PRIMARY KEY REFERENCES memberships(backendId) ON DELETE CASCADE, generation TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS project_links (projectId TEXT PRIMARY KEY, backendId TEXT NOT NULL REFERENCES memberships(backendId) ON DELETE CASCADE, spaceId TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS released_projects (projectId TEXT PRIMARY KEY, archiveRetention TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS receipts (backendId TEXT NOT NULL, id TEXT NOT NULL, op TEXT NOT NULL,
@@ -151,6 +174,12 @@ export class WorkerStore {
             this.db.run(`DROP TABLE IF EXISTS ${table}`);
         }
         // Made once, kept for good: the same worker pairing again is the same machine to a backend.
+        for (const membership of this.memberships()) {
+            this.db.run('INSERT OR IGNORE INTO membership_generations VALUES (?,?)', [
+                membership.backendId,
+                crypto.randomUUID(),
+            ]);
+        }
         this.db.run('INSERT OR IGNORE INTO machine VALUES (1, ?)', [crypto.randomUUID()]);
     }
 
@@ -342,28 +371,46 @@ export class WorkerStore {
     /** Pairing again with the same backend replaces the credential; project links and queued outbox writes stay. */
     saveMembership(membership: Omit<WorkerMembership, 'createdAt'>): void {
         if (!validBackendUrl(membership.url)) throw new Error('A backend URL is https, or http on this machine only');
-        const existing = this.membership(membership.backendId);
-        if (
-            existing &&
-            (existing.token !== membership.token ||
-                existing.machineId !== membership.machineId ||
-                existing.url !== membership.url ||
-                existing.ca !== membership.ca)
-        ) {
-            this.db.run('DELETE FROM task_cache WHERE backendId=?', [membership.backendId]);
-            for (const table of ['task_board_cache', 'memory_cache', 'settings_cache'])
-                this.db.run(`DELETE FROM ${table} WHERE backendId=?`, [membership.backendId]);
-            // Keep pending outbox mutations when re-authenticating or re-pairing against the same server URL.
-            if (existing.url !== membership.url) {
-                for (const table of ['worker_outbox', 'worker_id_aliases'])
-                    this.db.run(`DELETE FROM ${table} WHERE backendId=?`, [membership.backendId]);
-            }
-        }
-        this.db.run(
-            `INSERT INTO memberships VALUES (?,?,?,?,?,?) ON CONFLICT(backendId) DO UPDATE SET url=excluded.url,
+        const changed = this.db
+            .transaction(() => {
+                const existing = this.membership(membership.backendId);
+                const changed =
+                    !existing ||
+                    existing.token !== membership.token ||
+                    existing.machineId !== membership.machineId ||
+                    existing.url !== membership.url ||
+                    existing.ca !== membership.ca;
+                if (existing && changed) {
+                    this.db.run('DELETE FROM task_cache WHERE backendId=?', [membership.backendId]);
+                    for (const table of ['task_board_cache', 'memory_cache', 'settings_cache'])
+                        this.db.run(`DELETE FROM ${table} WHERE backendId=?`, [membership.backendId]);
+                    // Keep pending outbox mutations when re-authenticating or re-pairing against the same server URL.
+                    if (existing.url !== membership.url) {
+                        for (const table of ['worker_outbox', 'worker_id_aliases'])
+                            this.db.run(`DELETE FROM ${table} WHERE backendId=?`, [membership.backendId]);
+                    }
+                }
+                this.db.run(
+                    `INSERT INTO memberships VALUES (?,?,?,?,?,?) ON CONFLICT(backendId) DO UPDATE SET url=excluded.url,
             machineId=excluded.machineId, token=excluded.token, ca=excluded.ca`,
-            [membership.backendId, membership.url, membership.machineId, membership.token, membership.ca, Date.now()]
-        );
+                    [
+                        membership.backendId,
+                        membership.url,
+                        membership.machineId,
+                        membership.token,
+                        membership.ca,
+                        Date.now(),
+                    ]
+                );
+                if (changed || !this.membershipGeneration(membership.backendId))
+                    this.db.run(
+                        'INSERT INTO membership_generations VALUES (?,?) ON CONFLICT(backendId) DO UPDATE SET generation=excluded.generation',
+                        [membership.backendId, crypto.randomUUID()]
+                    );
+                return changed;
+            })
+            .immediate();
+        if (changed) this.notifyMembership(membership.backendId);
     }
 
     removeMembership(backendId: string): void {
@@ -379,6 +426,7 @@ export class WorkerStore {
                 return rows.map(row => row.projectId);
             })
             .immediate();
+        this.notifyMembership(backendId);
         for (const projectId of affected) this.notifyLink(projectId, null);
     }
 
@@ -688,6 +736,8 @@ export class WorkerStore {
     close(): void {
         if (this.closed) return;
         this.closed = true;
+        for (const membership of this.memberships()) this.notifyMembership(membership.backendId);
+        this.membershipListeners.clear();
         this.db.close();
     }
 }

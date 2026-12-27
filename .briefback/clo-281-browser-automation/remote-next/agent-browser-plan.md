@@ -45,6 +45,8 @@ The [ownership contract](../research/hosted-admission/ownership.md) identifies t
 
 The [first admission slice](clo-1027-first-slice.md) exercises both intents at the ordinary tool entry with a Store-backed run and an injected hosted adapter. The production selection provider remains unconnected until run capture, enrollment checks and the actual hosted target can be verified together.
 
+The [execution capture slice](clo-1027-capture-report.md) records an authenticated owner binding for each committed first or resumed turn before launch. The disposable worker fixture covers re-pairing, Space relinking, queueing and rollback. This enables the next hosted runtime adapter to validate a real execution without reconstructing authority from the chat record.
+
 ### CLO-1028 — Surface the same hosted tab in Browser
 
 Depends on CLO-1027. Pass a server-authorized selection and session reference through the existing Browser panel and device transport. Represent requested new tabs separately from manual tabs in the same place. Preserve the actual attached page through viewer detach and revoke its grant on explicit tab close. Show an agent-controlled hosted tab even in Desktop without granting access to the separate device-routed native browser. Verify both paths on a disposable enrolled relay in the actual panel, including ordinary site approval, worktree switching and manual takeover. Coordinate shared viewer edits once CLO-1026 releases the input stage.

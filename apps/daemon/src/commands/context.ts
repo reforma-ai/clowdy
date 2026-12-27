@@ -3,6 +3,7 @@ import type { ActorContext } from '../actor';
 import type { AttachmentsService } from '../attachments/service';
 import type { BrowserBroker } from '../browser/broker';
 import type { HostedBrowser } from '../browser/hosted';
+import type { HostedExecutions } from '../browser/hostedExecution';
 import type { HostedBrowserSetupService } from '../browser/setup';
 import type { Config } from '../config';
 import type { AgentRegistry } from '../engine/acp/registry';
@@ -58,6 +59,7 @@ export interface Services {
     /** Caller identity for actor-scoped queries, command ownership, and command idempotency caching. */
     actor?: ActorContext;
     browser: BrowserBroker;
+    hostedExecutions?: HostedExecutions;
     hostedBrowser?: HostedBrowser;
     hostedBrowserSetup?: HostedBrowserSetupService;
     /** The GitHub App connection: device authorization, the repositories granted to Clowdy, and the token that only trusted daemon code receives. */

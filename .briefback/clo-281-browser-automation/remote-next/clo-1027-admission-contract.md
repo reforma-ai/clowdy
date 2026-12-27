@@ -1,5 +1,7 @@
 # CLO-1027 trusted admission boundary
 
+The sections below describe the original isolated admission seam. Authenticated capture and enrollment revalidation are now implemented and verified separately in [clo-1027-capture-report.md](clo-1027-capture-report.md); its evidence supersedes the missing-capture statements below. The real hosted target provider and selected-session runtime remain unwired.
+
 First disjoint slice under CLO-1020. No production hosted gate is enabled by this slice. CLO-1026 owns hosted.ts, stream protocol, worker transport and viewer. CLO-1028 owns selection/display integration. No live services or commits.
 
 ## Authenticated capture hook

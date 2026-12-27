@@ -23,6 +23,7 @@ export interface ActorContext {
         readonly backendId: string;
         readonly machineId: string;
         readonly spaceIds: ReadonlySet<string>;
+        readonly enrollmentId?: string;
     };
 }
 
@@ -180,4 +181,24 @@ export function isWorkspaceVisible(
         .get(workspaceId) as OwnerRow | null;
 
     return row !== null && isOwnerVisible(toChatOwner(row), actor);
+}
+
+/** Server-private proof, registered only at the authenticated worker boundary; fields alone confer no authority. */
+export interface AuthenticatedWorkerAuthority {
+    readonly backendId: string;
+    readonly machineId: string;
+    readonly userId: string;
+    readonly enrollmentId: string;
+    assertCurrent(projectId: string): void;
+    subscribe(projectId: string, onLoss: () => void): () => void;
+}
+const workerAuthorities = new WeakMap<ActorContext, AuthenticatedWorkerAuthority>();
+export function registerAuthenticatedWorkerAuthority(
+    actor: ActorContext,
+    authority: AuthenticatedWorkerAuthority
+): void {
+    workerAuthorities.set(actor, authority);
+}
+export function authenticatedWorkerAuthority(actor: ActorContext): AuthenticatedWorkerAuthority | undefined {
+    return workerAuthorities.get(actor);
 }
