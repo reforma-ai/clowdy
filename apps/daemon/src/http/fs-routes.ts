@@ -79,8 +79,9 @@ export function fsRoutes(context: RouteContext): FsRoute[] {
                 if (written === null) throw invalid('The path is not given');
 
                 const { place } = placed(request, id, folderId, workspaceId);
+                const confineToRoot = Boolean(requestActor(context, request).workerScope);
 
-                return Response.json(await resolveWrittenPath(place.path, written), {
+                return Response.json(await resolveWrittenPath(place.path, written, { confineToRoot }), {
                     headers: { 'cache-control': 'no-store' },
                 });
             },

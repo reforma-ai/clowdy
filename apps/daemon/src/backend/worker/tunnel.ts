@@ -98,6 +98,7 @@ function openInteractiveTunnel(
     let controller!: ReadableStreamDefaultController<Uint8Array>;
     let closed = false;
     let session: InteractiveSession | undefined;
+    const stopInput = new AbortController();
 
     const bufferedAmount = () =>
         closed || controller.desiredSize === null
@@ -107,6 +108,7 @@ function openInteractiveTunnel(
     const closeAll = () => {
         if (closed) return;
         closed = true;
+        stopInput.abort();
         try {
             controller.close();
         } catch {
@@ -228,7 +230,7 @@ function openInteractiveTunnel(
 
     void (async () => {
         try {
-            for await (const data of tunnelFrames(input)) {
+            for await (const data of tunnelFrames(input, undefined, stopInput.signal)) {
                 if (closed || signal.aborted) break;
                 session.message(data);
             }
@@ -260,10 +262,14 @@ function openTerminalTunnel(
     }
 
     const session = services.terminals.find(terminalId, actor);
-    if (!session) return failure('not_found', `Terminal ${terminalId} does not exist`);
+    if (!session) {
+        void input.cancel().catch(() => {});
+        return failure('not_found', `Terminal ${terminalId} does not exist`);
+    }
 
     let controller!: ReadableStreamDefaultController<Uint8Array>;
     let closed = false;
+    const stopInput = new AbortController();
 
     const bufferedAmount = () =>
         closed || controller.desiredSize === null ? 0 : Math.max(0, STREAM_HIGH_WATER - controller.desiredSize);
@@ -271,6 +277,7 @@ function openTerminalTunnel(
     const closeAll = () => {
         if (closed) return;
         closed = true;
+        stopInput.abort();
         session.detach(client);
         try {
             controller.close();
@@ -310,7 +317,7 @@ function openTerminalTunnel(
 
     void (async () => {
         try {
-            for await (const data of tunnelFrames(input)) {
+            for await (const data of tunnelFrames(input, undefined, stopInput.signal)) {
                 if (closed || signal.aborted) break;
                 if (!handleTerminalClientMessage(session, data)) break;
             }
@@ -339,6 +346,10 @@ async function openFsWatchSocketTunnel(
     } catch (error) {
         if (error instanceof CommandError) return failure(error.code, error.message, error.details);
         return failure('internal', 'The daemon failed to open the file watch');
+    }
+    if (signal.aborted) {
+        await reader.cancel().catch(() => undefined);
+        return new Response(null, { status: 499 });
     }
 
     let controller!: ReadableStreamDefaultController<Uint8Array>;

@@ -317,6 +317,9 @@ describe('standard project operations', () => {
         ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=~%2F.ssh'],
         ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=C%3A%5CWindows'],
         ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=..%2Fx'],
+        ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=..%5C..%5CUsers%5Cvictim%5C.ssh%5Cid_ed25519'],
+        ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=~%5C.ssh'],
+        ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=%5C%5Cattacker.example%5Cshare%5Cfile'],
         ['GET', '/v1/projects/prj_1/worktrees?folderId=fld_1&path=tmp%2Ftree'],
         ['GET', '/v1/projects/prj_1/worktrees?path=%2Ftmp%2Ftree'],
         ['GET', '/v1/projects/prj_1/worktrees?folderId=fld_1'],
@@ -587,6 +590,35 @@ describe('ordinary workspace command admission', () => {
             message: 'Only the machine owner can run this command',
             requestId: 'dr5-folder',
         });
+        for (const bad of [
+            {
+                requestId: 'dr5-bad-nested',
+                type: 'project.updateFolder',
+                projectId: 'prj_1',
+                folderId: 'fld_1',
+                settings: { baseBranch: 'main', extra: true },
+            },
+            {
+                requestId: 'dr5-bad-setup',
+                type: 'project.updateFolder',
+                projectId: 'prj_1',
+                folderId: 'fld_1',
+                settings: { setup: { files: ['.env'], extra: true } },
+            },
+            {
+                requestId: 'dr5-too-many-files',
+                type: 'project.updateFolder',
+                projectId: 'prj_1',
+                folderId: 'fld_1',
+                settings: { setup: { files: Array.from({ length: 257 }, (_, i) => `f${i}`) } },
+            },
+        ]) {
+            expect(validateBackendWorkspaceJsonBody('workspace-command', JSON.stringify(bad), true)).toEqual({
+                ok: false,
+                reason: 'invalid',
+                requestId: bad.requestId,
+            });
+        }
     });
     test('admits run.decide and extra query flags while blocking arbitrary query keys', () => {
         expect(

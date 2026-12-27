@@ -194,6 +194,7 @@ export function connectWorkspace(
                 clearTimeout(deadline);
                 entry.abort.abort();
                 entry.credit.close();
+                entry.upload?.end();
             }
         };
         const handleEnsure = async (msg: Record<string, unknown>) => {

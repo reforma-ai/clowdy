@@ -1,5 +1,10 @@
 import { expect, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
+import { WorkerStore } from '../src/backend/worker/store';
+import { createWorkerTunnelHandler } from '../src/backend/worker/tunnel';
 import {
     TunnelSocketBridge,
     tunnelFrame as terminalFrame,
@@ -98,11 +103,6 @@ test('TunnelSocketBridge handles 1–4 MiB interactive frames and pauses on outp
 });
 
 test('DR8: openTerminalTunnel keeps screen, busy, and exit frames even when output fills the 1 MiB window', async () => {
-    const { createWorkerTunnelHandler } = await import('../src/backend/worker/tunnel');
-    const { WorkerStore } = await import('../src/backend/worker/store');
-    const { mkdtempSync, rmSync } = await import('node:fs');
-    const { tmpdir } = await import('node:os');
-    const { join } = await import('node:path');
     const dir = mkdtempSync(join(tmpdir(), 'clowdy-dr8-'));
     const workerStore = new WorkerStore(dir);
     try {
@@ -192,6 +192,157 @@ test('DR8: openTerminalTunnel keeps screen, busy, and exit frames even when outp
         });
         expect(texts).toContainEqual({ type: 'exit', exitCode: 0 });
     } finally {
+        workerStore.close();
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('openTerminalTunnel cancels input on daemon-side close and on 404 without leaking reader tasks', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'clowdy-tunnel-leak-'));
+    const workerStore = new WorkerStore(dir);
+    try {
+        workerStore.saveMembership({
+            backendId: 'b_leak',
+            url: 'http://127.0.0.1:1',
+            machineId: 'm_1',
+            token: 't_leak',
+            ca: null,
+        });
+        const membership = workerStore.membership('b_leak')!;
+        let attached: import('../src/terminals/session').TerminalListener | undefined;
+        let goneCanceled = false;
+        let missingCanceled = false;
+        const fakeSession = {
+            attach: async (listener: import('../src/terminals/session').TerminalListener) => {
+                attached = listener;
+            },
+            detach: () => {},
+            write: () => {},
+            resize: () => {},
+        };
+        const services = {
+            terminals: { find: (id: string) => (id === 'trm_live' ? fakeSession : undefined) },
+        } as unknown as import('../src/commands').Services;
+        const handler = createWorkerTunnelHandler(services, workerStore, async () => new Response('ok'));
+
+        const goneInput = new ReadableStream<Uint8Array>({
+            cancel: () => {
+                goneCanceled = true;
+            },
+        });
+        const liveRes = await handler(
+            {
+                operation: 'terminal-stream',
+                transport: 'websocket',
+                method: 'GET',
+                target: '/v1/terminals/trm_live/stream',
+            },
+            {
+                headers: {},
+                body: goneInput,
+                signal: new AbortController().signal,
+                membership,
+                actor: { userId: 'u_1', owner: true, spaceIds: [] },
+            }
+        );
+        expect(liveRes.status).toBe(200);
+        await Bun.sleep(10);
+        attached!.gone();
+        await Bun.sleep(10);
+        expect(goneCanceled).toBe(true);
+
+        const missingInput = new ReadableStream<Uint8Array>({
+            cancel: () => {
+                missingCanceled = true;
+            },
+        });
+        const missingRes = await handler(
+            {
+                operation: 'terminal-stream',
+                transport: 'websocket',
+                method: 'GET',
+                target: '/v1/terminals/trm_missing/stream',
+            },
+            {
+                headers: {},
+                body: missingInput,
+                signal: new AbortController().signal,
+                membership,
+                actor: { userId: 'u_1', owner: true, spaceIds: [] },
+            }
+        );
+        expect(missingRes.status).toBe(404);
+        await Bun.sleep(10);
+        expect(missingCanceled).toBe(true);
+    } finally {
+        workerStore.close();
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('openFsWatchSocketTunnel cancels the watch if signal aborts while opening the watch', async () => {
+    const { openDatabase } = await import('../src/db/connection');
+    const { addProject } = await import('../src/domain/projects');
+    const { Store } = await import('../src/store');
+    const dir = mkdtempSync(join(tmpdir(), 'clowdy-watch-abort-'));
+    const workerStore = new WorkerStore(dir);
+    const db = openDatabase(join(dir, 'clowdy.db'));
+    const store = new Store(db);
+    try {
+        workerStore.saveMembership({
+            backendId: 'b_watch',
+            url: 'http://127.0.0.1:1',
+            machineId: 'm_1',
+            token: 't_watch',
+            ca: null,
+        });
+        const membership = workerStore.membership('b_watch')!;
+        const { project } = addProject(store, { dataDir: dir } as import('../src/config').Config, {
+            name: 'P',
+            folders: [dir],
+        });
+        const folderId = project.folders[0]!.id;
+        let watchCanceled = false;
+        let releaseWatch!: () => void;
+        const watchPending = new Promise<void>(resolve => {
+            releaseWatch = resolve;
+        });
+        const services = {
+            store,
+            fs: {
+                watch: async () => {
+                    await watchPending;
+                    return new ReadableStream<Uint8Array>({
+                        cancel: () => {
+                            watchCanceled = true;
+                        },
+                    });
+                },
+            },
+        } as unknown as import('../src/commands').Services;
+        const handler = createWorkerTunnelHandler(services, workerStore, async () => new Response('ok'));
+        const abort = new AbortController();
+        const responsePromise = handler(
+            {
+                operation: 'fs-watch-socket',
+                transport: 'websocket',
+                method: 'GET',
+                target: `/v1/projects/${project.id}/fs/watch-socket?folderId=${folderId}`,
+            },
+            {
+                headers: {},
+                signal: abort.signal,
+                membership,
+                actor: { userId: 'u_1', owner: true, spaceIds: [] },
+            }
+        );
+        abort.abort();
+        releaseWatch();
+        const res = await responsePromise;
+        expect(res.status).toBe(499);
+        expect(watchCanceled).toBe(true);
+    } finally {
+        db.close();
         workerStore.close();
         rmSync(dir, { recursive: true, force: true });
     }

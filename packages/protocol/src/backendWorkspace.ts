@@ -54,7 +54,8 @@ const annotationDraftRef = (value: string, path: string) => id(value) || newChat
 
 const relativePath = (value: string) => isSafeRelativePath(value, { allowEmpty: true });
 const namedPath = (value: string) => isSafeRelativePath(value);
-const placePath = (value: string) => relativePath(value) && !/^~(?:\/|$)/.test(value) && !value.includes(':');
+const placePath = (value: string) =>
+    relativePath(value) && !value.includes('\\') && !/^~(?:\/|$)/.test(value) && !value.includes(':');
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this refuses
 const text = (max: number) => (value: string) => value.length <= max && !/[\u0000-\u001f\u007f]/.test(value);
 function absolutePath(value: string): boolean {
