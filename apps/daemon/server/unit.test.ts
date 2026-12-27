@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { renderUnit, servicePath, systemdWord } from './unit';
+import { renderBackendUnit, renderUnit, servicePath, systemdWord } from './unit';
 
 const options = {
     home: '/home/me',
@@ -99,33 +99,30 @@ describe('systemd words', () => {
     });
 });
 
-test('units apply conservative hardening and explicit writable paths', async () => {
-    const { renderBackendUnit } = await import('./unit');
-    for (const unit of [renderUnit(options), renderBackendUnit(options)]) {
-        for (const value of [
-            'UMask=0077',
-            'NoNewPrivileges=yes',
-            'PrivateTmp=yes',
-            'ProtectSystem=strict',
-            'ProtectHome=no',
-            'ProtectKernelTunables=yes',
-            'ProtectControlGroups=yes',
-            'RestrictSUIDSGID=yes',
-            'LockPersonality=yes',
-            'RestrictRealtime=yes',
-        ])
-            expect(unit.split('\n')).toContain(value);
-        expect(unit).toContain('ReadWritePaths=');
-        expect(unit).not.toContain('ExecStartPre=-');
-    }
+test('the backend unit is hardened and writes only its data folder', () => {
+    const lines = renderBackendUnit({ ...options, dataDir: '/srv/$data/100%' }).split('\n');
+
+    for (const value of [
+        'UMask=0077',
+        'NoNewPrivileges=yes',
+        'PrivateTmp=yes',
+        'ProtectSystem=strict',
+        'ProtectHome=no',
+        'ProtectKernelTunables=yes',
+        'ProtectControlGroups=yes',
+        'RestrictSUIDSGID=yes',
+        'LockPersonality=yes',
+        'RestrictRealtime=yes',
+        'ReadWritePaths="-/srv/$data/100%%"',
+    ])
+        expect(lines).toContain(value);
 });
 
-test('worker permits configured external project and workspace roots with literal path escaping', () => {
-    const unit = renderUnit({
-        ...options,
-        writablePaths: ['/srv/team projects', '/srv/$workspaces/100%'],
-    });
-    expect(unit).toContain(
-        'ReadWritePaths="-/home/me" "-/home/me/.local/share/clowdy/daemon" "-/srv/team projects" "-/srv/$workspaces/100%%"'
+test('the daemon unit takes no rights from its terminals, agents and installers: each such setting breaks apt or sudo', () => {
+    const unit = renderUnit(options);
+
+    expect(unit).toContain('UMask=0077\n');
+    expect(unit).not.toMatch(
+        /^(NoNewPrivileges|Private|Protect|Restrict|Lock|ReadWritePaths|ReadOnlyPaths|SystemCall|Capability)/m
     );
 });

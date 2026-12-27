@@ -421,11 +421,13 @@ Obtain it through a trusted channel. `--allow-unverified-package` accepts the ri
 of an unverified package when no checksum is available; mismatches are always refused.
 Packages are not signed; a replaced checksum and package cannot establish authenticity.
 
-Both units use UMask=0077 and conservative systemd hardening. The backend can write
-its data directory. ProtectHome=no preserves access to binaries and TLS files under
-home. The daemon can also write home for projects and provider state. Projects outside
-the configured CLOWDY_PROJECTS_DIR and CLOWDY_WORKSPACES_DIR roots need an operator
-drop-in extending ReadWritePaths. Those configured roots are included when generating
-the unit. No syscall filters or capability
-drops restrict developer tools. Create custom data directories before service startup;
-rerun installation after changing the data path to regenerate ReadWritePaths.
+Both units use UMask=0077. The backend unit also has conservative systemd hardening and
+can write only its data directory. ProtectHome=no preserves its access to binaries and TLS
+files under home. Create a custom backend data directory before service startup; rerun
+installation after changing its path to regenerate ReadWritePaths.
+
+The daemon unit has no such hardening: terminals, agents and the Install buttons have the
+rights of the account that runs the daemon, so `apt` works for root and `sudo` for an
+account that has it. In a systemd user unit any of these settings takes that away, so remove
+a drop-in with ReadWritePaths that an earlier version needed for projects outside home. Run
+the daemon under an account whose rights you are ready to give to agents.

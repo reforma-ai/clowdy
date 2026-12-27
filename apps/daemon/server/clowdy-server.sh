@@ -768,6 +768,7 @@ describe_wait_failure() {
 write_unit() {
     local dir="$1" root text current_text=
     root=$(cd "$SERVER_DIR" && pwd -P) || die "could not resolve $SERVER_DIR"
+    # The folders after the environment file are for a rollback: an older release's unit lists them as its writable paths.
     text=$("$dir/bun/bun" "$dir/lib/ctl.js" unit "$HOME" "$root" "$ENV_FILE" "$(data_dir)" "$(env_file_get CLOWDY_PROJECTS_DIR)" "$(env_file_get CLOWDY_WORKSPACES_DIR)")
     [ ! -f "$UNIT_DIR/$UNIT" ] || current_text=$(cat "$UNIT_DIR/$UNIT")
     [ "$text" != "$current_text" ] || return 1

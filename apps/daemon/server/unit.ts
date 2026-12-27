@@ -29,8 +29,6 @@ export interface UnitOptions {
     serverDir: string;
     /** Optional `KEY=value` file of the account's own settings (`CLOWDY_ENGINE`, a data folder, API keys), read after the unit's own variables. */
     envFile: string;
-    dataDir?: string;
-    writablePaths?: string[];
 }
 
 /**
@@ -86,13 +84,13 @@ function writablePath(value: string): string {
     return `"-${checked(value, 'A writable path').replaceAll('%', '%%').replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
 }
 
-export function renderUnit({
-    home,
-    serverDir,
-    envFile,
-    dataDir = join(home, '.local/share/clowdy/daemon'),
-    writablePaths = [],
-}: UnitOptions): string {
+/**
+ * The daemon's unit has no systemd hardening on purpose. Its terminals, agents and installers work with the rights of the account, `apt` and `sudo`
+ * included. In a user unit every such setting takes them away, for root too: the mount ones (`ProtectSystem`, `PrivateTmp`, `ProtectKernelTunables`,
+ * `ProtectControlGroups`) put the service in a user namespace with one mapped user, and the seccomp ones (`RestrictSUIDSGID`, `LockPersonality`,
+ * `RestrictRealtime`) imply `NoNewPrivileges` for an account that is not root. The backend runs no tools, so its unit keeps them.
+ */
+export function renderUnit({ home, serverDir, envFile }: UnitOptions): string {
     const current = join(serverDir, 'current');
     const environment = (name: string, value: string) => `Environment=${systemdWord(`${name}=${value}`)}`;
 
@@ -107,17 +105,6 @@ export function renderUnit({
         '[Service]',
         'Type=simple',
         'UMask=0077',
-        'NoNewPrivileges=yes',
-        'PrivateTmp=yes',
-        'ProtectSystem=strict',
-        'ProtectHome=no',
-        'ProtectKernelTunables=yes',
-        'ProtectControlGroups=yes',
-        'RestrictSUIDSGID=yes',
-        'LockPersonality=yes',
-        'RestrictRealtime=yes',
-
-        `ReadWritePaths=${[home, dataDir, ...writablePaths, serverDir].map(writablePath).join(' ')}`,
         // Closes the data folder to everyone else before every start, also after the account moved it with CLOWDY_DATA_DIR in its settings file; a
         // failure here (a folder that is not the account's) prevents the daemon from starting.
         `ExecStartPre=${systemdWord(join(current, 'bin/clowdy-server'))} prepare-data`,
