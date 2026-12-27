@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { daemonWorktreeStart } from '../../stores/daemonScope';
 import { hasDeviceDraftContent } from '../../stores/NewChatDrafts';
 import { useWorkspaceBinding } from '../../stores/WorkspaceBinding';
 import { ChatDropZone } from '../chats/ChatDropZone';
@@ -535,7 +536,7 @@ export const DraftChat = observer(function DraftChat({
                                         ))}
                                     {target && placeReady && !setupState && (
                                         <WorkspaceChips
-                                            worktreeStart={root.worktreeStart}
+                                            worktreeStart={daemonWorktreeStart(root, placeTransport)}
                                             folderHead={folderHead}
                                             workspaceHead={workspaceHead}
                                             onOpen={() => refreshFolderGit(project.id, target.folder.id)}

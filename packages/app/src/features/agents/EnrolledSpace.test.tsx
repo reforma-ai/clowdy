@@ -596,6 +596,57 @@ describe('Enrolled machines in one Space', () => {
         root.dispose();
     });
 
+    it('uses the draft device worktree start setting', async () => {
+        await localTransport.command({ type: 'settings.setWorktreeStart', value: 'base' });
+        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
+        const snapshot = remoteWrapped.getRootSnapshot.bind(remoteWrapped);
+        vi.spyOn(remoteWrapped, 'getRootSnapshot').mockImplementation(async () => ({
+            ...(await snapshot()),
+            worktreeStart: 'checkout',
+        }));
+        const repository = await localTransport.getFolderGit(FIXTURE_PROJECT_ID, 'fld_car_rental');
+        vi.spyOn(remoteWrapped, 'getFolderGit').mockResolvedValue(repository);
+        vi.spyOn(remoteWrapped, 'getGitHead').mockResolvedValue({ branch: 'device-branch' });
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('team')!);
+        runInAction(() => {
+            backends.worker = {
+                memberships: [],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+            };
+        });
+        await root.load();
+        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+        const daemonId = 'enrolled:team:machine_build';
+        await vi.waitFor(() =>
+            expect(
+                root.projectBindings(FIXTURE_PROJECT_ID).find(binding => binding.daemonId === daemonId)?.state
+            ).toBeDefined()
+        );
+        await root
+            .projectBindings(FIXTURE_PROJECT_ID)
+            .find(binding => binding.daemonId === daemonId)!
+            .state!.load();
+        act(() => root.projectUi(FIXTURE_PROJECT_ID).openDraft([], null, { mode: 'new' }, null, daemonId));
+        const ObservedScreen = observer(Screen);
+        try {
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ObservedScreen />
+                    </RootStoreProvider>
+                )
+            );
+            await vi.waitFor(() =>
+                expect(container.querySelector('[aria-label^="Where it runs:"]')?.getAttribute('aria-label')).toBe(
+                    'Where it runs: New worktree from device-branch'
+                )
+            );
+        } finally {
+            root.dispose();
+        }
+    });
+
     it.each(['loading', 'failed'] as const)('keeps another device usable while this computer is %s', async status => {
         const { root, backends, bridge } = createMultiMachineSetup();
         await backends.start(bridge).loaded;

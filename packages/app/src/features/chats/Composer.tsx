@@ -32,6 +32,7 @@ import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { ATTACHMENT_DRAG_TYPE } from '../../shared/attachmentDrag';
 import { displayError } from '../../shared/i18nDaemon';
 import { useAgents, useProjectState, useRootStore } from '../../stores';
+import { daemonAutopilotProfiles } from '../../stores/daemonScope';
 import { useWorkspaceBinding } from '../../stores/WorkspaceBinding';
 import { isQuestionPending } from '../../stream/questionDrafts';
 import { folderById } from '../agents/agentTree';
@@ -56,11 +57,9 @@ import { ComposerQueue } from './ComposerQueue';
 import { ComposerSendSlot } from './ComposerSendSlot';
 import { ContextRing } from './ContextRing';
 import {
-    readAutopilotProfiles,
     readRememberedAutopilotPolicy,
     readRememberedMode,
     startingAutopilotPolicy,
-    writeAutopilotProfiles,
     writeRememberedAutopilotPolicy,
 } from './chatModeMemory';
 import { isRunActive, isRunBusy } from './chatRun';
@@ -483,18 +482,13 @@ export function Composer({
     }, [key, hidden, draftLocked]);
     // The mode a new chat starts in: what was picked on this page for this project, else the initial level/mode or the last pick.
     const [rememberedPolicy, setRememberedPolicy] = useState(readRememberedAutopilotPolicy);
-    const [rememberedProfiles, setRememberedProfiles] = useState(readAutopilotProfiles);
     const [rememberedMode] = useState(readRememberedMode);
     const [pickedPolicy, setPickedPolicy] = useState<{ projectId: ProjectId | undefined; policy: AutopilotPolicy }>();
     const activeProjectId = chat?.projectId ?? start?.projectId;
     const activeProject =
         activeProjectId && typeof root.projectById === 'function' ? root.projectById(activeProjectId) : undefined;
     const spaceProfiles = activeProject ? (activeProject.settings.autopilotProfiles ?? {}) : undefined;
-    const storeProfiles =
-        typeof root.profilesForProject === 'function'
-            ? root.profilesForProject(activeProjectId)
-            : resolveSpaceAutopilotProfiles(root.autopilotProfiles, spaceProfiles);
-    const activeProfiles = typeof root.saveAutopilotProfiles === 'function' ? storeProfiles : rememberedProfiles;
+    const activeProfiles = resolveSpaceAutopilotProfiles(daemonAutopilotProfiles(root, transport), spaceProfiles);
     const draftBase =
         pickedPolicy && pickedPolicy.projectId === start?.projectId
             ? pickedPolicy.policy
@@ -2118,16 +2112,11 @@ export function Composer({
                                 }
                                 gitContext={personal ? PERSONAL_GIT_CONTEXT : undefined}
                                 onConfigureRole={() => root.ui.openSettings('delegation')}
-                                onProfilesChange={next => {
-                                    if (activeProjectId && typeof root.saveSpaceAutopilotProfiles === 'function') {
-                                        return root.saveSpaceAutopilotProfiles(activeProjectId, next);
-                                    }
-                                    if (typeof root.saveAutopilotProfiles === 'function') {
-                                        return root.saveAutopilotProfiles(next);
-                                    }
-                                    setRememberedProfiles(next);
-                                    writeAutopilotProfiles(next);
-                                }}
+                                onProfilesChange={next =>
+                                    activeProjectId
+                                        ? root.saveSpaceAutopilotProfiles(activeProjectId, next)
+                                        : root.saveAutopilotProfiles(next, { transport })
+                                }
                                 onApplyProfileToAll={
                                     activeProjectId && typeof root.applyAutopilotProfileToAll === 'function'
                                         ? (level, preferences) => root.applyAutopilotProfileToAll(level, preferences)

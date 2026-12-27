@@ -39,6 +39,7 @@ export async function modelStore({ change, read, preload = true, agentsLoading =
         );
 
     return {
+        sessionForTransport: () => undefined,
         agents: agentsLoading ? [] : data.agents,
         agentsStatus: agentsLoading ? ('loading' as const) : ('ready' as const),
         agentsError: '',
