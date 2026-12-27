@@ -89,6 +89,12 @@ export class HostedStreamViewer implements HostedViewer {
     #displayed?: HostedBrowserStreamFrame;
     #favicon?: string;
     #page?: HostedPageInfo;
+    /** What the last picture said, also when it was not reported. */
+    #latest?: HostedPageInfo;
+    /** The revision of the last picture. */
+    #revision?: number;
+    /** The page an address is about to replace. Its pictures still on the way are not news about the new one. */
+    #leaving?: { revision?: number };
     /** A picture came over this connection, so the device takes input. */
     #connected = false;
 
@@ -176,6 +182,9 @@ export class HostedStreamViewer implements HostedViewer {
         this.#displayed = undefined;
         this.#favicon = undefined;
         this.#page = undefined;
+        this.#latest = undefined;
+        this.#revision = undefined;
+        this.#leaving = undefined;
         this.#connected = false;
         this.#queue = [];
         this.#outstanding = 0;
@@ -209,12 +218,20 @@ export class HostedStreamViewer implements HostedViewer {
         this.#incoming = frame;
         this.#url = frame.url;
         if (frame.favicon !== undefined) this.#favicon = frame.favicon ?? undefined;
-        const page = { url: frame.url, favicon: this.#favicon, controls: frame.controls };
-        if (!samePage(this.#page, page)) {
-            this.#page = page;
-            this.#options.events.onPage(page);
+        this.#revision = frame.revision;
+        if (this.#leaving) {
+            this.#leaving.revision ??= frame.revision;
+            if (this.#leaving.revision !== frame.revision) this.#leaving = undefined;
         }
+        this.#report({ url: frame.url, favicon: this.#favicon, controls: frame.controls });
         this.#paint();
+    }
+
+    #report(page: HostedPageInfo): void {
+        this.#latest = page;
+        if (this.#leaving || samePage(this.#page, page)) return;
+        this.#page = page;
+        this.#options.events.onPage(page);
     }
 
     #paint(): void {
@@ -275,7 +292,11 @@ export class HostedStreamViewer implements HostedViewer {
         this.#cancelGesture();
         this.#queue = [];
         // The panel clears itself for an address, so the next picture has to bring it back.
-        if (command.action === 'open') this.#page = undefined;
+        if (command.action === 'open') {
+            this.#page = undefined;
+            this.#latest = undefined;
+            this.#leaving = { revision: this.#revision };
+        }
         this.#command = command;
         this.#flush();
     }
@@ -431,6 +452,11 @@ export class HostedStreamViewer implements HostedViewer {
         if (!this.#outstanding) this.#draining = false;
         if (id === this.#commandId) {
             this.#commandId = undefined;
+            // Without a new page by now, such as after a refused address, the panel shows the one that stayed.
+            if (this.#command?.action !== 'open') {
+                this.#leaving = undefined;
+                if (this.#latest) this.#report(this.#latest);
+            }
             this.#options.events.onSettled();
         }
         this.#flush();
