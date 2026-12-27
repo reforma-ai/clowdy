@@ -20,11 +20,13 @@ import type {
     ActivityNewChatDraft,
     ActivityRun,
     ActivitySnapshot,
+    Chat,
     ChatReadState,
     ChatReadUpdate,
     ClowdyEvent,
     Project,
     ProjectId,
+    Run,
     SyncedComposerDoc,
     SyncedComposerDraft,
     SyncedNewChatDraft,
@@ -145,7 +147,6 @@ export class ActivityStore {
         return this.draftSyncSupportedForDaemon(this.primaryId);
     }
     loaded = false;
-    resyncing = false;
     get cursor(): number {
         return this.#sources.get(this.primaryId)?.cursor ?? 0;
     }
@@ -174,10 +175,7 @@ export class ActivityStore {
 
     get status(): 'loading' | 'ready' | 'unavailable' {
         if (!this.loaded && this.#sources.size === 0) return 'loading';
-        return [...this.#sources].some(
-            ([id, source]) =>
-                source.supported && (id !== this.primaryId || !this.resyncing) && this.context.connected(id)
-        )
+        return [...this.#sources].some(([id, source]) => source.supported && this.context.connected(id))
             ? 'ready'
             : 'unavailable';
     }
@@ -377,6 +375,54 @@ export class ActivityStore {
     peerAcceptsEvent(daemonId: string, cursor: number): boolean {
         const source = this.#sources.get(daemonId);
         return Boolean(source?.supported && cursor > source.cursor);
+    }
+
+    /**
+     * What a snapshot tells that was not known, as the events to announce: at most one for each chat, and only what still holds. A question that is still open comes before a failure, and
+     * that before an answer nobody has read. Takes the read marks of the snapshot, so an answer read on another device is not announced.
+     */
+    missed(snapshot: ActivitySnapshot | undefined, cursor: number, daemonId: string): ClowdyEvent[] {
+        if (!snapshot || !this.#sources.get(daemonId)?.supported) return [];
+        const completions = snapshot.chatCompletions === true;
+        const runs = Map.groupBy(
+            snapshot.runs.filter(run => run.parentRunId === undefined),
+            run => run.chatId
+        );
+        return snapshot.chats.flatMap((chat): ClowdyEvent[] => {
+            const before = this.chats.get(chat.id);
+            if (!before || before.archivedAt !== undefined || chat.archivedAt !== undefined) return [];
+            const ui = this.context.projectUi(chat.projectId);
+            const readState = snapshot.readStates?.[chat.projectId];
+            if (readState) ui.applyRemoteReadState(chat.projectId, readState);
+            const isNews = (
+                key: string,
+                completion: ActivityChat['completion'],
+                previous: { id: string } | undefined
+            ) => {
+                if (!completion || completion.id === previous?.id) return false;
+                ui.noteChatCompletion(key, completion.id);
+                return ui.hasUnreadChatCompletion({ id: key, completion }, undefined, true);
+            };
+            const changed = (is: (run: ActivityRun) => boolean) =>
+                runs.get(chat.id)?.find(run => {
+                    const known = this.runs.get(run.id);
+                    return known !== undefined && is(run) && !is(known);
+                });
+            const run =
+                changed(candidate => shownRunStatus(candidate) === 'waiting_user') ??
+                changed(candidate => candidate.status === 'failed') ??
+                (completions
+                    ? undefined
+                    : changed(candidate => candidate.status === 'succeeded' && ui.hasUnreadCompletion(candidate)));
+            const event = { cursor, at: Date.now(), projectId: chat.projectId };
+            if (run) return [{ ...event, data: { type: 'run.upserted', run: run as Run } }];
+            const isDone = completions && isNews(chat.id, chat.completion, before.completion);
+            const { intermediateReply, ...finished } = chat;
+            if (isDone) return [{ ...event, data: { type: 'chat.upserted', chat: finished as Chat } }];
+            return isNews(`reply:${chat.id}`, intermediateReply, before.intermediateReply)
+                ? [{ ...event, data: { type: 'chat.upserted', chat: chat as Chat } }]
+                : [];
+        });
     }
 
     #ingestSnapshot(

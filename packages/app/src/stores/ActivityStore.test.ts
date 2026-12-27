@@ -631,7 +631,7 @@ describe('Activity across spaces', () => {
         expect(old.activity.status).toBe('unavailable');
         old.dispose();
     });
-    it('reconciles reconnect events around the snapshot cursor before showing activity', async () => {
+    it('reconciles reconnect events around the snapshot cursor', async () => {
         const parent = run('reconnect-parent', 'running');
         const target = chat('chat-reconnect-parent', parent.id);
         const data = createFixtureData();
@@ -657,7 +657,7 @@ describe('Activity across spaces', () => {
         snapshot.cursor = 10;
         root.handleFeedStatus('reconnecting');
         root.handleFeedStatus('connected');
-        expect(root.activity.status).toBe('unavailable');
+        expect(activityOf(root).working).toBe(true);
         root.handleEvent({
             cursor: 20,
             at: 20,
@@ -666,8 +666,7 @@ describe('Activity across spaces', () => {
         });
         await vi.waitFor(() => expect(resolveSnapshot).toBeDefined());
         resolveSnapshot!(snapshot);
-        await vi.waitFor(() => expect(root.activity.status).toBe('ready'));
-        expect(activityOf(root)).toMatchObject({ working: false, unread: true });
+        await vi.waitFor(() => expect(activityOf(root)).toMatchObject({ working: false, unread: true }));
         root.handleEvent({ cursor: 9, at: 9, projectId, data: { type: 'run.upserted', run: parent } });
         expect(activityOf(root).working).toBe(false);
         root.dispose();
@@ -716,10 +715,10 @@ describe('Activity across spaces', () => {
         expect(activityEvent).not.toHaveBeenCalled();
         await vi.waitFor(() => expect(resolveSnapshot).toBeDefined());
         resolveSnapshot!(snapshot);
-        await vi.waitFor(() => expect(root.activity.status).toBe('ready'));
+        await vi.waitFor(() => expect(activityEvent).toHaveBeenCalled());
         root.handleEvent(fresh);
         expect(activityEvent).toHaveBeenCalledTimes(1);
-        expect(activityEvent).toHaveBeenCalledWith(fresh, root);
+        expect(activityEvent).toHaveBeenCalledWith(fresh, root, 'local');
         root.dispose();
     });
     it('retries activity after a second disconnect interrupts the first refresh', async () => {
@@ -755,14 +754,13 @@ describe('Activity across spaces', () => {
         root.handleFeedStatus('reconnecting');
         root.handleFeedStatus('connected');
         root.handleEvent({ cursor: 10, at: 10, projectId, data: { type: 'notice', level: 'info', text: 'Caught up' } });
-        await vi.waitFor(() => expect(root.activity.status).toBe('ready'));
-        expect(root.activity.total).toBe(0);
+        await vi.waitFor(() => expect(root.activity.total).toBe(0));
         firstRefresh!(stale);
         await Promise.resolve();
         expect(root.activity.total).toBe(0);
         root.dispose();
     });
-    it('waits for a new Space to reach the root feed before showing its activity', async () => {
+    it('shows the activity of a new Space once the feed has brought the Space', async () => {
         const data = createFixtureData();
         data.chats = [];
         data.runs = [];
@@ -790,14 +788,13 @@ describe('Activity across spaces', () => {
         root.handleFeedStatus('connected');
         await vi.waitFor(() => expect(reads).toBe(2));
         await Promise.resolve();
-        expect(root.activity.status).toBe('unavailable');
+        expect(root.activity.total).toBe(0);
         root.handleEvent({
             cursor: 999_000_009,
             at: 9,
             projectId: project.id,
             data: { type: 'project.upserted', project, statuses: [] },
         });
-        expect(root.activity.status).toBe('unavailable');
         root.handleEvent({
             cursor: 999_000_010,
             at: 10,
@@ -811,7 +808,7 @@ describe('Activity across spaces', () => {
         ]).toEqual(['ready', 1, 'New Space']);
         root.dispose();
     });
-    it('waits for a removed Space to reach the root feed before showing activity', async () => {
+    it('shows nothing of a removed Space before the feed has removed it', async () => {
         const active = run('removed-run', 'running');
         const data = createFixtureData();
         data.chats = [chat('chat-removed-run', active.id)];
@@ -837,53 +834,13 @@ describe('Activity across spaces', () => {
         root.handleFeedStatus('reconnecting');
         root.handleFeedStatus('connected');
         await vi.waitFor(() => expect(reads).toBe(2));
-        await Promise.resolve();
-        expect(root.activity.status).toBe('unavailable');
+        await vi.waitFor(() => expect(root.activity.total).toBe(0));
         root.handleEvent({ cursor: 999_000_010, at: 10, projectId, data: { type: 'project.deleted' } });
         expect([
             root.activity.status,
             root.activity.total,
             root.projects.some(project => project.id === projectId),
         ]).toEqual(['ready', 0, false]);
-        root.dispose();
-    });
-    it('restarts the replay barrier after a second disconnect while waiting', async () => {
-        const base = new FixtureTransport();
-        let reads = 0;
-        const root = new RootStore(
-            overrideTransport(base, {
-                getRootSnapshot: async () => {
-                    const snapshot = await base.getRootSnapshot();
-                    if (++reads > 1) snapshot.cursor = reads === 2 ? 999_000_010 : 999_000_020;
-                    return snapshot;
-                },
-            }),
-            { storage: memoryStorage() }
-        );
-        await root.load();
-        root.handleFeedStatus('reconnecting');
-        root.handleFeedStatus('connected');
-        await vi.waitFor(() => expect(reads).toBe(2));
-        await Promise.resolve();
-        expect(root.activity.status).toBe('unavailable');
-        root.handleFeedStatus('reconnecting');
-        root.handleFeedStatus('connected');
-        await vi.waitFor(() => expect(reads).toBe(3));
-        await Promise.resolve();
-        root.handleEvent({
-            cursor: 999_000_010,
-            at: 10,
-            projectId,
-            data: { type: 'notice', level: 'info', text: 'First replay' },
-        });
-        expect(root.activity.status).toBe('unavailable');
-        root.handleEvent({
-            cursor: 999_000_020,
-            at: 20,
-            projectId,
-            data: { type: 'notice', level: 'info', text: 'Second replay' },
-        });
-        expect(root.activity.status).toBe('ready');
         root.dispose();
     });
     it('opens an agent in its space and leaves settings', async () => {

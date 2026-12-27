@@ -585,6 +585,7 @@ describe('RootStore device recovery', () => {
         const { root, peer, emit, snapshots, answerLinks } = await setup();
         try {
             const project = peer.projects.find(project => project.id === FIXTURE_EMPTY_PROJECT_ID)!;
+            peer.projects = peer.projects.filter(({ id }) => id !== project.id);
             const before = snapshots();
             answerLinks([{ projectId: project.id, backendId: TEAM_BACKEND.backendId!, spaceId: 'spc_1' }]);
             emit({
@@ -647,7 +648,7 @@ describe('RootStore device recovery', () => {
             expect((await remoteBase.getRootSnapshot()).activity?.readStates?.[FIXTURE_PROJECT_ID]?.seen[chat.id]).toBe(
                 chat.completion!.id
             );
-            expect(snapshots()).toBe(before);
+            expect(snapshots()).toBe(before + 1);
         } finally {
             root.dispose();
         }
@@ -818,7 +819,7 @@ describe('RootStore device recovery', () => {
             await settle();
 
             expect(peer.phase).toBe('ready');
-            expect(snapshots()).toBe(before);
+            expect(snapshots()).toBe(before + 1);
             expect(state.chats).toBe(chats);
             expect([...state.chats.values()].filter(chat => chat.title === 'Created during the outage')).toHaveLength(
                 1
@@ -837,7 +838,7 @@ describe('RootStore device recovery', () => {
             expect([...state.chats.values()].filter(chat => chat.title === 'Created during the outage')).toHaveLength(
                 1
             );
-            expect(snapshots()).toBe(before);
+            expect(snapshots()).toBe(before + 2);
         } finally {
             root.dispose();
         }
@@ -870,7 +871,7 @@ describe('RootStore device recovery', () => {
             feeds.at(-1)!('connected');
             expect((await opened).phase).toBe('ready');
             expect(root.activity.chats.size).toBe(shown);
-            expect(snapshots()).toBe(before);
+            expect(snapshots()).toBe(before + 1);
         } finally {
             root.dispose();
         }

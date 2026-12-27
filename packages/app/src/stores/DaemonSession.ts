@@ -78,6 +78,10 @@ export class DaemonSession {
     syncStatus: SyncStatus = 'connected';
     bannerVisible = false;
     #feedLive = false;
+    /** What the feed told since it was lost, until the snapshot that says what of it still holds is there. */
+    #missed?: ClowdyEvent[];
+    #catchUps = 0;
+    #catchUpTimer?: ReturnType<typeof setTimeout>;
     #bannerTimer?: ReturnType<typeof setTimeout>;
     #feedRecoveryTimer?: ReturnType<typeof setTimeout>;
     offlineStale = false;
@@ -144,37 +148,80 @@ export class DaemonSession {
 
     follow(cursor: number, onEvent: (event: ClowdyEvent) => void, onStatus: (status: FeedStatus) => void): void {
         if (this.#disposed) return;
-        this.unsubscribe?.();
+        this.stopFeed();
         this.cursor = cursor;
-        this.#feedLive = false;
         this.unsubscribe = this.gatedTransport.subscribe(cursor, onEvent, onStatus);
+    }
+
+    stopFeed(): void {
+        this.unsubscribe?.();
+        this.unsubscribe = undefined;
+        this.#feedLive = false;
+        this.#pauseCatchUp();
+    }
+
+    /** From here on the feed repeats what was missed: nothing of it is news before the device has said what still holds. */
+    startCatchUp(): void {
+        this.#missed ??= [];
+        this.#pauseCatchUp();
+    }
+
+    #pauseCatchUp(): void {
+        this.#catchUps++;
+        clearTimeout(this.#catchUpTimer);
+    }
+
+    /** Keeps an event for the end of the catch-up; false when the feed is up to date. */
+    keepMissed(event: ClowdyEvent): boolean {
+        if (!this.#missed) return false;
+        if (event.data.type !== 'stream.item') this.#missed.push(event);
+        return true;
+    }
+
+    /** The feed does not say where its repeats end, a snapshot does: it holds everything up to its cursor. */
+    async #catchUp(
+        done: (snapshot: RootSnapshot, later: readonly ClowdyEvent[]) => void,
+        retryMs: number
+    ): Promise<void> {
+        const run = ++this.#catchUps;
+        try {
+            const snapshot = await this.gatedTransport.getRootSnapshot();
+            if (this.#disposed || run !== this.#catchUps || !this.#missed) return;
+            const later = this.#missed.filter(event => event.cursor > snapshot.cursor);
+            this.#missed = undefined;
+            runInAction(() => done(snapshot, later));
+        } catch {
+            if (this.#disposed || run !== this.#catchUps) return;
+            this.#catchUpTimer = setTimeout(() => void this.#catchUp(done, retryMs), retryMs);
+        }
     }
 
     handleFeedStatus(
         status: FeedStatus,
         callbacks: {
-            connected: (reconnecting: boolean) => void;
-            lost: () => void;
+            connected: () => void;
+            caughtUp: (snapshot: RootSnapshot, later: readonly ClowdyEvent[]) => void;
             resync: () => void;
             recover: () => void;
         },
         bannerDelay: number,
-        recoveryDelay: number
+        recoveryDelay: number,
+        retryMs: number
     ): void {
         if (this.#disposed) return;
         this.#feedLive = status === 'connected';
         if (status === 'connected') {
             clearTimeout(this.#feedRecoveryTimer);
             this.#feedRecoveryTimer = undefined;
-            const reconnecting = this.syncStatus === 'reconnecting';
             clearTimeout(this.#bannerTimer);
             this.syncStatus = 'connected';
             this.bannerVisible = false;
             if (this.agentsStatus === 'failed') void this.refreshAgents();
-            callbacks.connected(reconnecting);
+            callbacks.connected();
+            if (this.#missed) void this.#catchUp(callbacks.caughtUp, retryMs);
             return;
         }
-        callbacks.lost();
+        this.startCatchUp();
         if (this.syncStatus === 'connected') {
             this.syncStatus = 'reconnecting';
             this.#bannerTimer = setTimeout(
@@ -304,6 +351,7 @@ export class DaemonSession {
                     this.loadError = '';
                     this.offlineStale = false;
                     this.cursor = snapshot.cursor;
+                    this.#missed = undefined;
                     callbacks.publish(snapshot);
                     this.reloadFailing = false;
                 });
@@ -351,8 +399,7 @@ export class DaemonSession {
         includeState: (state: ProjectState) => boolean = () => true
     ): Promise<RootSnapshot | undefined> {
         const isActive = () => !this.#disposed && active();
-        this.unsubscribe?.();
-        this.unsubscribe = undefined;
+        this.stopFeed();
         clearTimeout(this.resyncTimer);
         if (!isActive()) return undefined;
         const worktreeRevision = this.worktreeStartRevision;
@@ -457,8 +504,7 @@ export class DaemonSession {
         clearTimeout(this.#feedRecoveryTimer);
         this.#agentsSeq++;
         this.#pendingModelChanges.clear();
-        this.unsubscribe?.();
-        this.unsubscribe = undefined;
+        this.stopFeed();
         clearTimeout(this.resyncTimer);
         this.resyncTimer = undefined;
         clearTimeout(this.offlineStaleTimer);
