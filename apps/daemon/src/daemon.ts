@@ -122,7 +122,7 @@ export interface Daemon {
 }
 
 export interface DaemonOptions {
-    /** Integration gate; only the negotiated authenticated worker path can use hosted targets. */
+    /** Supported Linux hosted targets default on; false preserves the previous provider path. */
     enableHostedBrowserTargets?: boolean;
     /** Authenticated browser admission supplied by the target-selection composition. No authority is inferred when absent. */
     browserAdmission?: HostedAdmissionRuntime;
@@ -218,8 +218,9 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // Before the run service and the driver: an answer to a question carries files as a message does, and both read where they are.
         const attachments = new AttachmentsService(store, config.dataDir);
         const browser = new BrowserBroker(30_000, store);
+        const hostedTargetsEnabled = process.platform === 'linux' && options.enableHostedBrowserTargets !== false;
         const hostedExecutions = new HostedExecutions(store, undefined, {
-            captureCloudGrant: options.enableHostedBrowserTargets === true,
+            captureCloudGrant: hostedTargetsEnabled,
         });
         const runs = new RunService(store, config, engines, attachments, agents);
         const power = new PowerService(
@@ -335,7 +336,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         const hostedBrowser = new HostedBrowser(signal => hostedBrowserSetup.executable(signal), {
             useSystemUser: process.env.CLOWDY_HOSTED_BROWSER === undefined,
         });
-        const hostedBrowserTargets = options.enableHostedBrowserTargets
+        const hostedBrowserTargets = hostedTargetsEnabled
             ? new HostedBrowserTargets({
                   store,
                   hosted: hostedBrowser,

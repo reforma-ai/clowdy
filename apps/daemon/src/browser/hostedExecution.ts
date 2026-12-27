@@ -91,6 +91,7 @@ export class HostedExecutions {
     /** Only newly launched turns stage a source; rollback drops installation. */
     stage(runId: string, actor?: ActorContext): void {
         const authority = actor && authenticatedWorkerAuthority(actor);
+        const negotiated = !!authority?.clientId && typeof authority.acquireExecutionGrant === 'function';
         let selected: ReturnType<HostedExecutions['facts']> | undefined;
         try {
             if (actor && authority) selected = this.facts(runId, actor, authority);
@@ -102,8 +103,11 @@ export class HostedExecutions {
             this.invalidate(runId);
             this.required.delete(runId);
             this.staged.add(runId);
+            if (this.options.captureCloudGrant && negotiated) {
+                const run = getRun(this.store.db, runId);
+                if (run?.chatId && !isTerminalRunStatus(run.status)) this.required.set(runId, run.chatId);
+            }
             if (!actor || !authority || !expected) return;
-            if (this.options.captureCloudGrant) this.required.set(runId, expected.run.chatId!);
             try {
                 const current = this.facts(runId, actor, authority);
                 if (current.identity !== expected.identity) return;
@@ -131,7 +135,7 @@ export class HostedExecutions {
                 });
                 const entry: Entry = { binding, authority, identity: current.identity, abort };
                 this.entries.set(runId, entry);
-                if (this.options.captureCloudGrant && authority.acquireExecutionGrant && authority.clientId) {
+                if (this.options.captureCloudGrant && negotiated) {
                     entry.grant = new SharedHostedGrant(() => authority.acquireExecutionGrant!(binding.projectId));
                     void entry.grant.ready.then(
                         grant => {
