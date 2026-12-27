@@ -31,6 +31,8 @@ The [shared input slice](clo-1020-input-report.md) moves key mapping and input a
 
 The [hosted runtime input slice](clo-1020-hosted-input-report.md) uses those primitives for granted agent actions and admitted manual stream input. The agent's approved document must still match, and manual input must match the displayed revision before taking control. Key release stays on the original session, and unsafe input acknowledgments retire the tab. The panel integration follows the stream contract documented there.
 
+The [hosted screenshot slice](clo-1020-screenshot-report.md) returns the default viewport through the existing tool after origin approval. The agent receives a bounded JPEG only if the same run, grant and top-level document still qualify after capture. Chromium verification covered approval, denial and a held screenshot after takeover. Clipped and full-page captures remain outside this slice.
+
 - [ ] Exercise the same agent sequence in Electron and hosted Chromium, covering navigation, inspection, clicks, typing, screenshots and takeover in the tab the user sees.
 - [ ] Verify the hosted agent continues when the viewer hides or disconnects. Verify takeover stops input and late results in both hosts.
 - [ ] Confirm a host-specific primitive can report unsupported without adding a second tool or a parallel implementation of common commands.

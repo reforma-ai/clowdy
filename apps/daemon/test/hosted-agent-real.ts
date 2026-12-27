@@ -32,7 +32,7 @@ const signal = () => new AbortController().signal;
 const hosted = new HostedBrowser(executable);
 const broker = new BrowserBroker();
 const owner = { runId: 'fixture-run', chatId: 'fixture-space' };
-const original = HostedTab.prototype.agentObservation;
+const original = HostedTab.prototype.agentScreenshot;
 try {
     await hosted.request(
         LOCAL_OWNER_ACTOR,
@@ -74,12 +74,18 @@ try {
         signal()
     );
     assert.match(JSON.stringify(await repl.execute('return await tab.getAXState({full:true})', signal())), /Hi 世界!/);
+    const screenshot = await repl.execute('await tab.getAXState(); return await tab.screenshot()', signal());
+    assert.ok(screenshot.image || screenshot.images?.length, 'Explicit approved screenshot must return pixels');
+    if (process.env.CLOWDY_SCREENSHOT_EVIDENCE) {
+        const image = screenshot.image ?? screenshot.images![0]!;
+        await Bun.write(process.env.CLOWDY_SCREENSHOT_EVIDENCE, Buffer.from(image.data, 'base64'));
+    }
     let release!: () => void;
     let started!: () => void;
     const reached = new Promise<void>(resolve => {
         started = resolve;
     });
-    HostedTab.prototype.agentObservation = async function (...args) {
+    HostedTab.prototype.agentScreenshot = async function (...args) {
         const result = await original.apply(this, args);
         started();
         await new Promise<void>(resolve => {
@@ -87,7 +93,7 @@ try {
         });
         return result;
     };
-    const pending = repl.execute('return await tab.getAXState()', signal());
+    const pending = repl.execute('await tab.getAXState(); return await tab.screenshot()', signal());
     const outcome = pending.then(
         () => undefined,
         error => error as Error
@@ -100,7 +106,7 @@ try {
         signal()
     );
     release();
-    assert.ok(await outcome, 'Takeover must reject the held observation');
+    assert.ok(await outcome, 'Takeover must reject the held screenshot');
     assert.equal(broker.valid(owner, grant.leaseId), false);
     const manualViewer = new AbortController();
     const manual = await hosted.subscribe(
@@ -130,11 +136,30 @@ try {
     while (edited !== 'Manual 世界' && Date.now() < editDeadline) await Bun.sleep(20);
     assert.equal(edited, 'Manual 世界');
     manualViewer.abort();
+    HostedTab.prototype.agentScreenshot = original;
+    const deniedOwner = { ...owner, runId: 'denied-run' };
+    const deniedGrant = await hosted.attachAgent(
+        LOCAL_OWNER_ACTOR,
+        owner.chatId,
+        '00000000-0000-4000-8000-000000000020',
+        broker,
+        deniedOwner,
+        signal()
+    );
+    let deniedCaptures = 0;
+    HostedTab.prototype.agentScreenshot = async function (...args) {
+        deniedCaptures++;
+        return original.apply(this, args);
+    };
+    const denied = new BrowserRepl(broker, deniedOwner, async () => false);
+    await assert.rejects(denied.execute('return await tab.screenshot()', signal()));
+    assert.equal(deniedCaptures, 0, 'Denied origin must not reach capture');
+    deniedGrant.release();
     console.log(
-        'PASS hosted tab → explicit grant → BrowserRepl observation, detached viewer, held-result takeover, agent Unicode/editing and manual stream keyboard'
+        'PASS hosted tab → explicit grant → BrowserRepl observation, detached viewer, held-screenshot takeover + explicit approval/denial, agent Unicode/editing and manual stream keyboard'
     );
 } finally {
-    HostedTab.prototype.agentObservation = original;
+    HostedTab.prototype.agentScreenshot = original;
     broker.stop();
     await hosted.stop();
     server.stop(true);
