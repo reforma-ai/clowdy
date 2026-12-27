@@ -331,27 +331,25 @@ describe('the empty tab card', () => {
         expect(failed?.lastElementChild?.matches('[data-separated], p:has(svg)')).toBe(false);
     });
 
-    it('puts the icon of a link’s site before its name in the card, and a globe before where it leads', async () => {
+    it('shows a link’s site icon and address in the row without a detail card', async () => {
         siteIcons.clear();
         siteIcons.remember('https://jira.example.com/anything', 'data:image/png;base64,iVBORw0KGgo=');
         await setup({ states: ['stopped', 'stopped'], links: true });
         await render(<Card />);
         await advance(0);
 
-        await act(async () => void rowOf('Jira board')?.dispatchEvent(new Event('pointerenter')));
-        await advance(500);
-
-        const details = document.querySelector('[role="tooltip"]');
-        const header = details?.querySelector('[data-separated]');
-        expect(header?.querySelector('img[data-site-icon]')?.getAttribute('src')).toBe(
+        const row = rowOf('Jira board');
+        expect(row?.querySelector('img[data-site-icon]')?.getAttribute('src')).toBe(
             'data:image/png;base64,iVBORw0KGgo='
         );
-        expect(header?.textContent).toBe('Jira board');
-        // A link is not run: it has no state in the corner, no command and no folder.
-        expect(header?.querySelector('[data-tone]')).toBeNull();
-        expect(details?.textContent).toBe('Jira boardhttps://jira.example.com/boards/12');
-        expect(details?.querySelector('code')).toBeNull();
-        expect(details?.querySelectorAll('p svg')).toHaveLength(1);
+        expect(row?.textContent).toContain('jira.example.com/boards/12');
+
+        await act(async () => void row?.dispatchEvent(new Event('pointerenter')));
+        await advance(500);
+        expect(document.querySelector('[role="tooltip"]')).toBeNull();
+
+        await act(async () => void row?.dispatchEvent(new Event('focusin', { bubbles: true })));
+        expect(document.querySelector('[role="tooltip"]')).toBeNull();
 
         siteIcons.clear();
     });

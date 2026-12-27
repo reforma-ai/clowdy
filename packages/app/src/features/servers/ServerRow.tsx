@@ -235,12 +235,22 @@ interface ServerItemOptions {
     caption?: string;
     /** The folder of the place, for the card of the row: what it says of where the server runs is the folder with the entry's own `cwd` below it. */
     folder?: string;
+    /** Whether to open a detail card on hover. */
+    showPreview?: boolean;
     /** One line while the server is in a plain state: the name, the address with its dot and the buttons, and no caption such as `Not running`. A second line comes only when there is something to say (`serverNote`). */
     compact?: boolean;
 }
 
 /** A server as a row of a `GridList`: a press on the row is its own first action, and a row with nothing to press has no hover plate. */
-export function ServerGridItem({ row, handlers, actions, caption, folder, compact = false }: ServerItemOptions) {
+export function ServerGridItem({
+    row,
+    handlers,
+    actions,
+    caption,
+    folder,
+    showPreview = true,
+    compact = false,
+}: ServerItemOptions) {
     const { server } = row;
     const press = serverPress(row, actions.whyNotOpen(server) === undefined);
     const type = serverType(server);
@@ -268,7 +278,7 @@ export function ServerGridItem({ row, handlers, actions, caption, folder, compac
             plateless={press === undefined}
         >
             <ServerName server={server} busy={starting && text === undefined} />
-            <ServerPreview row={row} folder={folder} caption={caption} />
+            {showPreview && <ServerPreview row={row} folder={folder} caption={caption} />}
         </GridListItem>
     );
 }

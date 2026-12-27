@@ -73,10 +73,10 @@ export function BrowserRecentPages({ pages, open }: { pages: readonly RecentPage
 
     return (
         <div className={styles.recent}>
-            <Text as="h2" variant="heading-5" className={styles.heading}>
+            <Text as="h2" variant="heading-5" className={styles.recentHeading}>
                 {m.desktop_connections_recently_opened()}
             </Text>
-            <GridList aria-label={m.desktop_connections_recently_opened()} size="sm">
+            <GridList aria-label={m.desktop_connections_recently_opened()} className={styles.list} size="sm">
                 {shown.map(page => {
                     const host = URL.parse(page.url)?.host;
                     const address =
@@ -168,17 +168,18 @@ export function BrowserServersCard({
 
     let body: ReactNode = null;
     let add: ReactNode = null;
+    let bare = false;
     let shortcutUrls: Set<string> | undefined;
 
     if (explanation !== undefined) {
         body = (
-            <Text variant="sm" color="secondary">
+            <Text variant="sm" color="secondary" className={styles.note}>
                 {explanation}
             </Text>
         );
     } else if (servers === undefined) {
         body = (
-            <Text variant="sm" color="secondary">
+            <Text variant="sm" color="secondary" className={styles.note}>
                 {m.desktop_connections_servers_are_available_once_the_worktree_is_made()}
             </Text>
         );
@@ -187,7 +188,7 @@ export function BrowserServersCard({
         // What the tab can show is what opens in it: a command that names no address would answer a click with a terminal.
         const shown = rows.filter(row => serverType(row.server) !== 'command');
         // Nothing here to run or open: the project lists no entry, or only commands.
-        const bare = shown.length === 0 && (servers.isEmpty || rows.length > 0);
+        bare = shown.length === 0 && (servers.isEmpty || rows.length > 0);
         shortcutUrls = new Set(
             shown.map(row => recentPageUrl(row.server.url ?? '')?.href).filter(url => url !== undefined)
         );
@@ -235,6 +236,7 @@ export function BrowserServersCard({
                 {shown.length > 0 && (
                     <GridList
                         aria-label={m.desktop_connections_browser_shortcuts()}
+                        className={styles.list}
                         size="sm"
                         keyboardNavigationBehavior="tab"
                     >
@@ -245,6 +247,7 @@ export function BrowserServersCard({
                                 handlers={handlers}
                                 actions={rowActions}
                                 folder={folder}
+                                showPreview={row.server.kind !== 'link' || row.server.status === 'invalid'}
                                 caption={
                                     refusal?.name === row.server.name && row.server.status === 'stopped'
                                         ? refusal.message
@@ -255,20 +258,20 @@ export function BrowserServersCard({
                     </GridList>
                 )}
                 {bare && (
-                    <>
-                        <Text variant="sm" color="secondary" className={styles.hint}>
+                    <div className={styles.empty}>
+                        <Text variant="sm" color="secondary">
                             {m.desktop_connections_shortcuts_empty_hint()}
                         </Text>
-                        {addShortcut && <div className={styles.emptyActions}>{addShortcut}</div>}
-                    </>
+                        {addShortcut}
+                    </div>
                 )}
                 {servers.stale && (
-                    <Text variant="xs" color="secondary">
+                    <Text variant="xs" color="secondary" className={styles.note}>
                         {SERVERS_STALE_NOTE}
                     </Text>
                 )}
                 {rows.length === 0 && problems.length === 0 && !servers.isEmpty && (
-                    <Text variant="xs" color="secondary">
+                    <Text variant="xs" color="secondary" className={styles.note}>
                         {m.desktop_connections_couldn_t_load_the_servers()}
                     </Text>
                 )}
@@ -285,11 +288,11 @@ export function BrowserServersCard({
             aria-label={m.desktop_connections_new_tab()}
         >
             {(body || recentPages.length > 0) && (
-                <div className={styles.card}>
+                <div className={styles.card} data-empty={(bare && recentPages.length === 0) || undefined}>
                     {body && (
                         <div className={styles.section}>
-                            <div className={styles.header}>
-                                <Text as="h2" variant="heading-5" className={styles.heading}>
+                            <div className={styles.header} data-empty={bare || undefined}>
+                                <Text as="h2" variant="heading-5">
                                     {m.desktop_connections_browser_shortcuts()}
                                 </Text>
                                 {add}

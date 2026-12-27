@@ -309,7 +309,7 @@
 
     .itemStacked {
         min-height: auto;
-        padding-block: var(--spacing-8);
+        padding-block: var(--clowdy-listbox-item-stacked-padding-block, var(--spacing-8));
     }
 
     .itemStacked .itemStart,
