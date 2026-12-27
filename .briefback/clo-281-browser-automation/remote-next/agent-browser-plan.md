@@ -33,6 +33,8 @@ The [hosted runtime input slice](clo-1020-hosted-input-report.md) uses those pri
 
 The [hosted screenshot slice](clo-1020-screenshot-report.md) returns the default viewport through the existing tool after origin approval. The agent receives a bounded JPEG only if the same run, grant and top-level document still qualify after capture. Chromium verification covered approval, denial and a held screenshot after takeover. Clipped and full-page captures remain outside this slice.
 
+The [hosted click slice](clo-1020-click-report.md) uses viewport CSS coordinates for a single left click under the same existing grant. Chromium verification covers a screenshot-to-click sequence, denial and takeover while a press is in flight. Hosted keyboard and click share the press and release acknowledgement code.
+
 - [ ] Exercise the same agent sequence in Electron and hosted Chromium, covering navigation, inspection, clicks, typing, screenshots and takeover in the tab the user sees.
 - [ ] Verify the hosted agent continues when the viewer hides or disconnects. Verify takeover stops input and late results in both hosts.
 - [ ] Confirm a host-specific primitive can report unsupported without adding a second tool or a parallel implementation of common commands.

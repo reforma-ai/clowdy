@@ -532,3 +532,159 @@ it('withholds a held capture after takeover revokes its grant', async () => {
     release();
     expect((await outcome)?.message).toBe('revoked');
 });
+
+function clickTab() {
+    const events: string[] = [];
+    const points: unknown[] = [];
+    let view: Record<string, number> = { clientWidth: 800, clientHeight: 600, pageX: 0, pageY: 0, scale: 1 };
+    let loaderId = 'doc';
+    let onMouse: ((type: string) => Promise<unknown> | undefined) | undefined;
+    const pipe = {
+        stopped: new AbortController().signal,
+        send: async (method: string, params: Record<string, unknown>, session: string) => {
+            if (method === 'Page.getFrameTree')
+                return {
+                    frameTree: {
+                        frame: {
+                            id: 'target',
+                            loaderId,
+                            url: 'https://example.test/',
+                            securityOrigin: 'https://example.test',
+                        },
+                    },
+                };
+            if (method === 'Page.getLayoutMetrics') return { cssVisualViewport: { ...view } };
+            if (method === 'Input.dispatchMouseEvent') {
+                expect(session).toBe('root');
+                events.push(String(params.type));
+                points.push([params.type, params.x, params.y]);
+                return (await onMouse?.(String(params.type))) ?? {};
+            }
+            throw new Error('Unexpected command');
+        },
+    };
+    const tab = new HostedTab(pipe as unknown as ConstructorParameters<typeof HostedTab>[0], 'target', 'root', '156');
+    tab.onUnsafeInput = async () => {
+        events.push('retired');
+    };
+    return {
+        tab,
+        events,
+        points,
+        setView: (next: Partial<Record<string, number>>) => {
+            for (const [key, value] of Object.entries(next)) if (value !== undefined) view[key] = value;
+        },
+        change: () => {
+            loaderId = 'next';
+        },
+        mouse: (callback: typeof onMouse) => {
+            onMouse = callback;
+        },
+    };
+}
+
+it('clicks a viewport CSS point without manual crop normalization', async () => {
+    const f = clickTab();
+    const permit = await f.tab.agentContext(() => {});
+    await f.tab.agentClick({ type: 'click', target: { x: 400, y: 300 } }, () => {}, permit);
+    expect(f.events).toEqual(['mouseMoved', 'mousePressed', 'mouseReleased']);
+    expect(f.points).toEqual([
+        ['mouseMoved', 400, 300],
+        ['mousePressed', 400, 300],
+        ['mouseReleased', 400, 300],
+    ]);
+});
+
+it.each([
+    { type: 'click', target: { ref: 1 } },
+    { type: 'click', target: { x: 1, y: 1 }, count: 2 },
+    { type: 'click', target: { x: 1, y: 1 }, button: 'right' },
+    { type: 'click', target: { x: 1, y: 1 }, modifiers: ['shift'] },
+    { type: 'click', target: { x: NaN, y: 1 } },
+    { type: 'click', target: { x: 800, y: 1 } },
+    { type: 'click', target: { x: -1, y: 1 } },
+    { type: 'click', target: { x: 1, y: 600 } },
+    { type: 'click', target: { x: 1, y: 1 }, unsupported: true },
+])('rejects unsupported or invalid coordinate clicks without input %j', async action => {
+    const f = clickTab();
+    const permit = await f.tab.agentContext(() => {});
+    await expect(
+        f.tab.agentClick(action as Parameters<typeof f.tab.agentClick>[0], () => {}, permit)
+    ).rejects.toThrow();
+    expect(f.events).toEqual([]);
+});
+
+it('denies stale grants and document permits before pointer dispatch', async () => {
+    const f = clickTab();
+    const permit = await f.tab.agentContext(() => {});
+    await expect(
+        f.tab.agentClick(
+            { type: 'click', target: { x: 1, y: 1 } },
+            () => {
+                throw new Error('denied');
+            },
+            permit
+        )
+    ).rejects.toThrow('denied');
+    f.change();
+    await expect(f.tab.agentClick({ type: 'click', target: { x: 1, y: 1 } }, () => {}, permit)).rejects.toThrow(
+        'scope'
+    );
+    expect(f.events).toEqual([]);
+});
+
+it.each([{ clientWidth: 900 }, { pageY: 10 }, { scale: 2 }])(
+    'rejects hover geometry changes before pressing %j',
+    async geometry => {
+        const f = clickTab();
+        const permit = await f.tab.agentContext(() => {});
+        f.mouse(type => {
+            if (type === 'mouseMoved') f.setView(geometry);
+            return undefined;
+        });
+        await expect(f.tab.agentClick({ type: 'click', target: { x: 1, y: 1 } }, () => {}, permit)).rejects.toThrow(
+            'viewport changed'
+        );
+        expect(f.events).toEqual(['mouseMoved']);
+    }
+);
+
+it('releases the original pressed pointer after takeover without publishing success', async () => {
+    const f = clickTab();
+    const permit = await f.tab.agentContext(() => {});
+    let active = true;
+    f.mouse(type => {
+        if (type === 'mousePressed') active = false;
+        return undefined;
+    });
+    await expect(
+        f.tab.agentClick(
+            { type: 'click', target: { x: 1, y: 1 } },
+            () => {
+                if (!active) throw new Error('revoked');
+            },
+            permit
+        )
+    ).rejects.toThrow('revoked');
+    expect(f.events).toEqual(['mouseMoved', 'mousePressed', 'mouseReleased']);
+});
+
+it('retires an unsafe target only after attempting release when both pointer acknowledgements fail', async () => {
+    const f = clickTab();
+    const permit = await f.tab.agentContext(() => {});
+    f.mouse(type => (type === 'mouseMoved' ? undefined : Promise.reject(new Error('ack failed'))));
+    await expect(f.tab.agentClick({ type: 'click', target: { x: 1, y: 1 } }, () => {}, permit)).rejects.toThrow(
+        'ack failed'
+    );
+    expect(f.events).toEqual(['mouseMoved', 'mousePressed', 'mouseReleased', 'retired']);
+});
+
+it('bounds a hung press and retires after releasing the original pointer', async () => {
+    const f = clickTab();
+    const permit = await f.tab.agentContext(() => {});
+    f.mouse(type => (type === 'mousePressed' ? new Promise(() => {}) : undefined));
+    await expect(f.tab.agentClick({ type: 'click', target: { x: 1, y: 1 } }, () => {}, permit)).rejects.toThrow(
+        'timed out'
+    );
+    expect(f.events).toEqual(['mouseMoved', 'mousePressed', 'mouseReleased', 'retired']);
+});
