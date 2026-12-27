@@ -6,6 +6,7 @@ import {
     createServer,
     type IncomingHttpHeaders,
     type IncomingMessage,
+    type RequestOptions,
     request,
 } from 'node:http';
 import { isIP, type NetConnectOpts, Socket } from 'node:net';
@@ -19,7 +20,20 @@ const CONNECT_TIMEOUT_MS = 10_000;
 const IDLE_MS = 4000;
 const MAX_IDLE_PER_SITE = 6;
 const TAKEN = Symbol('taken from the pool');
-const NO_TUNING = { setKeepAlive() {}, setTimeout() {}, ref() {}, unref() {} };
+/** What Node calls on its sockets. An SSH or Cloud stream has nothing to tune, and closes like one. */
+const SOCKET_METHODS = {
+    setKeepAlive() {},
+    setTimeout() {},
+    ref() {},
+    unref() {},
+    destroySoon(this: Duplex) {
+        if (this.writable) this.end();
+        if (this.writableFinished) this.destroy();
+        else this.once('finish', () => this.destroy());
+    },
+};
+/** Logins that belong to a connection. Whoever used it next would be signed in as this user. */
+const CONNECTION_LOGIN = /^\s*(?:ntlm|negotiate)\b/i;
 /** A request the proxy may repeat when it met a connection the site was closing. */
 const REPEATABLE = new Set(['GET', 'HEAD', 'OPTIONS']);
 const PROXY_REALM = 'clowdy-remote';
@@ -157,20 +171,22 @@ function authority(value: string | undefined): { host: string; port: number } | 
     return { host, port };
 }
 
+/** Whoever waits for a connection. When they leave, it is not needed. */
+type Client = Pick<Duplex, 'once' | 'off' | 'destroyed'>;
+
 /** Pools the streams of a connector as if they were TCP sockets. */
 class UpstreamAgent extends Agent {
     constructor(
-        private readonly open: (host: string, port: number) => Promise<Duplex>,
+        private readonly open: (host: string, port: number, client: Client) => Promise<Duplex>,
         private readonly idle: Set<Duplex>,
         options?: AgentOptions
     ) {
         super(options);
     }
     override createConnection(options: NetConnectOpts, done?: (error: Error | null, stream: Duplex) => void) {
-        const { host, port } = options as { host: string; port: number };
-        void this.open(host, Number(port)).then(
-            // Node tunes the sockets it keeps, and an SSH or Cloud stream has nothing to tune.
-            stream => done?.(null, stream instanceof Socket ? stream : Object.assign(stream, NO_TUNING)),
+        const { host, port, client } = options as { host: string; port: number; client: Client };
+        void this.open(host, Number(port), client).then(
+            stream => done?.(null, stream instanceof Socket ? stream : Object.assign(stream, SOCKET_METHODS)),
             error => done?.(error, undefined as never)
         );
         return undefined;
@@ -240,14 +256,14 @@ export async function openBrowserProxy(connect: BrowserStreamConnector): Promise
         return true;
     }
 
-    async function open(host: string, port: number, client?: Socket): Promise<Duplex> {
+    async function open(host: string, port: number, client: Client): Promise<Duplex> {
         const stop = new AbortController();
         const cancel = () => stop.abort();
         const timer = setTimeout(cancel, CONNECT_TIMEOUT_MS);
-        client?.once('close', cancel);
+        client.once('close', cancel);
         pending.add(stop);
         try {
-            if (disabled || client?.destroyed) throw new Error('Proxy request aborted');
+            if (disabled || client.destroyed) throw new Error('Proxy request aborted');
             const remote = await connect(host, port, stop.signal);
             if (stop.signal.aborted) {
                 remote.destroy();
@@ -258,7 +274,7 @@ export async function openBrowserProxy(connect: BrowserStreamConnector): Promise
             return remote;
         } finally {
             clearTimeout(timer);
-            client?.off('close', cancel);
+            client.off('close', cancel);
             pending.delete(stop);
         }
     }
@@ -305,7 +321,8 @@ export async function openBrowserProxy(connect: BrowserStreamConnector): Promise
                 path: target.path,
                 headers,
                 agent,
-            });
+                client: res,
+            } as RequestOptions);
             outbound = current;
             current.on('error', () => {
                 if (outbound !== current || res.destroyed) return;
@@ -327,7 +344,7 @@ export async function openBrowserProxy(connect: BrowserStreamConnector): Promise
         res.once('close', () => {
             if (!res.writableFinished) outbound.destroy();
         });
-        send(repeatable ? pool : single);
+        send(repeatable && !CONNECTION_LOGIN.test(req.headers.authorization ?? '') ? pool : single);
         if (repeatable) return void req.resume();
         let length = 0;
         req.on('data', chunk => {
@@ -373,7 +390,8 @@ export async function openBrowserProxy(connect: BrowserStreamConnector): Promise
             path: target.path,
             headers,
             agent: single,
-        });
+            client,
+        } as RequestOptions);
         client.once('close', () => outbound.destroy());
         outbound.on('error', () => {
             stopMonitoring();

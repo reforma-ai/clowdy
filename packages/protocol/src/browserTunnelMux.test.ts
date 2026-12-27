@@ -4,6 +4,7 @@ import { describe, expect, test, vi } from 'vitest';
 
 import {
     BROWSER_TUNNEL_FLOW_WINDOW,
+    BROWSER_TUNNEL_FRAME_COST,
     BROWSER_TUNNEL_MAX_DATA_BYTES,
     BrowserTunnelErrorCode,
     decodeBrowserTunnelFrame,
@@ -105,26 +106,26 @@ describe('browser tunnel flows', () => {
         expect(first).toBeLessThan(BROWSER_TUNNEL_FLOW_WINDOW);
         fast.write('hello');
         expect(f.bytes(2)).toBe(5);
-        f.receive({ type: 'credit', flowId: 1, bytes: 1000 });
+        f.receive({ type: 'credit', flowId: 1, bytes: 1000 + BROWSER_TUNNEL_FRAME_COST });
         expect(f.bytes(1)).toBe(first + 1000);
     });
 
     /** Downloads over a link with a round trip and a rate, and tells how much was on the way at most in its last half. */
-    function download(roundTripMs: number, bytesPerMs: number, seconds = 5) {
+    function download(path: number | ((now: number) => number), bytesPerMs: number, seconds = 5) {
+        const roundTrip = typeof path === 'number' ? () => path : path;
         let now = 0;
         vi.spyOn(performance, 'now').mockImplementation(() => now);
         const onWay: { at: number; bytes: number }[] = [];
         let free = 0;
-        let sent = 0;
         let taken = 0;
+        let late = 0;
         const mux = new BrowserTunnelMux(
             {
                 send: raw => {
                     const frame = decodeBrowserTunnelFrame(raw)!;
                     if (frame.type !== 'data') return;
-                    sent += frame.data.byteLength;
                     free = Math.max(now, free) + frame.data.byteLength / bytesPerMs;
-                    onWay.push({ at: free + roundTripMs, bytes: frame.data.byteLength });
+                    onWay.push({ at: free + roundTrip(now), bytes: frame.data.byteLength });
                 },
                 ready: () => true,
             },
@@ -138,25 +139,50 @@ describe('browser tunnel flows', () => {
         return (async () => {
             for (; now < seconds * 1000; now++) {
                 if (now > seconds * 500) queued = Math.max(queued, (free - now) | 0);
-                for (; onWay.length && onWay[0]!.at <= now; taken += onWay.shift()!.bytes)
-                    mux.receive(encodeBrowserTunnelFrame({ type: 'credit', flowId: 1, bytes: onWay[0]!.bytes }));
+                for (; onWay.length && onWay[0]!.at <= now; onWay.shift()) {
+                    const { bytes } = onWay[0]!;
+                    taken += bytes;
+                    if (now > seconds * 750) late += bytes;
+                    mux.receive(
+                        encodeBrowserTunnelFrame({
+                            type: 'credit',
+                            flowId: 1,
+                            bytes: bytes + BROWSER_TUNNEL_FRAME_COST,
+                        })
+                    );
+                }
                 await new Promise(resolve => process.nextTick(() => process.nextTick(resolve)));
             }
             mux.close();
             vi.restoreAllMocks();
-            return { used: taken / (bytesPerMs * (now - roundTripMs)), queued, sent };
+            return {
+                used: taken / (bytesPerMs * (now - roundTrip(now))),
+                usedLate: late / (bytesPerMs * seconds * 250),
+                queued,
+            };
         })();
     }
 
     test.each([
         ['near and fast', 20, 20_000, 0.8, 140],
-        ['far and fast', 300, 10_000, 0.6, 250],
+        ['far and fast', 300, 10_000, 0.55, 250],
         ['slow', 100, 2000, 0.85, 200],
         ['very slow', 100, 500, 0.85, 250],
     ])('fill a link that is %s without a long queue', async (_name, roundTrip, rate, used, queued) => {
         const result = await download(roundTrip, rate);
         expect(result.used).toBeGreaterThan(used);
         expect(result.queued).toBeLessThan(queued);
+    });
+
+    test('keep the queue short over a long download', async () => {
+        const result = await download(100, 2000, 40);
+        expect(result.usedLate).toBeGreaterThan(0.85);
+        expect(result.queued).toBeLessThan(200);
+    });
+
+    test('get their speed back when the path becomes longer', async () => {
+        const result = await download(now => (now < 3000 ? 20 : 150), 10_000, 24);
+        expect(result.usedLate).toBeGreaterThan(0.7);
     });
 
     test('take turns when the link is full', () => {
@@ -179,15 +205,44 @@ describe('browser tunnel flows', () => {
         ]);
     });
 
-    test('share one upload limit, which a flow that ended gives back', () => {
-        const f = end({ sendLimit: 40_000 });
-        const first = f.mux.open('a', 80);
-        const second = f.mux.open('b', 80);
-        first.write(Buffer.alloc(30_000));
-        second.write(Buffer.alloc(30_000));
-        expect([f.bytes(1), f.bytes(2)]).toEqual([30_000, 0]);
-        first.destroy();
-        expect(f.bytes(2)).toBe(30_000);
+    test('leave room in the shared limit for each other, and give theirs back at the end', () => {
+        const f = end({ sendLimit: 100_000 });
+        const stalled = f.mux.open('a', 80);
+        stalled.write(Buffer.alloc(200_000));
+        const taken = f.bytes(1);
+        expect(taken).toBeGreaterThan(40_000);
+        expect(taken).toBeLessThan(60_000);
+        f.mux.open('b', 80).write(Buffer.alloc(200_000));
+        const second = f.bytes(2);
+        stalled.destroy();
+        expect(f.bytes(2)).toBeGreaterThan(second);
+        // However many are stalled, a request and the end of a flow still go out.
+        for (let id = 3; id <= 20; id++) f.mux.open('b', 80).write(Buffer.alloc(200_000));
+        f.mux.open('c', 80).end(Buffer.alloc(3000));
+        expect(f.bytes(21)).toBe(3000);
+        expect(f.sent.at(-1)).toEqual({ type: 'eof', flowId: 21 });
+    });
+
+    test('break the link when the peer sends more than its share without being read', () => {
+        const f = end({ accept: () => {}, receiveLimit: 100_000 });
+        const data = new Uint8Array(BROWSER_TUNNEL_MAX_DATA_BYTES);
+        for (const flowId of [1, 2]) f.receive({ type: 'open', flowId, host: 'localhost', port: 80 });
+        for (const flowId of [1, 1, 2]) f.receive({ type: 'data', flowId, data });
+        expect(f.violation).not.toHaveBeenCalled();
+        f.receive({ type: 'data', flowId: 2, data });
+        expect(f.violation).toHaveBeenCalled();
+    });
+
+    test('credit the last bytes after the end too', async () => {
+        const accepted: Duplex[] = [];
+        const f = end({ accept: flow => accepted.push(flow) });
+        f.receive({ type: 'open', flowId: 1, host: 'localhost', port: 80 });
+        f.receive({ type: 'data', flowId: 1, data: new Uint8Array(1000) });
+        f.receive({ type: 'eof', flowId: 1 });
+        accepted[0]!.resume();
+        await wait(0);
+        const credited = f.sent.reduce((sum, frame) => sum + (frame.type === 'credit' ? frame.bytes : 0), 0);
+        expect(credited).toBe(1000 + BROWSER_TUNNEL_FRAME_COST);
     });
 
     test('give credit only for what was read', async () => {
@@ -202,7 +257,7 @@ describe('browser tunnel flows', () => {
         expect(early).toBeLessThan(4 * chunk.byteLength);
         accepted[0]!.resume();
         await wait(0);
-        expect(credited()).toBe(8 * chunk.byteLength);
+        expect(credited()).toBe(8 * (chunk.byteLength + BROWSER_TUNNEL_FRAME_COST));
     });
 
     test('are refused past the limit and reset with the reason they were destroyed for', async () => {

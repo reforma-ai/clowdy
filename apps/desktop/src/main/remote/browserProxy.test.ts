@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import { Agent, createServer, type IncomingMessage, request, type ServerResponse } from 'node:http';
 import { connect, type Socket } from 'node:net';
+import { Duplex as Stream } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { setTimeout as wait } from 'node:timers/promises';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -8,6 +9,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { openBrowserProxy } from './browserProxy';
 
 import type { AddressInfo } from 'node:net';
+import type { Duplex } from 'node:stream';
 
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -15,16 +17,19 @@ afterEach(async () => {
 });
 
 /** A site behind the proxy, and a browser that keeps its own connections to the proxy. */
-async function fixture(serve: (req: IncomingMessage, res: ServerResponse) => void) {
+async function fixture(
+    serve: (req: IncomingMessage, res: ServerResponse) => void,
+    reach: (socket: Socket, signal: AbortSignal) => Duplex | Promise<Duplex> = socket => socket
+) {
     const site = createServer(serve);
     site.listen(0, '127.0.0.1');
     await once(site, 'listening');
     cleanup.push(() => new Promise(resolve => site.close(resolve)));
     const upstreams: Socket[] = [];
-    const proxy = await openBrowserProxy(async () => {
+    const proxy = await openBrowserProxy(async (_host, _port, signal) => {
         const socket = connect((site.address() as AddressInfo).port, '127.0.0.1');
         upstreams.push(socket);
-        return socket;
+        return reach(socket, signal);
     });
     const agent = new Agent({ keepAlive: true });
     cleanup.push(async () => {
@@ -135,6 +140,55 @@ it('stops the answer of the site when the browser leaves, and all of them when t
     await open();
     proxy.disable();
     expect(upstreams[1]!.destroyed).toBe(true);
+});
+
+it('gives up on a site that does not answer when the browser leaves', async () => {
+    const waiting: AbortSignal[] = [];
+    const { proxy, authorization } = await fixture(
+        () => {},
+        (_socket, signal) => {
+            waiting.push(signal);
+            return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('left'))));
+        }
+    );
+    const outgoing = request({
+        host: '127.0.0.1',
+        port: proxy.port,
+        path: 'http://site.test/',
+        headers: { host: 'site.test', 'proxy-authorization': authorization },
+    });
+    outgoing.on('error', () => {});
+    outgoing.end();
+    await vi.waitFor(() => expect(waiting).toHaveLength(1));
+    outgoing.destroy();
+    await vi.waitFor(() => expect(waiting[0]!.aborted).toBe(true));
+});
+
+it('closes a stream that is not kept, although the site never closes its side', async () => {
+    const streams: Duplex[] = [];
+    const { send } = await fixture(
+        (_req, res) => res.end('ok'),
+        socket => {
+            // Like a flow of the Cloud tunnel, it is no socket, so nobody closes it but its user.
+            const stream: Duplex = new Stream({
+                read() {},
+                write: (chunk, encoding, done) => socket.write(chunk, encoding, done),
+                final: done => done(),
+                destroy: (error, done) => {
+                    socket.destroy();
+                    done(error);
+                },
+            });
+            socket.on('data', chunk => stream.push(chunk));
+            streams.push(stream);
+            return stream;
+        }
+    );
+    expect(await send('/', { method: 'POST', body: 'x' })).toEqual({ status: 200, body: 'ok' });
+    await vi.waitFor(() => expect(streams[0]!.destroyed).toBe(true));
+    await send('/');
+    await send('/');
+    expect(streams).toHaveLength(2);
 });
 
 it.each(['refused WebSocket', 'connect'])('answers a %s and closes both sides together', async kind => {

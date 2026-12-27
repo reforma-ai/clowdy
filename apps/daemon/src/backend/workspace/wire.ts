@@ -12,6 +12,10 @@ export const WINDOW = 256 * 1024;
  * browser to this much per round trip between the relay and the machine.
  */
 export const BROWSER_WINDOW = 4 * 1024 * 1024;
+/** What a chunk of a browser takes of the window at least, so the window bounds the messages in a queue too. */
+export const MIN_BROWSER_CHUNK = 4 * 1024;
+const chargeOf = (chunk: number, window: number) =>
+    window === BROWSER_WINDOW ? Math.max(chunk, MIN_BROWSER_CHUNK) : chunk;
 const BROWSER_OPERATIONS: ReadonlySet<string> = new Set(['browser-tunnel', 'hosted-browser-stream']);
 /** Both ends work the window out from the operation, so neither announces it. */
 export const requestWindow = (operation: string): number =>
@@ -82,7 +86,9 @@ export class Credit {
         for (const wake of this.waiters.splice(0)) wake();
         return true;
     }
-    async take(bytes: number): Promise<boolean> {
+    /** Waits for room for a chunk of this size. */
+    async take(chunk: number): Promise<boolean> {
+        const bytes = chargeOf(chunk, this.window);
         while (!this.closed && this.available < bytes) await new Promise<void>(wake => this.waiters.push(wake));
         if (this.closed) return false;
         this.available -= bytes;
@@ -136,10 +142,11 @@ export function creditedStream(grant: (bytes: number) => void, onCancel: () => v
         /** False when the peer exceeded its credit. */
         push(chunk: Uint8Array): boolean {
             if (done) return true;
-            allowed -= chunk.length;
+            const charge = chargeOf(chunk.length, window);
+            allowed -= charge;
             if (allowed < 0) return false;
             controller.enqueue(chunk);
-            owed += chunk.length;
+            owed += charge;
             flush();
             return true;
         },
