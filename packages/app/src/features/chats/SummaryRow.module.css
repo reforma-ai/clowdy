@@ -108,9 +108,15 @@
     white-space: nowrap;
 }
 
-/* Keep a heading action's focus ring visible. */
+/* Keep a heading action's focus ring visible and align its text and hover box with the 12px grid and 8px edges. */
 .summary:has(button, [tabindex]) {
     overflow: visible;
+}
+
+.group[data-collapsible] > .heading > .summary:has(button) {
+    --clowdy-button-padding-inline: var(--spacing-4);
+
+    margin-inline-end: calc(var(--spacing-4) * -1);
 }
 
 /* A row is a list item of the small size (30px) between two 2px insets. The "…" button (24px) sits 3px from the item's edges, as in a list. */
