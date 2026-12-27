@@ -143,7 +143,7 @@ describe('the Last run plate', () => {
         expect(rows()).toHaveLength(0);
     });
 
-    it('includes the commit count alongside changed files, and draws commits alone when there is no file diff', async () => {
+    it('includes the commit count alongside changed files, and hides the plate when there is no file diff', async () => {
         const baseLastRun = chatOf(FIXTURE_LAST_RUN_CHAT_ID).lastRun!;
 
         await draw({ chatFields: { lastRun: { ...baseLastRun, commitCount: 2 } } });
@@ -164,8 +164,7 @@ describe('the Last run plate', () => {
                 lastRun: { ...baseLastRun, startTree: 'e'.repeat(40), endTree: 'e'.repeat(40), commitCount: 1 },
             },
         });
-        expect(plate()?.textContent).toBe('1 commit');
-        expect(header()).toBeNull();
+        expect(plate()).toBeNull();
     });
 
     it('unfolds the full file list from the header and folds it again', async () => {

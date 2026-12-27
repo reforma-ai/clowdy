@@ -20,22 +20,12 @@
 }
 
 .compact {
-    display: inline-flex;
-    align-items: center;
-    margin-block: calc((var(--spacing-16) - var(--spacing-24)) / 2);
-}
+    @ruleset typography-text-xs;
 
-@media (hover: hover) {
-    .compact {
-        opacity: 0;
-        pointer-events: none;
-        transition: opacity var(--transition-duration-fast);
-    }
-
-    .contextRow:is(:hover, :focus-within) .compact {
-        opacity: 1;
-        pointer-events: auto;
-    }
+    --clowdy-button-color: var(--color-secondary-muted-text);
+    --clowdy-button-color--hover: var(--color-text);
+    --clowdy-button-opacity: 1;
+    --clowdy-button-opacity--hover: 1;
 }
 
 .timing {

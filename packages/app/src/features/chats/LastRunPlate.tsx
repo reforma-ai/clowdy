@@ -11,7 +11,7 @@ import { chatFolder } from '../agents/agentTree';
 import { binarySizeLabel, CHANGE_KIND_VIEW, filesWords, splitPath } from '../changes/gitSummary';
 import { openRunInChanges } from '../changes/openRunInChanges';
 import { chatPlace, currentPlace, isPlaceReady } from '../sidePanel/currentPlace';
-import { ComposerBanner, ComposerBannerHeader, ComposerBannerList, ComposerBannerStatus } from './ComposerBanner';
+import { ComposerBanner, ComposerBannerHeader, ComposerBannerList } from './ComposerBanner';
 import { FILE_REFERENCE_DRAG_TYPE, fileReferences } from './fileReferences';
 import styles from './LastRunPlate.module.css';
 import { isLastRunCurrent, lastRunScope, plateFilesOf, plateTotals, rowLabel } from './lastRunRows';
@@ -157,25 +157,18 @@ function RunLineTotals({ changes }: { changes: RepositoryChanges }) {
 }
 
 function lastRunHeading(fileCount: number, commitCount: number | undefined): string {
-    const hasCommits = commitCount !== undefined && commitCount > 0;
-
-    if (fileCount > 0 && hasCommits) {
+    if (commitCount !== undefined && commitCount > 0) {
         return `${m.desktop_shell_result_files_changed({ count: fileCount })}, ${m.desktop_settings_git_commit_count({ count: commitCount })}`;
     }
-
-    if (hasCommits) return m.desktop_settings_git_commit_count({ count: commitCount });
 
     return m.desktop_shell_result_files_changed({ count: fileCount });
 }
 
 function RunTotals({ changes, commitCount }: { changes: RepositoryChanges; commitCount?: number }) {
-    const hasCommits = commitCount !== undefined && commitCount > 0;
     const summaryLabel =
-        changes.fileCount > 0 && hasCommits
+        commitCount !== undefined && commitCount > 0
             ? `${filesWords(changes.fileCount)}, ${m.desktop_settings_git_commit_count({ count: commitCount })}`
-            : hasCommits
-              ? m.desktop_settings_git_commit_count({ count: commitCount })
-              : filesWords(changes.fileCount);
+            : filesWords(changes.fileCount);
 
     return (
         <>
@@ -199,20 +192,6 @@ function RunPlate({
     onOpen: (path: string) => void;
     place: Place;
 }) {
-    const heading = lastRunHeading(changes.fileCount, commitCount);
-
-    if (changes.fileCount === 0) {
-        return (
-            <ComposerBanner
-                role="group"
-                className={styles.streamCard}
-                aria-label={m.desktop_conversation_changes_from_the_last_run()}
-            >
-                <ComposerBannerStatus icon={<Diff />}>{heading}</ComposerBannerStatus>
-            </ComposerBanner>
-        );
-    }
-
     return (
         <ComposerBanner
             role="group"
@@ -228,7 +207,7 @@ function RunPlate({
                                 expanded={state.isExpanded}
                                 summary={<RunLineTotals changes={changes} />}
                             >
-                                {heading}
+                                {lastRunHeading(changes.fileCount, commitCount)}
                             </ComposerBannerHeader>
                         </CollapsibleTrigger>
                         <RunFiles changes={changes} place={place} onOpen={onOpen} />
@@ -264,19 +243,17 @@ export function SummaryLastRun({ chat, lastRun }: { chat: Chat; lastRun: LastRun
                 </span>
             }
         >
-            {changes.fileCount > 0 && (
-                <Collapsible as="Fragment" defaultOpen>
-                    <RunFiles
-                        key={scope}
-                        changes={changes}
-                        place={place}
-                        preview
-                        onOpen={path => {
-                            if (openRunInChanges(root, project.id, place, chat.id, scope, path)) close();
-                        }}
-                    />
-                </Collapsible>
-            )}
+            <Collapsible as="Fragment" defaultOpen>
+                <RunFiles
+                    key={scope}
+                    changes={changes}
+                    place={place}
+                    preview
+                    onOpen={path => {
+                        if (openRunInChanges(root, project.id, place, chat.id, scope, path)) close();
+                    }}
+                />
+            </Collapsible>
         </SummaryGroup>
     );
 }
@@ -301,7 +278,7 @@ export function useLastRunPlate(
     const commitCount = chat?.lastRun?.commitCount;
     const current =
         chat !== undefined && scope !== undefined && isPlaceReady(place) && isLastRunCurrent({ chat, run, items });
-    const changes = plateFilesOf(useLastRunChanges(project.id, place, current ? scope : undefined), commitCount);
+    const changes = plateFilesOf(useLastRunChanges(project.id, place, current ? scope : undefined));
 
     return current && changes ? { changes, commitCount, place, scope } : undefined;
 }

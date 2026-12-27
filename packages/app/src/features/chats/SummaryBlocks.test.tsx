@@ -1635,8 +1635,7 @@ describe('the context row', () => {
             expect(context?.querySelector('[role="meter"]')?.getAttribute('aria-valuetext')).toBe('Использовано 46%');
 
             const action = context!.querySelector<HTMLButtonElement>('button[aria-label="Сжать контекст"]')!;
-            await act(async () => action.focus());
-            await vi.waitFor(() => expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Сжать'));
+            expect(action.textContent).toBe('(Сжать)');
         } finally {
             act(() => setLocale(previous));
         }

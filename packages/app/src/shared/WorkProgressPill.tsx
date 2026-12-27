@@ -88,6 +88,15 @@ export function WorkProgressPill({
     );
 }
 
+/** Numbered squircle badge shown at the start of a work-progress step row, matching ask-user option markers. */
+export function WorkStepNumber({ number }: { number: number }) {
+    return (
+        <span className={styles.stepNumber} aria-hidden>
+            {number}
+        </span>
+    );
+}
+
 /** Floating white card showing every step of a work plan with its status chip. */
 export function WorkProgressCard({ plan }: { plan: WorkPlan }) {
     const completed = plan.steps.filter(step => step.status === 'completed').length;
@@ -112,9 +121,12 @@ export function WorkProgressCard({ plan }: { plan: WorkPlan }) {
                     const { label, tone } = WORK_PLAN_STATUS_VIEW[status];
                     return (
                         <li key={`${index}-${id ?? title}`} className={styles.cardStep}>
-                            <Text as="span" variant="xs" className={styles.cardStepTitle}>
-                                {title}
-                            </Text>
+                            <span className={styles.cardStepLead}>
+                                <WorkStepNumber number={index + 1} />
+                                <Text as="span" variant="xs" className={styles.cardStepTitle}>
+                                    {title}
+                                </Text>
+                            </span>
                             <Chip shape="pill" tone={tone} className={styles.cardChip}>
                                 {label()}
                             </Chip>

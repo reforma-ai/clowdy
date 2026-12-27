@@ -62,13 +62,19 @@
     display: inline-flex;
     align-items: center;
     gap: var(--spacing-4);
-    max-width: min(var(--spacing-160), 45cqi);
+    max-width: min(var(--spacing-160), 45cqi, 100%);
+    min-width: 0;
     overflow: hidden;
     cursor: pointer;
 }
 
 .segments[data-static] {
+    max-width: 100%;
     cursor: default;
+}
+
+.segments[data-dense] {
+    gap: var(--spacing-2);
 }
 
 .segmentHit {
@@ -76,7 +82,7 @@
     flex: 0 1 var(--spacing-12);
     align-items: center;
     width: var(--spacing-12);
-    min-width: var(--spacing-2);
+    min-width: var(--spacing-4);
     height: var(--spacing-16);
 }
 
@@ -162,6 +168,7 @@
 }
 
 .staticStep {
+    --clowdy-listbox-item-start-gap: var(--spacing-8);
     cursor: default;
 }
 
@@ -245,7 +252,12 @@
     display: flex;
     grid-area: 1 / 2;
     align-self: center;
+    min-width: 0;
     margin-inline: var(--spacing-sm);
+}
+
+.headerAction:has(> .segments) {
+    max-width: min(var(--spacing-160), 45cqi);
 }
 
 .icon {

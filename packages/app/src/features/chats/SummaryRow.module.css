@@ -50,7 +50,7 @@
 
 .headingToggle {
     display: flex;
-    flex: 1;
+    flex: 1 0 auto;
     align-items: center;
     gap: var(--spacing-sm);
     min-width: 0;
@@ -106,6 +106,10 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.summary:has(> [data-static]) {
+    max-width: min(var(--spacing-128), 44%);
 }
 
 /* Keep a heading action's focus ring visible and align its text and hover box with the 12px grid and 8px edges. */

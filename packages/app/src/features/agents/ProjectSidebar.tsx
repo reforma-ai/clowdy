@@ -320,11 +320,11 @@ export function ProjectSidebar({ children, covered }: { children: ReactNode; cov
             </div>
             <div className={styles.footer} data-sidebar-footer>
                 <div className={styles.footerStart}>
-                    <HiddenFoldersButton />
+                    <ArchivedChatsButton />
                 </div>
                 <div className={styles.footerCenter}>{spaceSwitcher.mode === 'selector' && <ProjectDots />}</div>
                 <div className={styles.footerEnd}>
-                    <ArchivedChatsButton />
+                    <HiddenFoldersButton />
                 </div>
             </div>
         </Panel>
@@ -361,7 +361,7 @@ const ArchivedChatsButton = observer(function ArchivedChatsButton() {
                 triggerRef={archiveButton}
                 isOpen={archiveOpen}
                 onOpenChange={setArchiveOpen}
-                placement="top end"
+                placement="top start"
             />
         </>
     );

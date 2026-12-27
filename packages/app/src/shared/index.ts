@@ -25,6 +25,7 @@ export {
     WorkProgressPill,
     type WorkProgressPillProps,
     WorkProgressTooltip,
+    WorkStepNumber,
     workPlanProgress,
     workProgressLabel,
 } from './WorkProgressPill';
