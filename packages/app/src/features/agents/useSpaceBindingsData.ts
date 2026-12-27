@@ -33,6 +33,22 @@ export interface SpaceBindingsData {
     dataOf: (daemonId: string) => SpaceBindingData;
 }
 
+const sameEntries = <T>(a: ReadonlyMap<string, T>, b: ReadonlyMap<string, T>) =>
+    a.size === b.size && [...a].every(([id, value]) => b.get(id) === value);
+
+/**
+ * Publishes the answers of the daemons when they changed. React may draw once more even for a state that stays the same, so an answer
+ * that brings nothing new does not reach it.
+ */
+function publisher<T>(publish: (update: (current: ReadonlyMap<string, T>) => ReadonlyMap<string, T>) => void) {
+    let shown: ReadonlyMap<string, T> | undefined;
+    return (next: ReadonlyMap<string, T>) => {
+        if (shown && sameEntries(shown, next)) return;
+        shown = next;
+        publish(current => (sameEntries(current, next) ? current : next));
+    };
+}
+
 /**
  * Reads sidebar worktrees and folder info (`ProjectInfo`) for every daemon binding in a Space.
  * Keeps a constant hook signature regardless of how many devices are online.
@@ -108,13 +124,15 @@ export function useSpaceBindingsData(
             if (next.size !== current.size) changed = true;
             return changed ? next : current;
         });
+        const settled = new Set<string>();
         const settleDaemon = (binding: (typeof scopedBindings)[number]) => {
             if (binding.status !== 'connected' || binding.state?.status !== 'ready') return;
             const ready = readyByDaemon.get(binding.daemonId)!;
             void worktreeCache(binding.transport)
                 .project(binding.project.id)
                 .then(ok => {
-                    if (disposed || !ok) return;
+                    if (disposed || !ok || settled.has(binding.daemonId)) return;
+                    settled.add(binding.daemonId);
                     setSettledByDaemon(current => {
                         const existing = current.get(binding.daemonId);
                         if (existing?.projectId === binding.project.id && sameReadyTokens(existing.tokens, ready)) {
@@ -126,6 +144,7 @@ export function useSpaceBindingsData(
                     });
                 });
         };
+        const publish = publisher(setWorktreesByDaemon);
         const sync = () => {
             if (disposed) return;
             const next = new Map<string, readonly FolderWorktrees[]>();
@@ -134,7 +153,7 @@ export function useSpaceBindingsData(
                 const folders = cache.projects.entry(binding.project.id).value.folders;
                 if (folders) next.set(binding.daemonId, folders);
             }
-            setWorktreesByDaemon(next);
+            publish(next);
         };
         const refreshAll = () => {
             for (const binding of scopedBindings) settleDaemon(binding);
@@ -170,22 +189,15 @@ export function useSpaceBindingsData(
         }
         let disposed = false;
         const cleanups: Array<() => void> = [];
+        const publish = publisher(setInfoByDaemon);
         const sync = () => {
             if (disposed) return;
-            setInfoByDaemon(current => {
-                const next = new Map<string, ProjectInfo>();
-                for (const binding of scopedBindings) {
-                    const match = projectsInfoOf(binding.transport).get(binding.project.id);
-                    if (match) next.set(binding.daemonId, match);
-                }
-                if (
-                    next.size === current.size &&
-                    [...next].every(([daemonId, value]) => current.get(daemonId) === value)
-                ) {
-                    return current;
-                }
-                return next;
-            });
+            const next = new Map<string, ProjectInfo>();
+            for (const binding of scopedBindings) {
+                const match = projectsInfoOf(binding.transport).get(binding.project.id);
+                if (match) next.set(binding.daemonId, match);
+            }
+            publish(next);
         };
         const refreshBinding = (binding: (typeof scopedBindings)[number]) => {
             if (binding.status !== 'connected' || binding.state?.status !== 'ready') return;
