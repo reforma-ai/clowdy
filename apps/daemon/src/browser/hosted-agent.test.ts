@@ -227,3 +227,145 @@ it('refuses page content when its document changes after the approved probe', as
     await expect(tab.agentObservation({ type: 'observe' }, () => {}, permit)).rejects.toThrow('scope changed');
     expect(methods).toEqual(['Page.getFrameTree', 'Page.getFrameTree', 'Page.getFrameTree', 'Page.getFrameTree']);
 });
+
+function keyboardTab() {
+    let loaderId = 'doc1';
+    const inputs: Array<{ method: string; params: Record<string, unknown> }> = [];
+    let onInput: ((method: string, params: Record<string, unknown>) => void) | undefined;
+    const pipe = {
+        stopped: new AbortController().signal,
+        send: async (method: string, params: Record<string, unknown>) => {
+            if (method === 'Page.getFrameTree')
+                return {
+                    frameTree: {
+                        frame: {
+                            id: 'target',
+                            loaderId,
+                            url: 'https://example.test/',
+                            securityOrigin: 'https://example.test',
+                        },
+                    },
+                };
+            inputs.push({ method, params });
+            onInput?.(method, params);
+            return {};
+        },
+    };
+    const tab = new HostedTab(pipe as unknown as ConstructorParameters<typeof HostedTab>[0], 'target', 'root', '156');
+    return {
+        tab,
+        inputs,
+        changeDocument: () => {
+            loaderId = 'doc2';
+        },
+        setInput: (handler: typeof onInput) => {
+            onInput = handler;
+        },
+    };
+}
+
+it('inserts Unicode and pairs editing key input through the granted focused-document primitive', async () => {
+    const { tab, inputs } = keyboardTab();
+    const permit = await tab.agentContext(() => {});
+    await tab.agentInput({ type: 'type', ref: null, text: 'Hi 世界🙂' }, () => {}, permit);
+    await tab.agentInput({ type: 'key', ref: null, key: 'Backspace' }, () => {}, permit);
+    expect(inputs.map(entry => [entry.method, entry.params.type ?? entry.params.text])).toEqual([
+        ['Input.insertText', 'Hi 世界🙂'],
+        ['Input.dispatchKeyEvent', 'keyDown'],
+        ['Input.dispatchKeyEvent', 'keyUp'],
+    ]);
+});
+
+it('rejects stale grants before sending text and rejects stale document permits before input', async () => {
+    const { tab, inputs, changeDocument } = keyboardTab();
+    const permit = await tab.agentContext(() => {});
+    await expect(
+        tab.agentInput(
+            { type: 'type', ref: null, text: 'blocked' },
+            () => {
+                throw new Error('revoked');
+            },
+            permit
+        )
+    ).rejects.toThrow('revoked');
+    changeDocument();
+    await expect(tab.agentInput({ type: 'type', ref: null, text: 'blocked' }, () => {}, permit)).rejects.toThrow(
+        'scope changed'
+    );
+    expect(inputs).toEqual([]);
+});
+
+it('rejects unsupported refs and oversized agent text without dispatching input', async () => {
+    const { tab, inputs } = keyboardTab();
+    const permit = await tab.agentContext(() => {});
+    await expect(tab.agentInput({ type: 'key', ref: 1, key: 'Tab' }, () => {}, permit)).rejects.toThrow(
+        'focused target'
+    );
+    await expect(
+        tab.agentInput({ type: 'type', ref: null, text: 'x'.repeat(16_001) }, () => {}, permit)
+    ).rejects.toThrow();
+    expect(inputs).toEqual([]);
+});
+
+it('releases the original key after takeover and closes an unsafe target when acknowledgement fails', async () => {
+    const { tab, inputs, setInput } = keyboardTab();
+    const permit = await tab.agentContext(() => {});
+    let active = true;
+    setInput((_method, params) => {
+        if (params.type === 'keyDown') active = false;
+    });
+    await expect(
+        tab.agentInput(
+            { type: 'key', ref: null, key: 'Tab' },
+            () => {
+                if (!active) throw new Error('revoked');
+            },
+            permit
+        )
+    ).rejects.toThrow('revoked');
+    expect(inputs.map(entry => entry.params.type)).toEqual(['keyDown', 'keyUp']);
+    let retired = false;
+    tab.onUnsafeInput = async () => {
+        retired = true;
+    };
+    setInput(() => {
+        throw new Error('ack failed');
+    });
+    await expect(tab.agentInput({ type: 'type', ref: null, text: 'unsafe' }, () => {}, permit)).rejects.toThrow(
+        'ack failed'
+    );
+    expect(retired).toBe(true);
+});
+
+it('requires displayed revision admission before manual keyboard takeover and text', async () => {
+    const { tab, inputs } = keyboardTab();
+    let revoked = false;
+    tab.onManualInput = () => {
+        revoked = true;
+    };
+    await expect(
+        tab.act({ action: 'type', sessionId: '00000000-0000-4000-8000-000000000020', text: 'blocked' }, () => {
+            throw new Error('stale revision');
+        })
+    ).rejects.toThrow('stale revision');
+    expect(revoked).toBe(false);
+    expect(inputs).toEqual([]);
+    await expect(
+        tab.act({ action: 'type', sessionId: '00000000-0000-4000-8000-000000000020', text: 'x'.repeat(1025) }, () => ({
+            x: 0,
+            y: 0,
+            width: 100,
+            height: 100,
+        }))
+    ).rejects.toThrow();
+    expect(revoked).toBe(false);
+    expect(inputs).toEqual([]);
+    await tab.act({ action: 'type', sessionId: '00000000-0000-4000-8000-000000000020', text: 'manual' }, () => ({
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 100,
+    }));
+    expect(revoked).toBe(true);
+    expect(inputs).toEqual([{ method: 'Input.insertText', params: { text: 'manual' } }]);
+});

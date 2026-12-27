@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
-import { hostedBrowserRequestSchema, hostedBrowserViewportSchema } from './hostedBrowser';
+import { browserActionSchema } from './browser';
+import { hostedBrowserRequestSchema, hostedBrowserSessionIdSchema, hostedBrowserViewportSchema } from './hostedBrowser';
 
 import type { HostedBrowserRequest } from './hostedBrowser';
 
@@ -46,12 +47,55 @@ export const hostedBrowserStreamFrameMetadataSchema = z.strictObject({
 
 export type HostedBrowserStreamFrameMetadata = z.infer<typeof hostedBrowserStreamFrameMetadataSchema>;
 export type HostedBrowserStreamFrame = HostedBrowserStreamFrameMetadata & { data: Uint8Array };
-export type HostedBrowserStreamControl = Exclude<HostedBrowserRequest, { action: 'frame' | 'close' }>;
+export const HOSTED_BROWSER_STREAM_MAX_TEXT_CHARS = 1024;
+const editingKeys = new Set([
+    'Enter',
+    'Tab',
+    'Escape',
+    'Backspace',
+    'Delete',
+    'ArrowLeft',
+    'ArrowRight',
+    'ArrowUp',
+    'ArrowDown',
+    'Home',
+    'End',
+]);
+const inputControlSchema = z.union([
+    z.strictObject({
+        action: z.literal('type'),
+        sessionId: hostedBrowserSessionIdSchema,
+        text: z.string().max(HOSTED_BROWSER_STREAM_MAX_TEXT_CHARS),
+    }),
+    z.strictObject({
+        action: z.literal('key'),
+        sessionId: hostedBrowserSessionIdSchema,
+        key: z
+            .string()
+            .max(64)
+            .refine(key => {
+                const parts = key.split('+');
+                return (
+                    editingKeys.has(parts.pop() ?? '') &&
+                    parts.every(modifier =>
+                        ['alt', 'ctrl', 'control', 'meta', 'cmd', 'shift'].includes(modifier.toLowerCase())
+                    ) &&
+                    browserActionSchema.safeParse({ type: 'key', ref: null, key }).success
+                );
+            }),
+    }),
+]);
+export type HostedBrowserStreamControl =
+    | Exclude<HostedBrowserRequest, { action: 'frame' | 'close' }>
+    | z.infer<typeof inputControlSchema>;
 
-/** Keep the HTTP action contract, but a viewer cannot launch a second frame read or close the tab. */
+/** Version 1 adds bounded focused input; the legacy HTTP contract stays unchanged. */
 export const hostedBrowserStreamControlSchema = z.custom<HostedBrowserStreamControl>(value => {
     const result = hostedBrowserRequestSchema.safeParse(value);
-    return result.success && result.data.action !== 'frame' && result.data.action !== 'close';
+    return (
+        (result.success && result.data.action !== 'frame' && result.data.action !== 'close') ||
+        inputControlSchema.safeParse(value).success
+    );
 });
 
 export const hostedBrowserStreamClientMessageSchema = z.discriminatedUnion('type', [

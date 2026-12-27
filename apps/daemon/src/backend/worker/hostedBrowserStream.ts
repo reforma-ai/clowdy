@@ -150,7 +150,7 @@ export function hostedBrowserStreamResponse(
                         let status: 'ok' | 'conflict' | 'invalid' | 'unavailable' = 'ok';
                         try {
                             if (
-                                (message.action.action === 'click' || message.action.action === 'scroll') &&
+                                ['click', 'scroll', 'type', 'key'].includes(message.action.action) &&
                                 message.revision !== displayedRevision
                             ) {
                                 status = 'conflict';

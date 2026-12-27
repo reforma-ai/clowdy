@@ -2,6 +2,7 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { Readable, Writable } from 'node:stream';
+import { insertBrowserText, pressBrowserKey } from '@clowdy/lib/browserInput';
 import { BrowserSnapshot, observeBrowserPage } from '@clowdy/lib/browserObservation';
 import {
     BROWSER_CONTRACT_VERSION,
@@ -10,6 +11,7 @@ import {
     MAX_HOSTED_BROWSER_JPEG_LENGTH,
 } from '@clowdy/protocol';
 import { CLEAR_EMULATION, emulationCommands } from '@clowdy/protocol/browserEmulation';
+import { hostedBrowserStreamControlSchema } from '@clowdy/protocol/hostedBrowserStream';
 
 import { CommandError, conflict, unavailable } from '../errors';
 import { loadHostedBrowserFavicon } from './hosted-favicon';
@@ -294,6 +296,44 @@ export class HostedTab {
     #contextGeneration = randomUUID();
     #contextIdentity?: string;
     onManualInput?: () => void;
+    onUnsafeInput?: () => Promise<void>;
+    #inputUnsafe = false;
+
+    async agentInput(
+        action: Extract<BrowserAction, { type: 'type' | 'key' }>,
+        check: () => void,
+        permit?: BrowserContext
+    ): Promise<BrowserResult> {
+        if (action.ref !== null) throw unavailable('Browser input requires a focused target');
+        check();
+        const scope = await this.agentContext(check);
+        if (
+            !scope.complete ||
+            !permit ||
+            permit.generation !== scope.generation ||
+            JSON.stringify(permit.top) !== JSON.stringify(scope.top)
+        )
+            throw unavailable('Browser page scope changed or is unsupported');
+        const guard = () => {
+            check();
+            if (this.#inputUnsafe || this.pipe.stopped?.aborted || scope.generation !== this.#contextGeneration)
+                throw unavailable('Browser input target changed');
+        };
+        const host = {
+            // Key release is cleanup against this original session even after admission was revoked.
+            send: (method: string, params: object) => this.pipe.send(method, params, this.sessionId),
+            failClosed: async () => {
+                this.#inputUnsafe = true;
+                this.onManualInput?.();
+                if (this.onUnsafeInput) await this.onUnsafeInput();
+                else await this.pipe.close();
+            },
+        };
+        if (action.type === 'type') await insertBrowserText(host, action, guard);
+        else await pressBrowserKey(host, action, guard);
+        guard();
+        return this.agentOpened();
+    }
 
     /** Complete only for a stable, top-only web page; framed and opaque scopes stay diagnostic. */
     async agentContext(check: () => void): Promise<BrowserContext> {
@@ -505,7 +545,8 @@ export class HostedTab {
     act(request: HostedBrowserControl, ready?: () => HostedBrowserCrop | undefined): Promise<void> {
         const run = this.#tail.then(async () => {
             const crop = ready?.();
-            if (['open', 'back', 'forward', 'reload', 'click', 'scroll'].includes(request.action))
+            if (request.action === 'type' || request.action === 'key') hostedBrowserStreamControlSchema.parse(request);
+            if (['open', 'back', 'forward', 'reload', 'click', 'scroll', 'type', 'key'].includes(request.action))
                 this.onManualInput?.();
             try {
                 if (request.action === 'open') await this.navigate(request.url);
@@ -515,6 +556,22 @@ export class HostedTab {
                 // Chromium refused the command, so no navigation started. A page that fails to load still commits.
                 if (error instanceof BrowserProtocolError) this.#navigating = false;
                 throw error;
+            }
+            if (request.action === 'type' || request.action === 'key') {
+                if (!ready || !crop) throw conflict('Browser input needs a displayed frame');
+                const check = () => {
+                    ready();
+                    if (this.#inputUnsafe || this.pipe.stopped?.aborted)
+                        throw unavailable('Browser input target changed');
+                };
+                const permit = await this.agentContext(check);
+                await this.agentInput(
+                    request.action === 'type'
+                        ? { type: 'type', ref: null, text: request.text }
+                        : { type: 'key', ref: null, key: request.key },
+                    check,
+                    permit
+                );
             }
             if (request.action === 'viewport') await this.viewport(request.viewport, request.autoSize);
             if (request.action === 'click' || request.action === 'scroll') await this.input(request, crop);
@@ -680,7 +737,7 @@ export class HostedTab {
         try {
             await this.act(request, () => {
                 admit();
-                if (request.action !== 'click' && request.action !== 'scroll') return;
+                if (!['click', 'scroll', 'type', 'key'].includes(request.action)) return;
                 if (this.#navigating || !this.#shown || revision !== this.#revision)
                     throw conflict('The browser page changed since this frame');
                 return this.#shown;
@@ -1001,6 +1058,18 @@ export class HostedBrowser {
                         check();
                         probe = { leaseId: message.leaseId, context: result };
                         broker.reply(connection, message.leaseId, message.actionId, { ...result, complete: false });
+                    } else if (action.type === 'type' || action.type === 'key') {
+                        const result = await tab.agentInput(
+                            action,
+                            () => {
+                                check();
+                                if (!broker.canAct(owner, message.leaseId))
+                                    throw unavailable('Browser attachment ended');
+                            },
+                            probe?.leaseId === message.leaseId ? probe.context : undefined
+                        );
+                        check();
+                        broker.reply(connection, message.leaseId, message.actionId, result);
                     } else if (action.type === 'observe') {
                         const result = await tab.agentObservation(
                             action,
@@ -1035,7 +1104,7 @@ export class HostedBrowser {
             const opened = await broker.openAttached(owner, projectId, tab.agentOpened().url, signal, connection, {
                 type: 'hello',
                 version: BROWSER_CONTRACT_VERSION,
-                actions: ['open', 'observe', 'context'],
+                actions: ['open', 'observe', 'context', 'type', 'key'],
             });
             return { ...opened, release };
         } catch (error) {
@@ -1083,12 +1152,14 @@ export class HostedBrowser {
                             reason: HOSTED_BROWSER_NOT_INSTALLED,
                         });
                     }
-                    return launch(executable, this.options.useSystemUser === true, lifetime.signal, () => {
+                    const tab = await launch(executable, this.options.useSystemUser === true, lifetime.signal, () => {
                         if (this.#sessions.get(key) !== fresh) return;
                         this.#sessions.delete(key);
                         clearTimeout(fresh.idle);
                         fresh.lifetime.abort();
                     });
+                    tab.onUnsafeInput = () => this.#retire(key, fresh);
+                    return tab;
                 }),
             };
             this.#sessions.set(key, fresh);

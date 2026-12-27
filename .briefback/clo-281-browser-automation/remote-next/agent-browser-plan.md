@@ -29,6 +29,8 @@ The [hosted REPL slice](clo-1020-repl-report.md) now adopts an explicit hosted g
 
 The [shared input slice](clo-1020-input-report.md) moves key mapping and input acknowledgments into `@clowdy/lib/browserInput`. Desktop uses them through its existing input adapter. The new focused-document text and key primitives can use the hosted tab's original debugging session once its adapter supplies revocation and unsafe-input cleanup. Real Electron and Chromium checks verified Unicode text entry and Backspace. The hosted viewer still needs its keyboard integration.
 
+The [hosted runtime input slice](clo-1020-hosted-input-report.md) uses those primitives for granted agent actions and admitted manual stream input. The agent's approved document must still match, and manual input must match the displayed revision before taking control. Key release stays on the original session, and unsafe input acknowledgments retire the tab. The panel integration follows the stream contract documented there.
+
 - [ ] Exercise the same agent sequence in Electron and hosted Chromium, covering navigation, inspection, clicks, typing, screenshots and takeover in the tab the user sees.
 - [ ] Verify the hosted agent continues when the viewer hides or disconnects. Verify takeover stops input and late results in both hosts.
 - [ ] Confirm a host-specific primitive can report unsupported without adding a second tool or a parallel implementation of common commands.

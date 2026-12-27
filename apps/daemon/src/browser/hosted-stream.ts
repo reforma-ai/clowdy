@@ -1,6 +1,6 @@
 import { conflict, unavailable } from '../errors';
 
-import type { HostedBrowserReply, HostedBrowserRequest } from '@clowdy/protocol';
+import type { HostedBrowserReply } from '@clowdy/protocol';
 
 /** How long an unread frame may be replaced by newer ones before the capture pauses. */
 const STALLED_MS = 100;
@@ -33,7 +33,7 @@ export interface HostedBrowserCapture {
 }
 
 /** Actions of a live tab. `open` navigates it: a stream never launches a browser. */
-export type HostedBrowserControl = Exclude<HostedBrowserRequest, { action: 'frame' | 'close' }>;
+export type HostedBrowserControl = import('@clowdy/protocol/hostedBrowserStream').HostedBrowserStreamControl;
 
 /** A frame as Chromium sent it. It is decoded only when the consumer takes it. */
 export interface CapturedFrame {

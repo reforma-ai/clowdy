@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
+import { hostedBrowserRequestSchema } from './hostedBrowser';
 import {
     decodeHostedBrowserStreamClientMessage,
     decodeHostedBrowserStreamFrame,
@@ -73,4 +74,52 @@ describe('hosted browser stream wire', () => {
             )
         ).toBeNull();
     });
+});
+
+test.each([
+    { action: 'type', text: 'Привет 🦊' },
+    { action: 'type', text: 'a'.repeat(1024) },
+    { action: 'key', key: 'Control+Backspace' },
+    { action: 'key', key: 'ArrowLeft' },
+])('accepts bounded focused stream input $action', action => {
+    expect(
+        decodeHostedBrowserStreamClientMessage(
+            JSON.stringify({
+                type: 'control',
+                version: 1,
+                id: 1,
+                revision: 0,
+                action: { ...action, sessionId: '11111111-1111-4111-8111-111111111111' },
+            })
+        )?.type
+    ).toBe('control');
+});
+
+test.each([
+    { action: 'type', text: 'a'.repeat(1025) },
+    { action: 'key', key: 'F13' },
+    { action: 'key', key: 'a' },
+    { action: 'key', key: 'super+Enter' },
+    { action: 'type', text: 'allowed', ref: 1 },
+])('rejects invalid or unresolved focused input $action', action => {
+    expect(
+        decodeHostedBrowserStreamClientMessage(
+            JSON.stringify({
+                type: 'control',
+                version: 1,
+                id: 1,
+                revision: 0,
+                action: { ...action, sessionId: '11111111-1111-4111-8111-111111111111' },
+            })
+        )
+    ).toBeNull();
+});
+
+test.each([
+    { action: 'type', text: 'Hello' },
+    { action: 'key', key: 'Enter' },
+])('keeps keyboard controls outside legacy HTTP', action => {
+    expect(
+        hostedBrowserRequestSchema.safeParse({ ...action, sessionId: '11111111-1111-4111-8111-111111111111' }).success
+    ).toBe(false);
 });

@@ -219,3 +219,32 @@ test('entry point enforces owner, project existence and browser settings before 
         await h.stop();
     }
 });
+
+test.each(['type', 'key'] as const)('rejects stale %s controls before forwarding to the tab', async action => {
+    const f = fixture();
+    try {
+        f.offer(1);
+        await f.output.next();
+        f.ack(1);
+        f.send({
+            type: 'control',
+            version: 1,
+            id: 1,
+            revision: 99,
+            action: { action, sessionId, ...(action === 'type' ? { text: 'Привет 🦊' } : { key: 'Backspace' }) },
+        });
+        expect(JSON.parse((await f.output.next()).value as string)).toMatchObject({ id: 1, status: 'conflict' });
+        expect(f.actions).toEqual([]);
+        f.send({
+            type: 'control',
+            version: 1,
+            id: 2,
+            revision: 0,
+            action: { action, sessionId, ...(action === 'type' ? { text: 'Привет 🦊' } : { key: 'Backspace' }) },
+        });
+        expect(JSON.parse((await f.output.next()).value as string)).toMatchObject({ id: 2, status: 'ok' });
+        expect(f.actions).toEqual([action]);
+    } finally {
+        f.stop();
+    }
+});
