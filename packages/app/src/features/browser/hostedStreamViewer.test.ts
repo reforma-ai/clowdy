@@ -17,7 +17,7 @@ const frame = {
     crop: { x: 0, y: 0, width: 800, height: 600 },
 };
 afterEach(() => vi.restoreAllMocks());
-function fixture() {
+function fixture(keyboard = false) {
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:fixture');
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     let handlers!: HostedBrowserStreamHandlers;
@@ -26,7 +26,9 @@ function fixture() {
         control: vi.fn((_action: HostedBrowserStreamControl, _revision: number) => true),
         close: vi.fn(),
     };
-    const request = vi.fn(async (_project: string, _action: HostedBrowserRequest) => ({}));
+    const request = vi.fn(async (_project: string, _action: HostedBrowserRequest) =>
+        keyboard ? { keyboard: true as const } : {}
+    );
     const attach = vi.fn((_project: string, _session: string, current: HostedBrowserStreamHandlers) => {
         handlers = current;
         return connection;
@@ -38,9 +40,22 @@ function fixture() {
     } as unknown as Transport;
     const show = vi.fn();
     const fail = vi.fn();
-    const viewer = createHostedStreamViewer(transport, 'prj_fixture', '0|fixture', show, fail);
+    const support = vi.fn();
+    const disarm = vi.fn();
+    const viewer = createHostedStreamViewer(
+        transport,
+        'prj_fixture',
+        '0|fixture',
+        show,
+        fail,
+        () => {},
+        support,
+        disarm
+    );
     return {
         viewer,
+        support,
+        disarm,
         transport,
         connection,
         request,
@@ -176,5 +191,126 @@ it('keeps mobile emulation during panel resize and restores measured Auto size e
         viewport: null,
         autoSize: { width: 320, height: 602 },
     });
+    f.viewer.close();
+});
+
+it('never sends keyboard controls without a fresh positive open marker', async () => {
+    const f = fixture();
+    f.viewer.send({ action: 'open', url: frame.url });
+    await Promise.resolve();
+    f.frame();
+    f.viewer.rendered('blob:fixture');
+    expect(f.viewer.keyboard({ action: 'type', text: 'No probe' })).toBe(false);
+    expect(f.connection.control).not.toHaveBeenCalled();
+    f.viewer.close();
+});
+it('keeps fast Unicode typing and editing in order independently of frame acknowledgements', async () => {
+    const f = fixture(true);
+    f.viewer.send({ action: 'open', url: frame.url });
+    await Promise.resolve();
+    f.frame();
+    f.viewer.rendered('blob:fixture');
+    f.viewer.send({ action: 'click', x: 0.5, y: 0.5 });
+    f.viewer.keyboard({ action: 'type', text: 'Hello 世界🙂' });
+    f.viewer.keyboard({ action: 'key', key: 'Backspace' });
+    f.viewer.keyboard({ action: 'type', text: '!' });
+    f.handlers().onFrame({ ...frame, sequence: 2 });
+    f.viewer.rendered('blob:fixture');
+    expect(f.connection.acknowledge.mock.calls).toEqual([[1], [2]]);
+    f.result();
+    f.result();
+    f.result();
+    f.result();
+    expect(f.connection.control.mock.calls.map(([action]) => ({ ...action, sessionId: undefined }))).toEqual([
+        { action: 'click', sessionId: undefined, x: 0.5, y: 0.5 },
+        { action: 'type', sessionId: undefined, text: 'Hello 世界🙂' },
+        { action: 'key', sessionId: undefined, key: 'Backspace' },
+        { action: 'type', sessionId: undefined, text: '!' },
+    ]);
+    f.viewer.close();
+});
+it('retires typing on stale revision and never retries an ambiguous input result', async () => {
+    const f = fixture(true);
+    f.viewer.send({ action: 'open', url: frame.url });
+    await Promise.resolve();
+    f.frame();
+    f.viewer.rendered('blob:fixture');
+    f.viewer.keyboard({ action: 'type', text: 'first' });
+    f.viewer.keyboard({ action: 'type', text: 'queued' });
+    f.handlers().onFrame({ ...frame, sequence: 2, revision: 1 });
+    f.viewer.rendered('blob:fixture');
+    f.result();
+    expect(f.connection.control).toHaveBeenCalledTimes(1);
+    f.viewer.keyboard({ action: 'type', text: 'ambiguous' });
+    f.viewer.keyboard({ action: 'type', text: 'never replay' });
+    f.handlers().onControlResult?.({ type: 'control-result', version: 1, id: 2, status: 'conflict' });
+    expect(f.viewer.keyboard({ action: 'type', text: 'retry' })).toBe(false);
+    expect(f.connection.control).toHaveBeenCalledTimes(2);
+    expect(f.disarm).toHaveBeenCalledOnce();
+    expect(f.support).toHaveBeenLastCalledWith(true);
+    f.viewer.send({ action: 'click', x: 0.25, y: 0.5 });
+    expect(f.viewer.keyboard({ action: 'type', text: 'fresh' })).toBe(true);
+    f.result();
+    f.result();
+    expect(
+        f.connection.control.mock.calls.map(([action]) => (action.action === 'type' ? action.text : action.action))
+    ).toEqual(['first', 'ambiguous', 'click', 'fresh']);
+    f.viewer.close();
+});
+it('bounds delayed keyboard text without splitting Unicode surrogate pairs', async () => {
+    const f = fixture(true);
+    f.viewer.send({ action: 'open', url: frame.url });
+    await Promise.resolve();
+    f.frame();
+    f.viewer.rendered('blob:fixture');
+    expect(f.viewer.keyboard({ action: 'type', text: '🙂'.repeat(600) })).toBe(true);
+    expect(f.connection.control.mock.calls[0][0]).toMatchObject({ text: '🙂'.repeat(512) });
+    f.result();
+    expect(f.connection.control.mock.calls[1][0]).toMatchObject({ text: '🙂'.repeat(88) });
+    expect(f.viewer.keyboard({ action: 'type', text: 'discard queued text' })).toBe(true);
+    expect(f.viewer.keyboard({ action: 'type', text: 'x'.repeat(9000) })).toBe(false);
+    f.result();
+    expect(f.connection.control).toHaveBeenCalledTimes(2);
+    expect(f.viewer.keyboard({ action: 'type', text: 'before click' })).toBe(false);
+    expect(f.support).toHaveBeenLastCalledWith(true);
+    expect(f.disarm).toHaveBeenCalledOnce();
+    f.viewer.send({ action: 'click', x: 0.5, y: 0.5 });
+    expect(f.viewer.keyboard({ action: 'type', text: 'after overflow' })).toBe(true);
+    f.result();
+    f.result();
+    expect(
+        f.connection.control.mock.calls
+            .slice(2)
+            .map(([action]) => (action.action === 'type' ? action.text : action.action))
+    ).toEqual(['click', 'after overflow']);
+    f.viewer.close();
+});
+
+it('orders focus clicks with typing and admits typing while a same-revision image decodes', async () => {
+    const f = fixture(true);
+    f.viewer.send({ action: 'open', url: frame.url });
+    await Promise.resolve();
+    f.frame();
+    f.viewer.rendered('blob:fixture');
+    f.viewer.keyboard({ action: 'type', text: 'old field' });
+    f.viewer.send({ action: 'click', x: 0.25, y: 0.75 });
+    f.handlers().onFrame({ ...frame, sequence: 2 });
+    expect(f.viewer.keyboard({ action: 'type', text: 'new field' })).toBe(true);
+    f.viewer.send({ action: 'click', x: 0.5, y: 0.5 });
+    f.viewer.keyboard({ action: 'key', key: 'Backspace' });
+    f.result();
+    f.result();
+    f.result();
+    f.result();
+    f.result();
+    expect(f.connection.control.mock.calls.map(([action]) => action.action)).toEqual([
+        'type',
+        'click',
+        'type',
+        'click',
+        'key',
+    ]);
+    f.viewer.rendered('blob:fixture');
+    expect(f.connection.acknowledge.mock.calls).toEqual([[1], [2]]);
     f.viewer.close();
 });

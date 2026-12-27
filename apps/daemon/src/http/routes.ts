@@ -539,7 +539,12 @@ export function createRoutes(context: RouteContext): Route[] {
                 }
                 if (!services.hostedBrowser) throw unavailable('Browser preview is unavailable on this device');
                 const result = await services.hostedBrowser.request(actorOf(request), id, action, request.signal);
-                return Response.json(result, { headers: { 'cache-control': 'no-store' } });
+                return Response.json(
+                    action.action === 'open' && _url.searchParams.get('stream') === '1'
+                        ? { ...result, keyboard: true }
+                        : result,
+                    { headers: { 'cache-control': 'no-store' } }
+                );
             },
         },
         {

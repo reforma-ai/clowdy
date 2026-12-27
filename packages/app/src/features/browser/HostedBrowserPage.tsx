@@ -25,7 +25,7 @@ import type { HostedBrowserReply, HostedBrowserRequest, ProjectId } from '@clowd
 import type { Transport } from '../../daemon/transport';
 import type { Place } from '../sidePanel/currentPlace';
 
-type Frame = NonNullable<HostedBrowserReply['frame']> & { src?: string; favicon?: string };
+type Frame = NonNullable<HostedBrowserReply['frame']> & { src?: string; favicon?: string; revision?: number };
 type PreviewRequest = NonNullable<Transport['hostedBrowser']>;
 type PageAction = Exclude<HostedBrowserRequest['action'], 'close'>;
 type Action = { [K in PageAction]: Omit<Extract<HostedBrowserRequest, { action: K }>, 'sessionId'> }[PageAction];
@@ -166,6 +166,7 @@ function HostedBrowserViewer({
 }: PageProps & { request?: PreviewRequest; closePage: () => void; scope: string }) {
     const viewer = useRef<{
         send: (action: Action) => void;
+        keyboard?: (action: { action: 'type'; text: string } | { action: 'key'; key: string }) => boolean;
         close: () => void;
         detach?: () => void;
         resize?: (size: { width: number; height: number }) => void;
@@ -174,6 +175,11 @@ function HostedBrowserViewer({
     } | null>(null);
     const streaming = transport.capabilities?.hostedBrowserStream === true && !!transport.openHostedBrowserStream;
     const addressInput = useRef<HTMLInputElement>(null);
+    const pageInput = useRef<HTMLTextAreaElement>(null);
+    const composing = useRef(false);
+    const keyboardArmed = useRef(false);
+    const composed = useRef<string | undefined>(undefined);
+    const [keyboardSupported, setKeyboardSupported] = useState(false);
     const pageArea = useRef<HTMLDivElement>(null);
     const areaRef = useRef(HOSTED_BROWSER_AUTO_SIZE);
     const [area, setArea] = useState(HOSTED_BROWSER_AUTO_SIZE);
@@ -206,6 +212,32 @@ function HostedBrowserViewer({
     );
     const [draft, setDraft] = useState<string | null>(null);
     const [frame, setFrame] = useState<Frame | null>(null);
+    useEffect(() => {
+        pageInput.current?.blur();
+    }, [frame?.revision]);
+    useEffect(() => {
+        const input = pageInput.current;
+        if (!input || !keyboardSupported) return;
+        const start = () => {
+            if (keyboardArmed.current && document.activeElement === input) composing.current = true;
+        };
+        const end = (event: CompositionEvent) => {
+            if (!keyboardArmed.current || document.activeElement !== input) return;
+            composing.current = false;
+            composed.current = event.data;
+            setTimeout(() => {
+                composed.current = undefined;
+            }, 0);
+            if (event.data) viewer.current?.keyboard?.({ action: 'type', text: event.data });
+            input.value = '';
+        };
+        input.addEventListener('compositionstart', start);
+        input.addEventListener('compositionend', end);
+        return () => {
+            input.removeEventListener('compositionstart', start);
+            input.removeEventListener('compositionend', end);
+        };
+    }, [!!frame, keyboardSupported]);
     const history = browserHistory(transport, `hosted:${transport.hostedBrowserGeneration ?? 0}:${projectId}`);
     const recent = useRecentPages(history);
     const [loading, setLoading] = useState(false);
@@ -278,7 +310,15 @@ function HostedBrowserViewer({
                       scope,
                       frame => show({ ...frame, jpeg: '' }),
                       fail,
-                      () => setLoading(false)
+                      () => setLoading(false),
+                      setKeyboardSupported,
+                      () => {
+                          keyboardArmed.current = false;
+                          composing.current = false;
+                          composed.current = undefined;
+                          if (pageInput.current) pageInput.current.value = '';
+                          pageInput.current?.blur();
+                      }
                   );
               }
             : createViewer;
@@ -424,6 +464,61 @@ function HostedBrowserViewer({
                 {loading && !frame && <PanelLoadingState />}
                 {frame && (
                     <div className={styles.hostedViewport}>
+                        <textarea
+                            ref={pageInput}
+                            data-hosted-page-input=""
+                            aria-label={m.desktop_connections_browser_preview()}
+                            disabled={!keyboardSupported || loading}
+                            aria-disabled={!keyboardSupported || loading}
+                            tabIndex={-1}
+                            autoComplete="off"
+                            autoCapitalize="off"
+                            spellCheck={false}
+                            style={{ position: 'absolute', opacity: 0, width: 1, height: 1, pointerEvents: 'none' }}
+                            onBlur={event => {
+                                keyboardArmed.current = false;
+                                composing.current = false;
+                                composed.current = undefined;
+                                event.currentTarget.value = '';
+                            }}
+                            onInput={event => {
+                                if (!keyboardArmed.current || document.activeElement !== event.currentTarget) {
+                                    event.currentTarget.value = '';
+                                    return;
+                                }
+                                if (composing.current || (event.nativeEvent as InputEvent).isComposing) return;
+                                const text = event.currentTarget.value;
+                                event.currentTarget.value = '';
+                                if (text && text !== composed.current)
+                                    viewer.current?.keyboard?.({ action: 'type', text });
+                                composed.current = undefined;
+                            }}
+                            onKeyDown={event => {
+                                if (!keyboardArmed.current || document.activeElement !== event.currentTarget) return;
+                                if (composing.current || event.nativeEvent.isComposing || event.metaKey || event.altKey)
+                                    return;
+                                if (
+                                    ![
+                                        'Enter',
+                                        'Tab',
+                                        'Escape',
+                                        'Backspace',
+                                        'Delete',
+                                        'ArrowLeft',
+                                        'ArrowRight',
+                                        'ArrowUp',
+                                        'ArrowDown',
+                                        'Home',
+                                        'End',
+                                    ].includes(event.key)
+                                )
+                                    return;
+                                event.preventDefault();
+                                event.stopPropagation();
+                                const key = `${event.ctrlKey ? 'Control+' : ''}${event.shiftKey ? 'Shift+' : ''}${event.key}`;
+                                viewer.current?.keyboard?.({ action: 'key', key });
+                            }}
+                        />
                         <img
                             className={styles.hostedFrame}
                             style={
@@ -441,7 +536,13 @@ function HostedBrowserViewer({
                             onClick={event => {
                                 if (loading || event.button !== 0) return;
                                 const point = positionInFrame(event.currentTarget, event.clientX, event.clientY);
-                                if (point) viewer.current?.send({ action: 'click', ...point });
+                                if (point) {
+                                    if (keyboardSupported) {
+                                        pageInput.current?.focus({ preventScroll: true });
+                                        keyboardArmed.current = true;
+                                    }
+                                    viewer.current?.send({ action: 'click', ...point });
+                                }
                             }}
                             onWheel={event => {
                                 if (loading) return;

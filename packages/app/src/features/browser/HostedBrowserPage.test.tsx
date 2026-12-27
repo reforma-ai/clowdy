@@ -639,3 +639,103 @@ it('does not retain an icon across reattach or accept an old stream icon after s
     act(() => first.connections[1]!.onFrame(first.frame(4, deviceFavicon)));
     expect(container.querySelector('img[alt=""]')?.getAttribute('src')).toBe(deviceFavicon);
 });
+
+it('captures Unicode, composition and editing only after explicit hosted-page interaction', async () => {
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:keyboard');
+    let handlers!: import('../../daemon/hostedBrowserStream').HostedBrowserStreamHandlers;
+    const connection = {
+        acknowledge: vi.fn(() => true),
+        control: vi.fn(
+            (_action: import('@clowdy/protocol/hostedBrowserStream').HostedBrowserStreamControl, _revision: number) =>
+                true
+        ),
+        close: vi.fn(),
+    };
+    const fixture: Transport = new FixtureTransport();
+    draw(
+        overrideTransport(fixture, {
+            capabilities: {
+                ...(fixture.capabilities ?? resolveChannelConfig({ isLocal: false }).capabilities),
+                hostedBrowserStream: true,
+            },
+            hostedBrowserGeneration: 0,
+            hostedBrowser: async () => ({ keyboard: true as const }),
+            openHostedBrowserStream: (_project, _session, current) => {
+                handlers = current;
+                return connection;
+            },
+        }),
+        'keyboard-device'
+    );
+    await enter('http://localhost:5173/');
+    act(() =>
+        handlers.onFrame({
+            sequence: 1,
+            revision: 0,
+            format: 'jpeg',
+            data: new Uint8Array([255, 216]),
+            url: 'http://localhost:5173/',
+            controls: { canGoBack: false, canGoForward: false, viewport: null },
+            crop: { x: 0, y: 0, width: 800, height: 600 },
+        })
+    );
+    const image = container.querySelector<HTMLImageElement>('img')!;
+    const editor = container.querySelector<HTMLTextAreaElement>('[data-hosted-page-input]')!;
+    vi.spyOn(image, 'currentSrc', 'get').mockReturnValue('blob:keyboard');
+    vi.spyOn(image, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 600));
+    act(() => image.dispatchEvent(new Event('load')));
+    expect(editor.disabled).toBe(false);
+    act(() => {
+        editor.value = 'unfocused';
+        editor.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    });
+    expect(connection.control).not.toHaveBeenCalled();
+    act(() => image.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 100, clientY: 100 })));
+    expect(document.activeElement).toBe(editor);
+    act(() => handlers.onControlResult?.({ type: 'control-result', version: 1, id: 1, status: 'ok' }));
+    act(() => {
+        editor.value = 'Hello🙂';
+        editor.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    });
+    act(() => handlers.onControlResult?.({ type: 'control-result', version: 1, id: 2, status: 'ok' }));
+    act(() => {
+        editor.dispatchEvent(new Event('compositionstart', { bubbles: true }));
+        editor.value = '世界';
+        editor.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }));
+        editor.dispatchEvent(Object.assign(new Event('compositionend', { bubbles: true }), { data: '世界' }));
+    });
+    act(() => handlers.onControlResult?.({ type: 'control-result', version: 1, id: 3, status: 'ok' }));
+    act(() => editor.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Backspace' })));
+    expect(connection.control.mock.calls.map(call => call[0])).toEqual([
+        expect.objectContaining({ action: 'click' }),
+        expect.objectContaining({ action: 'type', text: 'Hello🙂' }),
+        expect.objectContaining({ action: 'type', text: '世界' }),
+        expect.objectContaining({ action: 'key', key: 'Backspace' }),
+    ]);
+    act(() => {
+        editor.value = 'discard queued';
+        editor.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    });
+    act(() => handlers.onControlResult?.({ type: 'control-result', version: 1, id: 4, status: 'conflict' }));
+    expect(document.activeElement).not.toBe(editor);
+    expect(editor.disabled).toBe(false);
+    act(() => {
+        editor.value = 'not armed';
+        editor.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    });
+    act(() => image.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 100, clientY: 100 })));
+    expect(document.activeElement).toBe(editor);
+    act(() => {
+        editor.value = 'fresh input';
+        editor.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    });
+    act(() => handlers.onControlResult?.({ type: 'control-result', version: 1, id: 5, status: 'ok' }));
+    expect(connection.control.mock.calls.slice(4).map(call => call[0])).toEqual([
+        expect.objectContaining({ action: 'click' }),
+        expect.objectContaining({ action: 'type', text: 'fresh input' }),
+    ]);
+    await typeAddress('address stays local');
+    expect(document.activeElement).toBe(container.querySelector('input'));
+    expect(connection.control).toHaveBeenCalledTimes(6);
+});
