@@ -22,12 +22,19 @@ const scripts = {
 };
 
 function fetch(request, server) {
-    const { pathname } = new URL(request.url);
+    const { pathname, searchParams } = new URL(request.url);
     if (marker === 'egress') return new Response(server.requestIP(request)?.address);
     if (pathname === '/socket' && server.upgrade(request)) return;
     if (pathname === '/proxy-header') return new Response(String(request.headers.has('proxy-authorization')));
     if (pathname === '/echo') return request.text().then(body => new Response(body));
     const headers = { 'cache-control': 'no-store', 'content-type': 'text/plain' };
+    if (pathname === '/dns-hint') {
+        const host = searchParams.get('host');
+        if (!/^(header|child)-[0-9a-f-]+\.invalid$/.test(host ?? '')) return new Response(null, { status: 400 });
+        return new Response('<!doctype html><title>DNS hint fixture</title>', {
+            headers: { ...headers, 'content-type': 'text/html', link: `<https://${host}>; rel=dns-prefetch` },
+        });
+    }
     if (Object.hasOwn(scripts, pathname)) {
         return new Response(scripts[pathname], { headers: { ...headers, 'content-type': 'application/javascript' } });
     }

@@ -9,7 +9,7 @@ const { app, BrowserWindow, session } = require('electron');
 
 const root = process.env.CLO932_DIR;
 assert(root && path.isAbsolute(root));
-const { BrowserViews, installBrowserPermissions } = require(path.join(root, 'views.cjs'));
+const { BrowserViews, disableSpeculativeDns, installBrowserPermissions } = require(path.join(root, 'views.cjs'));
 const { BrowserAgent } = require(path.join(root, 'agent.cjs'));
 const { openSshBrowserProxy } = require(path.join(root, 'proxy.cjs'));
 const name = process.env.CLO932_NAME;
@@ -19,6 +19,8 @@ const origin = `http://localhost:${port}`;
 const page = `${origin}/page`;
 
 app.setPath('userData', path.join(root, 'profile'));
+app.commandLine.appendSwitch('site-per-process');
+disableSpeculativeDns(app.commandLine);
 app.on('window-all-closed', () => {});
 setTimeout(() => {
     console.error('Electron fixture timed out');
@@ -99,18 +101,58 @@ async function daemonMarker(label) {
     return response.text();
 }
 
-async function checkDnsPrefetch(localTab, remoteTab) {
+function insertDnsHint(target, name) {
+    const hints = `<meta http-equiv="x-dns-prefetch-control" content="on"><link rel="dns-prefetch" href="//${name}">`;
+    return target.executeJavaScript(`document.head.insertAdjacentHTML('beforeend', ${JSON.stringify(hints)})`);
+}
+
+async function checkDnsPrefetch(localTab, views) {
+    const remoteTab = openTab(views);
+    await remoteTab.loadURL(page);
     const netLog = remoteTab.session.netLog;
     const file = path.join(root, 'dns-netlog.json');
     const nonce = randomUUID();
+    const ordinary = `ordinary-${nonce}.invalid`;
     const direct = `direct-${nonce}.invalid`;
     const remote = `remote-${nonce}.invalid`;
+    const frame = `frame-${nonce}.invalid`;
+    const header = `header-${nonce}.invalid`;
+    const child = `child-${nonce}.invalid`;
+    const frameUrl = `http://remote-a.test:${port}/dns-hint?host=${header}`;
+    const childUrl = `http://remote-a.test:${port}/dns-hint?host=${child}`;
     await netLog.startLogging(file);
     try {
-        for (const [tab, name] of [[localTab, direct], [remoteTab, remote]]) {
-            const hints = `<meta http-equiv="x-dns-prefetch-control" content="on"><link rel="dns-prefetch" href="//${name}">`;
-            await execute(tab, `document.head.insertAdjacentHTML('beforeend', ${JSON.stringify(hints)})`);
-        }
+        await localTab.session.resolveHost(ordinary, { queryType: 'A', source: 'dns' }).catch(() => undefined);
+        await insertDnsHint(localTab, direct);
+        await insertDnsHint(remoteTab, remote);
+        await execute(remoteTab, `new Promise(resolve => {
+            const frame = document.createElement('iframe');
+            frame.onload = resolve;
+            frame.src = ${JSON.stringify(frameUrl)};
+            document.body.append(frame);
+        })`);
+        const childFrame = remoteTab.mainFrame.frames.find(frame => frame.url === frameUrl);
+        assert(childFrame, 'expected the cross-site frame');
+        assert.notEqual(childFrame.processId, remoteTab.mainFrame.processId);
+        assert.equal(await childFrame.executeJavaScript('document.title'), 'DNS hint fixture');
+        await insertDnsHint(childFrame, frame);
+
+        const childLoaded = new Promise(resolve => {
+            app.once('web-contents-created', (_event, contents) => {
+                contents.once('did-finish-load', () => resolve(contents));
+            });
+        });
+        await remoteTab.executeJavaScript(`(() => {
+            const link = document.createElement('a');
+            link.href = ${JSON.stringify(childUrl)};
+            link.target = '_blank';
+            document.body.append(link);
+            link.click();
+        })()`, true);
+        const childTab = await childLoaded;
+        assert.equal(childTab.session, remoteTab.session);
+        assert.equal(childTab.getTitle(), 'DNS hint fixture');
+        assert(views.state().tabs.some(tab => tab.url === childUrl), 'expected a native child tab');
         await new Promise(resolve => setTimeout(resolve, 2500));
     } finally {
         await netLog.stopLogging();
@@ -118,9 +160,9 @@ async function checkDnsPrefetch(localTab, remoteTab) {
     const log = JSON.parse(readFileSync(file, 'utf8'));
     const query = log.constants.logEventTypes.DNS_TRANSACTION_QUERY;
     const hasQuery = name => log.events.some(event => event.type === query && JSON.stringify(event.params ?? {}).includes(name));
-    assert(hasQuery(direct), 'DNS containment check is inconclusive: the Desktop control did not record a DNS query');
-    assert(!hasQuery(remote), 'The proxied page caused a Desktop DNS prefetch query');
-    console.log('PASS no Desktop DNS prefetch query for the proxied page');
+    assert(hasQuery(ordinary), 'the local session did not record an ordinary DNS lookup');
+    assert.deepEqual([direct, remote, frame, header, child].filter(hasQuery), [], 'a page caused a Desktop DNS prefetch query');
+    console.log('PASS no speculative DNS from local or routed pages, with ordinary Desktop DNS still active');
 }
 
 async function run() {
@@ -180,7 +222,7 @@ async function run() {
     assert.equal(await execute(aTab, 'document.querySelector("button").dataset.clicked'), 'yes');
     console.log('PASS remote A localhost and real BrowserAgent observe/click on the same native tab with the panel hidden');
 
-    if (process.env.CLOWDY_CHECK_BROWSER_DNS_PREFETCH === '1') await checkDnsPrefetch(localTab, aTab);
+    if (process.env.CLOWDY_CHECK_BROWSER_DNS_PREFETCH === '1') await checkDnsPrefetch(localTab, aViews);
 
     assert.deepEqual(await a.cookies.get({ url: origin, name: 'desktop_profile' }), []);
     await a.cookies.set({ url: origin, name: 'remote_profile', value: 'a' });
