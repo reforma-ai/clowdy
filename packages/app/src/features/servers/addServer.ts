@@ -84,7 +84,7 @@ export async function addServer(
         return refused('Couldn’t read or write the launch file');
     }
 
-    if (!(await openInFiles(root, projectId, place, file))) {
+    if (!(await openInFiles(root, projectId, place, file, { transport: bound }))) {
         toast.error({ title: failure, message: m.desktop_open_failed_path({ path: file }) });
 
         return refused(m.desktop_open_failed_path({ path: file }));

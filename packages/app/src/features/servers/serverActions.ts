@@ -236,12 +236,16 @@ export function whyNotOpen(
     return undefined;
 }
 
-export function whyNotOpenRemoteServer(server: ServerInfo): string | undefined {
+export function whyNotOpenRemoteServer(
+    server: ServerInfo,
+    destination: 'desktop' | 'device' = 'desktop'
+): string | undefined {
     if (!server.url) return m.desktop_workspace_this_server_has_no_address_text();
     const url = URL.parse(server.url);
     if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password)
         return m.desktop_workspace_this_link_can_t_be_used_text();
-    if (isLocalAddress(url.href)) return m.desktop_workspace_use_an_address_reachable_from_this_computer_text();
+    if (destination === 'desktop' && isLocalAddress(url.href))
+        return m.desktop_workspace_use_an_address_reachable_from_this_computer_text();
     if (server.kind === 'link')
         return server.status === 'invalid' ? m.desktop_workspace_this_link_can_t_be_used_text() : undefined;
     return server.status === 'running' || server.status === 'external'
@@ -338,7 +342,7 @@ export async function showServerOutput(context: ServerContext, server: ServerInf
     }
 
     terminals.select(session);
-    ui.setSidePanelPlace(place);
+    ui.setSidePanelPlace(place, context.transport && root.daemonIdForTransport(context.transport));
     ui.openSidePanelTab('terminal');
 
     return done;

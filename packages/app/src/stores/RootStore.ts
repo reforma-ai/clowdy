@@ -3026,6 +3026,8 @@ export class RootStore {
         if (!uiProjectId) return undefined;
         const bindings = this.projectBindings(uiProjectId);
         const ui = this.ui.forProject(uiProjectId);
+        const selectedDaemonId = ui.sidePanelPlace?.daemonId;
+        if (selectedDaemonId) return bindings.find(binding => binding.daemonId === selectedDaemonId);
         const selectedFolderId = ui.sidePanelPlace?.folder.id;
         if (selectedFolderId) {
             const byFolder = bindings.find(binding =>

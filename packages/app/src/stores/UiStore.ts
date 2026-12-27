@@ -442,7 +442,7 @@ export class ProjectUi {
     draftId: string | null = null;
     navigationVersion = 0;
     checkout: CheckoutSelection | null = null;
-    sidePanelPlace: Place | null = null;
+    sidePanelPlace: (Place & { daemonId?: string }) | null = null;
     sidePanelPlaceVersion = 0;
     chatId: ChatId | null = null;
     taskId: TaskId | null = null;
@@ -1804,8 +1804,8 @@ export class ProjectUi {
         this.browserPage = page;
     }
 
-    setSidePanelPlace(place: Place | null): void {
-        this.sidePanelPlace = place;
+    setSidePanelPlace(place: Place | null, daemonId?: string): void {
+        this.sidePanelPlace = place && daemonId ? { ...place, daemonId } : place;
     }
 
     /** The tab can be shown: every one can, but the Browser tab while the built-in browser is turned off, which has nothing behind it. */

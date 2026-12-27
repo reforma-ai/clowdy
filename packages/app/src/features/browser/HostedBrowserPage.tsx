@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { Input } from '@clowdy/components/Input';
-import { PanelLoadingState } from '@clowdy/components/Panel';
+import { PanelEmptyState, PanelLoadingState } from '@clowdy/components/Panel';
+import { AddTab, Tab, TabStrip } from '@clowdy/components/TabStrip';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { Refresh } from '@clowdy/icons/14';
@@ -10,11 +11,14 @@ import { browserAddress } from '../../bridge/browser';
 import { TransportError } from '../../daemon/transport';
 import { useWorkspaceBinding } from '../../stores/WorkspaceBinding';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
+import { BrowserFavicon } from './BrowserFavicon';
+import { BrowserServersCard } from './BrowserServers';
 import styles from './BrowserTab.module.css';
 import { onHostedBrowserLink } from './hostedBrowserLinks';
 
 import type { HostedBrowserReply, HostedBrowserRequest, ProjectId } from '@clowdy/protocol';
 import type { Transport } from '../../daemon/transport';
+import type { Place } from '../sidePanel/currentPlace';
 
 type Frame = NonNullable<HostedBrowserReply['frame']>;
 type PreviewRequest = NonNullable<Transport['hostedBrowser']>;
@@ -90,19 +94,33 @@ function positionInFrame(image: HTMLImageElement, x: number, y: number) {
     return { x: (x - bounds.left) / bounds.width, y: (y - bounds.top) / bounds.height };
 }
 
-type PageProps = { transport: Transport; projectId: ProjectId };
+type PageProps = { transport: Transport; projectId: ProjectId; place?: Place };
 
 /** Switching the transport replaces the whole viewer even when the device and worktree ids stay the same. */
 export default function HostedBrowserPage(props: PageProps) {
     const request = props.transport.hostedBrowser;
-    const [source, setSource] = useState({ ...props, request, generation: 0 });
+    const { transport, projectId } = props;
+    const [source, setSource] = useState({ transport, projectId, request, generation: 0 });
     if (source.transport !== props.transport || source.projectId !== props.projectId || source.request !== request) {
-        setSource({ ...props, request, generation: source.generation + 1 });
+        setSource({ transport, projectId, request, generation: source.generation + 1 });
     }
-    return <HostedBrowserViewer key={source.generation} {...props} request={request} />;
+    return (
+        <HostedBrowserViewer
+            key={source.generation}
+            {...props}
+            request={request}
+            closePage={() => setSource(current => ({ ...current, generation: current.generation + 1 }))}
+        />
+    );
 }
 
-function HostedBrowserViewer({ transport, projectId, request }: PageProps & { request?: PreviewRequest }) {
+function HostedBrowserViewer({
+    transport,
+    projectId,
+    place,
+    request,
+    closePage,
+}: PageProps & { request?: PreviewRequest; closePage: () => void }) {
     const viewer = useRef<ReturnType<typeof createViewer> | null>(null);
     const addressInput = useRef<HTMLInputElement>(null);
     const [requested, setRequested] = useState('');
@@ -111,6 +129,8 @@ function HostedBrowserViewer({ transport, projectId, request }: PageProps & { re
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const address = draft ?? frame?.url ?? requested;
+    const pageUrl = frame?.url ?? requested;
+    const tabLabel = URL.parse(pageUrl)?.host || pageUrl;
     const binding = useWorkspaceBinding();
     const uiProjectId = binding?.uiProjectId;
     const daemonId = binding?.isLocal === false && binding.nativeProjectId === projectId ? binding.daemonId : undefined;
@@ -161,6 +181,36 @@ function HostedBrowserViewer({ transport, projectId, request }: PageProps & { re
 
     return (
         <div className={styles.root} data-browser-toast-anchor="">
+            <TabStrip
+                aria-label={m.desktop_connections_browser_tabs()}
+                end={
+                    <div className={styles.close}>
+                        <ClosePanelButton />
+                    </div>
+                }
+                afterTabs={
+                    !requested && (
+                        <AddTab
+                            label={m.desktop_connections_new_tab()}
+                            active
+                            showLabel
+                            onPress={() => addressInput.current?.focus()}
+                        />
+                    )
+                }
+            >
+                {requested && (
+                    <Tab
+                        active
+                        label={tabLabel}
+                        tooltip={pageUrl}
+                        icon={<BrowserFavicon />}
+                        closeLabel={m.desktop_connections_close_v0({ v0: tabLabel })}
+                        onSelect={() => addressInput.current?.focus()}
+                        onClose={closePage}
+                    />
+                )}
+            </TabStrip>
             <div className={styles.toolbar}>
                 <Button
                     variant="filling"
@@ -187,9 +237,15 @@ function HostedBrowserViewer({ transport, projectId, request }: PageProps & { re
                         onSubmit={() => open(address)}
                     />
                 </div>
-                <ClosePanelButton />
             </div>
             <div className={`${styles.page} ${styles.hostedPage}`}>
+                {request &&
+                    !requested &&
+                    (place ? (
+                        <BrowserServersCard coversPage={false} preview={{ projectId, place, open }} />
+                    ) : (
+                        <PanelEmptyState label={m.desktop_connections_enter_a_url_to_preview_your_app()} />
+                    ))}
                 {(!request || error) && (
                     <div className={styles.message} role="status">
                         {error ?? m.desktop_connections_couldn_t_open_a_browser_tab()}

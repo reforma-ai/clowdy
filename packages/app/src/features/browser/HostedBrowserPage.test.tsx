@@ -47,6 +47,31 @@ async function enter(address: string) {
     });
 }
 
+it('focuses the new tab address and returns to the start page when the remote tab is closed', async () => {
+    const page = { jpeg: 'YWJj', url: 'http://localhost:5173/' };
+    const request = vi.fn(async (_project: string, action: HostedBrowserRequest) =>
+        action.action === 'open' ? { frame: page } : {}
+    );
+    draw(overrideTransport(new FixtureTransport(), { hostedBrowser: request }), 'device-a');
+    const newTab = () => container.querySelector<HTMLButtonElement>('button[aria-label="New tab"]');
+    act(() => newTab()!.click());
+    expect(document.activeElement).toBe(container.querySelector('input'));
+    expect(request).not.toHaveBeenCalled();
+
+    await enter('localhost:5173');
+    expect(container.querySelector('[role="tab"]')?.textContent).toBe('localhost:5173');
+    const close = container.querySelector<HTMLButtonElement>('button[aria-label="Close localhost:5173"]')!;
+    await act(async () => close.click());
+
+    expect(request).toHaveBeenLastCalledWith(
+        'prj_site',
+        { action: 'close', sessionId: request.mock.calls[0]![1].sessionId },
+        undefined
+    );
+    expect(newTab()).not.toBeNull();
+    expect(container.querySelector('input')?.value).toBe('');
+});
+
 it('sends clicks in the page coordinates after the pending frame finishes', async () => {
     let finishFrame: (reply: HostedBrowserReply) => void = () => {};
     const page = { jpeg: 'YWJj', url: 'http://localhost:5173/' };

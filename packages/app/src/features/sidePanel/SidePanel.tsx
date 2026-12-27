@@ -43,6 +43,9 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
         ? panelPlaceTarget(root, spaceProject, ui)
         : { binding: undefined, activeProject: spaceProject };
     const { tab: chosen, noHalf, setSize } = useSidePanel();
+    const browserProject = binding?.state;
+    const browserPlace =
+        chosen === 'browser' && browserProject?.project.folders.length ? panelPlace(browserProject, ui) : undefined;
     const panelRef = useRef<HTMLElement>(null);
 
     useCloseTarget(panelRef, {
@@ -134,10 +137,11 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
                                         key={JSON.stringify([
                                             binding.daemonId,
                                             binding.project.id,
-                                            activeProject && placeKey(panelPlace(activeProject, ui)),
+                                            browserPlace && placeKey(browserPlace),
                                         ])}
                                         transport={binding.transport}
                                         projectId={binding.project.id}
+                                        place={browserPlace}
                                     />
                                 )}
                             </Suspense>

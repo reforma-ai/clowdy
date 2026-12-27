@@ -7,18 +7,22 @@ import { Settings } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { useEffect, useRef, useState } from 'react';
 
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useOptionalProjectState, useOptionalRootStore } from '../../stores/hooks';
 import { openInFiles } from '../files/openInFiles';
 import { CommandsEditTrigger } from '../servers/CommandsEditMenu';
 import { ServerGridItem, type ServerHandlers } from '../servers/ServerRow';
+import { whyNotOpenRemoteServer } from '../servers/serverActions';
 import { serverType } from '../servers/serverRows';
 import { SERVERS_STALE_NOTE } from '../servers/serversStore';
 import { type ServersView, useServers } from '../servers/useServers';
 import { currentPlace, type Place, placePath } from '../sidePanel/currentPlace';
 import styles from './BrowserServers.module.css';
 
+import type { ProjectId } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 import type { OpenMode } from '../servers/serverActions';
+import type { ServerRow } from '../servers/serversStore';
 
 /** The servers of the place the window works in (the open chat's folder or worktree), for a surface of the browser, and a way to open one of its launch files. Read it from inside an observer. */
 export interface BrowserServersView extends ServersView {
@@ -29,15 +33,19 @@ export interface BrowserServersView extends ServersView {
     folder: string;
 }
 
-export function useBrowserServers(): BrowserServersView {
+type ServerTarget = { projectId: ProjectId; place: Place };
+
+function useBrowserServers(target?: ServerTarget): BrowserServersView {
     const root = useOptionalRootStore();
+    const transport = usePlaceTransport();
     const project = useOptionalProjectState();
     const ui = project ? root?.projectUi(project.id) : root?.selectedProjectUi;
-    const place = project && ui ? currentPlace(project, ui) : undefined;
-    const view = useServers(project?.id, place);
+    const place = target?.place ?? (project && ui ? currentPlace(project, ui) : undefined);
+    const projectId = target?.projectId ?? project?.id;
+    const view = useServers(projectId, place);
     const openFile = async (file: string) => {
-        if (!root || !project || !place) return;
-        if (!(await openInFiles(root, project.id, place, file)))
+        if (!root || !projectId || !place) return;
+        if (!(await openInFiles(root, projectId, place, file, target && { transport })))
             toast.error({ message: m.desktop_connections_couldn_t_open_v0({ v0: file }) });
     };
 
@@ -77,11 +85,16 @@ function Hint({ children, action }: { children: ReactNode; action?: ReactNode })
 export function BrowserServersCard({
     mode = 'navigate',
     coversPage = true,
+    preview,
 }: {
     mode?: OpenMode;
     coversPage?: boolean;
+    preview?: ServerTarget & { open: (url: string) => void };
 }) {
-    const { explanation, servers, actions, place, openFile, folder } = useBrowserServers();
+    const { explanation, servers, actions, place, openFile, folder } = useBrowserServers(preview);
+    const rowActions = preview
+        ? { ...actions, whyNotOpen: (server: ServerRow['server']) => whyNotOpenRemoteServer(server, 'device') }
+        : actions;
     const [refusal, setRefusal] = useState<Refusal>();
     const mounted = useRef(true);
     const refused =
@@ -98,6 +111,11 @@ export function BrowserServersCard({
         };
     }, []);
 
+    const open = (row: ServerRow) => {
+        if (!preview) return actions.open(row.server, mode);
+        if (row.canOpen && row.server.url && rowActions.whyNotOpen(row.server) === undefined)
+            preview.open(row.server.url);
+    };
     const handlers: ServerHandlers = {
         start: row => {
             setRefusal(undefined);
@@ -115,11 +133,11 @@ export function BrowserServersCard({
                 // The row that started is a stale copy by now: the one that is running says where to go.
                 const started = servers?.rows.find(candidate => candidate.server.name === row.server.name);
 
-                if (started) await actions.open(started.server, mode);
+                if (started) await open(started);
             });
         },
         stop: row => void actions.stop(row.server),
-        open: row => void actions.open(row.server, mode),
+        open: row => void open(row),
         output: row => void actions.showOutput(row.server),
     };
 
@@ -175,7 +193,7 @@ export function BrowserServersCard({
                                     key={row.key}
                                     row={row}
                                     handlers={handlers}
-                                    actions={actions}
+                                    actions={rowActions}
                                     folder={folder}
                                     caption={
                                         refusal?.name === row.server.name && row.server.status === 'stopped'

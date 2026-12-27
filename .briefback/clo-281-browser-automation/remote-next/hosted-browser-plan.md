@@ -14,6 +14,8 @@ Verified at `8421ac2d9` on arm64 Linux with Chromium Headless Shell 156. The fiv
 
 Use the selected worktree's authenticated transport for the preview. Preserve the existing panel and its address control style. Request the next frame only after the previous request settles. Cancel outstanding reads and release the preview when the device changes or the viewer closes. A failed remote page reports its error in the Browser panel.
 
+Use the same new-tab strip and server and link card in the hosted viewer. Open entries in that viewer through the selected device, including its loopback addresses. Keep the selected device when the card opens server output or a launch file. Closing the hosted tab releases its session and returns to the new-tab page. The preview holds one tab.
+
 Verify navigation and input through the panel, including a change of device and the unavailable state. Start with the app's disposable test environment. Keep native local browsing on its existing path. Expand the preview after verifying this slice, including keyboard input, lower latency updates, and retained browser data.
 
 The hidden Electron visual check used the actual hosted viewer and HTTP transport connected to the disposable Linux daemon through a loopback relay. Entering the fixture URL displayed Linux loopback and clicking on the image generated one trusted click on the device and updated the image. This check does not use the deployed cloud or the user's live workspace.
