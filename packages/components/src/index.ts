@@ -48,6 +48,7 @@ export * from './Slot';
 export * from './SortableList';
 export * from './Spinner';
 export * from './SplitButton';
+export * from './SplitView';
 export * from './Switch';
 export * from './Table';
 export * from './TabStrip';

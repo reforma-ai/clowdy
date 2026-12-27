@@ -10,6 +10,7 @@ import { errorMessage } from '../errors';
 import { sendMessage } from './messages';
 
 import type {
+    AutopilotLevel,
     BackendTask,
     BackendTaskBoard,
     Chat,
@@ -20,8 +21,17 @@ import type {
 } from '@clowdy/protocol';
 import type { MessageDeps } from './messages';
 
-/** How many times in a row the daemon nudges a stopped orchestrator before it leaves the chat to the person. */
+/** How many times in a row the daemon nudges a stopped Copilot (`safe`) orchestrator. */
+export const SAFE_MAX_CONTINUES = 1;
+
+/** How many times in a row the daemon nudges a stopped full Autopilot (`full`) orchestrator before leaving it to the user. */
 export const MAX_CONTINUES = 3;
+
+export function maxContinuesForLevel(level: AutopilotLevel | undefined): number {
+    if (level === 'off') return 0;
+    if (level === 'safe') return SAFE_MAX_CONTINUES;
+    return MAX_CONTINUES;
+}
 
 /** A task linked to the chat, as the decision reads it. */
 export interface LinkedTask {
@@ -43,6 +53,8 @@ export interface ContinueInput {
     /** The chat's queue holds a message or is held: the queue decides what comes next. */
     queued: boolean;
     tasks: readonly LinkedTask[];
+    /** Active Autopilot level for the chat (`safe` caps at 1 continuation, `full` at 3). */
+    level?: AutopilotLevel;
     /** The nudges sent since the person last wrote or the tasks last changed. */
     sent: number;
 }
@@ -63,6 +75,7 @@ export function openWork(tasks: readonly LinkedTask[]): LinkedTask[] {
  */
 export function decideContinue(input: ContinueInput): ContinueDecision {
     const open = openWork(input.tasks);
+    const cap = maxContinuesForLevel(input.level);
 
     if (
         input.mode !== 'autopilot' ||
@@ -71,7 +84,7 @@ export function decideContinue(input: ContinueInput): ContinueDecision {
         input.status !== 'succeeded' ||
         input.threadsWorking ||
         input.queued ||
-        input.sent >= MAX_CONTINUES ||
+        input.sent >= cap ||
         open.length === 0
     ) {
         return { send: false };
@@ -307,6 +320,7 @@ export class Autopilot {
                 }) || countWorkflowRuns(store.db, { originChatId: chatId, states: ['queued', 'running'] }) > 0,
             queued: queueOf(chat).length > 0 || chat.queuePaused !== undefined,
             tasks,
+            level: this.deps.runs.policyOf(run).level,
             sent,
         });
 

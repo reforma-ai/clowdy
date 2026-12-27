@@ -186,8 +186,10 @@ describe('chats', () => {
         const { id } = h.openRepo();
         const { chat } = h.ok('chat.create', { projectId: id });
 
-        expect(chat).toMatchObject({ title: 'New chat', mode: 'default' });
+        expect(chat).toMatchObject({ title: 'New chat', mode: 'autopilot' });
+        expect(chat.autopilotPolicy).toMatchObject({ level: 'safe', grill: true });
         expect(h.ok('chat.rename', { chatId: chat.id, title: '  Booking  ' }).chat.title).toBe('Booking');
+        expect(h.ok('chat.setMode', { chatId: chat.id, mode: 'default' }).chat.mode).toBe('default');
         expect(h.ok('chat.setMode', { chatId: chat.id, mode: 'autopilot' }).chat.mode).toBe('autopilot');
         expect(failure(h.send('chat.create', { projectId: 'prj_nope' })).code).toBe('not_found');
         expect(failure(h.send('chat.rename', { chatId: chat.id, title: '   ' })).code).toBe('invalid');

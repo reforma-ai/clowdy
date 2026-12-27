@@ -462,7 +462,9 @@ export const QuickSearch = observer(function QuickSearch({ model, folder }: Quic
                             }}
                         >
                             {label}
-                            <CommandHotkey id={TAB_COMMANDS[value]} size="xs" />
+                            <span className={styles.shortcut}>
+                                <CommandHotkey id={TAB_COMMANDS[value]} size="xs" />
+                            </span>
                         </Button>
                     ))}
                 </div>

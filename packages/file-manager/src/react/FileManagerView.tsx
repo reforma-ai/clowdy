@@ -1,15 +1,11 @@
-import { Button } from '@clowdy/components/Button';
 import { SearchInput } from '@clowdy/components/Input';
 import { Panel, PanelHeader, PanelTab } from '@clowdy/components/Panel';
-import { ResizableHandle, ResizablePanel, ResizablePanelGroup, usePanelRef } from '@clowdy/components/Resizable';
-import { Show } from '@clowdy/components/Show';
 import { Spinner } from '@clowdy/components/Spinner';
+import { SplitView } from '@clowdy/components/SplitView';
 import * as m from '@clowdy/i18n/messages';
 import { Folder } from '@clowdy/icons/14';
-import { cn } from '@clowdy/lib';
 import { observer } from 'mobx-react-lite';
-import { useEffect, useId, useRef, useState } from 'react';
-import useResizeObserver from 'use-resize-observer';
+import { useEffect, useRef, useState } from 'react';
 
 import { closeTab } from './editor/closeTab';
 import { EditorArea } from './editor/EditorArea';
@@ -20,7 +16,7 @@ import { EDITOR_MIN_WIDTH, SIDEBAR_MIN_WIDTH } from './layout';
 import { isMac } from './platform';
 
 import type { Extension } from '@codemirror/state';
-import type { KeyboardEvent, PointerEvent, ReactNode } from 'react';
+import type { KeyboardEvent, ReactNode } from 'react';
 import type { FileManager } from '../FileManager';
 import type { FileEntry } from '../provider';
 import type { ExplorerHandle, ExplorerProps } from './explorer/Explorer';
@@ -65,7 +61,7 @@ const SIDEBAR_DEFAULT_WIDTH = 240;
 /**
  * The editor area, and beside it at the right the sidebar with the file tree, on an edge that can be dragged. The sidebar's header is the filter of the tree (by file
  * name), with the button that hides the sidebar at its end. Its shortcuts (⌘S, ⌥W or ⌘W) work only while focus is inside it. Finding a file anywhere by its name, or text in
- * the files, is the host's search: it calls `manager.open`.
+ * the files, is the host's search: it calls `manager.open`. On a phone one of the two is shown: the tree, and the file once one is opened (`manager.front`).
  */
 export const FileManagerView = observer(function FileManagerView({
     manager,
@@ -85,17 +81,7 @@ export const FileManagerView = observer(function FileManagerView({
     className,
     end,
 }: FileManagerViewProps) {
-    const sidebar = usePanelRef();
     const explorer = useRef<ExplorerHandle>(null);
-    const [preview, setPreview] = useState(false);
-    const suppressPeek = useRef(false);
-    const leaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-    const id = useId();
-    const { ref: rootRef, width: rootWidth = 0 } = useResizeObserver<HTMLDivElement>();
-    // A group built in a box that has no width yet (a host that mounts the view in the same pass that sizes its column, as the side panel does when it opens
-    // again) lays itself out at that width, which squeezes the sidebar to its narrowest and leaves it there once the box grows. So the group is built when the
-    // box has a width, and stays built.
-    const [sized, setSized] = useState(false);
     // A scope is drawn from the tree's own entries, and its folders below the first level are not listed until they are opened: list every root of the scope whole,
     // once the tree has, and again (all of them, which a tree that holds them already lists once more) when the set of roots changes. The roots are read here, so that the view
     // (an observer) follows a scope whose list changes.
@@ -103,26 +89,6 @@ export const FileManagerView = observer(function FileManagerView({
     // With no file open the editor has nothing to show, and a tree hidden then leaves an empty panel: the tree is shown whatever the host asked for, and the button that
     // would hide it is not there. The host's choice is not changed: it applies again as soon as a file is open, which is how a single file can be edited with the tree away.
     const nothingOpen = manager.tabs.documents.length === 0;
-    const shown = sidebarOpen || nothingOpen;
-    const toggle = nothingOpen ? undefined : onSidebarToggle;
-    const peek = (event: PointerEvent) => {
-        if (event.pointerType !== 'mouse' || suppressPeek.current) return;
-        clearTimeout(leaveTimer.current);
-        setPreview(true);
-    };
-    const leave = () => {
-        suppressPeek.current = false;
-        clearTimeout(leaveTimer.current);
-        leaveTimer.current = setTimeout(() => setPreview(false), 180);
-    };
-    const toggleSidebar = (pointerType?: string) => {
-        suppressPeek.current = shown && pointerType === 'mouse';
-        clearTimeout(leaveTimer.current);
-        setPreview(false);
-        toggle?.();
-    };
-    useEffect(() => () => clearTimeout(leaveTimer.current), []);
-
     const rootsKey = scope ? scope.roots.map(({ root }) => root).join('\n') : '';
 
     useEffect(() => {
@@ -139,21 +105,10 @@ export const FileManagerView = observer(function FileManagerView({
     const [scopeQuery, setScopeQuery] = useState('');
     const scoped = scope ? scopeFilter(manager.tree, scope, scopeQuery) : undefined;
 
-    useEffect(() => {
-        if (rootWidth > 0) {
-            setSized(true);
-        }
-    }, [rootWidth]);
-
     // ⌘ on macOS and Ctrl elsewhere, by physical key like the app's hotkeys.
     const handleKeyDown = (event: KeyboardEvent) => {
         const mod = isMac ? event.metaKey : event.ctrlKey;
         const alt = event.altKey && !event.metaKey && !event.ctrlKey;
-
-        if (event.key === 'Escape' && preview) {
-            setPreview(false);
-            return;
-        }
 
         // ⌥W, since browsers keep ⌘W for their own tab; ⌘W reaches the page only in the desktop app.
         if (event.code === 'KeyW' && !event.shiftKey && (alt || (mod && !event.altKey)) && manager.tabs.active) {
@@ -173,95 +128,61 @@ export const FileManagerView = observer(function FileManagerView({
         }
     };
 
-    const treePanel = (docked: boolean) => (
-        <Panel side="right" className={styles.sidebar}>
-            <PanelHeader>
-                <FilterField
-                    manager={manager}
-                    placeholder={filterPlaceholder}
-                    scoped={scope ? { query: scopeQuery, onChange: setScopeQuery } : undefined}
-                    onSubmit={() => explorer.current?.openFirstMatch()}
-                />
-                {docked && (
-                    <PanelHeader.Actions>
-                        {toggle && <SidebarToggle open onPress={toggleSidebar} />}
-                        {end}
-                    </PanelHeader.Actions>
-                )}
-            </PanelHeader>
-            <PanelTab>
-                <Explorer
-                    ref={explorer}
-                    manager={manager}
-                    menuItems={menuItems}
-                    onToggleHidden={onToggleHidden}
-                    onEntryDragStart={onEntryDragStart}
-                    dndManager={dndManager}
-                    scope={scope}
-                    filter={scope ? (scoped ?? null) : undefined}
-                    emptyText={ready ? emptyText : undefined}
-                />
-            </PanelTab>
-        </Panel>
-    );
-
     return (
-        <div ref={rootRef} className={cn(styles.root, className)} onKeyDown={handleKeyDown}>
-            <Show when={sized}>
-                <ResizablePanelGroup
-                    orientation="horizontal"
-                    // Only the person's own drag is kept: a window that is resized, or a width the range had to correct, changes the layout too.
-                    onLayoutChanged={(_layout, meta) => {
-                        if (!meta.isUserInteraction) {
-                            return;
-                        }
-
-                        // After the layout has landed: a key press announces its change a step before the panel's size shows it.
-                        requestAnimationFrame(() => {
-                            if (sidebar.current) {
-                                onSidebarWidthChange?.(sidebar.current.getSize().inPixels);
-                            }
-                        });
-                    }}
-                >
-                    <ResizablePanel id={`${id}-editor`} className={styles.editor} minSize={EDITOR_MIN_WIDTH}>
-                        <EditorArea
+        <SplitView
+            className={className}
+            onKeyDown={handleKeyDown}
+            mainMinWidth={EDITOR_MIN_WIDTH}
+            sidebarMinWidth={SIDEBAR_MIN_WIDTH}
+            resizeLabel={m.common_resize_the_file_tree()}
+            toggle={{
+                label: m.common_file_tree(),
+                icon: <Folder />,
+                show: m.common_show_the_file_tree(),
+                hide: m.common_hide_the_file_tree(),
+            }}
+            end={end}
+            sidebarOpen={sidebarOpen || nothingOpen}
+            sidebarWidth={sidebarWidth}
+            onSidebarToggle={nothingOpen ? undefined : onSidebarToggle}
+            onSidebarWidthChange={onSidebarWidthChange}
+            front={nothingOpen || manager.front === 'tree' ? 'sidebar' : 'main'}
+            onFrontChange={nothingOpen ? undefined : front => manager.bringToFront(front === 'main' ? 'file' : 'tree')}
+            main={actions => (
+                <EditorArea
+                    manager={manager}
+                    displayPath={displayPath}
+                    editorExtensions={editorExtensions}
+                    toolbar={actions && <div className={styles.closedActions}>{actions}</div>}
+                />
+            )}
+            sidebar={actions => (
+                <Panel side="right" className={styles.sidebar}>
+                    <PanelHeader>
+                        <FilterField
                             manager={manager}
-                            displayPath={displayPath}
-                            editorExtensions={editorExtensions}
-                            toolbar={
-                                !shown && (
-                                    <div className={styles.closedActions}>
-                                        {toggle && (
-                                            <div onPointerEnter={peek} onPointerLeave={leave}>
-                                                <SidebarToggle open={false} preview={preview} onPress={toggleSidebar} />
-                                            </div>
-                                        )}
-                                        {end}
-                                    </div>
-                                )
-                            }
+                            placeholder={filterPlaceholder}
+                            scoped={scope ? { query: scopeQuery, onChange: setScopeQuery } : undefined}
+                            onSubmit={() => explorer.current?.openFirstMatch()}
                         />
-                    </ResizablePanel>
-
-                    <Show when={shown}>
-                        <Sidebar panelRef={sidebar} width={sidebarWidth}>
-                            {treePanel(true)}
-                        </Sidebar>
-                    </Show>
-                </ResizablePanelGroup>
-                {!shown && preview && (
-                    <div
-                        className={styles.preview}
-                        style={{ width: sidebarWidth }}
-                        onPointerEnter={peek}
-                        onPointerLeave={leave}
-                    >
-                        {treePanel(false)}
-                    </div>
-                )}
-            </Show>
-        </div>
+                        {actions && <PanelHeader.Actions>{actions}</PanelHeader.Actions>}
+                    </PanelHeader>
+                    <PanelTab>
+                        <Explorer
+                            ref={explorer}
+                            manager={manager}
+                            menuItems={menuItems}
+                            onToggleHidden={onToggleHidden}
+                            onEntryDragStart={onEntryDragStart}
+                            dndManager={dndManager}
+                            scope={scope}
+                            filter={scope ? (scoped ?? null) : undefined}
+                            emptyText={ready ? emptyText : undefined}
+                        />
+                    </PanelTab>
+                </Panel>
+            )}
+        />
     );
 });
 
@@ -301,81 +222,5 @@ const FilterField = observer(function FilterField({
         >
             {pending ? <Spinner slot="suffix" size="xs" aria-label={m.common_searching()} /> : null}
         </SearchInput>
-    );
-});
-
-/**
- * The button that shows and hides the sidebar. It is at the right edge of the view whichever the state, so a second press lands where the first did: at the end of the
- * editor's tab strip while the sidebar is hidden, and at the end of the sidebar's own header while it is shown (the two bars are one height, and one the same
- * distance from the edge). Pressed while the sidebar is shown. One takes the other's place, so after a press from the keyboard the new one takes the focus.
- */
-const SidebarToggle = observer(function SidebarToggle({
-    open,
-    preview = false,
-    onPress,
-}: {
-    open: boolean;
-    preview?: boolean;
-    onPress: (pointerType?: string) => void;
-}) {
-    return (
-        <Button
-            variant="filling"
-            color="secondary"
-            size="sm"
-            iconOnly
-            className={styles.toggle}
-            aria-label={m.common_file_tree()}
-            tooltip={open ? m.common_hide_the_file_tree() : m.common_show_the_file_tree()}
-            tooltipPlacement="bottom"
-            tooltipDisabled={preview}
-            isPressed={open}
-            data-sidebar-toggle=""
-            onPress={event => {
-                const root = event.target.closest(`.${styles.root}`);
-                onPress(event.pointerType);
-
-                if (event.pointerType === 'keyboard') {
-                    requestAnimationFrame(() => root?.querySelector<HTMLElement>('[data-sidebar-toggle]')?.focus());
-                }
-            }}
-        >
-            <Folder />
-        </Button>
-    );
-});
-
-/**
- * The sidebar's panel and the edge to drag it by. It is built each time the sidebar opens, which is when its width is read, with an id of its own each
- * time: the panel library keeps the last layout of every set of ids, in percentages, and would bring it back in place of the width, which is a different
- * size when the view was resized meanwhile.
- */
-const Sidebar = observer(function Sidebar({
-    panelRef,
-    width,
-    children,
-}: {
-    panelRef: ReturnType<typeof usePanelRef>;
-    width: number;
-    children: ReactNode;
-}) {
-    const [opened] = useState(width);
-    const id = useId();
-
-    return (
-        <>
-            <ResizableHandle aria-label={m.common_resize_the_file_tree()} />
-
-            <ResizablePanel
-                id={id}
-                panelRef={panelRef}
-                className={styles.side}
-                defaultSize={opened}
-                minSize={SIDEBAR_MIN_WIDTH}
-                groupResizeBehavior="preserve-pixel-size"
-            >
-                {children}
-            </ResizablePanel>
-        </>
     );
 });

@@ -83,6 +83,8 @@ export const SHELL_PATHS = [
     'apps/desktop/build',
     'apps/desktop/native',
     'apps/desktop/scripts/native-scroll.ts',
+    'apps/desktop/scripts/native-live-activity.ts',
+    'apps/desktop/scripts/island-marks.tsx',
     'apps/desktop/electron-builder.ts',
     'apps/desktop/package.json',
     'apps/desktop/scripts/build.ts',

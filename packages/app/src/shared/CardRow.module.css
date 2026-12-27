@@ -63,6 +63,7 @@ button.body:focus-visible {
     flex-direction: column;
     gap: var(--spacing-xxs);
     min-width: 0;
+    container-type: inline-size;
 }
 
 .title {
@@ -72,6 +73,14 @@ button.body:focus-visible {
     min-width: 0;
     /* The marks are 20px badges beside an 18px title. The line keeps the badge's height, so the counts arriving do not grow the row. */
     min-height: var(--spacing-20);
+}
+
+/* Too narrow for the title and its marks on one line: the marks go under it whole. */
+@container (max-width: 16rem) {
+    .title {
+        flex-wrap: wrap;
+        row-gap: var(--spacing-xs);
+    }
 }
 
 .actions {

@@ -10,13 +10,14 @@ import { shellCommands } from './shellCommands';
 
 /**
  * Every command of the app as the app registers them, section by section, built with stand-ins for what they read at run time. The builders only read their
- * dependencies inside handlers and `when`, so the stand-ins are never called: this list is about the keys and the titles.
+ * dependencies inside handlers and `when`, and the registry may ask a `when`: this list is about the keys and the titles.
  *
  * A section registers its commands while it is mounted, and Settings takes the section's place, so the registry cannot say what the sections offer while Settings is open.
  * The shortcuts page (`shortcutEntries`) and the keymap test read this list instead. A command defined in a new place goes here too.
  */
 export function wholeKeymap(): Command[] {
-    const nothing = new Proxy({}, { get: () => () => undefined }) as never;
+    // Any property and any call of it is the stand-in again, so a `when` that asks a store inside a store has an answer.
+    const nothing: never = new Proxy(() => nothing, { get: () => nothing }) as never;
     const app = [
         ...shellCommands(nothing),
         ...findCommands({ open: () => undefined, next: () => undefined, previous: () => undefined }),

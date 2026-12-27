@@ -49,7 +49,6 @@ const FORWARD_KEYS = '$mod+BracketRight';
 export interface ShellCommandsRoot
     extends Pick<
         RootStore,
-        | 'browserSettings'
         | 'phase'
         | 'projects'
         | 'selectedProject'
@@ -139,7 +138,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             keys: '$mod+Shift+t',
             inInputs: true,
             when: () =>
-                root.browserSettings.enabled &&
+                root.ui.hasPanelTab('browser') &&
                 root.showsProjectScreen &&
                 (root.hasActivePlace ?? !root.backendOnlySelected),
             // In the browser panel the key belongs to its chrome; elsewhere it only reaches a tab the person just closed (the panel may have shut with the last one).
@@ -171,7 +170,10 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             group: 'Agents',
             keys: SIDE_CHATS_KEYS,
             inInputs: true,
-            when: () => root.showsProjectScreen && (root.hasActivePlace ?? !root.backendOnlySelected),
+            when: () =>
+                root.ui.hasPanelTab('sideChats') &&
+                root.showsProjectScreen &&
+                (root.hasActivePlace ?? !root.backendOnlySelected),
             handler: () => {
                 if (!root.selectedProjectId) return;
                 const store = sideChatsOf(root.selectedProjectId);
@@ -219,7 +221,10 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             keys: TERMINAL_KEYS,
             // From a text field too, and from the terminal itself, which hands the key on (`isAppShortcut`).
             inInputs: true,
-            when: () => root.showsProjectScreen && (root.hasActivePlace ?? !root.backendOnlySelected),
+            when: () =>
+                root.ui.hasPanelTab('terminal') &&
+                root.showsProjectScreen &&
+                (root.hasActivePlace ?? !root.backendOnlySelected),
             handler: () => {
                 if (root.selectedProjectId) root.ui.forProject(root.selectedProjectId).toggleSidePanelTab('terminal');
             },

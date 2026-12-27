@@ -8,7 +8,7 @@ import { getProject } from '../src/db/projects';
 import { insertWorkflowRun, updateWorkflowRun } from '../src/db/workflowRuns';
 import { createChat, setChatAutopilot } from '../src/domain/chats';
 import { rootSnapshot } from '../src/domain/snapshots';
-import { continueText, decideContinue, MAX_CONTINUES } from '../src/runs/autopilot';
+import { continueText, decideContinue, MAX_CONTINUES, SAFE_MAX_CONTINUES } from '../src/runs/autopilot';
 import { systemPrompt } from '../src/runs/prompts';
 import {
     cleanTempDirs,
@@ -87,8 +87,12 @@ describe('decideContinue', () => {
         expect(decideContinue(stopped(overrides))).toEqual({ send: false });
     });
 
-    test('nudges until the cap', () => {
+    test('nudges until the cap (1 in safe, 3 in full)', () => {
         expect(decideContinue(stopped({ sent: MAX_CONTINUES - 1 })).send).toBe(true);
+        expect(decideContinue(stopped({ level: 'full', sent: MAX_CONTINUES - 1 })).send).toBe(true);
+        expect(decideContinue(stopped({ level: 'full', sent: MAX_CONTINUES })).send).toBe(false);
+        expect(decideContinue(stopped({ level: 'safe', sent: SAFE_MAX_CONTINUES - 1 })).send).toBe(true);
+        expect(decideContinue(stopped({ level: 'safe', sent: SAFE_MAX_CONTINUES })).send).toBe(false);
     });
 });
 
@@ -126,7 +130,13 @@ async function setup(script: (turn: Turn) => AsyncGenerator<EngineEvent>) {
     const project = h.openRepo();
     const backend = await h.useTaskBackend(project.id);
     const chat = (fields: Record<string, unknown> = {}) =>
-        h.ok('chat.create', { projectId: project.id, mode: 'autopilot', ...fields }).chat as Chat;
+        h.ok('chat.create', {
+            projectId: project.id,
+            ...(fields.mode === undefined &&
+                fields.autopilotPolicy === undefined && { autopilotPolicy: defaultAutopilotPolicy('full') }),
+            mode: 'autopilot',
+            ...fields,
+        }).chat as Chat;
     const send = (chatId: string, text: string) => h.ok('chat.send', { chatId, text }) as { runId: string };
     const nudges = (chatId: string) =>
         listItems(h.store.db, getChat(h.store.db, chatId)!.orchestratorRunId!, 0).flatMap(item =>
@@ -177,6 +187,18 @@ describe('a stopped Autopilot orchestrator', () => {
         expect(engine.turns).toHaveLength(1 + MAX_CONTINUES);
         expect(engine.turns[1].prompt).toContain(continueText([FIRST]));
         expect(nudges(made.id)).toEqual(Array(MAX_CONTINUES).fill(continueText([FIRST])));
+    });
+
+    test('caps Copilot (safe) auto-continuations at 1 while Full Autopilot allows 3', async () => {
+        const { engine, chat, send, nudges, settle } = await setup(stopsWith([{ title: 'Build it' }]));
+        const safeChat = chat({ autopilotPolicy: defaultAutopilotPolicy('safe') });
+
+        send(safeChat.id, 'Go');
+        await waitFor(() => engine.turns.length === 1 + SAFE_MAX_CONTINUES, 'the safe nudge');
+        await settle();
+
+        expect(engine.turns).toHaveLength(1 + SAFE_MAX_CONTINUES);
+        expect(nudges(safeChat.id)).toEqual([continueText([FIRST])]);
     });
 
     test('recovers the continuation decision before publishing completion', async () => {
@@ -719,8 +741,18 @@ describe('granular Autopilot policies', () => {
         await waitFor(() => h.run(rSafe.id).status === 'running', 'runs to enter running state');
 
         expect(await runs.approveSite(rFull, 'https://example.com', AbortSignal.timeout(500))).toBe(true);
+        // Safe (Copilot) enables visual review by default, so site approval is granted immediately.
+        expect(await runs.approveSite(rSafe, 'https://example.com', AbortSignal.timeout(500))).toBe(true);
 
-        // Without visual review enabled in global Safe profile, site approval requires confirmation.
+        // Disabling visual review in global Safe profile requires site approval confirmation.
+        h.ok('settings.setAutopilotProfiles', {
+            profiles: {
+                safe: {
+                    ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')),
+                    review: { code: true, visual: false },
+                },
+            },
+        });
         const controller = new AbortController();
         const pending = runs.approveSite(rSafe, 'https://example.com', controller.signal);
         await waitFor(
@@ -831,7 +863,7 @@ describe('granular Autopilot policies', () => {
         expect(safePrompt).toContain('Autopilot Safe mode');
         expect(safePrompt).toContain('one child task per planned stage');
         expect(safePrompt).toContain('Code review enabled');
-        expect(safePrompt).toContain('Visual review disabled');
+        expect(safePrompt).toContain('Visual review enabled');
         expect(safePrompt).toContain('Open PR');
         expect(safePrompt).toContain('merge when ready: disabled');
 
@@ -853,10 +885,23 @@ describe('granular Autopilot policies', () => {
             { parent: { id: 'cht_parent', title: 'Parent' } },
             undefined,
             undefined,
-            defaultAutopilotPolicy('safe')
+            { ...defaultAutopilotPolicy('safe'), review: { code: true, visual: false } }
         );
         expect(childVisualDisabledPrompt).toContain(
             'Parent visual review is disabled: recommended to skip autonomous browser or live-app UI review unless needed for your brief or explicitly requested.'
+        );
+
+        const childVisualEnabledPrompt = systemPrompt(
+            'autopilot',
+            project,
+            '/tmp/demo',
+            { parent: { id: 'cht_parent', title: 'Parent' } },
+            undefined,
+            undefined,
+            defaultAutopilotPolicy('safe')
+        );
+        expect(childVisualEnabledPrompt).toContain(
+            'Parent visual review is enabled: browser/UI verification is permitted and recommended within your brief when layout or UI behavior meaningfully changes.'
         );
 
         const fullPrompt = systemPrompt(
@@ -1150,7 +1195,7 @@ describe('granular Autopilot policies', () => {
             permissions: 'full',
             grill: true,
             grillTimeoutMinutes: 12,
-            delivery: { mode: 'pr', triage: { autoReply: false, mergeWhenReady: false } },
+            delivery: { mode: 'pr', triage: { autoReply: true, mergeWhenReady: false } },
         });
         expect(rootSnapshot(h.daemon.services.store).autopilotProfiles).toMatchObject({
             off: { permissions: 'full', review: { code: true, visual: false } },
@@ -1286,11 +1331,11 @@ describe('granular Autopilot policies', () => {
             },
         }) as { project: { settings: { autopilotProfiles?: Record<string, unknown> } } };
 
-        // Safe ceiling is clamped on space overrides, and untouched tabs remain absent so global fallback applies.
+        // Safe allows autoReply on bots-only triage while clamping mergeWhenReady and autoReply-with-humans.
         expect(updatedProject.project.settings.autopilotProfiles).toMatchObject({
             safe: {
                 permissions: 'accept-edits',
-                delivery: { mode: 'pr', triage: { autoReply: false, mergeWhenReady: false } },
+                delivery: { mode: 'pr', triage: { autoReply: true, mergeWhenReady: false } },
             },
         });
         expect(updatedProject.project.settings.autopilotProfiles?.off).toBeUndefined();

@@ -31,9 +31,9 @@ export function writeRememberedMode(mode: ChatMode, storage: KeyValueStorage | u
     writeStored(storage, STORAGE_KEY, mode);
 }
 
-/** The mode a new chat starts in: the preferred initial mode, else the one last picked, else Manual (`default`). */
+/** The mode a new chat starts in: the preferred initial mode, else the one last picked, else Copilot (`autopilot`). */
 export function startingMode(preferredMode: ChatMode | undefined, remembered: ChatMode | undefined): ChatMode {
-    return preferredMode ?? remembered ?? 'default';
+    return preferredMode ?? remembered ?? 'autopilot';
 }
 
 function isLegacyPolicyCandidate(value: unknown): value is AutopilotPolicy {
@@ -156,9 +156,9 @@ export function startingAutopilotPolicy(
                   : 'safe'
               : rememberedPolicy !== undefined
                 ? rememberedPolicy.level
-                : rememberedMode === 'autopilot'
-                  ? 'safe'
-                  : 'off';
+                : rememberedMode === 'default'
+                  ? 'off'
+                  : 'safe';
 
     const explicitChoice = preferredLevel !== undefined || preferredMode !== undefined;
     const lastActiveLevel =

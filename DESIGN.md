@@ -221,6 +221,15 @@ Density is compact: `md` controls are 36px tall (`--spacing-36`); `sm` 30px; `xs
 
 No page max-width or marketing grid in the product shell. Workspace and editor are full-viewport tools. Settings live in a modal chrome (`SettingsLayout`), not a marketing column.
 
+### Phone
+
+A phone is `COMPACT_SCREEN_QUERY` in `@clowdy/lib/compactScreen`: a screen under 768px, or a short touch one. The desktop window is never that narrow. `AppShell` gives it `MobileShell`, which is made of the same screens as the wide shell.
+
+- Three views slide: the chat list over the left part, the chat, the tools over the whole screen. The app opens on the chat. Buttons at the top of the chat open the sides, and so does a swipe with two fingers. One finger keeps its own swipes: reply, switch the space, scroll wide content.
+- The tools are Info, Changes, Tasks, Files and Docs, in a bar at the bottom with Chat first. Files and Docs are view only. Ask `ui.hasPanelTab(tab)` before offering a tool, so nothing leads to one that is not there.
+- A feature does not ask for the screen size. What differs lives in the shell and the layout components: `ScreenLayout`, `SplitView` (one column at a time), `Modal` (a bottom drawer, unless `compact: 'window'`) and `SettingsLayout` (the list, then the page with Back).
+- Bar buttons are 40px and fields have 16px text, below which Safari zooms into them. An action shown on hover needs another way on `(hover: none)`.
+
 ## Elevation & Depth
 
 Tonal first. Surfaces stack by color (paper → stone fill → muted → float). Shadows exist as tokens and are for things that leave the plane.

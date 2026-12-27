@@ -120,6 +120,30 @@ describe('notification settings', () => {
         expect(notificationPreferences.hideIdleActivity).toBe(false);
     });
 
+    it('offers the automatic place only on a Mac with a notch or an island', async () => {
+        const capabilities = vi.fn().mockResolvedValue({ tray: true, notch: true, dynamicIsland: false });
+        Object.defineProperty(window, 'desktop', {
+            configurable: true,
+            value: { platform: 'darwin', nativeActivity: { capabilities, onCapabilitiesChange: () => () => {} } },
+        });
+        notificationPreferences.setIndicator('auto');
+        await draw();
+        await vi.waitFor(() => expect(trigger('Automatic')).toBeDefined());
+        await press(trigger('Automatic'));
+        await press(row('Hidden'));
+        expect(notificationPreferences.indicator).toBe('hidden');
+        await press(trigger('Hidden'));
+        await press(row('Automatic'));
+        expect(notificationPreferences.indicator).toBe('auto');
+        expect(notificationPreferences.effectiveIndicator()).toBe('notch');
+
+        await act(async () =>
+            notificationPreferences.setCapabilities({ tray: true, notch: false, dynamicIsland: false })
+        );
+        await press(trigger('App header'));
+        expect(row('Automatic')).toBeUndefined();
+    });
+
     it('updates the delivery guidance when the notification type changes', async () => {
         await draw();
         expect(element.textContent).toContain('Allow notifications in your system settings');

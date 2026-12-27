@@ -6,9 +6,9 @@ import { browserStorage, type KeyValueStorage, readStored, writeStored } from '.
 import type { NativeActivityCapabilities } from '../../bridge/nativeActivity';
 
 export type IndicatorPlacement = 'header' | 'hidden' | 'menu-bar' | 'notch' | 'dynamic-island';
-export const isNativePlacement = (
-    placement: IndicatorPlacement
-): placement is 'menu-bar' | 'notch' | 'dynamic-island' =>
+/** `auto` follows the display: Apple's own Dynamic Island, else the notch, else the app header. */
+export type IndicatorChoice = IndicatorPlacement | 'auto';
+export const isNativePlacement = (placement: IndicatorChoice): placement is 'menu-bar' | 'notch' | 'dynamic-island' =>
     placement === 'menu-bar' || placement === 'notch' || placement === 'dynamic-island';
 export type NotificationDelivery = 'system' | 'toast' | 'island';
 export type NotificationScope = 'chats' | 'chats-and-threads' | 'attention' | 'none';
@@ -118,7 +118,7 @@ export function supportsMenuBarActivity(): boolean {
 /** Notification settings belong to this computer, not to a space. */
 export class NotificationPreferences {
     intermediateReply: boolean;
-    indicator: IndicatorPlacement;
+    indicator: IndicatorChoice;
     hideIdleActivity: boolean;
     capabilities: NativeActivityCapabilities = { tray: false, notch: false, dynamicIsland: false };
     scope: NotificationScope;
@@ -131,11 +131,11 @@ export class NotificationPreferences {
     constructor(storage?: KeyValueStorage) {
         this.#storage = storage;
         this.intermediateReply = readStored(storage, KEYS.intermediateReply) === true;
-        this.indicator = storedChoice(
+        this.indicator = storedChoice<IndicatorChoice>(
             storage,
             KEYS.placement,
-            ['header', 'hidden', 'menu-bar', 'notch', 'dynamic-island'],
-            'header'
+            ['auto', 'header', 'hidden', 'menu-bar', 'notch', 'dynamic-island'],
+            'auto'
         );
         this.hideIdleActivity = readStored(storage, KEYS.hideIdleActivity) !== false;
         this.scope = storedChoice(storage, KEYS.scope, ['chats', 'chats-and-threads', 'attention', 'none'], 'chats');
@@ -159,11 +159,17 @@ export class NotificationPreferences {
             tray: this.capabilities.tray || supportsMenuBarActivity(),
             notch: this.capabilities.notch,
             dynamicIsland: this.capabilities.dynamicIsland,
+            islandDisplay: this.capabilities.islandDisplay,
         };
     }
 
     effectiveIndicator(support?: boolean | NativeActivityCapabilities): IndicatorPlacement {
         const caps = this.resolvedCapabilities(support);
+        if (this.indicator === 'auto') {
+            // On other Macs macOS 27.3 squeezes Live Activities into the menu bar, where the notch or the header does better.
+            if (caps.dynamicIsland && caps.islandDisplay) return 'dynamic-island';
+            return caps.notch ? 'notch' : 'header';
+        }
         if (this.indicator === 'dynamic-island') {
             if (caps.dynamicIsland) return 'dynamic-island';
             if (caps.notch) return 'notch';
@@ -194,7 +200,7 @@ export class NotificationPreferences {
         this.intermediateReply = value;
         writeStored(this.#storage, KEYS.intermediateReply, value);
     }
-    setIndicator(value: IndicatorPlacement): void {
+    setIndicator(value: IndicatorChoice): void {
         this.indicator = value;
         writeStored(this.#storage, KEYS.placement, value);
     }

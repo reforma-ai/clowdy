@@ -40,9 +40,8 @@ it('tells the browser which space the window shows, when it starts and each time
     const root = observable({
         selectedProjectId: 'prj_a' as string | undefined,
         hasActivePlace: true,
-        browserSettings: { enabled: true },
         panelPlaceBinding: () => ({ isLocal: true, status: 'connected' }),
-        ui: { forProject: () => ({ chatId: null, openSidePanelTab: () => undefined }) },
+        ui: { hasPanelTab: () => true, forProject: () => ({ chatId: null, openSidePanelTab: () => undefined }) },
     });
     const command = vi.fn(async () => ({ tabs: [], selectedId: null as string | null }));
     store.current = root;
@@ -86,7 +85,10 @@ async function mount({ enabled, compactPreview }: { enabled: boolean; compactPre
         },
         browserSettings: { enabled },
         panelPlaceBinding: () => ({ isLocal: true, status: 'connected' }),
-        ui: { forProject: () => ({ chatId: 'cht_1', openSidePanelTab, ...panel }) },
+        ui: {
+            hasPanelTab: () => root.browserSettings.enabled,
+            forProject: () => ({ chatId: 'cht_1', openSidePanelTab, ...panel }),
+        },
     });
     const handlers: {
         link?: (url: string) => void;

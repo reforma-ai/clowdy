@@ -3,7 +3,7 @@ import * as m from '@clowdy/i18n/messages';
 
 import { BADGE_SPRITES } from './nativeActivitySprites';
 
-import type { NativeActivityEntry, NativeActivitySnapshot } from '../shared/nativeActivity';
+import type { NativeActivitySnapshot } from '../shared/nativeActivity';
 
 type Counts = NativeActivitySnapshot['counts'];
 type Scale = 1 | 2;
@@ -242,15 +242,6 @@ const ROW_PEN_AT = 12;
 const ROW_PEN: Rgb = [0x8e, 0x8e, 0x93];
 
 export type RowStatus = 'working' | 'inside' | 'unread' | 'attention' | undefined;
-
-/** One dot per row, picked as the header picks it: waiting for you, then agents working inside, then unread, then
- * working. A row with only a draft has no dot. */
-export function rowStatus(entry: Pick<NativeActivityEntry, 'working' | 'unread' | 'attention' | 'context'>): RowStatus {
-    if (entry.attention) return 'attention';
-    if (entry.context) return 'inside';
-    if (entry.unread) return 'unread';
-    if (entry.working) return 'working';
-}
 
 /** A fixed-width icon so every title starts in the same column; `withPen` widens it for menus that list drafts. */
 export function renderActivityRowIcon(status: RowStatus, draft: boolean, withPen: boolean, scale: Scale): Bitmap {

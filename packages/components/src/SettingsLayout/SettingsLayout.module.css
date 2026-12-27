@@ -177,6 +177,53 @@
         margin-block: -9999px;
     }
 
+    .root[data-compact] {
+        --settings-field-width: min(14rem, 100%);
+    }
+
+    /* The list is the whole view, not a plate beside the page. */
+    .root[data-compact] .sidebar {
+        width: 100%;
+        min-width: 0;
+        margin: 0;
+        border: 0;
+        border-radius: 0;
+        background: none;
+    }
+
+    .sidebar[hidden],
+    .content[hidden] {
+        display: none;
+    }
+
+    .root[data-compact] .header {
+        padding: 0 var(--spacing-xl) var(--spacing-lg);
+        gap: var(--spacing-md);
+    }
+
+    .root[data-compact] .headerRow {
+        flex-wrap: wrap;
+        gap: var(--spacing-md);
+    }
+
+    .root[data-compact] .header::after {
+        inset-inline: var(--spacing-xl);
+    }
+
+    .root[data-compact] .scrollContent {
+        padding: var(--spacing-lg) var(--spacing-xl) var(--spacing-xl);
+    }
+
+    .root[data-compact] .headerAction {
+        margin-block: 0;
+        min-width: 0;
+        max-width: 100%;
+    }
+
+    .back {
+        align-self: flex-start;
+    }
+
     .title {
         min-width: 0;
         flex: 1;

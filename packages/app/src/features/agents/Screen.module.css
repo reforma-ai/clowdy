@@ -76,9 +76,11 @@
     max-width: 100%;
 }
 
-.checkoutBranch:not(:hover, :has([data-focus-visible])) .checkoutCopyBranch {
-    opacity: 0;
-    pointer-events: none;
+@media (hover: hover) {
+    .checkoutBranch:not(:hover, :has([data-focus-visible])) .checkoutCopyBranch {
+        opacity: 0;
+        pointer-events: none;
+    }
 }
 
 .checkoutActions {

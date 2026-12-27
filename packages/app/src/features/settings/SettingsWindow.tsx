@@ -388,6 +388,8 @@ export const SettingsWindow = observer(function SettingsWindow() {
         <SettingsLayout
             items={visiblePages}
             edgeFade="var(--modal-background)"
+            pageShown={ui.settingsPageShown}
+            onPageShownChange={shown => ui.setSettingsPageShown(shown)}
             selectedId={page.id}
             onSelectedChange={id => ui.showSettingsPage(id as SettingsPage)}
             stack={projectStack}

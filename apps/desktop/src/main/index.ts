@@ -20,6 +20,7 @@ import {
     powerMonitor,
     protocol,
     safeStorage,
+    screen,
     session,
     shell,
     type WebContents,
@@ -319,8 +320,10 @@ function start(): void {
                 pendingActivityUrlTarget = undefined;
                 window.webContents.send(IPC_CHANNELS.notificationClicked, pending);
             }
-            // Turning the setting off must not leave an unreachable hidden window.
-            if (!snapshot.enabled && !window.isVisible()) window.close();
+            // Turning the setting off must not leave an unreachable hidden window. With the automatic place on a Mac the
+            // indicator only waits for the lid to open, which needs the window's renderer, and the Dock still opens it.
+            const waitsForDisplay = snapshot.automatic && process.platform === 'darwin';
+            if (!snapshot.enabled && !waitsForDisplay && !window.isVisible()) window.close();
         });
         ipcMain.handle(IPC_CHANNELS.nativeActivityCapabilities, event => {
             if (event.senderFrame !== event.sender.mainFrame || !isTrustedUrl(event.senderFrame?.url, trustedOrigin))
@@ -1222,6 +1225,15 @@ function start(): void {
             toAppWindows(IPC_CHANNELS.resume, undefined);
         };
         powerMonitor.on('resume', onResume);
+        // One change of displays comes as several events, and AppKit reports the new cutouts a moment after them.
+        let displaysTimer: NodeJS.Timeout | undefined;
+        const onDisplaysChanged = () => {
+            clearTimeout(displaysTimer);
+            displaysTimer = setTimeout(() => nativeActivity.displaysChanged(), 500);
+        };
+        screen.on('display-added', onDisplaysChanged);
+        screen.on('display-removed', onDisplaysChanged);
+        screen.on('display-metrics-changed', onDisplaysChanged);
         app.on('will-quit', () => powerMonitor.off('resume', onResume));
 
         void backends.start();

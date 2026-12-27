@@ -17,6 +17,19 @@ const deleteUnsent = (root: RootStore, projectId: ProjectId, chatId: string) => 
         .deleteAttachment(projectId, attachment.id)
         .catch(() => undefined);
 
+/** An edit that is open: the message, the key of its draft and files, and the edit on its way, which resolves to whether it went through. */
+interface EditSession {
+    itemId: string;
+    key: string;
+    sending?: Promise<boolean>;
+}
+
+/**
+ * The sessions whose chat went with the shell it was in (the window became as narrow as a phone, or wide again), by chat. The other shell draws the same chat in the same
+ * commit and takes its session over.
+ */
+const handedOver = new WeakMap<RootStore, Map<string, EditSession>>();
+
 export interface EditMessageOptions {
     chat: Chat;
     /**
@@ -36,7 +49,7 @@ export interface EditMessageOptions {
  * nothing sent. A refusal is a toast with the daemon's words and the editor stays open with what is in it; a success closes it, and the cut itself comes
  * through the stream (`stream.truncated`). A message that goes while the editor is open (someone else's edit or fork cut it, a resync) closes it with a
  * toast, unless the edit being sent is what removed it. Leaving the chat ends the session, and with it what the editor uploaded and nobody sent, unless an
- * edit is on its way. There is no cancel while an edit is on its way: its files are being used.
+ * edit is on its way; a chat drawn again by the other shell keeps it (`handedOver`). There is no cancel while an edit is on its way: its files are being used.
  */
 export function useEditMessage({ chat, stream, writable, attachmentBlob }: EditMessageOptions) {
     const root = useRootStore();
@@ -44,16 +57,15 @@ export function useEditMessage({ chat, stream, writable, attachmentBlob }: EditM
     const projectId = chat.projectId;
     const [itemId, setItemId] = useState<string>();
     const [pending, setPending] = useState(false);
-    // The key of the open session. Read by what ends the session from outside the render, and by a second press made before the state has drawn.
-    const open = useRef<string | undefined>(undefined);
-    const busy = useRef(false);
+    // The open session. Read by what ends the session from outside the render, and by a second press made before the state has drawn.
+    const open = useRef<EditSession | undefined>(undefined);
 
     /** Ends the session. `keepFiles` when the daemon has the files to use: the edit went through, or is on its way and would be refused one that was deleted. */
     const close = useCallback(
         (keepFiles = false) => {
             if (open.current === undefined) return;
 
-            endEditSession(open.current, keepFiles ? undefined : deleteUnsent(root, projectId, chat.id));
+            endEditSession(open.current.key, keepFiles ? undefined : deleteUnsent(root, projectId, chat.id));
             open.current = undefined;
             setItemId(undefined);
         },
@@ -61,7 +73,42 @@ export function useEditMessage({ chat, stream, writable, attachmentBlob }: EditM
     );
 
     // Leaving the chat takes the session with it, and nobody is left to send the files uploaded for it, unless an edit is on its way.
-    useEffect(() => () => close(busy.current), [close]);
+    useEffect(() => {
+        const { compact } = root.ui;
+        const sessions = handedOver.get(root) ?? new Map<string, EditSession>();
+        const session = sessions.get(chat.id);
+
+        handedOver.set(root, sessions);
+
+        if (session) {
+            sessions.delete(chat.id);
+            open.current = session;
+            setItemId(session.itemId);
+            setPending(session.sending !== undefined);
+            void session.sending?.then(ok => {
+                if (open.current !== session) return;
+
+                if (ok) close(true);
+                setPending(false);
+            });
+        }
+
+        return () => {
+            const left = open.current;
+
+            if (!left || root.ui.compact === compact) return close(left?.sending !== undefined);
+
+            sessions.set(chat.id, left);
+            open.current = undefined;
+            // The other shell may not show this chat, and then it was left like any other.
+            setTimeout(() => {
+                if (sessions.get(chat.id) !== left) return;
+
+                sessions.delete(chat.id);
+                endEditSession(left.key, left.sending ? undefined : deleteUnsent(root, projectId, chat.id));
+            });
+        };
+    }, [root, projectId, chat.id, close]);
 
     const present = itemId !== undefined && stream?.item(itemId)?.canEdit === true;
     const lost = itemId !== undefined && !pending && (!writable || (stream?.status === 'ready' && !present));
@@ -90,14 +137,14 @@ export function useEditMessage({ chat, stream, writable, attachmentBlob }: EditM
                 chat.engine ?? undefined,
                 project?.chats ? chatId => project.chats.get(chatId) : undefined
             );
-            open.current = key;
+            open.current = { itemId: id, key };
             setItemId(id);
         },
         [stream, chat.id, chat.engine, attachmentBlob, project]
     );
 
     const cancel = useCallback(() => {
-        if (!busy.current) close();
+        if (!open.current?.sending) close();
     }, [close]);
 
     const submit = useCallback(
@@ -112,13 +159,20 @@ export function useEditMessage({ chat, stream, writable, attachmentBlob }: EditM
             handoffs?: Extract<Command, { type: 'chat.edit' }>['handoffs'];
             handoffDoc?: unknown;
         }) => {
-            if (itemId === undefined || busy.current) return;
+            const session = open.current;
+
+            if (itemId === undefined || !session || session.sending) return;
 
             const item = stream?.item(itemId);
             const originalReply = item?.body.kind === 'user' ? item.body.reply : undefined;
             const reply = originalReply && replyPrefix(text, originalReply.text) ? originalReply : undefined;
 
-            busy.current = true;
+            let ok = false;
+            let settle!: (ok: boolean) => void;
+
+            session.sending = new Promise(resolve => {
+                settle = resolve;
+            });
             setPending(true);
 
             try {
@@ -132,10 +186,13 @@ export function useEditMessage({ chat, stream, writable, attachmentBlob }: EditM
                     ...(attachmentIds.length > 0 && { attachmentIds }),
                 });
 
+                ok = result.ok;
+
                 if (result.ok) close(true);
                 else toast.error({ message: displayError(result.error) || m.desktop_couldn_t_edit_the_message() });
             } finally {
-                busy.current = false;
+                session.sending = undefined;
+                settle(ok);
                 setPending(false);
             }
         },

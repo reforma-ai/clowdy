@@ -1,6 +1,5 @@
-import { MergeInto, Message } from '@clowdy/icons/14';
+import { Message } from '@clowdy/icons/14';
 import { Settings } from '@clowdy/icons/16';
-import { observer } from 'mobx-react-lite';
 import { useRef } from 'react';
 
 import { commandTooltip } from '../../hotkeys';
@@ -10,92 +9,21 @@ import { useRootStore } from '../../stores';
 import { SETTINGS_COMMAND } from '../settings/commands';
 import { SIDE_CHATS_COMMAND } from '../sideChats/commands';
 import { sideChatsOf } from '../sideChats/sideChatsStore';
-import { alwaysShowInfo } from './alwaysShowInfo';
 import { CornerMascot } from './CornerMascot';
-import { SIDE_PANEL_TAB_LABELS, sidePanelTabCommand } from './commands';
+import { SIDE_PANEL_TAB_LABELS } from './commands';
 import { panelPlaceTarget, panelTabBeforeAsk } from './infoSelection';
-import { panelOrder } from './panelOrder';
+import { PanelTabItems } from './PanelTabItems';
 import { railLabels } from './railLabelsPreference';
 import styles from './SidePanelRail.module.css';
-import { SIDE_PANEL_TAB_ICONS } from './tabIcons';
-import { useChangesSummary } from './useChangesSummary';
 import { useSidePanel } from './useSidePanel';
-import { useTerminalSummary } from './useTerminalSummary';
 
-import type { RefObject } from 'react';
 import type { SidePanelTab } from '../../stores';
-
-const RailPanelTabs = observer(function RailPanelTabs({
-    tabsRef,
-    open,
-    shown,
-    secondaryReady,
-    toggleTab,
-}: {
-    tabsRef: RefObject<HTMLElement | null>;
-    open: boolean;
-    shown: SidePanelTab;
-    secondaryReady: boolean;
-    toggleTab: (tab: SidePanelTab) => void;
-}) {
-    const changes = useChangesSummary(secondaryReady);
-    const terminal = useTerminalSummary(secondaryReady);
-
-    return (
-        <nav ref={tabsRef} className={styles.tabs} aria-label="Panel tabs">
-            {panelOrder.order.map(tab => {
-                if (tab === 'info' && alwaysShowInfo.enabled) return null;
-                const label = SIDE_PANEL_TAB_LABELS[tab];
-                const current = open && tab === shown;
-                const hint = commandTooltip(label, sidePanelTabCommand(tab));
-                const details =
-                    tab === 'changes'
-                        ? [changes?.stageLine, changes?.syncLine, changes?.uncommittedLine]
-                        : tab === 'terminal'
-                          ? [terminal?.detailLine]
-                          : [];
-                const lines = details.filter(line => line !== undefined);
-
-                return (
-                    <RailItem
-                        key={tab}
-                        label={label}
-                        dragHoverKey={tab}
-                        icon={tab === 'changes' && changes?.pullRequest ? MergeInto : SIDE_PANEL_TAB_ICONS[tab].icon}
-                        size={SIDE_PANEL_TAB_ICONS[tab].size}
-                        showLabel={railLabels.shown}
-                        current={current}
-                        accent
-                        dot={tab === 'changes' ? changes?.dot : tab === 'terminal' ? terminal?.dot : undefined}
-                        tooltip={
-                            lines.length > 0 ? (
-                                <>
-                                    {hint ?? label}
-                                    {lines.map(line => (
-                                        <span key={line} className={styles.detail}>
-                                            {line}
-                                        </span>
-                                    ))}
-                                </>
-                            ) : (
-                                hint
-                            )
-                        }
-                        tooltipPlacement="left"
-                        onPress={() => toggleTab(tab)}
-                    />
-                );
-            })}
-        </nav>
-    );
-});
 
 /** The panel tabs and Settings, with space above them for the title band. */
 export function SidePanelRail({ showMascot = true }: { showMascot?: boolean }) {
     const root = useRootStore();
     const { available, railShown, open, tab: shown, toggleTab } = useSidePanel();
     const tabs = useRef<HTMLElement>(null);
-    const secondaryReady = root.secondaryDataReady;
     const sideChats = available && root.selectedProjectId ? sideChatsOf(root.selectedProjectId) : undefined;
     useFileDragHover(
         element => {
@@ -119,13 +47,13 @@ export function SidePanelRail({ showMascot = true }: { showMascot?: boolean }) {
         >
             {showMascot && <CornerMascot />}
             {available && (
-                <RailPanelTabs
-                    tabsRef={tabs}
-                    open={open}
-                    shown={shown}
-                    secondaryReady={secondaryReady}
-                    toggleTab={toggleTab}
-                />
+                <nav ref={tabs} className={styles.tabs} aria-label="Panel tabs">
+                    <PanelTabItems
+                        showLabels={railLabels.shown}
+                        current={open ? shown : undefined}
+                        onPress={toggleTab}
+                    />
+                </nav>
             )}
 
             {available && sideChats && (

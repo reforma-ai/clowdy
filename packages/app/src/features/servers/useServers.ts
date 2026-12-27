@@ -87,7 +87,7 @@ export function useServers(projectId: ProjectId | undefined, place: Place | unde
             start: (server, options) => (context ? startServer(context, server, options) : without(NO_PROJECT)),
             stop: server => (context ? stopServer(context, server) : without(NO_PROJECT)),
             open: (server, mode) => (root ? openServer(root, projectId, server, mode, transport) : without(NO_PROJECT)),
-            whyNotOpen: server => whyNotOpen(projectId, server, root?.browserSettings.enabled ?? false, transport),
+            whyNotOpen: server => whyNotOpen(projectId, server, root?.ui.hasPanelTab('browser') ?? false, transport),
             showOutput: server => (context ? showServerOutput(context, server) : without(NO_PROJECT)),
             addServer: (failure, mode) => (context ? addServer(context, failure, mode) : without(NO_PROJECT)),
         };

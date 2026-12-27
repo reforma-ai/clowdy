@@ -43,6 +43,8 @@ export interface DocumentEditor {
 
 /** Holds the extensions a view supplies (keymaps, language, theme), so they stay out of the core. */
 const viewExtensions = new Compartment();
+/** Whether the text can be edited, which the manager can change while the document is open. */
+const readOnly = new Compartment();
 
 function offsetOf(doc: Text, { line, column }: TextPosition): number {
     const target = doc.line(Math.min(Math.max(1, line), doc.lines));
@@ -280,6 +282,11 @@ export class TextDocument {
         this.dispatch({ effects: viewExtensions.reconfigure(extension) });
     }
 
+    /** @internal Takes over whether the manager allows edits. */
+    syncReadOnly(): void {
+        this.dispatch({ effects: readOnly.reconfigure(EditorState.readOnly.of(this.#manager.readonly)) });
+    }
+
     /** Routes changes through `editor`, which must already show `state` and report back with `setState`. */
     attach(editor: DocumentEditor): void {
         this.#editor = editor;
@@ -381,7 +388,7 @@ export class TextDocument {
         this.savedDoc = Text.of(draft.baseText.split('\n'));
         this.state = EditorState.create({
             doc: draft.text,
-            extensions: [viewExtensions.of([]), EditorState.readOnly.of(this.#manager.readonly)],
+            extensions: [viewExtensions.of([]), readOnly.of(EditorState.readOnly.of(this.#manager.readonly))],
         });
         this.status = 'text';
         this.error = null;
@@ -457,7 +464,7 @@ export class TextDocument {
         } else {
             this.state = EditorState.create({
                 doc: text,
-                extensions: [viewExtensions.of([]), EditorState.readOnly.of(this.#manager.readonly)],
+                extensions: [viewExtensions.of([]), readOnly.of(EditorState.readOnly.of(this.#manager.readonly))],
             });
         }
 

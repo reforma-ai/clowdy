@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { CLOUD_BACKEND_NAME } from '../../bridge/backends';
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
-import { ScreenLoader, SidebarLayout } from '../../shared';
+import { ScreenLayout, ScreenLoader } from '../../shared';
 import { ProjectSelect } from '../../shell/ProjectSelect';
 import { ProjectProvider, ProjectUiProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { WorkspaceBindingProvider, workspaceBinding } from '../../stores/WorkspaceBinding';
@@ -674,7 +674,7 @@ export function Screen() {
     }
 
     return (
-        <SidebarLayout
+        <ScreenLayout
             screen="agents"
             defaultWidth={270}
             maxWidth={320}
@@ -895,6 +895,6 @@ export function Screen() {
                     )
                 )}
             </section>
-        </SidebarLayout>
+        </ScreenLayout>
     );
 }

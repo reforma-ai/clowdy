@@ -71,7 +71,7 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
         'The default when an older transport does not say whether the files are here.',
     ],
     'features/settings/projects/useProjectsInfo.ts': [1, 'A window without a daemon has no such source.'],
-    'features/sidePanel/SidePanel.tsx': [
+    'features/sidePanel/SidePanelContent.tsx': [
         1,
         'The Browser tab shows a page this computer opens, or one that is open on the other device.',
     ],

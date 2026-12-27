@@ -162,14 +162,15 @@ export async function startServer(
             toast.error({
                 title: `${name} did not start`,
                 message,
-                ...(row.terminalId !== null && {
-                    action: {
-                        get label() {
-                            return m.desktop_workspace_show_output();
+                ...(row.terminalId !== null &&
+                    context.root.ui.hasPanelTab('terminal') && {
+                        action: {
+                            get label() {
+                                return m.desktop_workspace_show_output();
+                            },
+                            onPress: () => void showServerOutput(context, row),
                         },
-                        onPress: () => void showServerOutput(context, row),
-                    },
-                }),
+                    }),
             });
 
             return refused(message);
@@ -295,7 +296,7 @@ export async function openServer(
     mode: OpenMode,
     transport?: Transport
 ): Promise<ServerResult> {
-    const enabled = root.browserSettings.enabled;
+    const enabled = root.ui.hasPanelTab('browser');
     const target = projectId !== undefined ? serverBinding(root, projectId, transport) : undefined;
     // `localhost` is this computer's only for a server known to run here. This is settled before any preference can send the address to the system browser.
     const why = whyNotOpen(projectId, server, enabled, {
@@ -345,6 +346,7 @@ export async function showServerOutput(context: ServerContext, server: ServerInf
     const { terminalId } = server;
 
     if (terminalId === null) return refused(m.desktop_server_no_output());
+    if (!root.ui.hasPanelTab('terminal')) return done;
 
     const ui = root.projectUi(projectId);
     const version = ui.beginSidePanelNavigation();
