@@ -57,7 +57,7 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--spacing-8);
-    padding-block-end: var(--spacing-4);
+    padding-block-end: var(--spacing-8);
 }
 
 .header[data-empty] {
