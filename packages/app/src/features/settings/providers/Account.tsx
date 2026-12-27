@@ -295,6 +295,23 @@ export function SignInTerminalPanel({ agent, commands }: AccountProps) {
     );
 }
 
+export type SignInControlKind = 'button' | 'terminal' | 'command';
+
+/** Which sign-in control the provider card shows on its first row, or `undefined` when none applies. */
+export function signInControlKind(agent: AgentInfo, terminalRunning = false): SignInControlKind | undefined {
+    if (agent.status !== 'ready' || !agent.enabled || isSignInRunning(agent.signInSession)) return undefined;
+
+    if (!agent.canSignIn && agent.canSignInInTerminal) {
+        return terminalRunning ? undefined : 'terminal';
+    }
+
+    if (!agent.canSignIn) {
+        return agent.login ? 'command' : undefined;
+    }
+
+    return 'button';
+}
+
 /**
  * The button at the end of the card's first row: Sign in (or Sign in again); Sign in in terminal when the login is one only a terminal runs; or the vendor's command when the daemon
  * can do neither. Nothing while a sign-in runs or its terminal is open, and nothing for a program that is missing or a provider that is off, which have nobody
@@ -303,12 +320,11 @@ export function SignInTerminalPanel({ agent, commands }: AccountProps) {
 export function SignInAction({ agent, commands }: AccountProps) {
     const terminals = useTerminalsStore();
     const signedIn = agent.signIn?.status === 'signed-in';
+    const kind = signInControlKind(agent, Boolean(terminals.signIns.get(agent.id)?.isRunning));
 
-    if (agent.status !== 'ready' || !agent.enabled || isSignInRunning(agent.signInSession)) return null;
+    if (!kind) return null;
 
-    if (!agent.canSignIn && agent.canSignInInTerminal) {
-        if (terminals.signIns.get(agent.id)?.isRunning) return null;
-
+    if (kind === 'terminal') {
         return (
             <Tooltip content={m.desktop_settings_account_terminal_desc()}>
                 <Button
@@ -324,8 +340,8 @@ export function SignInAction({ agent, commands }: AccountProps) {
         );
     }
 
-    if (!agent.canSignIn) {
-        return agent.login ? (
+    if (kind === 'command') {
+        return (
             <Text variant="xs" color="secondary">
                 {messageWithPart(
                     command => m.desktop_settings_account_run_terminal({ command }),
@@ -334,7 +350,7 @@ export function SignInAction({ agent, commands }: AccountProps) {
                     </Text>
                 )}
             </Text>
-        ) : null;
+        );
     }
 
     return (

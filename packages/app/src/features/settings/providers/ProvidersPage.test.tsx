@@ -898,9 +898,14 @@ describe('signing in', () => {
     it('offers Sign in when nobody is, and Sign in again when somebody is', async () => {
         await start(signedOut());
 
+        const signIn = button(card('Codex'), 'Sign in')!;
+        const signInAgain = button(card('Claude Code'), 'Sign in again')!;
+
         expect(card('Codex').textContent).toContain('Not signed in');
-        expect(button(card('Codex'), 'Sign in')).toBeDefined();
-        expect(button(card('Claude Code'), 'Sign in again')).toBeDefined();
+        expect(signIn).toBeDefined();
+        expect(signIn.closest('[data-always-visible]')).not.toBeNull();
+        expect(signInAgain).toBeDefined();
+        expect(signInAgain.closest('[data-always-visible]')).toBeNull();
         expect(button(card('Claude Code'), 'Sign in')).toBeUndefined();
     });
 
@@ -1138,7 +1143,10 @@ describe('signing in in a terminal', () => {
     it('offers Sign in in terminal in place of the command to run by hand', async () => {
         await start(noLogin());
 
-        expect(button(card('Cursor'), 'Sign in in terminal')).toBeDefined();
+        const terminalSignIn = button(card('Cursor'), 'Sign in in terminal')!;
+
+        expect(terminalSignIn).toBeDefined();
+        expect(terminalSignIn.closest('[data-always-visible]')).not.toBeNull();
         expect(button(card('Cursor'), 'Sign in')).toBeUndefined();
         expect(card('Cursor').textContent).not.toContain('in a terminal');
     });
