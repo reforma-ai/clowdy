@@ -463,6 +463,18 @@ describe('RootStore', () => {
             root.dispose();
         });
 
+        it('leaves no Space behind when the device is too old to add one', async () => {
+            const { root, spaces } = await openCloudSpace(() => async () => ({
+                ok: false,
+                requestId: 'r',
+                error: { code: 'unavailable', message: 'Update Clowdy', details: { reason: 'unsupported' } },
+            }));
+
+            expect(await root.addProject({ name: 'Garden', folders: [] })).toMatchObject({ ok: false });
+            expect(spaces.map(space => space.name)).toEqual(['Cloud']);
+            root.dispose();
+        });
+
         it('makes one Space however often it is tried while the one before cannot be deleted', async () => {
             const { root, spaces, state } = await openCloudSpace(refused);
             state.deleteFails = true;

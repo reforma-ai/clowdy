@@ -1892,7 +1892,11 @@ export class HttpTransport implements Transport {
                     return {
                         ok: false,
                         requestId,
-                        error: { code: 'unavailable', message: m.desktop_daemon_update_device_required() },
+                        error: {
+                            code: 'unavailable',
+                            message: m.desktop_daemon_update_device_required(),
+                            details: { reason: 'unsupported' },
+                        },
                     };
                 }
 

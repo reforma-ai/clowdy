@@ -34,6 +34,12 @@ import type {
 import type { ProjectState } from './ProjectState';
 import type { ProjectUi } from './UiStore';
 
+/** An event to announce, and its chat when that `began` out of sight. */
+export interface MissedActivity {
+    event: ClowdyEvent;
+    began?: ActivityChat;
+}
+
 export interface ActivityEntry {
     id: string;
     chatId: string;
@@ -379,18 +385,19 @@ export class ActivityStore {
 
     /**
      * What a snapshot tells that was not known, as the events to announce: at most one for each chat, and only what still holds. A question that is still open comes before a failure, and
-     * that before an answer nobody has read. Takes the read marks of the snapshot, so an answer read on another device is not announced.
+     * that before an answer nobody has read. Takes the read marks of the snapshot, so an answer read on another device is not announced. A chat that `began` meanwhile is
+     * announced only when it waits for the person or failed.
      */
-    missed(snapshot: ActivitySnapshot | undefined, cursor: number, daemonId: string): ClowdyEvent[] {
+    missed(snapshot: ActivitySnapshot | undefined, cursor: number, daemonId: string): MissedActivity[] {
         if (!snapshot || !this.#sources.get(daemonId)?.supported) return [];
         const completions = snapshot.chatCompletions === true;
         const runs = Map.groupBy(
             snapshot.runs.filter(run => run.parentRunId === undefined),
             run => run.chatId
         );
-        return snapshot.chats.flatMap((chat): ClowdyEvent[] => {
+        return snapshot.chats.flatMap((chat): MissedActivity[] => {
             const before = this.chats.get(chat.id);
-            if (!before || before.archivedAt !== undefined || chat.archivedAt !== undefined) return [];
+            if (before?.archivedAt !== undefined || chat.archivedAt !== undefined) return [];
             const ui = this.context.projectUi(chat.projectId);
             const readState = snapshot.readStates?.[chat.projectId];
             if (readState) ui.applyRemoteReadState(chat.projectId, readState);
@@ -406,21 +413,28 @@ export class ActivityStore {
             const changed = (is: (run: ActivityRun) => boolean) =>
                 runs.get(chat.id)?.find(run => {
                     const known = this.runs.get(run.id);
-                    return known !== undefined && is(run) && !is(known);
+                    return is(run) && (known ? !is(known) : !before);
                 });
             const run =
                 changed(candidate => shownRunStatus(candidate) === 'waiting_user') ??
                 changed(candidate => candidate.status === 'failed') ??
-                (completions
+                (completions || !before
                     ? undefined
                     : changed(candidate => candidate.status === 'succeeded' && ui.hasUnreadCompletion(candidate)));
             const event = { cursor, at: Date.now(), projectId: chat.projectId };
-            if (run) return [{ ...event, data: { type: 'run.upserted', run: run as Run } }];
+            if (run)
+                return [
+                    {
+                        event: { ...event, data: { type: 'run.upserted', run: run as Run } },
+                        ...(!before && { began: chat }),
+                    },
+                ];
+            if (!before) return [];
             const isDone = completions && isNews(chat.id, chat.completion, before.completion);
             const { intermediateReply, ...finished } = chat;
-            if (isDone) return [{ ...event, data: { type: 'chat.upserted', chat: finished as Chat } }];
+            if (isDone) return [{ event: { ...event, data: { type: 'chat.upserted', chat: finished as Chat } } }];
             return isNews(`reply:${chat.id}`, intermediateReply, before.intermediateReply)
-                ? [{ ...event, data: { type: 'chat.upserted', chat: chat as Chat } }]
+                ? [{ event: { ...event, data: { type: 'chat.upserted', chat: chat as Chat } } }]
                 : [];
         });
     }

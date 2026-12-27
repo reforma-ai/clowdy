@@ -9,7 +9,7 @@ import { notificationPreferences } from './notificationPreferences';
 import { showNotificationToast } from './notificationToast';
 import { playSound } from './sounds';
 
-import type { ClowdyEvent } from '@clowdy/protocol';
+import type { ActivityChat, ClowdyEvent } from '@clowdy/protocol';
 import type { RootStore } from '../../stores/RootStore';
 
 const RASTERIZED_ICON_SIZE = 28;
@@ -84,8 +84,8 @@ function cachedProjectIconDataUrl(src: string | undefined): string | undefined {
     return rasterizedIconCache.get(src);
 }
 
-/** Notify only about new transitions, using the activity snapshot before this event is applied. */
-export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: string): void {
+/** Notify only about new transitions, using the activity snapshot before this event is applied. All of a chat that `began` out of sight is new. */
+export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: string, began?: ActivityChat): void {
     const { data } = event;
     const sourceDaemonId =
         daemonId ??
@@ -135,15 +135,19 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
         ) {
             kind = 'completion';
             chatId = run.chatId;
-        } else if (run.chatId && !run.parentRunId && before && before.status !== 'failed' && run.status === 'failed') {
+        } else if (
+            run.chatId &&
+            !run.parentRunId &&
+            (before ? before.status !== 'failed' : began) &&
+            run.status === 'failed'
+        ) {
             kind = 'attention';
             chatId = run.chatId;
             failed = true;
         } else if (
             !run.chatId ||
             run.parentRunId ||
-            !before ||
-            shownRunStatus(before) === 'waiting_user' ||
+            (before ? shownRunStatus(before) === 'waiting_user' : !began) ||
             shownRunStatus(run) !== 'waiting_user'
         ) {
             return;
@@ -153,7 +157,7 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
         }
     } else return;
 
-    const chat = data.type === 'chat.upserted' ? data.chat : root.activity.chats.get(chatId);
+    const chat = data.type === 'chat.upserted' ? data.chat : (root.activity.chats.get(chatId) ?? began);
     if (!chat || chat.archivedAt !== undefined) return;
     const scope = notificationPreferences.scope;
     const eligible =

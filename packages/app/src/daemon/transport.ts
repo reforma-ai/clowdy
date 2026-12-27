@@ -860,10 +860,10 @@ const UNKNOWN_REQUEST =
 /** Whether a device refused a request because its Clowdy, or the relay to it, is from before the request. */
 export const isUnknownRequest = (error: unknown): boolean =>
     error instanceof TransportError &&
-    (error.status === 501 ||
-        UNKNOWN_REQUEST.test(error.message) ||
-        (typeof error.details === 'object' &&
-            error.details !== null &&
-            (error.details as { reason?: unknown }).reason === 'unsupported'));
+    (error.status === 501 || UNKNOWN_REQUEST.test(error.message) || isUnsupportedRefusal(error));
+
+/** Whether a refusal says that the device does not know the request: nothing of it was done. */
+export const isUnsupportedRefusal = ({ details }: { details?: unknown }): boolean =>
+    typeof details === 'object' && details !== null && (details as { reason?: unknown }).reason === 'unsupported';
 
 export type { GitHubRepositoryAccessMode };

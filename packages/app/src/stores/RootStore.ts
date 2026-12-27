@@ -17,6 +17,7 @@ import {
     type CommandInput,
     type CommunicationStatus,
     type FeedStatus,
+    isUnsupportedRefusal,
     type Transport,
     TransportError,
 } from '../daemon/transport';
@@ -86,6 +87,7 @@ import {
 import { type WorkspaceBinding, workspaceBinding } from './WorkspaceBinding';
 
 import type {
+    ActivityChat,
     AgentInfo,
     AutopilotLevel,
     AutopilotLevelProfiles,
@@ -370,11 +372,14 @@ export interface AddedProject {
     existing: boolean;
 }
 
+/** `began` is the chat of the event when it began while its device was out of reach, so the store does not have it yet. */
+export type ActivityEventSink = (event: ClowdyEvent, root: RootStore, daemonId?: string, began?: ActivityChat) => void;
+
 export interface RootStoreOptions {
     storage?: KeyValueStorage;
     /** Shows a daemon notice to the person. */
     notify?: (notice: Notice) => void;
-    activityEvent?: (event: ClowdyEvent, root: RootStore, daemonId?: string) => void;
+    activityEvent?: ActivityEventSink;
     /** Selections every project's window starts with (fixtures mode reads them from the page URL). */
     initialUi?: InitialProjectUi;
     /** The collaboration backends: a project of this computer linked to a backend Space shows that Space's tasks. */
@@ -1214,7 +1219,7 @@ export class RootStore {
     /** Reads which Spaces the accounts have, unless it is known: until then a Space that is not on a device cannot be told from one that is gone. */
     async #readAccountSpaces(): Promise<void> {
         const backends = this.#backends;
-        if (this.#accountSpacesKnown) return;
+        if (this.#accountSpacesAsked) return;
         if (backends) {
             await when(() => backends.loaded || backends.readFailed || this.disposed);
             if (this.disposed) return;
@@ -1225,7 +1230,20 @@ export class RootStore {
             if (this.#sharedReads.size > 0)
                 runInAction(() => this.#applySharedReadResult(flattenSharedReads(backends, this.#sharedReads)));
         }
-        this.#accountSpacesKnown = true;
+        this.#accountSpacesAsked = true;
+    }
+
+    /** Whether every account said which Spaces it has: one that is out of reach, or whose answer failed, leaves that open. */
+    get #accountSpacesKnown(): boolean {
+        const backends = this.#backends;
+        if (!backends) return true;
+        const read = new Set([...this.#sharedReads.values()].map(({ connection }) => connection.backendId));
+        return (
+            backends.loaded &&
+            backends.connections.every(
+                connection => sharedConnectionGone(backends, connection) || read.has(connection.backendId)
+            )
+        );
     }
 
     /** Shows the Space that is waited for as soon as it is there, or the first one when none is chosen. Every read that can bring one ends here. */
@@ -1241,11 +1259,20 @@ export class RootStore {
                     this.selectProject(wanted, { instant: true, ...(isRemote && { daemonId: pending.daemonId }) });
                     return;
                 }
-                if (isRemote || !this.#accountSpacesKnown) return;
+                if (isRemote || !this.#accountSpacesAsked) return;
+                const isGone = this.#accountSpacesKnown;
+                const first = this.phase === 'ready' ? this.#firstProject() : undefined;
+                if (!isGone && !first) return;
                 this.pendingSelection = null;
                 this.selectedProjectId = null;
+                // The next start looks for the Space again unless it is known to be gone.
+                if (first) this.selectProject(first.id, { instant: true, remember: isGone });
+                return;
             }
-            if (!this.selectedProjectId && this.phase === 'ready') this.#selectFirst();
+            if (!this.selectedProjectId && this.phase === 'ready') {
+                const first = this.#firstProject();
+                if (first) this.selectProject(first.id, { instant: true });
+            }
         });
     }
 
@@ -1265,11 +1292,14 @@ export class RootStore {
         return inAccount && !isOpening ? projectId : undefined;
     }
 
-    /** The first project of the person's own, and the personal space when there is none. */
-    #selectFirst(): void {
-        const first =
-            this.projects.find(project => !project.personal && !this.isSpaceHidden(project)) ?? this.shownProjects[0];
-        if (first) this.selectProject(first.id, { instant: true });
+    /** The first project of the person's own in the active organization, and the personal space when there is none. */
+    #firstProject(): Project | undefined {
+        const inOrganization = new Set(this.navigationProjects.map(({ id }) => id));
+        return (
+            this.projects.find(
+                project => inOrganization.has(project.id) && !project.personal && !this.isSpaceHidden(project)
+            ) ?? this.shownProjects[0]
+        );
     }
 
     setActiveOrganization(organizationId: string | null): void {
@@ -1450,10 +1480,10 @@ export class RootStore {
     private pendingSelection: SelectedProjectRecord | null = null;
     /** What follows the first answer of a start; it runs once. */
     #start: Promise<unknown> | undefined;
-    #accountSpacesKnown = false;
+    #accountSpacesAsked = false;
     readonly #storage: KeyValueStorage | undefined;
     readonly #notify: ((notice: Notice) => void) | undefined;
-    readonly #activityEvent: ((event: ClowdyEvent, root: RootStore, daemonId?: string) => void) | undefined;
+    readonly #activityEvent: ActivityEventSink | undefined;
     #communicationTimer: ReturnType<typeof setTimeout> | undefined;
     #unsubscribeCommunication: (() => void) | undefined;
     disposed = false;
@@ -2099,7 +2129,8 @@ export class RootStore {
     clearPendingSelection(): void {
         this.pendingSelection = null;
         this.selectedProjectId = null;
-        this.#selectFirst();
+        const first = this.#firstProject() ?? this.projects[0];
+        if (first) this.selectProject(first.id, { instant: true });
     }
 
     /** Returns the status of a remembered remote/enrolled selection when unavailable, offline, revoked, or connecting. */
@@ -3224,7 +3255,18 @@ export class RootStore {
      */
     selectProject(
         projectId: ProjectId,
-        { instant = false, after, daemonId }: { instant?: boolean; after?: () => void; daemonId?: string } = {}
+        {
+            instant = false,
+            after,
+            daemonId,
+            remember = true,
+        }: {
+            instant?: boolean;
+            after?: () => void;
+            daemonId?: string;
+            /** Whether the next start opens it. */
+            remember?: boolean;
+        } = {}
     ): void {
         if (this.organizations.length >= 2 && !this.navigationProjects.some(project => project.id === projectId)) {
             const prevOrgId = this.activeOrganizationId;
@@ -3270,7 +3312,7 @@ export class RootStore {
                     this.ui.forProject(this.selectedProjectId).beginSidePanelNavigation();
                 this.selectedProjectId = projectId;
             });
-            writeSelectedProject(this.#storage, projectId, resolvedDaemon);
+            if (remember) writeSelectedProject(this.#storage, projectId, resolvedDaemon);
             after?.();
         };
 
@@ -3672,7 +3714,12 @@ export class RootStore {
     ): Promise<void> {
         if (!space || !this.#backends) return;
         if (!result.ok || (result.data as { existing?: boolean }).existing) {
-            await discardSpace(this.#backends, space, transport, !result.ok && result.error.code === 'unavailable');
+            await discardSpace(
+                this.#backends,
+                space,
+                transport,
+                !result.ok && result.error.code === 'unavailable' && !isUnsupportedRefusal(result.error)
+            );
         }
     }
 
@@ -4218,19 +4265,19 @@ export class RootStore {
         );
     }
 
-    #announceActivity(session: DaemonSession, event: ClowdyEvent): void {
+    #announceActivity(session: DaemonSession, event: ClowdyEvent, began?: ActivityChat): void {
         if (
             session.phase === 'ready' &&
             session.syncStatus === 'connected' &&
             this.activity.peerAcceptsEvent(session.daemonId, event.cursor)
         )
-            this.#activityEvent?.(event, this, session.daemonId);
+            this.#activityEvent?.(event, this, session.daemonId, ...(began ? [began] : []));
     }
 
     /** What the device did while it could not be followed: its snapshot says what still holds, and what came after it is news as ever. */
     #catchUpActivity(session: DaemonSession, snapshot: RootSnapshot, later: readonly ClowdyEvent[]): void {
-        for (const event of this.activity.missed(snapshot.activity, snapshot.cursor, session.daemonId))
-            this.#announceActivity(session, event);
+        for (const { event, began } of this.activity.missed(snapshot.activity, snapshot.cursor, session.daemonId))
+            this.#announceActivity(session, event, began);
         this.activity.applySnapshot(snapshot.activity, snapshot.projects, snapshot.cursor, session.daemonId);
         for (const event of later) {
             this.#announceActivity(session, event);

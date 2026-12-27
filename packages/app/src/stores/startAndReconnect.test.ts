@@ -14,7 +14,15 @@ import { keyOf } from '../features/backends/sharedSpaceDirectory';
 import { CLOUD_IN, machine, mockBackends, ok } from '../features/backends/testing';
 import { FEED_RECOVERY_MS, RESYNC_STALL_MS, RootStore } from './RootStore';
 
-import type { ActivityChat, ActivityRun, Chat, ClowdyEvent, RootSnapshot, Run } from '@clowdy/protocol';
+import type {
+    ActivityChat,
+    ActivityRun,
+    BackendBrowserOrganization,
+    Chat,
+    ClowdyEvent,
+    RootSnapshot,
+    Run,
+} from '@clowdy/protocol';
 import type { BackendWorkspaceStatus } from '../bridge/backends';
 import type { FeedStatus, Transport } from '../daemon/transport';
 import type { KeyValueStorage } from './storage';
@@ -98,6 +106,7 @@ async function setup({
     web = false,
     stored,
     accountHeld = false,
+    organizations,
     chats = [],
     runs = [],
     activityEvent,
@@ -105,6 +114,7 @@ async function setup({
     web?: boolean;
     stored?: unknown;
     accountHeld?: boolean;
+    organizations?: BackendBrowserOrganization[];
     chats?: Chat[];
     runs?: Run[];
     activityEvent?: (event: ClowdyEvent, root: RootStore, daemonId?: string) => void;
@@ -121,10 +131,15 @@ async function setup({
         'GET /v1/machines': () => ok([machine({ id: 'm_server', name: 'Server', workspace: { access: 'owner' } })]),
         'GET /v1/spaces': ok([SPACE]),
         'GET /v1/teams': ok([]),
+        ...(organizations && { 'GET /v1/organizations': ok(organizations) }),
     });
+    const account = { fails: false };
     const request = bridge.request.getMockImplementation()!;
     bridge.request.mockImplementation(async input => {
-        if (input.path === '/v1/spaces') await gate;
+        if (input.path === '/v1/spaces') {
+            await gate;
+            if (account.fails) throw new Error('Not there yet');
+        }
         return request(input);
     });
     const started = backends.start(bridge, web ? undefined : mac.transport);
@@ -141,7 +156,7 @@ async function setup({
         root.dispose();
         started.stop();
     });
-    return { root, backends, storage, workspace, mac: mac.control, server: server.control, release };
+    return { root, backends, storage, workspace, account, mac: mac.control, server: server.control, release };
 }
 const open = (root: RootStore) => root.openEnrolledDaemon({ connectionId: 'cloud', machineId: 'm_server' });
 
@@ -203,6 +218,38 @@ describe('the Space a start shows', () => {
         expect(root.projects.map(({ id }) => id)).toContain(root.selectedProjectId);
         expect(root.selectedProjectId).not.toBe(FIXTURE_PERSONAL_PROJECT_ID);
         expect(root.pendingRemoteSelection).toBeUndefined();
+    });
+
+    it.each([true, false])('is still the last one when its account did not answer at first (web: %s)', async web => {
+        const first = await setup({ web, stored: SPACE_KEY });
+        first.account.fails = true;
+        await first.root.load();
+        await pause(200);
+        expect(first.storage.data[SELECTED]).toBe(JSON.stringify(SPACE_KEY));
+        // This computer has other Spaces to show meanwhile, and stays on the one it shows.
+        expect(first.root.selectedProject === undefined).toBe(web);
+        const shown = first.root.selectedProjectId;
+        first.account.fails = false;
+        await first.root.refreshSharedSpaces();
+        expect(first.root.selectedProjectId).toBe(web ? SPACE_KEY : shown);
+        expect(first.root.selectedProject).toBeDefined();
+    });
+});
+
+describe('an organization without Spaces', () => {
+    it('stays open when the account is read again', async () => {
+        const { root } = await setup({
+            organizations: [
+                { id: 'team', name: 'Personal', shortId: 'team', role: 'admin', personal: true },
+                { id: 'empty', name: 'Empty', shortId: 'empty', role: 'admin' },
+            ],
+        });
+        await root.load();
+        await root.refreshSharedSpaces();
+        root.setActiveOrganization('empty');
+        expect(root.selectedProjectId).toBeNull();
+        await root.refreshSharedSpaces();
+        expect([root.activeOrganizationId, root.selectedProjectId]).toEqual(['empty', null]);
     });
 });
 
@@ -297,6 +344,24 @@ describe('a feed that was lost', () => {
             expect(announced.mock.calls.map(([data]) => [data.type, data.run.status])).toEqual([
                 ['run.upserted', 'waiting_user'],
             ]);
+        });
+
+        it('announces a chat that began meanwhile when it asks something or failed', async () => {
+            const { control, announced } = await lost();
+            const began = (id: string, status: Run['status']) => {
+                control.chats.push({ ...chat, id, orchestratorRunId: `${id}-run` });
+                control.runs.push({ ...run, id: `${id}-run`, rootRunId: `${id}-run`, chatId: id, status });
+            };
+            control.chats = [chat];
+            control.runs = [run];
+            began('asks', 'waiting_user');
+            began('failed', 'failed');
+            began('works', 'running');
+            began('done', 'succeeded');
+            control.cursor = 110;
+            control.status('connected');
+            await pause();
+            expect(announced.mock.calls.map(([data]) => data.run?.chatId)).toEqual(['asks', 'failed']);
         });
 
         it('goes on when the feed is lost again in between, and when the snapshot fails', async () => {

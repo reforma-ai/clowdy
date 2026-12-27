@@ -732,7 +732,11 @@ describe('HttpTransport commands', () => {
         expect(result).toEqual({
             ok: false,
             requestId: 'compact-1',
-            error: { code: 'unavailable', message: 'Update Clowdy on this device to use this feature' },
+            error: {
+                code: 'unavailable',
+                message: 'Update Clowdy on this device to use this feature',
+                details: { reason: 'unsupported' },
+            },
         });
         expect(calls).toHaveLength(1);
     });
