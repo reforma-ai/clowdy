@@ -185,7 +185,7 @@ export function HostedBrowserSetup({ transport, opensByItself, onInstalled, onRe
                                 )}
                             </Alert>
                         )}
-                        <Button color={running ? 'secondary' : 'primary'} size="sm" onPress={action.onPress}>
+                        <Button color={running ? 'secondary' : 'contrast'} size="sm" onPress={action.onPress}>
                             {action.label}
                         </Button>
                     </Box>
