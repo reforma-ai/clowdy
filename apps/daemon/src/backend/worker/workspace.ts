@@ -29,6 +29,7 @@ import {
     REQUEST_HEADERS,
     RESPONSE_HEADERS,
     readCapped,
+    requestWindow,
 } from '../workspace/wire';
 import { type WorkerExecutionGrantChannel, WorkerExecutionGrantClient } from './executionGrants';
 import { startSocketHeartbeat } from './heartbeat';
@@ -351,7 +352,8 @@ export function connectWorkspace(
             )
                 throw new Error();
             const id = msg.id;
-            const next: Active = { abort: new AbortController(), credit: new Credit() };
+            const window = requestWindow(route.operation);
+            const next: Active = { abort: new AbortController(), credit: new Credit(window) };
             if (msg.body === true) {
                 const limit =
                     route.transport === 'websocket' ? Infinity : backendWorkspaceMaxBodyBytes(route.operation);
@@ -367,7 +369,8 @@ export function connectWorkspace(
                                 machineId: m.machineId,
                             })
                         ),
-                    () => next.abort.abort()
+                    () => next.abort.abort(),
+                    window
                 );
                 const push = next.upload.push.bind(next.upload);
                 next.upload.push = chunk => {

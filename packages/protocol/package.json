@@ -12,6 +12,7 @@
         "./browserAnnotationEvidence": "./src/browserAnnotationEvidence.ts",
         "./browserDevices": "./src/browserDevices.ts",
         "./browserEmulation": "./src/browserEmulation.ts",
+        "./browserTunnelMux": "./src/browserTunnelMux.ts",
         "./hostedBrowserStream": "./src/hostedBrowserStream.ts"
     },
     "scripts": {

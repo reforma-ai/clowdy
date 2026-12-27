@@ -19,6 +19,7 @@ import {
     validateTunnelContext,
 } from './authorization';
 import {
+    BROWSER_WINDOW,
     CHUNK,
     Credit,
     type CreditedStream,
@@ -31,6 +32,7 @@ import {
     REQUEST_HEADERS,
     RESPONSE_HEADERS,
     readCapped,
+    requestWindow,
 } from './wire';
 
 import type { BackendMachines } from '../machines';
@@ -57,6 +59,7 @@ interface PendingRequest {
     upload: Credit;
     download: CreditedStream;
     stream: boolean;
+    window: number;
     expiresAt: number;
     started: boolean;
     hasBody?: boolean;
@@ -156,6 +159,7 @@ export class TunnelRequestProxy {
             throw new BackendError('conflict', 'Too many tunnel requests');
 
         const requestId = crypto.randomUUID();
+        const window = requestWindow(route.operation);
         const bodyAbort = new AbortController();
         const onAbort = () => this.cancel(requestId);
         const response = new Promise<Response>((resolve, reject) => {
@@ -171,12 +175,14 @@ export class TunnelRequestProxy {
                 machineId,
                 epochs,
                 peer,
-                upload: new Credit(),
+                upload: new Credit(window),
                 download: creditedStream(
                     bytes => this.host.send(peer, { type: 'credit', id: requestId, bytes }),
-                    () => this.cancel(requestId)
+                    () => this.cancel(requestId),
+                    window
                 ),
                 stream: isStream,
+                window,
                 expiresAt: isStream ? Date.now() + MAX_STREAM_LIFETIME_MS : Number.POSITIVE_INFINITY,
                 started: false,
                 lastValidatedAt: 0,
@@ -453,6 +459,13 @@ export class TunnelRequestProxy {
     isRequestLive(peer: TunnelPeer, requestId: string): boolean {
         const p = this.requests.get(requestId);
         return !!p && p.peer === peer;
+    }
+
+    /** Requests on `peer` that carry a browser. */
+    openBrowsers(peer: TunnelPeer): number {
+        let count = 0;
+        for (const p of this.requests.values()) if (p.peer === peer && p.window === BROWSER_WINDOW) count++;
+        return count;
     }
 
     /** Clears cached context validation timestamps so the next chunk or control frame re-validates immediately. */
