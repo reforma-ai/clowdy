@@ -209,6 +209,7 @@ describe('RootStore device recovery', () => {
         let expireFeed = false;
         let holdFeed = false;
         let snapshots = 0;
+        let emittedCursor = 0;
         let gate: Promise<void> | undefined;
         let failing = failFirstSnapshot;
         let agentsFailing = false;
@@ -216,10 +217,13 @@ describe('RootStore device recovery', () => {
         const remote: Transport = overrideTransport(remoteBase, {
             getRootSnapshot: async () => {
                 snapshots++;
+                const cursor = emittedCursor;
                 await gate;
                 if (failing) throw new Error('The tunnel dropped');
+                const snapshot = await remoteBase.getRootSnapshot();
                 return {
-                    ...(await remoteBase.getRootSnapshot()),
+                    ...snapshot,
+                    cursor: Math.max(snapshot.cursor, cursor),
                     worktreeStart: 'base' as const,
                     autopilotProfiles: {
                         safe: {
@@ -322,7 +326,10 @@ describe('RootStore device recovery', () => {
                 spaceLinks = links;
             },
             notify,
-            emit: (event: ClowdyEvent) => onRemoteEvent?.(event),
+            emit: (event: ClowdyEvent) => {
+                emittedCursor = Math.max(emittedCursor, event.cursor);
+                onRemoteEvent?.(event);
+            },
             feeds,
             wakes,
             ensures,
@@ -352,6 +359,40 @@ describe('RootStore device recovery', () => {
             },
         };
     }
+
+    it('does not restore a project deleted by the feed during an attached-folder snapshot read', async () => {
+        const { root, peer, emit, remoteBase } = await setup();
+        const transport = remoteBase;
+        const snapshot = await transport.getRootSnapshot();
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        const read = vi.spyOn(transport, 'getRootSnapshot').mockImplementationOnce(async () => {
+            await gate;
+            return snapshot;
+        });
+        try {
+            const refreshing = root.refreshAttachedSpace(peer.daemonId);
+            emit({
+                cursor: Math.max(snapshot.cursor, peer.cursor) + 1,
+                at: Date.now(),
+                projectId: FIXTURE_PROJECT_ID,
+                data: { type: 'project.deleted' },
+            });
+            read.mockImplementation(async () => ({
+                ...snapshot,
+                cursor: peer.cursor,
+                projects: snapshot.projects.filter(project => project.id !== FIXTURE_PROJECT_ID),
+            }));
+            release();
+            await refreshing;
+            expect(peer.projects.some(project => project.id === FIXTURE_PROJECT_ID)).toBe(false);
+        } finally {
+            read.mockRestore();
+            root.dispose();
+        }
+    });
 
     it('defaults to a provisionable device instead of an unlinked computer without a binding', async () => {
         const { root, peer } = await setup({ desktop: true });

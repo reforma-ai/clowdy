@@ -91,6 +91,8 @@ export class DaemonSession {
     reloadStartedAt?: number;
     reloadFailing = false;
     reloadRevision = 0;
+    #projectReads = 0;
+    #appliedProjectRead = 0;
     #agentsSeq = 0;
     #agentsInflight: Promise<void> | undefined;
     #agentsScheduled = false;
@@ -250,8 +252,23 @@ export class DaemonSession {
         read: () => Promise<RootSnapshot | undefined> = () => this.gatedTransport.getRootSnapshot()
     ): Promise<RootSnapshot | undefined> {
         const revision = this.reloadRevision;
-        const snapshot = await read();
-        if (!snapshot || this.#disposed || revision !== this.reloadRevision || !active()) return undefined;
+        const request = ++this.#projectReads;
+        let snapshot: RootSnapshot | undefined;
+        for (let attempt = 0; attempt < 3; attempt++) {
+            snapshot = await read();
+            if (
+                !snapshot ||
+                this.#disposed ||
+                revision !== this.reloadRevision ||
+                !active() ||
+                request < this.#appliedProjectRead
+            )
+                return undefined;
+            if (snapshot.cursor >= this.cursor) break;
+            snapshot = undefined;
+        }
+        if (!snapshot) throw new Error('The device changed while its projects were being read');
+        this.#appliedProjectRead = request;
         runInAction(() => {
             this.home = snapshot.home;
             this.projects = keepEqual(this.projects, sortProjects(snapshot.projects));
