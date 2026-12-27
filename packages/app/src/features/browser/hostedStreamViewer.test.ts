@@ -1,596 +1,373 @@
-import { afterEach, expect, it, vi } from 'vitest';
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { createHostedStreamViewer } from './hostedStreamViewer';
+import { HostedStreamViewer, retainedHostedSession } from './hostedStreamViewer';
 
 import type { HostedBrowserRequest, HostedBrowserTarget } from '@clowdy/protocol';
-import type { HostedBrowserStreamControl } from '@clowdy/protocol/hostedBrowserStream';
+import type { HostedBrowserStreamControl, HostedBrowserStreamFrame } from '@clowdy/protocol/hostedBrowserStream';
 import type { HostedBrowserStreamHandlers } from '../../daemon/hostedBrowserStream';
-import type { Transport } from '../../daemon/transport';
+import type { PlaceRef, Transport } from '../../daemon/transport';
 
-const frame = {
+const first: HostedBrowserStreamFrame = {
     sequence: 1,
     revision: 0,
-    format: 'jpeg' as const,
+    format: 'jpeg',
     data: new Uint8Array([255, 216]),
     url: 'http://fixture/',
     controls: { canGoBack: false, canGoForward: true, viewport: null },
     crop: { x: 0, y: 0, width: 800, height: 600 },
 };
+const down = { action: 'pointer', phase: 'down', button: 'left', x: 0.1, y: 0.2 } as const;
+const move = { action: 'pointer', phase: 'move', x: 0.3, y: 0.4 } as const;
+const up = { ...down, phase: 'up' } as const;
+const cancel = { action: 'pointer', phase: 'cancel' } as const;
+
+let urls = 0;
+beforeEach(() => {
+    urls = 0;
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:${++urls}`);
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+});
 afterEach(() => vi.restoreAllMocks());
-function fixture(
-    keyboard = false,
-    pointer = false,
-    pipeline = false,
-    target?: HostedBrowserTarget,
-    manualPlace?: import('../../daemon/transport').PlaceRef
-) {
-    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:fixture');
-    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
-    let handlers!: HostedBrowserStreamHandlers;
-    const connection = {
-        acknowledge: vi.fn(() => true),
-        control: vi.fn((_action: HostedBrowserStreamControl, _revision: number) => true),
-        close: vi.fn(),
-    };
-    const request = vi.fn(async (_project: string, _action: HostedBrowserRequest) => ({
-        ...(keyboard ? { keyboard: true as const } : {}),
-        ...(pointer ? { pointer: true as const } : {}),
-        ...(pipeline ? { inputWindow: 4 as const } : {}),
-    }));
-    const attach = vi.fn((_project: string, _session: string, current: HostedBrowserStreamHandlers) => {
-        handlers = current;
-        return connection;
-    });
-    const transport = {
-        hostedBrowser: request,
-        openHostedBrowserStream: attach,
-        hostedBrowserGeneration: 0,
-    } as unknown as Transport;
-    const show = vi.fn();
-    const fail = vi.fn();
-    const support = vi.fn();
-    const disarm = vi.fn();
-    const viewer = createHostedStreamViewer(
-        transport,
-        'prj_fixture',
-        '0|fixture',
-        show,
-        fail,
-        () => {},
-        support,
-        disarm,
-        () => {},
-        target,
-        manualPlace
+
+function fixture(options: { target?: HostedBrowserTarget; place?: PlaceRef; transport?: Transport } = {}) {
+    const streams: { session: string; handlers: HostedBrowserStreamHandlers; close: ReturnType<typeof vi.fn> }[] = [];
+    let id = 0;
+    const acknowledge = vi.fn((_sequence: number) => true);
+    const control = vi.fn(
+        (_action: HostedBrowserStreamControl, _revision: number, _epoch: number): number | undefined => ++id
     );
-    return {
+    const request = vi.fn(async (_project: string, _action: HostedBrowserRequest) => ({}));
+    const transport =
+        options.transport ??
+        ({
+            hostedBrowser: request,
+            hostedBrowserGeneration: 0,
+        } as unknown as Transport);
+    transport.openHostedBrowserStream = (_project, session, handlers) => {
+        const stream = { session, handlers, close: vi.fn(), acknowledge, control };
+        streams.push(stream);
+        return stream;
+    };
+    const events = { onPage: vi.fn(), onSettled: vi.fn(), onError: vi.fn(), onDisarm: vi.fn() };
+    const viewer = new HostedStreamViewer({
+        transport,
+        projectId: 'prj_fixture',
+        scope: `${transport.hostedBrowserGeneration}|fixture`,
+        target: options.target,
+        place: options.place,
+        events,
+    });
+    const image = document.createElement('img');
+    const f = {
         viewer,
-        support,
-        disarm,
+        events,
         transport,
-        connection,
+        streams,
+        acknowledge,
+        control,
         request,
-        attach,
-        show,
-        fail,
-        revoke,
-        frame: () => handlers.onFrame(frame),
-        handlers: () => handlers,
-        result: () => handlers.onControlResult?.({ type: 'control-result', version: 1, id: 1, status: 'ok' }),
-    };
-}
-it('attaches after owner HTTP open and acknowledges only the rendered current frame', async () => {
-    const f = fixture();
-    f.viewer.send({ action: 'open', url: frame.url });
-    await Promise.resolve();
-    expect(f.attach.mock.calls[0].slice(0, 2)).toEqual(['prj_fixture', f.request.mock.calls[0][1].sessionId]);
-    f.frame();
-    expect(f.connection.acknowledge).not.toHaveBeenCalled();
-    f.viewer.rendered('blob:old');
-    expect(f.connection.acknowledge).not.toHaveBeenCalled();
-    f.viewer.rendered('blob:fixture');
-    expect(f.connection.acknowledge).toHaveBeenCalledWith(1);
-    f.viewer.close();
-    expect(f.revoke).toHaveBeenCalledWith('blob:fixture');
-});
-it('detaches and reattaches the same retained tab without HTTP reopen, explicit close releases it', async () => {
-    const f = fixture();
-    f.viewer.send({ action: 'open', url: frame.url });
-    await Promise.resolve();
-    f.frame();
-    f.viewer.detach();
-    const again = createHostedStreamViewer(f.transport, 'prj_fixture', '0|fixture', f.show, f.fail);
-    expect(f.request).toHaveBeenCalledTimes(1);
-    expect(f.attach.mock.calls[1][1]).toBe(f.attach.mock.calls[0][1]);
-    again.close();
-    again.detach();
-    const third = createHostedStreamViewer(f.transport, 'prj_fixture', '0|fixture', f.show, f.fail);
-    expect(f.attach).toHaveBeenCalledTimes(2);
-    third.close();
-});
-it('coalesces a single delayed scroll while controls wait, without waiting for another frame', async () => {
-    const f = fixture();
-    f.viewer.send({ action: 'open', url: frame.url });
-    await Promise.resolve();
-    f.frame();
-    f.viewer.rendered('blob:fixture');
-    f.viewer.send({ action: 'click', x: 0.5, y: 0.5 });
-    f.viewer.send({ action: 'scroll', x: 0.5, y: 0.5, deltaY: 100 });
-    f.viewer.send({ action: 'scroll', x: 0.5, y: 0.5, deltaY: 150 });
-    expect(f.connection.control).toHaveBeenCalledTimes(1);
-    f.result();
-    expect(f.connection.control.mock.calls[1]).toEqual([expect.objectContaining({ action: 'scroll', deltaY: 250 }), 0]);
-    f.viewer.close();
-});
-it('ignores old stream delivery after detach and does not retain a changed auth generation', async () => {
-    const f = fixture();
-    f.viewer.send({ action: 'open', url: frame.url });
-    await Promise.resolve();
-    Object.assign(f.transport, { hostedBrowserGeneration: 1 });
-    f.viewer.detach();
-    f.frame();
-    expect(f.show).not.toHaveBeenCalled();
-    const again = createHostedStreamViewer(f.transport, 'prj_fixture', '1|fixture', f.show, f.fail);
-    expect(f.attach).toHaveBeenCalledTimes(1);
-    again.close();
-});
-
-it('explicit retry ignores stale attachment callbacks and never opens into a changed auth generation', async () => {
-    const f = fixture();
-    f.viewer.send({ action: 'open', url: frame.url });
-    await Promise.resolve();
-    const old = f.handlers();
-    old.onError(new Error('Expired'));
-    expect(f.request).toHaveBeenCalledTimes(1);
-    f.viewer.send({ action: 'open', url: 'http://fixture/next' });
-    await Promise.resolve();
-    old.onFrame(frame);
-    old.onError(new Error('Late error'));
-    expect(f.show).not.toHaveBeenCalled();
-    expect(f.fail).toHaveBeenCalledTimes(1);
-    f.frame();
-    expect(f.show).toHaveBeenCalledTimes(1);
-    Object.assign(f.transport, { hostedBrowserGeneration: 1 });
-    f.viewer.send({ action: 'open', url: 'http://fixture/other' });
-    expect(f.request).toHaveBeenCalledTimes(2);
-    f.viewer.close();
-    expect(f.request).toHaveBeenCalledTimes(2);
-});
-
-it('coalesces Auto resize and refuses old geometry input until a matching frame is rendered', async () => {
-    const f = fixture();
-    f.viewer.resize({ width: 650, height: 602 });
-    f.viewer.send({ action: 'open', url: frame.url });
-    await Promise.resolve();
-    f.frame();
-    f.viewer.rendered('blob:fixture');
-    expect(f.connection.control.mock.calls[0]).toEqual([
-        expect.objectContaining({ action: 'viewport', viewport: null, autoSize: { width: 650, height: 602 } }),
-        0,
-    ]);
-    f.viewer.send({ action: 'click', x: 0.5, y: 0.5 });
-    f.viewer.resize({ width: 420, height: 602 });
-    f.viewer.resize({ width: 320, height: 602 });
-    f.result();
-    expect(f.connection.control.mock.calls[1][0]).toMatchObject({ autoSize: { width: 320, height: 602 } });
-    f.result();
-    f.viewer.send({ action: 'click', x: 0.5, y: 0.5 });
-    expect(f.connection.control).toHaveBeenCalledTimes(2);
-    f.handlers().onFrame({ ...frame, sequence: 2, revision: 2, crop: { x: 0, y: 0, width: 320, height: 602 } });
-    f.viewer.rendered('blob:fixture');
-    f.viewer.send({ action: 'click', x: 0.5, y: 0.5 });
-    expect(f.connection.control.mock.calls[2]).toEqual([
-        expect.objectContaining({ action: 'click', x: 0.5, y: 0.5 }),
-        2,
-    ]);
-    f.viewer.close();
-});
-
-it('keeps mobile emulation during panel resize and restores measured Auto size explicitly', async () => {
-    const f = fixture();
-    f.viewer.send({ action: 'open', url: frame.url });
-    await Promise.resolve();
-    f.handlers().onFrame({
-        ...frame,
-        controls: { ...frame.controls, viewport: { width: 390, height: 844, deviceScaleFactor: 3, mobile: true } },
-    });
-    f.viewer.rendered('blob:fixture');
-    f.viewer.resize({ width: 320, height: 602 });
-    expect(f.connection.control).not.toHaveBeenCalled();
-    f.viewer.send({ action: 'viewport', viewport: null });
-    expect(f.connection.control.mock.calls[0][0]).toMatchObject({
-        viewport: null,
-        autoSize: { width: 320, height: 602 },
-    });
-    f.viewer.close();
-});
-
-it('never sends keyboard controls without a fresh positive open marker', async () => {
-    const f = fixture();
-    f.viewer.send({ action: 'open', url: frame.url });
-    await Promise.resolve();
-    f.frame();
-    f.viewer.rendered('blob:fixture');
-    expect(f.viewer.keyboard({ action: 'type', text: 'No probe' })).toBe(false);
-    expect(f.connection.control).not.toHaveBeenCalled();
-    f.viewer.close();
-});
-it('keeps fast Unicode typing and editing in order independently of frame acknowledgements', async () => {
-    const f = fixture(true);
-    f.viewer.send({ action: 'open', url: frame.url });
-    await Promise.resolve();
-    f.frame();
-    f.viewer.rendered('blob:fixture');
-    f.viewer.send({ action: 'click', x: 0.5, y: 0.5 });
-    f.viewer.keyboard({ action: 'type', text: 'Hello 世界🙂' });
-    f.viewer.keyboard({ action: 'key', key: 'Backspace' });
-    f.viewer.keyboard({ action: 'type', text: '!' });
-    f.handlers().onFrame({ ...frame, sequence: 2 });
-    f.viewer.rendered('blob:fixture');
-    expect(f.connection.acknowledge.mock.calls).toEqual([[1], [2]]);
-    f.result();
-    f.result();
-    f.result();
-    f.result();
-    expect(f.connection.control.mock.calls.map(([action]) => ({ ...action, sessionId: undefined }))).toEqual([
-        { action: 'click', sessionId: undefined, x: 0.5, y: 0.5 },
-        { action: 'type', sessionId: undefined, text: 'Hello 世界🙂' },
-        { action: 'key', sessionId: undefined, key: 'Backspace' },
-        { action: 'type', sessionId: undefined, text: '!' },
-    ]);
-    f.viewer.close();
-});
-it('retires typing on stale revision and never retries an ambiguous input result', async () => {
-    const f = fixture(true);
-    f.viewer.send({ action: 'open', url: frame.url });
-    await Promise.resolve();
-    f.frame();
-    f.viewer.rendered('blob:fixture');
-    f.viewer.keyboard({ action: 'type', text: 'first' });
-    f.viewer.keyboard({ action: 'type', text: 'queued' });
-    f.handlers().onFrame({ ...frame, sequence: 2, revision: 1 });
-    f.viewer.rendered('blob:fixture');
-    f.result();
-    expect(f.connection.control).toHaveBeenCalledTimes(1);
-    f.viewer.keyboard({ action: 'type', text: 'ambiguous' });
-    f.viewer.keyboard({ action: 'type', text: 'never replay' });
-    f.handlers().onControlResult?.({ type: 'control-result', version: 1, id: 2, status: 'conflict' });
-    expect(f.viewer.keyboard({ action: 'type', text: 'retry' })).toBe(false);
-    expect(f.connection.control).toHaveBeenCalledTimes(2);
-    expect(f.disarm).toHaveBeenCalledOnce();
-    expect(f.support).toHaveBeenLastCalledWith(true);
-    f.viewer.send({ action: 'click', x: 0.25, y: 0.5 });
-    expect(f.viewer.keyboard({ action: 'type', text: 'fresh' })).toBe(true);
-    f.result();
-    f.result();
-    expect(
-        f.connection.control.mock.calls.map(([action]) => (action.action === 'type' ? action.text : action.action))
-    ).toEqual(['first', 'ambiguous', 'click', 'fresh']);
-    f.viewer.close();
-});
-it('bounds delayed keyboard text without splitting Unicode surrogate pairs', async () => {
-    const f = fixture(true);
-    f.viewer.send({ action: 'open', url: frame.url });
-    await Promise.resolve();
-    f.frame();
-    f.viewer.rendered('blob:fixture');
-    expect(f.viewer.keyboard({ action: 'type', text: '🙂'.repeat(600) })).toBe(true);
-    expect(f.connection.control.mock.calls[0][0]).toMatchObject({ text: '🙂'.repeat(512) });
-    f.result();
-    expect(f.connection.control.mock.calls[1][0]).toMatchObject({ text: '🙂'.repeat(88) });
-    expect(f.viewer.keyboard({ action: 'type', text: 'discard queued text' })).toBe(true);
-    expect(f.viewer.keyboard({ action: 'type', text: 'x'.repeat(9000) })).toBe(false);
-    f.result();
-    expect(f.connection.control).toHaveBeenCalledTimes(2);
-    expect(f.viewer.keyboard({ action: 'type', text: 'before click' })).toBe(false);
-    expect(f.support).toHaveBeenLastCalledWith(true);
-    expect(f.disarm).toHaveBeenCalledOnce();
-    f.viewer.send({ action: 'click', x: 0.5, y: 0.5 });
-    expect(f.viewer.keyboard({ action: 'type', text: 'after overflow' })).toBe(true);
-    f.result();
-    f.result();
-    expect(
-        f.connection.control.mock.calls
-            .slice(2)
-            .map(([action]) => (action.action === 'type' ? action.text : action.action))
-    ).toEqual(['click', 'after overflow']);
-    f.viewer.close();
-});
-
-it('orders focus clicks with typing and admits typing while a same-revision image decodes', async () => {
-    const f = fixture(true);
-    f.viewer.send({ action: 'open', url: frame.url });
-    await Promise.resolve();
-    f.frame();
-    f.viewer.rendered('blob:fixture');
-    f.viewer.keyboard({ action: 'type', text: 'old field' });
-    f.viewer.send({ action: 'click', x: 0.25, y: 0.75 });
-    f.handlers().onFrame({ ...frame, sequence: 2 });
-    expect(f.viewer.keyboard({ action: 'type', text: 'new field' })).toBe(true);
-    f.viewer.send({ action: 'click', x: 0.5, y: 0.5 });
-    f.viewer.keyboard({ action: 'key', key: 'Backspace' });
-    f.result();
-    f.result();
-    f.result();
-    f.result();
-    f.result();
-    expect(f.connection.control.mock.calls.map(([action]) => action.action)).toEqual([
-        'type',
-        'click',
-        'type',
-        'click',
-        'key',
-    ]);
-    f.viewer.rendered('blob:fixture');
-    expect(f.connection.acknowledge.mock.calls).toEqual([[1], [2]]);
-    f.viewer.close();
-});
-
-it('requires fresh pointer support while preserving legacy click', async () => {
-    const f = fixture();
-    f.viewer.send({ action: 'open', url: frame.url });
-    await Promise.resolve();
-    f.frame();
-    f.viewer.rendered('blob:fixture');
-    expect(f.viewer.pointer({ action: 'pointer', phase: 'move', x: 0.5, y: 0.5 })).toBe(false);
-    f.viewer.send({ action: 'click', x: 0.5, y: 0.5 });
-    expect(f.connection.control.mock.calls.map(([action]) => action.action)).toEqual(['click']);
-    f.viewer.close();
-});
-it('bounds pointer moves while preserving boundaries, keys and independent acknowledgements', async () => {
-    const f = fixture(true, true);
-    f.viewer.send({ action: 'open', url: frame.url });
-    await Promise.resolve();
-    f.frame();
-    f.viewer.rendered('blob:fixture');
-    f.viewer.pointer({ action: 'pointer', phase: 'down', x: 0.1, y: 0.2, button: 'left' });
-    f.viewer.pointer({ action: 'pointer', phase: 'move', x: 0.3, y: 0.4 });
-    f.viewer.pointer({ action: 'pointer', phase: 'move', x: 0.7, y: 0.8 });
-    f.viewer.pointer({ action: 'pointer', phase: 'up', x: 0.7, y: 0.8, button: 'left' });
-    f.viewer.keyboard({ action: 'type', text: 'ordered' });
-    f.handlers().onFrame({ ...frame, sequence: 2 });
-    f.viewer.rendered('blob:fixture');
-    expect(f.connection.acknowledge.mock.calls).toEqual([[1], [2]]);
-    f.result();
-    f.result();
-    f.result();
-    f.result();
-    expect(
-        f.connection.control.mock.calls.map(([action]) =>
-            action.action === 'pointer' ? [action.phase, 'x' in action ? action.x : null] : action.action
-        )
-    ).toEqual([['down', 0.1], ['move', 0.7], ['up', 0.7], 'type']);
-    f.viewer.close();
-});
-it('cancels a blocked gesture without replaying queued moves into a new gesture', async () => {
-    const f = fixture(false, true);
-    f.viewer.send({ action: 'open', url: frame.url });
-    await Promise.resolve();
-    f.frame();
-    f.viewer.rendered('blob:fixture');
-    f.viewer.pointer({ action: 'pointer', phase: 'down', x: 0.1, y: 0.2, button: 'left' });
-    f.viewer.pointer({ action: 'pointer', phase: 'move', x: 0.9, y: 0.9 });
-    f.viewer.pointer({ action: 'pointer', phase: 'cancel' });
-    expect(f.connection.control.mock.calls.map(([action]) => action.action === 'pointer' && action.phase)).toEqual([
-        'down',
-        'cancel',
-    ]);
-    f.result();
-    f.result();
-    expect(f.viewer.pointer({ action: 'pointer', phase: 'down', x: 0.2, y: 0.3, button: 'right', clickCount: 2 })).toBe(
-        true
-    );
-    f.viewer.pointer({ action: 'pointer', phase: 'up', x: 0.2, y: 0.3, button: 'right', clickCount: 2 });
-    f.result();
-    f.result();
-    expect(f.connection.control.mock.calls.map(([action]) => action.action === 'pointer' && action.phase)).toEqual([
-        'down',
-        'cancel',
-        'down',
-        'up',
-    ]);
-    f.viewer.close();
-});
-it('coalesces adjacent wheel axes without crossing keyboard ordering', async () => {
-    const f = fixture(true, true);
-    f.viewer.send({ action: 'open', url: frame.url });
-    await Promise.resolve();
-    f.frame();
-    f.viewer.rendered('blob:fixture');
-    f.viewer.keyboard({ action: 'type', text: 'first' });
-    f.viewer.pointer({ action: 'wheel', x: 0.5, y: 0.5, deltaX: 30, deltaY: 50 });
-    f.viewer.pointer({ action: 'wheel', x: 0.5, y: 0.5, deltaX: 70, deltaY: -20 });
-    f.viewer.keyboard({ action: 'key', key: 'Enter' });
-    f.result();
-    f.result();
-    f.result();
-    expect(
-        f.connection.control.mock.calls.map(([action]) =>
-            action.action === 'wheel' ? [action.deltaX, action.deltaY] : action.action
-        )
-    ).toEqual(['type', [100, 30], 'key']);
-    f.viewer.close();
-});
-
-it('keeps cancellation active for a second gesture while its release is blocked', async () => {
-    const f = fixture(false, true);
-    f.viewer.send({ action: 'open', url: frame.url });
-    await Promise.resolve();
-    f.frame();
-    f.viewer.rendered('blob:fixture');
-    f.viewer.pointer({ action: 'pointer', phase: 'down', x: 0.1, y: 0.1, button: 'left' });
-    f.viewer.pointer({ action: 'pointer', phase: 'up', x: 0.1, y: 0.1, button: 'left' });
-    f.viewer.pointer({ action: 'pointer', phase: 'down', x: 0.2, y: 0.2, button: 'left' });
-    f.viewer.pointer({ action: 'pointer', phase: 'up', x: 0.2, y: 0.2, button: 'left' });
-    f.result();
-    f.result();
-    f.result();
-    expect(f.connection.control.mock.calls.map(([action]) => action.action === 'pointer' && action.phase)).toEqual([
-        'down',
-        'up',
-        'down',
-        'up',
-    ]);
-    f.viewer.pointer({ action: 'pointer', phase: 'cancel' });
-    expect(f.connection.control.mock.calls.at(-1)?.[0]).toMatchObject({ action: 'pointer', phase: 'cancel' });
-    f.result();
-    f.result();
-    expect(f.viewer.pointer({ action: 'pointer', phase: 'down', x: 0.3, y: 0.3, button: 'left' })).toBe(true);
-    f.viewer.close();
-});
-
-it.each([
-    [5, 5],
-    [35, 33],
-])('preserves %i delayed fallback clicks up to %i without keyboard or pointer support', async (count, accepted) => {
-    const f = fixture();
-    f.viewer.send({ action: 'open', url: frame.url });
-    await Promise.resolve();
-    f.frame();
-    f.viewer.rendered('blob:fixture');
-    for (let i = 1; i <= count; i++) f.viewer.send({ action: 'click', x: i / 40, y: 0.5 });
-    expect(f.connection.control).toHaveBeenCalledTimes(1);
-    for (let i = 0; i < accepted; i++) f.result();
-    expect(f.connection.control.mock.calls.map(([action]) => action)).toEqual(
-        Array.from({ length: accepted }, (_, i) => expect.objectContaining({ action: 'click', x: (i + 1) / 40 }))
-    );
-    f.viewer.close();
-});
-
-it.each(['navigation', 'viewport', 'refusal', 'detach', 'generation'] as const)(
-    'drops delayed marker-absent stream clicks on %s',
-    async reason => {
-        const f = fixture();
-        f.viewer.send({ action: 'open', url: frame.url });
-        await Promise.resolve();
-        f.frame();
-        f.viewer.rendered('blob:fixture');
-        f.viewer.send({ action: 'click', x: 0.1, y: 0.5 });
-        f.viewer.send({ action: 'click', x: 0.2, y: 0.5 });
-        if (reason === 'navigation') {
-            f.viewer.send({ action: 'open', url: 'http://fixture/next' });
-            f.viewer.send({ action: 'click', x: 0.3, y: 0.5 });
-        }
-        if (reason === 'viewport') f.viewer.resize({ width: 650, height: 600 });
-        if (reason === 'refusal')
-            f.handlers().onControlResult?.({
+        image,
+        receive: (next: Partial<HostedBrowserStreamFrame> = {}) =>
+            streams.at(-1)!.handlers.onFrame({ ...first, ...next }),
+        load: () => image.dispatchEvent(new Event('load')),
+        /** Receives and paints. */
+        show(next: Partial<HostedBrowserStreamFrame> = {}) {
+            f.receive(next);
+            f.load();
+        },
+        result: (result: number, status: 'ok' | 'conflict' = 'ok', inputEpoch = 0) =>
+            streams.at(-1)!.handlers.onControlResult?.({
                 type: 'control-result',
                 version: 1,
-                id: 1,
-                status: 'conflict',
-            });
-        if (reason === 'detach') f.viewer.detach();
-        if (reason === 'generation') Object.assign(f.transport, { hostedBrowserGeneration: 1 });
-        f.result();
-        expect(f.connection.control.mock.calls.filter(([action]) => action.action === 'click')).toHaveLength(1);
-        f.viewer.close();
-    }
-);
+                id: result,
+                status,
+                inputEpoch,
+            }),
+        sent: () =>
+            control.mock.calls.map(([action]) =>
+                action.action === 'pointer' ? action.phase : action.action === 'type' ? action.text : action.action
+            ),
+    };
+    return f;
+}
 
-it('uses at most four in-flight phases only with fresh window support', async () => {
-    const f = fixture(true, true, true);
-    f.viewer.send({ action: 'open', url: frame.url });
-    await Promise.resolve();
-    f.frame();
-    f.viewer.rendered('blob:fixture');
-    for (let i = 0; i < 3; i++) {
-        f.viewer.pointer({ action: 'pointer', phase: 'down', button: 'left', x: 0.1, y: 0.2 });
-        f.viewer.pointer({ action: 'pointer', phase: 'up', button: 'left', x: 0.1, y: 0.2 });
-    }
-    expect(f.connection.control).toHaveBeenCalledTimes(4);
-    f.result();
-    expect(f.connection.control).toHaveBeenCalledTimes(5);
-    f.viewer.close();
+/** A viewer that shows a page. */
+async function opened(options: Parameters<typeof fixture>[0] = {}) {
+    const f = fixture(options);
+    f.viewer.command({ action: 'open', url: first.url });
+    await vi.waitFor(() => expect(f.streams).toHaveLength(1));
+    f.viewer.surface(f.image);
+    f.show();
+    return f;
+}
+
+it('tells the panel about a page once, and paints its later pictures without it', async () => {
+    const f = await opened();
+    expect(f.events.onPage).toHaveBeenCalledTimes(1);
+    for (let sequence = 2; sequence < 12; sequence++) f.show({ sequence });
+    expect(f.events.onPage).toHaveBeenCalledTimes(1);
+    expect(f.image.src).toBe('blob:11');
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(11);
+    f.show({ sequence: 12, url: 'http://fixture/#next' });
+    f.show({ sequence: 13, url: 'http://fixture/#next', favicon: 'data:icon' });
+    f.show({ sequence: 14, url: 'http://fixture/#next' });
+    f.show({ sequence: 15, url: 'http://fixture/#next', favicon: null });
+    expect(f.events.onPage.mock.calls.map(([page]) => [page.url, page.favicon])).toEqual([
+        ['http://fixture/', undefined],
+        ['http://fixture/#next', undefined],
+        ['http://fixture/#next', 'data:icon'],
+        ['http://fixture/#next', undefined],
+    ]);
 });
 
-it('discards a refused window and drains old results before accepting fresh input', async () => {
-    const f = fixture(true, true, true);
-    f.viewer.send({ action: 'open', url: frame.url });
-    await Promise.resolve();
-    f.frame();
-    f.viewer.rendered('blob:fixture');
-    const down = { action: 'pointer', phase: 'down', button: 'left', x: 0.1, y: 0.2 } as const;
-    const up = { ...down, phase: 'up' } as const;
-    f.viewer.pointer(down);
-    f.viewer.pointer(up);
-    f.viewer.pointer(down);
-    f.viewer.pointer(up);
-    f.viewer.pointer(down);
-    f.handlers().onControlResult?.({ type: 'control-result', version: 1, id: 1, status: 'conflict', inputEpoch: 1 });
+it('decodes one picture at a time and skips to the newest', async () => {
+    const f = await opened();
+    f.acknowledge.mockClear();
+    for (const sequence of [2, 3, 4]) f.receive({ sequence });
+    expect(f.image.src).toBe('blob:2');
+    expect(f.acknowledge).not.toHaveBeenCalled();
+    f.load();
+    expect(f.image.src).toBe('blob:3');
+    f.load();
+    expect(f.acknowledge.mock.calls).toEqual([[2], [4]]);
+});
+
+it('does not hold the device back before the panel has an element', async () => {
+    const f = fixture();
+    f.viewer.command({ action: 'open', url: first.url });
+    await vi.waitFor(() => expect(f.streams).toHaveLength(1));
+    f.receive();
+    expect(f.acknowledge).toHaveBeenCalledWith(1);
     expect(f.viewer.pointer(down)).toBe(false);
-    expect(f.connection.control).toHaveBeenCalledTimes(5);
-    f.handlers().onControlResult?.({ type: 'control-result', version: 1, id: 5, status: 'ok', inputEpoch: 2 });
-    for (const id of [2, 3, 4])
-        f.handlers().onControlResult?.({
-            type: 'control-result',
-            version: 1,
-            id,
-            status: 'conflict',
-            inputEpoch: 1,
-        });
-    expect(f.connection.control).toHaveBeenCalledTimes(5);
+    f.viewer.surface(f.image);
+    f.load();
     expect(f.viewer.pointer(down)).toBe(true);
-    expect(f.connection.control.mock.calls.at(-1)).toEqual([expect.objectContaining({ phase: 'down' }), 0, 2]);
-    f.viewer.close();
 });
 
-it('resets a failed attachment window on explicit reopen', async () => {
-    const f = fixture(true, true, true);
-    f.viewer.send({ action: 'open', url: frame.url });
-    await Promise.resolve();
-    f.frame();
-    f.viewer.rendered('blob:fixture');
-    f.viewer.send({ action: 'reload' });
-    f.handlers().onError(new Error('Disconnected'));
-    f.viewer.send({ action: 'open', url: frame.url });
-    await Promise.resolve();
-    f.frame();
-    f.viewer.rendered('blob:fixture');
-    f.connection.control.mockClear();
-    for (let i = 0; i < 3; i++) {
-        expect(f.viewer.pointer({ action: 'pointer', phase: 'down', button: 'left', x: 0.1, y: 0.2 })).toBe(true);
-        f.viewer.pointer({ action: 'pointer', phase: 'up', button: 'left', x: 0.1, y: 0.2 });
-    }
-    expect(f.connection.control).toHaveBeenCalledTimes(4);
-    f.result();
-    expect(f.connection.control).toHaveBeenCalledTimes(5);
-    f.viewer.close();
+it('fails on a picture that cannot be decoded', async () => {
+    const f = await opened();
+    f.receive({ sequence: 2 });
+    f.image.dispatchEvent(new Event('error'));
+    expect(f.events.onError).toHaveBeenCalledTimes(1);
+    expect(f.streams[0]!.close).toHaveBeenCalled();
 });
 
-it('attaches an exact hosted target without opening or contaminating the manual session cache', () => {
-    const f = fixture(false, false, false, { sessionId: 'agent-session', tabId: 'agent-tab', url: frame.url });
-    expect(f.attach.mock.calls[0].slice(0, 2)).toEqual(['prj_fixture', 'agent-session']);
-    expect(f.request).not.toHaveBeenCalled();
-    f.frame();
+it('comes back to the page it left open, and a closed page is gone', async () => {
+    const f = await opened();
+    const { session } = f.streams[0]!;
+    f.viewer.detach();
+    expect(retainedHostedSession(f.transport, '0|fixture')).toMatchObject({ sessionId: session, url: first.url });
+    const again = fixture({ transport: f.transport });
+    expect(again.streams.map(stream => stream.session)).toEqual([session]);
+    expect(f.request).toHaveBeenCalledTimes(1);
+    again.viewer.close();
+    expect(f.request.mock.calls.at(-1)![1]).toEqual({ action: 'close', sessionId: session });
+    expect(fixture({ transport: f.transport }).streams).toHaveLength(0);
+});
+
+it('ignores a stream after the panel left or the account changed', async () => {
+    const f = await opened();
+    f.events.onPage.mockClear();
+    Object.assign(f.transport, { hostedBrowserGeneration: 1 });
+    f.receive({ sequence: 2, url: 'http://fixture/late' });
+    f.viewer.detach();
+    f.receive({ sequence: 3, url: 'http://fixture/later' });
+    expect(f.events.onPage).not.toHaveBeenCalled();
+    expect(retainedHostedSession(f.transport, '0|fixture')).toBeUndefined();
+    f.viewer.close();
+    expect(f.request).toHaveBeenCalledTimes(1);
+});
+
+it('opens a new session after a failure and releases the one that may still run', async () => {
+    const f = await opened();
+    const old = f.streams[0]!;
+    old.handlers.onError(new Error('Disconnected'));
+    expect(f.events.onError).toHaveBeenCalledTimes(1);
+    expect(f.viewer.pointer(down)).toBe(false);
+    f.viewer.command({ action: 'reload' });
+    f.viewer.command({ action: 'open', url: first.url });
+    await vi.waitFor(() => expect(f.streams).toHaveLength(2));
+    expect(f.streams[1]!.session).not.toBe(old.session);
+    expect(f.request.mock.calls.map(([, action]) => [action.action, action.sessionId])).toEqual([
+        ['open', old.session],
+        ['close', old.session],
+        ['open', f.streams[1]!.session],
+    ]);
+    old.handlers.onError(new Error('Late'));
+    expect(f.events.onError).toHaveBeenCalledTimes(1);
+    f.show();
+    expect(f.viewer.pointer(down)).toBe(true);
+});
+
+it("attaches to an agent's tab without opening, keeping or closing it", async () => {
+    const target = { sessionId: 'agent-session', tabId: 'agent-tab', url: first.url };
+    const f = fixture({ target });
+    expect(f.streams[0]!.session).toBe('agent-session');
+    f.streams[0]!.handlers.onError(new Error('Disconnected'));
+    f.viewer.command({ action: 'open', url: first.url });
+    expect(f.streams.map(stream => stream.session)).toEqual(['agent-session', 'agent-session']);
     f.viewer.detach();
     expect(f.request).not.toHaveBeenCalled();
-    const manual = createHostedStreamViewer(f.transport, 'prj_fixture', '0|fixture', f.show, f.fail);
-    expect(f.attach).toHaveBeenCalledTimes(1);
-    manual.detach();
+    expect(retainedHostedSession(f.transport, '0|fixture')).toBeUndefined();
 });
 
-it('creates and selects a scoped manual session without legacy open', async () => {
+it('opens and selects a scoped page in its worktree', async () => {
     const place = { folderId: 'folder', workspaceId: 'worktree' };
-    const f = fixture(false, false, false, undefined, place);
     const select = vi.fn(async () => ({ generation: 'selection' }));
-    const create = vi.fn(async (_project: string, request: { sessionId: string; url: string; place: unknown }) => ({
+    const create = vi.fn(async (_project: string, request: { sessionId: string; url: string }) => ({
         sessionId: request.sessionId,
         tabId: 'manual-tab',
         url: request.url,
     }));
-    Object.assign(f.transport, {
-        capabilities: { hostedBrowserTargets: true },
-        openHostedBrowserTarget: create,
-        selectHostedBrowserTarget: select,
+    const request = vi.fn();
+    const f = fixture({
+        place,
+        transport: {
+            hostedBrowser: request,
+            hostedBrowserGeneration: 0,
+            capabilities: { hostedBrowserTargets: true },
+            openHostedBrowserTarget: create,
+            selectHostedBrowserTarget: select,
+        } as unknown as Transport,
     });
-    f.viewer.send({ action: 'open', url: frame.url });
-    await vi.waitFor(() => expect(f.attach).toHaveBeenCalledTimes(1));
-    expect(create.mock.calls[0][1]).toMatchObject({ url: frame.url, place });
-    expect(select).toHaveBeenCalledWith(
-        'prj_fixture',
-        { sessionId: create.mock.calls[0][1].sessionId, tabId: 'manual-tab', place },
-        expect.any(AbortSignal)
-    );
-    expect(f.request).not.toHaveBeenCalled();
-    f.viewer.detach();
+    f.viewer.command({ action: 'open', url: first.url });
+    await vi.waitFor(() => expect(f.streams).toHaveLength(1));
+    const { session: sessionId } = f.streams[0]!;
+    expect(create.mock.calls[0]![1]).toEqual({ sessionId, url: first.url, place });
+    expect(select).toHaveBeenCalledWith('prj_fixture', { sessionId, tabId: 'manual-tab', place }, expect.anything());
+    expect(request).not.toHaveBeenCalled();
+});
+
+it('sends input in order without waiting for results or pictures', async () => {
+    const f = await opened();
+    f.viewer.pointer(down);
+    f.viewer.pointer(up);
+    f.viewer.keyboard({ action: 'type', text: 'Hello 世界🙂' });
+    f.viewer.keyboard({ action: 'key', key: 'Backspace' });
+    f.viewer.pointer({ action: 'wheel', x: 0.5, y: 0.5, deltaX: 0, deltaY: 40 });
+    expect(f.sent()).toEqual(['down', 'up', 'Hello 世界🙂', 'key', 'wheel']);
+    expect(f.control.mock.calls.every(([, revision, epoch]) => revision === 0 && epoch === 0)).toBe(true);
+});
+
+it('joins moves and wheels that wait for the window, and nothing across other input', async () => {
+    const f = await opened();
+    for (let i = 0; i < 15; i++) f.viewer.keyboard({ action: 'type', text: `${i}` });
+    expect(f.control).toHaveBeenCalledTimes(15);
+    f.viewer.pointer(move);
+    f.viewer.pointer({ ...move, x: 0.9 });
+    f.viewer.pointer({ action: 'wheel', x: 0.5, y: 0.5, deltaX: 30, deltaY: 50 });
+    f.viewer.pointer({ action: 'wheel', x: 0.5, y: 0.5, deltaX: 70, deltaY: -20 });
+    f.viewer.keyboard({ action: 'key', key: 'Enter' });
+    expect(f.control).toHaveBeenCalledTimes(15);
+    for (let id = 1; id <= 3; id++) f.result(id);
+    expect(f.control.mock.calls.slice(15).map(([action]) => action)).toEqual([
+        expect.objectContaining({ phase: 'move', x: 0.9 }),
+        expect.objectContaining({ action: 'wheel', deltaX: 100, deltaY: 30 }),
+        expect.objectContaining({ action: 'key', key: 'Enter' }),
+    ]);
+});
+
+it('splits long text between characters, and drops more than it can hold', async () => {
+    const f = await opened();
+    expect(f.viewer.keyboard({ action: 'type', text: '🙂'.repeat(600) })).toBe(true);
+    expect(f.sent()).toEqual(['🙂'.repeat(512), '🙂'.repeat(88)]);
+    expect(f.viewer.keyboard({ action: 'type', text: 'x'.repeat(9000) })).toBe(false);
+    expect(f.events.onDisarm).toHaveBeenCalledTimes(1);
+    expect(f.control).toHaveBeenCalledTimes(2);
+});
+
+it('after a refusal waits for every result, then goes on in the new epoch', async () => {
+    const f = await opened();
+    f.viewer.pointer(down);
+    f.viewer.pointer(up);
+    f.viewer.keyboard({ action: 'type', text: 'tail' });
+    f.result(1, 'conflict', 1);
+    expect(f.events.onDisarm).toHaveBeenCalledTimes(1);
+    expect(f.viewer.keyboard({ action: 'type', text: 'early' })).toBe(false);
+    f.result(2, 'conflict', 1);
+    expect(f.viewer.pointer(down)).toBe(false);
+    f.result(3, 'conflict', 1);
+    expect(f.viewer.pointer(down)).toBe(true);
+    expect(f.control.mock.calls.at(-1)).toEqual([expect.objectContaining({ phase: 'down' }), 0, 1]);
+});
+
+it('cancels a held button even when the window is full, and leaves a finished click alone', async () => {
+    const f = await opened();
+    f.viewer.pointer(down);
+    f.viewer.pointer(up);
+    f.viewer.pointer(cancel);
+    expect(f.sent()).toEqual(['down', 'up']);
+    f.viewer.pointer(down);
+    for (let i = 0; i < 20; i++) f.viewer.keyboard({ action: 'key', key: 'Tab' });
+    f.viewer.pointer(cancel);
+    expect(f.control).toHaveBeenCalledTimes(16);
+    expect(f.sent().at(-1)).toBe('cancel');
+    expect(f.viewer.pointer(up)).toBe(false);
+    for (let id = 1; id <= 16; id++) f.result(id, 'ok', 1);
+    expect(f.control).toHaveBeenCalledTimes(16);
+    expect(f.viewer.pointer(down)).toBe(true);
+});
+
+it('drops input meant for the page before', async () => {
+    const f = await opened();
+    f.viewer.pointer(down);
+    f.receive({ sequence: 2, revision: 1 });
+    expect(f.sent()).toEqual(['down', 'cancel']);
+    expect(f.events.onDisarm).toHaveBeenCalledTimes(1);
+    expect(f.viewer.keyboard({ action: 'type', text: 'too early' })).toBe(false);
+    f.result(1, 'conflict', 1);
+    f.result(2, 'ok', 1);
+    f.load();
+    expect(f.viewer.keyboard({ action: 'type', text: 'on the new page' })).toBe(true);
+    expect(f.control.mock.calls.at(-1)!.slice(1)).toEqual([1, 1]);
+});
+
+it('takes no input while the page changes, and only the last command waits', async () => {
+    const f = await opened();
+    f.viewer.command({ action: 'reload' });
+    expect(f.viewer.pointer(down)).toBe(false);
+    f.viewer.command({ action: 'back' });
+    f.viewer.command({ action: 'open', url: 'http://fixture/next' });
+    expect(f.sent()).toEqual(['reload']);
+    f.result(1);
+    expect(f.events.onSettled).toHaveBeenCalledTimes(1);
+    expect(f.sent()).toEqual(['reload', 'open']);
+    f.result(2);
+    // The panel cleared itself for the address, so even the same page is news to it.
+    f.events.onPage.mockClear();
+    f.show({ sequence: 2 });
+    expect(f.events.onPage).toHaveBeenCalledTimes(1);
+});
+
+it('gives the page the size of the panel and waits for a picture of it', async () => {
+    const f = fixture();
+    f.viewer.resize({ width: 650, height: 602 });
+    f.viewer.command({ action: 'open', url: first.url });
+    await vi.waitFor(() => expect(f.streams).toHaveLength(1));
+    f.viewer.surface(f.image);
+    f.show();
+    f.viewer.resize({ width: 420, height: 602 });
+    f.viewer.resize({ width: 320, height: 602 });
+    f.result(1);
+    const sizes = () => f.control.mock.calls.map(([action]) => 'autoSize' in action && action.autoSize);
+    expect(sizes()).toEqual([
+        { width: 650, height: 602 },
+        { width: 320, height: 602 },
+    ]);
+    f.result(2);
+    expect(f.viewer.pointer(down)).toBe(false);
+    f.show({ sequence: 2, revision: 2, crop: { x: 0, y: 0, width: 320, height: 602 } });
+    expect(f.viewer.pointer(down)).toBe(true);
+    expect(f.control).toHaveBeenCalledTimes(3);
+});
+
+it('keeps an emulated device while the panel resizes, and leaves it for the measured size', async () => {
+    const f = await opened();
+    const viewport = { width: 390, height: 844, deviceScaleFactor: 3, mobile: true };
+    f.show({ sequence: 2, controls: { ...first.controls, viewport } });
+    f.viewer.resize({ width: 320, height: 602 });
+    expect(f.control).not.toHaveBeenCalled();
+    f.viewer.command({ action: 'viewport', viewport: null });
+    expect(f.control.mock.calls[0]![0]).toMatchObject({ viewport: null, autoSize: { width: 320, height: 602 } });
 });

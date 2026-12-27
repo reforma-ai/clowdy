@@ -239,14 +239,8 @@ export class HostedBrowserTargets {
                 );
                 await scope.authorize(actor, signal);
                 scope.assertCurrent();
-                const advertised = {
-                    ...target,
-                    keyboard: true as const,
-                    pointer: true as const,
-                    inputWindow: 4 as const,
-                };
-                this.remember({ scope, target: advertised });
-                return { target: advertised };
+                this.remember({ scope, target });
+                return { target };
             } catch (error) {
                 scope.closed?.();
                 throw error;
@@ -267,7 +261,7 @@ export class HostedBrowserTargets {
             this.selections.set(scope.slot, { sessionId: live.sessionId, tabId: live.tabId, generation });
             return { generation };
         }
-        return { target: { ...live, keyboard: true, pointer: true, inputWindow: 4 } };
+        return { target: live };
     }
 
     async presentation(execution: HostedExecution, signal: AbortSignal): Promise<HostedSessionScope> {

@@ -34,23 +34,6 @@ test('Auto dimensions cannot accompany explicit emulation', () => {
     ).toBe(false);
 });
 
-test('keyboard advertisement requires an explicit positive marker and preserves legacy replies', () => {
-    expect(hostedBrowserReplySchema.parse({})).toEqual({});
-    expect(hostedBrowserReplySchema.parse({ keyboard: true, pointer: true })).toEqual({
-        keyboard: true,
-        pointer: true,
-    });
-    expect(hostedBrowserReplySchema.safeParse({ pointer: 'true' }).success).toBe(false);
-    expect(hostedBrowserReplySchema.safeParse({ keyboard: 'true' }).success).toBe(false);
-});
-
-test('only an explicit four-input window enables pipelined streaming', () => {
-    expect(hostedBrowserReplySchema.parse({})).toEqual({});
-    expect(hostedBrowserReplySchema.parse({ inputWindow: 4 })).toEqual({ inputWindow: 4 });
-    for (const inputWindow of [0, 1, 16, true])
-        expect(hostedBrowserReplySchema.safeParse({ inputWindow }).success).toBe(false);
-});
-
 test('hosted target creation requires an explicit registered place selector', () => {
     const request = { action: 'open-manual', sessionId, url: 'https://example.test/', place: { folderId: 'folder' } };
     expect(hostedBrowserTargetRequestSchema.parse(request)).toEqual(request);

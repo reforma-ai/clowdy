@@ -34,6 +34,7 @@ vi.mock('../terminal/TerminalView', () => ({
 
 let container: HTMLDivElement;
 let root: Root;
+let controlId = 0;
 
 beforeEach(() => {
     vi.useFakeTimers();
@@ -506,11 +507,11 @@ it('shows the terminal of the installation from the device of the page', async (
     expect(openTerminal.mock.calls.map(([id]) => id)).toEqual(['trm_install']);
 });
 
-it('uses advertised stream frames and acknowledges only image load while keeping HTTP for tab close', async () => {
+it('shows streamed frames, acknowledges each one it painted and closes the tab over HTTP', async () => {
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:hosted-frame');
     let handlers!: import('../../daemon/hostedBrowserStream').HostedBrowserStreamHandlers;
-    const connection = { acknowledge: vi.fn(() => true), control: vi.fn(() => true), close: vi.fn() };
+    const connection = { acknowledge: vi.fn(() => true), control: vi.fn(() => ++controlId), close: vi.fn() };
     const browser = vi.fn(async (_project: string, _action: HostedBrowserRequest) => ({}));
     const attach = vi.fn((_project: string, _session: string, current: typeof handlers) => {
         handlers = current;
@@ -531,22 +532,24 @@ it('uses advertised stream frames and acknowledges only image load while keeping
     );
     await enter('http://localhost:5173/');
     expect(attach).toHaveBeenCalledTimes(1);
-    act(() =>
+    const receive = (sequence: number) =>
         handlers.onFrame({
-            sequence: 1,
+            sequence,
             revision: 0,
             format: 'jpeg',
             data: new Uint8Array([255, 216]),
             url: 'http://localhost:5173/',
             controls: { canGoBack: false, canGoForward: false, viewport: null },
             crop: { x: 0, y: 0, width: 800, height: 600 },
-        })
-    );
-    expect(connection.acknowledge).not.toHaveBeenCalled();
+        });
+    act(() => receive(1));
     const image = container.querySelector('img')!;
     vi.spyOn(image, 'currentSrc', 'get').mockReturnValue('blob:hosted-frame');
     act(() => image.dispatchEvent(new Event('load')));
-    expect(connection.acknowledge).toHaveBeenCalledWith(1);
+    act(() => receive(2));
+    expect(connection.acknowledge).not.toHaveBeenCalledWith(2);
+    act(() => image.dispatchEvent(new Event('load')));
+    expect(connection.acknowledge).toHaveBeenLastCalledWith(2);
     await act(async () => vi.advanceTimersByTimeAsync(1500));
     expect(browser.mock.calls.map(([, action]) => action.action)).toEqual(['open']);
     await act(async () =>
@@ -591,13 +594,13 @@ function streamedIconDevice() {
         hostedBrowser: vi.fn(async () => ({})),
         openHostedBrowserStream: (_project, _session, handlers) => {
             connections.push(handlers);
-            return { acknowledge: () => true, control: () => true, close() {} };
+            return { acknowledge: () => true, control: () => ++controlId, close() {} };
         },
     });
     return {
         transport,
         connections,
-        frame: (sequence: number, favicon?: string) => ({
+        frame: (sequence: number, favicon?: string | null) => ({
             sequence,
             revision: 0,
             format: 'jpeg' as const,
@@ -610,13 +613,18 @@ function streamedIconDevice() {
     };
 }
 
-it('uses the device PNG directly and clears it when the next frame omits the icon', async () => {
+it('uses the device PNG directly, keeps it while frames omit it and clears it once it is gone', async () => {
     const device = streamedIconDevice();
     draw(device.transport, 'icon-device');
     await enter('http://localhost:5173/');
     act(() => device.connections[0]!.onFrame(device.frame(1, deviceFavicon)));
     expect(container.querySelector('img[alt=""]')?.getAttribute('src')).toBe(deviceFavicon);
+    const image = container.querySelector('img:not([alt=""])')!;
+    act(() => image.dispatchEvent(new Event('load')));
     act(() => device.connections[0]!.onFrame(device.frame(2)));
+    expect(container.querySelector('img[alt=""]')?.getAttribute('src')).toBe(deviceFavicon);
+    act(() => image.dispatchEvent(new Event('load')));
+    act(() => device.connections[0]!.onFrame(device.frame(3, null)));
     expect(container.querySelector('img[alt=""]')).toBeNull();
     expect(container.querySelector('[data-placeholder]')).not.toBeNull();
 });
@@ -644,11 +652,12 @@ it('captures Unicode, composition and editing only after explicit hosted-page in
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:keyboard');
     let handlers!: import('../../daemon/hostedBrowserStream').HostedBrowserStreamHandlers;
+    let id = 0;
     const connection = {
         acknowledge: vi.fn(() => true),
         control: vi.fn(
             (_action: import('@clowdy/protocol/hostedBrowserStream').HostedBrowserStreamControl, _revision: number) =>
-                true
+                ++id
         ),
         close: vi.fn(),
     };
@@ -660,7 +669,7 @@ it('captures Unicode, composition and editing only after explicit hosted-page in
                 hostedBrowserStream: true,
             },
             hostedBrowserGeneration: 0,
-            hostedBrowser: async () => ({ keyboard: true as const }),
+            hostedBrowser: async () => ({}),
             openHostedBrowserStream: (_project, _session, current) => {
                 handlers = current;
                 return connection;
@@ -684,6 +693,30 @@ it('captures Unicode, composition and editing only after explicit hosted-page in
     const editor = container.querySelector<HTMLTextAreaElement>('[data-hosted-page-input]')!;
     vi.spyOn(image, 'currentSrc', 'get').mockReturnValue('blob:keyboard');
     vi.spyOn(image, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 600));
+    const press = () =>
+        act(() => {
+            for (const type of ['pointerdown', 'pointerup'])
+                image.dispatchEvent(
+                    new PointerEvent(type, {
+                        bubbles: true,
+                        pointerId: 7,
+                        pointerType: 'mouse',
+                        button: 0,
+                        clientX: 100,
+                        clientY: 100,
+                    })
+                );
+        });
+    const refuse = (result: number) =>
+        act(() =>
+            handlers.onControlResult?.({
+                type: 'control-result',
+                version: 1,
+                id: result,
+                status: 'conflict',
+                inputEpoch: 1,
+            })
+        );
     act(() => image.dispatchEvent(new Event('load')));
     expect(editor.disabled).toBe(false);
     act(() => {
@@ -691,24 +724,22 @@ it('captures Unicode, composition and editing only after explicit hosted-page in
         editor.dispatchEvent(new InputEvent('input', { bubbles: true }));
     });
     expect(connection.control).not.toHaveBeenCalled();
-    act(() => image.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 100, clientY: 100 })));
+    press();
     expect(document.activeElement).toBe(editor);
-    act(() => handlers.onControlResult?.({ type: 'control-result', version: 1, id: 1, status: 'ok' }));
     act(() => {
         editor.value = 'Hello🙂';
         editor.dispatchEvent(new InputEvent('input', { bubbles: true }));
     });
-    act(() => handlers.onControlResult?.({ type: 'control-result', version: 1, id: 2, status: 'ok' }));
     act(() => {
         editor.dispatchEvent(new Event('compositionstart', { bubbles: true }));
         editor.value = '世界';
         editor.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }));
         editor.dispatchEvent(Object.assign(new Event('compositionend', { bubbles: true }), { data: '世界' }));
     });
-    act(() => handlers.onControlResult?.({ type: 'control-result', version: 1, id: 3, status: 'ok' }));
     act(() => editor.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Backspace' })));
     expect(connection.control.mock.calls.map(call => call[0])).toEqual([
-        expect.objectContaining({ action: 'click' }),
+        expect.objectContaining({ phase: 'down' }),
+        expect.objectContaining({ phase: 'up' }),
         expect.objectContaining({ action: 'type', text: 'Hello🙂' }),
         expect.objectContaining({ action: 'type', text: '世界' }),
         expect.objectContaining({ action: 'key', key: 'Backspace' }),
@@ -717,36 +748,36 @@ it('captures Unicode, composition and editing only after explicit hosted-page in
         editor.value = 'discard queued';
         editor.dispatchEvent(new InputEvent('input', { bubbles: true }));
     });
-    act(() => handlers.onControlResult?.({ type: 'control-result', version: 1, id: 4, status: 'conflict' }));
+    for (let result = 1; result <= 6; result++) refuse(result);
     expect(document.activeElement).not.toBe(editor);
     expect(editor.disabled).toBe(false);
     act(() => {
         editor.value = 'not armed';
         editor.dispatchEvent(new InputEvent('input', { bubbles: true }));
     });
-    act(() => image.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 100, clientY: 100 })));
+    press();
     expect(document.activeElement).toBe(editor);
     act(() => {
         editor.value = 'fresh input';
         editor.dispatchEvent(new InputEvent('input', { bubbles: true }));
     });
-    act(() => handlers.onControlResult?.({ type: 'control-result', version: 1, id: 5, status: 'ok' }));
-    expect(connection.control.mock.calls.slice(4).map(call => call[0])).toEqual([
-        expect.objectContaining({ action: 'click' }),
+    expect(connection.control.mock.calls.slice(6).map(call => call[0])).toEqual([
+        expect.objectContaining({ phase: 'down' }),
+        expect.objectContaining({ phase: 'up' }),
         expect.objectContaining({ action: 'type', text: 'fresh input' }),
     ]);
     await typeAddress('address stays local');
     expect(document.activeElement).toBe(container.querySelector('input'));
-    expect(connection.control).toHaveBeenCalledTimes(6);
+    expect(connection.control).toHaveBeenCalledTimes(9);
 });
 
 it('cancels a held page pointer when focus moves to the address without sending a stale up', async () => {
     const device = streamedIconDevice();
     let handlers!: import('../../daemon/hostedBrowserStream').HostedBrowserStreamHandlers;
-    const control = vi.fn(() => true);
+    const control = vi.fn(() => ++controlId);
     draw(
         overrideTransport(device.transport, {
-            hostedBrowser: async () => ({ keyboard: true as const, pointer: true as const }),
+            hostedBrowser: async () => ({}),
             openHostedBrowserStream: (_project, _session, current) => {
                 handlers = current;
                 return { acknowledge: () => true, control, close() {} };

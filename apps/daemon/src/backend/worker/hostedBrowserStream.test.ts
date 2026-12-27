@@ -10,7 +10,11 @@ import { hostedBrowserStreamResponse, openHostedBrowserStream } from './hostedBr
 
 const sessionId = '11111111-1111-4111-8111-111111111111';
 const tick = () => new Promise(resolve => setTimeout(resolve, 20));
-function fixture(timeout = 2000, control: () => Promise<void> = async () => {}) {
+function fixture(
+    timeout = 2000,
+    control: (revision?: number) => Promise<void> = async () => {},
+    favicon: () => string | undefined = () => undefined
+) {
     const abort = new AbortController();
     const actions: string[] = [];
     const stream = new HostedBrowserStream(
@@ -20,11 +24,12 @@ function fixture(timeout = 2000, control: () => Promise<void> = async () => {}) 
                 data: Buffer.from([255, 216]),
                 format: 'jpeg',
                 url: 'http://fixture/',
+                favicon: favicon(),
                 controls: { canGoBack: false, canGoForward: false, viewport: null },
             }),
-            control: async action => {
+            control: async (action, revision) => {
                 actions.push(action.action);
-                await control();
+                await control(revision);
             },
             pause() {},
             resume() {},
@@ -45,7 +50,8 @@ function fixture(timeout = 2000, control: () => Promise<void> = async () => {}) 
         abort.signal,
         { acknowledgementTimeoutMs: timeout }
     );
-    const send = (value: unknown) => input.enqueue(tunnelFrame(JSON.stringify(value)));
+    const send = (value: Record<string, unknown>) =>
+        input.enqueue(tunnelFrame(JSON.stringify(value.type === 'control' ? { inputEpoch: 0, ...value } : value)));
     return {
         stream,
         actions,
@@ -75,17 +81,35 @@ function frame(result: IteratorResult<string | Uint8Array>) {
     if (result.done || typeof result.value === 'string') throw new Error('Expected binary frame');
     return decodeHostedBrowserStreamFrame(result.value);
 }
-test('one unacknowledged frame holds capture reads and newest follows acknowledgement', async () => {
+test('frames go out ahead of acknowledgements, and past the window only the newest follows', async () => {
     const f = fixture();
     try {
-        f.offer(1);
-        expect(frame(await f.output.next())?.sequence).toBe(1);
+        for (const sequence of [1, 2, 3]) {
+            f.offer(sequence);
+            expect(frame(await f.output.next())?.sequence).toBe(sequence);
+        }
         const next = f.output.next();
-        f.offer(2);
-        f.offer(3);
+        f.offer(4);
+        f.offer(5);
         expect(await Promise.race([next.then(() => 'frame'), tick().then(() => 'waiting')])).toBe('waiting');
-        f.ack(1);
-        expect(frame(await next)?.sequence).toBe(3);
+        f.ack(2);
+        expect(frame(await next)?.sequence).toBe(5);
+    } finally {
+        f.stop();
+    }
+});
+test('an icon travels only when it changes', async () => {
+    const favicon = 'data:image/png;base64,iVBORw0KGgo=';
+    const icons = [favicon, favicon, undefined, undefined];
+    const f = fixture(2000, undefined, () => icons.shift());
+    try {
+        const seen: unknown[] = [];
+        for (const sequence of [1, 2, 3, 4]) {
+            f.offer(sequence);
+            seen.push(frame(await f.output.next())?.favicon);
+            f.ack(sequence);
+        }
+        expect(seen).toEqual([favicon, undefined, null, undefined]);
     } finally {
         f.stop();
     }
@@ -220,35 +244,6 @@ test('entry point enforces owner, project existence and browser settings before 
     }
 });
 
-test.each(['type', 'key'] as const)('rejects stale %s controls before forwarding to the tab', async action => {
-    const f = fixture();
-    try {
-        f.offer(1);
-        await f.output.next();
-        f.ack(1);
-        f.send({
-            type: 'control',
-            version: 1,
-            id: 1,
-            revision: 99,
-            action: { action, sessionId, ...(action === 'type' ? { text: 'Привет 🦊' } : { key: 'Backspace' }) },
-        });
-        expect(JSON.parse((await f.output.next()).value as string)).toMatchObject({ id: 1, status: 'conflict' });
-        expect(f.actions).toEqual([]);
-        f.send({
-            type: 'control',
-            version: 1,
-            id: 2,
-            revision: 0,
-            action: { action, sessionId, ...(action === 'type' ? { text: 'Привет 🦊' } : { key: 'Backspace' }) },
-        });
-        expect(JSON.parse((await f.output.next()).value as string)).toMatchObject({ id: 2, status: 'ok' });
-        expect(f.actions).toEqual([action]);
-    } finally {
-        f.stop();
-    }
-});
-
 test('cancel bypasses a held control and stale revision without waiting for frame acknowledgement', async () => {
     let release!: () => void;
     const gate = new Promise<void>(resolve => {
@@ -274,23 +269,6 @@ test('cancel bypasses a held control and stale revision without waiting for fram
         expect(f.actions).toEqual(['reload', 'pointer']);
     } finally {
         release();
-        f.stop();
-    }
-});
-
-test.each([
-    { action: 'pointer', phase: 'move', x: 0.5, y: 0.5 },
-    { action: 'wheel', x: 0.5, y: 0.5, deltaX: 1, deltaY: 2 },
-])('rejects stale rich mouse controls before forwarding $action', async action => {
-    const f = fixture();
-    try {
-        f.offer(1);
-        await f.output.next();
-        f.ack(1);
-        f.send({ type: 'control', version: 1, id: 1, revision: 99, action: { ...action, sessionId } });
-        expect(JSON.parse((await f.output.next()).value as string)).toMatchObject({ id: 1, status: 'conflict' });
-        expect(f.actions).toEqual([]);
-    } finally {
         f.stop();
     }
 });
@@ -324,7 +302,7 @@ test('cancel retires older queued pointer presses while admitting a fresh gestur
         expect(JSON.parse((await f.output.next()).value as string)).toMatchObject({ id: 1, status: 'ok' });
         expect(JSON.parse((await f.output.next()).value as string)).toMatchObject({ id: 2, status: 'conflict' });
         expect(f.actions).toEqual(['key', 'pointer']);
-        f.send({ type: 'control', version: 1, id: 4, revision: 0, action: down });
+        f.send({ type: 'control', version: 1, id: 4, inputEpoch: 1, revision: 0, action: down });
         expect(JSON.parse((await f.output.next()).value as string)).toMatchObject({ id: 4, status: 'ok' });
         expect(f.actions).toEqual(['key', 'pointer', 'pointer']);
     } finally {
