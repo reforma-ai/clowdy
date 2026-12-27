@@ -309,7 +309,7 @@ describe('the sync button in the sidebar', () => {
 
     it('offers one local choice for a branch also on origin', async () => {
         await start({ branches: ['remote'] });
-        const command = vi.spyOn(store, 'command');
+        const command = vi.spyOn(store.transport, 'command');
         await openBaseTab();
         expect(document.querySelector('[role="option"][data-key="origin/dev"]')).toBeNull();
         await press(document.querySelector('[role="option"][data-key="dev"]')!);
@@ -334,7 +334,7 @@ describe('the sync button in the sidebar', () => {
         await start({ branches: ['held'] });
         const original = store.command.bind(store);
         const gate = Promise.withResolvers<void>();
-        vi.spyOn(store, 'command').mockImplementationOnce(async input => {
+        vi.spyOn(store.transport, 'command').mockImplementationOnce(async input => {
             await gate.promise;
             return original(input);
         });
@@ -357,7 +357,7 @@ describe('the sync button in the sidebar', () => {
 
     it('reports a failed base update and allows retrying', async () => {
         await start({ branches: ['held'] });
-        const command = vi.spyOn(store, 'command');
+        const command = vi.spyOn(store.transport, 'command');
         command.mockResolvedValueOnce({
             ok: false,
             requestId: 'failure',
@@ -3336,7 +3336,7 @@ describe('Pull request actions in Sync', () => {
             ui.newChatDrafts.updateDoc(ui.draftId!, doc);
         });
         const draftId = ui.draftId!;
-        const command = vi.spyOn(store, 'command');
+        const command = vi.spyOn(store.transport, 'command');
         await press(buttonOf('Set up GitHub')!);
         expect(store.ui.settingsOpen).toBe(true);
         expect(store.ui.settingsPage).toBe('source-control');
