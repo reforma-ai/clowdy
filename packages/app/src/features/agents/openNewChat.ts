@@ -91,28 +91,16 @@ export function openNewChatIn(
 
 /** All Space entry points start beside the active place, including an unavailable device. */
 export function startNewChat(
-    root: Pick<RootStore, 'selectedProjectId' | 'selectedProject' | 'ui'> & {
-        activePlaceBinding?: RootStore['activePlaceBinding'];
-        resolveDaemonId?: RootStore['resolveDaemonId'];
-        daemons?: Pick<RootStore['daemons'], 'primaryId'>;
-    }
+    root: Pick<RootStore, 'selectedProjectId' | 'selectedProject' | 'ui' | 'activePlaceBinding' | 'requestedDaemonId'>
 ): void {
     if (!root.selectedProjectId) return;
     const ui = root.ui.forProject(root.selectedProjectId);
-    const binding = root.activePlaceBinding?.(root.selectedProjectId);
-    const daemonId =
-        binding?.daemonId ??
-        ui.draftDaemonId ??
-        ui.checkout?.daemonId ??
-        root.resolveDaemonId?.({
-            projectId: root.selectedProjectId,
-            chatId: ui.chatId,
-            runId: ui.runId,
-        });
-    const otherDevice = Boolean(daemonId && daemonId !== root.daemons?.primaryId);
+    const binding = root.activePlaceBinding(root.selectedProjectId);
+    const requested = root.requestedDaemonId(root.selectedProjectId);
+    const daemonId = requested ?? binding?.daemonId;
     root.ui.closeSettings();
     openNewChat(
-        binding ? binding.state : otherDevice ? undefined : root.selectedProject,
+        binding ? binding.state : requested ? undefined : root.selectedProject,
         ui,
         undefined,
         daemonId ?? null

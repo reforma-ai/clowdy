@@ -38,7 +38,7 @@ function neighborsOf(root: RootStore, id: string | null | undefined) {
 
 function previewStateOf(root: RootStore, id: string | undefined): ProjectState | undefined {
     if (!id) return undefined;
-    return root.activePlaceBinding?.(id)?.state ?? root.projectState(id);
+    return root.activePlaceBinding(id)?.state ?? root.projectState(id);
 }
 
 function PrepareBindings({
@@ -50,7 +50,7 @@ function PrepareBindings({
 }) {
     const root = useRootStore();
     const ui = root.projectUi(id);
-    const enabled = typeof root.secondaryDataReady === 'boolean' ? root.secondaryDataReady : true;
+    const enabled = root.secondaryDataReady;
     const data = useSpaceBindingsData(root, root.projectBindings(id), ui.groupByWorktree && enabled, enabled);
     useEffect(() => {
         onRead(id, data);
@@ -278,7 +278,7 @@ export function ProjectSidebar({ children, covered }: { children: ReactNode; cov
         const project = previewStateOf(root, id);
         if (previewSide !== side || !project || project.status === 'loading') return null;
         const bindings = id ? root.projectBindings(id) : [];
-        const machineChoices = id ? root.spaceMachineChoices?.(id) : undefined;
+        const machineChoices = id ? root.spaceMachineChoices(id) : undefined;
         return (
             <div className={styles.panel} style={{ left: `${side * 100}%` }} inert aria-hidden="true">
                 {project.status === 'failed' ? (

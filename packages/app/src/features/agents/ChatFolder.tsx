@@ -32,7 +32,7 @@ export function ChatFolder({ name, folder, missing, workspace, chat, showFolder 
     const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
-    const secondaryReady = typeof root.secondaryDataReady === 'boolean' ? root.secondaryDataReady : true;
+    const secondaryReady = root.secondaryDataReady;
     const git = useFolderGit(project.id, folder.id, workspace, secondaryReady);
     const transport = usePlaceTransport();
     const isFolderGone = useIsFolderGone(transport, project.id, folder.id) && workspace === undefined;

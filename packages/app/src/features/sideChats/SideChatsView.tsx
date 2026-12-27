@@ -39,9 +39,9 @@ export function SideChatsView({
 }) {
     const project = useProjectState();
     const root = useRootStore();
-    const uiProjectId = typeof root.uiProjectIdFor === 'function' ? root.uiProjectIdFor(project.id) : project.id;
+    const uiProjectId = root.uiProjectIdFor(project.id);
     const store = sideChatsOf(uiProjectId);
-    const bindings = typeof root.projectBindings === 'function' ? root.projectBindings(uiProjectId) : [];
+    const bindings = root.projectBindings(uiProjectId);
     const targets: TabTarget[] = [];
     for (const binding of bindings) {
         if (binding.state) targets.push({ project: binding.state, binding });
@@ -71,13 +71,8 @@ export function SideChatsView({
     const ui = root.selectedProjectUi;
     const daemonId =
         selectedTarget?.binding?.daemonId ??
-        (chat && typeof root.resolveDaemonId === 'function'
-            ? root.resolveDaemonId({ projectId: chat.projectId, chatId: chat.id })
-            : undefined);
-    const chatCompletions =
-        typeof root.activity.chatCompletionsForDaemon === 'function'
-            ? root.activity.chatCompletionsForDaemon(daemonId)
-            : root.activity.chatCompletions;
+        (chat ? root.resolveDaemonId({ projectId: chat.projectId, chatId: chat.id }) : undefined);
+    const chatCompletions = root.activity.chatCompletionsForDaemon(daemonId);
     const visible =
         root.selectedProjectId === uiProjectId &&
         store.visible &&

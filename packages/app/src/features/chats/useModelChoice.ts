@@ -147,7 +147,7 @@ export function useModelChoice({
     if (handoff && !offered.includes(handoff.engine)) offered.push(handoff.engine);
     const offeredKey = offered.join('\n');
     // The same array until the agents change, so the picker's effects do not run on every render.
-    const modelsStore = typeof root.modelsFor === 'function' ? root.modelsFor({ transport }) : root.models;
+    const modelsStore = root.modelsFor({ transport });
     const providers = useMemo<PickerProvider[]>(
         () =>
             (offeredKey === '' ? [] : offeredKey.split('\n')).map(id => ({

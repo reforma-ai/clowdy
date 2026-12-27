@@ -14,6 +14,8 @@ it('keeps an in-app notification until the window is focused and opens its chat'
 
     const root = {
         projects: [{ id: 'p1', name: 'Clowdy' }],
+        uiProjectIdFor: (id: string) => id,
+        projectState: () => undefined,
         activity: { open: openChat },
     } as unknown as RootStore;
     notificationPreferences.setScope('chats');
@@ -42,7 +44,7 @@ it('drops a queued notification if notifications are disabled before the window 
     notificationPreferences.setScope('chats');
     showNotificationToast(
         { kind: 'completion', title: 'Example', body: 'Chat finished', projectId: 'p1', chatId: 'c1' },
-        { projects: [] } as unknown as RootStore
+        { projects: [], uiProjectIdFor: (id: string) => id, projectState: () => undefined } as unknown as RootStore
     );
     notificationPreferences.setScope('none');
     focus.mockReturnValue(true);
@@ -58,7 +60,7 @@ it('shows attention notifications with the accent tone', () => {
     notificationPreferences.setScope('chats');
     showNotificationToast(
         { kind: 'attention', title: 'Example', body: 'Chat needs your attention', projectId: 'p1', chatId: 'c1' },
-        { projects: [] } as unknown as RootStore
+        { projects: [], uiProjectIdFor: (id: string) => id, projectState: () => undefined } as unknown as RootStore
     );
     expect(show).toHaveBeenCalledWith(expect.objectContaining({ type: 'accent' }));
     vi.restoreAllMocks();
@@ -74,6 +76,8 @@ it.each([
     notificationPreferences.setScope('chats');
     showNotificationToast({ title: 'Example', body, projectId: 'p1', chatId: 'c1' }, {
         projects: [],
+        uiProjectIdFor: (id: string) => id,
+        projectState: () => undefined,
     } as unknown as RootStore);
     expect(show).toHaveBeenCalledWith(expect.objectContaining({ type }));
     vi.restoreAllMocks();

@@ -24,7 +24,7 @@ export function useStreamLinks(chat?: Chat): ConversationLinks {
     const project = useProjectState();
     const ui = useProjectUi();
     const transport = usePlaceTransport(chat ? { projectId: project.id, chatId: chat.id } : undefined);
-    const { agents } = typeof root.agentsFor === 'function' ? root.agentsFor({ transport }) : { agents: root.agents };
+    const { agents } = root.agentsFor({ transport });
     const skillOfName = useSkillLookup();
     const place = chat ? chatPlace(project.project.folders, chat) : undefined;
     const folderId = place?.folder.id;

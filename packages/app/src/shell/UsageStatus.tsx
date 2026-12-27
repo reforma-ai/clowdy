@@ -67,14 +67,14 @@ function useUsageTransport(root: RootStore): Transport {
     const projectId = root.selectedProjectId;
     if (projectId) {
         const ui = root.selectedProjectUi;
-        if (ui?.draft && ui.draftDaemonId && typeof root.daemons?.transportOf === 'function') {
+        if (ui?.draft && ui.draftDaemonId) {
             return root.daemons.transportOf(ui.draftDaemonId);
         }
-        if (typeof root.activePlaceBinding === 'function') {
+        {
             const activeBinding = root.activePlaceBinding(projectId);
             if (activeBinding?.transport) return activeBinding.transport;
         }
-        if (!ui?.draft && (ui?.chatId || ui?.runId) && typeof root.transportFor === 'function') {
+        if (!ui?.draft && (ui?.chatId || ui?.runId)) {
             const resolved = root.transportFor({
                 projectId,
                 chatId: ui.chatId,

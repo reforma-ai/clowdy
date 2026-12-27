@@ -48,7 +48,7 @@ export function noMachineReason(
     projectId: string
 ): string {
     const { backends, transport, cloudOnly = false } = root ?? {};
-    const space = root?.spaceForUiProject?.(projectId);
+    const space = root?.spaceForUiProject(projectId);
     return transport && spaceFolderSetupConnection({ backends, transport, cloudOnly }, space)
         ? m.desktop_space_setup_required()
         : m.desktop_workspace_no_machine_is_available_for_this_space_yet();

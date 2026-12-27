@@ -29,7 +29,7 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
     'daemon/transport.ts': [2, 'Declares the fields.'],
     'daemon/usePlaceTransport.ts': [1, 'Outside a place, the default device.'],
     'features/agents/AgentList.tsx': [
-        10,
+        8,
         'Rows say which device they are on, except this computer. A draft with no chosen device starts here.',
     ],
     'features/agents/DraftChat.tsx': [1, 'The device select is hidden when this computer is the only choice.'],
@@ -38,15 +38,13 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
         'Other devices can be off limits to the agent, this computer cannot.',
     ],
     'features/agents/Screen.tsx': [
-        4,
+        3,
         'Other devices can be off limits to the agent; those that are offline are listed by the account.',
     ],
     'features/agents/WorktreeCardHeader.tsx': [4, 'Names the device of a card, except this computer.'],
     'features/agents/draftDeviceTarget.ts': [1, 'A missing folder is placed by the person on this computer.'],
-    'features/agents/hiddenFoldersView.ts': [8, 'This computer comes first and has no header.'],
-    'features/agents/openNewChat.ts': [2, 'A draft for another device waits for its project.'],
+    'features/agents/hiddenFoldersView.ts': [7, 'This computer comes first and has no header.'],
     'features/agents/worktreeCards.ts': [1, 'Carries the answer to the card header.'],
-    'features/backends/spaceNames.ts': [1, "The account's links of this computer are read from its own daemon."],
     'features/backends/useDevice.ts': [
         8,
         'A window without a daemon has no such device; the others are reached through their account.',
@@ -58,7 +56,7 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
         3,
         'A choice an older version kept in this window belongs to this computer.',
     ],
-    'features/chats/ConversationView.tsx': [2, 'Retry reconnects another device.'],
+    'features/chats/ConversationView.tsx': [1, 'Retry reconnects another device.'],
     'features/chats/pastedFiles.ts': [1, "Files of this system's clipboard have a path only here."],
     'features/files/FilesStore.ts': [1, "Files of this system's clipboard have a path only here."],
     'features/files/systemClipboard.ts': [1, "Files of this system's clipboard have a path only here."],
@@ -86,10 +84,9 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
     'features/tasks/commands.ts': [1, 'A Space on another device may have to be opened there first.'],
     'root.ts': [2, "Opens the connection to this computer's daemon and to the others."],
     'shared/homeFolder.ts': [1, 'The home folder known before the first answer is the one of this computer.'],
-    'shell/shellCommands.ts': [2, 'A command waits for the project of another device.'],
-    'stores/ActivityStore.ts': [19, 'Whose notifications and read marks a call without a device means.'],
+    'stores/ActivityStore.ts': [18, 'Whose notifications and read marks a call without a device means.'],
     'stores/RootStore.ts': [
-        115,
+        93,
         'Starts, reads and closes the session of this computer, and gives the default device where nothing was chosen.',
     ],
     'stores/UiStore.ts': [

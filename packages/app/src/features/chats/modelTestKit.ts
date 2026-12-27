@@ -1,5 +1,5 @@
 import { createFixtureData, type FixtureData } from '../../daemon/fixtureData';
-import { ModelsStore } from '../../stores';
+import { ModelsStore, StreamStore, UiStore } from '../../stores';
 
 import type { AgentModels } from '@clowdy/protocol';
 import type { Transport } from '../../daemon/transport';
@@ -38,7 +38,22 @@ export async function modelStore({ change, read, preload = true, agentsLoading =
                 .map(agent => models.of(agent.id).load())
         );
 
+    const closedPanel = { sidePanelOpen: false } as import('../../stores/UiStore').ProjectUi;
     return {
+        projectUi(this: { ui?: UiStore }, id: string) {
+            return this.ui?.forProject(id) ?? closedPanel;
+        },
+        daemonIdForTransport: () => undefined,
+        modelsFor() {
+            return this.models;
+        },
+        streamsFor(this: { streams: StreamStore }) {
+            return this.streams;
+        },
+        agentsFor() {
+            return { agents: this.agents, status: this.agentsStatus, error: this.agentsError, refresh: async () => {} };
+        },
+        rememberChatDaemon: () => {},
         sessionForTransport: () => undefined,
         agents: agentsLoading ? [] : data.agents,
         agentsStatus: agentsLoading ? ('loading' as const) : ('ready' as const),

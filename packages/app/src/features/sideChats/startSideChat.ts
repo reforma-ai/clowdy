@@ -17,7 +17,7 @@ const creating = new Set<string>();
 export async function startBlankSideChat(root: RootStore, projectId: string): Promise<void> {
     const project = root.projectState(projectId);
     if (!project) return;
-    const ui = typeof root.projectUi === 'function' ? root.projectUi(projectId) : root.ui.forProject(projectId);
+    const ui = root.projectUi(projectId);
     const chats = visibleChats([...project.chats.values()], ui.chatOrder);
     const current = resolveSelection(project.chats, chats, project.runs, ui.chatId, ui.runId, ui.draft, !!ui.checkout);
     await createSideChat(root, projectId, current.chat, current.run);
@@ -49,7 +49,7 @@ async function createSideChat(
     const key = quote ? `${source!.id}:${quote.itemId}` : `blank:${projectId}`;
     if (creating.has(key)) return;
     creating.add(key);
-    const ui = typeof root.projectUi === 'function' ? root.projectUi(projectId) : root.ui.forProject(projectId);
+    const ui = root.projectUi(projectId);
     const currentProject = root.projectState(projectId);
     if (currentProject && !ui.draft) {
         const chats = visibleChats([...currentProject.chats.values()], ui.chatOrder);
@@ -71,7 +71,7 @@ async function createSideChat(
             });
         }
     }
-    const storeKey = typeof root.uiProjectIdFor === 'function' ? root.uiProjectIdFor(projectId) : projectId;
+    const storeKey = root.uiProjectIdFor(projectId);
     const store = sideChatsOf(storeKey);
     const selectionVersion = store.start();
     if (store.docked) {

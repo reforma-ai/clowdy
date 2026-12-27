@@ -378,7 +378,7 @@ export function Composer({
     const binding = useWorkspaceBinding();
     const transport = useOptionalPlaceTransport() ?? root.transport;
     const deviceReady = start?.deviceReady !== false;
-    const daemonId = start?.daemonId ?? binding?.daemonId ?? root.daemonIdForTransport?.(transport);
+    const daemonId = start?.daemonId ?? binding?.daemonId ?? root.daemonIdForTransport(transport);
     const field = useRef<RichInputHandle>(null);
     const box = useRef<HTMLDivElement>(null);
     const fieldBox = useRef<HTMLDivElement>(null);
@@ -989,8 +989,7 @@ export function Composer({
                 if (animateFirst && activeKey.current === chatKey) {
                     const { runId } = result.data as { runId?: string };
                     if (runId) {
-                        const targetStreams =
-                            typeof root.streamsFor === 'function' ? root.streamsFor({ transport }) : root.streams;
+                        const targetStreams = root.streamsFor({ transport });
                         targetStreams.of(runId).markFirstEntrance();
                     }
                 }
@@ -1125,10 +1124,7 @@ export function Composer({
             if (changedMeanwhile()) return;
         }
 
-        const ui =
-            typeof root.projectUi === 'function'
-                ? root.projectUi(project.project.id)
-                : root.ui?.forProject(project.project.id);
+        const ui = root.projectUi(project.project.id);
         const editorContext = ui && visibleEditorContext(root, project, ui);
         const browserContext = ui && visibleBrowserContext(ui);
         if (!pending && held.length) {
@@ -1397,7 +1393,7 @@ export function Composer({
                 chatId = fresh.chat.id;
             }
 
-            if (!chat && daemonId) root.rememberChatDaemon?.(chatId, daemonId);
+            if (!chat && daemonId) root.rememberChatDaemon(chatId, daemonId);
 
             if (firstMessage.annotations?.length) {
                 firstMessage = {
@@ -1443,8 +1439,7 @@ export function Composer({
             if (!chat) {
                 // Keep the send indicator until the new conversation is ready to show its first message.
                 const { runId } = result.data as { runId?: string };
-                const targetStreams =
-                    typeof root.streamsFor === 'function' ? root.streamsFor({ transport }) : root.streams;
+                const targetStreams = root.streamsFor({ transport });
                 if (runId) {
                     const stream = targetStreams.of(runId);
                     const release = targetStreams.hold(stream);
@@ -2057,7 +2052,7 @@ export function Composer({
                                                 isStopping={isStopping}
                                                 onSend={() => {
                                                     if (boundChatId && openingBoundChat) {
-                                                        if (daemonId) root.rememberChatDaemon?.(boundChatId, daemonId);
+                                                        if (daemonId) root.rememberChatDaemon(boundChatId, daemonId);
                                                         start?.onOpenBoundChat?.(boundChatId);
                                                         return;
                                                     }
@@ -2115,7 +2110,7 @@ export function Composer({
                                         : root.saveAutopilotProfiles(next, { transport })
                                 }
                                 onApplyProfileToAll={
-                                    activeProjectId && typeof root.applyAutopilotProfileToAll === 'function'
+                                    activeProjectId
                                         ? (level, preferences) => root.applyAutopilotProfileToAll(level, preferences)
                                         : undefined
                                 }

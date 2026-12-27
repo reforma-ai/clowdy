@@ -360,7 +360,7 @@ const FolderEditorSession = observer(function FolderEditorSession({
     const hiddenRowKeys = new Set(
         entries
             .filter(entry => {
-                if (isPersonal || typeof root.isFolderHidden !== 'function') return false;
+                if (isPersonal) return false;
                 const keys = folderKeysOf(entry);
                 return keys.length > 0 && root.isFolderHidden(spaceProjectId, daemonId, keys);
             })
@@ -386,7 +386,7 @@ const FolderEditorSession = observer(function FolderEditorSession({
                     const isBusy = pending || Boolean(setup?.busy);
                     const folderKeys = folderKeysOf(entry);
                     const hidden = hiddenRowKeys.has(rowKeyOf(entry));
-                    const canHide = !isPersonal && folderKeys.length > 0 && typeof root.setFolderHidden === 'function';
+                    const canHide = !isPersonal && folderKeys.length > 0;
                     // A folder that is not in the account's list is moved on this computer alone, which needs no connection to the account.
                     const isBlocked =
                         isBusy ||

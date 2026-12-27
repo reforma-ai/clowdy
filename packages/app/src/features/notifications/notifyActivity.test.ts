@@ -25,8 +25,16 @@ const event = (data: ClowdyEvent['data']): ClowdyEvent => ({ projectId: 'p1', cu
 function root(thread = false): RootStore {
     const claimed = new Set<string>();
     return {
+        resolveDaemonId: () => 'test-device',
+        uiProjectIdFor: (id: string) => id,
+        projectState: () => undefined,
+        activePlaceBinding: () => undefined,
+        projectBindings: () => [],
         activity: {
             chatCompletions: true,
+            chatCompletionsForDaemon() {
+                return this.chatCompletions;
+            },
             claimCompletion: (id: string) => {
                 if (claimed.has(id)) return false;
                 claimed.add(id);

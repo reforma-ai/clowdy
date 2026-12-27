@@ -33,9 +33,8 @@ export const HiddenFoldersButton = observer(function HiddenFoldersButton() {
     const triggerRef = useRef<HTMLButtonElement>(null);
     const [isOpen, setIsOpen] = useState(false);
 
-    const bindings = typeof root.projectBindings === 'function' ? root.projectBindings(spaceProject.id) : undefined;
-    const machineChoices =
-        typeof root.spaceMachineChoices === 'function' ? root.spaceMachineChoices(spaceProject.id) : undefined;
+    const bindings = root.projectBindings(spaceProject.id);
+    const machineChoices = root.spaceMachineChoices(spaceProject.id);
 
     const { sections, activityTone, activityLive, totalFolders } = collectHiddenFolders({
         root,

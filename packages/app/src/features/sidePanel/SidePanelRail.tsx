@@ -95,7 +95,7 @@ export function SidePanelRail({ showMascot = true }: { showMascot?: boolean }) {
     const root = useRootStore();
     const { available, railShown, open, tab: shown, toggleTab } = useSidePanel();
     const tabs = useRef<HTMLElement>(null);
-    const secondaryReady = typeof root.secondaryDataReady === 'boolean' ? root.secondaryDataReady : true;
+    const secondaryReady = root.secondaryDataReady;
     const sideChats = available && root.selectedProjectId ? sideChatsOf(root.selectedProjectId) : undefined;
     useFileDragHover(
         element => {

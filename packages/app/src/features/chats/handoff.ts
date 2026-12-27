@@ -137,10 +137,7 @@ export async function startHandoff({
         const checkpoint = await historyCheckpoint(items);
         if (!stillOpen()) return false;
         const engine = chatProvider(chat, run);
-        const rawDaemonId =
-            typeof root.resolveDaemonId === 'function'
-                ? root.resolveDaemonId({ projectId: chat.projectId, chatId: chat.id })
-                : undefined;
+        const rawDaemonId = root.resolveDaemonId({ projectId: chat.projectId, chatId: chat.id });
         const daemonId = rawDaemonId;
         const folderId = chat.folderId ?? null;
         const workspace = chat.workspace?.ready ? { mode: 'existing' as const, path: chat.workspace.path } : null;

@@ -85,8 +85,7 @@ export async function startServer(
 ): Promise<ServerResult> {
     const transport =
         context.transport ??
-        context.root.transportFor?.({ projectId: context.projectId, workspaceId: context.place.workspace?.id }) ??
-        context.root.transport;
+        context.root.transportFor({ projectId: context.projectId, workspaceId: context.place.workspace?.id });
 
     if (!isPlaceReady(context.place)) return refused('The worktree is not made yet');
 
@@ -186,8 +185,7 @@ export async function startServer(
 export async function stopServer(context: ServerContext, server: ServerInfo): Promise<ServerResult> {
     const transport =
         context.transport ??
-        context.root.transportFor?.({ projectId: context.projectId, workspaceId: context.place.workspace?.id }) ??
-        context.root.transport;
+        context.root.transportFor({ projectId: context.projectId, workspaceId: context.place.workspace?.id });
 
     if (!isPlaceReady(context.place)) return refused('The worktree is not made yet');
 
@@ -264,7 +262,7 @@ export async function openServer(
     transport?: Pick<Transport, 'isLocal'>
 ): Promise<ServerResult> {
     const enabled = root.browserSettings.enabled;
-    const bound = transport ?? (projectId !== undefined ? root.transportFor?.({ projectId }) : undefined);
+    const bound = transport ?? (projectId !== undefined ? root.transportFor({ projectId }) : undefined);
     const why = whyNotOpen(projectId, server, enabled, bound);
     const browser = window.desktop?.browser;
 
@@ -305,8 +303,7 @@ export async function openServer(
  */
 export async function showServerOutput(context: ServerContext, server: ServerInfo): Promise<ServerResult> {
     const { root, projectId, place } = context;
-    const transport =
-        context.transport ?? root.transportFor?.({ projectId, workspaceId: place.workspace?.id }) ?? root.transport;
+    const transport = context.transport ?? root.transportFor({ projectId, workspaceId: place.workspace?.id });
 
     const { terminalId } = server;
 

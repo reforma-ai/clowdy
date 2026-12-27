@@ -129,8 +129,7 @@ export function quickSearchSource(
     const { folder } = place;
     const workspaceId = place.workspace?.id;
     const ready = isPlaceReady(place);
-    const transport =
-        typeof root.transportFor === 'function' ? root.transportFor({ projectId, workspaceId }) : root.transport;
+    const transport = root.transportFor({ projectId, workspaceId });
     let manager: FileManager | undefined;
     // The documents are read from the disk once for the palette that is open: it is a few seconds of someone typing, not a watch.
     let documents: Promise<DocsTree> | undefined;
@@ -209,14 +208,8 @@ export function quickSearchSource(
             const ui = root.projectUi(projectId);
 
             return foundChats(project, query).map(found => {
-                const daemonId =
-                    typeof root.resolveDaemonId === 'function'
-                        ? root.resolveDaemonId({ projectId: found.chat.projectId, chatId: found.chat.id })
-                        : undefined;
-                const chatCompletions =
-                    typeof root.activity.chatCompletionsForDaemon === 'function'
-                        ? root.activity.chatCompletionsForDaemon(daemonId)
-                        : root.activity.chatCompletions;
+                const daemonId = root.resolveDaemonId({ projectId: found.chat.projectId, chatId: found.chat.id });
+                const chatCompletions = root.activity.chatCompletionsForDaemon(daemonId);
 
                 return {
                     ...found,

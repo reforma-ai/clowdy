@@ -89,20 +89,15 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
     const { data } = event;
     const sourceDaemonId =
         daemonId ??
-        (typeof root.resolveDaemonId === 'function'
-            ? root.resolveDaemonId({
-                  projectId: event.projectId,
-                  ...(data.type === 'chat.upserted'
-                      ? { chatId: data.chat.id }
-                      : data.type === 'run.upserted'
-                        ? { runId: data.run.id, ...(data.run.chatId && { chatId: data.run.chatId }) }
-                        : {}),
-              })
-            : undefined);
-    const chatCompletions =
-        typeof root.activity.chatCompletionsForDaemon === 'function'
-            ? root.activity.chatCompletionsForDaemon(sourceDaemonId)
-            : root.activity.chatCompletions;
+        root.resolveDaemonId({
+            projectId: event.projectId,
+            ...(data.type === 'chat.upserted'
+                ? { chatId: data.chat.id }
+                : data.type === 'run.upserted'
+                  ? { runId: data.run.id, ...(data.run.chatId && { chatId: data.run.chatId }) }
+                  : {}),
+        });
+    const chatCompletions = root.activity.chatCompletionsForDaemon(sourceDaemonId);
     let kind: 'completion' | 'attention';
     let chatId: string | undefined;
     let failed = false;
@@ -168,17 +163,13 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
 
     if (!eligible) return;
 
-    const uiProjectId =
-        typeof root.uiProjectIdFor === 'function' ? root.uiProjectIdFor(event.projectId) : event.projectId;
+    const uiProjectId = root.uiProjectIdFor(event.projectId);
     const ui = root.selectedProjectUi;
-    const eventProject =
-        (typeof root.projectState === 'function' ? root.projectState(event.projectId) : undefined) ??
-        root.selectedProject;
-    const activeBinding =
-        typeof root.activePlaceBinding === 'function' ? root.activePlaceBinding(uiProjectId) : undefined;
+    const eventProject = root.projectState(event.projectId) ?? root.selectedProject;
+    const activeBinding = root.activePlaceBinding(uiProjectId);
     const activeProject = activeBinding
         ? activeBinding.state
-        : typeof root.projectBindings === 'function' && root.projectBindings(uiProjectId).length > 0
+        : root.projectBindings(uiProjectId).length > 0
           ? undefined
           : root.selectedProject;
     const side = sideChatsOf(uiProjectId);
@@ -219,11 +210,7 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
                     : 'Chat finished',
             projectId: event.projectId,
             chatId,
-            daemonId:
-                sourceDaemonId ??
-                (typeof root.resolveDaemonId === 'function'
-                    ? root.resolveDaemonId({ projectId: event.projectId, chatId })
-                    : 'local'),
+            daemonId: sourceDaemonId ?? root.resolveDaemonId({ projectId: event.projectId, chatId }),
         };
         const delivery = notificationPreferences.effectiveDelivery();
         const islandNotify = window.desktop?.nativeActivity?.notify;

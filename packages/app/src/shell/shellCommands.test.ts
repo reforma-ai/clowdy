@@ -63,6 +63,11 @@ beforeEach(() => {
                 { id: 'prj_a', personal: false },
                 { id: 'prj_b', personal: false },
             ] as ShellCommandsRoot['projects'],
+            activePlaceBinding: () => undefined,
+            requestedDaemonId: (id?: string) => {
+                const selected = ui.forProject(id ?? 'p');
+                return selected.checkout?.daemonId ?? selected.draftDaemonId ?? undefined;
+            },
             selectedProject: undefined,
             backendOnlySelected: false,
             selectedProjectId: 'p' as string | null,
@@ -539,7 +544,7 @@ describe('new chat', () => {
     });
 
     it('pins Cmd+N to an unknown device instead of using the selected local project', () => {
-        Object.defineProperty(root, 'resolveDaemonId', { value: () => 'missing-device' });
+        Object.defineProperty(root, 'requestedDaemonId', { value: () => 'missing-device' });
         ui.forProject('p').openChat('missing-device-chat');
         press({ key: 'n', code: 'KeyN', metaKey: true });
         expect(ui.forProject('p').draftDaemonId).toBe('missing-device');

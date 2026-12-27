@@ -22,9 +22,7 @@ export function useTerminalSummary(enabled = true): RailTerminal | undefined {
     const ready = Boolean(enabled && daemonConnected && project && place && isPlaceReady(place));
     const transport =
         binding?.transport ??
-        (project && typeof root.transportFor === 'function'
-            ? root.transportFor({ projectId: project.id, workspaceId: place?.workspace?.id })
-            : undefined) ??
+        (project ? root.transportFor({ projectId: project.id, workspaceId: place?.workspace?.id }) : undefined) ??
         root.transport;
     const busyCount = useBusyTerminalCount(transport, project?.id, place?.folder.id, place?.workspace?.id, ready);
 

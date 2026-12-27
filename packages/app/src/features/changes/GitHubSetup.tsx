@@ -32,7 +32,7 @@ export function GitHubSetup({ facts }: { facts: PlaceFacts }) {
             : m.desktop_workspace_github_cli_is_not_signed_in();
     const { key } = facts;
 
-    const github = typeof root.githubFor === 'function' ? root.githubFor(transport) : root.github;
+    const github = root.githubFor(transport);
 
     useEffect(() => {
         if (github.status === 'idle' && typeof github.refresh === 'function') {

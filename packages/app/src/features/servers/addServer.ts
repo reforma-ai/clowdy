@@ -43,7 +43,7 @@ export async function addServer(
     { root, projectId, place, transport: bound }: ServerContext,
     failure = 'Couldn’t add a command or link'
 ): Promise<AddServerResult> {
-    const transport = bound ?? root.transportFor?.({ projectId, workspaceId: place.workspace?.id }) ?? root.transport;
+    const transport = bound ?? root.transportFor({ projectId, workspaceId: place.workspace?.id });
 
     if (!isPlaceReady(place)) return refused('The worktree is not made yet');
 

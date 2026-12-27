@@ -95,6 +95,7 @@ async function mount(page: Page = {}, options: ModelStoreOptions = {}) {
         )(input);
     });
     const root$ = {
+        ...store,
         command,
         transport,
         daemonIdForTransport: (activeTransport: unknown) =>
@@ -103,7 +104,6 @@ async function mount(page: Page = {}, options: ModelStoreOptions = {}) {
         skillsRevision: 0,
         ui,
         selectedProject: { project: { id: 'p', folders: [{ id: 'f1', path: '/Users/dev/web' }] }, taskList: [] },
-        ...store,
     } as unknown as RootStore;
 
     draw = () =>

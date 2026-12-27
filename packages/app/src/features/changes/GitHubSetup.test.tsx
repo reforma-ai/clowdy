@@ -23,6 +23,7 @@ vi.mock('../../stores', () => ({
         transport: {},
         daemonIdForTransport: () => 'local',
         github: mocks.github,
+        githubFor: () => mocks.github,
         ui: { openSettings: mocks.openSettings, setSettingsDaemonId: mocks.setSettingsDaemonId },
     }),
 }));

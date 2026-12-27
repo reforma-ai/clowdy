@@ -299,8 +299,7 @@ export function AgentList({
     const transport = usePlaceTransport({ projectId: project.id });
     const isTerminalStatus = (status: DaemonMachineChoice['status']) =>
         status === 'offline' || status === 'revoked' || status === 'failed' || status === 'unavailable';
-    const isDaemonConnecting = (daemonId: string) =>
-        typeof root.isEnrolledDaemonConnecting === 'function' && root.isEnrolledDaemonConnecting(daemonId);
+    const isDaemonConnecting = (daemonId: string) => root.isEnrolledDaemonConnecting(daemonId);
     const loadedBindings = loadedProjectBindings(root, bindings, machineChoices);
     const defaultBinding = loadedBindings[0];
     const chatBinding = new Map<ChatId, DaemonProjectBinding & { state: ProjectState }>();
@@ -332,13 +331,8 @@ export function AgentList({
             if (!chat.orchestratorRunId) return false;
             const chatTransport =
                 chatBinding.get(chat.id)?.transport ??
-                (typeof root.transportFor === 'function'
-                    ? root.transportFor({ projectId: chat.projectId, chatId: chat.id })
-                    : root.transport);
-            const { agents, status } =
-                typeof root.agentsFor === 'function'
-                    ? root.agentsFor({ transport: chatTransport })
-                    : { agents: root.agents, status: root.agentsStatus };
+                root.transportFor({ projectId: chat.projectId, chatId: chat.id });
+            const { agents, status } = root.agentsFor({ transport: chatTransport });
             return chatWritability(chat, runOf(chat), agents, status).writable;
         },
         branch: (chat, handoff) =>
@@ -448,15 +442,15 @@ export function AgentList({
         ({ daemonId }) =>
             !daemonId ||
             daemonId === root.daemons.primaryId ||
-            (!root.remoteDevicesPaused && !root.isRemovedDevice?.(daemonId))
+            (!root.remoteDevicesPaused && !root.isRemovedDevice(daemonId))
     );
     const draftScopeProjectId = ui.projectId ?? project.id;
     const draftKeyOf = (draft: NewChatDraft) => `${newChatDraftKey(draftScopeProjectId)}:${draft.id}`;
     const draftAddress = (draft: NewChatDraft) => {
-        if (draft.daemonId && root.isRemovedDevice?.(draft.daemonId)) return undefined;
+        if (draft.daemonId && root.isRemovedDevice(draft.daemonId)) return undefined;
         const binding = draft.daemonId
             ? bindings.find(item => item.daemonId === draft.daemonId)
-            : (loadedBindings.find(item => item.isLocal) ?? defaultBinding);
+            : root.defaultPlaceBinding(ui.projectId);
         if (!binding) return undefined;
         const projectId = binding.project.id;
         const key = draftKeyOf(draft);
@@ -496,7 +490,7 @@ export function AgentList({
     const bindingOfDraft = (draft: NewChatDraft) =>
         draft.daemonId
             ? loadedBindings.find(b => b.daemonId === draft.daemonId)
-            : (loadedBindings.find(b => b.isLocal) ?? loadedBindings[0]);
+            : root.defaultPlaceBinding(ui.projectId);
     const draftFolder = (draft: NewChatDraft) => {
         const targetFolders = bindingOfDraft(draft)?.project.folders ?? project.project.folders;
         return (targetFolders.find(folder => folder.id === draft.folderId) ?? mainFolder({ folders: targetFolders }))
@@ -536,7 +530,7 @@ export function AgentList({
         const bState = binding.state;
         const bFolders = bState.project.folders;
         const hiddenIds = new Set<FolderId>();
-        if (!project.project.personal && typeof root.isFolderHidden === 'function') {
+        if (!project.project.personal) {
             for (const folder of bFolders) {
                 if (root.isFolderHidden(project.id, binding.daemonId, folderHiddenKeys(project, bFolders, folder.id))) {
                     hiddenIds.add(folder.id);
@@ -1040,7 +1034,7 @@ export function AgentList({
     const bindingById = new Map(bindings.map(binding => [binding.daemonId, binding]));
     for (const binding of bindings) {
         seenSyncIds.add(binding.daemonId);
-        if (root.isRemovedDevice?.(binding.daemonId)) continue;
+        if (root.isRemovedDevice(binding.daemonId)) continue;
         const ensuring = ensuringMachine === binding.daemonId;
         const loadingState =
             !isTerminalStatus(binding.status) && (!binding.state || binding.state.status === 'loading');
@@ -1375,8 +1369,7 @@ export function AgentList({
                 card.workspace ??
                 (await openWorktreeWorkspace(card.transport ?? transport, projectId, card.folder.id, card.path));
             if (!isCurrent()) return;
-            if (typeof root.rememberWorkspaceDaemon === 'function')
-                root.rememberWorkspaceDaemon(workspace.id, daemonId ?? root.daemons.primaryId);
+            root.rememberWorkspaceDaemon(workspace.id, daemonId ?? root.daemons.primaryId);
             ui.openCheckout({ folder: card.folder, workspace, title: worktreeLabel(card), daemonId });
         } catch (error) {
             if (isCurrent())
@@ -1832,10 +1825,7 @@ export function AgentList({
         const ownerAgentsByRoot = nativeAgentsByRoot(ownerState.runs.values());
         const ownerAgentsOf = (target: Chat): readonly Run[] =>
             (target.orchestratorRunId !== undefined && ownerAgentsByRoot.get(target.orchestratorRunId)) || NO_RUNS;
-        const chatCompletions =
-            typeof root.activity.chatCompletionsForDaemon === 'function'
-                ? root.activity.chatCompletionsForDaemon(ownerBinding.daemonId)
-                : root.activity.chatCompletions;
+        const chatCompletions = root.activity.chatCompletionsForDaemon(ownerBinding.daemonId);
         const { run, agentsInside, threads, unread } = chatActivityOf({
             chat,
             state: ownerState,

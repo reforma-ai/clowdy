@@ -36,7 +36,7 @@ export function gitLabSetupStatus(facts: Pick<PlaceFacts, 'access' | 'repo'>): s
 export function GitLabSetup({ facts }: { facts: PlaceFacts }) {
     const root = useRootStore();
     const transport = useOptionalPlaceTransport() ?? root.transport;
-    const gitlab = typeof root.gitlabFor === 'function' ? root.gitlabFor(transport) : root.gitlab;
+    const gitlab = root.gitlabFor(transport);
     const statusId = useId();
     const { key } = facts;
 

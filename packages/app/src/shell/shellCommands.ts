@@ -60,9 +60,8 @@ export interface ShellCommandsRoot
         | 'ui'
     > {
     hasActivePlace?: RootStore['hasActivePlace'];
-    activePlaceBinding?: RootStore['activePlaceBinding'];
-    resolveDaemonId?: RootStore['resolveDaemonId'];
-    daemons?: Pick<RootStore['daemons'], 'primaryId'>;
+    activePlaceBinding: RootStore['activePlaceBinding'];
+    requestedDaemonId: RootStore['requestedDaemonId'];
     panelPlaceBinding?: RootStore['panelPlaceBinding'];
     shownProjects?: RootStore['shownProjects'];
     history: Pick<NavHistory, 'back' | 'forward' | 'canGoBack' | 'canGoForward' | 'canSwitchChat' | 'switchChat'>;
@@ -177,7 +176,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
                 if (store.docked) {
                     const ui = root.ui.forProject(root.selectedProjectId);
                     store.rememberPanelTab(
-                        panelTabBeforeAsk(root.activePlaceBinding?.(root.selectedProjectId)?.state, ui)
+                        panelTabBeforeAsk(root.activePlaceBinding(root.selectedProjectId)?.state, ui)
                     );
                     ui.toggleSidePanelTab('sideChats');
                 } else store.toggle();
@@ -294,13 +293,12 @@ function closeableChatContext(root: ShellCommandsRoot) {
 
     if (!root.showsProjectScreen || !spaceProject || !ui || ui.checkout) return undefined;
 
-    const activeBinding = root.activePlaceBinding?.(spaceProject.id);
+    const activeBinding = root.activePlaceBinding(spaceProject.id);
 
     if (activeBinding && activeBinding.status !== 'connected') return undefined;
 
-    const requestedDaemonId =
-        ui.draftDaemonId ?? root.resolveDaemonId?.({ projectId: spaceProject.id, chatId: ui.chatId, runId: ui.runId });
-    if (!activeBinding && requestedDaemonId && requestedDaemonId !== root.daemons?.primaryId) return undefined;
+    const requestedDaemonId = root.requestedDaemonId(spaceProject.id);
+    if (!activeBinding && requestedDaemonId) return undefined;
     const activeProject = activeBinding ? activeBinding.state : spaceProject;
 
     if (!activeProject?.project?.folders?.length) return undefined;

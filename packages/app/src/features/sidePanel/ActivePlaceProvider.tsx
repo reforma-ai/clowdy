@@ -28,16 +28,9 @@ export const ActivePlaceProvider = observer(function ActivePlaceProvider({
     const contextProject = useOptionalProjectState();
     const spaceProject =
         root && contextProject
-            ? (root.projectState(
-                  typeof root.uiProjectIdFor === 'function' ? root.uiProjectIdFor(contextProject.id) : contextProject.id
-              ) ?? contextProject)
+            ? (root.projectState(root.uiProjectIdFor(contextProject.id)) ?? contextProject)
             : (root?.selectedProject ?? contextProject);
-    const ui =
-        root && spaceProject
-            ? typeof root.projectUi === 'function'
-                ? root.projectUi(spaceProject.id)
-                : root.ui.forProject(spaceProject.id)
-            : root?.selectedProjectUi;
+    const ui = root && spaceProject ? root.projectUi(spaceProject.id) : root?.selectedProjectUi;
     const { binding, requestedUnavailableDaemonId, activeProject } = root
         ? panelPlaceTarget(root, spaceProject, ui)
         : { binding: undefined, requestedUnavailableDaemonId: undefined, activeProject: spaceProject };

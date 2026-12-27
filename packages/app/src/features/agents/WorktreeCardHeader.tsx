@@ -62,7 +62,7 @@ async function resolveCardPlace(
             return undefined;
         }
         if (!isCurrent()) return undefined;
-        if (selected?.id && typeof root.rememberWorkspaceDaemon === 'function') {
+        if (selected?.id) {
             root.rememberWorkspaceDaemon(selected.id, root.resolveDaemonId({ projectId: project.id }));
         }
     }
@@ -116,7 +116,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
     const [aheadMenuOpen, setAheadMenuOpen] = useState(false);
     const rowRef = useRef<HTMLDivElement>(null);
     const contextMenu = useRowContextMenu({ rowSelector: '[role="row"][data-key]' });
-    const secondaryReady = typeof root.secondaryDataReady === 'boolean' ? root.secondaryDataReady : true;
+    const secondaryReady = root.secondaryDataReady;
     const draft = ui.draftWorkspaceRow;
     const workspaceId = card.main
         ? undefined
@@ -464,7 +464,7 @@ function WorktreeCardMenu({
     if (onRename) {
         extra.unshift({ id: 'rename-worktree', label: m.common_rename(), icon: <EditPen />, run: onRename });
     }
-    if (card.main && !project.project.personal && typeof root.setFolderHidden === 'function') {
+    if (card.main && !project.project.personal) {
         const spaceProjectId = ui.projectId ?? project.id;
         const daemonId = card.daemonId ?? root.daemons.primaryId;
         const deviceName = card.machineName ?? root.daemonLabel(daemonId);

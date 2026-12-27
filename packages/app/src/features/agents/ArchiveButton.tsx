@@ -366,14 +366,8 @@ function ArchiveChatIcon({ chat }: { chat: Chat }) {
     const project = useProjectState();
     const ui = useProjectUi();
     const run = orchestratorOf(chat, project.runs);
-    const daemonId =
-        typeof root.resolveDaemonId === 'function'
-            ? root.resolveDaemonId({ projectId: chat.projectId, chatId: chat.id })
-            : undefined;
-    const chatCompletions =
-        typeof root.activity.chatCompletionsForDaemon === 'function'
-            ? root.activity.chatCompletionsForDaemon(daemonId)
-            : root.activity.chatCompletions;
+    const daemonId = root.resolveDaemonId({ projectId: chat.projectId, chatId: chat.id });
+    const chatCompletions = root.activity.chatCompletionsForDaemon(daemonId);
 
     return <ChatIcon chat={chat} run={run} unread={ui.hasUnreadChatCompletion(chat, run, chatCompletions)} />;
 }

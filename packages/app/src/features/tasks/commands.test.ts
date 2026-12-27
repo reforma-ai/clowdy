@@ -1,12 +1,13 @@
 import { docMentions } from '@clowdy/components/RichInput';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { RootStore } from '../../stores/RootStore';
 import { messageOf } from '../chats/composerDrafts';
 import { copyWithToast, sendCommand, sendEach, startTask, taskDraftDoc } from './commands';
 
 import type { CommandResult, Task } from '@clowdy/protocol';
 import type { CommandInput } from '../../daemon/transport';
-import type { ProjectState, ProjectUi, RootStore } from '../../stores';
+import type { ProjectState, ProjectUi } from '../../stores';
 
 const toasts = vi.hoisted(() => ({
     error: vi.fn<(options: { message: string }) => void>(),
@@ -119,7 +120,7 @@ describe('startTask', () => {
     const project = { tasks: new Map([[task.id, task]]) } as unknown as ProjectState;
 
     it('opens the new-chat page for the task in a new worktree, and sends nothing', () => {
-        const ui = { openTaskDraft: vi.fn() } as unknown as ProjectUi;
+        const ui = { newChatDrafts: { drafts: [] }, openTaskDraft: vi.fn() } as unknown as ProjectUi;
 
         expect(startTask(project, ui, 't-1')).toBe(true);
         expect(ui.openTaskDraft).toHaveBeenCalledExactlyOnceWith('t-1', taskDraftDoc(task), { mode: 'new' });
@@ -133,7 +134,7 @@ describe('startTask', () => {
             tasks: new Map([[task.id, task]]),
             source: { supports: () => true, whyNot: () => undefined },
         } as unknown as ProjectState;
-        const ui = { openTaskDraft: vi.fn() } as unknown as ProjectUi;
+        const ui = { newChatDrafts: { drafts: [] }, openTaskDraft: vi.fn() } as unknown as ProjectUi;
 
         expect(startTask(linked, ui, 't-1')).toBe(false);
         expect(ui.openTaskDraft).not.toHaveBeenCalled();
@@ -150,11 +151,13 @@ describe('startTask', () => {
             tasks: new Map([[task.id, task]]),
             source: { target: { backendId: 'backend_team', spaceId: 'space_site' }, supports: () => true },
         } as unknown as ProjectState;
-        const ui = { openTaskDraft: vi.fn() } as unknown as ProjectUi;
+        const ui = { newChatDrafts: { drafts: [] }, openTaskDraft: vi.fn() } as unknown as ProjectUi;
         const ensureSpaceMachine = vi.fn().mockResolvedValue(undefined);
         const mockRoot = {
             backends: { connections: [{ backendId: 'backend_team', user: { id: 'u1', name: 'Max' } }] },
+            preferredSpaceMachine: RootStore.prototype.preferredSpaceMachine,
             spaceMachineChoices: () => [
+                { daemonId: 'local', isLocal: true, online: true, status: 'connected', linked: false },
                 {
                     daemonId: 'enrolled:team:m1',
                     isLocal: false,
@@ -202,9 +205,10 @@ describe('startTask', () => {
                 supports: () => true,
             },
         } as unknown as ProjectState;
-        const ui = { openTaskDraft: vi.fn() } as unknown as ProjectUi;
+        const ui = { newChatDrafts: { drafts: [] }, openTaskDraft: vi.fn() } as unknown as ProjectUi;
         const mockRoot = {
             backends: { connections: [{ backendId: 'backend_team', user: { id: 'u1', name: 'Max' } }] },
+            preferredSpaceMachine: RootStore.prototype.preferredSpaceMachine,
             spaceMachineChoices: () => [
                 {
                     daemonId: 'enrolled:team:m1',
@@ -232,9 +236,10 @@ describe('startTask', () => {
             tasks: new Map([[task.id, task]]),
             source: { target: { backendId: 'backend_team', spaceId: 'space_site' }, supports: () => true },
         } as unknown as ProjectState;
-        const ui = { openTaskDraft: vi.fn() } as unknown as ProjectUi;
+        const ui = { newChatDrafts: { drafts: [] }, openTaskDraft: vi.fn() } as unknown as ProjectUi;
         const mockRoot = {
             backends: { connections: [{ backendId: 'backend_team', user: { id: 'u1', name: 'Max' } }] },
+            preferredSpaceMachine: RootStore.prototype.preferredSpaceMachine,
             spaceMachineChoices: () => [
                 {
                     daemonId: 'enrolled:team:m_offline',
@@ -271,7 +276,7 @@ describe('startTask', () => {
     });
 
     it('opens nothing for a task the project does not have', () => {
-        const ui = { openTaskDraft: vi.fn() } as unknown as ProjectUi;
+        const ui = { newChatDrafts: { drafts: [] }, openTaskDraft: vi.fn() } as unknown as ProjectUi;
 
         expect(startTask(project, ui, 't-404')).toBe(false);
         expect(ui.openTaskDraft).not.toHaveBeenCalled();

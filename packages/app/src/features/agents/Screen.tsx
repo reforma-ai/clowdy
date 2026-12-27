@@ -50,7 +50,7 @@ export function Screen() {
     const { settingsOpen } = root.ui;
     const bindings = root.projectBindings(spaceProject.id);
     const machineChoices = root.spaceMachineChoices(spaceProject.id);
-    const secondaryReady = typeof root.secondaryDataReady === 'boolean' ? root.secondaryDataReady : true;
+    const secondaryReady = root.secondaryDataReady;
     const bindingsData = useSpaceBindingsData(root, bindings, ui.groupByWorktree && secondaryReady, secondaryReady);
     const [ensuringState, setEnsuringState] = useState<{
         daemonId: string;
@@ -68,7 +68,7 @@ export function Screen() {
     const pickAttemptRef = useRef(0);
 
     const removedDraftDaemonId =
-        ui.draft && ui.draftDaemonId && root.isRemovedDevice?.(ui.draftDaemonId) ? ui.draftDaemonId : undefined;
+        ui.draft && ui.draftDaemonId && root.isRemovedDevice(ui.draftDaemonId) ? ui.draftDaemonId : undefined;
     useEffect(() => {
         const daemonId = ui.draftDaemonId;
         if (removedDraftDaemonId && ui.draft && daemonId === removedDraftDaemonId && root.isRemovedDevice(daemonId)) {
@@ -77,24 +77,12 @@ export function Screen() {
     }, [root, ui, removedDraftDaemonId]);
 
     const activeBinding = root.activePlaceBinding(spaceProject.id);
-    const requestedUnavailableDaemonId = (() => {
-        if (activeBinding && activeBinding.status !== 'connected') {
-            return activeBinding.daemonId;
-        }
-        if (!activeBinding) {
-            if (ui.checkout?.daemonId) return ui.checkout.daemonId;
-            if (ui.draft && ui.draftDaemonId) return ui.draftDaemonId;
-            if (!ui.draft && (ui.chatId || ui.runId)) {
-                const resolved = root.resolveDaemonId({
-                    projectId: spaceProject.id,
-                    chatId: ui.chatId,
-                    runId: ui.runId,
-                });
-                if (resolved !== root.daemons.primaryId) return resolved;
-            }
-        }
-        return undefined;
-    })();
+    const requestedDaemonId = root.requestedDaemonId(spaceProject.id);
+    const requestedUnavailableDaemonId = activeBinding
+        ? activeBinding.status !== 'connected'
+            ? activeBinding.daemonId
+            : undefined
+        : requestedDaemonId;
     const activeProject = activeBinding?.state ?? (requestedUnavailableDaemonId ? undefined : spaceProject);
     const activeTransport =
         activeBinding?.transport ??
@@ -120,7 +108,7 @@ export function Screen() {
     useEffect(() => {
         if (!activeStreamRunId || !activeProject) return;
         const transport = activeTransport ?? root.transport;
-        const streams = typeof root.streamsFor === 'function' ? root.streamsFor({ transport }) : root.streams;
+        const streams = root.streamsFor({ transport });
         if (!streams) return;
         const stream = streams.of(activeStreamRunId);
         const release = streams.hold(stream);
@@ -128,10 +116,7 @@ export function Screen() {
         return release;
     }, [root, activeStreamRunId, activeProject, activeTransport]);
 
-    const activeChatCompletions =
-        typeof root.activity.chatCompletionsForDaemon === 'function'
-            ? root.activity.chatCompletionsForDaemon(activeBinding?.daemonId)
-            : root.activity.chatCompletions;
+    const activeChatCompletions = root.activity.chatCompletionsForDaemon(activeBinding?.daemonId);
 
     useEffect(() => {
         if (expanded || settingsOpen || run || !chat) return;
@@ -333,17 +318,14 @@ export function Screen() {
         setMachineError(null);
     }, [spaceProject.id, activeDaemonId, ui.draftFolderId]);
 
-    const devicesLoading =
-        typeof root.isSpaceDevicesLoading === 'function' && root.isSpaceDevicesLoading(spaceProject.id);
+    const devicesLoading = root.isSpaceDevicesLoading(spaceProject.id);
 
     const autoEnsureTarget = (() => {
         if (disableRemoteReason) return undefined;
         // Opening a desktop Space may resume a ready binding, but must never approve a new clone.
         if (!root.cloudOnly) return undefined;
         if (ui.draft && ui.draftDaemonId && !activeBinding) {
-            const connectingTarget =
-                typeof root.isEnrolledDaemonConnecting === 'function' &&
-                root.isEnrolledDaemonConnecting(ui.draftDaemonId);
+            const connectingTarget = root.isEnrolledDaemonConnecting(ui.draftDaemonId);
             if (connectingTarget) return undefined;
             const targetChoice = machineChoices.find(
                 choice => choice.daemonId === ui.draftDaemonId && choice.online && choice.status !== 'revoked'
@@ -572,10 +554,7 @@ export function Screen() {
         binding.status === 'connecting' ||
         (binding.status === 'connected' && (!binding.state || binding.state.status === 'loading'));
     const isChoiceLoading = (choice: DaemonMachineChoice) =>
-        choice.status === 'connecting' ||
-        (choice.online &&
-            typeof root.isEnrolledDaemonConnecting === 'function' &&
-            root.isEnrolledDaemonConnecting(choice.daemonId));
+        choice.status === 'connecting' || (choice.online && root.isEnrolledDaemonConnecting(choice.daemonId));
     const autoEnsurePending =
         !machineError && autoEnsureTarget !== undefined && autoEnsureAttemptRef.current !== autoEnsureAttemptKey;
     const anyDeviceLoading =
@@ -591,8 +570,7 @@ export function Screen() {
         unavailableBinding &&
             (unavailableBinding.status === 'connecting' ||
                 ensuringMachine === unavailableBinding.daemonId ||
-                (typeof root.isEnrolledDaemonConnecting === 'function' &&
-                    root.isEnrolledDaemonConnecting(unavailableBinding.daemonId)))
+                root.isEnrolledDaemonConnecting(unavailableBinding.daemonId))
     );
     const requestedChatOrRun = !ui.draft && (ui.chatId !== null || ui.runId !== null);
     const foundRequested =
