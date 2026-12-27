@@ -18,6 +18,7 @@ export interface SpaceFolderSetupScope extends BackendScope {
 
 type SetupRoot = Pick<RootStore, 'backends' | 'cloudOnly' | 'transport'>;
 
+/** The account connection of a Space whose folders this computer can hold. */
 export function spaceFolderSetupConnection(root: SetupRoot, space: BackendScope | undefined, account?: string) {
     const connection = space && root.backends?.connectionOfBackend(space.backendId);
     if (
@@ -33,9 +34,22 @@ export function spaceFolderSetupConnection(root: SetupRoot, space: BackendScope 
     return connection;
 }
 
+/** The account connection of a Space whose folders can be edited from here: on this computer or another device, and from the web version on the devices of the account. */
+export function spaceFolderEditConnection(root: SetupRoot, space: BackendScope | undefined, account?: string) {
+    if (!root.cloudOnly) return spaceFolderSetupConnection(root, space, account);
+    const connection = space && root.backends?.connectionOfBackend(space.backendId);
+    if (
+        !connection?.user ||
+        (account !== undefined && account !== spaceFolderSetupAccount(connection)) ||
+        !isConnected(connection)
+    )
+        return undefined;
+    return connection;
+}
+
 export function spaceFolderSetupScope(root: RootStore, projectId: string): SpaceFolderSetupScope | undefined {
     const space = root.spaceForUiProject(projectId);
-    const connection = spaceFolderSetupConnection(root, space);
+    const connection = spaceFolderEditConnection(root, space);
     return space && connection ? { ...space, account: spaceFolderSetupAccount(connection) } : undefined;
 }
 

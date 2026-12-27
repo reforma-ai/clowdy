@@ -1,7 +1,8 @@
 import * as m from '@clowdy/i18n/messages';
-import { folderNames } from '@clowdy/protocol';
+import { DIFFERENT_REPOSITORY, folderNames } from '@clowdy/protocol';
 import { makeAutoObservable, observableRef, runInAction, when } from 'mobx';
 
+import { TransportError } from '../../daemon/transport';
 import { type CloneFailure, reasonOf } from '../../shell/cloneJob';
 import { pairThisComputer } from '../backends/backendActions';
 import { isConnected } from '../backends/backendsView';
@@ -9,7 +10,7 @@ import { portableGitUrl } from '../backends/spaceSync';
 import { projectsInfoOf } from '../openWith/projectsInfoStore';
 import { placementFailure } from './SpaceFolders';
 
-import type { BackendFolder, WorkerSpaceFolderPlace } from '@clowdy/protocol';
+import type { BackendFolder, ProjectId, ProjectInfo, WorkerSpaceFolderPlace } from '@clowdy/protocol';
 import type { BackendConnection } from '../../bridge/backends';
 import type { RootStore } from '../../stores/RootStore';
 
@@ -26,6 +27,14 @@ export interface FolderSetupRow {
     candidates: string[];
     failure?: CloneFailure;
 }
+
+/** The device answered, and the answer is no. A connection that broke leaves open what the device did. */
+const isRefusal = (error: unknown): boolean =>
+    error instanceof TransportError && error.status !== undefined && error.status >= 400 && error.status < 500;
+
+const isDifferentRepository = (error: unknown): boolean =>
+    error instanceof TransportError &&
+    (error.details as { reason?: unknown } | undefined)?.reason === DIFFERENT_REPOSITORY;
 
 /** What the devices answered last, so a window that opens again shows it at once and not a search. */
 const lastRows = new WeakMap<RootStore, Map<string, FolderSetupRow[]>>();
@@ -94,21 +103,27 @@ export class SpaceFolderSetup {
         return Boolean(space && space.backendId === this.backendId && space.spaceId === this.spaceId);
     }
 
-    isCurrent(): boolean {
+    /** The account and the device still answer for the Space, whether or not its window is open. */
+    private isReachable(): boolean {
         const current = this.root.backends?.connectionOf(this.connection.id);
         const local = this.daemonId === this.root.daemons.primaryId;
         const device = local ? undefined : this.root.enrolled.get(this.daemonId);
         return (
-            !this.stopped &&
-            (this.isOpen?.() ?? true) &&
             !this.root.disposed &&
-            !this.root.cloudOnly &&
             Boolean(current && isConnected(current) && spaceFolderSetupAccount(current) === this.account) &&
-            (!this.followsSelection || this.isSelectedSpace()) &&
             (local
-                ? this.transport === this.root.transport && Boolean(this.transport.isLocal)
+                ? !this.root.cloudOnly && this.transport === this.root.transport && Boolean(this.transport.isLocal)
                 : device?.gatedTransport === this.transport &&
                   this.root.daemons.entryOf(this.daemonId)?.status === 'connected')
+        );
+    }
+
+    isCurrent(): boolean {
+        return (
+            !this.stopped &&
+            (this.isOpen?.() ?? true) &&
+            this.isReachable() &&
+            (!this.followsSelection || this.isSelectedSpace())
         );
     }
 
@@ -276,34 +291,81 @@ export class SpaceFolderSetup {
         );
     }
 
-    /** Adds a folder of this device to a Space that has none: it becomes the first entry of the Space. Throws with the reason when it cannot be added. */
+    /**
+     * Adds a folder of the device to the Space: as the one that waits for its repository, or else as a new entry of the list. A clone may end after the window is closed, so this needs
+     * only the account and the device. Throws with the reason when it cannot be added.
+     */
     async add(path: string): Promise<void> {
-        await when(() => !this.busy || !this.isCurrent());
-        if (!this.isCurrent()) throw new Error(m.desktop_space_folders_add_interrupted());
+        await when(() => !this.busy || !this.isReachable());
+        if (!this.isReachable()) throw new Error(m.desktop_space_folders_add_interrupted());
+        if (this.rows.some(row => row.path === path)) return;
         this.busy = true;
         ++this.read;
         try {
             if (this.transport.isLocal) await pairThisComputer(this.root.backends!, this.connection);
-            const folder = await this.request<BackendFolder>('POST', '', { name: folderNames([{ path }])[0] ?? path });
-            const entry = `/${encodeURIComponent(folder.id)}`;
-            try {
-                if (!this.isCurrent()) throw new Error(m.desktop_space_folders_add_interrupted());
-                await this.attach(folder, path);
-            } catch (error) {
-                await this.request('DELETE', entry).catch(() => undefined);
-                throw error;
-            }
-            // Other devices clone the folder from its repository, which only this device can read.
-            const project = this.root.spaceFolderDeviceProject(this, this.daemonId);
-            const info = project && (await this.transport.getProjectsInfo(project.id).catch(() => undefined));
-            const gitUrl = portableGitUrl(info?.find(item => item.projectId === project?.id)?.folders[0]?.remoteUrl);
-            if (gitUrl) await this.request('PATCH', entry, { name: folder.name, gitUrl }).catch(() => undefined);
+            if (!(await this.fill(path))) await this.create(path);
         } finally {
             runInAction(() => {
                 this.busy = false;
             });
+            await this.load();
         }
-        await this.load();
+    }
+
+    /** Puts the folder in the place of one of the Space that has no files on the device yet, when it holds that one's repository. */
+    private async fill(path: string): Promise<boolean> {
+        const project = this.root.spaceFolderDeviceProject(this, this.daemonId);
+        const info = project && (await this.readInfo(project.id));
+        for (const { folder, path: previousPath } of this.rows) {
+            if (!folder.git) continue;
+            const id = project?.folders.find(item => item.path === previousPath)?.id;
+            const setup = info?.folders.find(({ folderId }) => folderId === id)?.setup;
+            if (previousPath && (!setup || setup.cloning)) continue;
+            try {
+                await this.attach(folder, path, { previousPath });
+                return true;
+            } catch (error) {
+                if (!isDifferentRepository(error)) throw error;
+            }
+        }
+        return false;
+    }
+
+    private async create(path: string): Promise<void> {
+        const taken = this.rows.map(({ folder: { name } }) => ({ path: name, settings: { name } }));
+        const name = folderNames([...taken, { path }]).at(-1) ?? path;
+        const known = new Set(
+            this.root.spaceFolderDeviceProject(this, this.daemonId)?.folders.map(({ id }) => id) ?? []
+        );
+        const folder = await this.request<BackendFolder>('POST', '', { name });
+        const entry = `/${encodeURIComponent(folder.id)}`;
+        let isUnanswered = false;
+        try {
+            if (!this.isReachable()) throw new Error(m.desktop_space_folders_add_interrupted());
+            // An answer that got lost says nothing of the folder, and asking for the same again is safe.
+            await this.attach(folder, path).catch(error => {
+                if (isRefusal(error) || !(error instanceof TransportError)) throw error;
+                isUnanswered = true;
+                return this.attach(folder, path);
+            });
+        } catch (error) {
+            // The device may hold a folder it did not answer for: its entry stays, or the device would refuse the folder from then on.
+            if (!isUnanswered || isRefusal(error)) await this.request('DELETE', entry).catch(() => undefined);
+            throw error;
+        }
+        // Other devices clone the folder from its repository, which only this device can read.
+        const project = this.root.spaceFolderDeviceProject(this, this.daemonId);
+        // The device may write the path another way, but then the folder is one its project did not have.
+        const added =
+            project?.folders.find(item => item.path === path) ?? project?.folders.find(({ id }) => !known.has(id));
+        const info = project && (await this.readInfo(project.id));
+        const gitUrl = portableGitUrl(info?.folders.find(({ folderId }) => folderId === added?.id)?.remoteUrl);
+        if (gitUrl) await this.request('PATCH', entry, { name: folder.name, gitUrl }).catch(() => undefined);
+    }
+
+    private async readInfo(projectId: ProjectId): Promise<ProjectInfo | undefined> {
+        const info = await this.transport.getProjectsInfo(projectId).catch(() => undefined);
+        return info?.find(item => item.projectId === projectId);
     }
 
     dispose(): void {

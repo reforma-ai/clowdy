@@ -4,7 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-26
 
-- Open a Space of your account on a new computer and start working right away: Clowdy links the folders it finds and gives every other one a place in the projects folder. A folder that isn't ready yet is yellow in the sidebar and opens **Edit folders**, where one button does what it needs: clone it, or choose a copy you already have. A first message or **Clone repository** in Changes and Info clones it too. Settings → Spaces shows every Space in one list with one page each (awaiting integration).
+- Open a Space of your account on a new computer and start working right away: Clowdy links the folders it finds and gives every other one a place in the projects folder. A folder that isn't ready yet is yellow in the sidebar and opens **Edit folders**, where one button does what it needs: clone it, or choose a copy you already have. A first message or **Clone repository** in a new chat, Changes and Info clones it too. Settings → Spaces shows every Space in one list with one page each (awaiting integration).
 - Delete a Space for good: its page asks for the Space's name, then erases it with its tasks, attachments, notes and settings for everyone. The same confirmation can delete it from this device with its chats, and move its folders to Trash. Otherwise, and on every other device, the Space goes on as a local one with its chats and files. Any Space can also be hidden on one device, from its menu or its page. Both replace archiving a Space (awaiting integration).
 - Your Spaces keep one order on all your devices: drag them in Settings → Spaces, including those with no folder on this computer (awaiting integration).
 - Clone private GitLab repositories with your GitLab CLI sign-in, on GitLab.com and self-managed servers. When a clone needs access, the setup dialog offers the sign-in of the host the repository is on (awaiting integration).
@@ -12,7 +12,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-25
 
-- Use one **Edit folders** list to connect, locate, or clone a Space's folders on this computer or an enrolled device. Open the relevant folder there when chat preparation needs attention (awaiting integration).
+- Use one **Edit folders** list to connect, locate, or clone a Space's folders on this computer or an enrolled device, and to add new ones to either. It works in the web version too. Open the relevant folder there when chat preparation needs attention (awaiting integration).
 - Give a worktree a custom name in the chat sidebar and clear it to show the current branch again. Names are saved on this device (awaiting integration).
 - Open a shared Space on desktop to find local checkouts, connect existing folders or clone selected repositories into the folders you choose. Shared tasks stay available during setup. When Personal is your only Space, an optional introduction explains how Spaces group folders and share work with a team (awaiting integration).
 
