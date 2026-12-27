@@ -1,4 +1,3 @@
-import { Input } from '@clowdy/components/Input';
 import { PanelEmptyState, PanelHeader, PanelLoadingState } from '@clowdy/components/Panel';
 import { AddTab, Tab, TabStrip } from '@clowdy/components/TabStrip';
 import { toast } from '@clowdy/components/Toast';
@@ -10,6 +9,7 @@ import { browserAddress } from '../../bridge/browser';
 import { isUnknownRequest, TransportError } from '../../daemon/transport';
 import { useWorkspaceBinding } from '../../stores/WorkspaceBinding';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
+import { BrowserAddress } from './BrowserAddress';
 import { BrowserFavicon } from './BrowserFavicon';
 import { BrowserNavigationButtons } from './BrowserNavigationButtons';
 import { BrowserRecentPages, BrowserServersCard } from './BrowserServers';
@@ -366,17 +366,18 @@ function HostedBrowserViewer({
                     }
                 />
                 <div className={styles.addressContainer}>
-                    <Input
-                        type="text"
+                    <BrowserAddress
                         variant="bordered"
                         size="sm"
+                        recent={recent}
+                        target={place ? { projectId, place } : false}
                         aria-label={m.desktop_connections_address_or_search()}
                         inputRef={addressInput}
                         placeholder={m.desktop_connections_search_or_enter_address()}
                         isDisabled={!request}
                         value={address}
                         onChange={setDraft}
-                        onSubmit={() => open(address)}
+                        onSubmit={open}
                     />
                 </div>
                 <PanelHeader.Actions>

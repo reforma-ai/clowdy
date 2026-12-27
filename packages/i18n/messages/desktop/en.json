@@ -1135,6 +1135,7 @@
     "desktop_connections_add_shortcut_short": "Add",
     "desktop_connections_shortcuts_empty_hint": "Save a link or a preview command for this project",
     "desktop_connections_recently_opened": "Recently opened",
+    "desktop_connections_address_suggestions": "Address suggestions",
     "desktop_connections_search_or_enter_address": "Search or enter address",
     "desktop_connections_enter_a_valid_address": "Enter a valid address",
     "desktop_connections_open_in_external_browser": "Open in external browser",

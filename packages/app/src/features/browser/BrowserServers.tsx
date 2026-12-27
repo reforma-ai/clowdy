@@ -34,16 +34,16 @@ export interface BrowserServersView extends ServersView {
     folder: string;
 }
 
-type ServerTarget = { projectId: ProjectId; place: Place };
+export type ServerTarget = { projectId: ProjectId; place: Place };
 
-function useBrowserServers(target?: ServerTarget): BrowserServersView {
+export function useBrowserServers(target?: ServerTarget, enabled = true): BrowserServersView {
     const root = useOptionalRootStore();
     const transport = usePlaceTransport();
     const project = useOptionalProjectState();
     const ui = project ? root?.projectUi(project.id) : root?.selectedProjectUi;
     const place = target?.place ?? (project && ui ? currentPlace(project, ui) : undefined);
     const projectId = target?.projectId ?? project?.id;
-    const view = useServers(projectId, place);
+    const view = useServers(projectId, enabled ? place : undefined);
     const openFile = async (file: string) => {
         if (!root || !projectId || !place) return;
         if (!(await openInFiles(root, projectId, place, file, target && { transport })))

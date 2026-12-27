@@ -52,17 +52,27 @@ function draw(transport: Transport, device: string) {
     act(() => root.render(<HostedBrowserPage key={device} transport={transport} projectId="prj_site" />));
 }
 
-async function enter(address: string) {
+async function typeAddress(address: string) {
     const input = container.querySelector('input')!;
     await act(async () => {
         input.focus();
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, address);
         input.dispatchEvent(new Event('input', { bubbles: true }));
     });
+}
+
+async function addressKey(key: string) {
     await act(async () => {
-        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        container
+            .querySelector('input')!
+            .dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
         await vi.runOnlyPendingTimersAsync();
     });
+}
+
+async function enter(address: string) {
+    await typeAddress(address);
+    await addressKey('Enter');
 }
 
 function toolbarButton(label: string) {
@@ -105,6 +115,31 @@ it('focuses the new tab address and returns to the start page when the remote ta
     expect(request).toHaveBeenLastCalledWith(
         'prj_site',
         expect.objectContaining({ action: 'open', url: 'http://localhost:5173/' }),
+        expect.any(AbortSignal)
+    );
+});
+
+it('offers a recent page under the address field and opens the arrow-key choice', async () => {
+    const request = vi.fn(
+        async (_project: string, action: HostedBrowserRequest): Promise<HostedBrowserReply> =>
+            action.action === 'open' ? { frame: { jpeg: 'YWJj', url: action.url } } : {}
+    );
+    draw(overrideTransport(new FixtureTransport(), { hostedBrowser: request }), 'device-a');
+    await enter('localhost:5173/guide');
+    await act(async () => toolbarButton('Close localhost:5173').click());
+
+    await typeAddress('guide');
+    expect(container.querySelector('[role="option"]')?.getAttribute('data-key')).toBe('http://localhost:5173/guide');
+    await addressKey('Escape');
+    expect(container.querySelector('[role="listbox"]')).toBeNull();
+    expect(request.mock.calls.map(([, action]) => action.action)).toEqual(['open', 'close']);
+
+    await typeAddress('guid');
+    await addressKey('ArrowDown');
+    await addressKey('Enter');
+    expect(request).toHaveBeenLastCalledWith(
+        'prj_site',
+        expect.objectContaining({ action: 'open', url: 'http://localhost:5173/guide' }),
         expect.any(AbortSignal)
     );
 });

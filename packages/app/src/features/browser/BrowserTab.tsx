@@ -1,5 +1,5 @@
 import { Button } from '@clowdy/components/Button';
-import { INPUT_CONTROL_AFFIX, Input } from '@clowdy/components/Input';
+import { INPUT_CONTROL_AFFIX } from '@clowdy/components/Input';
 import { PanelHeader } from '@clowdy/components/Panel';
 import { AddTab, Tab, TabStrip } from '@clowdy/components/TabStrip';
 import { toast } from '@clowdy/components/Toast';
@@ -17,6 +17,7 @@ import { resolveSelection, visibleChats } from '../agents/agentTree';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import { useCloseTarget } from '../sidePanel/closeTarget';
 import { closeWithLastTab } from '../sidePanel/closeWithLastTab';
+import { BrowserAddress } from './BrowserAddress';
 import { annotationOwner, useBrowserAnnotations } from './BrowserAnnotations';
 import { BrowserFavicon } from './BrowserFavicon';
 import { BrowserFindBar } from './BrowserFindBar';
@@ -75,6 +76,11 @@ export default function BrowserTab({ device }: { device?: DeviceTabs }) {
     const historySpace = device?.projectId ?? projectUi.projectId;
     const history = historyOwner && historySpace ? browserHistory(historyOwner, `native:${historySpace}`) : undefined;
     const recent = useRecentPages(history);
+    const shortcutTarget = device
+        ? device.place
+            ? { projectId: device.projectId, place: device.place }
+            : false
+        : undefined;
     const [state, setState] = useState<BrowserState>(empty);
     const [initialized, setInitialized] = useState(false);
     const [welcomeOpen, setWelcomeOpen] = useState(() => !!bridge && !device && shouldOfferBrowserImport());
@@ -409,14 +415,25 @@ export default function BrowserTab({ device }: { device?: DeviceTabs }) {
                     stop={current?.loading ? () => send({ type: 'stop' }) : undefined}
                 />
                 <div className={styles.addressContainer}>
-                    <Input
-                        type="text"
+                    <BrowserAddress
                         variant="bordered"
                         size="sm"
+                        recent={recent}
+                        target={shortcutTarget}
                         className={
                             !editing && addressParts && current?.control?.phase !== 'active'
                                 ? styles.addressPreview
                                 : undefined
+                        }
+                        addressPreview={
+                            !editing &&
+                            addressParts &&
+                            current?.control?.phase !== 'active' && (
+                                <div className={styles.addressText} aria-hidden="true">
+                                    <span>{addressParts[1]}</span>
+                                    <span className={styles.addressRemainder}>{addressParts[2]}</span>
+                                </div>
+                            )
                         }
                         aria-label={m.desktop_connections_address_or_search()}
                         inputRef={addressInput}
@@ -434,10 +451,10 @@ export default function BrowserTab({ device }: { device?: DeviceTabs }) {
                             setEditing(true);
                         }}
                         onBlur={() => setEditing(false)}
-                        onSubmit={() => {
-                            const url = browserAddress(value);
+                        onSubmit={address => {
+                            const url = browserAddress(address);
                             if (url) openPage(url);
-                            else if (value.trim())
+                            else if (address.trim())
                                 toast.error({ message: m.desktop_connections_enter_a_valid_address() });
                         }}
                     >
@@ -468,13 +485,7 @@ export default function BrowserTab({ device }: { device?: DeviceTabs }) {
                                 <ArrowUpRight aria-hidden />
                             </Button>
                         )}
-                    </Input>
-                    {!editing && addressParts && current?.control?.phase !== 'active' && (
-                        <div className={styles.addressText} aria-hidden="true">
-                            <span>{addressParts[1]}</span>
-                            <span className={styles.addressRemainder}>{addressParts[2]}</span>
-                        </div>
-                    )}
+                    </BrowserAddress>
                 </div>
                 <PanelHeader.Actions>
                     {comments.button}

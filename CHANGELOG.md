@@ -4,6 +4,8 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-27
 
+- Open project shortcuts and recently visited pages from the Browser’s new tab. Type a name or address to find either in address bar suggestions. Recent pages belong to the current Space and browsing session (awaiting integration).
+
 - Every device works like this computer: add, rename and remove a Space's folders on it, choose its memory, worktree start, Autopilot, agents and storage settings from **Settings**, open files and images from its chats, and get its notifications. A device you choose stays chosen while it is offline, and Clowdy opens where you left it even when that was a Space on another device. Settings of a device can be changed only by its owner; a device with an older Clowdy asks to be updated (awaiting integration).
 - Preview pages from the selected Linux worktree device in the existing Browser panel (preview, awaiting integration). Use the address bar, back and forward history, and the device-size picker in a temporary browser profile. Device owners can install the browser from the panel on supported Linux hosts.
 - On macOS, browse through a verified SSH worktree device in a native Browser tab (preview, awaiting integration). Links to the device's `localhost` open on that device, and the tab stays open when you hide the panel or switch worktrees.
