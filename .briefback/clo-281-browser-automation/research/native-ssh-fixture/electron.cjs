@@ -253,6 +253,43 @@ async function checkDnsPrefetch(localTab, views) {
     console.log('PASS no speculative DNS from local or routed pages, with ordinary Desktop DNS still active');
 }
 
+async function checkWebRtcDns(localTab, views) {
+    const remoteTab = openTab(views);
+    remoteTab.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
+    await remoteTab.loadURL(page);
+
+    const nonce = randomUUID();
+    const localName = `local-turn-${nonce}.invalid`;
+    const remoteName = `routed-turn-${nonce}.invalid`;
+    const gather = (tab, host) => execute(tab, `(async () => {
+        const connection = new RTCPeerConnection({ iceServers: [{
+            urls: ${JSON.stringify(`turn:${host}:3478?transport=tcp`)}, username: 'fixture', credential: 'fixture',
+        }] });
+        try {
+            connection.createDataChannel('fixture');
+            await connection.setLocalDescription(await connection.createOffer());
+            await new Promise(resolve => setTimeout(resolve, 2500));
+        } finally {
+            connection.close();
+        }
+    })()`);
+
+    const file = path.join(root, 'turn-dns-netlog.json');
+    const netLog = remoteTab.session.netLog;
+    await netLog.startLogging(file);
+    try {
+        await Promise.all([gather(localTab, localName), gather(remoteTab, remoteName)]);
+    } finally {
+        await netLog.stopLogging();
+    }
+    const log = JSON.parse(readFileSync(file, 'utf8'));
+    const query = log.constants.logEventTypes.DNS_TRANSACTION_QUERY;
+    const hasQuery = host => log.events.some(event => event.type === query && JSON.stringify(event.params ?? {}).includes(host));
+    assert(hasQuery(localName), 'no Desktop DNS transaction recorded for the WebRTC control');
+    assert(!hasQuery(remoteName), 'the routed tab attempted Desktop DNS for WebRTC');
+    console.log('PASS no Desktop Chromium DNS transaction logged for the routed TURN fixture hostname');
+}
+
 async function run() {
     app.setActivationPolicy('accessory');
     const desktopHits = [];
@@ -396,7 +433,8 @@ async function run() {
 
     const bRoute = await remoteSession('b');
     const b = bRoute.partition;
-    const bTab = openTab(await makeViews(b));
+    const bViews = await makeViews(b);
+    const bTab = openTab(bViews);
     assert.deepEqual(await b.cookies.get({ url: origin, name: 'remote_profile' }), []);
     await bTab.loadURL(page);
     assert.equal(bTab.getTitle(), 'remote-b');
@@ -463,6 +501,8 @@ async function run() {
     assert.equal(await daemonMarker(bRoute), 'remote-b');
     assert.deepEqual(desktopHits.slice(hitsBeforeRemote), [], 'unexpected requests reached Desktop');
     console.log('PASS B remains reachable and the desktop listener receives zero remote-fixture requests');
+
+    if (process.env.CLOWDY_CHECK_BROWSER_WEBRTC_DNS === '1') await checkWebRtcDns(localTab, bViews);
 
     agent.end('fixture-lease');
 }

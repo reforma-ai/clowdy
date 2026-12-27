@@ -345,6 +345,7 @@ exec "${process.execPath}" "${helper}"
 
     test('refuses a managed install when a dependency requires a lifecycle hook', async () => {
         const s = setup();
+        writeFileSync(join(s.bin, 'node'), '#!/bin/sh\necho v22.22.1\n', { mode: 0o755 });
         writeFileSync(
             join(s.bin, 'npm'),
             `#!/bin/sh
@@ -369,7 +370,10 @@ printf '{"name":"dep","version":"1.0.0","scripts":{"postinstall":"node setup.js"
             await new Promise(resolve => setTimeout(resolve, 10));
             result = maintenance.decorate((await registry.list())[0]!);
         }
-        expect(result.maintenance?.state).toBe('failed');
+        expect(result.maintenance).toMatchObject({
+            state: 'failed',
+            message: expect.stringContaining('unsupported setup step'),
+        });
         expect(result.path).toBeUndefined();
         maintenance.stop();
     });
@@ -414,7 +418,7 @@ printf '#!/bin/sh\\necho %s\\n' "$version" > "$prefix/node_modules/.bin/pi"
         maintenance.stop();
     });
 
-    test('refuses Pi installation when the selected Node is below its minimum', async () => {
+    test('goes for a Node.js of its own when the selected one is below the minimum of Pi, and says what that lacks', async () => {
         const s = setup();
         writeFileSync(join(s.bin, 'node'), '#!/bin/sh\necho v22.16.0\n', { mode: 0o755 });
         const original = PROVIDERS.find(provider => provider.spec.id === 'pi')!;
@@ -426,7 +430,7 @@ printf '#!/bin/sh\\necho %s\\n' "$version" > "$prefix/node_modules/.bin/pi"
         for (let attempt = 0; attempt < 200; attempt++) {
             const result = maintenance.decorate((await registry.list())[0]!);
             if (result.maintenance?.state === 'failed') {
-                expect(result.maintenance.message).toContain('22.19.0');
+                expect(result.maintenance.message).toBe('Install tar in the selected environment, then try again');
                 expect(result.path).toBeUndefined();
                 maintenance.stop();
                 return;

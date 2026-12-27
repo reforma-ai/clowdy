@@ -2726,6 +2726,7 @@
     "desktop_provider_install_global": "Instalar globalmente",
     "desktop_provider_install": "Instalar",
     "desktop_provider_set_advanced_path": "Si ya está instalado fuera de PATH, indica su ruta en las opciones avanzadas",
+    "desktop_provider_node_included": "Clowdy también descargará su propia copia de Node.js, que {name} necesita",
     "desktop_advanced": "Avanzado",
     "desktop_updating": "Actualizando",
     "desktop_update": "Actualizar",
