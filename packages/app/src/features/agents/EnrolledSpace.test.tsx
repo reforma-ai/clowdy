@@ -443,7 +443,7 @@ describe('Enrolled machines in one Space', () => {
         );
 
         expect(container.querySelector('[data-machine-badge]')).toBeNull();
-        expect(container.querySelector('[aria-label="Machine: Build box"]')).not.toBeNull();
+        expect(container.querySelector('[aria-label="Machine: Build box"]'), 'device chip').not.toBeNull();
 
         root.dispose();
     });
@@ -687,7 +687,6 @@ describe('Enrolled machines in one Space', () => {
                         <RootStoreProvider value={root}>
                             <AgentList
                                 selection={{ draft: false, chat: undefined, run: undefined }}
-                                chats={[]}
                                 isCovered={false}
                                 bindings={root.projectBindings(FIXTURE_PROJECT_ID)}
                                 dataOf={id => ({ info: id === daemonId ? info : undefined, missing: new Set() })}
@@ -743,7 +742,6 @@ describe('Enrolled machines in one Space', () => {
                                 <PlaceTransportProvider value={localTransport}>
                                     <AgentList
                                         selection={{ chat: undefined, run: undefined, draft: false }}
-                                        chats={[...spaceProject.chats.values()]}
                                         isCovered={false}
                                         bindings={bindings}
                                     />
@@ -876,7 +874,6 @@ describe('Enrolled machines in one Space', () => {
                                 <PlaceTransportProvider value={localTransport}>
                                     <AgentList
                                         selection={{ chat: undefined, run: undefined, draft: false }}
-                                        chats={[...spaceProject.chats.values()]}
                                         isCovered={false}
                                         bindings={localOnlyBindings}
                                     />
@@ -958,7 +955,6 @@ describe('Enrolled machines in one Space', () => {
                                 <PlaceTransportProvider value={webBinding.transport}>
                                     <AgentList
                                         selection={{ chat: undefined, run: undefined, draft: false }}
-                                        chats={[...webBinding.state!.chats.values()]}
                                         isCovered={false}
                                         bindings={bindings}
                                     />
@@ -1397,7 +1393,6 @@ describe('Enrolled machines in one Space', () => {
                         selectedId="f_git"
                         missing={new Set()}
                         remoteNoGitIds={new Set(['f_notes'])}
-                        isRemoteMachine
                         onPick={onPickFolder}
                     />
                 </>
@@ -1410,7 +1405,7 @@ describe('Enrolled machines in one Space', () => {
 
         const folderTrigger = host.querySelector('[aria-label="Folder: app"]') as HTMLButtonElement;
         act(() => folderTrigger.click());
-        expect(document.body.textContent).toContain('No git remote, runs on this computer only');
+        expect(document.body.textContent).toContain(m.desktop_conversation_folder_no_git_remote());
 
         act(() => uiRoot.unmount());
         host.remove();
@@ -1663,7 +1658,6 @@ describe('Enrolled machines in one Space', () => {
                             <PlaceTransportProvider value={localTransport}>
                                 <AgentList
                                     selection={{ chat: undefined, run: undefined, draft: false }}
-                                    chats={[...spaceProject.chats.values()]}
                                     isCovered={false}
                                     bindings={bindings}
                                     machineChoices={machineChoices}
@@ -2206,10 +2200,6 @@ describe('Enrolled machines in one Space', () => {
                 });
                 await press(buttonNamed(editor, m.common_retry()));
             } else {
-                await press(buttonNamed(container, m.desktop_conversation_set_up_git()));
-                expect(root.ui.settingsOpen).toBe(true);
-                expect(root.ui.settingsPage).toBe('source-control');
-                expect(root.ui.settingsDaemonId).toBe('enrolled:team:machine_build');
                 await press(buttonNamed(container, m.web_try_again()));
                 await vi.waitFor(() => expect(attempts).toBe(2));
             }
@@ -2316,6 +2306,82 @@ describe('Enrolled machines in one Space', () => {
             });
             expect(localDelete).toHaveBeenCalledWith(FIXTURE_PROJECT_ID, 'att_local_1');
             expect(localDelete).toHaveBeenCalledWith(FIXTURE_PROJECT_ID, 'att_local_2');
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('keeps an existing non-git folder across devices and lists the selected device folders', async () => {
+        const localData = createFixtureData();
+        localData.projects
+            .find(project => project.id === FIXTURE_PROJECT_ID)!
+            .folders.push({ id: 'local_notes', path: '/Users/dev/notes' });
+        localTransport = new FixtureTransport({ data: localData });
+        const { root, backends, bridge } = createMultiMachineSetup();
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('team')!);
+        runInAction(() => {
+            backends.worker = {
+                memberships: [],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+            };
+        });
+        await root.load();
+        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+        const daemonId = 'enrolled:team:machine_build';
+        await vi.waitFor(() =>
+            expect(root.projectBindings(FIXTURE_PROJECT_ID).find(b => b.daemonId === daemonId)?.state).toBeDefined()
+        );
+        const binding = root.projectBindings(FIXTURE_PROJECT_ID).find(b => b.daemonId === daemonId)!;
+        await binding.state!.load();
+        await root.command({
+            type: 'project.update',
+            projectId: 'prj_remote',
+            folders: [{ id: 'fld_remote' }, { path: '/home/build/notes' }, { path: '/home/build/device-only' }],
+        });
+        const remoteNotes = binding.state!.project.folders.find(folder => folder.path.endsWith('/notes'))!;
+        const ui = root.projectUi(FIXTURE_PROJECT_ID);
+        act(() => ui.openDraft([], 'local_notes'));
+        const ObservedScreen = observer(Screen);
+        try {
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ObservedScreen />
+                    </RootStoreProvider>
+                )
+            );
+            await press(container.querySelector('[aria-label="Machine: This Mac"]')!);
+            await press(document.querySelector(`[role="menuitemradio"][data-key="${daemonId}"]`)!);
+            await vi.waitFor(() =>
+                expect({ device: ui.draftDaemonId, folder: ui.draftFolderId }).toEqual({
+                    device: daemonId,
+                    folder: remoteNotes.id,
+                })
+            );
+            expect(ensureCalls).toEqual([]);
+            expect(container.querySelector('[aria-label="Folder: notes"]'), 'folder chip').not.toBeNull();
+            await press(container.querySelector('[aria-label="Folder: notes"]')!);
+            expect(
+                document
+                    .querySelector('[role="menuitemradio"][data-key="' + remoteNotes.id + '"]')
+                    ?.getAttribute('aria-disabled')
+            ).not.toBe('true');
+            expect(document.body.textContent).toContain('device-only');
+            await press(container.querySelector('[aria-label="Folder: notes"]')!);
+            expect(container.querySelector('[aria-label="Machine: Build box"]'), 'device chip').not.toBeNull();
+            await press(container.querySelector('[aria-label="Machine: Build box"]')!);
+            expect(
+                [...document.querySelectorAll('[role="menuitemradio"]')].map(item => item.getAttribute('data-key')),
+                'local choice'
+            ).toContain('local');
+            await press(document.querySelector('[role="menuitemradio"][data-key="local"]')!);
+            await vi.waitFor(() =>
+                expect({ device: ui.draftDaemonId, folder: ui.draftFolderId }).toEqual({
+                    device: null,
+                    folder: 'local_notes',
+                })
+            );
         } finally {
             root.dispose();
         }
@@ -3064,7 +3130,6 @@ describe('Enrolled machines in one Space', () => {
                                     <PlaceTransportProvider value={localBase}>
                                         <AgentList
                                             selection={{ chat: undefined, run: undefined, draft: false }}
-                                            chats={[...spaceProject.chats.values()]}
                                             isCovered={false}
                                             bindings={root.projectBindings(FIXTURE_PROJECT_ID)}
                                         />

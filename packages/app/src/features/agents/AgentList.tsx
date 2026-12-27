@@ -249,7 +249,6 @@ interface ChatActions {
  */
 export function AgentList({
     selection,
-    chats,
     isCovered,
     bindings,
     machineChoices,
@@ -260,10 +259,9 @@ export function AgentList({
     preview = false,
 }: {
     selection: AgentSelection;
-    chats: readonly Chat[];
     /** The side panel is in the place of the chat, so the list is a plate of its own. */
     isCovered: boolean;
-    bindings?: readonly DaemonProjectBinding[];
+    bindings: readonly DaemonProjectBinding[];
     machineChoices?: readonly DaemonMachineChoice[];
     dataOf?: (daemonId: string) => SpaceBindingData;
     activeBinding?: DaemonProjectBinding;
@@ -297,7 +295,7 @@ export function AgentList({
         status === 'offline' || status === 'revoked' || status === 'failed' || status === 'unavailable';
     const isDaemonConnecting = (daemonId: string) =>
         typeof root.isEnrolledDaemonConnecting === 'function' && root.isEnrolledDaemonConnecting(daemonId);
-    const loadedBindings = loadedProjectBindings(root, bindings ?? root.projectBindings(project.id), machineChoices);
+    const loadedBindings = loadedProjectBindings(root, bindings, machineChoices);
     const defaultBinding = loadedBindings[0];
     const chatBinding = new Map<ChatId, DaemonProjectBinding & { state: ProjectState }>();
     const allChats = new Map<ChatId, Chat>();
@@ -451,7 +449,7 @@ export function AgentList({
     const draftAddress = (draft: NewChatDraft) => {
         if (draft.daemonId && root.isRemovedDevice?.(draft.daemonId)) return undefined;
         const binding = draft.daemonId
-            ? (bindings ?? root.projectBindings(project.id)).find(item => item.daemonId === draft.daemonId)
+            ? bindings.find(item => item.daemonId === draft.daemonId)
             : (loadedBindings.find(item => item.isLocal) ?? defaultBinding);
         if (!binding) return undefined;
         const projectId = binding.project.id;
@@ -683,8 +681,7 @@ export function AgentList({
             ? `${card.key}@${encodeURIComponent(card.daemonId)}`
             : card.key;
     const scopeDaemon = (daemonId: string) => (loadedBindings.length > 1 ? daemonId : undefined);
-    const orderedChats =
-        bindings !== undefined && allChats.size > 0 ? visibleChats([...allChats.values()], ui.chatOrder) : chats;
+    const orderedChats = visibleChats([...allChats.values()], ui.chatOrder);
     const pendingMoves = useRef(new Set<ChatId>());
     const moveTargets = new Map<
         string,
@@ -1195,7 +1192,11 @@ export function AgentList({
     const openedState = opened ? stateOfChat(opened) : project;
     const openedFolders = openedState.project.folders;
     const ancestors = opened ? ancestorChats(openedState.chats, opened.id) : [];
-    const rootChat = opened && [opened, ...ancestors].find(chat => chats.some(root => root.id === chat.id));
+    const rootChat =
+        opened &&
+        [opened, ...ancestors].find(chat =>
+            visibleChats([...openedState.chats.values()], ui.chatOrder).some(root => root.id === chat.id)
+        );
     const selectedCard =
         groupedByWorktree && rootChat
             ? (chatWorktreeKey(rootChat, cards) ?? mainCards.find(card => card.roots.includes(rootChat))?.key)

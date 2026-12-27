@@ -3,7 +3,7 @@ import { Button } from '@clowdy/components/Button';
 import { ContentColumn } from '@clowdy/components/ContentColumn';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { folderNames, mainFolder, rebindNewChatDraftKey } from '@clowdy/protocol';
+import { mainFolder, rebindNewChatDraftKey } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
@@ -37,6 +37,7 @@ import { worktreeCards, worktreeKey } from './worktreeCards';
 
 import type { FolderId, FolderWorktrees, ProjectFolder } from '@clowdy/protocol';
 import type { DaemonMachineChoice } from '../../stores/RootStore';
+import type { draftDeviceTarget } from './draftDeviceTarget';
 
 function MachineErrorBanner({
     machineName,
@@ -113,8 +114,7 @@ function MachineErrorBanner({
 export const DraftChat = observer(function DraftChat({
     missing,
     sidebarWorktrees,
-    spaceFolders,
-    remoteNoGitIds,
+    folderTarget,
     disableRemoteReason,
     machineChoices,
     selectedDaemonId,
@@ -138,8 +138,7 @@ export const DraftChat = observer(function DraftChat({
 }: {
     missing: ReadonlySet<FolderId>;
     sidebarWorktrees?: readonly FolderWorktrees[];
-    spaceFolders?: readonly ProjectFolder[];
-    remoteNoGitIds?: ReadonlySet<FolderId>;
+    folderTarget?: ReturnType<typeof draftDeviceTarget>;
     disableRemoteReason?: string;
     machineChoices?: readonly DaemonMachineChoice[];
     selectedDaemonId?: string;
@@ -464,50 +463,21 @@ export const DraftChat = observer(function DraftChat({
                                                 }}
                                             />
                                         )}
-                                    {(spaceFolders ?? folders).length > 1 &&
+                                    {(folderTarget?.folders ?? folders).length > 1 &&
                                         (() => {
-                                            const menuFolders =
-                                                spaceFolders && spaceFolders.length > 0 ? spaceFolders : folders;
-                                            const isRemote = Boolean(
-                                                selectedDaemonId &&
-                                                    !machineChoices?.find(
-                                                        choice => choice.daemonId === selectedDaemonId
-                                                    )?.isLocal
-                                            );
-                                            const activeNames = folderNames(folders);
-                                            const menuNames = folderNames(menuFolders);
-                                            const currentActiveIndex = target
-                                                ? folders.findIndex(f => f.id === target.folder.id)
-                                                : -1;
-                                            const currentActiveName =
-                                                currentActiveIndex !== -1 ? activeNames[currentActiveIndex] : undefined;
-                                            const selectedMenuFolder =
-                                                (target && menuFolders.find(f => f.id === target.folder.id)) ??
-                                                (currentActiveName
-                                                    ? menuFolders.find((_, i) => menuNames[i] === currentActiveName)
-                                                    : undefined) ??
-                                                target?.folder ??
-                                                menuFolders[0];
-                                            const unprovisionedIds =
-                                                isRemote && placeReady && folders.length > 0
-                                                    ? new Set(
-                                                          menuFolders.flatMap((folder, index) => {
-                                                              const matched =
-                                                                  folders.some(f => f.id === folder.id) ||
-                                                                  activeNames.includes(menuNames[index] ?? '');
-                                                              return matched ? [] : [folder.id];
-                                                          })
-                                                      )
-                                                    : undefined;
+                                            const menuFolders = folderTarget?.folders ?? folders;
                                             return (
                                                 <DraftFolderSelect
                                                     folders={menuFolders}
-                                                    selectedId={selectedMenuFolder.id}
+                                                    selectedId={
+                                                        target?.folder.id ??
+                                                        folderTarget?.selected?.id ??
+                                                        menuFolders[0]!.id
+                                                    }
                                                     missing={missing}
-                                                    remoteNoGitIds={remoteNoGitIds}
-                                                    unprovisionedIds={unprovisionedIds}
+                                                    remoteNoGitIds={folderTarget?.noGitIds}
+                                                    unprovisionedIds={folderTarget?.unprovisionedIds}
                                                     ensuringFolderId={ensuringFolderId}
-                                                    isRemoteMachine={isRemote}
                                                     disabled={locked || !placeReady}
                                                     disabledReason={
                                                         !locked && !placeReady
@@ -516,24 +486,14 @@ export const DraftChat = observer(function DraftChat({
                                                     }
                                                     onPick={picked => {
                                                         if (!ui.draft && !ui.chatId && !ui.runId) openImplicitDraft();
-                                                        const direct = folders.find(f => f.id === picked.id);
-                                                        const pickedIndex = menuFolders.indexOf(picked);
-                                                        const pickedName =
-                                                            pickedIndex !== -1 ? menuNames[pickedIndex] : undefined;
-                                                        const byName = pickedName
-                                                            ? folders.find((_, i) => activeNames[i] === pickedName)
-                                                            : undefined;
-                                                        const resolved = direct ?? byName;
-                                                        if (resolved) {
+                                                        if (folders.some(folder => folder.id === picked.id)) {
                                                             onCancelEnsure?.();
                                                             ui.setDraftFolder(
-                                                                resolved.id === mainFolder(project.project).id
+                                                                picked.id === mainFolder(project.project).id
                                                                     ? null
-                                                                    : resolved.id
+                                                                    : picked.id
                                                             );
-                                                            return;
-                                                        }
-                                                        onEnsureFolder?.(picked);
+                                                        } else onEnsureFolder?.(picked);
                                                     }}
                                                 />
                                             );

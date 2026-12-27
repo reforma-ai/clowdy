@@ -69,7 +69,7 @@ function Preview({
     project: ProjectState;
     covered: boolean;
     data?: SpaceBindingsData;
-    bindings?: ReturnType<RootStore['projectBindings']>;
+    bindings: ReturnType<RootStore['projectBindings']>;
     machineChoices?: ReturnType<RootStore['spaceMachineChoices']>;
 }) {
     const ui = useProjectUi();
@@ -87,7 +87,6 @@ function Preview({
     return (
         <AgentList
             selection={selection}
-            chats={chats}
             isCovered={covered}
             dataOf={data?.dataOf}
             bindings={bindings}
@@ -278,7 +277,7 @@ export function ProjectSidebar({ children, covered }: { children: ReactNode; cov
     const panel = (id: string | undefined, side: number) => {
         const project = previewStateOf(root, id);
         if (previewSide !== side || !project || project.status === 'loading') return null;
-        const bindings = id ? root.projectBindings?.(id) : undefined;
+        const bindings = id ? root.projectBindings(id) : [];
         const machineChoices = id ? root.spaceMachineChoices?.(id) : undefined;
         return (
             <div className={styles.panel} style={{ left: `${side * 100}%` }} inert aria-hidden="true">
