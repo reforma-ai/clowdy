@@ -11,6 +11,8 @@ const KEEP_FINISHED_MS = 2 * 60_000;
 const OUTPUT_TAIL_CHARS = 8000;
 /** After the program ended, output it wrote last may still be on its way: wait this long for the pipes to close. */
 const OUTPUT_GRACE_MS = 200;
+/** A sign-in that ended well waits this long for the account to be read before it is called done without it. */
+const ACCOUNT_READ_LIMIT_MS = 30_000;
 
 export class SignInError extends Error {
     constructor(
@@ -145,11 +147,12 @@ export interface LoginOptions {
     providers: ReadonlyMap<string, Pick<Provider, 'login'>>;
     /** Tells the clients the session changed. */
     announce: () => void;
-    /** Called once a login program ended well: the account is read again. */
-    onSignedIn: (id: string) => void;
+    /** Called once a login program ended well: the account is read again. The session is `finishing` until this settles, and `done` after it, whatever came of the read. */
+    onSignedIn: (id: string) => void | Promise<void>;
     now?: () => number;
     cwd: string;
     timeoutMs?: number;
+    accountReadLimitMs?: number;
     /** The daemon runs on a server: its agents sign in with the vendor's device-code login where there is one (`Provider.login.headless`). */
     headless?: boolean;
 }
@@ -248,7 +251,8 @@ export class LoginSessions {
     cancel(id: string): void {
         const entry = this.sessions.get(id);
 
-        if (!entry || entry.session.endedAt !== undefined) {
+        // One that is finishing has signed the person in already: there is nothing left to stop.
+        if (!entry || entry.session.endedAt !== undefined || entry.session.finishing) {
             return;
         }
 
@@ -276,16 +280,46 @@ export class LoginSessions {
 
         entry.session.step = step;
         entry.session.endedAt = this.now();
-        // Nothing waits for a code any more, and nothing is left that could print one.
-        delete entry.session.pasteCode;
-        entry.secrets = [];
-        delete entry.since;
+        delete entry.session.finishing;
+        this.dropCode(entry);
 
         if (message) {
             entry.session.message = message;
         }
 
         this.options.announce();
+    }
+
+    /** Nothing waits for a code any more, and nothing is left that could print one. */
+    private dropCode(entry: Pick<Entry, 'session' | 'secrets' | 'since'>): void {
+        delete entry.session.pasteCode;
+        entry.secrets = [];
+        delete entry.since;
+    }
+
+    /** The program signed the person in: the session goes on until the account is read, so nobody sees a finished sign-in beside an account that is still signed out. */
+    private async finishSignedIn(id: string, entry: Entry): Promise<void> {
+        entry.session.finishing = true;
+        this.dropCode(entry);
+        this.options.announce();
+
+        let limit: ReturnType<typeof setTimeout> | undefined;
+
+        try {
+            await Promise.race([
+                this.options.onSignedIn(id),
+                new Promise<void>(resolve => {
+                    limit = setTimeout(resolve, this.options.accountReadLimitMs ?? ACCOUNT_READ_LIMIT_MS);
+                }),
+            ]);
+        } catch (error) {
+            // The person is signed in whatever came of the read; the next one says who they are.
+            console.error(`[clowdy] reading the account of ${id} after its sign-in failed:`, error);
+        } finally {
+            clearTimeout(limit);
+        }
+
+        this.finish(entry, 'done');
     }
 
     private async run(id: string, entry: Entry): Promise<void> {
@@ -410,8 +444,7 @@ export class LoginSessions {
         if (entry.cancelled) {
             this.finish(entry, 'cancelled', 'Sign-in cancelled');
         } else if (code === 0 && !stopped) {
-            this.finish(entry, 'done');
-            this.options.onSignedIn(id);
+            await this.finishSignedIn(id, entry);
         } else {
             this.finish(
                 entry,

@@ -80,7 +80,9 @@ async function start(base: Transport = transport) {
 const card = (name: string) => container.querySelector<HTMLElement>(`section[aria-label="${name}"]`)!;
 const button = (within: ParentNode, label: string) =>
     [...within.querySelectorAll<HTMLElement>('button, a')].find(
-        element => element.textContent?.trim() === label || element.getAttribute('aria-label') === label
+        element =>
+            !element.closest('[inert]') &&
+            (element.textContent?.trim() === label || element.getAttribute('aria-label') === label)
     );
 const press = (element: HTMLElement | undefined) => act(async () => element!.click());
 const switchOf = (within: ParentNode, label: string) => named<HTMLInputElement>(within, 'input', label)!;
@@ -1051,6 +1053,27 @@ describe('signing in with a code pasted back', () => {
 
         expect(card('Codex').querySelector('input[aria-label^="Paste"]')).toBeNull();
         expect(button(card('Codex'), 'Submit code')).toBeUndefined();
+    });
+
+    it('keeps the spinner, and no Sign in button, while the account of a finished sign-in is read', async () => {
+        await start(
+            withAgent('claude', agent => {
+                agent.signIn = { status: 'signed-out', checkedAt: 1 };
+                agent.signInSession = {
+                    step: 'waiting',
+                    finishing: true,
+                    startedAt: Date.now(),
+                    url: 'https://claude.ai/oauth/authorize?id=abc',
+                };
+            })
+        );
+
+        const claude = card('Claude Code');
+
+        expect(claude.textContent).toContain('Finishing sign-in…');
+        expect(claude.textContent).not.toContain('Not signed in');
+        expect(button(claude, 'Sign in')).toBeUndefined();
+        expect(button(claude, 'Open Claude')).toBeUndefined();
     });
 
     it('sends what was pasted to the daemon as one command, and empties the box at once', async () => {

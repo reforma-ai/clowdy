@@ -45,7 +45,8 @@ function CopyLinkButton({ url }: { url: string }) {
 /**
  * The box for the code a sign-in waits for (`AgentSignInSession.pasteCode`: the page shows a code, and the program reads it from its standard input, which a server needs
  * because its browser is on another machine). What is pasted is a secret: it is sent as it is submitted and the box is emptied at once, so nothing keeps it, and it is never
- * shown again, not even in a refusal. The button beside it opens the page (`open`) until there is something to submit, so the row has one main button at a time.
+ * shown again, not even in a refusal. The button beside it opens the page (`open`) until there is something to submit, so the row has one main button at a time. Both take one
+ * slot as wide as the wider of them, so the box does not move under the person as they paste.
  */
 function PasteCodeBox({
     open,
@@ -58,6 +59,7 @@ function PasteCodeBox({
 }) {
     const [code, setCode] = useState('');
     const pending = commands.pending.has('submitCode');
+    const submitting = pending || code.trim() !== '';
     const submit = () => {
         const text = code.trim();
 
@@ -83,13 +85,14 @@ function PasteCodeBox({
                 autoCapitalize="none"
                 spellCheck={false}
             />
-            {code.trim() || pending ? (
-                <Button variant="filled" color="contrast" size="sm" isPending={pending} onPress={submit}>
-                    {m.desktop_settings_account_submit_code()}
-                </Button>
-            ) : (
-                open
-            )}
+            <div className={styles.pasteAction}>
+                <div inert={submitting}>{open}</div>
+                <div inert={!submitting}>
+                    <Button variant="filled" color="contrast" size="sm" isPending={pending} onPress={submit}>
+                        {m.desktop_settings_account_submit_code()}
+                    </Button>
+                </div>
+            </div>
         </div>
     );
 }
@@ -118,23 +121,25 @@ function PasteCodeStatus({
 }
 
 /** The sign-in that runs, at the end of a card's first row in place of its Sign in button. Nothing when none runs. */
-export function SignInStatus({ session }: { session: Pick<AgentSignInSession, 'step'> | undefined }) {
+export function SignInStatus({ session }: { session: Pick<AgentSignInSession, 'step' | 'finishing'> | undefined }) {
     if (!isSignInRunning(session)) return null;
 
     return (
         <span className={styles.status} role="status">
             <Spinner size="xs" aria-hidden="true" />
             <Text as="span" variant="sm" color="secondary">
-                {session.step === 'starting'
-                    ? m.desktop_settings_account_starting()
-                    : m.desktop_settings_account_waiting()}
+                {session.finishing
+                    ? m.desktop_settings_account_finishing()
+                    : session.step === 'starting'
+                      ? m.desktop_settings_account_starting()
+                      : m.desktop_settings_account_waiting()}
             </Text>
         </span>
     );
 }
 
 export interface SignInPlateProps {
-    session: Pick<AgentSignInSession, 'url' | 'code' | 'pasteCode'> & { step: 'starting' | 'waiting' };
+    session: Pick<AgentSignInSession, 'url' | 'code' | 'pasteCode' | 'finishing'> & { step: 'starting' | 'waiting' };
     /** The name of the site the sign-in opens (`GitHub`), for its text and button. Absent: they say "page". */
     site?: string;
     /** The box for a code the person pastes back, when the sign-in waits for one (`session.pasteCode`). It places the button that opens the page. */
@@ -150,13 +155,13 @@ export interface SignInPlateProps {
 
 /**
  * What a sign-in the daemon runs waits for, under a line below the card's first row: what to do and what happens then, and at the end the one-time code to copy or the box for a code to
- * paste back, with the button that copies the code and opens the page (`https:` only, another kind of link is copied). Nothing before the program has said what to do: `SignInStatus` says that it starts.
+ * paste back, with the button that copies the code and opens the page (`https:` only, another kind of link is copied). Nothing before the program has said what to do, nor once it has signed the person in: `SignInStatus` says that it starts or finishes.
  * A provider's card, the GitHub card, the GitHub App and a GitLab host draw the same one.
  */
 export function SignInPlate({ session, site, paste, footer, divided = true, action, className }: SignInPlateProps) {
     const { url, code, pasteCode } = session;
 
-    if (session.step === 'starting') return null;
+    if (session.step === 'starting' || session.finishing) return null;
 
     const open =
         url &&

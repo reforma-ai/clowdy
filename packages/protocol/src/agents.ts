@@ -241,6 +241,11 @@ export interface AgentSignInSession {
          */
         reply?: string;
     };
+    /**
+     * The vendor's program ended well and the daemon is reading the account: nothing is left for the person to do, and `step` stays `waiting` until the account is known, so
+     * `done` never arrives beside an account that still reads as signed out. Absent on older daemons.
+     */
+    finishing?: true;
     /** Epoch milliseconds the session started. */
     startedAt: number;
 }
