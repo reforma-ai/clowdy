@@ -12,15 +12,12 @@ export function useTargetTransport(): Transport {
 
 /** Sends a command to the session owning `transport`, keeping local UI commands visible to root observers. */
 export function daemonCommand(root: RootStore, transport: Transport, input: CommandInput) {
-    return root.sessionForTransport(transport)?.kind === 'local'
-        ? root.command(input)
-        : root.commandFor(transport, input);
+    return root.commandFor(transport, input);
 }
 
 /** Refreshes agents on `transport`, routing local calls through `root.refreshAgents`. */
 export function daemonRefreshAgents(root: RootStore, transport: Transport) {
-    const session = root.sessionForTransport(transport);
-    return session?.kind === 'local' ? root.refreshAgents() : root.refreshAgentsFor(transport);
+    return root.refreshAgentsFor(transport);
 }
 
 /** Reads the reactive agents list and status for `transport`. */

@@ -52,6 +52,7 @@ import {
 import { goneFolderIds, portableGitUrl, syncLocalSpaceFolders } from '../features/backends/spaceSync';
 import { BackendTaskSource, isTaskCommand } from '../features/backends/taskSource';
 import { gitAutoSyncOf } from '../features/changes/gitAutoSync';
+import { followSpaceNames } from '../features/backends/spaceNames';
 import { keepEqual } from '../features/changes/keepEqual';
 import { currentPullRequestAttribution } from '../features/changes/sourceControlPreferences';
 import { branchPrefix } from '../features/chats/branchPrefix';
@@ -922,6 +923,7 @@ export class RootStore {
                             invitationConnections,
                         })
                     );
+                    void followSpaceNames(this, allSpaces);
                     this.#keepHidden();
                     this.#checkMissingSpaces(reads);
                     this.#offerSpaceOrder(reads);
@@ -1353,26 +1355,23 @@ export class RootStore {
     readonly daemons: DaemonRegistry;
     readonly primarySession?: DaemonSession;
     readonly enrolled = observable.map<string, EnrolledDaemonSession>({}, { deep: false });
-    readonly #emptyStreams: StreamStore;
+    readonly #unavailableSession: DaemonSession;
     get streams(): StreamStore {
-        return this.primarySession?.streams ?? this.#emptyStreams;
+        return this.primarySession?.streams ?? this.#unavailableSession.streams;
     }
     /** The models each agent offers on the primary daemon, read when a model picker first asks. */
-    readonly #emptyModels: ModelsStore;
     get models(): ModelsStore {
-        return this.primarySession?.models ?? this.#emptyModels;
+        return this.primarySession?.models ?? this.#unavailableSession.models;
     }
     /** The pictures the projects show in place of the folder icon. */
     readonly projectIcons: ProjectIconsStore;
     /** `git` and `gh` on the machine the daemon runs on, and the sign-in to GitHub, for Settings > Source control. Read when the page first asks. */
-    readonly #emptyGithub: GitHubStore;
     get github(): GitHubStore {
-        return this.primarySession?.github ?? this.#emptyGithub;
+        return this.primarySession?.github ?? this.#unavailableSession.github;
     }
     /** What Settings > Source control > GitLab shows: `glab`, the GitLab hosts and the sign-ins (`GET /v1/gitlab`). */
-    readonly #emptyGitlab: GitLabStore;
     get gitlab(): GitLabStore {
-        return this.primarySession?.gitlab ?? this.#emptyGitlab;
+        return this.primarySession?.gitlab ?? this.#unavailableSession.gitlab;
     }
     /** The daemon's browser settings, with the switch that turns the built-in browser off. The one reader of them: a second one would fence the first one's writes. */
     readonly browserSettings: BrowserSettingsStore;
@@ -1418,10 +1417,6 @@ export class RootStore {
             }
         >
     >();
-    readonly #transportStreams = new WeakMap<Transport, StreamStore>();
-    readonly #transportModels = new WeakMap<Transport, ModelsStore>();
-    readonly #transportGithub = new WeakMap<Transport, GitHubStore>();
-    readonly #transportGitlab = new WeakMap<Transport, GitLabStore>();
     #pendingSelection: SelectedProjectRecord | null = null;
     readonly #storage: KeyValueStorage | undefined;
     readonly #notify: ((notice: Notice) => void) | undefined;
@@ -1493,10 +1488,13 @@ export class RootStore {
               );
         if (this.primarySession) this.daemons.registerSession(this.primarySession);
         this.#states = this.primarySession?.states ?? observable.map<ProjectId, ProjectState>({}, { deep: false });
-        this.#emptyStreams = new StreamStore(transport);
-        this.#emptyModels = new ModelsStore(transport, { storage: this.#storage, scopeKey: this.daemons.primaryId });
-        this.#emptyGithub = new GitHubStore(transport);
-        this.#emptyGitlab = new GitLabStore(transport);
+        this.#unavailableSession = new DaemonSession(
+            UNRESOLVED_DAEMON_ID,
+            'enrolled',
+            createUnavailableTransport(m.desktop_the_daemon_cannot_be_reached(), false)
+        );
+        this.#unavailableSession.agentsStatus = 'failed';
+        this.#unavailableSession.agentsError = m.desktop_the_daemon_cannot_be_reached();
         this.daemons.setEnrolledPaused(this.remoteDevicesPaused);
         this.browserSettings = new BrowserSettingsStore(transport, storage, { forcedDisabled: this.cloudOnly });
         this.memory = new MemorySettingsStore(backends);
@@ -1767,7 +1765,7 @@ export class RootStore {
 
     /** True while the active collaboration backend is still loading its machine directory or connecting Space devices. */
     isSpaceDevicesLoading(uiProjectId: ProjectId): boolean {
-        if (!this.cloudOnly || !this.#backends) return false;
+        if (!this.#backends) return false;
         if (this.pendingRemoteSelection?.status === 'connecting') return true;
         if (!this.#backends.loaded) return true;
         const space = this.spaceForUiProject(uiProjectId);
@@ -1838,8 +1836,6 @@ export class RootStore {
      */
     get secondaryDataReady(): boolean {
         if (!this.projectScreenReady || !this.hasActivePlace || !this.selectedProjectId) return false;
-        const binding = this.activePlaceBinding(this.selectedProjectId);
-        if (!this.cloudOnly && (binding?.isLocal ?? true)) return true;
         return this.openChatSettled(this.selectedProjectId);
     }
 
@@ -2052,140 +2048,54 @@ export class RootStore {
         });
     }
 
-    /** Returns the `StreamStore` bound to the daemon owning the target chat/project/transport. */
+    #sessionForTarget(target?: PlaceTransportTarget & { transport?: Transport }): DaemonSession {
+        const transport = target?.transport ?? this.daemons.transportOf(this.resolveDaemonId(target));
+        return this.daemons.sessionForTransport(transport) ?? this.#unavailableSession;
+    }
+
     streamsFor(target?: PlaceTransportTarget & { transport?: Transport }): StreamStore {
-        if (target?.transport) {
-            if (target.transport === this.transport) return this.streams;
-            const peer = this.#peerForTransport(target.transport);
-            if (peer) return peer.streams;
-            let store = this.#transportStreams.get(target.transport);
-            if (!store) {
-                store = new StreamStore(target.transport);
-                this.#transportStreams.set(target.transport, store);
-            }
-            return store;
-        }
-        const daemonId = this.resolveDaemonId(target);
-        const transport = this.daemons.transportOf(daemonId);
-        if (daemonId === this.daemons.primaryId) return this.streams;
-        const peer = this.enrolled.get(daemonId);
-        if (peer && (peer.transport === transport || peer.gatedTransport === transport)) return peer.streams;
-        let store = this.#transportStreams.get(transport);
-        if (!store) {
-            store = new StreamStore(transport);
-            this.#transportStreams.set(transport, store);
-        }
-        return store;
+        return this.#sessionForTarget(target).streams;
     }
 
-    /** Returns the `ModelsStore` bound to the daemon owning the target chat/project/transport. */
     modelsFor(target?: PlaceTransportTarget & { transport?: Transport }): ModelsStore {
-        if (target?.transport) {
-            if (target.transport === this.transport) return this.models;
-            const peer = this.#peerForTransport(target.transport);
-            if (peer) return peer.models;
-            let store = this.#transportModels.get(target.transport);
-            if (!store) {
-                store = new ModelsStore(target.transport, { storage: this.#storage });
-                this.#transportModels.set(target.transport, store);
-            }
-            return store;
-        }
-        const daemonId = this.resolveDaemonId(target);
-        const transport = this.daemons.transportOf(daemonId);
-        if (daemonId === this.daemons.primaryId) return this.models;
-        const peer = this.enrolled.get(daemonId);
-        if (peer && (peer.transport === transport || peer.gatedTransport === transport)) return peer.models;
-        let store = this.#transportModels.get(transport);
-        if (!store) {
-            store = new ModelsStore(transport, { storage: this.#storage, scopeKey: daemonId });
-            this.#transportModels.set(transport, store);
-        }
-        return store;
+        return this.#sessionForTarget(target).models;
     }
 
-    /** Returns the agents state for the daemon owning `transport` (or primary daemon when unbound). */
     agentsFor(target?: { transport?: Transport }): {
         agents: AgentInfo[];
         status: 'loading' | 'ready' | 'failed';
         error: string;
         refresh: () => Promise<void>;
     } {
-        const peer = this.#peerForTransport(target?.transport);
-        if (peer) {
-            return {
-                agents: peer.agents,
-                status: peer.agentsStatus,
-                error: peer.agentsError,
-                refresh: () => this.refreshPeerAgents(peer),
-            };
-        }
-        const daemonId = this.daemons.daemonIdOf(target?.transport);
-        if (daemonId && daemonId !== this.daemons.primaryId) {
-            const entry = this.daemons.entryOf(daemonId);
-            const status = entry?.status === 'connecting' ? 'loading' : 'failed';
-            return {
-                agents: [],
-                status,
-                error: status === 'failed' ? (entry?.error ?? 'This machine is unavailable') : '',
-                refresh: async () => undefined,
-            };
-        }
+        const session = this.sessionForTransport(target?.transport) ?? this.#unavailableSession;
         return {
-            agents: this.agents,
-            status: this.agentsStatus,
-            error: this.agentsError,
-            refresh: () => this.refreshAgents(),
+            agents: session.agents,
+            status: session.agentsStatus,
+            error: session.agentsError,
+            refresh: () => this.refreshAgentsFor(target?.transport),
         };
     }
 
-    /** Runs `input` against `transport`, wrapping transport errors into standard `CommandResult` failures. */
     commandFor(transport: Transport, input: CommandInput): Promise<CommandResult> {
-        return this.#commandOn(transport, input, this.daemons.daemonIdOf(transport) ?? this.daemons.primaryId);
+        const session = this.sessionForTransport(transport) ?? this.#unavailableSession;
+        return this.#commandOn(session.gatedTransport, input, session.daemonId);
     }
 
-    /** Refreshes agents on `transport` (primary or enrolled peer daemon). */
     refreshAgentsFor(transport?: Transport): Promise<void> {
-        const peer = this.#peerForTransport(transport);
-        return peer ? this.refreshPeerAgents(peer) : this.refreshAgents();
+        const session = this.sessionForTransport(transport);
+        return session ? session.refreshAgents(() => !this.disposed) : Promise.resolve();
     }
 
-    /** Projects living on the daemon behind `transport` (or primary daemon when local/unset). */
     projectsFor(transport?: Transport): Project[] {
-        const peer = this.#peerForTransport(transport);
-        return peer ? peer.projects : this.projects;
+        return this.sessionForTransport(transport)?.projects ?? [];
     }
 
-    /** Returns the `GitHubStore` for the daemon owning `transport` (or primary daemon). */
     githubFor(transport?: Transport): GitHubStore {
-        const peer = this.#peerForTransport(transport);
-        if (peer) return peer.github;
-        const daemonId = this.daemons.daemonIdOf(transport);
-        if (transport && daemonId && daemonId !== this.daemons.primaryId) {
-            let store = this.#transportGithub.get(transport);
-            if (!store) {
-                store = new GitHubStore(transport);
-                this.#transportGithub.set(transport, store);
-            }
-            return store;
-        }
-        return this.github;
+        return (this.sessionForTransport(transport) ?? this.#unavailableSession).github;
     }
 
-    /** Returns the `GitLabStore` for the daemon owning `transport` (or primary daemon). */
     gitlabFor(transport?: Transport): GitLabStore {
-        const peer = this.#peerForTransport(transport);
-        if (peer) return peer.gitlab;
-        const daemonId = this.daemons.daemonIdOf(transport);
-        if (transport && daemonId && daemonId !== this.daemons.primaryId) {
-            let store = this.#transportGitlab.get(transport);
-            if (!store) {
-                store = new GitLabStore(transport);
-                this.#transportGitlab.set(transport, store);
-            }
-            return store;
-        }
-        return this.gitlab;
+        return (this.sessionForTransport(transport) ?? this.#unavailableSession).gitlab;
     }
 
     /** Returns the daemon home directory (`~`) for the target place's daemon. */
@@ -5067,7 +4977,7 @@ export class RootStore {
         this.daemons.dispose();
         this.transport.close?.();
         this.history.dispose();
-        if (!this.primarySession) this.streams.dispose();
+        this.#unavailableSession.dispose();
         this.#unsubscribe?.();
         this.#unsubscribeCommunication?.();
         clearTimeout(this.#communicationTimer);

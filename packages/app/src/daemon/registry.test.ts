@@ -113,6 +113,21 @@ describe('DaemonRegistry', () => {
 });
 
 describe('Multi-daemon RootStore routing & fail-closed persistence', () => {
+    it('never exposes or refreshes this computer projects for an unknown device transport', async () => {
+        const local = new FixtureTransport();
+        const root = new RootStore(local, { storage: memoryStorage() });
+        try {
+            await root.load();
+            const transport = root.daemons.transportOf('enrolled:unknown:device');
+            expect(root.projectsFor(transport)).toEqual([]);
+            const read = vi.spyOn(local, 'getAgents');
+            await root.refreshAgentsFor(transport);
+            expect(read).not.toHaveBeenCalled();
+        } finally {
+            root.dispose();
+        }
+    });
+
     it('isolates projects, streams, files, and home folders across local and enrolled daemons', async () => {
         const localData = createFixtureData();
         const remoteData = createFixtureData();
