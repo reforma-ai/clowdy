@@ -145,7 +145,7 @@ describe('the chat titles row', () => {
         );
 
         expect(chatTitles().textContent).toContain(
-            'Cursor sends the message to the model you set up in it, which keeps it on this machine only if that model runs here'
+            'Cursor sends the message to the model you set up in it, which keeps it on this device only if that model runs here'
         );
         expect(chatTitles().textContent).not.toMatch(/runs here\./);
     });
@@ -195,7 +195,7 @@ describe('the chat titles row', () => {
 
         expect(lines).toEqual([
             'Codex is not signed in, so these chats keep the first words of the message',
-            'Codex sends the message to the model you set up in it, which keeps it on this machine only if that model runs here',
+            'Codex sends the message to the model you set up in it, which keeps it on this device only if that model runs here',
             'Each chat title counts as one premium request',
         ]);
     });

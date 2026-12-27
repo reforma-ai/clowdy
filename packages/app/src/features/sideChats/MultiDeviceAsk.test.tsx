@@ -363,7 +363,7 @@ describe('Ask window with a second device', () => {
                 )
             );
 
-            expect(container.textContent).toContain('This remote machine is offline');
+            expect(container.textContent).toContain('This remote device is offline');
             expect(container.querySelector('button')?.textContent).toContain('Retry');
             expect(container.querySelector('[contenteditable="true"]')).toBeNull();
         } finally {
