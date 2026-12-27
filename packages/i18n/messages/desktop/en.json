@@ -4535,5 +4535,6 @@
     "desktop_git_setup_modal_gitlab_description": "This repository looks private or needs Git access. Sign in to {host} with GitLab CLI below, then try again.",
     "desktop_git_setup_modal_gitlab_host_key_description": "The SSH host key for this server changed. Sign in to {host} with GitLab CLI below or update known_hosts on the server, then try again.",
     "desktop_git_setup_modal_site_description": "Clowdy can't sign in to {site} for you yet. Set up Git access to it in a terminal, then try again.",
-    "desktop_git_setup_modal_unknown_host_description": "Clowdy can't sign in to {host} for you. If it's a GitLab server, connect it below. Otherwise set up Git access to it in a terminal, then try again."
+    "desktop_git_setup_modal_unknown_host_description": "Clowdy can't sign in to {host} for you. If it's a GitLab server, connect it below. Otherwise set up Git access to it in a terminal, then try again.",
+    "desktop_conversation_keep_draft": "Keep draft"
 }

@@ -3,16 +3,19 @@ import { Button } from '@clowdy/components/Button';
 import { ContentColumn } from '@clowdy/components/ContentColumn';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { folderNames, mainFolder } from '@clowdy/protocol';
-import { useEffect, useRef } from 'react';
+import { folderNames, mainFolder, rebindNewChatDraftKey } from '@clowdy/protocol';
+import { observer } from 'mobx-react-lite';
+import { useEffect, useRef, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { hasDeviceDraftContent } from '../../stores/NewChatDrafts';
 import { useWorkspaceBinding } from '../../stores/WorkspaceBinding';
 import { ChatDropZone } from '../chats/ChatDropZone';
 import { ChatGreeting } from '../chats/ChatGreeting';
 import { Composer, type ComposerHandle } from '../chats/Composer';
 import { dropDraft, hasDraftWords, newChatDraftKey, saveDraft } from '../chats/composerDrafts';
+import { discardAnnotationDraft } from '../chats/discardAnnotationDraft';
 import { pendingDraftSend, useDraftSending } from '../chats/draftSending';
 import { newChatDefaults, startingChoice } from '../chats/newChatDefaults';
 import { refreshFolderGit, useFolderGit } from '../openWith';
@@ -107,7 +110,7 @@ function MachineErrorBanner({
  * picked. While the first message is on its way the same line keeps the place and will not change it.
  * The chat this page makes keeps the line, with the folder and the place read only (`ChatFolder`).
  */
-export function DraftChat({
+export const DraftChat = observer(function DraftChat({
     missing,
     sidebarWorktrees,
     spaceFolders,
@@ -185,7 +188,7 @@ export function DraftChat({
     const folderId = target && !target.isMain ? target.folder.id : undefined;
     const targetFolderId = target?.folder.id;
     const daemonId = selectedDaemonId ?? binding?.daemonId ?? root.resolveDaemonId({ projectId: project.id });
-    const repository = useFolderRepository(project.id, targetFolderId, daemonId);
+    const repository = useFolderRepository(project.id, placeReady ? targetFolderId : undefined, daemonId);
     const canSetUpGit =
         repository.status === 'failed' &&
         repository.gitNotInstalled &&
@@ -225,6 +228,34 @@ export function DraftChat({
     const keyFor = (id: string) => `${newChatDraftKey(draftScopeId)}:${id}`;
     const sending = useDraftSending(draftId ? keyFor(draftId) : undefined);
     const locked = sending || Boolean(pendingDraftSend(savedDraft) || savedDraft?.createdChat || savedDraft?.deleting);
+    const pendingDelete = Boolean(savedDraft?.deleting && !sending);
+    const [retryingDiscard, setRetryingDiscard] = useState(false);
+    const handleRetryDiscard = async () => {
+        if (!savedDraft || retryingDiscard) return;
+        setRetryingDiscard(true);
+        try {
+            const targetProjectId = binding?.nativeProjectId ?? project.id;
+            const draftKey = keyFor(savedDraft.id);
+            const nativeDraftId = rebindNewChatDraftKey(draftKey, draftScopeId, targetProjectId) ?? draftKey;
+            const connected = binding ? binding.status === 'connected' : deviceReady;
+            const closed =
+                connected && placeTransport
+                    ? await discardAnnotationDraft(
+                          ui.newChatDrafts,
+                          placeTransport,
+                          targetProjectId,
+                          savedDraft.id,
+                          draftKey,
+                          nativeDraftId
+                      )
+                    : !hasDeviceDraftContent(savedDraft) && ui.newChatDrafts.remove(savedDraft.id);
+            if (closed && ui.draftId === savedDraft.id && !root.history.backInProject()) {
+                ui.openChat(ui.chatId);
+            }
+        } finally {
+            setRetryingDiscard(false);
+        }
+    };
     const journalFor = (id: string) => ({
         key: keyFor(id),
         get: () => ui.newChatDrafts.get(id),
@@ -587,6 +618,30 @@ export function DraftChat({
                                 </>
                             }
                         />
+                        {pendingDelete && savedDraft && (
+                            <Alert color="warning" className={styles.machineError} role="status">
+                                <AlertTitle>{m.desktop_conversation_retry_deleting_the_draft()}</AlertTitle>
+                                <AlertDescription>{m.desktop_could_not_delete_draft_try_again()}</AlertDescription>
+                                <AlertAction className={styles.machineErrorActions}>
+                                    <Button
+                                        size="sm"
+                                        variant="bordered"
+                                        onPress={() => void handleRetryDiscard()}
+                                        isDisabled={retryingDiscard}
+                                    >
+                                        {m.desktop_conversation_close_draft()}
+                                    </Button>
+                                    <Button
+                                        size="sm"
+                                        variant="bordered"
+                                        onPress={() => ui.newChatDrafts.cancelDiscard(savedDraft.id)}
+                                        isDisabled={retryingDiscard}
+                                    >
+                                        {m.desktop_conversation_keep_draft()}
+                                    </Button>
+                                </AlertAction>
+                            </Alert>
+                        )}
                         <MachineErrorBanner
                             machineName={machineErrorName}
                             folderName={machineErrorFolderName}
@@ -602,4 +657,4 @@ export function DraftChat({
             </div>
         </ChatDropZone>
     );
-}
+});

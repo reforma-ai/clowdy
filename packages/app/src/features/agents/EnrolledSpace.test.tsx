@@ -2,6 +2,7 @@
 import { GridList } from '@clowdy/components/List';
 import { Modal } from '@clowdy/components/Modal';
 import { plainTextToDoc } from '@clowdy/components/RichInput';
+import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { classifyBackendWorkspaceRoute, ROUTES } from '@clowdy/protocol';
 import { runInAction } from 'mobx';
@@ -22,6 +23,7 @@ import { fixtureBackends } from '../backends/fixtureBackends';
 import { newChatDraftKey } from '../chats/composerDrafts';
 import { setFiles } from '../chats/composerFiles';
 import { projectsInfoOf, refreshFolderGit, useFolderGit } from '../openWith';
+import { thisComputerName } from '../remote/remoteView';
 import { buttonNamed, press, type as typeText } from '../remote/testing';
 import { named } from '../settings/accessibleName';
 import { addFolders } from '../settings/projects/projectActions';
@@ -2981,6 +2983,135 @@ describe('Enrolled machines in one Space', () => {
             await renderList();
 
             expect(remoteCards()).toEqual([mainKey, remoteOnlyKey, sharedKey]);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('keeps DraftChat and machine switching usable when the draft target machine goes offline, and closes offline drafts locally', async () => {
+        localStorage.clear();
+        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
+        const daemonId = 'enrolled:team:machine_build';
+        const deleteSpy = vi.spyOn(remoteWrapped, 'deleteAnnotationDraft');
+        const toastErrorSpy = vi.spyOn(toast, 'error');
+        const ObservedScreen = observer(Screen);
+
+        try {
+            await backends.start(bridge).loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await vi.waitFor(() => expect(root.enrolled.has(daemonId)).toBe(true));
+            const remoteBinding = root.projectBindings(FIXTURE_PROJECT_ID).find(b => b.daemonId === daemonId);
+            await remoteBinding?.state?.load();
+
+            const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+            const remoteChatId = [...remoteBinding!.state!.chats.keys()][0]!;
+            act(() => {
+                ui.openDraft([], null, null, null, daemonId);
+            });
+            const draftId = ui.draftId!;
+
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ObservedScreen />
+                    </RootStoreProvider>
+                )
+            );
+
+            // Remote machine goes offline while New chat targets it: DraftChat and machine switcher stay available.
+            await act(async () => root.applyWorkspaceStatus({ daemonId, status: 'offline', error: 'Connection lost' }));
+
+            const machineTrigger = container.querySelector<HTMLButtonElement>(
+                'button[aria-label="Machine: Build box"]'
+            );
+            expect(machineTrigger).not.toBeNull();
+            expect(machineTrigger?.disabled).toBe(false);
+            expect(container.textContent).toContain('Connection lost');
+            expect(
+                container.querySelector(`[contenteditable="true"][aria-label="${m.desktop_conversation_message()}"]`)
+            ).not.toBeNull();
+
+            // Switching to an existing chat on that offline machine still shows the offline screen.
+            await act(async () => ui.openChat(remoteChatId));
+            expect(container.textContent).toContain(m.desktop_conversation_this_remote_machine_is_offline());
+
+            // Switching back to the offline draft and closing it from the sidebar removes it locally with no error toast.
+            await act(async () => ui.openDraft([], null, null, null, daemonId));
+            const close = container.querySelector(
+                `[data-key="@draft:${draftId}"] button[aria-label="${m.desktop_conversation_close_draft()}"]`
+            );
+            expect(close).not.toBeNull();
+            await press(close);
+
+            expect(ui.newChatDrafts.get(draftId)).toBeUndefined();
+            expect(deleteSpy).not.toHaveBeenCalled();
+            expect(toastErrorSpy).not.toHaveBeenCalled();
+
+            // Or switching the offline draft to This Mac unlocks the composer immediately.
+            act(() => {
+                ui.openDraft([], null, null, null, daemonId);
+            });
+            const switchTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="Machine: Build box"]');
+            await press(switchTrigger);
+            const localOption = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(el =>
+                el.textContent?.includes(thisComputerName())
+            );
+            expect(localOption).toBeDefined();
+            await press(localOption);
+            expect(ui.draftDaemonId).toBeNull();
+            expect(container.querySelector('button[aria-label^="Machine: "]')?.textContent).toContain(
+                thisComputerName()
+            );
+        } finally {
+            toastErrorSpy.mockRestore();
+            root.dispose();
+        }
+    });
+
+    it('offers Close draft and Keep draft recovery actions when a draft is stuck deleting', async () => {
+        localStorage.clear();
+        const { root, backends, bridge } = createMultiMachineSetup();
+        const ObservedScreen = observer(Screen);
+
+        try {
+            await backends.start(bridge).loaded;
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+
+            const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+            act(() => {
+                ui.openDraft([]);
+            });
+            const draftId = ui.draftId!;
+            act(() => {
+                ui.newChatDrafts.beginDiscard(draftId);
+            });
+
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ObservedScreen />
+                    </RootStoreProvider>
+                )
+            );
+
+            expect(container.textContent).toContain(m.desktop_conversation_retry_deleting_the_draft());
+            expect(ui.newChatDrafts.get(draftId)?.deleting).toBe(true);
+
+            const keepButton = buttonNamed(container, m.desktop_conversation_keep_draft());
+            expect(keepButton).toBeDefined();
+            await press(keepButton);
+
+            expect(ui.newChatDrafts.get(draftId)?.deleting).toBeUndefined();
+            expect(container.textContent).not.toContain(m.desktop_conversation_retry_deleting_the_draft());
         } finally {
             root.dispose();
         }

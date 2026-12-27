@@ -532,7 +532,14 @@ export function AgentList({
         const projectId = binding.project.id;
         const key = draftKeyOf(draft);
         const draftId = rebindNewChatDraftKey(key, draftScopeProjectId, projectId);
-        if (draftId) return { transport: binding.transport, projectId, key, draftId };
+        if (draftId)
+            return {
+                transport: binding.transport,
+                projectId,
+                key,
+                draftId,
+                connected: binding.status === 'connected',
+            };
     };
     const latestDraftAddress = useRef(draftAddress);
     latestDraftAddress.current = draftAddress;
@@ -1564,8 +1571,7 @@ export function AgentList({
                 data-depth={0}
                 endAffix={
                     <span className={styles.draftActions}>
-                        {address &&
-                        !isDraftSending(draftKey) &&
+                        {!isDraftSending(draftKey) &&
                         !discardingDrafts.has(draft.id) &&
                         canDiscardNewChatDraft(draft) &&
                         isUntouched(draft) &&
@@ -1578,16 +1584,18 @@ export function AgentList({
                                     onPress={async () => {
                                         setDiscardingDrafts(current => new Set(current).add(draft.id));
                                         try {
-                                            if (
-                                                await discardAnnotationDraft(
-                                                    ui.newChatDrafts,
-                                                    address.transport,
-                                                    address.projectId,
-                                                    draft.id,
-                                                    address.key,
-                                                    address.draftId
-                                                )
-                                            ) {
+                                            const closed =
+                                                address && address.connected
+                                                    ? await discardAnnotationDraft(
+                                                          ui.newChatDrafts,
+                                                          address.transport,
+                                                          address.projectId,
+                                                          draft.id,
+                                                          address.key,
+                                                          address.draftId
+                                                      )
+                                                    : ui.newChatDrafts.remove(draft.id);
+                                            if (closed) {
                                                 if (ui.draftId === draft.id && !root.history.backInProject())
                                                     ui.openChat(ui.chatId);
                                             }
