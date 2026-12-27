@@ -9,7 +9,9 @@ import { Close, Message } from '@clowdy/icons/14';
 import { Dock, Plus, Undock } from '@clowdy/icons/16';
 import { useEffect, useRef } from 'react';
 
-import { useProjectState, useRootStore } from '../../stores';
+import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
+import { ProjectProvider, type ProjectState, useProjectState, useRootStore } from '../../stores';
+import { WorkspaceBindingProvider, workspaceBinding } from '../../stores/WorkspaceBinding';
 import { ChatView } from '../chats/ChatView';
 import { useCloseTarget } from '../sidePanel/closeTarget';
 import { closeWithLastTab } from '../sidePanel/closeWithLastTab';
@@ -17,6 +19,14 @@ import { EmptyAsk } from './EmptyAsk';
 import styles from './SideChatsView.module.css';
 import { isSideChat, sideChatsOf } from './sideChatsStore';
 import { startBlankSideChat } from './startSideChat';
+
+import type { Chat } from '@clowdy/protocol';
+import type { DaemonProjectBinding } from '../../stores/RootStore';
+
+interface TabTarget {
+    project: ProjectState;
+    binding?: DaemonProjectBinding;
+}
 
 export function SideChatsView({
     docked,
@@ -31,17 +41,39 @@ export function SideChatsView({
     const root = useRootStore();
     const uiProjectId = typeof root.uiProjectIdFor === 'function' ? root.uiProjectIdFor(project.id) : project.id;
     const store = sideChatsOf(uiProjectId);
-    const chat = store.selected ? project.chats.get(store.selected) : undefined;
-    const closed = [...project.chats.values()].filter(
-        item => isSideChat(item) && item.archivedAt === undefined && !store.tabs.includes(item.id)
-    );
+    const bindings = typeof root.projectBindings === 'function' ? root.projectBindings(uiProjectId) : [];
+    const targets: TabTarget[] = [];
+    for (const binding of bindings) {
+        if (binding.state) targets.push({ project: binding.state, binding });
+    }
+    if (!targets.some(target => target.project === project)) targets.push({ project });
+    const ownerOf = (chatId: string) => targets.find(target => target.project.chats.has(chatId));
+    const selectedTarget = store.selected ? ownerOf(store.selected) : undefined;
+    const chat = store.selected ? selectedTarget?.project.chats.get(store.selected) : undefined;
+    const chatProject = selectedTarget?.project ?? project;
+    const seenClosed = new Set<string>();
+    const closed: Chat[] = [];
+    for (const target of targets) {
+        for (const item of target.project.chats.values()) {
+            if (
+                isSideChat(item) &&
+                item.archivedAt === undefined &&
+                !store.tabs.includes(item.id) &&
+                !seenClosed.has(item.id)
+            ) {
+                seenClosed.add(item.id);
+                closed.push(item);
+            }
+        }
+    }
     const view = useRef<HTMLDivElement>(null);
-    const run = chat?.orchestratorRunId ? project.runs.get(chat.orchestratorRunId) : undefined;
+    const run = chat?.orchestratorRunId ? chatProject.runs.get(chat.orchestratorRunId) : undefined;
     const ui = root.selectedProjectUi;
     const daemonId =
-        chat && typeof root.resolveDaemonId === 'function'
+        selectedTarget?.binding?.daemonId ??
+        (chat && typeof root.resolveDaemonId === 'function'
             ? root.resolveDaemonId({ projectId: chat.projectId, chatId: chat.id })
-            : undefined;
+            : undefined);
     const chatCompletions =
         typeof root.activity.chatCompletionsForDaemon === 'function'
             ? root.activity.chatCompletionsForDaemon(daemonId)
@@ -126,7 +158,7 @@ export function SideChatsView({
                                                     void startBlankSideChat(root, project.id);
                                                     return;
                                                 }
-                                                const item = project.chats.get(String(key));
+                                                const item = ownerOf(String(key))?.project.chats.get(String(key));
                                                 if (item && item.archivedAt === undefined) store.add(item.id);
                                             }}
                                         >
@@ -180,7 +212,7 @@ export function SideChatsView({
                 }
             >
                 {store.tabs.map(id => {
-                    const tab = project.chats.get(id);
+                    const tab = ownerOf(id)?.project.chats.get(id);
                     const label = tab?.title ?? 'Chat';
                     return (
                         <Tab
@@ -199,7 +231,28 @@ export function SideChatsView({
                 })}
             </TabStrip>
             {chat ? (
-                <ChatView key={chat.id} chat={chat} sideChat />
+                selectedTarget?.binding ? (
+                    <ProjectProvider value={selectedTarget.project}>
+                        <WorkspaceBindingProvider
+                            value={workspaceBinding(
+                                root,
+                                uiProjectId,
+                                selectedTarget.binding,
+                                selectedTarget.binding.status !== 'connected'
+                                    ? selectedTarget.binding.daemonId
+                                    : undefined
+                            )}
+                        >
+                            <PlaceTransportProvider value={selectedTarget.binding.transport}>
+                                <ChatView key={chat.id} chat={chat} sideChat />
+                            </PlaceTransportProvider>
+                        </WorkspaceBindingProvider>
+                    </ProjectProvider>
+                ) : (
+                    <ProjectProvider value={chatProject}>
+                        <ChatView key={chat.id} chat={chat} sideChat />
+                    </ProjectProvider>
+                )
             ) : store.pending ? (
                 <PanelLoadingState />
             ) : store.selected ? (

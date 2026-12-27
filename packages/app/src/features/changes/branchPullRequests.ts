@@ -491,9 +491,11 @@ export function branchPullRequestsOf(transport: HistoryTransport): BranchPullReq
 
 export function useBranchPullRequests(
     key: BranchPullRequestKey | undefined,
-    view: GitBranchPullRequestView = 'history'
+    view: GitBranchPullRequestView = 'history',
+    transport?: HistoryTransport
 ): BranchPullRequestFact | undefined {
-    const store = branchPullRequestsOf(usePlaceTransport());
+    const contextTransport = usePlaceTransport();
+    const store = branchPullRequestsOf(transport ?? contextTransport);
     const fact = key && store.of(key, view);
     useEffect(() => (fact ? store.observe(fact.key, view) : undefined), [store, fact, view]);
     return fact;

@@ -24,7 +24,7 @@ export function panelPlaceTarget(
     const requestedUnavailableDaemonId =
         requestedDaemonId && !binding
             ? requestedDaemonId
-            : binding && !binding.isLocal && binding.status !== 'connected'
+            : binding && binding.status !== 'connected'
               ? binding.daemonId
               : undefined;
     const activeProject = binding?.state ?? (requestedUnavailableDaemonId ? undefined : spaceProject);

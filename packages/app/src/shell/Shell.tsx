@@ -16,7 +16,13 @@ import { BrowserPreview } from '../features/browser/BrowserPreview';
 import { openQuickSearch, quickSearchCommands } from '../features/quickSearch';
 import { SettingsDialog } from '../features/settings';
 import { FloatingSideChats } from '../features/sideChats/FloatingSideChats';
-import { SidePanelLayout, SidePanelRail, useSidePanel, useWindowFitsHalf } from '../features/sidePanel';
+import {
+    ActivePlaceProvider,
+    SidePanelLayout,
+    SidePanelRail,
+    useSidePanel,
+    useWindowFitsHalf,
+} from '../features/sidePanel';
 import { railLabels } from '../features/sidePanel/railLabelsPreference';
 import { spaceFolderSetupConnection } from '../features/spaceFolders/SpaceFolders';
 import { SpacePlacement } from '../features/spaceFolders/spacePlacement';
@@ -91,10 +97,12 @@ export const Shell = observer(function Shell() {
                     </SidePanelLayout>
                 </div>
             </div>
-            <SidePanelRail showMascot={!mascotInTitleBand} />
+            <ActivePlaceProvider>
+                <SidePanelRail showMascot={!mascotInTitleBand} />
+                <FloatingSideChats />
+            </ActivePlaceProvider>
             <BrowserLinks />
             <BrowserDownloads />
-            <FloatingSideChats />
             <BrowserPreview />
             <SyncBanner />
             <SpacePlacement />

@@ -5,6 +5,7 @@ import { commitsWords } from '../changes/changesActions';
 import { type ChangesSummary, changesSummary } from '../changes/changesStage';
 import { useGitFacts } from '../changes/useGitFacts';
 import { currentPlace, type Place } from './currentPlace';
+import { panelPlaceTarget } from './infoSelection';
 
 import type { ProjectState, ProjectUi } from '../../stores';
 
@@ -22,12 +23,12 @@ export function useActivePanelPlace(
     resolvePlace: (project: Pick<ProjectState, 'chats' | 'project'>, ui: ProjectUi) => Place = currentPlace
 ) {
     const root = useRootStore();
-    const binding =
-        enabled && root.projectScreenReady ? root.panelPlaceBinding(root.selectedProjectId ?? undefined) : undefined;
-    const project = enabled
-        ? (binding?.state ?? (root.projectScreenReady && !root.backendOnlySelected ? root.selectedProject : undefined))
-        : undefined;
     const ui = enabled && root.selectedProjectId ? root.ui.forProject(root.selectedProjectId) : undefined;
+    const { binding, activeProject } =
+        enabled && root.projectScreenReady
+            ? panelPlaceTarget(root, root.selectedProject, ui)
+            : { binding: undefined, activeProject: undefined };
+    const project = enabled && root.projectScreenReady ? activeProject : undefined;
     const place = project && ui && project.project.folders.length > 0 ? resolvePlace(project, ui) : undefined;
 
     return { root, binding, project, ui, place };
@@ -49,7 +50,8 @@ export function useChangesSummary(enabled = true): RailChanges | undefined {
     const branch = status?.isRepository === true && status.head.kind === 'branch' ? status.head.name : undefined;
     const history = useBranchPullRequests(
         project && place && branch ? { projectId: project.id, folderId: place.folder.id, branch } : undefined,
-        'badge'
+        'badge',
+        binding?.transport
     );
 
     if (!facts) return undefined;
