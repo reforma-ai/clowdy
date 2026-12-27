@@ -87,7 +87,7 @@ function MachineErrorBanner({
                     )}
                     {onRetry && (
                         <Button size="sm" variant="bordered" onPress={onRetry} isDisabled={busy}>
-                            {m.web_try_again()}
+                            {m.desktop_retry()}
                         </Button>
                     )}
                     {onDismiss && (

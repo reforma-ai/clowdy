@@ -99,6 +99,11 @@ export function sortBindingsByDevice<
     });
 }
 
+/** This computer keeps its unlabelled sidebar group on desktop. */
+export function showsDeviceHeader(cloudOnly: boolean | undefined, device: { isLocal: boolean }): boolean {
+    return Boolean(cloudOnly) || !device.isLocal;
+}
+
 export type LoadedProjectBinding = DaemonProjectBinding & { state: ProjectState };
 
 /** Filters loaded non-backend bindings (excluding removed devices) and sorts them by device order. */
@@ -186,18 +191,9 @@ export function collectHiddenFolders({
         return { sections: [], activityTone: undefined, activityLive: false, totalFolders: 0 };
     }
 
-    const primaryId = root.daemons?.primaryId ?? 'local';
-    const fallbackBinding: DaemonProjectBinding = {
-        daemonId: primaryId,
-        isLocal: !root.cloudOnly && root.transport?.isLocal !== false,
-        status: 'connected',
-        transport: root.transport,
-        project: spaceProject.project,
-        state: spaceProject,
-    };
     const loadedBindings = loadedProjectBindings(
         root,
-        bindings && bindings.length > 0 ? bindings : [fallbackBinding],
+        bindings ?? root.projectBindings(spaceProject.id),
         machineChoices
     );
 

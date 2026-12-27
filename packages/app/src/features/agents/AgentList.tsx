@@ -119,7 +119,13 @@ import { BranchPullRequestBadge } from './BranchPullRequestBadge';
 import { ChatIcon, ChatStatus } from './ChatIcon';
 import { ChatListCard } from './ChatListCard';
 import { chatListPreferences } from './chatListPreferences';
-import { chatActivityOf, folderHiddenKeys, loadedProjectBindings, sortBindingsByDevice } from './hiddenFoldersView';
+import {
+    chatActivityOf,
+    folderHiddenKeys,
+    loadedProjectBindings,
+    showsDeviceHeader,
+    sortBindingsByDevice,
+} from './hiddenFoldersView';
 import { openNewChat, startNewChat } from './openNewChat';
 import { openWorktreeWorkspace } from './openWorktreeWorkspace';
 import { ProjectMenu } from './ProjectMenu';
@@ -804,7 +810,6 @@ export function AgentList({
         rowsOf(roots, ownerState).map(row => ({ kind: 'row', row }));
     allArchived.sort((a, b) => b.archivedAt - a.archivedAt);
     for (const list of archivedByCard.values()) list.sort((a, b) => b.archivedAt - a.archivedAt);
-    const showDeviceHeader = (binding: DaemonProjectBinding) => Boolean(root.cloudOnly) || !binding.isLocal;
     const needsSetup = (binding: DaemonProjectBinding, folderId: FolderId) => {
         const info = dataOf(binding.daemonId).info;
         const read = info?.folders.find(folder => folder.folderId === folderId);
@@ -992,7 +997,7 @@ export function AgentList({
             machineName: root.daemonLabel(binding.daemonId),
             status: binding.status,
             ...(binding.error && { error: binding.error }),
-            showHeader: showDeviceHeader(binding),
+            showHeader: showsDeviceHeader(root.cloudOnly, binding),
             entries: bEntries,
             archived: bArchived,
             state: binding.state,

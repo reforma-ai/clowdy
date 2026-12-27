@@ -100,7 +100,7 @@ describe('Enrolled machines in one Space', () => {
         vi.restoreAllMocks();
     });
 
-    function createMultiMachineSetup(opts?: { prelinked?: boolean }) {
+    function createMultiMachineSetup(opts?: { prelinked?: boolean; snapshot?: Partial<RootSnapshot> }) {
         const connection: BackendConnection = {
             id: 'team',
             kind: 'remote',
@@ -165,15 +165,18 @@ describe('Enrolled machines in one Space', () => {
         const remoteWrapped = overrideTransport(remoteTransport, {
             isLocal: false,
             getRootSnapshot: async () =>
-                makeRemoteSnapshot({
-                    id: 'prj_remote',
-                    name: 'Remote Site',
-                    folders: [{ id: 'fld_remote', path: '/home/build/site' }],
-                    taskPrefix: 'REM',
-                    settings: {},
-                    createdAt: 100,
-                    position: 0,
-                }),
+                Object.assign(
+                    makeRemoteSnapshot({
+                        id: 'prj_remote',
+                        name: 'Remote Site',
+                        folders: [{ id: 'fld_remote', path: '/home/build/site' }],
+                        taskPrefix: 'REM',
+                        settings: {},
+                        createdAt: 100,
+                        position: 0,
+                    }),
+                    opts?.snapshot
+                ),
         });
 
         const root = new RootStore(localTransport, {
@@ -598,12 +601,9 @@ describe('Enrolled machines in one Space', () => {
 
     it('uses the draft device worktree start setting', async () => {
         await localTransport.command({ type: 'settings.setWorktreeStart', value: 'base' });
-        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
-        const snapshot = remoteWrapped.getRootSnapshot.bind(remoteWrapped);
-        vi.spyOn(remoteWrapped, 'getRootSnapshot').mockImplementation(async () => ({
-            ...(await snapshot()),
-            worktreeStart: 'checkout',
-        }));
+        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup({
+            snapshot: { worktreeStart: 'checkout' },
+        });
         const repository = await localTransport.getFolderGit(FIXTURE_PROJECT_ID, 'fld_car_rental');
         vi.spyOn(remoteWrapped, 'getFolderGit').mockResolvedValue(repository);
         vi.spyOn(remoteWrapped, 'getGitHead').mockResolvedValue({ branch: 'device-branch' });
@@ -627,6 +627,7 @@ describe('Enrolled machines in one Space', () => {
             .projectBindings(FIXTURE_PROJECT_ID)
             .find(binding => binding.daemonId === daemonId)!
             .state!.load();
+        expect(root.sessionForTransport(remoteWrapped)?.worktreeStart).toBe('checkout');
         act(() => root.projectUi(FIXTURE_PROJECT_ID).openDraft([], null, { mode: 'new' }, null, daemonId));
         const ObservedScreen = observer(Screen);
         try {
@@ -1457,7 +1458,7 @@ describe('Enrolled machines in one Space', () => {
                         choices={[
                             {
                                 daemonId: 'local',
-                                name: 'This computer',
+                                name: thisComputerName(),
                                 isLocal: true,
                                 online: true,
                                 linked: true,
@@ -2295,7 +2296,7 @@ describe('Enrolled machines in one Space', () => {
                 });
                 await press(buttonNamed(editor, m.common_retry()));
             } else {
-                await press(buttonNamed(container, m.web_try_again()));
+                await press(buttonNamed(container, m.desktop_retry()));
                 await vi.waitFor(() => expect(attempts).toBe(2));
             }
             await vi.waitFor(() =>
@@ -2913,7 +2914,7 @@ describe('Enrolled machines in one Space', () => {
 
             // Retry must retry `docs` specifically, not skip because `app` is already cloned
             const tryAgainBtn = [...container.querySelectorAll('button')].find(
-                b => b.textContent === m.web_try_again()
+                b => b.textContent === m.desktop_retry()
             )!;
             await press(tryAgainBtn);
             await vi.waitFor(() =>

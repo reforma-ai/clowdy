@@ -825,7 +825,7 @@ export function Screen() {
                                             onPress={retryMachine}
                                             isDisabled={Boolean(ensuringMachine)}
                                         >
-                                            {root.cloudOnly ? m.web_try_again() : m.desktop_retry()}
+                                            {m.desktop_retry()}
                                         </Button>
                                     )}
                                     {openMachineFolders && (

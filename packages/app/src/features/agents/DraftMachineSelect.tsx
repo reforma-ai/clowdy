@@ -5,7 +5,6 @@ import * as m from '@clowdy/i18n/messages';
 import { Check } from '@clowdy/icons/14';
 
 import { DeviceIcon } from '../backends/DeviceIcon';
-import { thisComputerName } from '../remote/remoteView';
 import { ChipTrigger } from './ChipTrigger';
 
 import type { DaemonMachineChoice } from '../../stores/RootStore';
@@ -19,10 +18,6 @@ export interface DraftMachineSelectProps {
     disabledReason?: string;
     disableRemoteReason?: string;
     onPick: (choice: DaemonMachineChoice) => void;
-}
-
-function choiceLabel(choice: DaemonMachineChoice): string {
-    return choice.isLocal ? thisComputerName() : choice.name;
 }
 
 /**
@@ -44,7 +39,7 @@ export function DraftMachineSelect({
 
     const isEnsuring = Boolean(ensuring || ensuringDaemonId);
     const displayed = (ensuringDaemonId && choices.find(choice => choice.daemonId === ensuringDaemonId)) || selected;
-    const displayedLabel = choiceLabel(displayed);
+    const displayedLabel = displayed.name;
     const trigger = (
         <ChipTrigger
             icon={isEnsuring ? <Spinner size="xxs" aria-hidden="true" /> : <DeviceIcon daemonId={displayed.daemonId} />}
@@ -95,7 +90,7 @@ export function DraftMachineSelect({
                             <MenuItem
                                 key={choice.daemonId}
                                 id={choice.daemonId}
-                                text={choiceLabel(choice)}
+                                text={choice.name}
                                 icon={<DeviceIcon daemonId={choice.daemonId} />}
                                 isDisabled={unavailable}
                                 endAffix={

@@ -19,7 +19,7 @@ import { DeviceIcon } from '../backends/DeviceIcon';
 import { ChatIcon, ChatStatus } from './ChatIcon';
 import { chatListPreferences } from './chatListPreferences';
 import styles from './HiddenFoldersPopover.module.css';
-import { collectHiddenFolders, type HiddenDeviceSection } from './hiddenFoldersView';
+import { collectHiddenFolders, type HiddenDeviceSection, showsDeviceHeader } from './hiddenFoldersView';
 
 const FOLDER_PREFIX = '@hidden-folder:';
 const CHAT_PREFIX = '@hidden-chat:';
@@ -122,8 +122,6 @@ const HiddenFoldersList = observer(function HiddenFoldersList({
     const root = useRootStore();
     const spaceProject = useProjectState();
     const ui = useProjectUi();
-    const showDeviceHeaders =
-        Boolean(root.cloudOnly) || sections.length > 1 || sections.some(section => !section.isLocal);
     const showWorkProgress = chatListPreferences.showWorkProgress;
 
     const folderEntryId = (daemonId: string, folderId: string) =>
@@ -217,7 +215,7 @@ const HiddenFoldersList = observer(function HiddenFoldersList({
                 onAction={key => handleAction(String(key))}
             >
                 {sections.map(section => {
-                    if (!showDeviceHeaders) return renderFolderRows(section);
+                    if (!showsDeviceHeader(root.cloudOnly, section)) return renderFolderRows(section);
                     return (
                         <GridListSection
                             key={`@hidden-device:${section.daemonId}`}

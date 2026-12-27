@@ -582,16 +582,14 @@ export function Composer({
                 : undefined;
     const setupOnSend = !editMode && !discarding && !unresolved && providerSetupLabel !== undefined;
     const openProviderSettings = () => {
-        const isLocalDaemon =
-            binding && (!daemonId || binding.daemonId === daemonId)
-                ? binding.isLocal
-                : daemonId === root.daemons?.primaryId;
-        if (daemonId && !isLocalDaemon) {
-            const devices = root.availableCreateMachines({ ownerOnly: true, preferredDaemonId: daemonId });
-            if (!devices.some(device => device.daemonId === daemonId)) {
-                toast.error({ message: m.desktop_conversation_provider_settings_unavailable_on_this_device() });
-                return;
-            }
+        if (
+            daemonId &&
+            !root
+                .availableCreateMachines({ ownerOnly: true, preferredDaemonId: daemonId })
+                .some(device => device.daemonId === daemonId)
+        ) {
+            toast.error({ message: m.desktop_conversation_provider_settings_unavailable_on_this_device() });
+            return;
         }
         if (daemonId) root.ui.setSettingsDaemonId(daemonId);
         root.ui.openSettings('providers');
