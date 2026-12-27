@@ -2,13 +2,19 @@ import { Chip } from '@clowdy/components/Chip';
 import { Collapsible, CollapsibleTrigger } from '@clowdy/components/Collapsible';
 import { GridListItem } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
-import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
 import { shownRunStatus } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { use, useState } from 'react';
 
-import { WORK_PLAN_STATUS_VIEW } from '../../shared';
+import {
+    RUN_STATUS_VIEW,
+    WORK_PLAN_STATUS_VIEW,
+    WorkProgressPill,
+    WorkProgressTooltip,
+    workPlanProgress,
+    workProgressLabel,
+} from '../../shared';
 import { PriorityMark } from '../tasks/taskPriority';
 import { ComposerBanner, ComposerBannerHeader, ComposerBannerList } from './ComposerBanner';
 import styles from './ComposerBanner.module.css';
@@ -23,54 +29,40 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
     const isPopover = use(ComposerBannerVariantContext) === 'popover';
     const shown = shownRunStatus(run);
     const active = shown === 'running' || shown === 'waiting_background';
-    const completed = plan.steps.filter(step => step.status === 'completed').length;
-    const current = active ? plan.steps.find(step => step.status === 'in_progress') : undefined;
+    const progress = workPlanProgress(plan) ?? { completed: 0, total: plan.steps.length };
+    const { completed, total, currentStep } = progress;
     const title = m.desktop_conversation_work_progress();
-    const summary =
-        completed > 0 && completed === plan.steps.length ? m.desktop_conversation_work_progress_all_set() : title;
+    const summary = completed > 0 && completed === total ? m.desktop_conversation_work_progress_all_set() : title;
+    const tone = shown === 'succeeded' ? 'success' : RUN_STATUS_VIEW[shown].tone;
+    const statusLabel =
+        shown === 'waiting_background'
+            ? m.desktop_conversation_waiting_for_background_work()
+            : RUN_STATUS_VIEW[shown].label;
+    const pillLabel = workProgressLabel(statusLabel, progress, active);
 
-    const segments = (
-        <span
-            className={styles.segments}
-            data-static={isPopover || undefined}
-            role="group"
-            aria-label={m.desktop_conversation_work_progress_completed({
-                completed,
-                total: plan.steps.length,
-            })}
-            onClick={isPopover ? undefined : () => setExpanded(value => !value)}
-        >
-            {plan.steps.map(({ id, title, status }, index) => {
-                const { label, tone } = WORK_PLAN_STATUS_VIEW[status];
-                const statusLabel = label();
-                return (
-                    <Tooltip
-                        key={`${index}-${id ?? title}`}
-                        delay={150}
-                        warmUp
-                        placement="top"
-                        nonInteractiveTrigger
-                        content={
-                            <span className={styles.segmentTip}>
-                                <span>{title}</span>
-                                <Chip shape="pill" tone={tone} className={styles.segmentTipStatus}>
-                                    {statusLabel}
-                                </Chip>
-                            </span>
-                        }
-                    >
-                        <span
-                            className={styles.segmentHit}
-                            role="img"
-                            data-status={status}
-                            aria-label={`${title}, ${statusLabel}`}
-                        >
-                            <span className={styles.segment} aria-hidden />
-                        </span>
-                    </Tooltip>
-                );
-            })}
+    const pill = <WorkProgressPill completed={completed} total={total} tone={tone} live={shown === 'running'} />;
+
+    const indicator = isPopover ? (
+        <span className={styles.workProgressStatic} role="img" aria-label={pillLabel}>
+            {pill}
         </span>
+    ) : (
+        <WorkProgressTooltip
+            label={pillLabel}
+            plan={expanded ? undefined : plan}
+            status={!active ? { label: statusLabel, tone } : undefined}
+            placement="top"
+            nonInteractiveTrigger
+        >
+            <span
+                className={styles.workProgressAction}
+                role="img"
+                aria-label={pillLabel}
+                onClick={() => setExpanded(value => !value)}
+            >
+                {pill}
+            </span>
+        </WorkProgressTooltip>
     );
 
     const list = (
@@ -129,7 +121,7 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
 
     if (isPopover) {
         return (
-            <SummaryGroup title={title} summary={segments} label={title}>
+            <SummaryGroup title={title} summary={indicator} label={title}>
                 <Collapsible as="Fragment" defaultOpen>
                     {list}
                 </Collapsible>
@@ -143,8 +135,8 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
                 {({ state }) => (
                     <>
                         <CollapsibleTrigger asChild>
-                            <ComposerBannerHeader expanded={state.isExpanded} action={segments}>
-                                {current ? (current.activeTitle ?? current.title) : summary}
+                            <ComposerBannerHeader expanded={state.isExpanded} action={indicator}>
+                                {(active && currentStep) || summary}
                             </ComposerBannerHeader>
                         </CollapsibleTrigger>
                         {list}
