@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import { Agent, createServer, type IncomingMessage, request, type ServerResponse } from 'node:http';
 import { connect, type Socket } from 'node:net';
+import { Duplex as Stream } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { setTimeout as wait } from 'node:timers/promises';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -8,6 +9,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { openBrowserProxy } from './browserProxy';
 
 import type { AddressInfo } from 'node:net';
+import type { Duplex } from 'node:stream';
 
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -15,20 +17,23 @@ afterEach(async () => {
 });
 
 /** A site behind the proxy, and a browser that keeps its own connections to the proxy. */
-async function fixture(serve: (req: IncomingMessage, res: ServerResponse) => void) {
+async function fixture(
+    serve: (req: IncomingMessage, res: ServerResponse) => void,
+    reach: (socket: Socket, signal: AbortSignal) => Duplex | Promise<Duplex> = socket => socket
+) {
     const site = createServer(serve);
     site.listen(0, '127.0.0.1');
     await once(site, 'listening');
     cleanup.push(() => new Promise(resolve => site.close(resolve)));
     const upstreams: Socket[] = [];
-    const proxy = await openBrowserProxy(async () => {
+    const proxy = await openBrowserProxy(async (_host, _port, signal) => {
         const socket = connect((site.address() as AddressInfo).port, '127.0.0.1');
         upstreams.push(socket);
-        return socket;
+        return reach(socket, signal);
     });
-    const agent = new Agent({ keepAlive: true });
+    const browser = new Agent({ keepAlive: true });
     cleanup.push(async () => {
-        agent.destroy();
+        browser.destroy();
         await proxy.close();
     });
     const { username, password } = proxy.authenticate({
@@ -39,20 +44,28 @@ async function fixture(serve: (req: IncomingMessage, res: ServerResponse) => voi
         realm: 'clowdy-remote',
     })!;
     const authorization = `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`;
-    const send = async (path: string, { method = 'GET', body = '', host = 'site.test' } = {}) => {
+    const send = async (
+        path: string,
+        { method = 'GET', body = '', host = 'site.test', login = '', agent = browser } = {}
+    ) => {
         const outgoing = request({
             host: '127.0.0.1',
             port: proxy.port,
             method,
             path: `http://${host}${path}`,
-            headers: { host, 'proxy-authorization': authorization, 'content-length': body.length },
+            headers: {
+                host,
+                'proxy-authorization': authorization,
+                'content-length': body.length,
+                ...(login && { authorization: login }),
+            },
             agent,
         });
         outgoing.end(body);
         const [response] = (await once(outgoing, 'response')) as [IncomingMessage];
         return { status: response.statusCode, body: await text(response) };
     };
-    return { proxy, upstreams, send, authorization };
+    return { proxy, upstreams, send, authorization, browser };
 }
 
 it('asks one site for many files over one connection, and each site over its own', async () => {
@@ -89,6 +102,32 @@ it('never repeats a request that may change something, nor one a new connection 
     await send('/first');
     expect((await send('/fails', { method: 'POST', body: 'order' })).status).toBe(502);
     expect(seen).toEqual(['GET /fails', 'GET /first', 'POST /fails']);
+});
+
+it('keeps a login that belongs to a connection with the client that signed in', async () => {
+    const asked = new WeakSet<Socket>();
+    const signedIn = new WeakSet<Socket>();
+    const { send, upstreams, browser } = await fixture((req, res) => {
+        const { authorization } = req.headers;
+        if (authorization === 'NTLM ask') asked.add(req.socket);
+        if (authorization === 'NTLM answer' && asked.has(req.socket)) signedIn.add(req.socket);
+        res.writeHead(signedIn.has(req.socket) ? 200 : 401).end();
+    });
+    const other = new Agent({ keepAlive: true });
+    try {
+        expect((await send('/')).status).toBe(401);
+        expect((await send('/', { login: 'NTLM ask' })).status).toBe(401);
+        expect((await send('/', { login: 'NTLM answer' })).status).toBe(200);
+        expect((await send('/next')).status).toBe(200);
+        expect((await send('/form', { method: 'POST', body: 'a' })).status).toBe(200);
+        expect((await send('/', { agent: other })).status).toBe(401);
+        expect(upstreams[1]!.destroyed).toBe(false);
+        // The login ends with the client.
+        browser.destroy();
+        await vi.waitFor(() => expect(upstreams[1]!.destroyed).toBe(true));
+    } finally {
+        other.destroy();
+    }
 });
 
 it('drops a kept connection when the site speaks out of turn or goes away', async () => {
@@ -135,6 +174,55 @@ it('stops the answer of the site when the browser leaves, and all of them when t
     await open();
     proxy.disable();
     expect(upstreams[1]!.destroyed).toBe(true);
+});
+
+it('gives up on a site that does not answer when the browser leaves', async () => {
+    const waiting: AbortSignal[] = [];
+    const { proxy, authorization } = await fixture(
+        () => {},
+        (_socket, signal) => {
+            waiting.push(signal);
+            return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('left'))));
+        }
+    );
+    const outgoing = request({
+        host: '127.0.0.1',
+        port: proxy.port,
+        path: 'http://site.test/',
+        headers: { host: 'site.test', 'proxy-authorization': authorization },
+    });
+    outgoing.on('error', () => {});
+    outgoing.end();
+    await vi.waitFor(() => expect(waiting).toHaveLength(1));
+    outgoing.destroy();
+    await vi.waitFor(() => expect(waiting[0]!.aborted).toBe(true));
+});
+
+it('closes a stream that is not kept, although the site never closes its side', async () => {
+    const streams: Duplex[] = [];
+    const { send } = await fixture(
+        (_req, res) => res.end('ok'),
+        socket => {
+            // Like a flow of the Cloud tunnel, it is no socket, so nobody closes it but its user.
+            const stream: Duplex = new Stream({
+                read() {},
+                write: (chunk, encoding, done) => socket.write(chunk, encoding, done),
+                final: done => done(),
+                destroy: (error, done) => {
+                    socket.destroy();
+                    done(error);
+                },
+            });
+            socket.on('data', chunk => stream.push(chunk));
+            streams.push(stream);
+            return stream;
+        }
+    );
+    expect(await send('/', { method: 'POST', body: 'x' })).toEqual({ status: 200, body: 'ok' });
+    await vi.waitFor(() => expect(streams[0]!.destroyed).toBe(true));
+    await send('/');
+    await send('/');
+    expect(streams).toHaveLength(2);
 });
 
 it.each(['refused WebSocket', 'connect'])('answers a %s and closes both sides together', async kind => {

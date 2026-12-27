@@ -230,6 +230,7 @@ export interface Transport {
         isLocal?: boolean;
         backendTunnel?: boolean;
         workspaceOperations?: readonly string[];
+        workspaceTurnPinning?: boolean;
     }) => void;
     /** Closes underlying sockets and releases global wake listeners. */
     close?: () => void;

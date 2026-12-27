@@ -72,7 +72,7 @@ export function foundCommands({ rows, query, root, projectId, place, transport }
         const canOpen =
             row.pending === undefined &&
             row.canOpen &&
-            whyNotOpen(projectId, row.server, root.browserSettings?.enabled ?? false, transport) === undefined;
+            whyNotOpen(projectId, row.server, root.ui.hasPanelTab('browser'), transport) === undefined;
         const press = serverPress(row, canOpen);
         const primaryAction = press ?? (row.canShowOutput ? 'output' : undefined);
 

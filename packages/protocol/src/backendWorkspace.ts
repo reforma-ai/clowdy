@@ -28,7 +28,13 @@ import {
 import { HOSTED_BROWSER_STREAM_VERSION } from './hostedBrowserStream';
 import { isSafeRelativePath } from './paths';
 import { SLEEP_MODES } from './power';
-import { REMOTE_BROWSER_CONTROL_OPERATION, REMOTE_BROWSER_CONTROL_PATH } from './remoteBrowserControl';
+import {
+    REMOTE_BROWSER_CONTROL_OPERATION,
+    REMOTE_BROWSER_CONTROL_PATH,
+    REMOTE_BROWSER_TURN_OPERATION,
+    REMOTE_BROWSER_TURN_PATH,
+    remoteBrowserTurnSchema,
+} from './remoteBrowserControl';
 import { serverInputSubmissionSchema } from './servers';
 import { SSH_KEY_TYPES } from './sshKey';
 import { isTerminalSize } from './terminals';
@@ -533,6 +539,15 @@ const OPERATION_SPECS = [
         path: `${P}/browser-target`,
         ownerOnly: true,
         bodySchema: hostedBrowserTargetRequestSchema,
+        maxBodyBytes: 4096,
+    }),
+    defineOp({
+        operation: REMOTE_BROWSER_TURN_OPERATION,
+        method: 'POST',
+        path: REMOTE_BROWSER_TURN_PATH,
+        ownerOnly: true,
+        desktopOnly: true,
+        bodySchema: remoteBrowserTurnSchema,
         maxBodyBytes: 4096,
     }),
     defineOp({

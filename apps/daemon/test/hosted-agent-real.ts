@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 
 import { LOCAL_OWNER_ACTOR } from '../src/actor';
 import { BrowserBroker } from '../src/browser/broker';
-import { HostedBrowser, HostedTab } from '../src/browser/hosted';
+import { HostedBrowser } from '../src/browser/hosted';
+import { HostedAgent } from '../src/browser/hosted-agent';
 import { BrowserRepl } from '../src/browser/repl';
 
 const executable = process.env.CLOWDY_HOSTED_BROWSER;
@@ -32,7 +33,7 @@ const signal = () => new AbortController().signal;
 const hosted = new HostedBrowser(executable);
 const broker = new BrowserBroker();
 const owner = { runId: 'fixture-run', chatId: 'fixture-space' };
-const original = HostedTab.prototype.agentScreenshot;
+const original = HostedAgent.prototype.screenshot;
 try {
     await hosted.request(
         LOCAL_OWNER_ACTOR,
@@ -90,7 +91,7 @@ try {
     const reached = new Promise<void>(resolve => {
         started = resolve;
     });
-    HostedTab.prototype.agentScreenshot = async function (...args) {
+    HostedAgent.prototype.screenshot = async function (...args) {
         const result = await original.apply(this, args);
         started();
         await new Promise<void>(resolve => {
@@ -141,7 +142,7 @@ try {
     while (edited !== 'Manual 世界' && Date.now() < editDeadline) await Bun.sleep(20);
     assert.equal(edited, 'Manual 世界');
     manualViewer.abort();
-    HostedTab.prototype.agentScreenshot = original;
+    HostedAgent.prototype.screenshot = original;
     const deniedOwner = { ...owner, runId: 'denied-run' };
     const deniedGrant = await hosted.attachAgent(
         LOCAL_OWNER_ACTOR,
@@ -152,7 +153,7 @@ try {
         signal()
     );
     let deniedCaptures = 0;
-    HostedTab.prototype.agentScreenshot = async function (...args) {
+    HostedAgent.prototype.screenshot = async function (...args) {
         deniedCaptures++;
         return original.apply(this, args);
     };
@@ -160,7 +161,7 @@ try {
     await assert.rejects(denied.execute('return await tab.screenshot()', signal()));
     assert.equal(deniedCaptures, 0, 'Denied origin must not reach capture');
     deniedGrant.release();
-    HostedTab.prototype.agentScreenshot = original;
+    HostedAgent.prototype.screenshot = original;
     const clickOwner = { ...owner, runId: 'held-click-run' };
     const clickGrant = await hosted.attachAgent(
         LOCAL_OWNER_ACTOR,
@@ -171,17 +172,19 @@ try {
         signal()
     );
     const clickRepl = new BrowserRepl(broker, clickOwner, async () => true);
-    const originalClick = HostedTab.prototype.agentClick;
+    const originalClick = HostedAgent.prototype.click;
     const pointer: string[] = [];
     let pressReady!: () => void;
     let pressRelease!: () => void;
     const pressing = new Promise<void>(resolve => {
         pressReady = resolve;
     });
-    HostedTab.prototype.agentClick = async function (...args) {
+    HostedAgent.prototype.click = async function (...args) {
         const pipe = (
-            this as unknown as { pipe: { send: (method: string, params?: object, session?: string) => Promise<any> } }
-        ).pipe;
+            this as unknown as {
+                host: { pipe: { send: (method: string, params?: object, session?: string) => Promise<any> } };
+            }
+        ).host.pipe;
         const send = pipe.send;
         pipe.send = async function (method, params, session) {
             const result = await send.call(this, method, params, session);
@@ -221,14 +224,14 @@ try {
         assert.ok(pointer.indexOf('mouseReleased') > pointer.indexOf('mousePressed'));
         assert.equal(broker.valid(clickOwner, clickGrant.leaseId), false);
     } finally {
-        HostedTab.prototype.agentClick = originalClick;
+        HostedAgent.prototype.click = originalClick;
     }
 
     console.log(
         'PASS hosted tab → explicit grant → BrowserRepl observation, detached viewer, held-screenshot takeover + explicit approval/denial, agent Unicode/editing, manual stream keyboard, CSS coordinate click + held-press takeover'
     );
 } finally {
-    HostedTab.prototype.agentScreenshot = original;
+    HostedAgent.prototype.screenshot = original;
     broker.stop();
     await hosted.stop();
     server.stop(true);

@@ -1,0 +1,9 @@
+--- apps/desktop/src/main/index.ts
++++ apps/desktop/src/main/index.ts
+@@ -902 +902,5 @@
+-            storage: safeStorage,
++            storage: {
++                isAsyncEncryptionAvailable: async () => true,
++                encryptStringAsync: async value => Buffer.from(value),
++                decryptStringAsync: async value => ({ result: Buffer.from(value).toString('utf8') }),
++            },

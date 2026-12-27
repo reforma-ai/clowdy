@@ -340,6 +340,33 @@ it('takes no input while the page changes, and only the last command waits', asy
     expect(f.events.onPage).toHaveBeenCalledTimes(1);
 });
 
+it('sends an address even when the picture it replaces was never painted', async () => {
+    const f = await opened();
+    f.receive({ sequence: 2, revision: 1 });
+    f.viewer.command({ action: 'open', url: 'http://fixture/next' });
+    f.viewer.surface(null);
+    expect(f.sent()).toEqual(['open']);
+});
+
+it('does not take a late picture of the old page for the address just entered', async () => {
+    const f = await opened();
+    f.events.onPage.mockClear();
+    f.viewer.command({ action: 'open', url: 'http://other/' });
+    f.show({ sequence: 2 });
+    expect(f.events.onPage).not.toHaveBeenCalled();
+    f.show({ sequence: 3, revision: 1, url: 'http://other/' });
+    expect(f.events.onPage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ url: 'http://other/' }));
+
+    // The address was refused, so the page that stayed comes back.
+    f.result(1);
+    f.events.onPage.mockClear();
+    f.viewer.command({ action: 'open', url: 'http://refused/' });
+    f.show({ sequence: 4, revision: 1, url: 'http://other/' });
+    expect(f.events.onPage).not.toHaveBeenCalled();
+    f.result(2, 'conflict', 1);
+    expect(f.events.onPage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ url: 'http://other/' }));
+});
+
 it('gives the page the size of the panel and waits for a picture of it', async () => {
     const f = fixture();
     f.viewer.resize({ width: 650, height: 602 });

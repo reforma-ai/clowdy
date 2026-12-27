@@ -56,10 +56,20 @@ interface ActiveLocalGrant {
     expiresAt: number;
     readonly abort: AbortController;
     timer: ReturnType<typeof setTimeout>;
-    inFlightCheck?: Promise<void>;
-    queuedCheck?: Promise<void>;
+    /** The check on the wire, and when it was sent on the worker's monotonic clock. */
+    inFlight?: { sentAt: number; result: Promise<void> };
+    /** The check that follows it, for callers who came too late to share its answer. */
+    followUp?: Promise<void>;
+    /** When the last check that the relay confirmed was sent. */
+    confirmedAt?: number;
 }
 
+/**
+ * How long one confirmation answers for, from when the question was sent: a late answer tells about the past. One
+ * browser action asks many times on its way through the layers, and each question is a round trip. Between questions
+ * the relay checks its grants periodically and pushes a loss, which ends the lease without waiting for the window.
+ */
+const CONFIRMED_MS = 1_000;
 const MAX_PENDING_RPCS = MAX_EXECUTION_GRANTS_PER_PEER * 2;
 
 function parseRelativeTtlMs(msg: Record<string, unknown>): number | null {
@@ -219,6 +229,7 @@ export class WorkerExecutionGrantClient implements WorkerExecutionGrantChannel {
             return Promise.reject(new Error('Too many pending execution grant checks'));
         }
         const callId = crypto.randomUUID();
+        const sentAt = performance.now();
         return new Promise<void>((resolve, reject) => {
             const timer = setTimeout(() => {
                 const pending = this.pendingChecks.get(callId);
@@ -245,6 +256,7 @@ export class WorkerExecutionGrantClient implements WorkerExecutionGrantChannel {
                     if (verified.ttlMs < currentRemaining) {
                         this.scheduleLocalExpiry(entry, verified.ttlMs);
                     }
+                    entry.confirmedAt = sentAt;
                     resolve();
                 },
                 reject,
@@ -270,9 +282,8 @@ export class WorkerExecutionGrantClient implements WorkerExecutionGrantChannel {
     }
 
     /**
-     * Runs a fresh live `grant-check` against the relay. Callers arriving while a check is already on the
-     * wire coalesce onto a single follow-up check sent after the in-flight check settles, guaranteeing that
-     * every `verify()` observes state at or after its invocation while bounding concurrent RPCs to 1 per grant.
+     * Settles once the relay has confirmed the grant with a check sent within `CONFIRMED_MS`. Callers share the check
+     * on the wire while it is that recent, and later ones share a single check that follows it.
      * Transient RPC timeouts, local pending-RPC saturation, and caller aborts fail only the individual
      * call without destroying an otherwise valid grant; backend denials and expiry permanently revoke it.
      */
@@ -288,30 +299,29 @@ export class WorkerExecutionGrantClient implements WorkerExecutionGrantChannel {
             return Promise.reject(new Error('Execution grant check aborted'));
         }
 
-        let target: Promise<void>;
-        if (!entry.inFlightCheck) {
-            const run = this.dispatchCheckRpc(entry).finally(() => {
-                if (entry.inFlightCheck === run) entry.inFlightCheck = undefined;
-            });
-            entry.inFlightCheck = run;
-            target = run;
-        } else {
-            if (!entry.queuedCheck) {
-                const prior = entry.inFlightCheck;
-                const queued = prior
+        const recent = (sentAt: number | undefined) =>
+            sentAt !== undefined && performance.now() - sentAt < CONFIRMED_MS;
+        if (recent(entry.confirmedAt)) return Promise.resolve();
+        const send = () => {
+            const check = { sentAt: performance.now(), result: this.dispatchCheckRpc(entry) };
+            entry.inFlight = check;
+            const settled = () => {
+                if (entry.inFlight === check) entry.inFlight = undefined;
+            };
+            check.result.then(settled, settled);
+            return check.result;
+        };
+        const { inFlight } = entry;
+        const target = !inFlight
+            ? send()
+            : recent(inFlight.sentAt)
+              ? inFlight.result
+              : (entry.followUp ??= inFlight.result
                     .catch(() => undefined)
                     .then(() => {
-                        if (entry.queuedCheck === queued) entry.queuedCheck = undefined;
-                        const followUp = this.dispatchCheckRpc(entry).finally(() => {
-                            if (entry.inFlightCheck === followUp) entry.inFlightCheck = undefined;
-                        });
-                        entry.inFlightCheck = followUp;
-                        return followUp;
-                    });
-                entry.queuedCheck = queued;
-            }
-            target = entry.queuedCheck;
-        }
+                        entry.followUp = undefined;
+                        return send();
+                    }));
 
         if (!signal) return target;
         return new Promise<void>((resolve, reject) => {

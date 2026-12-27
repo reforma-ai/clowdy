@@ -65,7 +65,9 @@ export class HostedBrowserStream implements AsyncIterableIterator<HostedBrowserF
     #paused = false;
     #wake?: () => void;
     #reading = false;
-    #closed = false;
+    readonly #ended = new AbortController();
+    /** Aborted when the stream closes, for a consumer that is not waiting for a frame. */
+    readonly ended = this.#ended.signal;
     #failure?: Error;
 
     constructor(
@@ -77,7 +79,7 @@ export class HostedBrowserStream implements AsyncIterableIterator<HostedBrowserF
     }
 
     get closed(): boolean {
-        return this.#closed;
+        return this.ended.aborted;
     }
 
     /** Whether the consumer fell behind, so nothing is captured until it reads again. */
@@ -91,7 +93,7 @@ export class HostedBrowserStream implements AsyncIterableIterator<HostedBrowserF
     }
 
     offer(captured: CapturedFrame): void {
-        if (this.#closed || this.#paused) return;
+        if (this.closed || this.#paused) return;
         const now = performance.now();
         if (!this.#latest) this.#unreadSince = now;
         this.#latest = captured;
@@ -107,7 +109,7 @@ export class HostedBrowserStream implements AsyncIterableIterator<HostedBrowserF
     }
 
     async next(): Promise<IteratorResult<HostedBrowserFrame, undefined>> {
-        if (this.#closed) return this.#end();
+        if (this.closed) return this.#end();
         if (this.#reading) throw conflict('The browser stream is already waiting for a frame');
         this.#reading = true;
         this.source.active();
@@ -117,7 +119,7 @@ export class HostedBrowserStream implements AsyncIterableIterator<HostedBrowserF
             this.source.resume();
         }
         try {
-            while (!this.#closed) {
+            while (!this.closed) {
                 const captured = this.#latest;
                 this.#latest = undefined;
                 if (!captured) {
@@ -128,10 +130,10 @@ export class HostedBrowserStream implements AsyncIterableIterator<HostedBrowserF
                 }
                 const frame = await this.source.present(captured);
                 this.source.assertCurrent?.();
-                if (frame && !this.#closed) return { done: false, value: frame };
+                if (frame && !this.closed) return { done: false, value: frame };
             }
         } catch (error) {
-            if (!this.#closed) {
+            if (!this.closed) {
                 this.close();
                 throw error;
             }
@@ -148,7 +150,7 @@ export class HostedBrowserStream implements AsyncIterableIterator<HostedBrowserF
 
     /** Closes the stream with an error for its consumer. */
     fail(error: Error): void {
-        if (this.#closed) return;
+        if (this.closed) return;
         this.#failure = error;
         this.close();
     }
@@ -161,13 +163,13 @@ export class HostedBrowserStream implements AsyncIterableIterator<HostedBrowserF
     }
 
     #admit = (): void => {
-        if (this.#closed) throw unavailable('The browser stream has closed');
+        if (this.closed) throw unavailable('The browser stream has closed');
         this.source.assertCurrent?.();
     };
 
     close = (): void => {
-        if (this.#closed) return;
-        this.#closed = true;
+        if (this.closed) return;
+        this.#ended.abort();
         this.#latest = undefined;
         for (const signal of this.signals) signal.removeEventListener('abort', this.close);
         this.#wake?.();

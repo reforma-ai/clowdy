@@ -17,6 +17,7 @@ if (process.platform === 'win32') {
 
 try {
     daemon = await startDaemon(loadConfig(process.env, process.platform, PROVIDERS), {
+        enableRemoteBrowserControl: true,
         onShutdown: () => process.exit(0),
         sleepBlocker: systemSleepBlocker(),
     });

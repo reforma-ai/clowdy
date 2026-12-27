@@ -143,6 +143,8 @@ export interface BackendWorkspaceBinding {
     status: BackendWorkspaceStatus;
     backendTunnel?: boolean;
     capabilities?: WorkspaceCapabilities;
+    /** This Desktop shell can pin turn launches and their retries at its local proxy. */
+    workspaceTurnPinning?: true;
     /** Single-flight bearer refresh for direct backend-tunneled sessions (Web). */
     refreshToken?: () => Promise<string | null>;
 }

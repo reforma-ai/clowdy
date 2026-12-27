@@ -21,6 +21,7 @@
 
 import { LocaleProvider } from '@clowdy/i18n/react';
 import { clamp, getRandomId } from '@clowdy/lib';
+import { isCompactScreen } from '@clowdy/lib/compactScreen';
 import { makeObservable } from '@clowdy/lib/observers';
 import { action, computed, observable, observableRef, runInAction } from 'mobx';
 import { animate } from 'motion';
@@ -157,6 +158,25 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
     @observable accessor disabled = false;
 
     public isSaved = true;
+    @observable accessor compactScreen = isCompactScreen();
+
+    get isDrawer(): boolean {
+        const options = this.currentOptions;
+        const anchored = options.target && options.target !== options.fromModal?.windowEl;
+
+        return this.compactScreen && options.compact !== 'window' && !anchored;
+    }
+
+    @action
+    setCompactScreen(compact: boolean) {
+        if (this.compactScreen === compact) return;
+        this.compactScreen = compact;
+        this.refreshLayout();
+    }
+
+    private get reducedMotion(): boolean {
+        return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    }
 
     @observable accessor loading = false;
     @observable accessor activeTab: string | null = null;
@@ -306,6 +326,7 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
 
         const options: Partial<Opts> = {
             type,
+            compact: 'drawer',
             handle: isOverlayStyle ? undefined : '[data-modal-title]',
 
             animate: true,
@@ -632,7 +653,7 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
     private skipsWindowPositioning(): boolean {
         const { type, scrollable } = this.currentOptions;
 
-        return type === 'overlay' || scrollable === 'overlay';
+        return this.isDrawer || type === 'overlay' || scrollable === 'overlay';
     }
 
     /**
@@ -1088,12 +1109,13 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
             document.body.classList.add('overflow');
         }
 
-        const shouldAnimate = options.animate && isNew && win;
+        const shouldAnimate = options.animate && (!this.isDrawer || !this.reducedMotion) && isNew && win;
+
+        if (this.isDrawer || !this.skipsWindowPositioning()) this.initResizeObserver();
 
         if (!this.skipsWindowPositioning()) {
             this.updateBounds();
             this.updateStyles();
-            this.initResizeObserver();
             this.syncTargetWatcher();
             this.updatePosition();
         }
@@ -1121,8 +1143,8 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
                 animate(
                     win,
                     {
-                        scale: [0.98, 1],
-                        y: [10, 0],
+                        scale: this.isDrawer ? [1, 1] : [0.98, 1],
+                        y: this.isDrawer ? ['100%', '0%'] : [10, 0],
                     },
                     {
                         duration: MODAL_OPEN_DURATION_S,
@@ -1191,15 +1213,15 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
 
         const win = this.windowEl;
         const overlay = this.overlay;
-        const shouldAnimate = options.animate && win && overlay;
+        const shouldAnimate = options.animate && (!this.isDrawer || !this.reducedMotion) && win && overlay;
 
         if (shouldAnimate) {
             await Promise.all([
                 animate(
                     win,
                     {
-                        scale: 0.98,
-                        y: 10,
+                        scale: this.isDrawer ? 1 : 0.98,
+                        y: this.isDrawer ? '100%' : 10,
                         opacity: 0,
                     },
                     {
@@ -1569,7 +1591,7 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
      */
     initResizeObserver() {
         const onResize = () => {
-            if (this.hidden || this.interactions.isDragging || this.interactions.isResizing) {
+            if (this.hidden || this.isDrawer || this.interactions.isDragging || this.interactions.isResizing) {
                 return;
             }
 

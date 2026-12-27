@@ -1,0 +1,24 @@
+import { BrowserDownloads } from '../features/browser/BrowserDownloads';
+import { BrowserLinks } from '../features/browser/BrowserLinks';
+import { BrowserPreview } from '../features/browser/BrowserPreview';
+import { SettingsDialog } from '../features/settings';
+import { SpacePlacement } from '../features/spaceFolders/spacePlacement';
+import { ChordHud } from '../hotkeys';
+import { FindBar } from './FindBar';
+import { SyncBanner } from './SyncBanner';
+
+/** What is over the page or runs beside it, whichever shell the window has. */
+export function ShellOverlays() {
+    return (
+        <>
+            <BrowserLinks />
+            <BrowserDownloads />
+            <BrowserPreview />
+            <SyncBanner />
+            <SpacePlacement />
+            <ChordHud />
+            <FindBar />
+            <SettingsDialog />
+        </>
+    );
+}

@@ -41,15 +41,10 @@ export interface DeviceRouteProvider {
     open(daemonId: string, signal: AbortSignal): Promise<DeviceBrowserRoute>;
 }
 
-export interface DeviceBrowsersDeps {
+export interface DeviceBrowsersDeps<V extends Views = BrowserViews> {
     routes: DeviceRouteProvider;
     openProfile(proxy: DeviceBrowserRoute['proxy']): Promise<DeviceBrowserProfile>;
-    createViews(
-        window: BrowserWindow,
-        session: Session,
-        daemonId: string,
-        notify: (state: BrowserState) => void
-    ): Views;
+    createViews(window: BrowserWindow, session: Session, daemonId: string, notify: (state: BrowserState) => void): V;
     publish(window: BrowserWindow, target: DeviceBrowserTarget, state: BrowserState): void;
     routeChanged(window: BrowserWindow, target: DeviceBrowserTarget): void;
 }
@@ -61,15 +56,36 @@ interface SavedTab {
     space: string;
 }
 
-interface Live {
+interface Live<V extends Views> {
     controller: AbortController;
     deviceKey: string;
     profile: DeviceBrowserProfile;
-    views: Views;
+    views: V;
+    /** Ends with the route or its owner. */
+    ended: AbortSignal;
+    /** Tells the handles that these views end, before any page of theirs is closed. */
+    retired: AbortController;
+    /** How many handles hold these views, which are then not given up for another device. */
+    holds: number;
+}
+
+/**
+ * One live generation of a device's pages in one window: this route, this profile and these views. It never moves to a later route of the same device, so whoever
+ * holds it after a loss must ask for another. It stays in the main process.
+ */
+export interface DeviceBrowserHandle<V extends Views = BrowserViews> {
+    readonly views: V;
+    /** Aborted before the pages close, whatever ended them. */
+    readonly signal: AbortSignal;
+    /** Whether the route still carries these pages for the account and machine it was opened for. */
+    current(): boolean;
+    /** Whether the window's panel is on these pages of the space, and not on a tab a lost route left behind. */
+    showing(space: string): boolean;
+    release(): void;
 }
 
 /** One device in one window. */
-interface Entry {
+interface Entry<V extends Views> {
     window: BrowserWindow;
     daemonId: string;
     space: string;
@@ -80,8 +96,10 @@ interface Entry {
     opening?: Promise<DeviceBrowserStatus>;
     /** The panel itself waits for `opening`, so it goes on even when no tab does. */
     panelWaits: boolean;
+    /** How many agents wait for `opening`. */
+    agentWaits: number;
     controller?: AbortController;
-    live?: Live;
+    live?: Live<V>;
     /** The tabs of a route that ended, as errors until the person loads one again. */
     saved: SavedTab[];
     /** Per-space selected held error tab; present when that space is viewing a held error tab rather than a live view. */
@@ -94,33 +112,18 @@ interface Entry {
 const LOST_ROUTE_ERROR = 'The connection to this device was lost';
 
 /**
- * Native tabs that browse through another device: one route, one profile and one set of views for each device of a window. Local tabs, the saved session and the agent
- * never see them. A command that names a device or space other than the one on show is refused, so it cannot land in another device's page or in a local one.
+ * Native tabs that browse through another device: one route, one profile and one set of views for each device of a window. Local tabs, the saved session and the agent of
+ * this computer never see them. A command that names a device or space other than the one on show is refused, so it cannot land in another device's page or in a local one.
  */
-export class DeviceBrowsers {
-    readonly #entries = new Set<Entry>();
+export class DeviceBrowsers<V extends Views = BrowserViews> {
+    readonly #entries = new Set<Entry<V>>();
     #shows = 0;
 
-    constructor(private readonly deps: DeviceBrowsersDeps) {}
+    constructor(private readonly deps: DeviceBrowsersDeps<V>) {}
 
     /** The panel shows this device and space. Repeated calls share one route. */
     async open(window: BrowserWindow, target: DeviceBrowserTarget): Promise<DeviceBrowserStatus> {
-        let entry = this.#find(window, target.daemonId);
-        if (!entry) {
-            entry = {
-                window,
-                daemonId: target.daemonId,
-                space: target.space,
-                bounds: null,
-                shownAt: 0,
-                waiting: false,
-                panelWaits: false,
-                saved: [],
-                savedSelection: new Map(),
-                pendingTabs: new Set(),
-            };
-            this.#entries.add(entry);
-        }
+        const entry = this.#entryOf(window, target);
         this.#show(entry, target.space);
         this.#checkSavedIdentity(entry);
         if (entry.live) {
@@ -146,6 +149,73 @@ export class DeviceBrowsers {
             entry.waiting = true;
         }
         return status;
+    }
+
+    /**
+     * The pages of a device for an agent, on a route opened now when there is none. What the panel shows stays as it is, and tabs of a lost route keep their error.
+     */
+    async acquire(
+        window: BrowserWindow,
+        target: DeviceBrowserTarget,
+        signal: AbortSignal
+    ): Promise<DeviceBrowserHandle<V>> {
+        signal.throwIfAborted();
+        const entry = this.#entryOf(window, target);
+        this.#checkSavedIdentity(entry);
+        const cancelled = Promise.withResolvers<never>();
+        const cancel = () => cancelled.reject(signal.reason);
+        signal.addEventListener('abort', cancel, { once: true });
+        entry.agentWaits++;
+        let status: DeviceBrowserStatus;
+        try {
+            status = await Promise.race([this.#ensure(entry), cancelled.promise]);
+        } finally {
+            signal.removeEventListener('abort', cancel);
+            entry.agentWaits--;
+            this.#cancelUnneeded(entry);
+            if (!entry.live && !entry.opening && !entry.shownAt && entry.saved.length === 0)
+                this.#entries.delete(entry);
+        }
+        const handle = this.held(window, target.daemonId);
+        if (!handle)
+            throw new BrowserRouteError(
+                status === 'unsupported' ? 'unsupported' : 'unavailable',
+                'This device has no native browser route'
+            );
+        if (entry.waiting) {
+            // The panel offers to try again: these pages are what it waits for.
+            entry.waiting = false;
+            this.deps.routeChanged(window, { daemonId: entry.daemonId, space: entry.space });
+        }
+        return handle;
+    }
+
+    /** The pages of a device that are live now, or nothing. Opens no route. */
+    held(window: BrowserWindow, daemonId: string): DeviceBrowserHandle<V> | undefined {
+        const entry = this.#find(window, daemonId);
+        const live = entry?.live;
+        if (!entry || !live) return undefined;
+        const current = () =>
+            entry.live === live &&
+            this.#entries.has(entry) &&
+            !live.ended.aborted &&
+            !window.isDestroyed() &&
+            this.deps.routes.deviceKey(daemonId) === live.deviceKey;
+        if (!current()) return undefined;
+        live.holds++;
+        let released = false;
+        return {
+            views: live.views,
+            signal: live.retired.signal,
+            current,
+            showing: space =>
+                current() && this.#shown(window, { daemonId, space }) === entry && !this.#isShowingSaved(entry),
+            release: () => {
+                if (released) return;
+                released = true;
+                live.holds--;
+            },
+        };
     }
 
     async command(window: BrowserWindow, target: DeviceBrowserTarget, command: BrowserCommand): Promise<BrowserState> {
@@ -196,11 +266,11 @@ export class DeviceBrowsers {
         }
     }
 
-    viewsOf(window: BrowserWindow): Views[] {
+    viewsOf(window: BrowserWindow): V[] {
         return this.#liveOf(window).map(entry => entry.live.views);
     }
 
-    allViews(): Views[] {
+    allViews(): V[] {
         return [...this.#entries].flatMap(entry => entry.live?.views ?? []);
     }
 
@@ -217,34 +287,55 @@ export class DeviceBrowsers {
             );
     }
 
-    #find(window: BrowserWindow, daemonId: string): Entry | undefined {
+    #entryOf(window: BrowserWindow, target: DeviceBrowserTarget): Entry<V> {
+        const found = this.#find(window, target.daemonId);
+        if (found) return found;
+        const entry: Entry<V> = {
+            window,
+            daemonId: target.daemonId,
+            space: target.space,
+            bounds: null,
+            shownAt: 0,
+            waiting: false,
+            panelWaits: false,
+            agentWaits: 0,
+            saved: [],
+            savedSelection: new Map(),
+            pendingTabs: new Set(),
+        };
+        this.#entries.add(entry);
+        return entry;
+    }
+
+    #find(window: BrowserWindow, daemonId: string): Entry<V> | undefined {
         return [...this.#entries].find(entry => entry.window === window && entry.daemonId === daemonId);
     }
 
     /** The target's entry, while it is the one the window showed last. */
-    #shown(window: BrowserWindow, { daemonId, space }: DeviceBrowserTarget): Entry | undefined {
+    #shown(window: BrowserWindow, { daemonId, space }: DeviceBrowserTarget): Entry<V> | undefined {
         const entry = this.#find(window, daemonId);
-        if (entry?.space !== space) return undefined;
+        // An entry that only an agent opened was never on show.
+        if (entry?.space !== space || !entry.shownAt) return undefined;
         const newer = [...this.#entries].some(other => other.window === window && other.shownAt > entry.shownAt);
         return newer ? undefined : entry;
     }
 
-    #liveOf(window: BrowserWindow): (Entry & { live: Live })[] {
+    #liveOf(window: BrowserWindow): (Entry<V> & { live: Live<V> })[] {
         return [...this.#entries].filter(
-            (entry): entry is Entry & { live: Live } => entry.window === window && !!entry.live
+            (entry): entry is Entry<V> & { live: Live<V> } => entry.window === window && !!entry.live
         );
     }
 
-    #hasSavedInSpace(entry: Entry, space: string): boolean {
+    #hasSavedInSpace(entry: Entry<V>, space: string): boolean {
         return entry.saved.some(tab => tab.space === space);
     }
 
-    #isShowingSaved(entry: Entry): boolean {
+    #isShowingSaved(entry: Entry<V>): boolean {
         if (!entry.live) return true;
         return entry.savedSelection.has(entry.space);
     }
 
-    #show(entry: Entry, space: string): void {
+    #show(entry: Entry<V>, space: string): void {
         entry.shownAt = ++this.#shows;
         entry.waiting = false;
         this.#hideOthers(entry);
@@ -254,16 +345,16 @@ export class DeviceBrowsers {
         entry.live?.views.execute({ type: 'space', space });
     }
 
-    #hideEntry(entry: Entry): void {
+    #hideEntry(entry: Entry<V>): void {
         entry.bounds = null;
         entry.live?.views.hide();
     }
 
-    #hideOthers(shown: Entry): void {
+    #hideOthers(shown: Entry<V>): void {
         for (const entry of this.#entries) if (entry !== shown && entry.window === shown.window) this.#hideEntry(entry);
     }
 
-    #ensure(entry: Entry): Promise<DeviceBrowserStatus> {
+    #ensure(entry: Entry<V>): Promise<DeviceBrowserStatus> {
         if (entry.live) return Promise.resolve('native');
         if (entry.opening) return entry.opening;
         const opening = this.#start(entry).finally(() => {
@@ -276,13 +367,13 @@ export class DeviceBrowsers {
     }
 
     /** Gives up the route that only closed tabs asked for. What it already made is retired as it arrives, and a later address opens a new one. */
-    #cancelUnneeded(entry: Entry): void {
-        if (!entry.opening || entry.panelWaits || entry.pendingTabs.size > 0) return;
+    #cancelUnneeded(entry: Entry<V>): void {
+        if (!entry.opening || entry.panelWaits || entry.agentWaits > 0 || entry.pendingTabs.size > 0) return;
         entry.opening = undefined;
         entry.controller?.abort();
     }
 
-    async #start(entry: Entry): Promise<DeviceBrowserStatus> {
+    async #start(entry: Entry<V>): Promise<DeviceBrowserStatus> {
         const { daemonId, window } = entry;
         const { routes } = this.deps;
         const state = routes.state(daemonId);
@@ -290,7 +381,7 @@ export class DeviceBrowsers {
         const controller = new AbortController();
         entry.controller = controller;
         let profile: DeviceBrowserProfile | undefined;
-        let views: Views | undefined;
+        let views: V | undefined;
         try {
             const { deviceKey, proxy } = await routes.open(daemonId, controller.signal);
             profile = await this.deps.openProfile(proxy);
@@ -315,7 +406,15 @@ export class DeviceBrowsers {
                 }
             });
             views = created;
-            const live: Live = { controller, deviceKey, profile, views };
+            const live: Live<V> = {
+                controller,
+                deviceKey,
+                profile,
+                views,
+                ended,
+                retired: new AbortController(),
+                holds: 0,
+            };
             if (toRestore.length > 0) {
                 views.restore({
                     tabs: toRestore.map(({ url, title, space }) => ({ url, title, space })),
@@ -346,7 +445,7 @@ export class DeviceBrowsers {
     }
 
     /** Keeps the addresses of a route that ended. Its pages, their profile and the connection behind them are never used again. */
-    #lose(entry: Entry, live: Live): void {
+    #lose(entry: Entry<V>, live: Live<V>): void {
         if (entry.live !== live) return;
         const { tabs, selected } = live.views.snapshot();
         const fromLive = tabs.map(tab => ({
@@ -372,9 +471,10 @@ export class DeviceBrowsers {
     }
 
     /** Stops the route's traffic first; its port is given back once no page or worker can use it. */
-    #end(entry: Entry): void {
+    #end(entry: Entry<V>): void {
         const { live, controller } = entry;
         entry.live = undefined;
+        live?.retired.abort();
         controller?.abort();
         if (!live) return;
         live.controller.abort();
@@ -386,32 +486,35 @@ export class DeviceBrowsers {
         void profile.retire().catch(error => console.warn('[browser] A device profile did not retire:', error));
     }
 
-    #trim(shown: Entry): void {
-        const live = this.#liveOf(shown.window).sort((a, b) => a.shownAt - b.shownAt);
-        for (const entry of live.slice(0, Math.max(0, live.length - MAX_LIVE_DEVICES)))
-            if (entry !== shown) this.#lose(entry, entry.live);
+    /** Keeps the device just opened, the one on show and those an agent works on, even beyond the limit. */
+    #trim(opened: Entry<V>): void {
+        const live = this.#liveOf(opened.window);
+        const unused = live
+            .filter(entry => entry !== opened && entry.live.holds === 0 && this.#shown(entry.window, entry) !== entry)
+            .sort((a, b) => a.shownAt - b.shownAt);
+        for (const entry of unused.slice(0, Math.max(0, live.length - MAX_LIVE_DEVICES))) this.#lose(entry, entry.live);
     }
 
-    #forgetSaved(entry: Entry): void {
+    #forgetSaved(entry: Entry<V>): void {
         entry.saved = [];
         entry.savedSelection = new Map();
         entry.pendingTabs.clear();
         entry.savedKey = undefined;
     }
 
-    #checkSavedIdentity(entry: Entry): void {
+    #checkSavedIdentity(entry: Entry<V>): void {
         if (!entry.live && entry.savedKey && this.deps.routes.deviceKey(entry.daemonId) !== entry.savedKey) {
             this.#forgetSaved(entry);
         }
     }
 
-    #selectedSaved(entry: Entry): SavedTab | undefined {
+    #selectedSaved(entry: Entry<V>): SavedTab | undefined {
         const id = entry.savedSelection.get(entry.space);
         return entry.saved.find(tab => tab.id === id && tab.space === entry.space);
     }
 
     /** Handles commands while `entry.live` exists, preserving any held failed tabs in this space until explicitly acted on. */
-    #commandLive(entry: Entry, command: BrowserCommand): BrowserState {
+    #commandLive(entry: Entry<V>, command: BrowserCommand): BrowserState {
         const live = entry.live!;
         if (!this.#hasSavedInSpace(entry, entry.space)) return live.views.execute(command);
 
@@ -507,7 +610,7 @@ export class DeviceBrowsers {
     }
 
     /** Applies a command to the tabs of a route that ended. True when it asks for a page, which needs a route. */
-    #editSaved(entry: Entry, command: BrowserCommand): boolean {
+    #editSaved(entry: Entry<V>, command: BrowserCommand): boolean {
         const add = (value: string | undefined) => {
             const url = browserUrl(value ?? 'about:blank');
             if (!url) throw new Error('Invalid browser address');
@@ -562,7 +665,7 @@ export class DeviceBrowsers {
         }
     }
 
-    #savedTabStates(entry: Entry) {
+    #savedTabStates(entry: Entry<V>) {
         return entry.saved
             .filter(tab => tab.space === entry.space)
             .map(({ id, url, title }) => {
@@ -579,7 +682,7 @@ export class DeviceBrowsers {
             });
     }
 
-    #mergeState(entry: Entry, liveState: BrowserState): BrowserState {
+    #mergeState(entry: Entry<V>, liveState: BrowserState): BrowserState {
         const savedTabs = this.#savedTabStates(entry);
         if (savedTabs.length === 0) return liveState;
         let selectedSavedId = this.#selectedSaved(entry)?.id;
@@ -596,7 +699,7 @@ export class DeviceBrowsers {
         };
     }
 
-    #state(entry: Entry): BrowserState {
+    #state(entry: Entry<V>): BrowserState {
         if (entry.live) return this.#mergeState(entry, entry.live.views.state());
         this.#checkSavedIdentity(entry);
         const savedTabs = this.#savedTabStates(entry);
@@ -607,7 +710,7 @@ export class DeviceBrowsers {
         };
     }
 
-    #publish(entry: Entry, state = this.#state(entry)): void {
+    #publish(entry: Entry<V>, state = this.#state(entry)): void {
         if (!this.#entries.has(entry) || entry.window.isDestroyed()) return;
         this.deps.publish(entry.window, { daemonId: entry.daemonId, space: entry.space }, state);
     }

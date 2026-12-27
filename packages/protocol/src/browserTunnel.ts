@@ -11,6 +11,8 @@ export const BROWSER_TUNNEL_MAX_DATA_BYTES = 32 * 1024;
 export const BROWSER_TUNNEL_MAX_FRAME_BYTES = BROWSER_TUNNEL_HEADER_BYTES + BROWSER_TUNNEL_MAX_DATA_BYTES;
 /** The most one direction of a flow may have on the way. The sender keeps to less while the link queues. */
 export const BROWSER_TUNNEL_FLOW_WINDOW = 4 * 1024 * 1024;
+/** What a data frame takes of its window besides its bytes, so tiny frames cannot fill the memory of a reader. */
+export const BROWSER_TUNNEL_FRAME_COST = 256;
 /** Uploads of all flows together on the way. The relay cannot slow Desktop down, and closes the socket past 1 MiB. */
 export const BROWSER_TUNNEL_SESSION_UPLOAD_LIMIT = 512 * 1024;
 export const BROWSER_TUNNEL_MAX_FLOWS = 64;

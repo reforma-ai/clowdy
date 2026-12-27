@@ -47,6 +47,7 @@ export default class ModalInteractions {
         }
 
         overlayEl.addEventListener('pointerdown', e => {
+            if (this.#modal.isDrawer) return;
             const target = e.target as HTMLElement;
             const handleElement =
                 options.handle === true
@@ -86,6 +87,7 @@ export default class ModalInteractions {
         }
 
         overlayEl.addEventListener('dblclick', e => {
+            if (this.#modal.isDrawer) return;
             const target = e.target as HTMLElement;
 
             if (!target.closest(RESIZE_HANDLE_SELECTOR)) {
@@ -106,6 +108,7 @@ export default class ModalInteractions {
         });
 
         overlayEl.addEventListener('pointerdown', e => {
+            if (this.#modal.isDrawer) return;
             const target = e.target as HTMLElement;
             const resizeHandle = target.closest(RESIZE_HANDLE_SELECTOR);
 

@@ -22,6 +22,7 @@ import {
     MAX_CONTROL,
     MAX_ENSURE_CONTROL,
     MAX_MACHINE_REQUESTS,
+    MIN_BROWSER_CHUNK,
     WINDOW,
 } from './wire';
 
@@ -34,13 +35,13 @@ export type { SpaceEnsureInput };
 const MAX_QUEUED_MESSAGES = MAX_MACHINE_REQUESTS * (WINDOW / CHUNK + 4);
 const MAX_QUEUED_BYTES =
     MAX_MACHINE_REQUESTS * (WINDOW + 4 * MAX_CONTROL + (WINDOW / CHUNK) * ID_LENGTH) + MAX_ENSURE_CONTROL;
-/** Packets of a page may be this short on average before the relay is behind. */
-const MIN_BROWSER_CHUNK = 4 * 1024;
 
 interface PeerInbox {
     frames: { raw: string | Buffer; bytes: number }[];
     bytes: number;
     running: boolean;
+    /** The most browsers open since the queue was last empty: one that closed leaves its messages in it. */
+    browsers: number;
 }
 
 /**
@@ -95,7 +96,7 @@ export class BackendDaemonTunnel {
             previous.close(1001);
         }
         this.peers.set(peer.data.machineId, peer);
-        this.messages.set(peer, { frames: [], bytes: 0, running: false });
+        this.messages.set(peer, { frames: [], bytes: 0, running: false, browsers: 0 });
         this.send(peer, {
             type: 'bound',
             operations: BACKEND_WORKSPACE_LIVE_OPERATIONS,
@@ -108,9 +109,12 @@ export class BackendDaemonTunnel {
         if (!inbox) return;
         const bytes = Buffer.byteLength(raw);
         const count = inbox.frames.length + (inbox.running ? 1 : 0);
+        // A machine with open browsers may owe their wider windows too, also for one that closes before its messages go.
+        inbox.browsers = Math.max(inbox.browsers, this.requestProxy.openBrowsers(peer));
+        const windows = inbox.browsers * BROWSER_WINDOW;
         if (
-            (count >= MAX_QUEUED_MESSAGES || inbox.bytes + bytes > MAX_QUEUED_BYTES) &&
-            !this.fitsBrowsers(peer, count, inbox.bytes + bytes)
+            count >= MAX_QUEUED_MESSAGES + windows / MIN_BROWSER_CHUNK ||
+            inbox.bytes + bytes > MAX_QUEUED_BYTES + windows
         ) {
             this.close(peer);
             peer.close(1013, 'Workspace message queue full');
@@ -121,18 +125,15 @@ export class BackendDaemonTunnel {
         if (!inbox.running) void this.drainMessages(peer, inbox);
     }
 
-    /** A machine with open browsers may owe their wider windows too. */
-    private fitsBrowsers(peer: TunnelPeer, count: number, bytes: number): boolean {
-        const windows = this.requestProxy.openBrowsers(peer) * BROWSER_WINDOW;
-        return count < MAX_QUEUED_MESSAGES + windows / MIN_BROWSER_CHUNK && bytes <= MAX_QUEUED_BYTES + windows;
-    }
-
     private async drainMessages(peer: TunnelPeer, inbox: PeerInbox): Promise<void> {
         inbox.running = true;
         try {
             while (this.messages.get(peer) === inbox) {
                 const frame = inbox.frames.shift();
-                if (!frame) return;
+                if (!frame) {
+                    inbox.browsers = 0;
+                    return;
+                }
                 await this.handleMessage(peer, frame.raw);
                 inbox.bytes -= frame.bytes;
             }

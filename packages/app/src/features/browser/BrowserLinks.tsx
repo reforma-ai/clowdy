@@ -7,6 +7,9 @@ import { externalBrowserUrl } from '../../bridge/browser';
 import { SYSTEM_LINK_DESTINATIONS } from '../../bridge/linkDestinations';
 import { newChatFromShell } from '../../shell/shellCommands';
 import { useRootStore } from '../../stores';
+import { chatFolder } from '../agents/agentTree';
+import { chatPlace, isSamePlace, panelPlace } from '../sidePanel/currentPlace';
+import { panelPlaceTarget } from '../sidePanel/infoSelection';
 import { browserPreference } from './browserPreference';
 import { browserOf, openOnBoundDevice, otherDeviceOf, tabSpaceOf } from './deviceBrowser';
 import { keepHostedBrowserLinkFor } from './hostedBrowserLinks';
@@ -19,7 +22,7 @@ export function BrowserLinks() {
         const stop = reaction(
             // With the built-in browser off, or no active place open, there is no panel to show a link in: main then sends every link to the system browser.
             () => {
-                if (!root.selectedProjectId || !root.hasActivePlace || !root.browserSettings.enabled)
+                if (!root.selectedProjectId || !root.hasActivePlace || !root.ui.hasPanelTab('browser'))
                     return SYSTEM_LINK_DESTINATIONS;
                 // localhost of another device is not one the system browser of this computer can reach.
                 return otherDeviceOf(root.panelPlaceBinding(root.selectedProjectId))
@@ -34,7 +37,7 @@ export function BrowserLinks() {
         const stopHosted = reaction(
             () => {
                 const uiProjectId = root.selectedProjectId;
-                if (!uiProjectId || !root.browserSettings.enabled) return undefined;
+                if (!uiProjectId || !root.ui.hasPanelTab('browser')) return undefined;
                 const binding = root.panelPlaceBinding(uiProjectId);
                 return binding && otherDeviceOf(binding) && binding.status === 'connected'
                     ? { uiProjectId, daemonId: binding.daemonId, nativeProjectId: binding.project.id }
@@ -69,10 +72,45 @@ export function BrowserLinks() {
             chatId => void browser.setActiveChat?.(chatId),
             { fireImmediately: true }
         );
+        const stopPanelContext = reaction(
+            () => {
+                const uiProjectId = root.selectedProjectId;
+                if (!uiProjectId || !root.hasActivePlace || !root.showsProjectScreen || !root.browserSettings.enabled)
+                    return null;
+                const ui = root.ui.forProject(uiProjectId);
+                const { binding, activeProject } = panelPlaceTarget(root, root.selectedProject, ui);
+                const daemonId = otherDeviceOf(binding);
+                if (!binding || !daemonId || binding.status !== 'connected' || !activeProject) return null;
+                const place = panelPlace(activeProject, ui);
+                if (!place?.folder?.id) return null;
+                const chat = !ui.draft && ui.chatId ? activeProject.chats.get(ui.chatId) : undefined;
+                const chatMatchesPlace =
+                    chat !== undefined &&
+                    isSamePlace(
+                        place,
+                        chatPlace(
+                            activeProject.project.folders,
+                            chat,
+                            chatFolder(activeProject.chats, activeProject.project.folders, chat.id)?.folder
+                        )
+                    );
+                return {
+                    daemonId,
+                    projectId: binding.project.id,
+                    place: {
+                        folderId: place.folder.id,
+                        ...(place.workspace?.id && { workspaceId: place.workspace.id }),
+                    },
+                    ...(chatMatchesPlace && { chatId: chat.id }),
+                };
+            },
+            context => void browser.setPanelContext?.(context)?.catch(() => undefined),
+            { fireImmediately: true, equals: compareStructural }
+        );
         const off = browser.onOpenLink(url => {
             // A link that was on its way when the browser was turned off goes to the system browser, as main now sends the rest.
             const projectId = root.selectedProjectId;
-            if (!root.browserSettings.enabled || !projectId) {
+            if (!root.ui.hasPanelTab('browser') || !projectId) {
                 window.open(url, '_blank', 'noopener');
                 return;
             }
@@ -102,7 +140,7 @@ export function BrowserLinks() {
             const available = () =>
                 uiProjectId === root.selectedProjectId &&
                 request.space === tabSpaceOf(root.panelPlaceBinding(uiProjectId), uiProjectId) &&
-                root.browserSettings.enabled &&
+                root.ui.hasPanelTab('browser') &&
                 root.showsProjectScreen &&
                 root.hasActivePlace &&
                 root.panelPlaceBinding(uiProjectId) !== undefined &&
@@ -134,7 +172,7 @@ export function BrowserLinks() {
         });
         const offControl = browser.onControlRequested?.(chatId => {
             const projectId = root.selectedProjectId;
-            if (!browser.compactPreview && root.browserSettings.enabled && root.hasActivePlace && projectId) {
+            if (!browser.compactPreview && root.ui.hasPanelTab('browser') && root.hasActivePlace && projectId) {
                 const projectUi = root.ui.forProject(projectId);
                 if (!projectUi.draft && projectUi.chatId === chatId) projectUi.openSidePanelTab('browser');
             }
@@ -147,6 +185,8 @@ export function BrowserLinks() {
             document.removeEventListener('pointerdown', interaction, true);
             document.removeEventListener('keydown', interaction, true);
             stopChat();
+            stopPanelContext();
+            void browser.setPanelContext?.(null)?.catch(() => undefined);
             off();
             offControl?.();
             offPageShortcut?.();

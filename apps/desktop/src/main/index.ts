@@ -69,9 +69,11 @@ import { installBrowserPermissions } from './browser/browserPermissions';
 import { popupAction, refreshBrowserPopupLocales } from './browser/browserPopup';
 import { attachBrowserRendererLifecycle } from './browser/browserRendererLifecycle';
 import { BrowserSessionStore } from './browser/browserSessionStore';
+import { DeviceBrowserAgent } from './browser/deviceBrowserAgent';
 import { parseWindowBrowserCommand, registerDeviceBrowserIpc } from './browser/deviceBrowserIpc';
 import { isDeviceBrowserSession, openDeviceBrowserProfile } from './browser/deviceBrowserProfile';
 import { DeviceBrowsers } from './browser/deviceBrowsers';
+import { parseBrowserPanelContext, RemoteBrowserControllers } from './browser/remoteBrowserControllers';
 import { pruneBunCopies, updatesDir } from './bundle';
 import { createClipboardFiles, systemClipboardFilesDeps } from './clipboardFiles';
 import { NativeComputer } from './computer/nativeComputer';
@@ -184,6 +186,7 @@ const closingBrowserWindows = new Set<number>();
 const browsers = new Map<number, BrowserViews>();
 /** Tabs that browse through other devices. Kept apart from `browsers`, which is what the agent, the previews and the saved session read. */
 let deviceBrowsers: DeviceBrowsers | undefined;
+let remoteBrowserControllers: RemoteBrowserControllers | undefined;
 const browserActiveChats = new Map<number, string>();
 const browserInitializations = new Map<number, Promise<BrowserViews>>();
 let browserSessionStore: BrowserSessionStore | undefined;
@@ -603,6 +606,22 @@ function start(): void {
             if (typeof chatId === 'string') browserActiveChats.set(window.id, chatId);
             else browserActiveChats.delete(window.id);
         });
+        ipcMain.handle(IPC_CHANNELS.browserPanelContext, (event, input: unknown) => {
+            if (
+                !event.senderFrame ||
+                event.senderFrame !== event.sender.mainFrame ||
+                !isTrustedUrl(event.senderFrame.url, trustedOrigin)
+            )
+                throw new Error('Untrusted sender');
+            const window = BrowserWindow.fromWebContents(event.sender);
+            if (!window) throw new Error('Browser window unavailable');
+            const parsed = parseBrowserPanelContext(input);
+            if (parsed === undefined) {
+                remoteBrowserControllers?.clearWindow(window.id);
+                throw new Error('Untrusted sender');
+            }
+            remoteBrowserControllers?.setPanelContext(window.id, parsed);
+        });
         ipcMain.handle(IPC_CHANNELS.browserAnnotation, async (event, input: unknown) => {
             if (
                 !event.senderFrame ||
@@ -918,13 +937,41 @@ function start(): void {
                 .filter(window => !window.isDestroyed() && isTrustedUrl(window.webContents.getURL(), trustedOrigin))
                 .forEach(window => window.webContents.send(channel, value));
 
+        const trustedAppWindows = () =>
+            BrowserWindow.getAllWindows().filter(
+                candidate => !candidate.isDestroyed() && isTrustedUrl(candidate.webContents.getURL(), trustedOrigin)
+            );
+        const routedWindowUsable = (window: BrowserWindow) =>
+            !window.isDestroyed() &&
+            isTrustedUrl(window.webContents.getURL(), trustedOrigin) &&
+            !closingBrowserWindows.has(window.id) &&
+            !browserSessionGate?.busy;
+        let routedControllers!: RemoteBrowserControllers;
+        const deviceBrowserAgent = new DeviceBrowserAgent({
+            browsers: routedBrowsers,
+            usable: routedWindowUsable,
+            panel: window => routedControllers.panelOf(window),
+        });
+        routedControllers = new RemoteBrowserControllers({
+            backends,
+            agent: deviceBrowserAgent,
+            windows: trustedAppWindows,
+            usable: routedWindowUsable,
+        });
+        remoteBrowserControllers = routedControllers;
+
         backends.onWorkspaceStatus(event => {
             toAppWindows(BACKEND_CHANNELS.workspaceStatus, event);
             routedBrowsers.routesChanged();
+            routedControllers.sync();
         });
-        app.on('will-quit', () => backends.dispose());
+        app.on('will-quit', () => {
+            routedControllers.dispose();
+            backends.dispose();
+        });
         backends.onChange(connections => {
             toAppWindows(BACKEND_CHANNELS.changed, connections);
+            routedControllers.sync();
         });
         backends.onSignInChange(pending => toAppWindows(BACKEND_CHANNELS.signInChanged, pending));
         const remotePauseFile = path.join(app.getPath('userData'), 'remote-devices-paused');
@@ -933,10 +980,6 @@ function start(): void {
         remote.setPaused(remoteDevicesPaused);
 
         const browserAgent = new BrowserAgent((id, phase) => browserControl.state(id, phase));
-        const trustedAppWindows = () =>
-            BrowserWindow.getAllWindows().filter(
-                candidate => !candidate.isDestroyed() && isTrustedUrl(candidate.webContents.getURL(), trustedOrigin)
-            );
         const nativeComputer = new NativeComputer(undefined, {
             file: path.join(app.getPath('userData'), 'computer-access.json'),
             changed: settings => toAppWindows(COMPUTER_ACCESS_CHANNELS.changed, settings),
@@ -1370,8 +1413,14 @@ function openWindow(): BrowserWindow {
     window.once('closed', () => {
         closingBrowserWindows.delete(window.id);
         deviceBrowsers?.windowClosed(window);
+        remoteBrowserControllers?.clearWindow(window.id);
     });
-    attachBrowserRendererLifecycle(window.webContents, { hide: () => deviceBrowsers?.hide(window) });
+    attachBrowserRendererLifecycle(window.webContents, {
+        hide: () => {
+            deviceBrowsers?.hide(window);
+            remoteBrowserControllers?.clearWindow(window.id);
+        },
+    });
     window.webContents.on('will-prevent-unload', event => {
         setImmediate(() => {
             if (!event.defaultPrevented && !closing && !window.isDestroyed()) {

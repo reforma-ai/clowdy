@@ -1,0 +1,225 @@
+import { Button } from '@clowdy/components/Button';
+import * as m from '@clowdy/i18n/messages';
+import { useAppLocale } from '@clowdy/i18n/react';
+import { Message } from '@clowdy/icons/14';
+import { Settings } from '@clowdy/icons/16';
+import { observer } from 'mobx-react-lite';
+import { createContext, use, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+
+import { SpaceSwitcher } from '../../features/agents/SpaceSwitcher';
+import { spaceSwitcher } from '../../features/agents/spaceSwitcherPreference';
+import { ClientTrustNotice } from '../../features/backends/ClientTrustNotice';
+import { ActivePlaceProvider, PanelTabItems, SidePanelContent, useSidePanel } from '../../features/sidePanel';
+import { PanelIcon } from '../../features/sidePanel/PanelIcon';
+import { ScreenLayoutContext } from '../../shared';
+import { ActivityIndicator } from '../../shared/ActivityIndicator';
+import { RailItem } from '../../shared/RailItem';
+import { useRootStore } from '../../stores';
+import { OrganizationSwitcher } from '../OrganizationSwitcher';
+import { Outlet } from '../Outlet';
+import { SearchButton } from '../SearchButton';
+import { ShellOverlays } from '../ShellOverlays';
+import { useShellServices } from '../useShellServices';
+import styles from './MobileShell.module.css';
+import { type MobileView, useViewSwipe } from './useViewSwipe';
+
+import type { SidebarLayoutProps } from '../../shared';
+
+/** How long a view takes to slide in or out, in milliseconds. The stylesheet has the same number. */
+const SLIDE = 240;
+
+/** Where the left view takes the screen's column. */
+const ColumnSlotContext = createContext<HTMLElement | null>(null);
+
+/** A screen with a column on the left: the page stays here and its column goes to the left view. */
+function MobileScreenLayout({ sidebar, children }: SidebarLayoutProps) {
+    const slot = use(ColumnSlotContext);
+
+    return (
+        <>
+            {slot && createPortal(sidebar, slot)}
+            {children}
+        </>
+    );
+}
+
+/** Whether something that goes away with a slide is still to be drawn: until the slide has ended. */
+function useLinger(active: boolean): boolean {
+    const [lingers, setLingers] = useState(active);
+
+    useEffect(() => {
+        if (active) {
+            setLingers(true);
+            return;
+        }
+
+        const timer = setTimeout(() => setLingers(false), SLIDE);
+        return () => clearTimeout(timer);
+    }, [active]);
+
+    return active || lingers;
+}
+
+/**
+ * The shell of a phone: the list of chats, the chat and the tools are three views side by side, one on show at a time. The window opens on the chat. The list slides in over its left
+ * part and the tools take its whole place; buttons at the top of the chat open them, and so does a swipe with two fingers. The views draw the same screens the wide shell does.
+ */
+export const MobileShell = observer(function MobileShell() {
+    useAppLocale();
+    const root = useRootStore();
+    const { ui } = root;
+    const { available, open, tab } = useSidePanel();
+    const [slot, setSlot] = useState<HTMLElement | null>(null);
+    const track = useRef<HTMLDivElement>(null);
+    const list = useRef<HTMLElement>(null);
+    const ready = root.phase === 'ready';
+    const view: MobileView = ready && ui.chatListOpen ? 'list' : ready && open ? 'tools' : 'chat';
+
+    useShellServices();
+
+    const show = (next: MobileView) => {
+        const projectUi = root.selectedProjectUi;
+
+        if (next !== 'tools') projectUi?.closeSidePanel();
+        ui.setChatListOpen(next === 'list');
+        if (next === 'tools') projectUi?.openSidePanelTab(tab);
+    };
+    const dragging = useViewSwipe(track, {
+        view,
+        has: next => ready && (next !== 'tools' || available),
+        offsetOf: of =>
+            of === 'list' ? (list.current?.offsetWidth ?? 0) : of === 'tools' ? -(track.current?.offsetWidth ?? 0) : 0,
+        onShow: show,
+    });
+    const drawsTools = useLinger(view === 'tools' || dragging) && available;
+
+    return (
+        <div className={styles.shell} data-mobile-shell="">
+            <div ref={track} className={styles.track} data-view={view} data-dragging={dragging || undefined}>
+                <aside
+                    ref={list}
+                    className={styles.list}
+                    aria-label={m.desktop_settings_copy_chats()}
+                    inert={view !== 'list'}
+                >
+                    {ready && (
+                        <header className={styles.listBar}>
+                            <div className={styles.listTools}>
+                                <OrganizationSwitcher />
+                                <span className={styles.space} />
+                                {root.projectScreenReady && root.hasActivePlace && <SearchButton />}
+                                <Button
+                                    variant="filling"
+                                    size="sm"
+                                    iconOnly
+                                    aria-label={m.desktop_settings_command_open_settings()}
+                                    onPress={() => ui.openSettings()}
+                                >
+                                    <Settings aria-hidden />
+                                </Button>
+                            </div>
+                            {spaceSwitcher.mode !== 'selector' && <SpaceSwitcher />}
+                        </header>
+                    )}
+                    <div ref={setSlot} className={styles.slot} />
+                </aside>
+
+                <main className={styles.chat} inert={view !== 'chat'}>
+                    {ready && <ClientTrustNotice />}
+                    <div className={styles.page} data-has-bar={ready || undefined}>
+                        {ready && <ChatBar hasTools={available} onShow={show} />}
+                        <ColumnSlotContext value={slot}>
+                            <ScreenLayoutContext value={MobileScreenLayout}>
+                                <Outlet />
+                            </ScreenLayoutContext>
+                        </ColumnSlotContext>
+                    </div>
+                </main>
+                {view === 'list' && (
+                    <button
+                        type="button"
+                        className={styles.scrim}
+                        aria-label={m.desktop_conversation_chat()}
+                        onClick={() => show('chat')}
+                    />
+                )}
+
+                <section className={styles.tools} aria-label={m.desktop_conversation_tools()} inert={view !== 'tools'}>
+                    {drawsTools && (
+                        <>
+                            <div className={styles.tool}>
+                                <SidePanelContent tab={tab} />
+                            </div>
+                            <nav className={styles.toolBar} aria-label={m.desktop_conversation_tools()}>
+                                <RailItem
+                                    label={m.desktop_conversation_chat()}
+                                    icon={Message}
+                                    size={14}
+                                    current={false}
+                                    onPress={() => show('chat')}
+                                />
+                                <ActivePlaceProvider>
+                                    <PanelTabItems
+                                        current={tab}
+                                        showLabels
+                                        onPress={next => root.selectedProjectUi?.openSidePanelTab(next)}
+                                    />
+                                </ActivePlaceProvider>
+                            </nav>
+                        </>
+                    )}
+                </section>
+            </div>
+            <ShellOverlays />
+        </div>
+    );
+});
+
+/** The two buttons over the top corners of the chat. The title of the conversation is between them. */
+const ChatBar = observer(function ChatBar({
+    hasTools,
+    onShow,
+}: {
+    hasTools: boolean;
+    onShow: (view: MobileView) => void;
+}) {
+    const { activity } = useRootStore();
+    const spaces = activity.status === 'ready' ? activity.spaces : [];
+
+    return (
+        <>
+            <div className={styles.toList}>
+                <Button
+                    variant="filling"
+                    size="sm"
+                    iconOnly
+                    aria-label={m.desktop_settings_copy_chats()}
+                    onPress={() => onShow('list')}
+                >
+                    <PanelIcon state="small" className={styles.listIcon} />
+                </Button>
+                <span className={styles.activity}>
+                    <ActivityIndicator
+                        working={false}
+                        unread={spaces.some(space => space.unread)}
+                        attention={spaces.some(space => space.attention)}
+                    />
+                </span>
+            </div>
+            {hasTools && (
+                <div className={styles.toTools}>
+                    <Button
+                        variant="filling"
+                        size="sm"
+                        iconOnly
+                        aria-label={m.desktop_conversation_tools()}
+                        onPress={() => onShow('tools')}
+                    >
+                        <PanelIcon state="small" />
+                    </Button>
+                </div>
+            )}
+        </>
+    );
+});

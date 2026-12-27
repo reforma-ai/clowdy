@@ -6,6 +6,7 @@ import { Show } from '../../Show';
 import { Spinner } from '../../Spinner';
 import modalStyles from '../styles/Modal.module.css';
 import { ComponentRenderer } from './ComponentRender';
+import { DrawerHandle } from './DrawerHandle';
 import { ModalData } from './ModalData';
 import { ModalResizeHandles } from './ModalResizeHandles';
 import { ModalTitle } from './ModalTitle';
@@ -68,6 +69,7 @@ export const Modal = observer(({ modal, className: classNameProp, style: stylePr
             aria-modal={modal.isModal || undefined}
             aria-labelledby={labelledBy}
             aria-label={ariaLabel}
+            data-modal-drawer={modal.isDrawer || undefined}
             data-modal-window
             data-modal-height={contentSized ? 'content' : undefined}
             data-name={modal.name}
@@ -79,6 +81,8 @@ export const Modal = observer(({ modal, className: classNameProp, style: stylePr
             <Show when={loading}>
                 <Spinner className={modalStyles.loader} />
             </Show>
+
+            <DrawerHandle modal={modal} />
 
             <ModalTitle
                 modal={modal}
@@ -103,7 +107,10 @@ export const Modal = observer(({ modal, className: classNameProp, style: stylePr
                     />
                 )}
             </ModalData>
-            <ModalResizeHandles resizable={options.resizable} handleClassName={modalStyles.resizeHandle} />
+            <ModalResizeHandles
+                resizable={modal.isDrawer ? undefined : options.resizable}
+                handleClassName={modalStyles.resizeHandle}
+            />
         </div>
     );
 });

@@ -879,6 +879,54 @@ describe('Cloud worker execution grant authority (CLO-1031)', () => {
         await expect(grant4.verify()).rejects.toThrow();
     });
 
+    test('counts a confirmation from when it was asked for, and a pushed loss ends it at once', async () => {
+        const { WorkerExecutionGrantClient } = await import('../src/backend/worker/executionGrants');
+        const sent: Record<string, unknown>[] = [];
+        const client = new WorkerExecutionGrantClient('b1', 'm1', true, payload => sent.push(payload) > 0, 5_000);
+        const grantId = crypto.randomUUID();
+        const clientId = 'cli_0123456789abcdef0123456789abcdef';
+        const acquiring = client.acquire(crypto.randomUUID(), 'spc_1');
+        const granted = { ok: true, clientId, ttlMs: 60_000 };
+        client.handleMessage({ type: 'grant-acquire-result', id: sent[0]!.id, grantId, ...granted });
+        const lease = await acquiring;
+        const checks = () => sent.filter(m => m.type === 'grant-check');
+        const confirm = () => client.handleMessage({ type: 'grant-check-result', id: checks().at(-1)!.id, ...granted });
+
+        // The answer to the first check is slow. Callers that come a second later do not take it for theirs: one
+        // check follows it for all of them.
+        const first = lease.verify();
+        await Bun.sleep(1_050);
+        let settled = 0;
+        const late = [lease.verify(), lease.verify()].map(check => check.then(() => settled++));
+        expect(checks()).toHaveLength(1);
+        confirm();
+        await first;
+        await waitFor(() => checks().length === 2, 'one check that follows');
+        expect(settled).toBe(0);
+        confirm();
+        await Promise.all(late);
+        expect(checks()).toHaveLength(2);
+
+        // A late answer with nobody waiting behind it is no answer for the next caller either.
+        await Bun.sleep(1_050);
+        const slow = lease.verify();
+        await Bun.sleep(1_050);
+        confirm();
+        await slow;
+        const next = lease.verify();
+        expect(checks()).toHaveLength(4);
+        confirm();
+        await next;
+
+        // Confirmed just now, and lost all the same.
+        await lease.verify();
+        expect(checks()).toHaveLength(4);
+        client.handleMessage({ type: 'grant-revoke', id: grantId, reason: 'revoked' });
+        expect(lease.signal.aborted).toBe(true);
+        await expect(lease.verify()).rejects.toThrow(/no longer active/);
+        client.closeAll();
+    });
+
     test('handles clock skew via relative TTL, coalesces concurrent verify calls, preserves grant on transient timeout, releases orphan acquires, and aborts on WS close', async () => {
         const { WorkerExecutionGrantClient } = await import('../src/backend/worker/executionGrants');
         const sent: Record<string, unknown>[] = [];
@@ -914,40 +962,31 @@ describe('Cloud worker execution grant authority (CLO-1031)', () => {
         expect(lease.signal.aborted).toBe(false);
         expect(lease.expiresAt).toBeGreaterThan(Date.now() + 30_000);
 
-        // 2. Freshness + coalescing for concurrent verify():
-        //    v1 starts check #1 immediately; v2 and v3 arriving while check #1 is on the wire coalesce onto
-        //    ONE single follow-up check #2 sent after check #1 settles (so v2/v3 never reuse a stale pre-revoke check).
-        const v1 = lease.verify();
-        const v2 = lease.verify();
-        const v3 = lease.verify();
-        const firstChecks = sent.filter(m => m.type === 'grant-check');
-        expect(firstChecks).toHaveLength(1);
-        client.handleMessage({
-            type: 'grant-check-result',
-            id: firstChecks[0]!.id,
-            ok: true,
-            clientId,
-            ttlMs: 55_000,
-            expiresAt: Date.now() - 3_600_000,
-        });
-        await v1;
-        await waitFor(() => sent.filter(m => m.type === 'grant-check').length === 2, 'follow-up fresh check sent');
-        const secondChecks = sent.filter(m => m.type === 'grant-check');
-        expect(secondChecks).toHaveLength(2);
-        client.handleMessage({
-            type: 'grant-check-result',
-            id: secondChecks[1]!.id,
-            ok: true,
-            clientId,
-            ttlMs: 54_000,
-        });
-        await Promise.all([v2, v3]);
+        // 2. One confirmation answers for a second, so that the layers of one browser action share a round trip:
+        //    callers join the check on the wire, a later one is answered by it, and after that second it asks again.
+        const checks = () => sent.filter(m => m.type === 'grant-check');
+        const confirm = (index: number) =>
+            client.handleMessage({
+                type: 'grant-check-result',
+                id: checks().at(index)!.id,
+                ok: true,
+                clientId,
+                ttlMs: 55_000,
+                expiresAt: Date.now() - 3_600_000,
+            });
+        const verifies = [lease.verify(), lease.verify(), lease.verify()];
+        expect(checks()).toHaveLength(1);
+        confirm(0);
+        await Promise.all(verifies);
+        await lease.verify();
+        expect(checks()).toHaveLength(1);
+        await Bun.sleep(1_050);
 
         // 3. Transient RPC timeout on verify() rejects ONLY that call without destroying the grant!
         await expect(lease.verify()).rejects.toThrow(/timed out/);
         expect(lease.signal.aborted).toBe(false);
         const nextVerify = lease.verify();
-        const latestCheck = sent.filter(m => m.type === 'grant-check').at(-1)!;
+        const latestCheck = checks().at(-1)!;
         client.handleMessage({
             type: 'grant-check-result',
             id: latestCheck.id,
@@ -974,6 +1013,7 @@ describe('Cloud worker execution grant authority (CLO-1031)', () => {
         });
         expect(sent.some(m => m.type === 'grant-release' && m.id === lateGrantId)).toBe(true);
 
+        await Bun.sleep(1_050);
         // 5. Socket close aborts live lease and rejects in-flight verify immediately.
         const pendingVerify = lease.verify();
         client.closeAll();

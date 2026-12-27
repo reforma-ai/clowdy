@@ -2,10 +2,15 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { BACKEND_WORKSPACE_LIVE_OPERATIONS, BROWSER_TUNNEL_OPERATION } from '@clowdy/protocol';
+import {
+    BACKEND_WORKSPACE_LIVE_OPERATIONS,
+    BROWSER_TUNNEL_OPERATION,
+    REMOTE_BROWSER_CONTROL_OPERATION,
+} from '@clowdy/protocol';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { CloudBrowserTunnelError } from '../remote/browserCloudProxy';
+import { type CloudBrowserControlClient, CloudBrowserControlError } from '../remote/browserControlCloud';
 import { openSshBrowserProxy } from '../remote/browserSshProxy';
 import { BackendPool } from './client';
 import { BackendSecrets } from './secrets';
@@ -28,6 +33,8 @@ async function fixture(
         sshBrowserRoute?: BackendServiceDeps['sshBrowserRoute'];
         cloudBrowserEnabled?: boolean;
         openCloudBrowserProxy?: BackendServiceDeps['openCloudBrowserProxy'];
+        remoteBrowserControlEnabled?: boolean;
+        openCloudBrowserControl?: BackendServiceDeps['openCloudBrowserControl'];
         workspaceOperations?: readonly string[] | ((machineId: string) => readonly string[] | undefined);
     } = {}
 ) {
@@ -160,6 +167,8 @@ async function fixture(
         sshBrowserRoute: options.sshBrowserRoute,
         cloudBrowserEnabled: options.cloudBrowserEnabled,
         openCloudBrowserProxy: options.openCloudBrowserProxy,
+        remoteBrowserControlEnabled: options.remoteBrowserControlEnabled,
+        openCloudBrowserControl: options.openCloudBrowserControl,
         daemon: async () => async () => ({ status: 200, body: { memberships: [] } }),
     });
     const connection = await service.addRemote({ name: 'Fixture', url, token });
@@ -1094,4 +1103,107 @@ it('clears cached Cloud advertisement when a workspace reconnects to a legacy re
 
     f.service.setRemoteWorkspacesPaused(true);
     expect(f.service.browserRouteState(f.daemonId)).toBe('unsupported');
+});
+
+it('keeps remote browser controller opt-in by default and binds it to the verified saved account and workspace generation when enabled', async () => {
+    const disabled = await fixture({ workspaceOperations: BACKEND_WORKSPACE_LIVE_OPERATIONS });
+    const disabledTarget = { connectionId: disabled.selection.connectionId, machineId: 'machine' };
+    const { daemonId: disabledDaemonId } = await disabled.service.ensureWorkspace(disabledTarget);
+    expect(disabled.service.remoteBrowserControlTargets()).toEqual([]);
+    await expect(
+        disabled.service.openRemoteBrowserControl(
+            disabledDaemonId,
+            { execute: async () => ({ url: 'https://example.test/', title: '', generation: 0 }) },
+            new AbortController().signal
+        )
+    ).rejects.toMatchObject({ reason: 'unsupported' });
+
+    const openedClients: Array<{
+        url: string;
+        token: string;
+        machineId: string;
+        lifetime: AbortSignal;
+        closed: boolean;
+    }> = [];
+    let ops: readonly string[] = BACKEND_WORKSPACE_LIVE_OPERATIONS;
+    const enabled = await fixture({
+        remoteBrowserControlEnabled: true,
+        workspaceOperations: () => ops,
+        openCloudBrowserControl: async (options, lifetime) => {
+            const abort = new AbortController();
+            const record = {
+                url: options.url,
+                token: options.token,
+                machineId: options.machineId,
+                lifetime,
+                closed: false,
+            };
+            openedClients.push(record);
+            const close = () => {
+                record.closed = true;
+                if (!abort.signal.aborted) abort.abort();
+            };
+            lifetime.addEventListener('abort', close, { once: true });
+            return {
+                signal: abort.signal,
+                get closed() {
+                    return record.closed;
+                },
+                state: () => true,
+                close,
+            } as unknown as CloudBrowserControlClient;
+        },
+    });
+    const enabledTarget = { connectionId: enabled.selection.connectionId, machineId: 'machine' };
+    const { daemonId } = await enabled.service.ensureWorkspace(enabledTarget);
+
+    const targets = enabled.service.remoteBrowserControlTargets();
+    expect(targets).toHaveLength(1);
+    expect(targets[0]!.daemonId).toBe(daemonId);
+
+    const handle = await enabled.service.openRemoteBrowserControl(
+        daemonId,
+        { execute: async () => ({ url: 'https://example.test/', title: '', generation: 0 }) },
+        new AbortController().signal
+    );
+    expect(openedClients).toHaveLength(1);
+    expect(openedClients[0]).toMatchObject({ machineId: 'machine', token: 'fixture_credential_1234567890' });
+    expect(handle.client.closed).toBe(false);
+
+    // Pausing or revoking the workspace immediately aborts the controller lifetime and closes the client.
+    enabled.service.setRemoteWorkspacesPaused(true);
+    expect(handle.connected.aborted).toBe(true);
+    expect(handle.client.closed).toBe(true);
+    expect(enabled.service.remoteBrowserControlTargets()).toEqual([]);
+
+    // Reconnecting without remote-browser-control advertised refuses opening fail-closed.
+    ops = BACKEND_WORKSPACE_LIVE_OPERATIONS.filter(op => op !== REMOTE_BROWSER_CONTROL_OPERATION);
+    enabled.service.setRemoteWorkspacesPaused(false);
+    await enabled.service.ensureWorkspace(enabledTarget);
+    expect(enabled.service.remoteBrowserControlTargets()).toEqual([]);
+    await expect(
+        enabled.service.openRemoteBrowserControl(
+            daemonId,
+            { execute: async () => ({ url: 'https://example.test/', title: '', generation: 0 }) },
+            new AbortController().signal
+        )
+    ).rejects.toMatchObject({ reason: 'unsupported' });
+
+    // 403 rejection from relay maps to unsupported.
+    const rejected = await fixture({
+        remoteBrowserControlEnabled: true,
+        workspaceOperations: BACKEND_WORKSPACE_LIVE_OPERATIONS,
+        openCloudBrowserControl: async () => {
+            throw new CloudBrowserControlError('Rejected', 403);
+        },
+    });
+    const rejTarget = { connectionId: rejected.selection.connectionId, machineId: 'machine' };
+    const { daemonId: rejDaemonId } = await rejected.service.ensureWorkspace(rejTarget);
+    await expect(
+        rejected.service.openRemoteBrowserControl(
+            rejDaemonId,
+            { execute: async () => ({ url: 'https://example.test/', title: '', generation: 0 }) },
+            new AbortController().signal
+        )
+    ).rejects.toMatchObject({ reason: 'unsupported' });
 });

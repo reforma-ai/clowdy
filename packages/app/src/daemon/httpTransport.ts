@@ -5,6 +5,7 @@ import {
     INTERACTIVE_SOCKET_PATH,
     MAX_INTERACTIVE_TIMEOUT_MS,
     ROUTES,
+    remoteBrowserTurnOf,
 } from '@clowdy/protocol';
 
 import { type ChannelConfig, resolveChannelConfig } from './channelConfig';
@@ -164,6 +165,8 @@ import type { TerminalStream, TerminalStreamHandlers } from './terminalStream';
 export interface HttpTransportOptions {
     channel?: ChannelConfig;
     workspaceOperations?: readonly string[];
+    /** True only when main's WorkspaceConnection supports HTTP turn pinning and `x-clowdy-turn-attempt`. */
+    workspaceTurnPinning?: boolean;
     /** Base URL of the daemon, e.g. `http://127.0.0.1:4310`. */
     url: string;
     token: string;
@@ -189,6 +192,8 @@ const FORGE_TIMEOUT_MS = 180_000;
 const ENVELOPE_BYTES = 4096;
 const COMMAND_ATTEMPTS = 3;
 const COMMAND_RETRY_MS = 500;
+/** Internal desktop-proxy retry counter consumed exclusively by main's WorkspaceConnection. */
+const DESKTOP_PROXY_TURN_ATTEMPT_HEADER = 'x-clowdy-turn-attempt';
 /** A slow response may still complete: this timer only informs, it never aborts or retries it. */
 export const COMMUNICATION_DELAY_MS = 10_000;
 
@@ -379,6 +384,7 @@ export class HttpTransport implements Transport {
     #token: string;
     #headers: Record<string, string>;
     #channel: ChannelConfig;
+    #workspaceTurnPinning: boolean;
     readonly #refreshToken?: () => Promise<string | null>;
     #inflightRefresh?: Promise<string | null>;
     readonly #fetch: FetchRequest;
@@ -409,6 +415,7 @@ export class HttpTransport implements Transport {
         token,
         channel,
         workspaceOperations,
+        workspaceTurnPinning = false,
         isLocal = true,
         backendTunnel = false,
         refreshToken,
@@ -419,6 +426,7 @@ export class HttpTransport implements Transport {
         this.#base = url.replace(/\/+$/, '');
         this.#basePath = basePathOf(this.#base);
         this.#token = token;
+        this.#workspaceTurnPinning = workspaceTurnPinning;
         this.#channel = resolveChannelConfig({ channel, isLocal, backendTunnel });
         if (workspaceOperations)
             this.#channel = {
@@ -773,12 +781,14 @@ export class HttpTransport implements Transport {
         isLocal,
         backendTunnel,
         workspaceOperations,
+        workspaceTurnPinning,
     }: {
         url: string;
         token: string;
         isLocal?: boolean;
         backendTunnel?: boolean;
         workspaceOperations?: readonly string[];
+        workspaceTurnPinning?: boolean;
     }): void {
         this.#hostedGeneration++;
         for (const reference of this.#hosted) reference.deref()?.invalidate();
@@ -786,6 +796,7 @@ export class HttpTransport implements Transport {
         this.#base = url.replace(/\/+$/, '');
         this.#basePath = basePathOf(this.#base);
         this.#token = token;
+        if (workspaceTurnPinning !== undefined) this.#workspaceTurnPinning = workspaceTurnPinning;
         if (isLocal !== undefined || backendTunnel !== undefined)
             this.#channel = resolveChannelConfig({
                 isLocal: isLocal ?? this.isLocal,
@@ -1963,8 +1974,22 @@ export class HttpTransport implements Transport {
 
             try {
                 // Linked Space creation needs fresh per-request Space authorization on HTTP (the interactive socket holds the grants from when it opened).
-                const httpOnly = command.type === 'project.add' && command.backend !== undefined;
-                const { status, body: result } = await this.#answer('POST', ROUTES.commands, { body, httpOnly });
+                // Current desktop-proxy bindings advertise workspaceTurnPinning so main's WorkspaceConnection can pin SSH vs Cloud and attach any turn reservation.
+                const isDesktopProxyTurn =
+                    this.#channel.kind === 'desktop-proxy' &&
+                    this.#workspaceTurnPinning &&
+                    remoteBrowserTurnOf(body) !== undefined;
+                const httpOnly =
+                    (command.type === 'project.add' && command.backend !== undefined) || isDesktopProxyTurn;
+                const headers =
+                    isDesktopProxyTurn && attempt > 1
+                        ? { ...this.#headers, [DESKTOP_PROXY_TURN_ATTEMPT_HEADER]: String(attempt) }
+                        : undefined;
+                const { status, body: result } = await this.#answer('POST', ROUTES.commands, {
+                    body,
+                    httpOnly,
+                    ...(headers && { headers }),
+                });
 
                 const errorRecord =
                     result && typeof result === 'object' && 'error' in result && typeof result.error === 'object'

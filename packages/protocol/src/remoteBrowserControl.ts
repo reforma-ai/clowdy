@@ -15,6 +15,10 @@ export const REMOTE_BROWSER_CONTROL_SUBPROTOCOL = 'clowdy.browser-control.v1';
 export const REMOTE_BROWSER_CONTROL_OPERATION = 'remote-browser-control';
 export const REMOTE_BROWSER_CONTROL_PATH = '/v1/browser/remote-control';
 export const REMOTE_BROWSER_CONTROL_REST = 'browser/remote-control';
+export const REMOTE_BROWSER_TURN_OPERATION = 'remote-browser-turn';
+export const REMOTE_BROWSER_TURN_PATH = '/v1/browser/remote-turn';
+export const REMOTE_BROWSER_TURN_REST = 'browser/remote-turn';
+export const REMOTE_BROWSER_TURN_HEADER = 'x-clowdy-remote-browser-admission';
 
 /** Largest JSON text frame the worker may send to Desktop (`action`, `end`, `activity`). */
 export const REMOTE_BROWSER_CONTROL_MAX_REQUEST_BYTES = 128 * 1024;
@@ -43,6 +47,34 @@ export const remoteBrowserPlaceSchema = z
     })
     .strict();
 export type RemoteBrowserPlace = z.infer<typeof remoteBrowserPlaceSchema>;
+
+const turnId = z
+    .string()
+    .min(1)
+    .max(200)
+    .regex(/^[A-Za-z0-9_-]+$/);
+const turnKey = { requestId: turnId, chatId: turnId };
+
+/** The Cloud request identifies a direct command without carrying chat content or attachments. */
+export const remoteBrowserTurnSchema = z.discriminatedUnion('type', [
+    z.strictObject({ ...turnKey, type: z.literal('chat.send') }),
+    z.strictObject({ ...turnKey, type: z.literal('chat.edit'), itemId: turnId }),
+    z.strictObject({ ...turnKey, type: z.literal('chat.sendQueued'), itemId: turnId }),
+]);
+export type RemoteBrowserTurn = z.infer<typeof remoteBrowserTurnSchema>;
+export const remoteBrowserTurnReplySchema = z.strictObject({ admissionId: z.uuid() });
+
+export function remoteBrowserTurnOf(command: unknown): RemoteBrowserTurn | undefined {
+    if (!command || typeof command !== 'object') return;
+    const { type, requestId, chatId, itemId } = command as Record<string, unknown>;
+    const parsed = remoteBrowserTurnSchema.safeParse({
+        type,
+        requestId,
+        chatId,
+        ...(type !== 'chat.send' && { itemId }),
+    });
+    return parsed.success ? parsed.data : undefined;
+}
 
 /** Canonical comparison key for binding one lease to `(spaceId, place.folderId, place.workspaceId)`. */
 export function remoteBrowserPlaceKey(spaceId: string, place: RemoteBrowserPlace): string {

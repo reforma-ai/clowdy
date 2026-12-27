@@ -24,6 +24,8 @@ import type { Services } from '../../commands/context';
 const ACK_TIMEOUT_MS = 15_000;
 /** A page can paint 60 times a second, which costs the device and the link more than a viewer notices. */
 const FRAME_INTERVAL_MS = 1000 / 30;
+/** What the user asks of the page itself. It does not count on the input before it, so a refusal of that leaves it be. */
+const PAGE_COMMANDS: ReadonlySet<string> = new Set(['open', 'back', 'forward', 'reload', 'viewport']);
 const OUTPUT_LIMIT =
     FRAME_WINDOW_BYTES +
     HOSTED_BROWSER_STREAM_MAX_PACKET_BYTES +
@@ -31,7 +33,7 @@ const OUTPUT_LIMIT =
 
 type Control = Extract<HostedBrowserStreamClientMessage, { type: 'control' }>;
 type EndReason = 'invalid' | 'timeout' | 'unavailable';
-type Stream = Pick<HostedBrowserStream, 'next' | 'control' | 'close'>;
+type Stream = Pick<HostedBrowserStream, 'next' | 'control' | 'close' | 'ended'>;
 
 /**
  * Entry point for the distinct, negotiated hosted-browser-stream operation. The relay owns generation, enrollment
@@ -105,6 +107,10 @@ class HostedBrowserViewer {
         );
         signal.addEventListener('abort', this.#abort, { once: true });
         if (signal.aborted) this.#close();
+        // A full window waits for the viewer, which may never answer.
+        const ended = () => this.#close(signal.aborted ? undefined : 'unavailable');
+        stream.ended.addEventListener('abort', ended, { once: true, signal: this.#closing.signal });
+        if (stream.ended.aborted) ended();
     }
 
     get #closed(): boolean {
@@ -220,7 +226,12 @@ class HostedBrowserViewer {
             const current = control.inputEpoch === this.#inputEpoch;
             if (current) this.#inputEpoch++;
             void this.#run(control, () => current);
-        } else this.#line = this.#line.then(() => this.#run(control, () => control.inputEpoch === this.#inputEpoch));
+            return;
+        }
+        const command = PAGE_COMMANDS.has(control.action.action);
+        this.#line = this.#line.then(() =>
+            this.#run(control, () => command || control.inputEpoch === this.#inputEpoch)
+        );
     }
 
     /** Only the tab knows its page, so it is what refuses input for an earlier one. */

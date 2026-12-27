@@ -86,6 +86,7 @@ export class DaemonRegistry {
                     token: binding.token,
                     isLocal: false,
                     workspaceOperations: binding.capabilities?.operations,
+                    ...(binding.workspaceTurnPinning && { workspaceTurnPinning: true }),
                     ...(binding.backendTunnel && { backendTunnel: true }),
                     ...(binding.refreshToken && { refreshToken: binding.refreshToken }),
                 }));
@@ -205,6 +206,7 @@ export class DaemonRegistry {
                 url: binding.url,
                 token: binding.token,
                 workspaceOperations: binding.capabilities?.operations,
+                ...(binding.workspaceTurnPinning && { workspaceTurnPinning: true }),
             });
         const entry: DaemonEntry = {
             daemonId: resolvedDaemonId,

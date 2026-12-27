@@ -5,6 +5,7 @@ import type { BrowserBroker } from '../browser/broker';
 import type { HostedBrowser } from '../browser/hosted';
 import type { HostedExecutions } from '../browser/hostedExecution';
 import type { HostedBrowserTargets } from '../browser/hostedTargets';
+import type { RemoteBrowserTurns } from '../browser/remoteBrowserTurns';
 import type { HostedBrowserSetupService } from '../browser/setup';
 import type { Config } from '../config';
 import type { AgentRegistry } from '../engine/acp/registry';
@@ -61,6 +62,9 @@ export interface Services {
     actor?: ActorContext;
     browser: BrowserBroker;
     hostedExecutions?: HostedExecutions;
+    remoteBrowserTurns?: RemoteBrowserTurns;
+    /** Request-scoped authority for the exact direct command that presented a Cloud reservation. */
+    stageDirectBrowserTurn?: (runId: string) => void;
     hostedBrowser?: HostedBrowser;
     hostedBrowserTargets?: HostedBrowserTargets;
     hostedBrowserSetup?: HostedBrowserSetupService;

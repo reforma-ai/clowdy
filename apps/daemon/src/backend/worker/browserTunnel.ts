@@ -1,4 +1,8 @@
-import { BROWSER_TUNNEL_MAX_FRAME_BYTES, BrowserTunnelErrorCode } from '@clowdy/protocol';
+import {
+    BROWSER_TUNNEL_MAX_FRAME_BYTES,
+    BROWSER_TUNNEL_SESSION_UPLOAD_LIMIT,
+    BrowserTunnelErrorCode,
+} from '@clowdy/protocol';
 import { BrowserTunnelError, BrowserTunnelMux } from '@clowdy/protocol/browserTunnelMux';
 
 import { tunnelFrame, tunnelFrames } from '../workspace/socket';
@@ -9,6 +13,8 @@ import type { WorkerStore } from './store';
 
 /** What waits for the relay here waits in turn. After it leaves, it waits in line, so little may leave early. */
 const OUTPUT_BUFFER = 64 * 1024;
+/** Every flow may have a request on the way past the limit that Desktop keeps to. */
+const UPLOAD_LIMIT = 4 * BROWSER_TUNNEL_SESSION_UPLOAD_LIMIT;
 /** Short frames the link did not ask for. Only a peer that sends and never reads can get there. */
 const MAX_UNREAD_OUTPUT = 1024 * 1024;
 /** For a destination that got the whole request and does not read it. */
@@ -26,10 +32,23 @@ export function openBrowserTunnel(
     const egress = new BrowserEgress(workerStore, options);
     let output!: ReadableStreamDefaultController<Uint8Array>;
     let closed = false;
+    /** Frames for the next message to the relay. It does work for each message, so short frames travel together. */
+    let frames: Uint8Array[] = [];
+    let waiting = 0;
+    let wanted = false;
+    const flush = () => {
+        if (!waiting) return;
+        const message = Buffer.concat(frames, waiting);
+        frames = [];
+        waiting = 0;
+        wanted = false;
+        output.enqueue(message);
+    };
     const close = () => {
         if (closed) return;
-        closed = true;
         mux.close();
+        closed = true;
+        flush();
         output.close();
     };
 
@@ -62,25 +81,37 @@ export function openBrowserTunnel(
     const mux = new BrowserTunnelMux(
         {
             send: frame => {
-                output.enqueue(tunnelFrame(frame));
-                if ((output.desiredSize ?? 0) < -MAX_UNREAD_OUTPUT) close();
+                const packet = tunnelFrame(frame);
+                if (wanted && !waiting) queueMicrotask(() => wanted && !closed && flush());
+                frames.push(packet);
+                waiting += packet.length;
+                if (waiting > MAX_UNREAD_OUTPUT) close();
             },
-            ready: () => (output.desiredSize ?? 0) > 0,
+            ready: () => waiting < OUTPUT_BUFFER,
         },
-        { accept: (flow, host, port) => void serve(flow, host, port), violation: close, maxFlows: options.maxFlows }
+        {
+            accept: (flow, host, port) => void serve(flow, host, port),
+            violation: close,
+            maxFlows: options.maxFlows,
+            receiveLimit: UPLOAD_LIMIT,
+        }
     );
     const stream = new ReadableStream<Uint8Array>(
         {
             start: controller => {
                 output = controller;
             },
-            pull: () => mux.drain(),
+            pull: () => {
+                wanted = true;
+                flush();
+                mux.drain();
+            },
             cancel: () => {
                 closed = true;
                 mux.close();
             },
         },
-        { highWaterMark: OUTPUT_BUFFER, size: chunk => chunk?.length ?? 0 }
+        { highWaterMark: 0 }
     );
     signal.addEventListener('abort', close, { once: true });
 

@@ -1,8 +1,13 @@
 import { createServer, type Server } from 'node:http';
 import {
+    BACKEND_WORKSPACE_BASE_OPERATIONS,
     MAX_BACKEND_WORKSPACE_JSON_BYTES,
     MAX_BACKEND_WORKSPACE_WRITE_BYTES,
     PROTOCOL_VERSION,
+    REMOTE_BROWSER_CONTROL_OPERATION,
+    REMOTE_BROWSER_TURN_HEADER,
+    REMOTE_BROWSER_TURN_OPERATION,
+    REMOTE_BROWSER_TURN_PATH,
     WORKSPACE_CONTRACT_REVISION,
 } from '@clowdy/protocol';
 import { HOSTED_BROWSER_STREAM_SUBPROTOCOL } from '@clowdy/protocol/hostedBrowserStream';
@@ -1598,4 +1603,837 @@ it('queues a follow-up direct probe when refreshDirect() runs while revalidation
         },
         { timeout: 2000 }
     );
+});
+
+describe('direct SSH remote browser turn admission', () => {
+    const ADMISSION_1 = '11111111-1111-4111-8111-111111111111';
+    const ADMISSION_2 = '22222222-2222-4222-8222-222222222222';
+    const ADMISSION_3 = '33333333-3333-4333-8333-333333333333';
+    const FORGED_ADMISSION = '99999999-9999-4999-8999-999999999999';
+    const OLDER_OPS = [...BACKEND_WORKSPACE_BASE_OPERATIONS, 'interactive', 'workspace-command'] as const;
+    const TURN_OPS = [...OLDER_OPS, REMOTE_BROWSER_TURN_OPERATION] as const;
+
+    async function readJson(req: import('node:http').IncomingMessage): Promise<unknown> {
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(Buffer.from(chunk));
+        return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    }
+
+    async function startSshDaemon(
+        token: string,
+        onCommand?: (
+            req: import('node:http').IncomingMessage,
+            res: import('node:http').ServerResponse,
+            body: Record<string, unknown>
+        ) => boolean | void
+    ) {
+        const received: Array<{
+            body: Record<string, unknown>;
+            admission: string | undefined;
+            attemptHeader: string | undefined;
+        }> = [];
+        const server: Server = createServer(async (req, res) => {
+            if (req.headers.authorization !== `Bearer ${token}`) {
+                res.writeHead(401).end();
+                return;
+            }
+            if (req.url === '/v1/health') {
+                res.writeHead(200, { 'content-type': 'application/json' }).end(
+                    JSON.stringify({
+                        ok: true,
+                        protocol: PROTOCOL_VERSION,
+                        machineId: 'machine',
+                        backendId: 'backend',
+                    })
+                );
+                return;
+            }
+            if (req.url === '/v1/backend-worker') {
+                res.writeHead(200, { 'content-type': 'application/json' }).end(
+                    JSON.stringify({ memberships: [{ backendId: 'backend', machineId: 'machine' }] })
+                );
+                return;
+            }
+            if (req.url === '/v1/commands' && req.method === 'POST') {
+                const body = (await readJson(req)) as Record<string, unknown>;
+                const rawHeader = req.headers[REMOTE_BROWSER_TURN_HEADER];
+                const admission = typeof rawHeader === 'string' ? rawHeader : undefined;
+                const rawAttempt = req.headers['x-clowdy-turn-attempt'];
+                const attemptHeader = typeof rawAttempt === 'string' ? rawAttempt : undefined;
+                received.push({ body, admission, attemptHeader });
+                if (onCommand?.(req, res, body) === true) return;
+                res.writeHead(200, { 'content-type': 'application/json' }).end(
+                    JSON.stringify({ ok: true, requestId: body.requestId, via: 'ssh', admission: admission ?? null })
+                );
+                return;
+            }
+            res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ via: 'ssh', token }));
+        });
+        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+        const { port } = server.address() as { port: number };
+        const close = async () => {
+            server.closeAllConnections();
+            await new Promise<void>(resolve => server.close(() => resolve()));
+        };
+        cleanup.push(close);
+        return { address: { url: `http://127.0.0.1:${port}`, token }, received, close };
+    }
+
+    async function startTurnFixture(
+        options: {
+            operations?: readonly string[];
+            reserve?: (
+                body: unknown,
+                req: import('node:http').IncomingMessage,
+                res: import('node:http').ServerResponse
+            ) => void | Promise<void>;
+            resolveDirect?: WorkspaceConnectionOptions['resolveDirect'];
+            remoteBrowserTurnTimeoutMs?: number;
+            pinnedTurnTtlMs?: number;
+            commandBodyReadTimeoutMs?: number;
+            maxPendingCommandReads?: number;
+            status?: WorkspaceConnectionOptions['status'];
+            initialCloudOffline?: boolean;
+        } = {}
+    ) {
+        let cloudOffline = options.initialCloudOffline ?? false;
+        let operations = options.operations;
+        const reservations: unknown[] = [];
+        const cloudCommands: Array<{ body: Record<string, unknown>; admission: string | undefined }> = [];
+        const cloudServer: Server = createServer(async (req, res) => {
+            if (req.headers.authorization !== 'Bearer cloud-tok') {
+                res.writeHead(401).end();
+                return;
+            }
+            if (cloudOffline) {
+                res.writeHead(502).end();
+                return;
+            }
+            if (req.url === '/v1/machines/machine/daemon/v1/health') {
+                res.writeHead(200, { 'content-type': 'application/json' }).end(
+                    JSON.stringify({
+                        ok: true,
+                        workspace: operations ? { revision: WORKSPACE_CONTRACT_REVISION, operations } : undefined,
+                    })
+                );
+                return;
+            }
+            if (req.url === `/v1/machines/machine/daemon${REMOTE_BROWSER_TURN_PATH}` && req.method === 'POST') {
+                const body = await readJson(req);
+                reservations.push(body);
+                if (options.reserve) {
+                    await options.reserve(body, req, res);
+                    return;
+                }
+                res.writeHead(200, { 'content-type': 'application/json' }).end(
+                    JSON.stringify({ admissionId: ADMISSION_1 })
+                );
+                return;
+            }
+            if (req.url === '/v1/machines/machine/daemon/v1/commands' && req.method === 'POST') {
+                const body = (await readJson(req)) as Record<string, unknown>;
+                const rawHeader = req.headers[REMOTE_BROWSER_TURN_HEADER];
+                const admission = typeof rawHeader === 'string' ? rawHeader : undefined;
+                cloudCommands.push({ body, admission });
+                res.writeHead(200, { 'content-type': 'application/json' }).end(
+                    JSON.stringify({ ok: true, requestId: body.requestId, via: 'cloud' })
+                );
+                return;
+            }
+            res.writeHead(200, { 'content-type': 'application/json' }).end('{"via":"cloud"}');
+        });
+        await new Promise<void>(resolve => cloudServer.listen(0, '127.0.0.1', resolve));
+        cleanup.push(async () => {
+            cloudServer.closeAllConnections();
+            await new Promise<void>(resolve => cloudServer.close(() => resolve()));
+        });
+        const { port } = cloudServer.address() as { port: number };
+        const connection = new WorkspaceConnection({
+            selection: { connectionId: 'connection', backendId: 'backend', userId: 'user', machineId: 'machine' },
+            resolve: async () => ({ url: `http://127.0.0.1:${port}`, token: 'cloud-tok' }),
+            resolveDirect: options.resolveDirect,
+            remoteBrowserTurnTimeoutMs: options.remoteBrowserTurnTimeoutMs,
+            pinnedTurnTtlMs: options.pinnedTurnTtlMs,
+            commandBodyReadTimeoutMs: options.commandBodyReadTimeoutMs,
+            maxPendingCommandReads: options.maxPendingCommandReads,
+            status: options.status,
+        });
+        cleanup.push(() => connection.stop());
+        await connection.start();
+        const local = connection.address!;
+        const postCommand = (body: unknown, extraHeaders: Record<string, string> = {}) =>
+            fetch(`${local.url}/v1/commands`, {
+                method: 'POST',
+                headers: {
+                    authorization: `Bearer ${local.token}`,
+                    origin: 'app://clowdy',
+                    'content-type': 'application/json',
+                    ...extraHeaders,
+                },
+                body: JSON.stringify(body),
+            });
+        return {
+            connection,
+            local,
+            reservations,
+            cloudCommands,
+            postCommand,
+            setCloudOffline: (value: boolean) => {
+                cloudOffline = value;
+            },
+            setOperations: (next: readonly string[] | undefined) => {
+                operations = next;
+            },
+        };
+    }
+
+    it('reserves only turn metadata via Cloud, keeps full command bodies on SSH, and ignores renderer-supplied headers or direct reservation calls', async () => {
+        const ssh = await startSshDaemon('ssh-tok-1');
+        const ids = [ADMISSION_1, ADMISSION_2, ADMISSION_3];
+        let nextId = 0;
+        const f = await startTurnFixture({
+            operations: TURN_OPS,
+            resolveDirect: () => ssh.address,
+            reserve: (_body, _req, res) => {
+                res.writeHead(200, { 'content-type': 'application/json' }).end(
+                    JSON.stringify({ admissionId: ids[nextId++] })
+                );
+            },
+        });
+
+        const sendCmd = {
+            type: 'chat.send',
+            requestId: 'req_send_1',
+            chatId: 'cht_1',
+            text: 'secret prompt body that must stay on SSH',
+            attachmentIds: ['att_secret_1'],
+        };
+        const editCmd = {
+            type: 'chat.edit',
+            requestId: 'req_edit_1',
+            chatId: 'cht_1',
+            itemId: 'itm_1',
+            text: 'secret edit body',
+        };
+        const queuedCmd = {
+            type: 'chat.sendQueued',
+            requestId: 'req_queued_1',
+            chatId: 'cht_1',
+            itemId: 'itm_2',
+        };
+        const renameCmd = {
+            type: 'chat.rename',
+            requestId: 'req_rename_1',
+            chatId: 'cht_1',
+            title: 'Plain rename',
+        };
+
+        // Renderer-supplied admission header is rejected before reservation or dispatch.
+        const forged = { [REMOTE_BROWSER_TURN_HEADER]: FORGED_ADMISSION };
+        expect((await f.postCommand(sendCmd, forged)).status).toBe(400);
+        expect((await f.postCommand(renameCmd, forged)).status).toBe(400);
+        expect(f.reservations).toEqual([]);
+        expect(ssh.received).toEqual([]);
+
+        expect(await (await f.postCommand(sendCmd)).json()).toEqual({
+            ok: true,
+            requestId: 'req_send_1',
+            via: 'ssh',
+            admission: ADMISSION_1,
+        });
+        expect(await (await f.postCommand(editCmd)).json()).toEqual({
+            ok: true,
+            requestId: 'req_edit_1',
+            via: 'ssh',
+            admission: ADMISSION_2,
+        });
+        expect(await (await f.postCommand(queuedCmd)).json()).toEqual({
+            ok: true,
+            requestId: 'req_queued_1',
+            via: 'ssh',
+            admission: ADMISSION_3,
+        });
+        expect(await (await f.postCommand(renameCmd)).json()).toEqual({
+            ok: true,
+            requestId: 'req_rename_1',
+            via: 'ssh',
+            admission: null,
+        });
+
+        // Cloud received ONLY turn metadata for the three launch commands, zero body/attachments, and zero /v1/commands.
+        expect(f.cloudCommands).toEqual([]);
+        expect(f.reservations).toEqual([
+            { type: 'chat.send', requestId: 'req_send_1', chatId: 'cht_1' },
+            { type: 'chat.edit', requestId: 'req_edit_1', chatId: 'cht_1', itemId: 'itm_1' },
+            { type: 'chat.sendQueued', requestId: 'req_queued_1', chatId: 'cht_1', itemId: 'itm_2' },
+        ]);
+        expect(ssh.received).toEqual([
+            { body: sendCmd, admission: ADMISSION_1, attemptHeader: undefined },
+            { body: editCmd, admission: ADMISSION_2, attemptHeader: undefined },
+            { body: queuedCmd, admission: ADMISSION_3, attemptHeader: undefined },
+            { body: renameCmd, admission: undefined, attemptHeader: undefined },
+        ]);
+
+        // Renderer cannot call REMOTE_BROWSER_TURN_PATH directly or preflight REMOTE_BROWSER_TURN_HEADER.
+        const directReserve = await fetch(`${f.local.url}${REMOTE_BROWSER_TURN_PATH}`, {
+            method: 'POST',
+            headers: {
+                authorization: `Bearer ${f.local.token}`,
+                origin: 'app://clowdy',
+                'content-type': 'application/json',
+            },
+            body: JSON.stringify({ type: 'chat.send', requestId: 'req_direct', chatId: 'cht_1' }),
+        });
+        expect(directReserve.status).toBe(400);
+        const preflightHeader = await fetch(`${f.local.url}/v1/commands`, {
+            method: 'OPTIONS',
+            headers: {
+                origin: 'app://clowdy',
+                'access-control-request-method': 'POST',
+                'access-control-request-headers': `authorization, content-type, ${REMOTE_BROWSER_TURN_HEADER}`,
+            },
+        });
+        expect(preflightHeader.status).toBe(403);
+        const preflightRoute = await fetch(`${f.local.url}${REMOTE_BROWSER_TURN_PATH}`, {
+            method: 'OPTIONS',
+            headers: {
+                origin: 'app://clowdy',
+                'access-control-request-method': 'POST',
+                'access-control-request-headers': 'authorization, content-type',
+            },
+        });
+        expect(preflightRoute.status).toBe(403);
+    });
+
+    it('omits reservation and authority header for Cloud-only, older peers, reservation refusals, bad replies, and timeouts', async () => {
+        // 1. Cloud-only (no direct SSH): rejects forged admission header, omits reservation/header, and keeps retries on Cloud even if SSH later appears.
+        let lateDirect: { url: string; token: string } | undefined;
+        const sshLate = await startSshDaemon('ssh-late');
+        const cloudOnly = await startTurnFixture({
+            operations: TURN_OPS,
+            resolveDirect: () => lateDirect,
+        });
+        const cloudCmd = { type: 'chat.send', requestId: 'req_cloud_1', chatId: 'cht_1', text: 'via cloud' };
+        expect((await cloudOnly.postCommand(cloudCmd, { [REMOTE_BROWSER_TURN_HEADER]: FORGED_ADMISSION })).status).toBe(
+            400
+        );
+        expect(await (await cloudOnly.postCommand(cloudCmd)).json()).toEqual({
+            ok: true,
+            requestId: 'req_cloud_1',
+            via: 'cloud',
+        });
+        lateDirect = sshLate.address;
+        cloudOnly.connection.refreshDirect();
+        await vi.waitFor(async () => {
+            const snap = await fetch(`${cloudOnly.local.url}/v1/snapshot`, {
+                headers: { authorization: `Bearer ${cloudOnly.local.token}`, origin: 'app://clowdy' },
+            });
+            expect(await snap.json()).toEqual({ via: 'ssh', token: 'ssh-late' });
+        });
+        // Retry of req_cloud_1 stays pinned to Cloud rather than switching to the newly available SSH route.
+        expect(await (await cloudOnly.postCommand(cloudCmd)).json()).toEqual({
+            ok: true,
+            requestId: 'req_cloud_1',
+            via: 'cloud',
+        });
+        expect(cloudOnly.reservations).toEqual([]);
+        expect(sshLate.received).toEqual([]);
+        expect(cloudOnly.cloudCommands).toEqual([
+            { body: cloudCmd, admission: undefined },
+            { body: cloudCmd, admission: undefined },
+        ]);
+
+        // 2. Older Cloud peer (does not advertise REMOTE_BROWSER_TURN_OPERATION): ordinary SSH, zero reservation calls.
+        const sshOlder = await startSshDaemon('ssh-older');
+        const olderPeer = await startTurnFixture({
+            operations: OLDER_OPS,
+            resolveDirect: () => sshOlder.address,
+        });
+        const olderCmd = { type: 'chat.send', requestId: 'req_older_1', chatId: 'cht_1', text: 'older cloud' };
+        expect((await olderPeer.postCommand(olderCmd, { [REMOTE_BROWSER_TURN_HEADER]: FORGED_ADMISSION })).status).toBe(
+            400
+        );
+        expect(await (await olderPeer.postCommand(olderCmd)).json()).toEqual({
+            ok: true,
+            requestId: 'req_older_1',
+            via: 'ssh',
+            admission: null,
+        });
+        expect(olderPeer.reservations).toEqual([]);
+        expect(sshOlder.received).toEqual([{ body: olderCmd, admission: undefined, attemptHeader: undefined }]);
+
+        // 3. Reservation refusal (403), malformed reply, and timeout all fall through to ordinary SSH without header.
+        const sshRefusal = await startSshDaemon('ssh-refusal');
+        let mode: 'refuse' | 'malformed' | 'timeout' = 'refuse';
+        const refusing = await startTurnFixture({
+            operations: TURN_OPS,
+            resolveDirect: () => sshRefusal.address,
+            remoteBrowserTurnTimeoutMs: 60,
+            reserve: (_body, _req, res) => {
+                if (mode === 'refuse') {
+                    res.writeHead(403, { 'content-type': 'application/json' }).end('{"error":"forbidden"}');
+                } else if (mode === 'malformed') {
+                    res.writeHead(200, { 'content-type': 'application/json' }).end(
+                        JSON.stringify({ admissionId: 'not-a-uuid' })
+                    );
+                }
+                // mode === 'timeout': intentionally never respond so deadline expires
+            },
+        });
+        for (const [nextMode, requestId] of [
+            ['refuse', 'req_refuse'],
+            ['malformed', 'req_malformed'],
+            ['timeout', 'req_timeout'],
+        ] as const) {
+            mode = nextMode;
+            const res = await refusing.postCommand({
+                type: 'chat.send',
+                requestId,
+                chatId: 'cht_1',
+                text: nextMode,
+            });
+            expect(await res.json()).toEqual({ ok: true, requestId, via: 'ssh', admission: null });
+        }
+        expect(refusing.reservations).toHaveLength(3);
+        expect(sshRefusal.received.map(r => r.admission)).toEqual([undefined, undefined, undefined]);
+    });
+
+    it('deduplicates concurrent duplicates, rejects conflicting metadata, and reuses the pinned SSH connection and token across lost-response retries', async () => {
+        let dropFirst = true;
+        const ssh = await startSshDaemon('ssh-retry', (_req, res, body) => {
+            if (body.requestId === 'req_lost' && dropFirst) {
+                dropFirst = false;
+                res.socket?.destroy();
+                return true;
+            }
+            return false;
+        });
+
+        let releaseReserve!: () => void;
+        const reserveGate = new Promise<void>(resolve => {
+            releaseReserve = resolve;
+        });
+        let reserveEntered!: () => void;
+        const reserveStarted = new Promise<void>(resolve => {
+            reserveEntered = resolve;
+        });
+
+        const f = await startTurnFixture({
+            operations: TURN_OPS,
+            resolveDirect: () => ssh.address,
+            reserve: async (body, _req, res) => {
+                const reqId = (body as { requestId?: string }).requestId;
+                if (reqId === 'req_dup') {
+                    reserveEntered();
+                    await reserveGate;
+                    res.writeHead(200, { 'content-type': 'application/json' }).end(
+                        JSON.stringify({ admissionId: ADMISSION_1 })
+                    );
+                    return;
+                }
+                res.writeHead(200, { 'content-type': 'application/json' }).end(
+                    JSON.stringify({ admissionId: ADMISSION_2 })
+                );
+            },
+        });
+
+        // Concurrent duplicates share one Cloud reservation and one admission token; conflicting turn metadata returns 409.
+        const dupCmd = { type: 'chat.send', requestId: 'req_dup', chatId: 'cht_1', text: 'dup' };
+        const firstDup = f.postCommand(dupCmd);
+        await reserveStarted;
+        const secondDup = f.postCommand(dupCmd);
+        const conflictDup = await f.postCommand({
+            type: 'chat.send',
+            requestId: 'req_dup',
+            chatId: 'cht_other',
+            text: 'conflict',
+        });
+        expect(conflictDup.status).toBe(409);
+        releaseReserve();
+        expect(await (await firstDup).json()).toEqual({
+            ok: true,
+            requestId: 'req_dup',
+            via: 'ssh',
+            admission: ADMISSION_1,
+        });
+        expect(await (await secondDup).json()).toEqual({
+            ok: true,
+            requestId: 'req_dup',
+            via: 'ssh',
+            admission: ADMISSION_1,
+        });
+        expect(f.reservations.filter(r => (r as { requestId: string }).requestId === 'req_dup')).toHaveLength(1);
+
+        // Lost SSH response followed by retry: reuses same SSH server and admission token with NO second Cloud reservation.
+        const lostCmd = { type: 'chat.send', requestId: 'req_lost', chatId: 'cht_1', text: 'lost response' };
+        const attempt1 = await f.postCommand(lostCmd);
+        expect(attempt1.status).toBe(502);
+        const attempt2 = await f.postCommand(lostCmd);
+        expect(attempt2.status).toBe(200);
+        expect(await attempt2.json()).toEqual({
+            ok: true,
+            requestId: 'req_lost',
+            via: 'ssh',
+            admission: ADMISSION_2,
+        });
+        expect(f.reservations.filter(r => (r as { requestId: string }).requestId === 'req_lost')).toHaveLength(1);
+        expect(f.cloudCommands).toEqual([]);
+        expect(ssh.received.filter(r => r.body.requestId === 'req_lost')).toEqual([
+            { body: lostCmd, admission: ADMISSION_2, attemptHeader: undefined },
+            { body: lostCmd, admission: ADMISSION_2, attemptHeader: undefined },
+        ]);
+    });
+
+    it('fails closed without rerouting to Cloud or reusing the token when SSH drops or is replaced', async () => {
+        let dropReq = true;
+        const ssh1 = await startSshDaemon('ssh-gen-1', (_req, res, body) => {
+            if ((body.requestId === 'req_drop' || body.requestId === 'req_replace') && dropReq) {
+                dropReq = false;
+                res.socket?.destroy();
+                return true;
+            }
+            return false;
+        });
+        const ssh2 = await startSshDaemon('ssh-gen-2');
+        let currentDirect: { url: string; token: string } | undefined = ssh1.address;
+
+        let holdInFlight = false;
+        let inFlightEntered!: () => void;
+        const inFlightStarted = new Promise<void>(resolve => {
+            inFlightEntered = resolve;
+        });
+        let releaseInFlight!: () => void;
+        const inFlightGate = new Promise<void>(resolve => {
+            releaseInFlight = resolve;
+        });
+
+        const f = await startTurnFixture({
+            operations: TURN_OPS,
+            resolveDirect: () => currentDirect,
+            reserve: async (_body, _req, res) => {
+                if (holdInFlight) {
+                    inFlightEntered();
+                    await inFlightGate;
+                }
+                res.writeHead(200, { 'content-type': 'application/json' }).end(
+                    JSON.stringify({ admissionId: ADMISSION_1 })
+                );
+            },
+        });
+
+        // 1. SSH drops after attempt 1 while Cloud stays healthy: retry fails 503 and NEVER reroutes to Cloud.
+        const dropCmd = { type: 'chat.send', requestId: 'req_drop', chatId: 'cht_1', text: 'stay off cloud' };
+        expect((await f.postCommand(dropCmd)).status).toBe(502);
+        currentDirect = undefined;
+        f.connection.refreshDirect();
+        await vi.waitFor(async () => {
+            const snap = await fetch(`${f.local.url}/v1/snapshot`, {
+                headers: { authorization: `Bearer ${f.local.token}`, origin: 'app://clowdy' },
+            });
+            expect(await snap.json()).toEqual({ via: 'cloud' });
+        });
+        const retryAfterLoss = await f.postCommand(dropCmd);
+        expect(retryAfterLoss.status).toBe(503);
+        expect(f.cloudCommands).toEqual([]);
+        expect(f.reservations.filter(r => (r as { requestId: string }).requestId === 'req_drop')).toHaveLength(1);
+
+        // 2. Restore ssh1, fail attempt 1 of req_replace, then replace ssh1 with ssh2: retry fails 503 and NEVER sends to ssh2 or Cloud.
+        currentDirect = ssh1.address;
+        f.connection.refreshDirect();
+        await vi.waitFor(async () => {
+            const snap = await fetch(`${f.local.url}/v1/snapshot`, {
+                headers: { authorization: `Bearer ${f.local.token}`, origin: 'app://clowdy' },
+            });
+            expect(await snap.json()).toEqual({ via: 'ssh', token: 'ssh-gen-1' });
+        });
+        dropReq = true;
+        const replaceCmd = { type: 'chat.send', requestId: 'req_replace', chatId: 'cht_1', text: 'do not jump ssh' };
+        expect((await f.postCommand(replaceCmd)).status).toBe(502);
+        currentDirect = ssh2.address;
+        f.connection.refreshDirect();
+        await vi.waitFor(async () => {
+            const snap = await fetch(`${f.local.url}/v1/snapshot`, {
+                headers: { authorization: `Bearer ${f.local.token}`, origin: 'app://clowdy' },
+            });
+            expect(await snap.json()).toEqual({ via: 'ssh', token: 'ssh-gen-2' });
+        });
+        // Ordinary non-turn commands continue working normally on the replacement SSH connection.
+        expect(
+            (await f.postCommand({ type: 'chat.rename', requestId: 'req_rename_gen2', chatId: 'cht_1', title: 'ok' }))
+                .status
+        ).toBe(200);
+        expect(ssh2.received.some(r => r.body.requestId === 'req_rename_gen2')).toBe(true);
+        const retryAfterReplace = await f.postCommand(replaceCmd);
+        expect(retryAfterReplace.status).toBe(503);
+        expect(ssh2.received.filter(r => r.body.requestId === 'req_replace')).toEqual([]);
+        expect(f.cloudCommands).toEqual([]);
+
+        // 3. SSH replaced while Cloud reservation is in flight: fails 503, never forwards token to replacement SSH or Cloud.
+        const ssh3 = await startSshDaemon('ssh-gen-3');
+        holdInFlight = true;
+        const raceCmd = { type: 'chat.send', requestId: 'req_race', chatId: 'cht_1', text: 'race' };
+        const racePending = f.postCommand(raceCmd);
+        await inFlightStarted;
+        currentDirect = ssh3.address;
+        f.connection.refreshDirect();
+        await vi.waitFor(async () => {
+            const snap = await fetch(`${f.local.url}/v1/snapshot`, {
+                headers: { authorization: `Bearer ${f.local.token}`, origin: 'app://clowdy' },
+            });
+            expect(await snap.json()).toEqual({ via: 'ssh', token: 'ssh-gen-3' });
+        });
+        releaseInFlight();
+        const raceResult = await racePending;
+        expect(raceResult.status).toBe(503);
+        expect(ssh2.received.filter(r => r.body.requestId === 'req_race')).toEqual([]);
+        expect(ssh3.received.filter(r => r.body.requestId === 'req_race')).toEqual([]);
+        expect(f.cloudCommands).toEqual([]);
+    });
+
+    it('retains unexpired pins under burst pressure, refuses new turns at capacity, and keeps lost-response retries on SSH', async () => {
+        let dropTarget = true;
+        const ssh = await startSshDaemon('ssh-pressure', (_req, res, body) => {
+            if (body.requestId === 'req_under_pressure' && dropTarget) {
+                dropTarget = false;
+                res.socket?.destroy();
+                return true;
+            }
+            return false;
+        });
+        let currentDirect: { url: string; token: string } | undefined = ssh.address;
+        const f = await startTurnFixture({
+            operations: TURN_OPS,
+            resolveDirect: () => currentDirect,
+            pinnedTurnTtlMs: 10_000,
+        });
+
+        // 1. First turn loses its response on SSH (holds pin 1 of 64).
+        const pinnedCmd = {
+            type: 'chat.send',
+            requestId: 'req_under_pressure',
+            chatId: 'cht_1',
+            text: 'must stay pinned under burst',
+        };
+        expect((await f.postCommand(pinnedCmd)).status).toBe(502);
+        await vi.waitFor(async () => {
+            const snap = await fetch(`${f.local.url}/v1/snapshot`, {
+                headers: { authorization: `Bearer ${f.local.token}`, origin: 'app://clowdy' },
+            });
+            expect(await snap.json()).toEqual({ via: 'ssh', token: 'ssh-pressure' });
+        });
+
+        // 2. Fill the remaining 63 unexpired pin slots.
+        const fillers = await Promise.all(
+            Array.from({ length: 63 }, (_, i) =>
+                f.postCommand({
+                    type: 'chat.send',
+                    requestId: `req_fill_${i}`,
+                    chatId: 'cht_1',
+                    text: `fill ${i}`,
+                })
+            )
+        );
+        expect(fillers.every(res => res.status === 200)).toBe(true);
+
+        // 3. A 65th distinct turn is refused with 429 rather than evicting unexpired req_under_pressure.
+        const overflow = await f.postCommand({
+            type: 'chat.send',
+            requestId: 'req_overflow_65',
+            chatId: 'cht_1',
+            text: 'overflow',
+        });
+        expect(overflow.status).toBe(429);
+
+        // 4. Automatic retry of req_under_pressure still uses its retained SSH pin + admission token (and strips attempt header).
+        const retryOk = await f.postCommand(pinnedCmd, { 'x-clowdy-turn-attempt': '2' });
+        expect(retryOk.status).toBe(200);
+        expect(await retryOk.json()).toEqual({
+            ok: true,
+            requestId: 'req_under_pressure',
+            via: 'ssh',
+            admission: ADMISSION_1,
+        });
+        expect(
+            f.reservations.filter(r => (r as { requestId: string }).requestId === 'req_under_pressure')
+        ).toHaveLength(1);
+        expect(ssh.received.filter(r => r.body.requestId === 'req_under_pressure')).toEqual([
+            { body: pinnedCmd, admission: ADMISSION_1, attemptHeader: undefined },
+            { body: pinnedCmd, admission: ADMISSION_1, attemptHeader: undefined },
+        ]);
+
+        // 5. Even if SSH now drops while Cloud is healthy, req_under_pressure is still pinned and refuses to reroute to Cloud.
+        currentDirect = undefined;
+        f.connection.refreshDirect();
+        await vi.waitFor(async () => {
+            const snap = await fetch(`${f.local.url}/v1/snapshot`, {
+                headers: { authorization: `Bearer ${f.local.token}`, origin: 'app://clowdy' },
+            });
+            expect(await snap.json()).toEqual({ via: 'cloud' });
+        });
+        const retryAfterDrop = await f.postCommand(pinnedCmd, { 'x-clowdy-turn-attempt': '3' });
+        expect(retryAfterDrop.status).toBe(503);
+        expect(f.cloudCommands).toEqual([]);
+    });
+
+    it('fails closed on delayed automatic retries after pin expiry and consumes x-clowdy-turn-attempt exclusively in main', async () => {
+        let dropFirst = true;
+        const ssh = await startSshDaemon('ssh-expiry', (_req, res, body) => {
+            if (body.requestId === 'req_expired' && dropFirst) {
+                dropFirst = false;
+                res.socket?.destroy();
+                return true;
+            }
+            return false;
+        });
+        let currentDirect: { url: string; token: string } | undefined = ssh.address;
+        const f = await startTurnFixture({
+            operations: TURN_OPS,
+            resolveDirect: () => currentDirect,
+            pinnedTurnTtlMs: 40,
+        });
+
+        // Preflight allows x-clowdy-turn-attempt only on /v1/commands, never on other routes.
+        const cmdPreflight = await fetch(`${f.local.url}/v1/commands`, {
+            method: 'OPTIONS',
+            headers: {
+                origin: 'app://clowdy',
+                'access-control-request-method': 'POST',
+                'access-control-request-headers': 'authorization, content-type, x-clowdy-turn-attempt',
+            },
+        });
+        expect(cmdPreflight.status).toBe(204);
+        const snapPreflight = await fetch(`${f.local.url}/v1/snapshot`, {
+            method: 'OPTIONS',
+            headers: {
+                origin: 'app://clowdy',
+                'access-control-request-method': 'GET',
+                'access-control-request-headers': 'authorization, x-clowdy-turn-attempt',
+            },
+        });
+        expect(snapPreflight.status).toBe(403);
+
+        // Malformed attempt header fails 400.
+        const badAttempt = await f.postCommand(
+            { type: 'chat.send', requestId: 'req_bad_attempt', chatId: 'cht_1', text: 'bad' },
+            { 'x-clowdy-turn-attempt': '0' }
+        );
+        expect(badAttempt.status).toBe(400);
+
+        // Attempt 1 loses SSH response; SSH then drops and pin expires before delayed automatic retry arrives.
+        const expiredCmd = { type: 'chat.send', requestId: 'req_expired', chatId: 'cht_1', text: 'delayed retry' };
+        expect((await f.postCommand(expiredCmd)).status).toBe(502);
+        currentDirect = undefined;
+        f.connection.refreshDirect();
+        await new Promise(resolve => setTimeout(resolve, 70));
+
+        const delayedRetry = await f.postCommand(expiredCmd, { 'x-clowdy-turn-attempt': '2' });
+        expect(delayedRetry.status).toBe(503);
+        expect(f.cloudCommands).toEqual([]);
+        expect(f.reservations.filter(r => (r as { requestId: string }).requestId === 'req_expired')).toHaveLength(1);
+        expect(ssh.received.filter(r => r.body.requestId === 'req_expired')).toHaveLength(1);
+    });
+
+    it('bounds concurrent pending command body reads and times out stalled uploads', async () => {
+        const ssh = await startSshDaemon('ssh-body-bounds');
+        const f = await startTurnFixture({
+            operations: TURN_OPS,
+            resolveDirect: () => ssh.address,
+            commandBodyReadTimeoutMs: 60,
+            maxPendingCommandReads: 2,
+        });
+        const { request: rawHttpRequest } = await import('node:http');
+        const targetUrl = new URL(`${f.local.url}/v1/commands`);
+        const startStalledUpload = () =>
+            new Promise<{ status: number }>(resolve => {
+                const req = rawHttpRequest(
+                    targetUrl,
+                    {
+                        method: 'POST',
+                        headers: {
+                            authorization: `Bearer ${f.local.token}`,
+                            origin: 'app://clowdy',
+                            'content-type': 'application/json',
+                        },
+                    },
+                    res => {
+                        res.resume();
+                        resolve({ status: res.statusCode ?? 0 });
+                    }
+                );
+                req.on('error', () => resolve({ status: 0 }));
+                req.write('{"type":"chat.send","requestId":"stalled');
+                // Intentionally never end() so the body read stays pending until timeout.
+            });
+
+        const stalled1 = startStalledUpload();
+        const stalled2 = startStalledUpload();
+        await new Promise(resolve => setTimeout(resolve, 15));
+
+        // Third concurrent upload is rejected immediately with 429 while the two slots are busy.
+        const rejected = await f.postCommand({
+            type: 'chat.send',
+            requestId: 'req_busy_3',
+            chatId: 'cht_1',
+            text: 'busy',
+        });
+        expect(rejected.status).toBe(429);
+
+        // The two stalled uploads time out with 408 and release their slots.
+        expect(await Promise.all([stalled1, stalled2])).toEqual([{ status: 408 }, { status: 408 }]);
+
+        // After timeout release, normal commands succeed again.
+        const recovered = await f.postCommand({
+            type: 'chat.send',
+            requestId: 'req_recovered',
+            chatId: 'cht_1',
+            text: 'ok now',
+        });
+        expect(recovered.status).toBe(200);
+    });
+
+    it('notifies status observer when remote-browser-control availability changes while direct SSH keeps the workspace connected', async () => {
+        const ssh = await startSshDaemon('ssh-ctrl-cap');
+        const statuses: string[] = [];
+        const f = await startTurnFixture({
+            operations: [...TURN_OPS, REMOTE_BROWSER_CONTROL_OPERATION],
+            initialCloudOffline: true,
+            resolveDirect: () => ssh.address,
+            status: next => statuses.push(next),
+        });
+
+        // Started connected over SSH alone while Cloud was offline.
+        const initialSignal = f.connection.connectedSignal;
+        expect(initialSignal).toBeDefined();
+        expect(initialSignal!.aborted).toBe(false);
+        expect(statuses.filter(s => s === 'connected')).toHaveLength(1);
+
+        // Cloud recovers advertising remote-browser-control -> observer is notified, connectedSignal is retained.
+        f.setCloudOffline(false);
+        f.connection.refreshDirect();
+        await vi.waitFor(() => {
+            expect(f.connection.capabilities?.operations).toContain(REMOTE_BROWSER_CONTROL_OPERATION);
+            expect(statuses.filter(s => s === 'connected')).toHaveLength(2);
+        });
+        expect(f.connection.connectedSignal).toBe(initialSignal);
+        expect(initialSignal!.aborted).toBe(false);
+
+        // Unrelated capability change does NOT emit a duplicate connected notification.
+        f.setOperations([...TURN_OPS, REMOTE_BROWSER_CONTROL_OPERATION, 'hosted-browser-stream']);
+        f.connection.refreshDirect();
+        await vi.waitFor(() => {
+            expect(f.connection.capabilities?.operations).toContain('hosted-browser-stream');
+        });
+        expect(statuses.filter(s => s === 'connected')).toHaveLength(2);
+        expect(f.connection.connectedSignal).toBe(initialSignal);
+
+        // remote-browser-control disappears while SSH stays connected -> observer is notified, connectedSignal is still retained.
+        f.setOperations([...TURN_OPS, 'hosted-browser-stream']);
+        f.connection.refreshDirect();
+        await vi.waitFor(() => {
+            expect(f.connection.capabilities?.operations).not.toContain(REMOTE_BROWSER_CONTROL_OPERATION);
+            expect(statuses.filter(s => s === 'connected')).toHaveLength(3);
+        });
+        expect(f.connection.connectedSignal).toBe(initialSignal);
+        expect(initialSignal!.aborted).toBe(false);
+    });
 });

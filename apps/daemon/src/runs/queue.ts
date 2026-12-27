@@ -331,7 +331,7 @@ export class ChatQueue {
      * not paused. One at rest gets the message at once as its next turn, and a paused queue flows again. A compact item steers nothing:
      * while the orchestrator is busy it keeps its place, and at rest it runs once the orchestrator has finished, and is refused while it waits for background work.
      */
-    sendNow(chatId: string, itemId: string): { chatId: string; runId: string } {
+    sendNow(chatId: string, itemId: string, stageTurn?: (runId: string) => void): { chatId: string; runId: string } {
         assertChatAvailable(this.deps.store, chatId);
         const { store, runs, driver } = this.deps;
 
@@ -398,7 +398,7 @@ export class ChatQueue {
             // Writing to a chat brings it back from the archive, as `chat.send` does.
             const { archivedAt: _, ...rest } = chat;
 
-            this.dispatch({ ...rest, updatedAt: Date.now() }, run, item);
+            this.dispatch({ ...rest, updatedAt: Date.now() }, run, item, [item], stageTurn);
 
             return { chatId, runId: run.id };
         });
@@ -508,7 +508,13 @@ export class ChatQueue {
      * Gives the orchestrator a queued message as its next turn, as `chat.send` does for a chat at rest: the person's bubble, then the turn. A compact item's
      * turn is the command alone, with no bubble. Sending a message from the queue is what lets a paused one flow again.
      */
-    private dispatch(chat: Chat, run: Run, item: QueuedMessage, batch = [item]): void {
+    private dispatch(
+        chat: Chat,
+        run: Run,
+        item: QueuedMessage,
+        batch = [item],
+        stageTurn?: (runId: string) => void
+    ): void {
         const { store, runs, driver, agents } = this.deps;
         const ids = new Set(batch.map(entry => entry.id));
 
@@ -557,6 +563,8 @@ export class ChatQueue {
         );
 
         runs.resume(run.id, turn.prompt, turn.attachments, messages.length === 1 && !stopped ? messages[0] : undefined);
+        // Only an explicit Send now on a resting run carries the initiating command's authority.
+        stageTurn?.(run.id);
         driver.launch(run.id);
     }
 

@@ -11,6 +11,7 @@ import {
     negotiateBackendWorkspaceOperations,
     negotiateExecutionGrantVersion,
     REMOTE_BROWSER_CONTROL_OPERATION,
+    REMOTE_BROWSER_TURN_OPERATION,
     validateBackendWorkspaceJsonBody,
     WORKSPACE_CONTRACT_REVISION,
 } from '@clowdy/protocol';
@@ -295,7 +296,8 @@ export function connectWorkspace(
                 operations = negotiated.filter(
                     op =>
                         (allowHostedTargets || op !== 'hosted-browser-target') &&
-                        (allowRemoteControl || op !== REMOTE_BROWSER_CONTROL_OPERATION)
+                        (allowRemoteControl ||
+                            (op !== REMOTE_BROWSER_CONTROL_OPERATION && op !== REMOTE_BROWSER_TURN_OPERATION))
                 );
                 grantClient = new WorkerExecutionGrantClient(
                     m.backendId,

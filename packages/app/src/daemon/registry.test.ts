@@ -64,29 +64,37 @@ describe('DaemonRegistry', () => {
         expect(registry.transportOf('enrolled:conn_1:mach_1')).toBe(remote);
     });
 
-    it('preserves device transport identity and feature drafts when reopening at a new address', async () => {
-        const setAddress = vi.fn();
-        let port = 4445;
-        const registry = new DaemonRegistry(new FixtureTransport(), {
-            ensureWorkspace: async () => ({
-                daemonId: 'enrolled:conn_1:mach_1',
-                url: `http://127.0.0.1:${port}`,
-                token: 'rotated',
-                status: 'connected',
-            }),
-            createEnrolledTransport: () => Object.assign(new FixtureTransport(), { setAddress }),
-        });
-        try {
-            const first = await registry.openEnrolled({ connectionId: 'conn_1', machineId: 'mach_1' });
-            registry.applyWorkspaceStatus({ daemonId: first.daemonId, status: 'offline' });
-            port = 5556;
-            const reopened = await registry.openEnrolled({ connectionId: 'conn_1', machineId: 'mach_1' });
-            expect(reopened.transport).toBe(first.transport);
-            expect(setAddress).toHaveBeenCalledWith({ url: 'http://127.0.0.1:5556', token: 'rotated' });
-        } finally {
-            registry.dispose();
+    it.each([undefined, true] as const)(
+        'preserves device transport identity on reopen with turn pinning %s',
+        async workspaceTurnPinning => {
+            const setAddress = vi.fn();
+            let port = 4445;
+            const registry = new DaemonRegistry(new FixtureTransport(), {
+                ensureWorkspace: async () => ({
+                    daemonId: 'enrolled:conn_1:mach_1',
+                    url: `http://127.0.0.1:${port}`,
+                    token: 'rotated',
+                    status: 'connected',
+                    workspaceTurnPinning,
+                }),
+                createEnrolledTransport: () => Object.assign(new FixtureTransport(), { setAddress }),
+            });
+            try {
+                const first = await registry.openEnrolled({ connectionId: 'conn_1', machineId: 'mach_1' });
+                registry.applyWorkspaceStatus({ daemonId: first.daemonId, status: 'offline' });
+                port = 5556;
+                const reopened = await registry.openEnrolled({ connectionId: 'conn_1', machineId: 'mach_1' });
+                expect(reopened.transport).toBe(first.transport);
+                expect(setAddress).toHaveBeenCalledWith({
+                    url: 'http://127.0.0.1:5556',
+                    token: 'rotated',
+                    ...(workspaceTurnPinning && { workspaceTurnPinning }),
+                });
+            } finally {
+                registry.dispose();
+            }
         }
-    });
+    );
 
     it('forwards applyDaemonChange and applyEnrolledToken to wrapped transports without instanceof HttpTransport', async () => {
         const primarySetAddress = vi.fn();

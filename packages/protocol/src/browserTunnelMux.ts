@@ -6,6 +6,7 @@ import { Duplex } from 'node:stream';
 
 import {
     BROWSER_TUNNEL_FLOW_WINDOW,
+    BROWSER_TUNNEL_FRAME_COST,
     BROWSER_TUNNEL_MAX_DATA_BYTES,
     BROWSER_TUNNEL_MAX_FLOWS,
     BrowserTunnelErrorCode,
@@ -20,6 +21,12 @@ const FIRST_PACE = 256 * 1024;
 const MIN_PACE = 64 * 1024;
 /** Past the fastest round trip by this much, data waits in a queue that delays every other flow too. */
 const QUEUE_MS = 60;
+/** How long a fastest round trip counts, since a laptop that changes networks gets a slower path. */
+const FASTEST_MS = 5_000;
+/** What a flow may have on the way even when the others used the shared limit up: enough for a request. */
+const RESERVE = 4 * 1024;
+
+const cost = (data: Uint8Array) => data.byteLength + BROWSER_TUNNEL_FRAME_COST;
 
 /** Why a flow ended before its time. Destroying a flow with it tells the peer the code. */
 export class BrowserTunnelError extends Error {
@@ -41,8 +48,10 @@ export interface BrowserTunnelMuxOptions {
     accept?: (flow: Duplex, host: string, port: number) => void;
     /** The peer broke the protocol: the link has to close. */
     violation: (reason: string) => void;
-    /** Bytes of all flows together on the way to the peer. */
+    /** What all flows together may have on the way to the peer, besides a small reserve of each. */
     sendLimit?: number;
+    /** What the peer may have sent that nobody read yet, over all flows. */
+    receiveLimit?: number;
     maxFlows?: number;
 }
 
@@ -57,8 +66,8 @@ class Flow extends Duplex {
     data?: Uint8Array;
     sent?: () => void;
     queued = false;
-    /** One sent packet whose round trip is measured: the credit that answers it, and whether it used the pace up. */
-    probe?: { at: number; missing: number; full: boolean };
+    /** One sent packet whose round trip is measured: the credit that answers it, and how much of the pace was in use. */
+    probe?: { at: number; missing: number; full: boolean; busy: boolean };
     sentEof = false;
     receivedEof = false;
     peerReset = false;
@@ -74,6 +83,8 @@ class Flow extends Duplex {
         super({ allowHalfOpen: true, readableHighWaterMark: STREAM_BUFFER, writableHighWaterMark: STREAM_BUFFER });
         // A flow can fail between two owners, and an unhandled error would take the process with it.
         this.on('error', () => {});
+        // Nothing reads after the end, and the last bytes still count.
+        this.on('end', () => this.owner.grant(this));
     }
     override _read(): void {
         this.owner.grant(this);
@@ -102,15 +113,24 @@ export class BrowserTunnelMux {
     readonly #options: BrowserTunnelMuxOptions;
     readonly #flows = new Map<number, Flow>();
     #waiting: Flow[] = [];
+    /** Flows with data that have as much on the way as they may. */
+    #held: Flow[] = [];
     #lastId = 0;
-    /** Bytes sent that the peer has not taken. */
+    /** What was sent that the peer has not taken. */
     #inFlight = 0;
+    /** What was received that nobody here has read. */
+    #unread = 0;
     /** What one flow may have on the way now, learned from how fast credit comes back. */
     #pace = FIRST_PACE;
     #pacedAt = 0;
     /** Fast until the first queue shows about where the link ends. */
     #growth = 2;
+    /** The fastest round trip of this window and of the one before. */
     #fastest = Number.POSITIVE_INFINITY;
+    #fastestBefore = Number.POSITIVE_INFINITY;
+    #fastestSince = 0;
+    /** The pace decided how fast data went during this window. */
+    #busy = false;
     #flushing = false;
     #closed = false;
     readonly #owner = {
@@ -161,10 +181,13 @@ export class BrowserTunnelMux {
         if (!flow) return;
         switch (frame.type) {
             case 'data':
-                if (flow.receivedEof || frame.data.byteLength > flow.allowed)
+                if (flow.receivedEof || cost(frame.data) > flow.allowed)
                     return this.#options.violation('Browser flow window exceeded');
-                flow.allowed -= frame.data.byteLength;
-                flow.owed += frame.data.byteLength;
+                flow.allowed -= cost(frame.data);
+                flow.owed += cost(frame.data);
+                this.#unread += cost(frame.data);
+                if (this.#unread > (this.#options.receiveLimit ?? Number.POSITIVE_INFINITY))
+                    return this.#options.violation('Browser upload limit exceeded');
                 flow.push(frame.data);
                 return;
             case 'credit':
@@ -174,7 +197,7 @@ export class BrowserTunnelMux {
                 this.#inFlight -= frame.bytes;
                 this.#measure(flow, frame.bytes);
                 if (flow.data) this.#queue(flow);
-                this.drain();
+                this.#release();
                 return;
             case 'eof':
                 flow.receivedEof = true;
@@ -192,33 +215,45 @@ export class BrowserTunnelMux {
         this.#flushing = true;
         try {
             while (!this.#closed && this.#waiting.length && this.#link.ready()) {
-                const flow = this.#waiting[0]!;
-                const room = this.#pace - (BROWSER_TUNNEL_FLOW_WINDOW - flow.credit);
-                if (flow.data && !flow.destroyed && room > 0) {
-                    const size = Math.min(flow.data.byteLength, BROWSER_TUNNEL_MAX_DATA_BYTES, room);
-                    if (this.#inFlight + size > (this.#options.sendLimit ?? Number.POSITIVE_INFINITY)) return;
-                    this.#next(flow);
-                    flow.credit -= size;
-                    this.#inFlight += size;
-                    const onWay = BROWSER_TUNNEL_FLOW_WINDOW - flow.credit;
-                    // The first packets of a flow find an empty link, which tells nothing about a full one.
-                    flow.probe ??= { at: performance.now(), missing: onWay, full: onWay + size > this.#pace };
-                    this.#send({ type: 'data', flowId: flow.id, data: flow.data.subarray(0, size) });
-                    if (size < flow.data.byteLength) {
-                        flow.data = flow.data.subarray(size);
-                        this.#queue(flow);
-                    } else this.#finish(flow);
-                    continue;
+                const flow = this.#waiting.shift()!;
+                flow.queued = false;
+                if (flow.destroyed) continue;
+                if (flow.data) this.#sendData(flow, flow.data);
+                else if (flow.sent) {
+                    flow.sentEof = true;
+                    this.#send({ type: 'eof', flowId: flow.id });
+                    this.#finish(flow);
                 }
-                this.#next(flow);
-                if (flow.data || !flow.sent || flow.destroyed) continue;
-                flow.sentEof = true;
-                this.#send({ type: 'eof', flowId: flow.id });
-                this.#finish(flow);
             }
         } finally {
             this.#flushing = false;
         }
+    }
+
+    #sendData(flow: Flow, data: Uint8Array): void {
+        const onWay = BROWSER_TUNNEL_FLOW_WINDOW - flow.credit;
+        // A flow may use as much as it leaves to the others, so one the site does not read cannot take it all.
+        const left = (this.#options.sendLimit ?? Number.POSITIVE_INFINITY) - this.#inFlight;
+        const most = Math.min(this.#pace, Math.max(RESERVE, Math.floor((left + onWay) / 2)));
+        const room = most - onWay - BROWSER_TUNNEL_FRAME_COST;
+        // Credit comes back in the pieces that were sent, so a small one would come back and be sent again for good.
+        const least = Math.min(BROWSER_TUNNEL_MAX_DATA_BYTES, Math.max(RESERVE - BROWSER_TUNNEL_FRAME_COST, most >> 3));
+        if (onWay && room < Math.min(data.byteLength, least)) return void this.#held.push(flow);
+        const part = data.subarray(0, Math.min(room, BROWSER_TUNNEL_MAX_DATA_BYTES));
+        flow.credit -= cost(part);
+        this.#inFlight += cost(part);
+        const missing = onWay + cost(part);
+        // The first packets of a flow find an empty link, which tells nothing about a full one.
+        flow.probe ??= {
+            at: performance.now(),
+            missing,
+            full: missing + BROWSER_TUNNEL_FRAME_COST + least > this.#pace,
+            busy: this.#inFlight * 2 > this.#pace,
+        };
+        this.#send({ type: 'data', flowId: flow.id, data: part });
+        if (part.byteLength === data.byteLength) return this.#finish(flow);
+        flow.data = data.subarray(part.byteLength);
+        this.#queue(flow);
     }
 
     close(): void {
@@ -227,6 +262,7 @@ export class BrowserTunnelMux {
         const flows = [...this.#flows.values()];
         this.#flows.clear();
         this.#waiting = [];
+        this.#held = [];
         for (const flow of flows) flow.destroy(new BrowserTunnelError(BrowserTunnelErrorCode.Cancelled));
     }
 
@@ -240,9 +276,10 @@ export class BrowserTunnelMux {
         this.#waiting.push(flow);
     }
 
-    #next(flow: Flow): void {
-        this.#waiting.shift();
-        flow.queued = false;
+    /** Room came back, and with a shared limit that can be room for any flow. */
+    #release(): void {
+        for (const flow of this.#held.splice(0)) if (flow.data) this.#queue(flow);
+        this.drain();
     }
 
     #finish(flow: Flow): void {
@@ -266,11 +303,24 @@ export class BrowserTunnelMux {
         flow.probe = undefined;
         const now = performance.now();
         const took = now - probe.at;
+        if (now - this.#fastestSince > FASTEST_MS) {
+            this.#fastestBefore = this.#fastest;
+            this.#fastest = Number.POSITIVE_INFINITY;
+            this.#fastestSince = now;
+            // A lasting queue would pass for the path itself, so let it run dry once per window.
+            if (this.#busy && this.#growth < 2 && this.#pace > MIN_PACE) {
+                this.#pace = Math.max(MIN_PACE, this.#pace >> 1);
+                this.#pacedAt = now;
+            }
+            this.#busy = false;
+        }
         this.#fastest = Math.min(this.#fastest, took);
         // A packet from before the last change says nothing about it.
         if (probe.at < this.#pacedAt) return;
-        const queues = took > this.#fastest * 1.25 + QUEUE_MS;
-        if (!queues && !probe.full) return;
+        const queues = took > Math.min(this.#fastest, this.#fastestBefore) * 1.25 + QUEUE_MS;
+        // A pace that nobody uses is not to blame for a slow answer, and proves nothing with a fast one.
+        if (queues ? !probe.busy : !probe.full) return;
+        this.#busy = true;
         if (queues) this.#growth = 1.25;
         this.#pace = queues
             ? Math.max(MIN_PACE, Math.round(this.#pace * 0.8))
@@ -279,8 +329,9 @@ export class BrowserTunnelMux {
     }
 
     #grant(flow: Flow): void {
-        if (!flow.owed || flow.receivedEof || flow.destroyed) return;
+        if (!flow.owed || flow.destroyed) return;
         const bytes = flow.owed;
+        this.#unread -= bytes;
         flow.owed = 0;
         flow.allowed += bytes;
         this.#send({ type: 'credit', flowId: flow.id, bytes });
@@ -290,12 +341,13 @@ export class BrowserTunnelMux {
         if (this.#flows.get(flow.id) !== flow) return;
         this.#flows.delete(flow.id);
         this.#inFlight -= BROWSER_TUNNEL_FLOW_WINDOW - flow.credit;
+        this.#unread -= flow.owed;
         if (!flow.peerReset && !(flow.sentEof && flow.receivedEof))
             this.#send({
                 type: 'rst',
                 flowId: flow.id,
                 code: error instanceof BrowserTunnelError ? error.code : BrowserTunnelErrorCode.Cancelled,
             });
-        this.drain();
+        this.#release();
     }
 }

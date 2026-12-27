@@ -348,7 +348,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
                         isDisabled={!cardAvailable}
                         onPress={newChat}
                     />
-                    {busyTerminalCount > 0 && (
+                    {busyTerminalCount > 0 && root.ui.hasPanelTab('terminal') && (
                         <RowActionButton
                             className={styles.worktreeTerminal}
                             icon={

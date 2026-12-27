@@ -46,6 +46,7 @@ export const IPC_CHANNELS = {
     browserOpenLink: 'desktop:browser-open-link',
     browserControlRequested: 'desktop:browser-control-requested',
     browserActiveChat: 'desktop:browser-active-chat',
+    browserPanelContext: 'desktop:browser-panel-context',
     browserFreeze: 'desktop:browser-freeze',
     browserAnnotation: 'desktop:browser-annotation',
     browserAnnotationResult: 'desktop:browser-annotation-result',
@@ -116,6 +117,14 @@ export const IPC_CHANNELS = {
     mcpOAuthComplete: 'desktop:mcp-oauth-complete',
     mcpOAuthCancel: 'desktop:mcp-oauth-cancel',
 } as const;
+
+/** Active routed-device Browser panel presentation selector for one window (never grants authority). */
+export interface BrowserPanelContext {
+    daemonId: string;
+    projectId: string;
+    place: { folderId: string; workspaceId?: string };
+    chatId?: string;
+}
 
 /** Local hardware and OS specs shown in Settings > Connections. */
 export interface ComputerInfo {
@@ -388,6 +397,8 @@ export interface DesktopBridge {
         onOpenLink: (listener: (url: string) => void) => () => void;
         onControlRequested?: (listener: (chatId: string) => void) => () => void;
         setActiveChat?: (chatId: string | null) => Promise<void>;
+        /** Active routed-device Browser panel presentation selector for this window (never grants authority). Optional for compatibility with older shells. */
+        setPanelContext?: (context: BrowserPanelContext | null) => Promise<void>;
         /** A picture of the page on screen, to hold its place while a menu, a tooltip or a dialog covers the native view; nothing when no page is shown. Optional for compatibility with older shells: the page is hidden then. */
         freeze?: () => Promise<string | null>;
         /** The shell draws a page as the compact preview (`bounds` with `preview`), scaled down at the panel's size. An older shell lays the page out again at the preview's size, so the window shows no preview there. */

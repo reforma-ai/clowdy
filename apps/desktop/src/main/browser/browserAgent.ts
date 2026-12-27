@@ -190,6 +190,12 @@ export class BrowserAgent {
         return this.#leases.get(id)?.view;
     }
 
+    /** Whether this chat opened or attached the tab before, so it may name it again. */
+    ownsTab(chat: string, space: string, tab: string, view: BrowserViews): boolean {
+        const saved = this.#savedTab(chat, tab);
+        return saved?.view === view && saved.space === space;
+    }
+
     /** Update or clear the title for an existing lease; ended and unknown leases are ignored. */
     setCallTitle(id: string, title?: string): void {
         const lease = this.#leases.get(id);
@@ -584,22 +590,27 @@ export class BrowserAgent {
     execute(
         request: BrowserActionRequest & { action: { type: 'context' } },
         view: BrowserViews,
-        activate?: boolean
+        activate?: boolean,
+        admitted?: () => boolean
     ): Promise<BrowserContext>;
     execute(
         request: BrowserActionRequest & { action: Exclude<BrowserActionRequest['action'], { type: 'context' }> },
         view: BrowserViews,
-        activate?: boolean
+        activate?: boolean,
+        admitted?: () => boolean
     ): Promise<BrowserResult>;
     execute(
         request: BrowserActionRequest,
         view: BrowserViews,
-        activate?: boolean
+        activate?: boolean,
+        admitted?: () => boolean
     ): Promise<BrowserResult | BrowserContext>;
     async execute(
         request: BrowserActionRequest,
         view: BrowserViews,
-        activate = true
+        activate = true,
+        /** Whether a new lease may still have its tab. A refused one leaves the chat no claim on it. */
+        admitted: () => boolean = () => true
     ): Promise<BrowserResult | BrowserContext> {
         let lease = this.#leases.get(request.leaseId);
         if (lease) {
@@ -770,7 +781,7 @@ export class BrowserAgent {
                         text: 'Action was not run. Answer the browser dialog and retry.',
                     });
             }
-            const work = this.#execute(request, view, activate);
+            const work = this.#execute(request, view, activate, admitted);
             if (!current) {
                 current = this.#leases.get(request.leaseId);
                 current?.interrupts.add(stopped);
@@ -831,7 +842,12 @@ export class BrowserAgent {
             text: lines.join('\n'),
         };
     }
-    async #execute(request: BrowserActionRequest, view: BrowserViews, activate = true): Promise<BrowserResult> {
+    async #execute(
+        request: BrowserActionRequest,
+        view: BrowserViews,
+        activate: boolean,
+        admitted: () => boolean
+    ): Promise<BrowserResult> {
         let lease = this.#leases.get(request.leaseId);
         const createdLease = !lease;
         let completedHandoff = false;
@@ -1022,6 +1038,7 @@ export class BrowserAgent {
             if (request.action.type === 'open' && !this.#canAct(lease)) await this.#waitForSurface(lease, epoch, 3000);
             this.#check(lease, epoch);
             if (pendingTabOwner) {
+                if (!admitted()) throw new Error(BROWSER_ERROR.tabHidden);
                 const previousOwner = this.#otherOwnerToRelease(lease.chat, lease.view, lease.tab, lease.id);
                 if (previousOwner) this.#forgetTab(previousOwner.chat, lease.tab);
                 const saved = this.#savedTab(lease.chat, lease.tab);
