@@ -540,9 +540,7 @@ describe('new chat', () => {
 
     it('offers reopening browser tabs for a Space on another device', () => {
         Object.defineProperty(root, 'hasActivePlace', { value: true });
-        runInAction(() => {
-            root.backendOnlySelected = true;
-        });
+        Object.defineProperty(root, 'backendOnlySelected', { value: true });
         Object.defineProperty(root, 'selectedProject', { value: { backendOnly: true } });
         const command = shellCommands(root).find(command => command.id === 'browser.reopen')!;
         expect(command.when?.()).toBe(true);

@@ -29,7 +29,7 @@ import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog'
 import { useProjectsInfo } from '../settings/projects/useProjectsInfo';
 import { useSidePanel } from '../sidePanel';
 import { spaceFolderSetupAccount } from '../spaceFolders/SpaceFolderSetup';
-import { spaceFolderEditConnection, spaceFolderSetupConnection } from '../spaceFolders/SpaceFolders';
+import { spaceFolderConnection, spaceFolderSetupConnection } from '../spaceFolders/SpaceFolders';
 import { SpacePlacementState } from '../spaceFolders/SpacePlacementState';
 import { AgentList } from './AgentList';
 import { chatFolder, draftTarget, orchestratorOf, resolveSelection, visibleChats } from './agentTree';
@@ -688,7 +688,7 @@ export function Screen() {
     );
     const folderScope = root.spaceForUiProject(spaceProject.id);
     const folderConnection = spaceFolderSetupConnection(root, folderScope);
-    const folderEditConnection = spaceFolderEditConnection(root, folderScope);
+    const folderEditConnection = spaceFolderConnection(root, folderScope);
     // In the web version what Git needs on the device is set up in its settings, which the error offers.
     const openMachineFolders =
         folderScope &&
@@ -722,7 +722,7 @@ export function Screen() {
                                       activeSpace &&
                                       activeSpace.backendId === folderScope.backendId &&
                                       activeSpace.spaceId === folderScope.spaceId &&
-                                      spaceFolderEditConnection(root, folderScope, account) &&
+                                      spaceFolderConnection(root, folderScope, account) &&
                                       root
                                           .availableCreateMachines({
                                               ownerOnly: true,

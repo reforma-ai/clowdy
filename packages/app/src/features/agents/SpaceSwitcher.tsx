@@ -13,9 +13,8 @@ import { ProjectCard } from '../../shell/ProjectCard';
 import { slotOfProject } from '../../shell/projectSwitch';
 import { useRootStore } from '../../stores';
 import { keyOf } from '../backends/sharedSpaceDirectory';
-import { openChat } from '../chats/archiveChat';
 import { railLabels } from '../sidePanel/railLabelsPreference';
-import { archivedChatsOf, SpaceArchivePopover, SpaceMenuItems } from './SpaceMenu';
+import { SpaceArchivePopover, SpaceMenuItems } from './SpaceMenu';
 import styles from './SpaceSwitcher.module.css';
 
 import type { ProjectId } from '@clowdy/protocol';
@@ -42,7 +41,6 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
     const menuProject = menuProjectId ? projects.find(candidate => candidate.id === menuProjectId) : undefined;
     const menuShared = menuProject ? root.sharedSpaces.some(item => keyOf(item) === menuProject.id) : false;
     const archiveProject = archiveProjectId ? root.projectState(archiveProjectId) : undefined;
-    const archiveChats = archiveProject ? archivedChatsOf(archiveProject) : [];
     const archiveError =
         archiveProject?.status === 'failed' ? archiveProject.error || "Couldn't load archived chats" : undefined;
     const overlayOpen = contextMenu.isOpen || archiveProjectId !== null || root.ui.settingsOpen;
@@ -287,7 +285,6 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
             )}
             <SpaceArchivePopover
                 projectState={archiveProject}
-                chats={archiveChats}
                 isLoading={archiveProject?.status === 'loading'}
                 error={archiveError}
                 triggerRef={archiveTriggerRef}
@@ -297,18 +294,6 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                 }}
                 placement={vertical ? 'right top' : 'bottom start'}
                 className={styles.popover}
-                onOpenChat={
-                    archiveProject
-                        ? chatId => {
-                              void openChat(root, archiveProject, root.projectUi(archiveProject.id), chatId).then(
-                                  () => {
-                                      if (root.selectedProjectId !== archiveProject.id)
-                                          root.selectProject(archiveProject.id);
-                                  }
-                              );
-                          }
-                        : undefined
-                }
             />
         </nav>
     );

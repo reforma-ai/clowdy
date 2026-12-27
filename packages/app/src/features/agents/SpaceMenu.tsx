@@ -5,20 +5,42 @@ import { AddFolder, Archive, EyeOff, Settings, WorktreeFolder } from '@clowdy/ic
 import { useRef } from 'react';
 
 import { ProjectProvider, useRootStore } from '../../stores';
+import { openChat } from '../chats/archiveChat';
 import { hideSpace } from '../settings/projects/projectActions';
 import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog';
-import { spaceFolderEditConnection } from '../spaceFolders/SpaceFolders';
+import { spaceFolderConnection } from '../spaceFolders/SpaceFolders';
 import { ArchiveList } from './ArchiveButton';
 
-import type { Chat, ChatId, Project } from '@clowdy/protocol';
+import type { Chat, Project, ProjectId } from '@clowdy/protocol';
 import type { RefObject } from 'react';
-import type { ProjectState } from '../../stores';
+import type { ProjectState, RootStore } from '../../stores';
+import type { DaemonProjectBinding } from '../../stores/RootStore';
 
 /** Archived chats of a loaded `ProjectState`. */
 export function archivedChatsOf(projectState: ProjectState): (Chat & { archivedAt: number })[] {
     return projectState.chatList.filter(
         (chat): chat is typeof chat & { archivedAt: number } => chat.archivedAt !== undefined
     );
+}
+
+export type SpaceArchiveSource = DaemonProjectBinding & {
+    state: ProjectState;
+    chats: (Chat & { archivedAt: number })[];
+};
+
+/** Every loaded device contributes its own archive, irrespective of the open chat. */
+export function spaceArchive(root: RootStore, projectId: ProjectId): SpaceArchiveSource[] {
+    return root
+        .projectBindings(projectId)
+        .filter((binding): binding is DaemonProjectBinding & { state: ProjectState } =>
+            Boolean(
+                binding.state &&
+                    !binding.state.backendOnly &&
+                    binding.state.status === 'ready' &&
+                    !root.isRemovedDevice(binding.daemonId)
+            )
+        )
+        .map(binding => ({ ...binding, chats: archivedChatsOf(binding.state) }));
 }
 
 /** The space-level actions shared by the Space menu and the Space switcher context menu. */
@@ -34,7 +56,7 @@ export function SpaceMenuItems({
     const root = useRootStore();
     const backendOnly = shared || (root.selectedProjectId === project.id && root.backendOnlySelected);
     const canEditFolders =
-        !project.personal && (!backendOnly || spaceFolderEditConnection(root, root.spaceForUiProject(project.id)));
+        !project.personal && (!backendOnly || spaceFolderConnection(root, root.spaceForUiProject(project.id)));
     const editFolders = () => {
         openSpaceFoldersDialog({ root, project });
     };
@@ -63,14 +85,12 @@ export function SpaceMenuItems({
                     onAction={() => root.ui.openWorktreeSettings(project.id)}
                 />
             )}
-            {!shared && (
-                <MenuItem
-                    id="archive"
-                    text={m.desktop_settings_copy_archived_chats()}
-                    icon={<Archive />}
-                    onAction={onArchive}
-                />
-            )}
+            <MenuItem
+                id="archive"
+                text={m.desktop_settings_copy_archived_chats()}
+                icon={<Archive />}
+                onAction={onArchive}
+            />
             {!project.personal && (
                 <MenuItem
                     id="hide"
@@ -86,7 +106,6 @@ export function SpaceMenuItems({
 /** Archived chats popover anchored to a Space trigger, providing its `ProjectState` context. */
 export function SpaceArchivePopover({
     projectState,
-    chats,
     isLoading = false,
     error,
     triggerRef,
@@ -94,10 +113,8 @@ export function SpaceArchivePopover({
     onOpenChange,
     placement = 'bottom end',
     className,
-    onOpenChat,
 }: {
     projectState: ProjectState | undefined;
-    chats: (Chat & { archivedAt: number })[];
     isLoading?: boolean;
     error?: string;
     triggerRef: RefObject<Element | null>;
@@ -105,9 +122,10 @@ export function SpaceArchivePopover({
     onOpenChange: (open: boolean) => void;
     placement?: PopoverProps['placement'];
     className?: string;
-    onOpenChat?: (chatId: ChatId) => void;
 }) {
+    const root = useRootStore();
     const restoreArchiveFocus = useRef(false);
+    const sources = projectState ? spaceArchive(root, projectState.id) : [];
 
     if (!projectState) return null;
 
@@ -136,12 +154,19 @@ export function SpaceArchivePopover({
             >
                 <ProjectProvider value={projectState}>
                     <ArchiveList
-                        chats={chats}
+                        chats={sources.flatMap(source => source.chats)}
+                        sources={sources}
                         isLoading={isLoading}
                         error={error}
                         showContext
                         onClose={() => onOpenChange(false)}
-                        onOpenChat={onOpenChat}
+                        onOpenChat={chatId => {
+                            const source = sources.find(source => source.state.chats.has(chatId));
+                            if (!source) return;
+                            void openChat(root, source.state, root.projectUi(projectState.id), chatId).then(() => {
+                                if (root.selectedProjectId !== projectState.id) root.selectProject(projectState.id);
+                            });
+                        }}
                         autoFocus
                     />
                 </ProjectProvider>

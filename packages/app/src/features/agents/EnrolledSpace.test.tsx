@@ -595,6 +595,55 @@ describe('Enrolled machines in one Space', () => {
         root.dispose();
     });
 
+    it.each(['footer', 'menu'] as const)('shows archives of all loaded devices from the %s', async entry => {
+        const { root, backends, bridge } = createMultiMachineSetup();
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('team')!);
+        runInAction(() => {
+            backends.worker = {
+                memberships: [],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+            };
+        });
+        await root.load();
+        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+        const daemonId = 'enrolled:team:machine_build';
+        await vi.waitFor(() =>
+            expect(root.projectBindings(FIXTURE_PROJECT_ID).find(b => b.daemonId === daemonId)?.state).toBeDefined()
+        );
+        const binding = root.projectBindings(FIXTURE_PROJECT_ID).find(b => b.daemonId === daemonId)!;
+        await binding.state!.load();
+        await root.command({ type: 'chat.setArchived', chatId: 'cht_remote_1', archived: true });
+        const ObservedScreen = observer(Screen);
+        try {
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ObservedScreen />
+                    </RootStoreProvider>
+                )
+            );
+            if (entry === 'menu') {
+                await press(buttonNamed(container, m.desktop_conversation_space_menu()));
+                await press(
+                    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+                        item => item.dataset.key === 'archive'
+                    )!
+                );
+            } else {
+                await press(container.querySelector('[data-archived-chats-trigger]')!);
+            }
+            const row = () =>
+                document.querySelector<HTMLElement>('[aria-label="Archived chats"] [data-key="cht_remote_1"]');
+            await vi.waitFor(() => expect(row()).not.toBeNull());
+            await press(row()!);
+            await vi.waitFor(() => expect(root.projectUi(FIXTURE_PROJECT_ID).chatId).toBe('cht_remote_1'));
+            expect(binding.state!.chats.get('cht_remote_1')?.archivedAt).toBeUndefined();
+        } finally {
+            root.dispose();
+        }
+    });
+
     it.each([false, true])('shows folder setup on a device while cloning: %s', async cloning => {
         const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
         await backends.start(bridge).loaded;

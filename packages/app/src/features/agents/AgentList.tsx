@@ -120,7 +120,7 @@ import { ChatIcon, ChatStatus } from './ChatIcon';
 import { ChatListCard } from './ChatListCard';
 import { chatListPreferences } from './chatListPreferences';
 import { chatActivityOf, folderHiddenKeys, loadedProjectBindings, sortBindingsByDevice } from './hiddenFoldersView';
-import { startNewChat } from './openNewChat';
+import { openNewChat, startNewChat } from './openNewChat';
 import { openWorktreeWorkspace } from './openWorktreeWorkspace';
 import { ProjectMenu } from './ProjectMenu';
 import { RowFold } from './RowFold';
