@@ -133,6 +133,8 @@
  * that is gone from the disk or not made yet and for a git that does not answer in time; the fourth and the viewed routes answer the same.
  */
 
+import type { GitHubAccessDetails } from './github';
+
 /**
  * Which changes a read covers, and what each is counted against:
  * - `all`: the working tree against the merge base with the base branch, so what is committed on the branch, what is staged or edited, and what is new;
@@ -754,7 +756,13 @@ export interface GitCloneRequest {
 export type GitCloneEvent =
     | { type: 'progress'; label: string; percent?: number; movedTo?: string }
     | { type: 'result'; path: string }
-    | { type: 'error'; status: number; message: string; hint?: string };
+    | {
+          type: 'error';
+          status: number;
+          message: string;
+          hint?: string;
+          details?: GitErrorDetails | GitHubAccessDetails;
+      };
 
 /**
  * What a remote action did, so the client reads what it changed again. `upstream` is the branch's upstream as the action left it, with how far apart the two are (a push leaves 0
@@ -1151,7 +1159,7 @@ export interface GitErrorDetails {
     overwrittenFiles?: string[];
     /** Branches involved when an outgoing merge or squash is blocked by conflicts. */
     mergeConflict?: { source: string; target: string; strategy: 'merge' | 'squash' };
-    /** For `POST .../git/message`. */
+    /** For `POST .../git/message`, stash flows, and classified clone failures. */
     reason?:
         | GitMessageFailure
         | 'dirty_choice_required'
@@ -1161,7 +1169,12 @@ export interface GitErrorDetails {
         | 'stash_restore_failed'
         | 'stash_switch_failed'
         | 'stash_recovery_required'
-        | 'stash_save_failed';
+        | 'stash_save_failed'
+        | 'git_not_installed'
+        | 'ssh_host_key_failed'
+        | 'git_auth_failed';
+    /** Safe canonical host/owner/name when a remote operation fails on a GitHub repository. */
+    repository?: GitHubRepo;
     branch?: string;
     oid?: string;
 }

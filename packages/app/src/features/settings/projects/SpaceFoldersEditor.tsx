@@ -293,7 +293,16 @@ const FolderEditorSession = observer(function FolderEditorSession({
         const url = view?.setup?.cloneUrl;
         const clone: FolderClone | undefined =
             project && row && view && url
-                ? { transport, projectId: project.id, folderId: view.folder.id, name: row.folder.name, url, path }
+                ? {
+                      transport,
+                      projectId: project.id,
+                      folderId: view.folder.id,
+                      name: row.folder.name,
+                      url,
+                      path,
+                      root,
+                      ...(setup && { deviceName: root.daemonLabel(setup.daemonId) }),
+                  }
                 : undefined;
         return { path, view, row, clone, job: jobByPath.get(path) };
     });
@@ -448,6 +457,8 @@ const FolderEditorSession = observer(function FolderEditorSession({
                             ? () =>
                                   openCloneRepository({
                                       transport,
+                                      root,
+                                      ...(setup && { deviceName: root.daemonLabel(setup.daemonId) }),
                                       destination: view.folder.path,
                                       onClone: started => startClone(started, view.folder),
                                   })

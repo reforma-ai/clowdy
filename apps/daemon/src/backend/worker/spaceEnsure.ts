@@ -8,13 +8,13 @@ import { getProject, getProjectByFolders } from '../../db/projects';
 import { requireProject } from '../../domain/projects';
 import { reserveClone } from '../../domain/workspaces';
 import { CommandError, conflict } from '../../errors';
-import { isGitHubComRemote, parseRemote } from '../../git/githubRemote';
-import { GitHubApi, LOGIN, REPOSITORY_NAME } from '../../github/api';
+import { cloneWithFallbacks, isPublicGitHubRepository } from '../../git/cloneEngine';
+import { WriteEnvironment } from '../../git/writeEnv';
+import { announceGitHubChanged } from '../../github/announce';
+import { GitHubApi } from '../../github/api';
 import { GitHubGitTransport } from '../../github/gitTransport';
 import { GitHubRepositoryModes } from '../../github/repositoryModes';
-import { inheritedEnv } from '../../process/env';
-import { runProgram } from '../../process/run';
-import { ProvisionError, WorkspaceProvisioner } from '../../workspace-provisioning';
+import { ProvisionError, toProvisionError, WorkspaceProvisioner } from '../../workspace-provisioning';
 import { isEmptyFolder } from './folderSetup';
 
 import type { GitHubRepo } from '@clowdy/protocol';
@@ -158,14 +158,8 @@ export class WorkerSpaceEnsurer {
         });
     }
 
-    private async isPublicGitHubRepository({ owner, name }: GitHubRepo): Promise<boolean> {
-        if (!LOGIN.test(owner) || !REPOSITORY_NAME.test(name)) return false;
-
-        const response = await this.githubApi
-            .anonymous(call => call('GET', `/repos/${owner}/${name}`))
-            .catch(() => undefined);
-        const repository = response?.body as { visibility?: unknown } | undefined;
-        return response?.status === 200 && repository?.visibility === 'public';
+    private async isPublicGitHubRepository(repo: GitHubRepo): Promise<boolean> {
+        return isPublicGitHubRepository(this.githubApi, repo);
     }
 
     async ensure(membership: WorkerMembership, payload: SpaceEnsurePayload): Promise<BackendSpaceEnsureResult> {
@@ -186,87 +180,15 @@ export class WorkerSpaceEnsurer {
         const { backendId } = membership;
         const { spaceId } = payload;
 
-        const appClone = async (cwd: string, url: string, destination: string): Promise<void> => {
-            const expectedRepo = isGitHubComRemote(url) ? parseRemote(url) : undefined;
-            if (!expectedRepo) {
-                throw new ProvisionError('git_failed', 'Git could not clone this repository on this machine');
-            }
-            const canonicalUrl = `https://github.com/${expectedRepo.owner}/${expectedRepo.name}.git`;
-            const resolvedRoute = await this.appTransport.route({ cwd, address: url }, inheritedEnv());
-            if (
-                !resolvedRoute ||
-                resolvedRoute.owner.toLowerCase() !== expectedRepo.owner.toLowerCase() ||
-                resolvedRoute.name.toLowerCase() !== expectedRepo.name.toLowerCase()
-            ) {
-                throw new ProvisionError('conflict', 'Git configuration rewrites this repository address');
-            }
-            return this.appTransport.run(
-                { cwd, address: canonicalUrl },
-                'read',
-                inheritedEnv(),
-                async (config, env, remote) => {
-                    if (remote !== canonicalUrl) {
-                        throw new ProvisionError('conflict', 'Git configuration rewrites this repository address');
-                    }
-                    const cloned = await runProgram(
-                        'git',
-                        [
-                            '-c',
-                            'core.hooksPath=',
-                            ...config,
-                            'clone',
-                            '--no-recurse-submodules',
-                            '--',
-                            remote,
-                            destination,
-                        ],
-                        { cwd, env, timeoutMs: 120_000, untilGone: true, stopSignal: 'SIGTERM' }
-                    );
-                    if (cloned.code !== 0 || cloned.error || cloned.timedOut) {
-                        throw new ProvisionError('git_failed', 'Git could not clone this repository on this machine');
-                    }
-                    if (remote !== url) {
-                        const restored = await runProgram(
-                            'git',
-                            [
-                                '-c',
-                                'core.hooksPath=',
-                                'config',
-                                '--local',
-                                '--replace-all',
-                                '--',
-                                'remote.origin.url',
-                                url,
-                            ],
-                            {
-                                cwd: destination,
-                                env: inheritedEnv(),
-                                timeoutMs: 30_000,
-                                untilGone: true,
-                                stopSignal: 'SIGTERM',
-                            }
-                        );
-                        if (restored.code !== 0 || restored.error || restored.timedOut) {
-                            throw new ProvisionError(
-                                'git_failed',
-                                'Git could not clone this repository on this machine'
-                            );
-                        }
-                    }
-                }
-            );
-        };
-
         const modes = new GitHubRepositoryModes(this.services.store.db);
+        const gitEnvironment = this.services.gitClone?.environment ?? new WriteEnvironment();
+        const network = new GitHubGitTransport({
+            modes,
+            tokens: this.services.githubApp,
+            directory: join(this.managedRoot, 'github-git'),
+        });
         const prepared = [];
         for (const folder of payload.folders) {
-            const githubRepo =
-                folder.git && isGitHubComRemote(folder.git.url) ? parseRemote(folder.git.url) : undefined;
-            const preferApp =
-                payload.owner === true &&
-                payload.gitIdentities?.[folder.id] !== 'team' &&
-                githubRepo !== undefined &&
-                modes.read(githubRepo.owner, githubRepo.name) === 'app';
             const denyClone =
                 payload.gitIdentities?.[folder.id] === 'team'
                     ? async () => {
@@ -276,17 +198,38 @@ export class WorkerSpaceEnsurer {
                       ? async () => {
                             throw new Error('Only the machine owner can clone unmapped folders with personal Git');
                         }
-                      : preferApp
-                        ? appClone
-                        : undefined;
-            const prepareFolder = (clone?: (cwd: string, url: string, destination: string) => Promise<void>) =>
+                      : undefined;
+            const unifiedClone = async (cwd: string, url: string, destination: string): Promise<void> => {
+                try {
+                    await cloneWithFallbacks({
+                        address: url,
+                        cwd,
+                        destination,
+                        environment: gitEnvironment,
+                        network,
+                        timeoutMs: 120_000,
+                        signal: new AbortController().signal,
+                        fallbacks: {
+                            githubApp: this.services.githubApp,
+                            appNetwork: this.appTransport,
+                            modes,
+                            onModeChanged: () => announceGitHubChanged(this.services.store),
+                            findGh: this.services.gitClone?.fallbacks?.findGh,
+                            isPublicGitHubRepository: repo => this.isPublicGitHubRepository(repo),
+                        },
+                    });
+                } catch (error) {
+                    throw toProvisionError(error);
+                }
+            };
+            const prepareFolder = () =>
                 new WorkspaceProvisioner(
                     this.managedRoot,
                     // An empty folder made for one without a repository says nothing of where its files are.
                     this.worker
                         .folderLinks(backendId, spaceId)
                         .filter(link => link.origin !== 'placed' || folder.git || !isEmptyFolder(link.rootPath)),
-                    clone,
+                    denyClone ?? unifiedClone,
                     path => reserveClone(this.services.store, path),
                     repo => this.isPublicGitHubRepository(repo)
                 ).prepare({
@@ -295,23 +238,7 @@ export class WorkerSpaceEnsurer {
                     folders: [{ id: folder.id, ...(folder.git && { git: folder.git }) }],
                     workspace: { mode: 'root' },
                 });
-            try {
-                prepared.push(...(await prepareFolder(denyClone)));
-            } catch (error) {
-                const canFallbackToApp =
-                    !denyClone &&
-                    payload.owner === true &&
-                    githubRepo !== undefined &&
-                    error instanceof ProvisionError &&
-                    error.code === 'git_failed' &&
-                    error.message !== 'Install Git on this machine and try again';
-                if (!canFallbackToApp) throw error;
-                const access = await this.services.githubApp
-                    .checkRepository(githubRepo.owner, githubRepo.name)
-                    .catch(() => undefined);
-                if (access?.state !== 'granted') throw error;
-                prepared.push(...(await prepareFolder(appClone)));
-            }
+            prepared.push(...(await prepareFolder()));
         }
 
         const existingLinks = new Map(

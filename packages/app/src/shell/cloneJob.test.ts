@@ -12,6 +12,9 @@ const toasts = vi.hoisted(() => {
     return { handle, progress: vi.fn(() => handle), success: vi.fn(), error: vi.fn() };
 });
 
+const modals = vi.hoisted(() => ({ openGitSetupModal: vi.fn() }));
+vi.mock('../features/changes/GitSetupModal', () => ({ openGitSetupModal: modals.openGitSetupModal }));
+
 vi.mock('../features/changes/GitFailureDialog', () => ({ showGitFailure: vi.fn() }));
 vi.mock('@clowdy/components/Toast', () => ({ toast: toasts }));
 
@@ -21,6 +24,8 @@ afterEach(() => {
     toasts.progress.mockClear();
     toasts.success.mockClear();
     toasts.error.mockClear();
+    modals.openGitSetupModal.mockClear();
+    vi.mocked(showGitFailure).mockClear();
 });
 
 /** A daemon whose clone the test ends itself. */
@@ -126,9 +131,10 @@ describe('a clone job', () => {
     });
 });
 
-it('offers contextual authorization recovery for a clone refused before a folder exists', async () => {
+it('opens the in-flow Git setup modal for GitHub App grant or SSH/Git auth failures before a folder exists', async () => {
     const { transport, control } = daemon();
-    const job = new CloneJob(transport, REQUEST);
+    const onRetry = vi.fn();
+    const job = new CloneJob(transport, REQUEST, { deviceName: 'Docker 2 (SSH)', onRetry });
     const details = {
         github: 'grant_required',
         owner: 'acme',
@@ -136,6 +142,48 @@ it('offers contextual authorization recovery for a clone refused before a folder
         installUrl: 'https://github.com/apps/clowdy-app/installations/new',
     };
     control.reject!(new TransportError('Grant repository access', 409, undefined, details));
+    expect(await job.result).toBeUndefined();
+    expect(modals.openGitSetupModal).toHaveBeenCalledWith(
+        expect.objectContaining({
+            transport,
+            deviceName: 'Docker 2 (SSH)',
+            onRetry,
+            failure: expect.objectContaining({ details }),
+        })
+    );
+    expect(showGitFailure).not.toHaveBeenCalled();
+    expect(toasts.error).not.toHaveBeenCalled();
+
+    const authDaemon = daemon();
+    const authJob = new CloneJob(authDaemon.transport, REQUEST, { deviceName: 'Docker 2 (SSH)' });
+    authDaemon.control.reject!(
+        new TransportError('git@github.com: Permission denied (publickey).', 409, undefined, {
+            reason: 'git_auth_failed',
+            repository: { host: 'github.com', owner: 'acme', name: 'booking-api' },
+        })
+    );
+    expect(await authJob.result).toBeUndefined();
+    expect(modals.openGitSetupModal).toHaveBeenCalledWith(
+        expect.objectContaining({
+            transport: authDaemon.transport,
+            deviceName: 'Docker 2 (SSH)',
+            failure: expect.objectContaining({
+                details: expect.objectContaining({ reason: 'git_auth_failed' }),
+            }),
+        })
+    );
+});
+
+it('keeps showGitFailure when GitHub App check is temporarily unavailable', async () => {
+    const { transport, control } = daemon();
+    const job = new CloneJob(transport, REQUEST);
+    const details = {
+        github: 'unavailable',
+        owner: 'acme',
+        name: 'booking-api',
+        installUrl: 'https://github.com/apps/clowdy-app/installations/new',
+    };
+    control.reject!(new TransportError("GitHub didn't answer", 503, undefined, details));
     expect(await job.result).toBeUndefined();
     expect(showGitFailure).toHaveBeenCalledWith(
         "Couldn't clone the repository",

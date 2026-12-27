@@ -116,6 +116,9 @@ export function gitCloneStream(
                             status: HTTP_STATUS[error.code],
                             message: error.message,
                             ...(typeof hint === 'string' && { hint }),
+                            ...(error.details !== undefined && {
+                                details: error.details as GitCloneEvent extends { details?: infer D } ? D : never,
+                            }),
                         });
                     } else {
                         // Not the error itself: what a failed spawn or a failed read says may hold the address, and with it a credential.

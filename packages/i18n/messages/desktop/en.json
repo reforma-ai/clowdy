@@ -4516,5 +4516,17 @@
     "desktop_space_create_organization_and_move": "Create organization and move",
     "desktop_space_create_organization_and_move_title": "Create organization and move “{name}”",
     "desktop_space_connect_choose_organization": "Choose which organization will host this Space",
-    "desktop_space_organization_label": "Organization"
+    "desktop_space_organization_label": "Organization",
+    "desktop_space_folders_clone_needs_auth": "Repository may be private or needs Git access",
+    "desktop_space_folders_clone_ssh_host_key": "Couldn't verify the Git server's SSH host key",
+    "desktop_space_folders_clone_grant_required": "Grant GitHub App access to {repo}",
+    "desktop_space_folders_retry_clone": "Retry clone",
+    "desktop_git_setup_modal_title": "Set up Git access",
+    "desktop_git_setup_modal_title_device": "Set up Git on {device}",
+    "desktop_git_setup_modal_auth_description": "This repository looks private or needs Git access. Connect GitHub CLI or Clowdy GitHub App below, then try again.",
+    "desktop_git_setup_modal_missing_git_description": "Git isn't installed on this device yet. Install it below, then try again.",
+    "desktop_git_setup_modal_host_key_description": "The SSH host key for this server changed. Connect GitHub below or update known hosts on the server, then try again.",
+    "desktop_git_setup_modal_grant_description": "Grant Clowdy access to {repo} on GitHub or sign in with GitHub CLI below, then try again",
+    "desktop_git_setup_modal_ssh_hint": "Or add an SSH key on {device} if you prefer SSH",
+    "desktop_git_setup_modal_ssh_hint_here": "Or add an SSH key on this device if you prefer SSH"
 }

@@ -1,6 +1,7 @@
 import { folderNames } from '@clowdy/protocol';
 import { useCallback, useSyncExternalStore } from 'react';
 
+import { useOptionalRootStore } from '../../stores';
 import { projectsInfoOf } from '../openWith/projectsInfoStore';
 
 import type { FolderId, FolderSetupState, ProjectFolder, ProjectId } from '@clowdy/protocol';
@@ -45,8 +46,11 @@ export function useFolderClone(
     projectId: ProjectId,
     folder: Pick<ProjectFolder, 'id' | 'path'> | undefined
 ): (FolderClone & { hasFiles?: true; cloning?: true }) | undefined {
+    const root = useOptionalRootStore();
     const setup = useFolderSetupState(transport, projectId, folder?.id);
     if (!folder || !setup?.cloneUrl) return undefined;
+    const daemonId = root?.resolveDaemonId({ projectId });
+    const deviceName = daemonId ? root?.daemonLabel(daemonId) : undefined;
     return {
         transport,
         projectId,
@@ -54,6 +58,8 @@ export function useFolderClone(
         name: folderNames([folder])[0] ?? folder.path,
         url: setup.cloneUrl,
         path: folder.path,
+        root,
+        ...(deviceName && { deviceName }),
         ...(setup.hasFiles && { hasFiles: true }),
         ...(setup.cloning && { cloning: true }),
     };

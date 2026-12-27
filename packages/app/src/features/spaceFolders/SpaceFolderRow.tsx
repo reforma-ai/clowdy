@@ -14,9 +14,11 @@ import { tildePath } from '../../shared/displayPath';
 import { homeFolder } from '../../shared/homeFolder';
 import { CloneProgress, ProgressLine } from '../../shell/CloneProgress';
 import { GitHubAccessActions } from '../changes/GitHubAccessActions';
+import { openGitSetupModal } from '../changes/GitSetupModal';
 import { canOpenPaths, chosenPrograms, OpenInSubmenu, openActions, openEffects, useOpenApps } from '../openWith';
 import { isRemoteDaemon } from '../remote/useRemoteMode';
 import { type FolderView, siteName } from '../settings/projects/projectView';
+import { presentCloneError } from './cloneErrorCopy';
 import { type FolderClone, spaceClones } from './spaceClones';
 
 import type { ReactNode } from 'react';
@@ -52,13 +54,19 @@ const isGitMissing = ({ view, setup }: SpaceFolderEntry) =>
 const copiesOf = ({ row, view }: SpaceFolderEntry) =>
     row && !(view && !view.setup) && !view?.setup?.cloning ? row.candidates : [];
 
-function errorOf(entry: SpaceFolderEntry): string | undefined {
+function errorOf(entry: SpaceFolderEntry): { text: string; calm: boolean } | undefined {
     const failure = failureOf(entry);
-    if (failure) return [failure.message, failure.hint].filter(Boolean).join('. ');
-    return (
+    if (failure) {
+        const presented = presentCloneError(failure);
+        return { text: presented.message, calm: presented.calm };
+    }
+    const text =
         (entry.setup?.error ? undefined : entry.preparationError) ??
-        (isGitMissing(entry) ? m.desktop_git_not_installed() : undefined)
-    );
+        (isGitMissing(entry) ? m.desktop_git_not_installed() : undefined);
+    if (!text) return undefined;
+    // Keep pre-existing daemon preparation wording verbatim while adopting calm setup tone when actionable.
+    const presented = presentCloneError({ message: text });
+    return { text, calm: presented.calm };
 }
 
 /** What a folder that is not ready still needs, in a few words. */
@@ -79,7 +87,7 @@ export function spaceFolderStatus(entry: SpaceFolderEntry): ReactNode {
     if (job) return <CloneProgress job={job} />;
     if (isReady(entry)) return undefined;
     const error = isCloning(entry) ? undefined : errorOf(entry);
-    if (error) return <FolderError text={error} />;
+    if (error) return <FolderError text={error.text} calm={error.calm} />;
     if (view?.missing) return <MissingFolder path={view.folder.path} />;
     if (view?.setup?.cloning || isCloning(entry))
         return <ProgressLine role="status">{m.desktop_settings_clone_pending()}</ProgressLine>;
@@ -95,9 +103,9 @@ export function spaceFolderStatus(entry: SpaceFolderEntry): ReactNode {
     );
 }
 
-function FolderError({ text }: { text: string }) {
+function FolderError({ text, calm = false }: { text: string; calm?: boolean }) {
     return (
-        <Text role="alert" variant="sm" color="danger" wrap="anywhere">
+        <Text role="alert" variant="sm" color={calm ? 'warning' : 'danger'} wrap="anywhere">
             {text}
         </Text>
     );
@@ -114,26 +122,36 @@ function MissingFolder({ path }: { path: string }) {
 
 /** Under that line, only when something went wrong: the reason for a folder that keeps its path, and the way out. */
 export const SpaceFolderProblem = observer(function SpaceFolderProblem({ entry }: { entry: SpaceFolderEntry }) {
-    const { setup } = entry;
+    const { setup, clone } = entry;
     const error = errorOf(entry);
     if (!error || !setup || jobOf(entry) || isCloning(entry)) return null;
     const failure = failureOf(entry);
-    const needsGitHelp =
-        isGitMissing(entry) ||
-        /\b(?:ssh|git authentication|git is not installed|host key|credentials|publickey)\b/i.test(error);
+    const presented = failure ? presentCloneError(failure) : presentCloneError({ message: error.text });
+    const needsGitHelp = isGitMissing(entry) || presented.setupProblem !== undefined;
+    const deviceName = setup.root.daemonLabel(setup.daemonId);
 
     return (
         <Box gap="xs" align="start">
-            {isReady(entry) && <FolderError text={error} />}
-            {failure && <GitHubAccessActions details={failure.details} transport={setup.transport} />}
+            {isReady(entry) && <FolderError text={error.text} calm={error.calm} />}
+            {failure && !needsGitHelp && <GitHubAccessActions details={failure.details} transport={setup.transport} />}
             {needsGitHelp && (
                 <Button
                     variant="inline"
                     size="sm"
-                    onPress={() => {
-                        setup.root.ui.setSettingsDaemonId(setup.daemonId);
-                        setup.root.ui.openSettings('source-control');
-                    }}
+                    onPress={() =>
+                        openGitSetupModal({
+                            root: setup.root,
+                            transport: setup.transport,
+                            deviceName,
+                            failure: failure ?? { message: error.text },
+                            onRetry: clone
+                                ? () => {
+                                      setup.forgetFailures();
+                                      void spaceClones.clone(clone);
+                                  }
+                                : undefined,
+                        })
+                    }
                 >
                     {m.desktop_conversation_set_up_git()}
                 </Button>

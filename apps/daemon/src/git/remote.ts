@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 
-import { gitAnswer, gitRead } from '../domain/git';
+import { gitAnswer, gitLine, gitRead } from '../domain/git';
 import { exclusive } from '../domain/workspaces';
 import { CommandError, conflict, invalid, unavailable } from '../errors';
 import { disconnectedTransport, isStandIn } from '../github/gitTransport';
 import { LEFTOVER_GRACE_MS, runProgram } from '../process/run';
+import { prepareSshEnv } from './cloneEngine';
 import { isHookProblem, isHookProgress, printedLines, shownLine, writeLine } from './commit';
 import { isGitHubComRemote, parseRemote, sameGitRepository } from './githubRemote';
 import { rememberFetch } from './lastFetch';
@@ -938,7 +939,10 @@ export class GitRemote {
         args: string[],
         expectedRepository?: GitHubRepo
     ): Promise<RunResult> {
-        const env = await this.environment.of(place.path);
+        const baseEnv = await this.environment.of(place.path);
+        const env = (await gitLine(place.path, ['config', '--get', 'core.sshCommand']))
+            ? baseEnv
+            : await prepareSshEnv(baseEnv);
         if (expectedRepository) await this.#checkPushRepository(place, env, expectedRepository);
         let upstream: string | undefined;
 
