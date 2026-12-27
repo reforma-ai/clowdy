@@ -1,5 +1,10 @@
 import * as m from '@clowdy/i18n/messages';
-import { INTERACTIVE_SOCKET_PATH, MAX_INTERACTIVE_TIMEOUT_MS, ROUTES } from '@clowdy/protocol';
+import {
+    hostedBrowserReplySchema,
+    INTERACTIVE_SOCKET_PATH,
+    MAX_INTERACTIVE_TIMEOUT_MS,
+    ROUTES,
+} from '@clowdy/protocol';
 
 import { type ChannelConfig, resolveChannelConfig } from './channelConfig';
 import { HttpFileSystem } from './httpFileSystem';
@@ -1615,6 +1620,14 @@ export class HttpTransport implements Transport {
 
     async getBrowserSettings(): Promise<BrowserSettings> {
         return browserSettings(await this.#get(ROUTES.browserSettings));
+    }
+    async hostedBrowser(
+        projectId: ProjectId,
+        request: import('@clowdy/protocol').HostedBrowserRequest,
+        signal?: AbortSignal
+    ): Promise<import('@clowdy/protocol').HostedBrowserReply> {
+        const reply = await this.#write(ROUTES.hostedBrowser(projectId), request, signal);
+        return hostedBrowserReplySchema.parse(reply);
     }
     async setBrowserSiteAccess(siteAccess: BrowserSiteAccess, revision: string): Promise<BrowserSettings> {
         return browserSettings(await this.#write(ROUTES.browserSettings, { siteAccess, revision }));

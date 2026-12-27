@@ -14,6 +14,7 @@ import { WorkerSpaceFolders } from './backend/worker/spaceFolders';
 import { createWorkerTunnelHandler } from './backend/worker/tunnel';
 import { BackendWorker, machinePlatform } from './backend/worker/worker';
 import { BrowserBroker } from './browser/broker';
+import { HostedBrowser } from './browser/hosted';
 import { installShimOrWarn } from './cli/shim';
 import { Checkpointer } from './db/checkpointer';
 import { openDatabase } from './db/connection';
@@ -207,6 +208,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // Before the run service and the driver: an answer to a question carries files as a message does, and both read where they are.
         const attachments = new AttachmentsService(store, config.dataDir);
         const browser = new BrowserBroker(30_000, store);
+        const hostedBrowser = new HostedBrowser(process.env.CLOWDY_HOSTED_BROWSER);
         const runs = new RunService(store, config, engines, attachments, agents);
         const power = new PowerService(
             config.dataDir,
@@ -408,6 +410,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         );
         const services: Services = {
             browser,
+            hostedBrowser,
             githubApp,
             githubConnection: new GitHubConnection({
                 modes: githubModes,
@@ -519,6 +522,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 // workers' runs are still there to be stopped, and the store is still open.
                 await workflows.shutdown();
                 browser.stop();
+                await hostedBrowser.stop();
                 // Stop delivery timers before the store closes; pending notices remain durable.
                 notices.stop();
                 autopilot.stop();

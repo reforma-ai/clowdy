@@ -41,11 +41,15 @@ export async function readText(request: Request, limit: number): Promise<string>
 }
 
 /** A JSON body, read within the limit and checked against the schema: what a route that takes one starts with. */
-export async function readJson<S extends z.ZodType>(request: Request, schema: S): Promise<z.output<S>> {
+export async function readJson<S extends z.ZodType>(
+    request: Request,
+    schema: S,
+    limit = JSON_BODY_LIMIT
+): Promise<z.output<S>> {
     let body: unknown;
 
     try {
-        body = JSON.parse(await readText(request, JSON_BODY_LIMIT));
+        body = JSON.parse(await readText(request, limit));
     } catch (error) {
         if (error instanceof BodyTooLarge) {
             throw error;

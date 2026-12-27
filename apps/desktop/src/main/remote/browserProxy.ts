@@ -95,7 +95,7 @@ function httpTarget(
 /** The connector must be bound to a verified SSH connection and abort pending opens on signal. */
 export type BrowserStreamConnector = (host: string, port: number, signal: AbortSignal) => Promise<Duplex>;
 
-interface ProxyAuthInfo {
+export interface ProxyAuthInfo {
     isProxy: boolean;
     host: string;
     port: number;

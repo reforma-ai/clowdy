@@ -266,6 +266,7 @@ export const ROUTES = {
     backendWorkerClientTrustConfirmDesktop: (backendId: string) =>
         `/v1/backend-worker/client-trust/${encodeURIComponent(backendId)}/confirm-desktop`,
     browserSettings: '/v1/browser-settings',
+    hostedBrowser: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/browser-preview`,
     gitAutoSync: '/v1/git-auto-sync',
     pullRequestAttribution: '/v1/pull-request-attribution',
     archiveRetention: '/v1/archive-retention',

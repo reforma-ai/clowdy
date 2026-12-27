@@ -726,6 +726,11 @@ export interface Transport {
     getHealth: (signal?: AbortSignal) => Promise<Health>;
     getPowerSettings: () => Promise<PowerSettings>;
     getBrowserSettings: () => Promise<BrowserSettings>;
+    hostedBrowser?: (
+        projectId: ProjectId,
+        request: import('@clowdy/protocol').HostedBrowserRequest,
+        signal?: AbortSignal
+    ) => Promise<import('@clowdy/protocol').HostedBrowserReply>;
     setBrowserSiteAccess: (siteAccess: BrowserSiteAccess, revision: string) => Promise<BrowserSettings>;
     /** Turns the built-in browser on or off for the whole daemon. `revision` is the one the last read gave; a stale one is refused. */
     setBrowserEnabled: (enabled: boolean, revision: string) => Promise<BrowserSettings>;

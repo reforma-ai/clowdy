@@ -14,10 +14,11 @@ import {
     syncedComposerDraftInputSchema,
     syncedNewChatDraftInputSchema,
 } from './clientState';
-import { commandSchema } from './commands';
+import { type CommandType, commandSchema } from './commands';
 import { MAX_FS_QUERY_LENGTH } from './fs';
 import { MAX_GIT_COMMIT_PATHS, MAX_GIT_DISCARD_PATHS, MAX_GIT_MESSAGE_CHARS, parseGitScope } from './git';
 import { GITHUB_TOOL_IDS } from './github';
+import { hostedBrowserRequestSchema } from './hostedBrowser';
 import { serverInputSubmissionSchema } from './servers';
 import { SSH_KEY_TYPES } from './sshKey';
 import { isTerminalSize } from './terminals';
@@ -499,6 +500,15 @@ const OPERATION_SPECS = [
         path: `${P}/path/resolve`,
         query: { ...at, path: placePath },
         required: ['folderId', 'path'],
+    }),
+
+    defineOp({
+        operation: 'hosted-browser',
+        method: 'POST',
+        path: `${P}/browser-preview`,
+        ownerOnly: true,
+        bodySchema: hostedBrowserRequestSchema,
+        maxBodyBytes: 4096,
     }),
 
     // --- Project, chat, run, and workflow reads ---

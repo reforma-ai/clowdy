@@ -24,9 +24,31 @@ import {
     parseBackendWorkspaceBody,
     validateBackendWorkspaceJsonBody,
 } from './backendWorkspace';
+import { commandSchema } from './commands';
 import { supportsWorkspace, WORKSPACE_CONTRACT_REVISION } from './workspaceCapabilities';
 
 describe('workspace route boundary', () => {
+    test('allows owner-only browser preview actions for a project and refuses other protocols and commands', () => {
+        const sessionId = 'a8db1f5c-94a2-49c7-a2c0-b2b6d29cc9a5';
+        const route = '/v1/projects/prj_1/browser-preview';
+        const open = { action: 'open', sessionId, url: 'http://localhost:9000/' };
+        expect(classifyBackendWorkspaceRoute('POST', route, 'http')).toMatchObject({
+            operation: 'hosted-browser',
+            ownerOnly: true,
+        });
+        expect(classifyBackendWorkspaceRoute('POST', route, 'websocket')).toBeNull();
+        expect(classifyBackendWorkspaceRoute('POST', `${route}?target=prj_2`, 'http')).toBeNull();
+        expect(JSON.parse(parseBackendWorkspaceBody('hosted-browser', JSON.stringify(open)) ?? 'null')).toEqual(open);
+        for (const action of [
+            { ...open, url: 'file:///tmp/fixture.html' },
+            { ...open, url: 'https://owner:secret@example.test/' },
+            { action: 'evaluate', sessionId, expression: '1 + 1' },
+            { action: 'click', sessionId, x: 1.1, y: 0.5 },
+        ]) {
+            expect(parseBackendWorkspaceBody('hosted-browser', JSON.stringify(action))).toBeNull();
+        }
+    });
+
     test.each(['discover', 'attach'])('admits owner-only Space folder %s on HTTP', action => {
         const target = `/v1/backend-worker/space-folders/${action}`;
         expect(classifyBackendWorkspaceRoute('POST', target, 'http')).toMatchObject({

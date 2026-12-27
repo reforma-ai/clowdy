@@ -97,6 +97,16 @@ test('Stage B2: unified tunnel streams interactive WS, blocks non-owners and adm
         ).status
     ).toBe(200);
 
+    const previewPath = `projects/${shared.project.id}/browser-preview`;
+    const closePreview = {
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'close', sessionId: crypto.randomUUID() }),
+    };
+    const closed = await f.remote(f.client.token, previewPath, 'POST', closePreview);
+    expect(closed.status).toBe(200);
+    expect(await closed.json()).toEqual({});
+    expect((await f.remote(bob.credential.token, previewPath, 'POST', closePreview)).status).toBe(404);
+
     // Owner opens interactive WebSocket tunnel.
     const aliceWs = await openInteractive(f, f.client.token);
 
