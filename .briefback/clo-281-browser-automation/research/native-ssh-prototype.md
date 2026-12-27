@@ -10,7 +10,7 @@ On macOS, use the repository's pinned Electron, Bun, OpenSSH and Docker with the
 clowdy with-lock tests -- bash .briefback/clo-281-browser-automation/research/native-ssh-fixture/run.sh
 ```
 
-The [runner](native-ssh-fixture/run.sh) creates a throwaway Docker bridge, two Ubuntu peers and a separate egress listener. It generates a client key, an independent host key per peer and a fixture certificate. OpenSSH checks the expected host key, binds a loopback SOCKS5 listener and limits forwarding to the fixture's destinations. Each remote Electron partition uses one fixed route with Chromium's `<-loopback>` override. The fixture holds the Electron-facing relay ports for the duration of the process. The HTTPS check trusts only the fixture leaf fingerprint and hostname in one session. The runner removes the containers, bridge, identities and temporary Electron profile on exit.
+The [runner](native-ssh-fixture/run.sh) creates a throwaway Docker bridge, two Ubuntu peers and a separate egress listener. It generates a client key, an independent host key per peer and a fixture certificate. OpenSSH checks the expected host key and limits forwarding to the fixture's destinations. Each remote Electron partition uses one fixed route with Chromium's `<-loopback>` override. The fixture holds the Electron-facing proxy ports for the duration of the process. The HTTPS check trusts only the fixture leaf fingerprint and hostname in one session. The runner removes the containers, bridge, identities and temporary Electron profile on exit.
 
 ## Test environment
 
@@ -20,7 +20,7 @@ The [runner](native-ssh-fixture/run.sh) creates a throwaway Docker bridge, two U
 
 ## Results
 
-The run exited 0.
+The original CLO-932 run exited 0. The sections below document later changes to the same fixture.
 
 | Check | Observable result |
 | --- | --- |
@@ -42,7 +42,7 @@ An early run returned `DIRECT` immediately after awaiting Electron's `setProxy`.
 
 ## Follow-up on the devices worktree
 
-For CLO-934, the current fixture runs one foreground SSH process for each peer. Each process owns a fixed port forward, which stands in for the daemon connection, and a SOCKS listener on a Unix socket in a private directory. The fixture changes A's working alias to point to B after both connections start. Both forwards still reach A and B respectively. After killing A, its fixed forward and browser navigation fail, existing WebSocket traffic stops, and both of B's forwards still answer. The browser-facing relay stays bound to the same port. Authorization on that local relay and the actual Clowdy daemon and device binding remain production work. [OpenSSH forwarding options](https://man.openbsd.org/ssh#D).
+For CLO-934, the fixture ran one foreground SSH process for each peer. Each process owned a fixed port forward to a marker server and a SOCKS listener on a Unix socket in a private directory. The fixture changed A's working alias to point to B after both connections started. Both forwards still reached A and B respectively. After killing A, its fixed forward and browser navigation failed, existing WebSocket traffic stopped, and both of B's forwards still answered. The browser-facing relay stayed bound to the same port. [OpenSSH forwarding options](https://man.openbsd.org/ssh#D).
 
 On OpenSSH 10.6p1, an exploratory attempt to attach the Unix SOCKS forward to an existing master using `-O forward` exited 255 with `Invalid forwarding request`. Passing both forwards when starting the foreground process worked. Keep both forwards on the same authenticated carrier when integrating the product path.
 
@@ -69,3 +69,21 @@ The following independent containment experiments used `fa98402024fc23d71f18b7b8
 CLO-979 extended the fixture to cover a native child tab and an out-of-process cross-site frame. With per-view arguments, the child tab's new renderer did not receive `dnsPrefetchingEnabled=false`, even when main requested it in the window-open handler. The frame and opener passed, and the child tab logged a speculative DNS query attempt. Setting the same Blink preference before Electron creates any renderer passed with the existing SSH proxy. Normal DNS on Desktop still produced a lookup. The process-level preference disables speculative DNS for the whole Desktop app, including local browser tabs. It does not change how normal navigation resolves names.
 
 Use the opt-in DNS command above to check the current startup policy. It includes a direct Desktop DNS lookup as a positive control and measures speculative requests from local and SSH-backed pages, the cross-site frame, and the child's HTTP Link header. The main process runs the same startup function in the fixture and in the app. The WebRTC TURN case remains a separate containment issue.
+
+## Authentication and lifetime of the SSH carrier
+
+CLO-981 runs the production `RemoteConnection`. Each disposable peer serves a fixture `daemon.json`, `/v1/health` and authenticated `/v1/power`. Discovery and forwarding use the same resolved account and host-key lookup in a private copy of Clowdy's trust file. Verification of the daemon and the browser's SOCKS requests go through private sockets on the same foreground OpenSSH process. The ordinary daemon-only connection keeps its existing path.
+
+The macOS arm64 run with speculative DNS checks verified the following conditions.
+
+- OpenSSH respects a host-key revocation and rejects a different saved peer when the SSH configuration changes between discovery and forwarding.
+- Both A forwards stay on A if its SSH configuration changes after adoption. B stays on B.
+- Revoking A's proxy closes its live WebSocket. Restarting the carrier gives A a working replacement while the previous proxy's reserved port still rejects requests. B remains reachable throughout. The Desktop listener receives zero requests from either remote partition.
+
+The result covers one adopted connection generation at a time, with a stand-in daemon. Before putting a device profile on a new generation, the app must revalidate the enrolled device binding on that generation. The production device selector and public egress remain unverified.
+
+## WebRTC containment on Electron 46 beta
+
+CLO-982 checked an upstream candidate on macOS arm64 using Electron 46.0.0-beta.8 (Chromium 160.0.8195.45). Chromium now handles the mDNS interface when the response policy rejects WebRTC, so the service-worker-generated frame no longer terminates its renderer. Desktop still attempted a DNS lookup in the controlled WebRTC check. The ordinary HTTP proxy and the startup DNS-prefetch policy cover different traffic. [Electron release](https://github.com/electron/electron/releases/tag/v46.0.0-beta.8) · [Chromium mDNS interface](https://github.com/chromium/chromium/blob/160.0.8195.45/content/browser/renderer_host/render_frame_host_impl.cc#L18706-L18721).
+
+Keep native routing disabled until the release build enforces the network boundary for the entire routed session. The acceptance check requires zero Desktop-originated DNS, TCP or UDP from the routed session outside its designated proxy, with active local controls and ordinary browser behavior including service workers. It must hold for new frames and tabs, during reconnect and after revocation. Replacing an individual page's policy or intercepting its requests through a debugger cannot serve as the release boundary.

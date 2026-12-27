@@ -1,8 +1,10 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { type DaemonInfo, type Health, PROTOCOL_HEADER, PROTOCOL_VERSION, ROUTES } from '@clowdy/protocol';
 
 import { type RemoteEnvironment, type RemoteFailure, type RemoteStatus } from '../../shared/remote';
 import { parseDaemonInfo, parseHealth } from '../daemonProbe';
-import { type PortHolder, type ProbeAnswer } from './probe';
+import { type LoopbackGetOptions, type PortHolder, type ProbeAnswer } from './probe';
 import {
     classifySsh,
     closeControlMaster,
@@ -14,6 +16,7 @@ import {
     type SshPaths,
     type SshProcess,
     type SshRunner,
+    type SshTarget,
 } from './ssh';
 import { type KnownHosts } from './trust';
 import {
@@ -63,12 +66,10 @@ export interface ConnectionDeps {
     runner: SshRunner;
     paths: SshPaths;
     known: KnownHosts;
-    /** One GET to the tunnel's local port. */
-    get: (
-        port: number,
-        route: string,
-        options: { headers?: Record<string, string>; timeoutMs: number }
-    ) => Promise<ProbeAnswer>;
+    /** One GET through the tunnel. A browser-capable connection verifies the daemon over its private socket. */
+    get: (port: number, route: string, options: LoopbackGetOptions) => Promise<ProbeAnswer>;
+    /** Internal opt-in for a browser-capable carrier, after the caller has verified containment. */
+    browserEgress?: boolean;
     /** A free loopback port, `preferred` when it is free. */
     freePort: (preferred?: number) => Promise<number>;
     /**
@@ -156,6 +157,13 @@ export class RemoteConnection {
     /** The window's address while there is one: also while the connection is being restored, so a reloaded window retries the same port. */
     get address(): DaemonAddress | undefined {
         return this.#stopped ? undefined : this.#published;
+    }
+
+    /** The proxy belongs to the current adopted carrier. A reconnect must obtain a new one. */
+    openBrowserProxy(signal?: AbortSignal): ReturnType<ManagedSshTunnel['openBrowserProxy']> {
+        if (this.#stopped || this.#status.state !== 'connected') return;
+        const lifetime = signal ? AbortSignal.any([this.#abort.signal, signal]) : this.#abort.signal;
+        return this.#adopted?.tunnel.openBrowserProxy(lifetime);
     }
 
     /** Whether the daemon on the host was restarted during this connection, which interrupted the runs that were in progress. */
@@ -282,6 +290,41 @@ export class RemoteConnection {
 
         if (trust.kind === 'untrusted') throw new NeedsTrust(trust.best.keyType, trust.best.fingerprint);
 
+        if (!this.deps.browserEgress) return this.#connect(target, paths, host, preferredPort);
+
+        const { port, user } = host.config;
+        if (!paths.controlDir || !user)
+            throw new RemoteError('unknown', 'The browser route cannot verify this SSH peer');
+        // Discovery and forwarding open separate SSH processes. Both must verify the same saved keys, even if
+        // aliases or the trust file change between the two handshakes. Preserve the resolved account as well.
+        const directory = await mkdtemp(join(paths.controlDir, 'p-'));
+        const knownHosts = join(directory, 'known');
+        const release = () => rm(directory, { recursive: true, force: true }).catch(() => undefined);
+        try {
+            await writeFile(knownHosts, await readFile(known.file), { mode: 0o600 });
+            const adopted = await this.#connect(
+                { ...target, user, port },
+                { ...paths, knownHosts, pinnedHostKeyName: host.config.hostKeyAlias ?? host.name },
+                host,
+                preferredPort
+            );
+            void adopted.tunnel.process.exited.then(release);
+            return adopted;
+        } catch (error) {
+            await release();
+            throw error;
+        }
+    }
+
+    async #connect(
+        target: SshTarget & Pick<RemoteEnvironment, 'dataDir'>,
+        paths: SshPaths,
+        host: HostTarget,
+        preferredPort: number | undefined
+    ): Promise<Adopted> {
+        this.#running();
+        const { runner } = this.deps;
+        const { signal } = this.#abort;
         const exit = await runner.run('ssh', discoveryArguments(target, paths), {
             input: discoveryInput(target.dataDir),
             timeoutMs: this.#timings.sshMs,
@@ -326,13 +369,14 @@ export class RemoteConnection {
                 target,
                 localPort,
                 remotePort: info.port,
+                browserEgress: this.deps.browserEgress,
             });
 
             this.#processes.add(tunnel.process);
             void tunnel.process.exited.then(() => this.#processes.delete(tunnel.process));
 
             // Whatever goes wrong while waiting for the daemon, this tunnel ends with it: nothing else holds it.
-            const outcome = await this.#serving(tunnel.process, localPort, info, host).catch(
+            const outcome = await this.#serving(tunnel, info, host).catch(
                 (error: unknown): { kind: 'failed'; error: Error } => ({
                     kind: 'failed',
                     error: error instanceof Error ? error : new Error('The connection failed'),
@@ -401,21 +445,16 @@ export class RemoteConnection {
 
     /** Waits until the daemon answers through the tunnel, or says why not. */
     async #serving(
-        tunnel: SshProcess,
-        localPort: number,
+        tunnel: ManagedSshTunnel,
         info: DaemonInfo,
         host: HostTarget
     ): Promise<{ kind: 'ready'; health: Health } | { kind: 'bind' } | { kind: 'failed'; error: Error }> {
         const target = this.environment;
         const deadline = this.deps.now() + this.#timings.readyMs;
-        let ended: SshExit | undefined;
         let closed = 0;
 
-        void tunnel.exited.then(exit => {
-            ended = exit;
-        });
-
         while (!this.#stopped) {
+            const ended = tunnel.lastExit;
             if (ended) {
                 const problem = classifySsh(ended, target.host, target.user);
 
@@ -424,7 +463,7 @@ export class RemoteConnection {
                     : { kind: 'failed', error: await this.#fromExit(ended, host) };
             }
 
-            const answer = await this.deps.get(localPort, ROUTES.health, { timeoutMs: this.#timings.healthTimeoutMs });
+            const answer = await this.#probe(tunnel, ROUTES.health, { timeoutMs: this.#timings.healthTimeoutMs });
 
             if (answer.kind === 'answer' && answer.status === 200) {
                 const health = parseHealth(answer.body);
@@ -439,7 +478,7 @@ export class RemoteConnection {
                     };
                 }
 
-                return this.#verify(localPort, info, health);
+                return this.#verify(tunnel, info, health);
             }
 
             // Not bound yet is waited for; a bound port nothing answers behind is a daemon that is gone.
@@ -473,7 +512,7 @@ export class RemoteConnection {
 
     /** The daemon answers: it must be the one `daemon.json` names, speak this app's protocol, and take the token. */
     async #verify(
-        localPort: number,
+        tunnel: ManagedSshTunnel,
         info: DaemonInfo,
         health: Health
     ): Promise<{ kind: 'ready'; health: Health } | { kind: 'failed'; error: Error }> {
@@ -493,7 +532,7 @@ export class RemoteConnection {
         }
 
         // Health is open to anyone on the host; only the daemon of this `daemon.json` takes its token.
-        const answer = await this.deps.get(localPort, ROUTES.power, {
+        const answer = await this.#probe(tunnel, ROUTES.power, {
             headers: { authorization: `Bearer ${info.token}`, [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) },
             timeoutMs: this.#timings.healthTimeoutMs * 2,
         });
@@ -509,6 +548,15 @@ export class RemoteConnection {
         }
 
         return { kind: 'ready', health };
+    }
+
+    #probe(tunnel: ManagedSshTunnel, route: string, options: LoopbackGetOptions): Promise<ProbeAnswer> {
+        const socketPath = tunnel.daemonSocketPath;
+        return this.deps.get(
+            tunnel.localPort,
+            route,
+            socketPath ? { ...options, socketPath, signal: tunnel.signal } : options
+        );
     }
 
     /** Takes a connected attempt over: its tunnel is the one watched now, and the window is told when the address is another. */
@@ -565,7 +613,7 @@ export class RemoteConnection {
 
             if (this.#epoch !== epoch || !adopted) return;
 
-            const answer = await this.deps.get(adopted.localPort, ROUTES.health, { timeoutMs: healthTimeoutMs });
+            const answer = await this.#probe(adopted.tunnel, ROUTES.health, { timeoutMs: healthTimeoutMs });
             const health = answer.kind === 'answer' && answer.status === 200 ? parseHealth(answer.body) : undefined;
 
             if (this.#epoch !== epoch) return;

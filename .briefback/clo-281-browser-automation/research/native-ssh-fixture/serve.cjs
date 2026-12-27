@@ -1,5 +1,9 @@
+const { randomUUID } = require('node:crypto');
+const { mkdirSync, writeFileSync } = require('node:fs');
+const { protocol, protocolHeader, health, power } = require('/probe/daemon-protocol.json');
 const marker = process.env.MARKER;
 const port = Number(process.env.HTTP_PORT);
+const info = { pid: process.pid, port, token: randomUUID(), protocol, startedAt: Date.now() };
 
 const workerFetch = `async path => {
     const response = await fetch(path, { cache: 'no-store' });
@@ -24,6 +28,12 @@ const scripts = {
 function fetch(request, server) {
     const { pathname, searchParams } = new URL(request.url);
     if (marker === 'egress') return new Response(server.requestIP(request)?.address);
+    if (pathname === health) return Response.json({ ...info, token: undefined, ok: true, version: 'fixture' });
+    if (pathname === power) {
+        const authorized = request.headers.get('authorization') === `Bearer ${info.token}` &&
+            request.headers.get(protocolHeader) === String(protocol);
+        return new Response(null, { status: authorized ? 200 : 401 });
+    }
     if (pathname === '/socket' && server.upgrade(request)) return;
     if (pathname === '/proxy-header') return new Response(String(request.headers.has('proxy-authorization')));
     if (pathname === '/echo') return request.text().then(body => new Response(body));
@@ -49,6 +59,10 @@ function fetch(request, server) {
 
 const websocket = { message(ws, value) { ws.send(`${marker}:${value}`); } };
 Bun.serve({ hostname: marker === 'egress' ? '0.0.0.0' : '127.0.0.1', port, fetch, websocket });
+if (marker !== 'egress') {
+    mkdirSync('/tmp/clowdy-fixture-daemon', { recursive: true });
+    writeFileSync('/tmp/clowdy-fixture-daemon/daemon.json', JSON.stringify(info));
+}
 if (marker === 'remote-a') {
     Bun.serve({
         hostname: '127.0.0.1',

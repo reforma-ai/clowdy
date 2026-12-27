@@ -559,7 +559,7 @@ describe('what ssh says when it fails', () => {
 });
 
 describe('the config of ssh -G', () => {
-    test('is read into the host, the port, the alias, the proxy and the forwards', () => {
+    test('is read into the host, port, user, alias, proxy and forwards', () => {
         const config = parseEffectiveConfig(
             [
                 'user clowdy',
@@ -575,6 +575,7 @@ describe('the config of ssh -G', () => {
         expect(config).toEqual({
             hostname: 'build.example.com',
             port: 2222,
+            user: 'clowdy',
             hostKeyAlias: 'builder',
             proxied: true,
             forwards: ['localforward [127.0.0.1]:1 [127.0.0.1]:2'],

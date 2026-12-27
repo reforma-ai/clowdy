@@ -22,6 +22,10 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir "$guest"
 cp "$fixture/serve.cjs" "$guest/serve.cjs"
+bun -e '
+    import { PROTOCOL_VERSION, PROTOCOL_HEADER, ROUTES } from "./packages/protocol/src";
+    process.stdout.write(JSON.stringify({ protocol: PROTOCOL_VERSION, protocolHeader: PROTOCOL_HEADER, health: ROUTES.health, power: ROUTES.power }));
+' > "$guest/daemon-protocol.json"
 ssh-keygen -q -t ed25519 -N '' -f "$scratch/client"
 cp "$scratch/client.pub" "$guest/authorized_keys"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=remote-a.test \
@@ -45,7 +49,7 @@ tls_port="$(free_port)"
 while [[ "$tls_port" == "$http_port" ]]; do tls_port="$(free_port)"; done
 
 start_peer() {
-    local label="$1" container="$name-$1" user_port daemon_port host_key
+    local label="$1" container="$name-$1" user_port host_key
     containers+=("$container")
     docker run --pull never -d --name "$container" --network "$name" --network-alias "remote-$label" \
         --add-host "remote-$label.test:127.0.0.1" -p '127.0.0.1::22' \
@@ -99,27 +103,10 @@ EOF
         docker exec "$container" sh -c '. /etc/os-release; echo "$PRETTY_NAME $(uname -m)"; /usr/sbin/sshd -V; /probe/bun --version'
     fi
 
-    daemon_port="$(free_port)"
-    # Both forwards belong to this one foreground SSH process, with the SOCKS socket in the private scratch directory.
-    ssh "${ssh_args[@]}" -o "UserKnownHostsFile=$scratch/known_hosts" -o ExitOnForwardFailure=yes \
-        -o ControlMaster=no -o ControlPath=none -o StreamLocalBindMask=0177 -o StreamLocalBindUnlink=no \
-        -NT -L "127.0.0.1:$daemon_port:127.0.0.1:$http_port" -D "$scratch/socks-$label" "fixture-$label" &
-    pids+=("$!")
-    local marker
-    marker="$(curl --noproxy '*' --retry 8 --retry-connrefused --retry-delay 1 --max-time 4 --fail --silent \
-        "http://127.0.0.1:$daemon_port/marker")"
-    [[ "$marker" == "remote-$label" && -S "$scratch/socks-$label" ]]
-    printf '%s\n' "$daemon_port" > "$scratch/daemon-$label"
-    echo "PASS known-host-checked $label alias carries both the daemon-port marker and a private SOCKS socket"
 }
 
 start_peer a
 start_peer b
-# Change the saved alias after the forwards are live. The established connection must keep reaching A.
-sed 's/^Host fixture-b$/Host fixture-a/' "$scratch/ssh-b.conf" > "$scratch/ssh-a.conf"
-ssh -F "$scratch/ssh-a.conf" -o IdentitiesOnly=yes -o IdentityAgent=none -o StrictHostKeyChecking=yes \
-    -o "UserKnownHostsFile=$scratch/known_hosts" -o GlobalKnownHostsFile=/dev/null -o BatchMode=yes \
-    -o ConnectTimeout=3 -T fixture-a true
 containers+=("$name-sink")
 docker run --pull never -d --name "$name-sink" --network "$name" --network-alias egress.probe.test \
     --mount "type=bind,src=$guest,dst=/probe,readonly" -e "HTTP_PORT=$http_port" -e MARKER=egress \
@@ -129,7 +116,7 @@ scratch="$scratch" bun -e '
     const entries = {
         views: "apps/desktop/scripts/check-browser-views-entry.ts",
         agent: "apps/desktop/src/main/browser/browserAgent.ts",
-        proxy: "apps/desktop/src/main/remote/browserSshProxy.ts",
+        connection: ".briefback/clo-281-browser-automation/research/native-ssh-fixture/connection.ts",
     };
     for (const [name, entry] of Object.entries(entries)) {
         const result = await Bun.build({
