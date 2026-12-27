@@ -16,7 +16,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useRootStore } from '../../../stores';
 import { daemonGitLab, useTargetTransport } from '../../../stores/daemonScope';
 import { GitHubToolLoadingCard, ToolCard } from '../github/ToolCard';
-import { SignInPlate } from '../providers/Account';
+import { SignInPlate, SignInStatus } from '../providers/Account';
 import { OperationDialog } from '../providers/OperationDialog';
 import { isSignInRunning } from '../providers/providerView';
 import { ReadFailed } from '../ReadFailed';
@@ -148,7 +148,7 @@ function GitLabHostRow({ setup, host, commands }: { setup: GitLabSetup; host: Gi
             }
             description={
                 <>
-                    {line.tone === 'warning' ? (
+                    {isSignInRunning(session) && !signedIn ? undefined : line.tone === 'warning' ? (
                         <Text as="span" variant="sm" color="warning">
                             {line.text}
                         </Text>
@@ -163,12 +163,10 @@ function GitLabHostRow({ setup, host, commands }: { setup: GitLabSetup; host: Gi
                 </>
             }
             footer={
-                (failure || running || terminal?.state === 'failed') && (
+                (failure || session?.step === 'waiting' || (terminal && terminal.state !== 'done')) && (
                     <div className={styles.notices}>
                         {failure && <SignInFailed message={failure} />}
-                        {isSignInRunning(session) && (
-                            <SignInPlate session={session} footer={<CancelSignIn commands={commands} />} />
-                        )}
+                        {isSignInRunning(session) && <SignInPlate session={session} site="GitLab" />}
                         {terminal && <TerminalSignIn host={host.host} terminal={terminal} commands={commands} />}
                     </div>
                 )
@@ -186,6 +184,12 @@ function GitLabHostRow({ setup, host, commands }: { setup: GitLabSetup; host: Gi
                         onPress={() => void commands.removeHost(host.host)}
                     />
                 </SettingsLayout.RowActions>
+            )}
+            {isSignInRunning(session) && (
+                <>
+                    <SignInStatus session={session} />
+                    <CancelSignIn commands={commands} />
+                </>
             )}
             {signedIn ? signIn && <SettingsLayout.RowActions>{signIn}</SettingsLayout.RowActions> : signIn}
         </SettingsLayout.Row>

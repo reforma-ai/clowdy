@@ -10,7 +10,7 @@ import { AttentionCircle } from '@clowdy/icons/14';
 import { COMMIT_MESSAGE_SETTING_ID } from '@clowdy/protocol';
 import { useState } from 'react';
 
-import { AccountLine, AccountNotice, SignInAction, SignInPanel, SignInTerminalPanel } from './Account';
+import { AccountLine, AccountNotice, SignInAction, SignInPanel, SignInStatus, SignInTerminalPanel } from './Account';
 import { CustomAgent } from './CustomAgent';
 import { CustomAgentCheck } from './CustomAgentCheck';
 import { MissingProviderDialog } from './MissingProviderDialog';
@@ -177,6 +177,7 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                 </div>
 
                 <div className={styles.actions}>
+                    <SignInStatus session={agent.signInSession} />
                     <SettingsLayout.RowActions className={styles.actions}>
                         {uncheckedUpdateCommand && (
                             <Tooltip

@@ -39,8 +39,8 @@ export interface ToolCardProps {
     identity?: CardTool;
     installLabel?: string;
     installMenuItems?: ReactNode;
-    /** What the card says of the program on its line. */
-    line: ToolLine;
+    /** What the card says of the program on its line. Absent: the name stands alone. */
+    line?: ToolLine;
     commands: ToolCommands;
     /**
      * Where the watch of an install reads the program while the card is away, and the key of the watch: the GitHub block's setup by default. The GitLab block passes its own, so an install of
@@ -65,7 +65,7 @@ function ToolIdentity({
 }: {
     tool: Pick<CardTool, 'id' | 'name'>;
     versionLabel?: string;
-    line: ToolLine;
+    line?: ToolLine;
 }) {
     return (
         <>
@@ -83,11 +83,13 @@ function ToolIdentity({
                         </Text>
                     )}
                 </header>
-                <div className={styles.line}>
-                    <Text variant="sm" color={TONE_COLOR[line.tone]} truncate title={line.text}>
-                        {line.text}
-                    </Text>
-                </div>
+                {line && (
+                    <div className={styles.line}>
+                        <Text variant="sm" color={TONE_COLOR[line.tone]} truncate title={line.text}>
+                            {line.text}
+                        </Text>
+                    </div>
+                )}
             </div>
         </>
     );
