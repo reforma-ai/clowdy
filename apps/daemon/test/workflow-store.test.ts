@@ -462,7 +462,8 @@ describe('workflow runs in the daemon', () => {
             saveWorkflowCall(h.store, run.id, aCall(0, { state: 'running', attempts: 1, chats: ['cht_w'] }));
         });
 
-        const events = eventsOf(h, cursor);
+        // The run also starts the work timer of its chat, which announces the chat.
+        const events = eventsOf(h, cursor).filter(event => event.data.type !== 'chat.upserted');
 
         expect(events.map(event => [event.projectId, event.data.type])).toEqual([
             [project.id, 'workflow.run.upserted'],

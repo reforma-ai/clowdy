@@ -1107,7 +1107,7 @@ describe('ask_user', () => {
             .map((row: any) => JSON.parse(row.body))
             .find((body: any) => body.kind === 'question');
         const secondRun = h.ok('chat.send', { chatId: second.id, text: 'hold the slot' }).runId;
-        await waitFor(() => h.run(secondRun).status === 'running', 'second run');
+        await waitFor(() => h.run(secondRun).status === 'running' && engine.turns.length === 2, 'second run');
         h.ok('run.answer', { runId: firstRun, questionId: question.questionId, answer: 'A' });
         expect(h.run(firstRun).status).toBe('queued');
         expect(engine.turns).toHaveLength(2);
