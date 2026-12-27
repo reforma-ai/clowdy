@@ -223,7 +223,7 @@ export type ActivityRun = Pick<
     | 'archivedAt'
     | 'finishedAt'
 > &
-    Partial<Pick<Run, 'engine'>>;
+    Partial<Pick<Run, 'engine' | 'workPlan'>>;
 export interface ActivityComposerDraft {
     projectId: ProjectId;
     chatId: ChatId;

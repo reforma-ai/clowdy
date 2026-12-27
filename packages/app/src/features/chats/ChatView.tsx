@@ -8,6 +8,7 @@ import { openQuestion, type StreamEditing, type StreamMessageActions, type Strea
 import { useRefreshGitFactsAtRunEnd } from '../changes/useRefreshGitFactsAtRunEnd';
 import { startSideChat } from '../sideChats/startSideChat';
 import { useSidePanel } from '../sidePanel/useSidePanel';
+import { restoreAttachmentReferences } from './attachmentReferences';
 import { CancelledAnswerDraft } from './CancelledAnswerDraft';
 import { ChatControls } from './ChatControls';
 import { ChatDropZone } from './ChatDropZone';
@@ -183,12 +184,13 @@ export function ChatView({
         if (previous?.body.kind !== 'user') return undefined;
 
         const { text, handoffDoc, attachments } = previous.body;
+        const doc =
+            !attachments?.length && isDoc(handoffDoc) && messageOf(handoffDoc, chat.engine ?? undefined) === text
+                ? handoffDoc
+                : docOfMessage(text);
         return {
             id: previous.id,
-            doc:
-                !attachments?.length && isDoc(handoffDoc) && messageOf(handoffDoc, chat.engine ?? undefined) === text
-                    ? handoffDoc
-                    : docOfMessage(text),
+            doc: restoreAttachmentReferences(doc, [], [], chatId => project.chats?.get(chatId)),
         };
     };
 

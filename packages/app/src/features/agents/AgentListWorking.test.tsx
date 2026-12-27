@@ -928,4 +928,28 @@ describe('the keyboard on the list', () => {
         });
         expect(rowOf('c-6').querySelector('[aria-label="Agents work inside"]')).toBeNull();
     });
+
+    it('shows the work-progress pill on an active chat row in the sidebar and removes it when finished', async () => {
+        const orchestrator = project().runs.get('r-orch-1')!;
+        const workPlan = {
+            steps: [
+                { title: 'Inspect', status: 'completed' as const },
+                { title: 'Edit', status: 'completed' as const },
+                { title: 'Verify', activeTitle: 'Verifying changes', status: 'in_progress' as const },
+                { title: 'Review', status: 'pending' as const },
+                { title: 'Deliver', status: 'pending' as const },
+            ],
+        };
+
+        await draw(() => project().runs.set(orchestrator.id, { ...orchestrator, workPlan }));
+
+        const pill = rowOf('c-1').querySelector('[data-work-progress]');
+        expect(pill?.textContent).toBe('2/5');
+        expect(rowOf('c-1').querySelector('[aria-label="Verifying changes, 2 of 5 done"]')).not.toBeNull();
+
+        await draw(() =>
+            project().runs.set(orchestrator.id, { ...orchestrator, workPlan, status: 'succeeded', finishedAt: 1 })
+        );
+        expect(rowOf('c-1').querySelector('[data-work-progress]')).toBeNull();
+    });
 });

@@ -28,7 +28,14 @@ import { listProjects } from '../db/projects';
 import { listRuns } from '../db/runs';
 import { requireProject } from './projects';
 
-import type { ActivityChat, ActivityRun, ActivitySnapshot, ProjectSnapshot, RootSnapshot } from '@clowdy/protocol';
+import type {
+    ActivityChat,
+    ActivityRun,
+    ActivitySnapshot,
+    ProjectSnapshot,
+    RootSnapshot,
+    WorkPlan,
+} from '@clowdy/protocol';
 import type { WorkerStore } from '../backend/worker/store';
 import type { Store } from '../store';
 
@@ -91,7 +98,8 @@ function activitySnapshot(store: Store, actor: ActorContext): ActivitySnapshot {
         .query(`
         SELECT runs.id, runs.project_id AS projectId, runs.root_run_id AS rootRunId, runs.parent_run_id AS parentRunId,
                runs.chat_id AS chatId, runs.name, runs.summary, runs.engine, runs.status, runs.awaiting_user AS awaitingUser,
-               runs.archived_at AS archivedAt, runs.finished_at AS finishedAt
+               runs.archived_at AS archivedAt, runs.finished_at AS finishedAt,
+               CASE WHEN runs.status IN ('running', 'waiting_background') THEN runs.work_plan ELSE NULL END AS workPlan
         FROM runs
         LEFT JOIN runs root ON root.id = runs.root_run_id
         LEFT JOIN chats c ON c.id = COALESCE(runs.chat_id, root.chat_id)
@@ -102,7 +110,10 @@ function activitySnapshot(store: Store, actor: ActorContext): ActivitySnapshot {
           )
           AND ${runCond}${runProjectFilter}
     `)
-        .all(...runOwner.params, ...visibleProjectParams) as ActivityRun[];
+        .all(...runOwner.params, ...visibleProjectParams) as (Omit<ActivityRun, 'awaitingUser' | 'workPlan'> & {
+        awaitingUser: number;
+        workPlan: string | null;
+    })[];
 
     return {
         chatCompletions: true,
@@ -115,7 +126,13 @@ function activitySnapshot(store: Store, actor: ActorContext): ActivitySnapshot {
                 intermediateReply: parseJson<ActivityChat['intermediateReply']>(chat.intermediateReply),
             })
         ),
-        runs: runs.map(run => clean({ ...run, awaitingUser: run.awaitingUser ? true : undefined })),
+        runs: runs.map(run =>
+            clean({
+                ...run,
+                awaitingUser: run.awaitingUser ? true : undefined,
+                workPlan: parseJson<WorkPlan>(run.workPlan),
+            })
+        ),
         readStates: listActorChatReadStates(store.db, actor),
         drafts: listActorActivityComposerDrafts(store.db, actor),
         newDrafts: listActorActivityNewChatDrafts(store.db, actor),

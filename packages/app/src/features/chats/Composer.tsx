@@ -1592,7 +1592,9 @@ export function Composer({
                       : withTextFirst(current, item.text);
             const doc = reconcileAnnotationReferences(
                 distinguishAttachmentLabels(
-                    restoreAttachmentReferences(restored, item.attachments ?? [], item.annotations ?? [])
+                    restoreAttachmentReferences(restored, item.attachments ?? [], item.annotations ?? [], chatId =>
+                        project.chats?.get(chatId)
+                    )
                 ),
                 state.annotations ?? []
             );

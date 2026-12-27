@@ -1914,6 +1914,7 @@ export function AgentList({
                 agentsInside={agentsInside}
                 draft={draft}
                 unread={unread}
+                showWorkProgress
                 className={styles.archiveStatus}
             />
         );
