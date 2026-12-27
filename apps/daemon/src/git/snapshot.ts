@@ -348,16 +348,12 @@ export class TurnTrees {
             startTree === undefined
                 ? [undefined, undefined]
                 : await Promise.all([this.owner.take(this.cwd), this.owner.head(this.cwd)]);
-        const commitCount =
-            startTree !== undefined && endTree !== undefined
-                ? await this.owner.commits(this.cwd, startHead, endHead)
-                : undefined;
+        const changed = startTree !== undefined && endTree !== undefined && startTree !== endTree;
+        const commitCount = changed ? await this.owner.commits(this.cwd, startHead, endHead) : undefined;
 
         this.owner.keep(
             this.chatId,
-            startTree !== undefined && endTree !== undefined && (startTree !== endTree || commitCount !== undefined)
-                ? { startTree, endTree, ...(commitCount !== undefined && { commitCount }) }
-                : undefined,
+            changed ? { startTree, endTree, ...(commitCount !== undefined && { commitCount }) } : undefined,
             mark
         );
     }

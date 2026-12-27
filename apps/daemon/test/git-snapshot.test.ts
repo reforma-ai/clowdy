@@ -810,7 +810,7 @@ describe("a chat's turn", () => {
         expect(published.at(-1)).toMatchObject({ title: 'Renamed from a stale copy', lastRun: run });
     });
 
-    test('counts commits made during a turn, including committing pre-existing edits without net file diff', async () => {
+    test('counts commits made during a turn, and ignores commits when there is no net file change', async () => {
         let turn = 0;
         const { chatOf, make, repo, send } = await setup(
             doing(cwd => {
@@ -836,15 +836,12 @@ describe("a chat's turn", () => {
         await send(chat, 'Make two commits');
         expect(lastRunOf(chatOf(chat.id)).commitCount).toBe(2);
 
-        // Turn 2: commit pre-existing edits -> startTree equals endTree, but commitCount is kept.
+        // Turn 2: commit without net file diff -> startTree equals endTree, so nothing is kept.
         put(repo, { 'dirty.ts': lines('already edited') });
         await send(chat, 'Commit dirty changes');
-        const second = lastRunOf(chatOf(chat.id));
+        expect(chatOf(chat.id).lastRun).toBeUndefined();
 
-        expect(second.startTree).toBe(second.endTree);
-        expect(second.commitCount).toBe(1);
-
-        // Turn 3: switching branches without new commits on the starting branch keeps nothing.
+        // Turn 3: switching branches without new commits keeps nothing.
         await send(chat, 'Switch branch');
         expect(chatOf(chat.id).lastRun).toBeUndefined();
     });

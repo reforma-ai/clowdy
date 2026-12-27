@@ -879,7 +879,7 @@ export interface ChatCompletion {
 export interface ChatLastRun {
     /** The tree of the working directory (tracked and not ignored files) when the turn started. */
     startTree: string;
-    /** The tree of the working directory when the turn ended. It may equal `startTree` when commits were made without net tree difference; a turn that changed nothing and made no commits is not kept. */
+    /** The tree of the working directory when the turn ended. It differs from `startTree`: a turn that changed no files is not kept. */
     endTree: string;
     /** Number of linear commits made on the branch during the turn, omitted when none or when branches diverged. */
     commitCount?: number;
