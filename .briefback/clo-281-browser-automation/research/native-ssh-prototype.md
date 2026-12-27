@@ -113,6 +113,18 @@ The fixture now uses `configureBrowserProxy` in Desktop main. It assigns a fresh
 
 At `4c7406f02` with `browserSession.ts`, `browserSshProxy.ts`, and the two fixture files updated, all 16 checks passed on macOS 27.3 arm64 and Electron 45.2.1 with `CLOWDY_CHECK_BROWSER_DNS_PREFETCH=1` (exit 0). The new negative check confirms that a second partition cannot register the same proxy. Its navigation reaches the proxy's authentication challenge with no credentials and fails to load the peer page. Desktop typecheck and scoped Biome passed. These checks use isolated profiles, an already authenticated worker profile and a stand-in daemon. They do not enable the Browser panel or establish WebRTC containment.
 
+### Worker proxy authentication after a cache reset
+
+On macOS 27.3 arm64 with Electron 45.2.1 (Chromium 156.0.8078.75), a SharedWorker could fetch from the SSH peer after its tab authenticated. After `clearAuthCache`, the same worker's fetch failed with an unauthenticated proxy challenge. Electron reported no `WebContents` for the challenge, so the profile-scoped login handler could not use it to identify the profile.
+
+A main-process `net.request` bound to the same session answered its own challenge with credentials validated by the active proxy. The same SharedWorker fetched from the peer again, and the Desktop listener at the same host and port received zero remote requests. This check uses a fixture URL on the peer and leaves recovery unimplemented in the product. For native integration, a trusted main-process operation can seed the session's proxy credentials before exposing views. Challenges without a known session still fail closed.
+
+The standard fixture with `CLOWDY_CHECK_BROWSER_DNS_PREFETCH=1` also passed. It disables animation throttling on the test view after confirming the agent has a background surface, so the off-screen cursor receives frames while the panel is closed.
+
+```sh
+clowdy with-lock tests -- env CLOWDY_CHECK_BROWSER_WORKER_AUTH=1 bash .briefback/clo-281-browser-automation/research/native-ssh-fixture/run.sh
+```
+
 ## Candidate Electron profile boundary
 
 In Chromium 156.0.8078.75, the embedder's frame binder hook runs after Chromium registers `P2PSocketManager` and `MdnsResponder`. Mojo replaces earlier registrations for the same interface. Electron can use its browser context to install no-op services for an opted-in session without changing Chromium source. Fix the choice when creating the partition. Electron reuses existing contexts before reading new creation options. [Chromium binders](https://github.com/chromium/chromium/blob/156.0.8078.75/content/browser/browser_interface_binders.cc#L1508-L1518), [Mojo binder map](https://github.com/chromium/chromium/blob/156.0.8078.75/mojo/public/cpp/bindings/binder_map.h#L78-L87), [Electron hook](https://github.com/electron/electron/blob/v45.2.1/shell/browser/electron_browser_client.cc#L2144-L2186), [Electron context creation](https://github.com/electron/electron/blob/v45.2.1/shell/browser/electron_browser_context.cc#L972-L982).
