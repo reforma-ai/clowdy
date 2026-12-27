@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
     BACKEND_PROTOCOL_VERSION,
     type BackendClientTrustStatus,
@@ -36,7 +37,8 @@ import type {
     BackendWorkspaceBinding,
     BackendWorkspaceStatus,
 } from '../../shared/backends';
-import type { DaemonAddress } from '../remote/connection';
+import type { BrowserCarrier, BrowserProxy, DaemonAddress } from '../remote/connection';
+import type { RemoteBrowserRoute } from '../remote/service';
 import type { BackendCall } from './client';
 
 export const BACKEND_METHODS: readonly BackendMethod[] = ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'];
@@ -174,7 +176,36 @@ export interface BackendServiceDeps {
     reconnectIntervalMs?: number;
     /** Persists discovered remote backend machine IDs for connected SSH hosts. */
     onSshRemoteMachineIds?: (environmentId: string, bindings: Record<string, string>) => Promise<void> | void;
+    /** The SSH connection saved for an enrolled machine (`RemoteService.browserRoute`). Without it no device has a browser route. */
+    sshBrowserRoute?: (device: { backendId: string; machineId: string }) => RemoteBrowserRoute;
     log?: (message: string) => void;
+}
+
+export type BrowserRouteState = RemoteBrowserRoute['state'];
+
+/** Why a device has no browser route: `unavailable` may recover, `unsupported` has none for this device and account. */
+export class BrowserRouteError extends Error {
+    constructor(
+        readonly reason: Exclude<BrowserRouteState, 'available'>,
+        message: string
+    ) {
+        super(message);
+    }
+}
+
+/** A browser proxy on one verified SSH connection of a device. Main only: it holds the proxy's credentials. */
+export interface DeviceBrowserRoute {
+    /** Opaque and stable for the account and device, across reconnects and SSH aliases. */
+    deviceKey: string;
+    /** `signal` aborts with the route. The port stays reserved until `close`, which the caller owes once its views are gone. */
+    proxy: BrowserProxy;
+}
+
+interface BrowserBinding {
+    environmentId: string;
+    backendId: string;
+    machineId: string;
+    abort: AbortController;
 }
 
 interface SshDaemonEntry {
@@ -188,6 +219,9 @@ interface SshDaemonEntry {
 /** Longest a credential change waits for a workspace's backend session to close. */
 const WORKSPACE_STOP_WAIT_MS = 3000;
 const RECONNECT_INTERVAL_MS = 60_000;
+const OTHER_ENROLLMENT = 'The SSH connection leads to a device with another enrollment';
+const BROWSER_BINDING_TIMEOUT_MS = 4000;
+const BROWSER_BINDING_MAX_BYTES = 128 * 1024;
 
 interface SignInAttempt {
     flow: DesktopSignIn<BackendConnection>;
@@ -242,6 +276,9 @@ export class BackendService implements BackendsBridge {
     readonly #wait: BackendServiceDeps['wait'];
     readonly #reconnectIntervalMs: number;
     readonly #onSshRemoteMachineIds?: BackendServiceDeps['onSshRemoteMachineIds'];
+    readonly #sshBrowserRoute?: BackendServiceDeps['sshBrowserRoute'];
+    /** Browser routes being opened or in use, by the machine binding they rely on. */
+    readonly #browserBindings = new Set<BrowserBinding>();
     readonly #sshDaemons = new Map<string, SshDaemonEntry>();
     readonly #sshPairings = new Map<string, Promise<void>>();
     #signIn: SignInAttempt | undefined;
@@ -269,6 +306,7 @@ export class BackendService implements BackendsBridge {
         wait,
         reconnectIntervalMs = RECONNECT_INTERVAL_MS,
         onSshRemoteMachineIds,
+        sshBrowserRoute,
         log = () => undefined,
     }: BackendServiceDeps) {
         this.#tunnels = tunnels;
@@ -298,6 +336,7 @@ export class BackendService implements BackendsBridge {
         this.#wait = wait;
         this.#reconnectIntervalMs = reconnectIntervalMs;
         this.#onSshRemoteMachineIds = onSshRemoteMachineIds;
+        this.#sshBrowserRoute = sshBrowserRoute;
         this.#log = log;
     }
 
@@ -333,7 +372,8 @@ export class BackendService implements BackendsBridge {
             name: options.name,
             address: { ...options.address },
             daemon,
-            remoteMachineIds: { ...existing?.remoteMachineIds, ...options.remoteMachineIds },
+            // A reconnect brings the bindings saved when its connection was made; what was paired since is newer.
+            remoteMachineIds: { ...options.remoteMachineIds, ...existing?.remoteMachineIds },
         };
         this.#sshDaemons.set(options.environmentId, entry);
         this.#refreshMatchingWorkspaces(entry);
@@ -379,33 +419,37 @@ export class BackendService implements BackendsBridge {
         return undefined;
     }
 
+    #stored(connectionId: string): StoredConnection | undefined {
+        return connectionId === CLOUD_BACKEND_CONNECTION_ID ? this.#cloudStored() : this.#store.get(connectionId);
+    }
+
+    /** Whether `selection` still names the backend and account saved for its connection. */
+    #isSavedAccount({ connectionId, backendId, userId }: Readonly<WorkspaceSelection>): boolean {
+        const stored = this.#stored(connectionId);
+        return (
+            stored !== undefined &&
+            !stored.identityRejected &&
+            !this.#blocked.has(connectionId) &&
+            stored.backendId === backendId &&
+            stored.userId === userId
+        );
+    }
+
     #directTargetFor(selection: Readonly<WorkspaceSelection>): DaemonAddress | undefined {
         // Direct SSH only resolves for this desktop user's own SSH-enrolled machines (never shared non-owner spaces).
-        const stored =
-            selection.connectionId === CLOUD_BACKEND_CONNECTION_ID
-                ? this.#cloudStored()
-                : this.#store.get(selection.connectionId);
-        if (
-            !stored ||
-            stored.identityRejected ||
-            this.#blocked.has(selection.connectionId) ||
-            stored.backendId !== selection.backendId ||
-            stored.userId !== selection.userId
-        ) {
-            return undefined;
-        }
+        if (!this.#isSavedAccount(selection)) return undefined;
         for (const entry of this.#sshDaemons.values()) {
             if (entry.remoteMachineIds[selection.backendId] === selection.machineId) return entry.address;
         }
         return undefined;
     }
 
-    #refreshMatchingWorkspaces(entry: SshDaemonEntry): void {
+    #refreshMatchingWorkspaces({ remoteMachineIds }: Pick<SshDaemonEntry, 'remoteMachineIds'>): void {
         for (const [key, workspace] of this.#workspaces) {
             if (typeof key !== 'string' || !parseEnrolledDaemonId(key)) continue;
             const backendId = workspace.selection.backendId;
             const machineId = workspace.selection.machineId;
-            if (entry.remoteMachineIds[backendId] === machineId) {
+            if (remoteMachineIds[backendId] === machineId) {
                 workspace.refreshDirect();
             }
         }
@@ -430,7 +474,7 @@ export class BackendService implements BackendsBridge {
     async #runPairSshWithRemote(entry: SshDaemonEntry, remoteId: string): Promise<void> {
         const resolved = await this.#target(remoteId);
         if ('failure' in resolved) return;
-        const stored = remoteId === CLOUD_BACKEND_CONNECTION_ID ? this.#cloudStored() : this.#store.get(remoteId);
+        const stored = this.#stored(remoteId);
         const backendId = this.#entry(remoteId).backendId ?? stored?.backendId;
         if (!backendId || stored?.ssh) return;
 
@@ -501,8 +545,21 @@ export class BackendService implements BackendsBridge {
         }
 
         if (this.#sshDaemons.get(entry.environmentId) !== entry) return;
-        const changed = entry.remoteMachineIds[backendId] !== machineId;
+        const previous = entry.remoteMachineIds[backendId];
+        const changed = previous !== machineId;
         entry.remoteMachineIds[backendId] = machineId;
+        if (changed && previous) {
+            // The device was enrolled anew while its SSH connection lives on: what relied on the old machine ends now.
+            for (const binding of this.#browserBindings) {
+                if (
+                    binding.environmentId === entry.environmentId &&
+                    binding.backendId === backendId &&
+                    binding.machineId === previous
+                )
+                    binding.abort.abort(new BrowserRouteError('unsupported', OTHER_ENROLLMENT));
+            }
+            this.#refreshMatchingWorkspaces({ remoteMachineIds: { [backendId]: previous } });
+        }
         if (changed) await this.#onSshRemoteMachineIds?.(entry.environmentId, { ...entry.remoteMachineIds });
         this.#refreshMatchingWorkspaces(entry);
     }
@@ -559,7 +616,7 @@ export class BackendService implements BackendsBridge {
         }
     }
 
-    async selectWorkspace(connectionId: string, machineId: string): Promise<WorkspaceSelection> {
+    async selectWorkspace(connectionId: string, machineId: string, signal?: AbortSignal): Promise<WorkspaceSelection> {
         if (!/^[A-Za-z0-9_-]{1,200}$/.test(connectionId) || !/^[A-Za-z0-9_-]{1,200}$/.test(machineId))
             throw new BackendInputError('Invalid machine selection');
         return this.#concurrent(async () => {
@@ -569,7 +626,9 @@ export class BackendService implements BackendsBridge {
                     throw new BackendCheckError('unreachable', 'The workspace backend is unavailable');
                 throw new BackendInputError('Workspace access is unavailable');
             }
-            const identity = await this.#identity(resolved.target, 'control');
+            const signals = [resolved.target.signal, signal].filter(value => value !== undefined);
+            const target = { ...resolved.target, signal: AbortSignal.any(signals) };
+            const identity = await this.#identity(target, 'control');
             const entry = this.#remote(connectionId);
             const userId = entry.userId;
             if (
@@ -578,7 +637,7 @@ export class BackendService implements BackendsBridge {
                 identity.principal.userId !== userId
             )
                 throw new BackendInputError('Backend or account identity changed');
-            const response = await this.#call(resolved.target, { method: 'GET', path: `/v1/machines/${machineId}` });
+            const response = await this.#call(target, { method: 'GET', path: `/v1/machines/${machineId}` });
             if (!response.ok && (response.status === 0 || response.status >= 500 || response.status === 429))
                 throw new BackendCheckError('unreachable', 'The machine directory is unavailable');
             const machine = response.ok
@@ -619,6 +678,129 @@ export class BackendService implements BackendsBridge {
         const connection = this.#workspaces.get(daemonId);
         if (!connection || connection.status === 'revoked') return undefined;
         return connection.address;
+    }
+
+    /**
+     * Whether an enrolled device may have a browser route now, from what main already knows. `unsupported` says nothing about
+     * other routes: a caller that takes another one is held to that route's own checks. Opening verifies the device.
+     */
+    browserRouteState(daemonId: string): BrowserRouteState {
+        return this.#browserRoute(daemonId).state;
+    }
+
+    #browserRoute(daemonId: string):
+        | { state: Exclude<BrowserRouteState, 'available'> }
+        | (Extract<RemoteBrowserRoute, { state: 'available' }> & {
+              selection: Readonly<WorkspaceSelection>;
+              connected: AbortSignal;
+          }) {
+        const device = parseEnrolledDaemonId(daemonId);
+        if (!device || !this.#sshBrowserRoute || this.#closed) return { state: 'unsupported' };
+        const stored = this.#stored(device.connectionId);
+        const workspace = this.#workspaces.get(daemonId);
+        const account = this.#entry(device.connectionId).status;
+        if (
+            !stored?.backendId ||
+            !stored.userId ||
+            account === 'signedOut' ||
+            account === 'unauthorized' ||
+            workspace?.status === 'revoked' ||
+            workspace?.status === 'incompatible'
+        )
+            return { state: 'unsupported' };
+        const selection = workspace?.selection ?? { ...device, backendId: stored.backendId, userId: stored.userId };
+        if (!this.#isSavedAccount(selection)) return { state: 'unsupported' };
+        const route = this.#sshBrowserRoute(selection);
+        if (route.state !== 'available') return route;
+        const connected = workspace?.connectedSignal;
+        return connected ? { ...route, selection, connected } : { state: 'unavailable' };
+    }
+
+    /**
+     * Opens a browser proxy on the SSH connection of an enrolled device whose workspace is connected. The backend confirms
+     * the account owns the machine, and the daemon behind this very connection confirms it is that machine. The proxy ends with
+     * `signal`, the SSH connection, the workspace or the machine binding; a later connection needs another call. A binding
+     * that changes here ends it at once; access revoked on the backend ends it when the workspace next checks.
+     */
+    async openBrowserRoute(daemonId: string, signal: AbortSignal): Promise<DeviceBrowserRoute> {
+        signal.throwIfAborted();
+        const route = this.#browserRoute(daemonId);
+        if (route.state !== 'available') {
+            throw route.state === 'unsupported'
+                ? new BrowserRouteError('unsupported', 'This device has no SSH connection for a browser')
+                : new BrowserRouteError('unavailable', 'The SSH connection to this device is not ready');
+        }
+        const { carrier, environmentId, connected } = route;
+        const { backendId, userId, machineId, connectionId } = route.selection;
+        const binding: BrowserBinding = { environmentId, backendId, machineId, abort: new AbortController() };
+        const lifetime = AbortSignal.any([signal, connected, carrier.signal, binding.abort.signal]);
+        const ended = Promise.withResolvers<never>();
+        this.#browserBindings.add(binding);
+        lifetime.addEventListener(
+            'abort',
+            () => {
+                this.#browserBindings.delete(binding);
+                ended.reject(lifetime.reason);
+            },
+            { once: true }
+        );
+        try {
+            const [selected] = await Promise.race([
+                ended.promise,
+                Promise.all([
+                    this.selectWorkspace(connectionId, machineId, lifetime),
+                    this.#verifyBrowserDevice(carrier, { backendId, machineId }, lifetime),
+                ]),
+            ]);
+            if (selected.backendId !== backendId || selected.userId !== userId)
+                throw new BrowserRouteError('unsupported', 'The workspace selection changed');
+            const proxy = await carrier.openProxy(lifetime);
+            if (lifetime.aborted) {
+                await proxy.close();
+                lifetime.throwIfAborted();
+            }
+            const deviceKey = createHash('sha256')
+                .update(JSON.stringify([backendId, userId, machineId]))
+                .digest('hex');
+            return { deviceKey, proxy };
+        } catch (error) {
+            this.#browserBindings.delete(binding);
+            signal.throwIfAborted();
+            if (lifetime.aborted) {
+                if (lifetime.reason instanceof BrowserRouteError) throw lifetime.reason;
+                const lost = this.browserRouteState(daemonId) === 'unsupported' ? 'unsupported' : 'unavailable';
+                throw new BrowserRouteError(lost, 'The connection to this device was lost');
+            }
+            if (error instanceof BrowserRouteError) throw error;
+            const refused =
+                error instanceof BackendInputError ||
+                (error instanceof BackendCheckError && error.status === 'unauthorized');
+            throw refused
+                ? new BrowserRouteError('unsupported', 'This account cannot browse from this device')
+                : new BrowserRouteError('unavailable', 'The browser route to this device could not be verified');
+        }
+    }
+
+    /** Unlike the workspace's direct route, a daemon that does not list its memberships is refused. */
+    async #verifyBrowserDevice(
+        carrier: BrowserCarrier,
+        device: { backendId: string; machineId: string },
+        signal: AbortSignal
+    ): Promise<void> {
+        const answer = await carrier.get('/v1/backend-worker', {
+            signal,
+            timeoutMs: BROWSER_BINDING_TIMEOUT_MS,
+            maxBytes: BROWSER_BINDING_MAX_BYTES,
+        });
+        if (answer.kind !== 'answer' || (answer.status !== 200 && answer.status !== 404))
+            throw new BrowserRouteError('unavailable', 'The device did not confirm its enrollment');
+        const { memberships } = (answer.status === 200 ? (JSON.parse(answer.body) ?? {}) : {}) as {
+            memberships?: unknown;
+        };
+        const matches =
+            Array.isArray(memberships) &&
+            memberships.some(item => item?.backendId === device.backendId && item.machineId === device.machineId);
+        if (!matches) throw new BrowserRouteError('unsupported', OTHER_ENROLLMENT);
     }
 
     onWorkspaceStatus(listener: (event: { daemonId: string; status: BackendWorkspaceStatus }) => void): () => void {

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { sha256 } from '../bundleManifest';
 import { signServerManifest } from '../serverManifest';
-import { type ConnectionDeps, type DaemonAddress, type RemoteConnection } from './connection';
+import { type BrowserCarrier, type ConnectionDeps, type DaemonAddress, type RemoteConnection } from './connection';
 import { RemoteService, type RemoteServiceDeps } from './service';
 import { parseHostKey, type SshRunner, sshPaths } from './ssh';
 import { EnvironmentStore } from './store';
@@ -58,6 +58,7 @@ interface Script {
 class FakeConnection {
     status: RemoteStatus = { state: 'idle' };
     address: DaemonAddress | undefined;
+    browserCarrier: BrowserCarrier | undefined;
     stopped = false;
     disposed = false;
 
@@ -1164,4 +1165,43 @@ test('reads persisted updater outcomes after reconnect and uses only the selecte
     } finally {
         request.mockRestore();
     }
+});
+
+test('finds the browser carrier only through the saved machine binding of a connected device', async () => {
+    const { service, connections } = await setup({}, runner, undefined, { browserEgress: true });
+    const [a, b] = [await addEnvironment(service, 'a'), await addEnvironment(service, 'b')];
+    await service.setRemoteMachineIds(a.id, { backend: 'machine-a' });
+    await service.setRemoteMachineIds(b.id, { backend: 'machine-b' });
+    const device = { backendId: 'backend', machineId: 'machine-a' };
+
+    expect(service.browserRoute(device)).toEqual({ state: 'unavailable' });
+    await Promise.all([service.connect(a.id), service.connect(b.id)]);
+    // Both took the ordinary tunnel.
+    expect(service.browserRoute(device)).toEqual({ state: 'unsupported' });
+
+    const [first] = ['a', 'b'].map(host => {
+        const carrier = {} as BrowserCarrier;
+        connections.find(connection => connection.environment.host === host)!.browserCarrier = carrier;
+        return carrier;
+    });
+    const found = service.browserRoute(device);
+    expect(found.state === 'available' && found.carrier === first && found.environmentId === a.id).toBe(true);
+    expect(service.browserRoute({ ...device, backendId: 'other' })).toEqual({ state: 'unsupported' });
+    expect(service.browserRoute({ ...device, machineId: 'relay-only' })).toEqual({ state: 'unsupported' });
+
+    await service.setRemoteMachineIds(a.id, { backend: 'machine-new' });
+    expect(service.browserRoute(device)).toEqual({ state: 'unsupported' });
+    expect(service.browserRoute({ ...device, machineId: 'machine-new' })).toMatchObject({ carrier: first });
+
+    service.setPaused(true);
+    expect(service.browserRoute({ ...device, machineId: 'machine-new' })).toEqual({ state: 'unavailable' });
+    service.dispose();
+    expect(service.browserRoute(device)).toEqual({ state: 'unsupported' });
+});
+
+test('has no browser route where the browser carrier is off', async () => {
+    const { service } = await setup();
+    const { id } = await addEnvironment(service, 'a');
+    await service.setRemoteMachineIds(id, { backend: 'machine-a' });
+    expect(service.browserRoute({ backendId: 'backend', machineId: 'machine-a' })).toEqual({ state: 'unsupported' });
 });

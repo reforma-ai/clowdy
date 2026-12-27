@@ -8,7 +8,7 @@ import { KnownHosts } from '../remote/trust';
 import { BackendCache } from './cache';
 import { stopLegacyLocalBackend } from './legacyLocalBackend';
 import { BackendSecrets } from './secrets';
-import { BackendService, checkBackendUrl } from './service';
+import { BackendService, type BackendServiceDeps, checkBackendUrl } from './service';
 import { BackendTunnels } from './ssh';
 import { ConnectionStore } from './store';
 
@@ -44,6 +44,8 @@ export interface BackendsOptions {
     known?: KnownHosts;
     /** Persists discovered remote backend machine IDs for connected SSH hosts. */
     onSshRemoteMachineIds?: (environmentId: string, bindings: Record<string, string>) => Promise<void> | void;
+    /** The SSH connection saved for an enrolled machine (`RemoteService.browserRoute`). Without it no device has a browser route. */
+    sshBrowserRoute?: BackendServiceDeps['sshBrowserRoute'];
     log?: (message: string) => void;
 }
 
@@ -57,6 +59,7 @@ export async function createBackendService({
     openBrowser,
     known,
     onSshRemoteMachineIds,
+    sshBrowserRoute,
     log = () => undefined,
 }: BackendsOptions): Promise<BackendService> {
     const store = new ConnectionStore(dir, log);
@@ -85,6 +88,7 @@ export async function createBackendService({
         cloud: { name: CLOUD_BACKEND_NAME, url: cloudBackendUrl() },
         ...(openBrowser && { openBrowser }),
         ...(onSshRemoteMachineIds && { onSshRemoteMachineIds }),
+        ...(sshBrowserRoute && { sshBrowserRoute }),
         log,
     });
 }

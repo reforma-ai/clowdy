@@ -88,6 +88,8 @@ class FakeHost {
     discoveryDelay = 0;
     /** How many of the next tunnels find their local port taken. */
     bindFailures = 0;
+    /** How ssh ends every carrier that also forwards a browser. */
+    browserFailure: string | undefined;
     takenPorts = new Set<number>();
     /** Ports a connection holds for its window while the tunnel is down, and every port it ever held. */
     held = new Set<number>();
@@ -158,6 +160,8 @@ class FakeHost {
                 );
             }
 
+            if (this.browserFailure !== undefined && args.includes('-D')) process.end(this.browserFailure);
+
             if (this.bindFailures > 0) {
                 this.bindFailures--;
                 this.takenPorts.add(process.localPort);
@@ -171,8 +175,23 @@ class FakeHost {
     };
 
     /** The loopback of this computer: what answers on a local port depends on the tunnel behind it. */
-    get = async (port: number, route: string, options: { headers?: Record<string, string> }): Promise<ProbeAnswer> => {
-        const tunnel = [...this.tunnels].reverse().find(candidate => candidate.localPort === port && candidate.alive);
+    get = async (
+        port: number,
+        route: string,
+        options: { headers?: Record<string, string>; socketPath?: string; signal?: AbortSignal }
+    ): Promise<ProbeAnswer> => {
+        if (options.signal?.aborted) return { kind: 'timeout' };
+
+        // A private socket belongs to the one ssh process that was told to make it.
+        const tunnel = [...this.tunnels]
+            .reverse()
+            .find(
+                candidate =>
+                    candidate.alive &&
+                    (options.socketPath === undefined
+                        ? candidate.localPort === port
+                        : candidate.args.some(arg => arg.startsWith(`${options.socketPath}:`)))
+            );
 
         if (!tunnel) return { kind: 'refused' };
 
@@ -248,6 +267,7 @@ async function harness(
         trusted?: boolean;
         environment?: RemoteEnvironment;
         host?: FakeHost;
+        browserEgress?: boolean;
         timings?: Partial<ConnectionDeps['timings']>;
     } = {}
 ) {
@@ -263,9 +283,10 @@ async function harness(
     let nextPort = 51000;
     const deps: ConnectionDeps = {
         runner: host.runner,
-        paths: sshPaths(path.join(dir, 'known_hosts'), 'linux'),
+        paths: sshPaths(path.join(dir, 'known_hosts'), 'linux', options.browserEgress ? dir : undefined),
         known,
         get: host.get,
+        browserEgress: options.browserEgress,
         hold: host.hold,
         freePort: async preferred => {
             if (preferred !== undefined && !host.takenPorts.has(preferred) && !host.held.has(preferred))
@@ -1007,6 +1028,111 @@ describe('keeping the connection', () => {
         const gap = host.discoveryTimes.at(-1)! - host.discoveryTimes.at(-2)!;
 
         expect(gap).toBeGreaterThanOrEqual(60);
+    });
+});
+
+describe('carrying a browser', () => {
+    const forwardsBrowser = (process: FakeProcess) => process.args.includes('-D');
+
+    test('a carrier ends with its own connection, and the reconnect makes another', async () => {
+        const { connection, host } = await harness({ browserEgress: true });
+        await connection.start();
+        const first = connection.browserCarrier!;
+        expect(host.liveTunnels.map(forwardsBrowser)).toEqual([true]);
+
+        host.tunnels[0]!.end();
+        await until(() => first.signal.aborted, 'the first carrier to end');
+        expect(connection.browserCarrier).toBeUndefined();
+        await until(() => connection.status.state === 'connected', 'the reconnect');
+
+        const second = connection.browserCarrier!;
+        const { signal } = new AbortController();
+        const ask = { signal, timeoutMs: 100, maxBytes: 1024 };
+        await expect(first.openProxy(signal)).rejects.toThrow();
+        // The same local port answers again, but the old carrier's socket is gone; the new one still carries the token.
+        expect(await first.get(ROUTES.power, ask)).toEqual({ kind: 'timeout' });
+        expect(await second.get(ROUTES.power, ask)).toMatchObject({ status: 200 });
+
+        await connection.stop();
+        expect(second.signal.aborted).toBe(true);
+        expect(connection.browserCarrier).toBeUndefined();
+    });
+
+    test('a daemon that restarted ends the carrier while its ssh connection is still up', async () => {
+        const { connection, host } = await harness({ browserEgress: true });
+        await connection.start();
+        const { signal } = connection.browserCarrier!;
+        host.daemon = { ...host.daemon!, pid: 5000 };
+        await until(() => signal.aborted, 'the carrier to end');
+    });
+
+    test('the port stays held while the ordinary connection is discovered', async () => {
+        const { connection, host, addresses } = await harness({ browserEgress: true });
+        await connection.start();
+        const port = host.tunnels[0]!.localPort;
+        const before = host.discoveries;
+
+        host.browserFailure = 'Permission denied (publickey).';
+        host.tunnels[0]!.end();
+        await until(() => connection.address !== undefined && host.tunnels.length === 3, 'the fallback');
+        await until(() => connection.status.state === 'connected', 'connected again');
+
+        expect(host.heldAtDiscovery.slice(before)).toEqual([[port], [port]]);
+        expect(host.liveTunnels.map(tunnel => tunnel.localPort)).toEqual([port]);
+        expect(addresses).toEqual([]);
+    });
+
+    test('a daemon that refuses its token is not tried again without the browser', async () => {
+        const host = new FakeHost();
+        const { get } = host;
+        host.get = (port, route, options) =>
+            route === ROUTES.power
+                ? Promise.resolve({ kind: 'answer', status: 401, body: '{}' })
+                : get(port, route, options);
+        const { connection } = await harness({ host, browserEgress: true });
+
+        expect(await connection.start()).toMatchObject({ state: 'failed', failure: 'unknown' });
+        expect(host.tunnels.map(forwardsBrowser)).toEqual([true]);
+    });
+
+    test.each([
+        ['refuses the SOCKS forward', "Bad dynamic forwarding specification '/tmp/socks'"],
+        [
+            'cannot make a private socket',
+            'unix_listener: cannot bind to path /tmp/s: Address already in use\nCould not request local forwarding.',
+        ],
+        ['takes no second login', 'Permission denied (publickey).'],
+    ])('a host that %s keeps its ordinary connection', async (_what, browserFailure) => {
+        const host = new FakeHost();
+        host.browserFailure = browserFailure;
+        const { connection } = await harness({ host, browserEgress: true });
+
+        expect(await connection.start()).toMatchObject({ state: 'connected' });
+        expect(host.tunnels.map(forwardsBrowser)).toEqual([true, false]);
+        expect(host.liveTunnels).toHaveLength(1);
+        expect(connection.address).toBeDefined();
+        expect(connection.browserCarrier).toBeUndefined();
+    });
+
+    test.each([
+        ['host-key-changed', 'Host key verification failed.'],
+        ['unreachable', 'Connection reset by 10.0.0.5 port 22'],
+    ])('%s is not tried again without the browser', async (failure, browserFailure) => {
+        const host = new FakeHost();
+        host.browserFailure = browserFailure;
+        const { connection } = await harness({ host, browserEgress: true });
+
+        expect(await connection.start()).toMatchObject({ state: 'failed', failure });
+        expect(host.tunnels.map(forwardsBrowser)).toEqual([true]);
+    });
+
+    test('a refused login is reported after one attempt', async () => {
+        const host = new FakeHost();
+        host.discoveryFailure = { code: 255, signal: null, stdout: '', stderr: 'Permission denied (publickey).' };
+        const { connection } = await harness({ host, browserEgress: true });
+
+        expect(await connection.start()).toMatchObject({ state: 'failed', failure: 'auth' });
+        expect(host.discoveries).toBe(1);
     });
 });
 

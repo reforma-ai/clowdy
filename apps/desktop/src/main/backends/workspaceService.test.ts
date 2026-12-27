@@ -5,10 +5,14 @@ import path from 'node:path';
 import { BACKEND_WORKSPACE_LIVE_OPERATIONS } from '@clowdy/protocol';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { openSshBrowserProxy } from '../remote/browserSshProxy';
 import { BackendPool } from './client';
 import { BackendSecrets } from './secrets';
-import { BackendService } from './service';
+import { BackendService, type BackendServiceDeps } from './service';
 import { ConnectionStore } from './store';
+
+import type { BrowserCarrier } from '../remote/connection';
+import type { RemoteBrowserRoute } from '../remote/service';
 
 const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -16,7 +20,13 @@ afterEach(async () => {
     cleanups.length = 0;
 });
 
-async function fixture(options: { multipleMachines?: boolean; legacyBinding?: boolean } = {}) {
+async function fixture(
+    options: {
+        multipleMachines?: boolean;
+        legacyBinding?: boolean;
+        sshBrowserRoute?: BackendServiceDeps['sshBrowserRoute'];
+    } = {}
+) {
     const dir = await mkdtemp(path.join(tmpdir(), 'workspace-service-'));
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     let bindingState: unknown;
@@ -127,6 +137,7 @@ async function fixture(options: { multipleMachines?: boolean; legacyBinding?: bo
         store,
         secrets,
         pool: new BackendPool(),
+        sshBrowserRoute: options.sshBrowserRoute,
         daemon: async () => async () => ({ status: 200, body: { memberships: [] } }),
     });
     const connection = await service.addRemote({ name: 'Fixture', url, token });
@@ -462,4 +473,207 @@ it('pauses outgoing enrolled workspaces and opens a fresh proxy after resuming',
     const resumed = await service.ensureWorkspace(target);
     expect(resumed).toMatchObject({ daemonId: first.daemonId, status: 'connected' });
     expect(resumed.token).not.toBe(first.token);
+});
+
+const MEMBERSHIP = { backendId: 'backend', machineId: 'machine' };
+
+/** One SSH connection of a device; `reconnect` replaces it with another that may lead to another device. */
+async function browserFixture() {
+    let route: RemoteBrowserRoute = { state: 'unavailable' };
+    let current = new AbortController();
+    const asked: string[] = [];
+    const connect = (body: unknown = { memberships: [MEMBERSHIP] }) => {
+        current.abort();
+        const generation = new AbortController();
+        current = generation;
+        const carrier: BrowserCarrier = {
+            signal: generation.signal,
+            get: async path => {
+                asked.push(path);
+                return { kind: 'answer', status: 200, body: JSON.stringify(body) };
+            },
+            openProxy: signal =>
+                openSshBrowserProxy('/unused.sock', AbortSignal.any([generation.signal, signal])).then(proxy => {
+                    cleanups.push(proxy.close);
+                    return proxy;
+                }),
+        };
+        route = { state: 'available', environmentId: 'env_a', carrier };
+        return carrier;
+    };
+    const f = await fixture({
+        multipleMachines: true,
+        sshBrowserRoute: ({ backendId, machineId }) =>
+            backendId === 'backend' && machineId === 'machine' ? route : { state: 'unsupported' },
+    });
+    const target = { connectionId: f.selection.connectionId, machineId: 'machine' };
+    const { daemonId, url, token } = await f.service.ensureWorkspace(target);
+    /** Makes the workspace ask the backend again. */
+    const recheck = () => fetch(`${url}/v1/health`, { headers: { authorization: `Bearer ${token}` } });
+    const open = (signal = new AbortController().signal) => f.service.openBrowserRoute(daemonId, signal);
+    return { ...f, target, daemonId, asked, connect, open, recheck, drop: () => current.abort() };
+}
+
+it('opens a browser proxy only for the enrolled device behind the current SSH connection', async () => {
+    const f = await browserFixture();
+    expect(f.service.browserRouteState(f.daemonId)).toBe('unavailable');
+    await expect(f.open()).rejects.toMatchObject({ reason: 'unavailable' });
+
+    f.connect();
+    expect(f.service.browserRouteState(f.daemonId)).toBe('available');
+    const first = await f.open();
+    f.connect();
+    expect(first.proxy.signal.aborted).toBe(true);
+    expect((await fetch(`http://127.0.0.1:${first.proxy.port}/`)).status).toBe(503);
+
+    const second = await f.open();
+    expect(second.deviceKey).toBe(first.deviceKey);
+    expect(second.deviceKey).toMatch(/^[a-f0-9]{64}$/);
+    expect(second.proxy.port).not.toBe(first.proxy.port);
+    expect(f.asked).toEqual(['/v1/backend-worker', '/v1/backend-worker']);
+});
+
+it('has no browser route for a relay-only machine or this computer', async () => {
+    const f = await browserFixture();
+    f.connect();
+    const { daemonId } = await f.service.ensureWorkspace({ ...f.target, machineId: 'second' });
+    for (const id of [daemonId, 'local']) {
+        expect(f.service.browserRouteState(id)).toBe('unsupported');
+        await expect(f.service.openBrowserRoute(id, new AbortController().signal)).rejects.toMatchObject({
+            reason: 'unsupported',
+        });
+    }
+});
+
+it.each([
+    ['another machine', { memberships: [{ ...MEMBERSHIP, machineId: 'second' }] }],
+    ['another backend', { memberships: [{ ...MEMBERSHIP, backendId: 'other' }] }],
+    ['no memberships', {}],
+])('refuses a reconnect that leads to a daemon with %s', async (_what, body) => {
+    const f = await browserFixture();
+    f.connect();
+    await f.open();
+    f.connect(body);
+    await expect(f.open()).rejects.toMatchObject({ reason: 'unsupported' });
+});
+
+it('refuses a browser route when the account does not own the machine or the backend cannot say', async () => {
+    const f = await browserFixture();
+    f.connect();
+    f.denyWorkspace();
+    await expect(f.open()).rejects.toMatchObject({ reason: 'unsupported' });
+    f.directoryOffline();
+    await expect(f.open()).rejects.toMatchObject({ reason: 'unavailable' });
+});
+
+it.each(['pause', 'sign-out', 'dispose', 'revocation', 'request'] as const)(
+    'ends the browser proxy on %s',
+    async how => {
+        const f = await browserFixture();
+        f.connect();
+        const request = new AbortController();
+        const { proxy } = await f.open(request.signal);
+        if (how === 'pause') f.service.setRemoteWorkspacesPaused(true);
+        else if (how === 'dispose') f.service.dispose();
+        else if (how === 'request') request.abort();
+        else if (how === 'sign-out') await f.service.signOut(f.target.connectionId);
+        else {
+            f.revoke();
+            await f.recheck();
+        }
+        await vi.waitFor(() => expect(proxy.signal.aborted).toBe(true));
+        expect((await fetch(`http://127.0.0.1:${proxy.port}/`)).status).toBe(503);
+        // Only a pause can end by itself.
+        const state = how === 'request' ? 'available' : how === 'pause' ? 'unavailable' : 'unsupported';
+        expect(f.service.browserRouteState(f.daemonId)).toBe(state);
+        if (state !== 'available') await expect(f.open()).rejects.toMatchObject({ reason: state });
+    }
+);
+
+it.each(['request', 'connection', 'workspace'] as const)(
+    'refuses at once when the %s ends while the backend stays silent',
+    async what => {
+        const f = await browserFixture();
+        const openProxy = vi.spyOn(f.connect(), 'openProxy');
+        const request = new AbortController();
+        const reason = new Error('The panel closed');
+        const paused = f.pauseIdentity();
+        const opening = f.open(request.signal);
+        const result = opening.catch(error => error);
+        await paused.waiting;
+        expect(f.asked).toHaveLength(1);
+        if (what === 'request') request.abort(reason);
+        else if (what === 'connection') f.drop();
+        else f.service.setRemoteWorkspacesPaused(true);
+
+        const error = await result;
+        if (what === 'request') expect(error).toBe(reason);
+        else expect(error).toMatchObject({ reason: 'unavailable' });
+        paused.resume();
+        await f.service.selectWorkspace(f.target.connectionId, 'machine');
+        expect(openProxy).not.toHaveBeenCalled();
+    }
+);
+
+it('closes a proxy that was made after the request ended', async () => {
+    const f = await browserFixture();
+    const carrier = f.connect();
+    const made = Promise.withResolvers<void>();
+    const asked = Promise.withResolvers<void>();
+    let port = 0;
+    vi.spyOn(carrier, 'openProxy').mockImplementation(async () => {
+        const proxy = await openSshBrowserProxy('/unused.sock', new AbortController().signal);
+        port = proxy.port;
+        asked.resolve();
+        await made.promise;
+        return proxy;
+    });
+    const request = new AbortController();
+    const result = expect(f.open(request.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    await asked.promise;
+    request.abort();
+    made.resolve();
+    await result;
+    await expect(fetch(`http://127.0.0.1:${port}/`)).rejects.toThrow();
+});
+
+it('has no browser route for a connection that is not saved', async () => {
+    const f = await browserFixture();
+    f.connect();
+    expect(f.service.browserRouteState('enrolled:missing:machine')).toBe('unsupported');
+    await f.service.remove(f.target.connectionId);
+    expect(f.service.browserRouteState(f.daemonId)).toBe('unsupported');
+});
+
+it('ends the browser proxy when its device is enrolled as another machine on the same SSH connection', async () => {
+    const f = await browserFixture();
+    f.connect();
+    const url = (await f.service.list()).find(({ id }) => id === f.target.connectionId)?.url;
+    const enroll = (environmentId: string, machineId: string) =>
+        f.service.enrollSshDaemon({
+            environmentId,
+            name: environmentId,
+            address: { url: 'http://127.0.0.1:1', token: 'token' },
+            daemon: async () => ({ status: 200, body: { memberships: [{ backendId: 'backend', url, machineId }] } }),
+            // What the environment held when its connection was made.
+            remoteMachineIds: { backend: 'machine' },
+        });
+    await enroll('env_a', 'machine');
+    await enroll('env_b', 'machine');
+    const { proxy } = await f.open();
+
+    // Another SSH connection that leaves this machine is not the one that carries the proxy.
+    await enroll('env_b', 'other');
+    expect(proxy.signal.aborted).toBe(false);
+
+    const paused = f.pauseIdentity();
+    const opening = expect(f.open()).rejects.toMatchObject({ reason: 'unsupported' });
+    await paused.waiting;
+    const enrolling = enroll('env_a', 'second');
+    await vi.waitFor(() => expect(proxy.signal.aborted).toBe(true));
+    await opening;
+    paused.resume();
+    expect(await enrolling).toEqual({ backend: 'second' });
+    // A reconnect that still brings the old binding does not bring the old machine back.
+    expect(await enroll('env_a', 'second')).toEqual({ backend: 'second' });
 });

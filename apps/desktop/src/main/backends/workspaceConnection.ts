@@ -155,6 +155,7 @@ export class WorkspaceConnection {
     });
     readonly #streams = new Set<ActiveStream>();
     readonly #abort = new AbortController();
+    #connected?: AbortController;
     #maintenance?: Promise<void>;
     #operations = new Set<string>();
     #capabilities?: WorkspaceCapabilities;
@@ -197,13 +198,25 @@ export class WorkspaceConnection {
         return this.#capabilities;
     }
 
+    /** Lasts while access stays verified: aborts on revocation, loss of every route and stop. */
+    get connectedSignal(): AbortSignal | undefined {
+        return this.#connected?.signal;
+    }
+
     get #hasRoute(): boolean {
         return Boolean(this.#direct || this.#target);
     }
 
     #set(status: WorkspaceConnectionStatus): void {
         this.#status = status;
+        if (status === 'connected') this.#connected ??= new AbortController();
+        else this.#endConnected();
         this.options.status?.(status);
+    }
+
+    #endConnected(): void {
+        this.#connected?.abort();
+        this.#connected = undefined;
     }
 
     #targetPersistentCount(): number {
@@ -1026,6 +1039,7 @@ export class WorkspaceConnection {
         this.#stopped = true;
         this.#directRefreshQueued = false;
         this.#abort.abort();
+        this.#endConnected();
         clearTimeout(this.#timer);
         this.#abortStreams();
         this.#target = undefined;
