@@ -61,6 +61,7 @@ export function ChatTitlesRow({ agents, isDisabled }: { agents: readonly AgentIn
 
     return (
         <SettingsLayout.Row
+            searchId="chat.title-provider"
             title={m.desktop_settings_copy_title_provider()}
             description={m.desktop_settings_extra_the_first_message_of_a_chat_that_its_agent_does_not_name_itself_is_sent_to_this_provider_to_write_a_short_title()}
             footer={

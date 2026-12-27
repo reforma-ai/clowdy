@@ -563,6 +563,49 @@ describe('Settings', () => {
         expect(store.ui.settingsPage).toBe('projects');
         expect(titleOf()).toBe('Spaces');
     });
+
+    it('searches settings across pages, jumps to and highlights the chosen row, and keeps query until cleared', async () => {
+        store.ui.openSettings('appearance');
+        await draw();
+
+        const searchInput = container.querySelector('input[type="search"]') as HTMLInputElement;
+        expect(searchInput).not.toBeNull();
+
+        act(() => {
+            const setVal = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+            setVal.call(searchInput, 'sleep');
+            searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+
+        const resultsBox = named(container, '[role="listbox"]', 'Search');
+        expect(resultsBox).not.toBeNull();
+        const sleepOption = [...resultsBox!.querySelectorAll('[role="option"]')].find(item =>
+            item.textContent?.includes('Sleep mode')
+        );
+        expect(sleepOption).toBeDefined();
+        expect(sleepOption?.textContent).toContain('Chat');
+
+        await press(sleepOption);
+        await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 60));
+        });
+
+        expect(store.ui.settingsPage).toBe('chat');
+        expect(titleOf()).toBe('Chat');
+        expect(searchInput.value).toBe('sleep');
+        expect(
+            container
+                .querySelector('[data-settings-search-id="chat.sleep-mode"]')
+                ?.hasAttribute('data-settings-search-highlight')
+        ).toBe(true);
+
+        act(() => {
+            searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        });
+
+        expect(searchInput.value).toBe('');
+        expect(sidebarPages()).toContain('Appearance');
+    });
 });
 
 it('switches the open settings navigation live without remounting', async () => {

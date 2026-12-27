@@ -113,6 +113,7 @@ export function ArchiveRetentionRow() {
 
     return (
         <SettingsLayout.Row
+            searchId="chat.archive-retention"
             title={m.desktop_settings_extra_delete_archived_chats()}
             description={
                 error

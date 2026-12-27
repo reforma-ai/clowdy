@@ -66,6 +66,7 @@ export function SleepSettings() {
         <SettingsLayout.Section title={m.desktop_settings_copy_sleep()}>
             <SettingsLayout.Card>
                 <SettingsLayout.Row
+                    searchId="chat.sleep-mode"
                     title={m.desktop_settings_copy_sleep_mode()}
                     description={
                         error ? m.desktop_settings_sleep_read_failed() : m.desktop_settings_sleep_prevent_desc()

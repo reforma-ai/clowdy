@@ -18,6 +18,7 @@ export function BranchPrefixRow() {
 
     return (
         <SettingsLayout.Row
+            searchId="worktrees.branch-prefix"
             title={m.desktop_settings_extra_branch_prefix()}
             description={m.desktop_branches_of_new_worktrees_are_named_like_prefix_feature({
                 prefix: branchPrefix.value,

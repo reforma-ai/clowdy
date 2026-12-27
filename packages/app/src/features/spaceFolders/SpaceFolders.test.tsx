@@ -359,6 +359,21 @@ it('says why the folders of a Space got no places, and tries again when asked', 
     await press(byLabel(m.common_retry(), container));
     await vi.waitFor(() => expect(root.selectedProject?.backendOnly).toBe(false));
 });
+it('renders an empty folder load error inside the card with Retry below it', async () => {
+    await open({ refusals: 1 });
+    await vi.waitFor(() =>
+        expect(container.querySelector('[role="alert"]')?.textContent).toContain('The disk is full')
+    );
+    const alert = container.querySelector('[role="alert"]')!;
+    const retry = byLabel(m.common_retry(), container)!;
+    expect(retry).not.toBeNull();
+    expect(alert.parentElement).toBe(retry.parentElement);
+    const card = alert.parentElement?.parentElement;
+    expect(card?.children).toHaveLength(1);
+    expect(card?.parentElement?.children).toHaveLength(1);
+    await press(retry);
+    await vi.waitFor(() => expect(row('f_app')).not.toBeNull());
+});
 it('shows the path of a found folder, says what the others need and offers to clone what is not here', async () => {
     await open({ found: { f_docs: '/existing/docs' } });
     await vi.waitFor(() => expect(cloneIn('f_app')).not.toBeNull());

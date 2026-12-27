@@ -81,4 +81,43 @@ describe('SettingsLayout OS reduced motion', () => {
         expect(host.querySelector('[data-testid="pane-projects"]')).toBeNull();
         expect(host.querySelector('[data-testid="body-chat"]')).not.toBeNull();
     });
+
+    it('applies jump highlight cleanly when OS prefers reduced motion', async () => {
+        act(() => {
+            root.render(
+                <SettingsLayout items={ITEMS} defaultSelected="appearance">
+                    <SettingsLayout.Sidebar
+                        search={{
+                            query: 'sleep',
+                            onQueryChange: () => {},
+                            results: [
+                                {
+                                    id: 'sleep',
+                                    label: 'Sleep mode',
+                                    subtitle: 'Chat',
+                                    pageId: 'chat',
+                                    targetId: 'chat.sleep',
+                                },
+                            ],
+                        }}
+                    />
+                    <SettingsLayout.Content>
+                        <SettingsLayout.Row title="Sleep mode" searchId="chat.sleep" />
+                    </SettingsLayout.Content>
+                </SettingsLayout>
+            );
+        });
+
+        const input = host.querySelector('input[type="search"]') as HTMLInputElement;
+        act(() => {
+            input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        });
+        await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 40));
+        });
+
+        expect(
+            host.querySelector('[data-settings-search-id="chat.sleep"]')?.hasAttribute('data-settings-search-highlight')
+        ).toBe(true);
+    });
 });

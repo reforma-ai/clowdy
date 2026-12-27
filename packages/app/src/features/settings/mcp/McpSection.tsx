@@ -174,6 +174,7 @@ export const McpSection = observer(function McpSection() {
             )}
 
             <SettingsLayout.Section
+                searchId="mcp.servers"
                 title={m.desktop_settings_copy_clowdy_mcp_servers()}
                 action={
                     <Select
@@ -247,6 +248,7 @@ export const McpSection = observer(function McpSection() {
             </SettingsLayout.Section>
 
             <SettingsLayout.Section
+                searchId="mcp.configs"
                 title={m.desktop_settings_copy_provider_config_files()}
                 description={
                     project

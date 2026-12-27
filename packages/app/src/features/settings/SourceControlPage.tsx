@@ -165,9 +165,13 @@ export const SourceControlPage = observer(function SourceControlPage() {
         <SettingsLayout.Page>
             <GitHubSection />
             <GitLabSection />
-            <SettingsLayout.Section title={m.desktop_settings_extra_commit_messages_and_pull_requests()}>
+            <SettingsLayout.Section
+                searchId="source-control.commit-messages"
+                title={m.desktop_settings_extra_commit_messages_and_pull_requests()}
+            >
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
+                        searchId="source-control.git-text-provider"
                         title={m.desktop_settings_extra_git_text_provider()}
                         description={m.desktop_settings_extra_generate_sends_changes_to_this_provider_for_commit_messages_and_pull_request_descriptions()}
                         footer={
@@ -214,6 +218,7 @@ export const SourceControlPage = observer(function SourceControlPage() {
                         </Select>
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
+                        searchId="source-control.pr-attribution"
                         title={m.desktop_settings_extra_clowdy_attribution()}
                         description={
                             attributionError
@@ -249,9 +254,10 @@ export const SourceControlPage = observer(function SourceControlPage() {
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
-            <SettingsLayout.Section title={m.desktop_settings_extra_sync()}>
+            <SettingsLayout.Section title={m.desktop_settings_extra_sync()} searchId="source-control.sync">
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
+                        searchId="source-control.auto-sync"
                         title={m.desktop_settings_extra_sync_after_commit_and_merge()}
                         description={m.desktop_git_sync_after_branch_actions()}
                     >
@@ -263,6 +269,7 @@ export const SourceControlPage = observer(function SourceControlPage() {
                         />
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
+                        searchId="source-control.smart-mode"
                         title={m.desktop_git_smart_mode()}
                         description={m.desktop_git_smart_mode_description()}
                     >
@@ -277,9 +284,10 @@ export const SourceControlPage = observer(function SourceControlPage() {
             <SettingsLayout.Section title={m.desktop_settings_worktrees()}>
                 <WorktreeDefaultsCard />
             </SettingsLayout.Section>
-            <SettingsLayout.Section title={m.desktop_settings_extra_diffs()}>
+            <SettingsLayout.Section title={m.desktop_settings_extra_diffs()} searchId="source-control.diffs">
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
+                        searchId="source-control.collapse-diffs"
                         title={m.desktop_settings_extra_collapse_diffs_by_default()}
                         description={m.desktop_settings_extra_show_file_headers_when_you_open_changes()}
                     >
@@ -290,6 +298,7 @@ export const SourceControlPage = observer(function SourceControlPage() {
                         />
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
+                        searchId="source-control.hide-viewed"
                         title={m.desktop_settings_extra_hide_viewed_files_by_default()}
                         description={m.desktop_settings_extra_leave_files_you_marked_as_viewed_out_of_the_list_when_you_open_changes()}
                     >
@@ -300,6 +309,7 @@ export const SourceControlPage = observer(function SourceControlPage() {
                         />
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
+                        searchId="source-control.wrap-lines"
                         title={m.desktop_settings_extra_wrap_lines_by_default()}
                         description={m.desktop_settings_extra_wrap_long_lines_in_diffs_when_you_open_changes()}
                     >

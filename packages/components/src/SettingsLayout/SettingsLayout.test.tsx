@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -402,5 +402,300 @@ describe('SettingsLayout section motion', () => {
         await settle(260);
         expect(host.querySelector('[data-testid="pane-projects"]')).toBeNull();
         expect(paneLayers()).toHaveLength(0);
+    });
+});
+
+describe('SettingsLayout sidebar search and jump highlight', () => {
+    const SEARCH_ITEMS = [
+        { id: 'appearance', label: 'Appearance', group: 'General' },
+        { id: 'chat', label: 'Chat', group: 'General' },
+    ];
+
+    const RESULTS = [
+        { id: 'res-sleep', label: 'Sleep mode', subtitle: 'Chat', pageId: 'chat', targetId: 'chat.sleep-mode' },
+        {
+            id: 'res-theme',
+            label: 'Color theme',
+            subtitle: 'Appearance',
+            pageId: 'appearance',
+            targetId: 'appearance.theme',
+        },
+    ];
+
+    function SearchHarness({ onParentEscape }: { onParentEscape?: () => void }) {
+        const [query, setQuery] = useState('');
+        const [selectedId, setSelectedId] = useState('appearance');
+        const filtered = query.trim()
+            ? RESULTS.filter(item =>
+                  `${item.label} ${item.subtitle}`.toLowerCase().includes(query.trim().toLowerCase())
+              )
+            : [];
+
+        return (
+            <div
+                onKeyDown={event => {
+                    if (event.key === 'Escape') {
+                        onParentEscape?.();
+                    }
+                }}
+            >
+                <SettingsLayout items={SEARCH_ITEMS} selectedId={selectedId} onSelectedChange={setSelectedId}>
+                    <SettingsLayout.Sidebar
+                        search={{
+                            query,
+                            onQueryChange: setQuery,
+                            results: filtered,
+                            placeholder: 'Search settings',
+                            emptyLabel: 'Nothing found',
+                        }}
+                    />
+                    <SettingsLayout.Content>
+                        {selectedId === 'appearance' ? (
+                            <SettingsLayout.Section title="Theme" searchId="appearance.theme">
+                                <SettingsLayout.Row title="Color theme" />
+                            </SettingsLayout.Section>
+                        ) : (
+                            <SettingsLayout.Section title="Sleep">
+                                <SettingsLayout.Row title="Sleep mode" searchId="chat.sleep-mode" />
+                            </SettingsLayout.Section>
+                        )}
+                    </SettingsLayout.Content>
+                </SettingsLayout>
+            </div>
+        );
+    }
+
+    it('renders stacked results, stops Escape from closing modal while clearing query, and highlights jumped row', async () => {
+        const onParentEscape = vi.fn();
+
+        act(() => {
+            root.render(<SearchHarness onParentEscape={onParentEscape} />);
+        });
+
+        const input = host.querySelector('input[type="search"]') as HTMLInputElement;
+        expect(input).not.toBeNull();
+
+        act(() => {
+            const setVal = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+            setVal.call(input, 'sleep');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+
+        const options = [...host.querySelectorAll('[role="option"]')];
+        expect(options).toHaveLength(1);
+        expect(options[0]!.textContent).toContain('Sleep mode');
+        expect(options[0]!.textContent).toContain('Chat');
+
+        act(() => {
+            input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        });
+
+        await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 60));
+        });
+
+        const targetRow = host.querySelector('[data-settings-search-id="chat.sleep-mode"]');
+        expect(targetRow).not.toBeNull();
+        expect(targetRow?.hasAttribute('data-settings-search-highlight')).toBe(true);
+
+        // Escape clears the non-empty query without bubbling to the outer dialog.
+        act(() => {
+            input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        });
+
+        expect(input.value).toBe('');
+        expect(onParentEscape).not.toHaveBeenCalled();
+
+        // Escape on an empty query bubbles normally.
+        act(() => {
+            input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        });
+        expect(onParentEscape).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows the empty label with role status, supports ArrowDown/Escape on results, and highlights clicked targets', async () => {
+        const onParentEscape = vi.fn();
+
+        act(() => {
+            root.render(<SearchHarness onParentEscape={onParentEscape} />);
+        });
+
+        const input = host.querySelector('input[type="search"]') as HTMLInputElement;
+        const setVal = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+        const sidebarBody = host.querySelector('[class*="sidebarBody"]') as HTMLElement;
+        sidebarBody.scrollTop = 120;
+
+        act(() => {
+            setVal.call(input, 'zzzzzz');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+
+        expect(sidebarBody.scrollTop).toBe(0);
+        expect(host.querySelectorAll('[role="option"]')).toHaveLength(0);
+        expect(host.querySelector('[class*="sidebarEmpty"][role="status"]')?.textContent).toBe('Nothing found');
+
+        act(() => {
+            setVal.call(input, 'sleep');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+
+        // IME composition Enter does not trigger activation.
+        act(() => {
+            const composing = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+            Object.defineProperty(composing, 'isComposing', { value: true });
+            input.dispatchEvent(composing);
+        });
+        expect(host.querySelector('[data-settings-search-id="chat.sleep-mode"]')).toBeNull();
+
+        act(() => {
+            setVal.call(input, 'theme');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+
+        act(() => {
+            input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+        });
+
+        expect(document.activeElement?.getAttribute('role')).toBe('option');
+
+        // Clicking a result option directly triggers navigation and highlights the target row.
+        const themeOption = host.querySelector('[role="option"]') as HTMLElement;
+        act(() => {
+            themeOption.dispatchEvent(
+                new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
+            );
+            themeOption.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+            themeOption.dispatchEvent(
+                new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
+            );
+            themeOption.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
+            themeOption.click();
+        });
+
+        await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 60));
+        });
+
+        expect(
+            host
+                .querySelector('[data-settings-search-id="appearance.theme"]')
+                ?.hasAttribute('data-settings-search-highlight')
+        ).toBe(true);
+
+        // Escape while focused on a search result clears the query without closing the modal and refocuses input.
+        act(() => {
+            themeOption.focus();
+            themeOption.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        });
+
+        expect(input.value).toBe('');
+        expect(document.activeElement).toBe(input);
+        expect(onParentEscape).not.toHaveBeenCalled();
+    });
+
+    it('does not replay a jump on page revisit, pops uncontrolled subpanes, and handles slow async rows', async () => {
+        function SlowAndPaneHarness({ showSlowRow }: { showSlowRow: boolean }) {
+            const [query, setQuery] = useState('sleep');
+
+            return (
+                <SettingsLayout items={SEARCH_ITEMS} defaultSelected="appearance">
+                    <SettingsLayout.Sidebar
+                        search={{
+                            query,
+                            onQueryChange: setQuery,
+                            results: RESULTS,
+                        }}
+                    />
+                    <SettingsLayout.Content>
+                        <Body showSlowRow={showSlowRow} />
+                    </SettingsLayout.Content>
+                </SettingsLayout>
+            );
+        }
+
+        function Body({ showSlowRow }: { showSlowRow: boolean }) {
+            const { selectedId, select, push } = useSettingsLayout();
+            return (
+                <>
+                    <button type="button" onClick={() => push({ id: 'sub', label: 'Sub' })}>
+                        Open subpane
+                    </button>
+                    <button type="button" onClick={() => select('appearance')}>
+                        Go appearance
+                    </button>
+                    <button type="button" onClick={() => select('chat')}>
+                        Go chat
+                    </button>
+                    <SettingsLayout.Pane paneKey="sub">
+                        <div data-testid="subpane">Subpane</div>
+                    </SettingsLayout.Pane>
+                    {selectedId === 'chat' && showSlowRow ? (
+                        <SettingsLayout.Row title="Sleep mode" searchId="chat.sleep-mode" />
+                    ) : (
+                        <SettingsLayout.Row title="Color theme" searchId="appearance.theme" />
+                    )}
+                </>
+            );
+        }
+
+        act(() => {
+            root.render(<SlowAndPaneHarness showSlowRow={false} />);
+        });
+
+        const input = host.querySelector('input[type="search"]') as HTMLInputElement;
+        act(() => {
+            input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        });
+
+        // Slow row appears after >1s (1150ms) and still highlights via MutationObserver.
+        await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 1150));
+            root.render(<SlowAndPaneHarness showSlowRow={true} />);
+            await new Promise(resolve => setTimeout(resolve, 50));
+        });
+
+        expect(
+            host
+                .querySelector('[data-settings-search-id="chat.sleep-mode"]')
+                ?.hasAttribute('data-settings-search-highlight')
+        ).toBe(true);
+
+        // Revisiting the page later does NOT replay the old highlight.
+        act(() => {
+            buttonNamed('Go appearance').click();
+        });
+        await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 60));
+        });
+        act(() => {
+            buttonNamed('Go chat').click();
+        });
+        await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 60));
+        });
+        expect(
+            host
+                .querySelector('[data-settings-search-id="chat.sleep-mode"]')
+                ?.hasAttribute('data-settings-search-highlight')
+        ).toBe(false);
+
+        // Jumping to a same-page result while an uncontrolled subpane is open pops the subpane and highlights the row.
+        act(() => {
+            buttonNamed('Open subpane').click();
+        });
+        expect(host.querySelector('[data-testid="subpane"]')).not.toBeNull();
+
+        act(() => {
+            input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        });
+        await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 60));
+        });
+
+        expect(
+            host
+                .querySelector('[data-settings-search-id="chat.sleep-mode"]')
+                ?.hasAttribute('data-settings-search-highlight')
+        ).toBe(true);
     });
 });

@@ -1,0 +1,907 @@
+import * as m from '@clowdy/i18n/messages';
+
+import { groupHelpEntries } from '../../hotkeys/helpEntries';
+import { shortcutEntries } from '../../shell/keymap';
+import { thisComputerInSentence } from '../remote/remoteView';
+
+import type { SettingsSearchResult, SettingsStackItem } from '@clowdy/components/SettingsLayout';
+import type { AgentInfo } from '@clowdy/protocol';
+import type { ReactNode } from 'react';
+import type { SettingsPage } from '../../stores';
+
+export interface SettingsSearchPageMeta {
+    id: SettingsPage;
+    label: string;
+    group?: string;
+    icon?: ReactNode;
+}
+
+export interface SettingsSearchContext {
+    cloudOnly?: boolean;
+    hasRemoteAccess?: boolean;
+    hasKeepAwake?: boolean;
+    hasRemoteDevices?: boolean;
+    hasReleaseChannel?: boolean;
+    canClearBrowsingData?: boolean;
+    hasComputerUse?: boolean;
+    showsIdleActivity?: boolean;
+    isDarwin?: boolean;
+}
+
+export interface SettingsSearchEntry {
+    id: string;
+    pageId: SettingsPage;
+    label: () => string;
+    description?: () => string;
+    targetId?: string;
+    stack?: () => readonly SettingsStackItem[];
+    keywords?: string;
+    when?: (context: SettingsSearchContext) => boolean;
+}
+
+const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
+    // Appearance
+    {
+        id: 'appearance.language',
+        pageId: 'appearance',
+        targetId: 'appearance.language',
+        label: m.desktop_language,
+        description: m.desktop_language_description,
+        keywords: 'locale english spanish russian',
+    },
+    {
+        id: 'appearance.color-theme',
+        pageId: 'appearance',
+        targetId: 'appearance.color-theme',
+        label: m.desktop_color_theme,
+        description: m.desktop_preferred_theme,
+        keywords: 'dark light system mode theme',
+    },
+    {
+        id: 'appearance.space-switcher',
+        pageId: 'appearance',
+        targetId: 'appearance.space-switcher',
+        label: m.desktop_settings_copy_space_switcher,
+        description: m.desktop_switch_spaces,
+        keywords: 'tabs rail paginator',
+    },
+    {
+        id: 'appearance.side-rails',
+        pageId: 'appearance',
+        targetId: 'appearance.side-rails',
+        label: m.desktop_side_rails,
+        description: m.desktop_settings_copy_choose_how_icons_and_labels_appear_in_the_side_rails,
+        keywords: 'compact labels icons',
+    },
+    {
+        id: 'appearance.mascot',
+        pageId: 'appearance',
+        targetId: 'appearance.mascot',
+        label: m.desktop_settings_copy_mascot,
+        keywords: 'shape color corner',
+    },
+    {
+        id: 'appearance.side-panel',
+        pageId: 'appearance',
+        targetId: 'appearance.side-panel',
+        label: m.desktop_settings_copy_side_panel,
+        keywords: 'right panel tab order info files changes terminal',
+    },
+
+    // Chat
+    {
+        id: 'chat.busy-enter',
+        pageId: 'chat',
+        targetId: 'chat.busy-enter',
+        label: m.desktop_settings_copy_send_a_message_while_the_agent_is_working,
+        keywords: 'steer queue enter',
+    },
+    {
+        id: 'chat.swipe-reply',
+        pageId: 'chat',
+        targetId: 'chat.swipe-reply',
+        label: m.desktop_settings_copy_swipe_a_message_to_reply,
+        description: m.desktop_settings_copy_swipe_left_over_a_message_and_let_go_to_reply_to_it,
+    },
+    {
+        id: 'chat.prompt-suggestions',
+        pageId: 'chat',
+        targetId: 'chat.prompt-suggestions',
+        label: m.desktop_settings_copy_suggest_next_messages,
+        description: m.desktop_settings_copy_let_supported_agents_suggest_your_next_message_in_new_sessions,
+    },
+    {
+        id: 'chat.recaps',
+        pageId: 'chat',
+        targetId: 'chat.recaps',
+        label: m.desktop_settings_copy_show_recaps,
+        description: m.desktop_settings_copy_show_short_summaries_and_progress_checklists_below_agent_messages,
+    },
+    {
+        id: 'chat.idle-context',
+        pageId: 'chat',
+        targetId: 'chat.idle-context',
+        label: m.desktop_settings_chat_idle_context,
+        description: m.desktop_settings_chat_idle_context_description,
+    },
+    {
+        id: 'chat.above-composer',
+        pageId: 'chat',
+        targetId: 'chat.above-composer',
+        label: m.desktop_settings_copy_above_the_composer,
+        keywords: 'running agents changes tasks banner',
+    },
+    {
+        id: 'chat.new-chats',
+        pageId: 'chat',
+        targetId: 'chat.new-chats',
+        label: m.desktop_settings_extra_new_chats,
+        keywords: 'default agent autopilot',
+    },
+    {
+        id: 'chat.default-agent',
+        pageId: 'chat',
+        targetId: 'chat.default-agent',
+        label: m.desktop_settings_extra_agent,
+        description:
+            m.desktop_settings_extra_the_agent_a_new_chat_starts_with_last_used_keeps_the_one_you_picked_in_your_previous_chat,
+        keywords: 'default provider model autopilot',
+    },
+    {
+        id: 'chat.title-provider',
+        pageId: 'chat',
+        targetId: 'chat.title-provider',
+        label: m.desktop_settings_copy_title_provider,
+        description:
+            m.desktop_settings_extra_the_first_message_of_a_chat_that_its_agent_does_not_name_itself_is_sent_to_this_provider_to_write_a_short_title,
+    },
+    {
+        id: 'chat.agents-list',
+        pageId: 'chat',
+        targetId: 'chat.agents-list',
+        label: m.desktop_settings_copy_agents_list,
+    },
+    {
+        id: 'chat.archive-retention',
+        pageId: 'chat',
+        targetId: 'chat.archive-retention',
+        label: m.desktop_settings_extra_delete_archived_chats,
+        keywords: 'archive retention cleanup',
+    },
+    {
+        id: 'chat.sleep-mode',
+        pageId: 'chat',
+        targetId: 'chat.sleep-mode',
+        label: m.desktop_settings_copy_sleep_mode,
+        description: m.desktop_settings_sleep_prevent_desc,
+        keywords: 'awake caffeinate power',
+    },
+
+    // Dictation
+    {
+        id: 'dictation.model',
+        pageId: 'dictation',
+        targetId: 'dictation.model',
+        label: m.desktop_settings_extra_speech_model,
+        keywords: 'voice speech whisper',
+    },
+    {
+        id: 'dictation.input-device',
+        pageId: 'dictation',
+        targetId: 'dictation.input-device',
+        label: m.desktop_settings_extra_input_device,
+        description: m.desktop_settings_extra_choose_the_microphone_used_for_dictation,
+        keywords: 'microphone audio voice',
+    },
+
+    // Notifications
+    {
+        id: 'notifications.show-activity',
+        pageId: 'notifications',
+        targetId: 'notifications.show-activity',
+        label: m.desktop_settings_extra_show_activity,
+        description: m.desktop_settings_extra_show_running_agents_and_unread_chats,
+        keywords: 'notch dynamic island indicator',
+    },
+    {
+        id: 'notifications.hide-idle',
+        pageId: 'notifications',
+        targetId: 'notifications.hide-idle',
+        label: m.desktop_settings_extra_hide_activity_when_idle,
+        description: m.desktop_settings_extra_hide_activity_when_idle_description,
+        when: context => context.showsIdleActivity !== false,
+    },
+    {
+        id: 'notifications.notify-about',
+        pageId: 'notifications',
+        targetId: 'notifications.notify-about',
+        label: m.desktop_settings_extra_notify_me_about,
+        description: m.desktop_settings_extra_choose_which_chat_events_play_sounds_and_show_notifications,
+    },
+    {
+        id: 'notifications.open-chat',
+        pageId: 'notifications',
+        targetId: 'notifications.open-chat',
+        label: m.desktop_settings_extra_in_the_open_chat,
+        description: m.desktop_settings_extra_what_happens_when_the_chat_is_open_and_the_window_is_focused,
+    },
+    {
+        id: 'notifications.show-as',
+        pageId: 'notifications',
+        targetId: 'notifications.show-as',
+        label: m.desktop_settings_extra_show_notifications_as,
+        keywords: 'toast banner system alert',
+    },
+    {
+        id: 'notifications.while-working',
+        pageId: 'notifications',
+        targetId: 'notifications.while-working',
+        label: m.desktop_settings_extra_replies_while_agents_work,
+        description:
+            m.desktop_settings_extra_notify_when_a_chat_replies_while_nested_agents_or_threads_are_still_working,
+    },
+    {
+        id: 'notifications.sounds',
+        pageId: 'notifications',
+        targetId: 'notifications.sounds',
+        label: m.desktop_settings_copy_sounds,
+        description: m.desktop_settings_extra_sounds_follow_your_choices_in_notify_me_about_and_in_the_open_chat,
+        keywords: 'audio chime alert',
+    },
+
+    // Files
+    {
+        id: 'files.show-hidden',
+        pageId: 'files',
+        targetId: 'files.show-hidden',
+        label: m.common_show_hidden_files,
+        description: m.desktop_settings_copy_files_that_start_with_a_dot_and_node_modules,
+        keywords: 'dotfiles',
+    },
+    {
+        id: 'files.default-ide',
+        pageId: 'files',
+        targetId: 'files.default-ide',
+        label: m.desktop_settings_copy_default_ide,
+        description: m.desktop_settings_copy_the_editor_that_opens_a_folder_as_a_workspace,
+        keywords: 'editor vscode cursor zed',
+    },
+    {
+        id: 'files.default-file-manager',
+        pageId: 'files',
+        targetId: 'files.default-file-manager',
+        label: m.desktop_settings_copy_default_file_manager,
+        description: m.desktop_settings_copy_the_program_that_shows_a_folder_with_the_rest_of_your_files,
+        keywords: 'finder explorer',
+    },
+    {
+        id: 'files.default-terminal',
+        pageId: 'files',
+        targetId: 'files.default-terminal',
+        label: m.desktop_settings_copy_default_terminal,
+        description: m.desktop_settings_copy_the_terminal_that_opens_a_shell_in_a_folder,
+        keywords: 'iterm ghostty warp kitty',
+    },
+
+    // Browser
+    {
+        id: 'browser.enabled',
+        pageId: 'browser',
+        targetId: 'browser.enabled',
+        label: m.desktop_connections_built_in_browser,
+        description: m.desktop_connections_show_the_browser_tab_and_let_agents_use_it,
+    },
+    {
+        id: 'browser.site-access',
+        pageId: 'browser',
+        targetId: 'browser.site-access',
+        label: m.desktop_connections_site_access,
+        description: m.desktop_connections_choose_when_agents_need_approval_to_use_a_site,
+    },
+    {
+        id: 'browser.web-links',
+        pageId: 'browser',
+        targetId: 'browser.web-links',
+        label: m.desktop_connections_web_links,
+        description: m.desktop_connections_where_links_to_websites_in_chats_and_terminals_open,
+    },
+    {
+        id: 'browser.local-links',
+        pageId: 'browser',
+        targetId: 'browser.local-links',
+        label: m.desktop_connections_local_development_links,
+        description: m.desktop_connections_where_links_to_localhost_and_other_servers_on_this_computer_open,
+        keywords: 'localhost',
+    },
+    {
+        id: 'browser.downloads-location',
+        pageId: 'browser',
+        targetId: 'browser.downloads-location',
+        label: m.desktop_connections_downloads,
+        keywords: 'folder path save',
+    },
+    {
+        id: 'browser.ask-where-to-save',
+        pageId: 'browser',
+        targetId: 'browser.ask-where-to-save',
+        label: m.desktop_connections_ask_where_to_save_downloads,
+        description: m.desktop_connections_choose_a_place_for_each_file_instead_of_saving_it_in_the_folder_above,
+    },
+    {
+        id: 'browser.clear-data',
+        pageId: 'browser',
+        targetId: 'browser.clear-data',
+        label: m.desktop_connections_clear_browsing_data,
+        description: m.desktop_connections_delete_the_cookies_site_data_and_cached_files_of_the_browser,
+        keywords: 'cookies cache',
+        when: context => context.canClearBrowsingData !== false,
+    },
+    {
+        id: 'browser.import-data',
+        pageId: 'browser',
+        targetId: 'browser.import-data',
+        label: m.desktop_connections_import_browser_data,
+        keywords: 'chrome safari arc firefox cookies',
+    },
+
+    // Computer Use
+    {
+        id: 'computer-use.enable',
+        pageId: 'computer-use',
+        targetId: 'computer-use.enable',
+        label: m.desktop_computer_use_enable,
+    },
+    {
+        id: 'computer-use.always-allowed',
+        pageId: 'computer-use',
+        targetId: 'computer-use.always-allowed',
+        label: m.desktop_computer_use_always_allowed,
+        when: context => context.hasComputerUse !== false,
+    },
+    {
+        id: 'computer-use.protected',
+        pageId: 'computer-use',
+        targetId: 'computer-use.protected',
+        label: m.desktop_computer_use_protected,
+        keywords: 'terminal password authenticator',
+        when: context => context.hasComputerUse !== false,
+    },
+
+    // Source Control
+    {
+        id: 'source-control.github',
+        pageId: 'source-control',
+        targetId: 'source-control.github',
+        label: () => 'GitHub',
+        keywords: 'gh cli app pull request repository',
+    },
+    {
+        id: 'source-control.gitlab',
+        pageId: 'source-control',
+        targetId: 'source-control.gitlab',
+        label: () => 'GitLab',
+        keywords: 'glab cli merge request',
+    },
+    {
+        id: 'source-control.git-text-provider',
+        pageId: 'source-control',
+        targetId: 'source-control.git-text-provider',
+        label: m.desktop_settings_extra_git_text_provider,
+        description:
+            m.desktop_settings_extra_generate_sends_changes_to_this_provider_for_commit_messages_and_pull_request_descriptions,
+    },
+    {
+        id: 'source-control.pr-attribution',
+        pageId: 'source-control',
+        targetId: 'source-control.pr-attribution',
+        label: m.desktop_settings_extra_clowdy_attribution,
+        description: m.desktop_settings_attribution_desc,
+        keywords: 'co-authored trailer pr commit',
+    },
+    {
+        id: 'source-control.auto-sync',
+        pageId: 'source-control',
+        targetId: 'source-control.auto-sync',
+        label: m.desktop_settings_extra_sync_after_commit_and_merge,
+        description: m.desktop_git_sync_after_branch_actions,
+    },
+    {
+        id: 'source-control.smart-mode',
+        pageId: 'source-control',
+        targetId: 'source-control.smart-mode',
+        label: m.desktop_git_smart_mode,
+        description: m.desktop_git_smart_mode_description,
+    },
+    {
+        id: 'source-control.collapse-diffs',
+        pageId: 'source-control',
+        targetId: 'source-control.collapse-diffs',
+        label: m.desktop_settings_extra_collapse_diffs_by_default,
+        description: m.desktop_settings_extra_show_file_headers_when_you_open_changes,
+    },
+    {
+        id: 'source-control.hide-viewed',
+        pageId: 'source-control',
+        targetId: 'source-control.hide-viewed',
+        label: m.desktop_settings_extra_hide_viewed_files_by_default,
+        description: m.desktop_settings_extra_leave_files_you_marked_as_viewed_out_of_the_list_when_you_open_changes,
+    },
+    {
+        id: 'source-control.wrap-lines',
+        pageId: 'source-control',
+        targetId: 'source-control.wrap-lines',
+        label: m.desktop_settings_extra_wrap_lines_by_default,
+        description: m.desktop_settings_extra_wrap_long_lines_in_diffs_when_you_open_changes,
+    },
+
+    // Worktrees
+    {
+        id: 'worktrees.new-chat-worktree',
+        pageId: 'worktrees',
+        targetId: 'worktrees.new-chat-worktree',
+        label: m.desktop_settings_extra_new_chat_worktree,
+        description: m.desktop_settings_extra_where_the_new_chat_button_and_shortcut_start_a_chat,
+    },
+    {
+        id: 'worktrees.start-from',
+        pageId: 'worktrees',
+        targetId: 'worktrees.start-from',
+        label: m.desktop_settings_copy_start_from,
+        description: m.desktop_settings_extra_branch_for_new_worktrees_including_those_created_by_agents,
+        keywords: 'base branch',
+    },
+    {
+        id: 'worktrees.branch-prefix',
+        pageId: 'worktrees',
+        targetId: 'worktrees.branch-prefix',
+        label: m.desktop_settings_extra_branch_prefix,
+    },
+    {
+        id: 'worktrees.spaces',
+        pageId: 'worktrees',
+        targetId: 'worktrees.spaces',
+        label: m.desktop_settings_extra_spaces_and_folders,
+        description: m.desktop_settings_extra_choose_a_space_to_manage_its_worktrees_and_set_up_individual_folders,
+    },
+
+    // Cloud & Devices (Machines)
+    {
+        id: 'machines.this-device',
+        pageId: 'machines',
+        targetId: 'machines.this-device',
+        label: m.desktop_connections_this_device,
+        when: context => !context.cloudOnly,
+    },
+    {
+        id: 'machines.remote-access',
+        pageId: 'machines',
+        targetId: 'machines.remote-access',
+        label: m.desktop_connections_remote_access,
+        description: m.desktop_connections_remote_access_clients,
+        keywords: 'tailscale pair relay',
+        when: context => !context.cloudOnly && context.hasRemoteAccess !== false,
+    },
+    {
+        id: 'machines.keep-awake',
+        pageId: 'machines',
+        targetId: 'machines.keep-awake',
+        label: () => m.desktop_connections_keep_v0_awake({ v0: thisComputerInSentence() }),
+        description: m.desktop_connections_prevent_idle_sleep_while_remote_access_is_enabled,
+        keywords: 'keep awake sleep remote access',
+        when: context => !context.cloudOnly && context.hasKeepAwake === true,
+    },
+    {
+        id: 'machines.remote-devices',
+        pageId: 'machines',
+        targetId: 'machines.remote-devices',
+        label: m.desktop_connections_connect_to_remote_devices,
+        description: m.desktop_connections_connect_to_remote_devices_description,
+        keywords: 'ssh host server',
+        when: context => context.hasRemoteDevices !== false,
+    },
+
+    // Account
+    {
+        id: 'account.profile',
+        pageId: 'account',
+        targetId: 'account.profile',
+        label: m.web_profile,
+        keywords: 'avatar name',
+    },
+    {
+        id: 'account.email',
+        pageId: 'account',
+        targetId: 'account.email',
+        label: m.web_email,
+        description: m.web_your_verified_email_is_used_for_account_recovery,
+    },
+    {
+        id: 'account.security',
+        pageId: 'account',
+        targetId: 'account.security',
+        label: m.web_account_and_security,
+        keywords: 'email password sign in',
+    },
+    {
+        id: 'account.sessions',
+        pageId: 'account',
+        targetId: 'account.sessions',
+        stack: () => [{ id: 'sessions', label: m.web_active_sessions() }],
+        label: m.web_active_sessions,
+        description: m.web_devices_that_can_access_your_account,
+    },
+
+    // Providers
+    {
+        id: 'providers.clis',
+        pageId: 'providers',
+        targetId: 'providers.clis',
+        label: m.desktop_settings_copy_provider_clis,
+        keywords: 'agent claude codex cursor gemini custom',
+    },
+
+    // Delegation
+    {
+        id: 'delegation.roles',
+        pageId: 'delegation',
+        targetId: 'delegation.roles',
+        label: m.desktop_settings_copy_thread_roles,
+        keywords: 'research code review advisor design',
+    },
+    {
+        id: 'delegation.limits',
+        pageId: 'delegation',
+        targetId: 'delegation.limits',
+        label: m.desktop_settings_copy_delegation_limits,
+    },
+    {
+        id: 'delegation.maxActiveThreads',
+        pageId: 'delegation',
+        targetId: 'delegation.maxActiveThreads',
+        label: m.desktop_settings_delegation_active_threads,
+        description: m.desktop_settings_delegation_active_threads_desc,
+    },
+    {
+        id: 'delegation.maxThreads',
+        pageId: 'delegation',
+        targetId: 'delegation.maxThreads',
+        label: m.desktop_settings_delegation_total_threads,
+        description: m.desktop_settings_delegation_total_threads_desc,
+    },
+    {
+        id: 'delegation.maxThreadDepth',
+        pageId: 'delegation',
+        targetId: 'delegation.maxThreadDepth',
+        label: m.desktop_settings_delegation_depth,
+        description: m.desktop_settings_delegation_depth_desc,
+    },
+    {
+        id: 'delegation.concurrent-workers',
+        pageId: 'delegation',
+        targetId: 'delegation.concurrent-workers',
+        label: m.desktop_settings_copy_concurrent_workers,
+        description: m.desktop_settings_copy_workers_each_new_workflow_can_run_at_once,
+    },
+    {
+        id: 'delegation.model-usage',
+        pageId: 'delegation',
+        targetId: 'delegation.model-usage',
+        label: m.desktop_settings_copy_model_usage,
+    },
+    {
+        id: 'delegation.prefer-parent-provider',
+        pageId: 'delegation',
+        targetId: 'delegation.prefer-parent-provider',
+        label: m.desktop_settings_copy_prefer_same_provider_as_parent_chat,
+    },
+    {
+        id: 'delegation.reduce-usage-at',
+        pageId: 'delegation',
+        targetId: 'delegation.reduce-usage-at',
+        label: m.desktop_settings_copy_reduce_usage_at,
+        description: m.desktop_settings_copy_choose_models_less_often_as_their_provider_quota_fills_up,
+    },
+    {
+        id: 'delegation.stop-usage-at',
+        pageId: 'delegation',
+        targetId: 'delegation.stop-usage-at',
+        label: m.desktop_settings_copy_stop_usage_at,
+        description: m.desktop_settings_copy_do_not_choose_a_model_whose_provider_quota_reaches_this_level,
+    },
+    {
+        id: 'delegation.clowdy-workflows',
+        pageId: 'delegation',
+        targetId: 'delegation.clowdy-workflows',
+        label: m.desktop_settings_copy_clowdy_workflows,
+        description: m.desktop_settings_copy_allow_agents_to_start_workflows_coordinated_by_clowdy,
+    },
+    {
+        id: 'delegation.native-workflows',
+        pageId: 'delegation',
+        targetId: 'delegation.native-workflows',
+        label: m.desktop_settings_copy_native_workflows,
+        description: m.desktop_settings_copy_allow_supported_agents_to_start_native_workflows_within_a_run,
+    },
+    {
+        id: 'delegation.native-subagents',
+        pageId: 'delegation',
+        targetId: 'delegation.native-subagents',
+        label: m.desktop_settings_copy_native_subagents,
+        description: m.desktop_settings_copy_allow_supported_agents_to_start_subagents_within_a_run,
+    },
+
+    // Skills
+    {
+        id: 'skills.enable-system',
+        pageId: 'skills',
+        targetId: 'skills.enable-system',
+        label: m.desktop_settings_copy_enable_system_skills,
+        description: m.desktop_settings_copy_changes_apply_to_new_agent_sessions,
+    },
+    {
+        id: 'skills.custom',
+        pageId: 'skills',
+        targetId: 'skills.custom',
+        label: m.desktop_settings_extra_skills,
+    },
+
+    // Memory
+    {
+        id: 'memory.use',
+        pageId: 'memory',
+        targetId: 'memory.use',
+        label: m.desktop_memory_use,
+        description: m.desktop_memory_use_description,
+        when: context => !context.cloudOnly,
+    },
+    {
+        id: 'memory.notes',
+        pageId: 'memory',
+        targetId: 'memory.notes',
+        label: m.desktop_memory_notes,
+    },
+
+    // MCPs
+    {
+        id: 'mcp.servers',
+        pageId: 'mcp',
+        targetId: 'mcp.servers',
+        label: m.desktop_settings_copy_clowdy_mcp_servers,
+    },
+    {
+        id: 'mcp.configs',
+        pageId: 'mcp',
+        targetId: 'mcp.configs',
+        label: m.desktop_settings_copy_provider_config_files,
+    },
+
+    // System Access
+    {
+        id: 'system-access.accessibility',
+        pageId: 'system-access',
+        targetId: 'system-access.accessibility',
+        label: m.desktop_settings_copy_accessibility,
+        description: m.desktop_settings_extra_lets_computer_control_interact_with_apps,
+        when: context => context.isDarwin !== false,
+    },
+    {
+        id: 'system-access.screen',
+        pageId: 'system-access',
+        targetId: 'system-access.screen',
+        label: m.desktop_settings_copy_screen_recording,
+        description: m.desktop_settings_extra_lets_computer_control_capture_screenshots,
+        when: context => context.isDarwin !== false,
+    },
+    {
+        id: 'system-access.microphone',
+        pageId: 'system-access',
+        targetId: 'system-access.microphone',
+        label: m.desktop_settings_copy_microphone,
+        description: m.desktop_settings_extra_lets_voice_dictation_record_audio_on_this_computer,
+        when: context => context.isDarwin !== false,
+    },
+    {
+        id: 'system-access.notifications',
+        pageId: 'system-access',
+        targetId: 'system-access.notifications',
+        label: m.desktop_notifications,
+        when: context => context.isDarwin !== false,
+    },
+    {
+        id: 'system-access.disk',
+        pageId: 'system-access',
+        targetId: 'system-access.disk',
+        label: m.desktop_settings_copy_full_disk_access,
+        description: m.desktop_settings_extra_may_be_needed_to_import_safari_data,
+        when: context => context.isDarwin !== false,
+    },
+
+    // About
+    {
+        id: 'about.repository',
+        pageId: 'about',
+        targetId: 'about.repository',
+        label: m.desktop_settings_copy_repository,
+        description: m.desktop_settings_extra_source_code_issues_and_stars,
+        keywords: 'github source',
+    },
+    {
+        id: 'about.download',
+        pageId: 'about',
+        targetId: 'about.download',
+        label: m.desktop_settings_copy_download,
+        description: m.desktop_settings_extra_the_installers_of_the_latest_release,
+    },
+    {
+        id: 'about.license',
+        pageId: 'about',
+        targetId: 'about.license',
+        label: m.desktop_settings_copy_license,
+        keywords: 'apache',
+    },
+    {
+        id: 'about.updates',
+        pageId: 'about',
+        targetId: 'about.updates',
+        label: m.desktop_settings_copy_updates,
+        keywords: 'version check update',
+    },
+    {
+        id: 'about.release-channel',
+        pageId: 'about',
+        targetId: 'about.release-channel',
+        label: m.desktop_settings_release_channel,
+        description: m.desktop_settings_release_channel_description,
+        keywords: 'stable dev',
+        when: context => context.hasReleaseChannel !== false,
+    },
+    {
+        id: 'about.database',
+        pageId: 'about',
+        targetId: 'about.database',
+        label: m.desktop_settings_extra_database,
+        keywords: 'sqlite compact vacuum maintenance',
+    },
+    {
+        id: 'about.licenses',
+        pageId: 'about',
+        targetId: 'about.licenses',
+        label: m.desktop_settings_copy_open_source_licenses,
+        description: m.desktop_settings_extra_the_libraries_fonts_and_icons_clowdy_is_built_with,
+        keywords: 'credits third party',
+    },
+];
+
+export const STATIC_SETTINGS_SEARCH_ENTRIES = STATIC_ENTRIES;
+
+export function buildDynamicSettingsEntries({
+    agents,
+    spaces,
+}: {
+    agents?: readonly AgentInfo[];
+    spaces?: ReadonlyArray<{ id: string; name: string }>;
+}): SettingsSearchEntry[] {
+    const dynamic: SettingsSearchEntry[] = [];
+
+    for (const group of groupHelpEntries(shortcutEntries())) {
+        for (const { command } of group.entries) {
+            dynamic.push({
+                id: `shortcut.${command.id}`,
+                pageId: 'shortcuts',
+                targetId: `shortcut.${command.id}`,
+                label: () => command.title,
+                keywords: `shortcut hotkey keybinding ${group.name}`,
+            });
+        }
+    }
+
+    if (agents) {
+        for (const agent of agents) {
+            dynamic.push({
+                id: `provider.${agent.id}`,
+                pageId: 'providers',
+                targetId: `provider.${agent.id}`,
+                label: () => agent.name,
+                keywords: `provider cli agent ${agent.id}`,
+            });
+        }
+    }
+
+    if (spaces) {
+        for (const space of spaces) {
+            dynamic.push({
+                id: `space.${space.id}`,
+                pageId: 'projects',
+                stack: () => [{ id: space.id, label: space.name }],
+                label: () => space.name,
+                keywords: 'space project folder',
+            });
+        }
+    }
+
+    return dynamic;
+}
+
+export function searchSettings(
+    query: string,
+    pages: readonly SettingsSearchPageMeta[],
+    dynamicEntries: readonly SettingsSearchEntry[] = [],
+    context: SettingsSearchContext = {}
+): SettingsSearchResult[] {
+    const normalized = query.trim().toLowerCase();
+
+    if (!normalized) {
+        return [];
+    }
+
+    const tokens = normalized.split(/\s+/).filter(Boolean);
+    const pageOrder = new Map<string, number>();
+    const pageById = new Map<string, SettingsSearchPageMeta>();
+
+    for (const [index, page] of pages.entries()) {
+        pageOrder.set(page.id, index);
+        pageById.set(page.id, page);
+    }
+
+    const pageEntries: SettingsSearchEntry[] = pages.map(page => ({
+        id: `page.${page.id}`,
+        pageId: page.id,
+        label: () => page.label,
+        keywords: page.group,
+    }));
+
+    const scored: Array<{ result: SettingsSearchResult; score: number; pageRank: number; order: number }> = [];
+    const allEntries = [...pageEntries, ...STATIC_ENTRIES, ...dynamicEntries];
+
+    for (const [order, entry] of allEntries.entries()) {
+        const page = pageById.get(entry.pageId);
+
+        if (!page || (entry.when && !entry.when(context))) {
+            continue;
+        }
+
+        const label = entry.label();
+        const labelLower = label.toLowerCase();
+        const pageLabelLower = page.label.toLowerCase();
+        const descriptionLower = entry.description?.().toLowerCase() ?? '';
+        const keywordsLower = entry.keywords?.toLowerCase() ?? '';
+        const haystack = `${labelLower} ${pageLabelLower} ${descriptionLower} ${keywordsLower}`;
+
+        if (!tokens.every(token => haystack.includes(token))) {
+            continue;
+        }
+
+        const stack = entry.stack?.();
+        const isPageEntry = !entry.targetId && !stack;
+        let score = 4;
+
+        if (labelLower.startsWith(normalized)) {
+            score = 0;
+        } else if (labelLower.includes(normalized)) {
+            score = 1;
+        } else if (tokens.every(token => labelLower.includes(token))) {
+            score = 2;
+        } else if (pageLabelLower.includes(normalized)) {
+            score = 3;
+        }
+
+        scored.push({
+            result: {
+                id: entry.id,
+                label,
+                subtitle: isPageEntry ? (page.group ?? page.label) : page.label,
+                pageId: entry.pageId,
+                icon: page.icon,
+                targetId: entry.targetId,
+                stack,
+            },
+            score,
+            pageRank: pageOrder.get(entry.pageId) ?? Number.MAX_SAFE_INTEGER,
+            order,
+        });
+    }
+
+    scored.sort((a, b) => a.score - b.score || a.pageRank - b.pageRank || a.order - b.order);
+
+    return scored.map(item => item.result);
+}

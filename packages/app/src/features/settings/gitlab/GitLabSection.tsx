@@ -49,7 +49,7 @@ export const GitLabSection = observer(function GitLabSection() {
     }, [gitlab]);
 
     return (
-        <SettingsLayout.Section title="GitLab">
+        <SettingsLayout.Section title="GitLab" searchId="source-control.gitlab">
             {status === 'failed' && (
                 <ReadFailed
                     message={m.desktop_gitlab_could_not_be_checked_error({ error })}

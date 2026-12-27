@@ -34,6 +34,7 @@ export const WorktreeDefaultsCard = observer(function WorktreeDefaultsCard() {
     return (
         <SettingsLayout.Card>
             <SettingsLayout.Row
+                searchId="worktrees.new-chat-worktree"
                 title={m.desktop_settings_extra_new_chat_worktree()}
                 description={m.desktop_settings_extra_where_the_new_chat_button_and_shortcut_start_a_chat()}
             >

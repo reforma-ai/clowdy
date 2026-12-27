@@ -84,7 +84,13 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
         ) ?? [];
 
     return (
-        <SettingsLayout.Card as="section" divided aria-label={agent.name} className={styles.card}>
+        <SettingsLayout.Card
+            as="section"
+            divided
+            aria-label={agent.name}
+            data-settings-search-id={`provider.${agent.id}`}
+            className={styles.card}
+        >
             <SettingsLayout.Block className={styles.identity}>
                 <span className={styles.icon}>
                     <ProviderIcon agentId={agent.id} size={24} />

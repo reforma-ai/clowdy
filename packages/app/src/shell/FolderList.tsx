@@ -156,15 +156,20 @@ export function FolderList<T>({
         </GridList>
     );
 
+    if (items.length === 0 && !empty && !onAdd) return null;
+
     return (
         <div ref={card} className={styles.card} aria-busy={isBusy || undefined}>
             {items.length > 0
                 ? rows
-                : empty && (
+                : empty &&
+                  (typeof empty === 'string' ? (
                       <Text variant="sm" color="secondary" align="center" className={styles.empty}>
                           {empty}
                       </Text>
-                  )}
+                  ) : (
+                      <div className={styles.empty}>{empty}</div>
+                  ))}
             {onAdd && <FolderAdder onAdd={onAdd} onClone={onClone} transport={transport} />}
         </div>
     );

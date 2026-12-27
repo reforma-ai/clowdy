@@ -28,18 +28,21 @@ export interface SettingsSectionProps {
     description?: ReactNode;
     /** Space between the header and content blocks. */
     gap?: Spacing;
+    /** Identifier used by settings search to scroll to and highlight this section. */
+    searchId?: string;
     /** Usually a `SettingsLayout.Card`. */
     children?: ReactNode;
 }
 
 /** A group of settings: an `h2` that names the section, a line on what it is, and the card that holds them. */
-function Section({ title, aside, action, description, gap, children }: SettingsSectionProps) {
+function Section({ title, aside, action, description, gap, searchId, children }: SettingsSectionProps) {
     const titleId = useId();
 
     return (
         <section
             className={styles.section}
             aria-labelledby={titleId}
+            data-settings-search-id={searchId}
             style={gap ? { gap: `var(--spacing-${gap})` } : undefined}
         >
             <div className={styles.sectionHeader}>
@@ -135,6 +138,8 @@ export interface SettingsRowProps extends Omit<HTMLAttributes<HTMLElement>, 'tit
     inset?: boolean;
     /** Align fields at the standard settings width, or supply a custom width for a compound control. */
     controlWidth?: true | string;
+    /** Identifier used by settings search to scroll to and highlight this row. */
+    searchId?: string;
 }
 
 /** One setting: what it is, a line on what it does, and its control at the end, as in macOS and iOS settings. */
@@ -148,6 +153,7 @@ function Row({
     as: Tag = 'div',
     inset = true,
     controlWidth,
+    searchId,
     className,
     style,
     ...props
@@ -176,6 +182,7 @@ function Row({
             style={typeof controlWidth === 'string' ? { ...style, '--settings-control-width': controlWidth } : style}
             data-stacked={stacked || undefined}
             data-control-width={controlWidth ? '' : undefined}
+            data-settings-search-id={searchId}
         >
             {icon ? (
                 <div className={styles.leading}>

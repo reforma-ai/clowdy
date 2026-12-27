@@ -575,7 +575,7 @@ export const MachinesPage = observer(function MachinesPage() {
         <SettingsLayout.Page description={m.desktop_machine_page_description()}>
             <CloudSection />
             {!root?.cloudOnly && (
-                <SettingsLayout.Section title={m.desktop_connections_this_device()}>
+                <SettingsLayout.Section title={m.desktop_connections_this_device()} searchId="machines.this-device">
                     <SettingsLayout.Card as="section" aria-label={headline}>
                         <SettingsLayout.Block className={styles.computerHeader}>
                             <div className={styles.pairedBadge} aria-hidden>
@@ -616,6 +616,7 @@ export const MachinesPage = observer(function MachinesPage() {
                         {backends.bridge && cloud && (
                             <>
                                 <SettingsLayout.Row
+                                    searchId="machines.remote-access"
                                     icon={<Plug size={16} />}
                                     title={m.desktop_connections_remote_access()}
                                     description={m.desktop_connections_remote_access_clients()}
@@ -629,6 +630,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                 </SettingsLayout.Row>
                                 {remoteControlOn && (
                                     <SettingsLayout.Row
+                                        searchId="machines.keep-awake"
                                         icon={<Mug size={16} />}
                                         title={m.desktop_connections_keep_v0_awake({ v0: computerPhrase })}
                                         description={m.desktop_connections_prevent_idle_sleep_while_remote_access_is_enabled()}
@@ -654,6 +656,7 @@ export const MachinesPage = observer(function MachinesPage() {
                         setRemoteDevicesPaused ? (
                             <SettingsLayout.Card>
                                 <SettingsLayout.Row
+                                    searchId="machines.remote-devices"
                                     title={m.desktop_connections_connect_to_remote_devices()}
                                     description={m.desktop_connections_connect_to_remote_devices_description()}
                                 >

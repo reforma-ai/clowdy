@@ -80,6 +80,20 @@ export const MachineHeaderSelect = observer(function MachineHeaderSelect() {
     );
 });
 
+/** Returns the transport for the machine currently selected in Settings, or `undefined` while a remote machine is still connecting. */
+export function selectedSettingsTransport(root: ReturnType<typeof useRootStore>) {
+    const { selected } = machineSelection(root);
+    const targetId = selected?.daemonId ?? LOCAL_DAEMON_ID;
+    const isRemote = targetId !== LOCAL_DAEMON_ID && selected?.connectionId && selected.machineId;
+
+    if (!isRemote) {
+        return root.cloudOnly ? undefined : root.transport;
+    }
+
+    const peer = root.enrolled.get(targetId);
+    return peer?.phase === 'ready' ? peer.gatedTransport : undefined;
+}
+
 /**
  * Binds `PlaceTransportProvider` to the Settings page's selected device (local or enrolled remote daemon), opening
  * the remote daemon session on demand and showing a clear loading or error view until it answers.

@@ -22,6 +22,7 @@ export const BrowserEnabledCard = observer(function BrowserEnabledCard() {
     return (
         <SettingsLayout.Card>
             <SettingsLayout.Row
+                searchId="browser.enabled"
                 title={m.desktop_connections_built_in_browser()}
                 description={
                     store.error === 'load'

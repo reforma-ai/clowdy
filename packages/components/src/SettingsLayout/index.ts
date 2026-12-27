@@ -5,6 +5,8 @@ export type {
     SettingsLayoutContentProps,
     SettingsLayoutProps,
     SettingsLayoutSidebarProps,
+    SettingsLayoutSidebarSearch,
     SettingsNavItem,
+    SettingsSearchResult,
     SettingsStackItem,
 } from './SettingsLayout';
