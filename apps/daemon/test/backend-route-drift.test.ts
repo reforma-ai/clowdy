@@ -26,15 +26,8 @@ interface NativeEndpoint {
  * Every entry is keyed by `<METHOD> <pattern.source>` and verified to be refused by `classifyBackendWorkspaceRoute`.
  */
 const LOCAL_ONLY_ROUTES = new Set<string>([
-    // Host machine power, shutdown, and database maintenance.
-    'GET ^\\/v1\\/power$',
-    'POST ^\\/v1\\/power$',
+    // Host shutdown stays local.
     'POST ^\\/v1\\/shutdown$',
-    'GET ^\\/v1\\/database$',
-    'POST ^\\/v1\\/database\\/compact$',
-    'GET ^\\/v1\\/archive-retention$',
-    'POST ^\\/v1\\/archive-retention$',
-    'GET ^\\/v1\\/archive-retention\\/preview$',
     // Desktop-only browser bridge and settings.
     'GET ^\\/v1\\/browser-settings$',
     'POST ^\\/v1\\/browser-settings$',
@@ -100,6 +93,7 @@ const REQUIRED_QUERY_BY_PATH = new Map<string, string>([
     ['/v1/terminals', 'projectId=prj_1'],
     ['/v1/projects/prj_1/worktree-removal-options', 'folderId=fld_1&workspaceId=wsp_1'],
     ['/v1/skills/briefback/update', 'fingerprint=abc123'],
+    ['/v1/archive-retention/preview', 'value=7'],
 ]);
 
 function queryFor(method: BackendWorkspaceMethod, path: string): string {
@@ -334,13 +328,7 @@ describe('daemon route <-> protocol Operation Registry 1:1 drift check', () => {
         expect(missingFromInteractive).toEqual([]);
 
         // Every non-local-only route admitted on `/v1/interactive` must map to a non-binary HTTP operation in the registry.
-        const localInteractivePaths = new Set([
-            '/v1/power',
-            '/v1/database',
-            '/v1/browser-settings',
-            '/v1/archive-retention',
-            '/v1/archive-retention/preview',
-        ]);
+        const localInteractivePaths = new Set(['/v1/browser-settings']);
         for (const admitted of INTERACTIVE_ROUTES) {
             for (const samplePath of expandPatternSamples(admitted.pattern)) {
                 if (localInteractivePaths.has(samplePath)) continue;

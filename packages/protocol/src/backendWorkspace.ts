@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { MAX_ATTACHMENT_BYTES } from './api';
+import { archiveRetentionSchema, parseArchiveRetention } from './archiveRetention';
 import {
     workerSpaceFolderAttachSchema,
     workerSpaceFolderDiscoverySchema,
@@ -19,6 +20,7 @@ import { MAX_FS_QUERY_LENGTH } from './fs';
 import { MAX_GIT_COMMIT_PATHS, MAX_GIT_DISCARD_PATHS, MAX_GIT_MESSAGE_CHARS, parseGitScope } from './git';
 import { GITHUB_TOOL_IDS } from './github';
 import { hostedBrowserRequestSchema } from './hostedBrowser';
+import { SLEEP_MODES } from './power';
 import { serverInputSubmissionSchema } from './servers';
 import { SSH_KEY_TYPES } from './sshKey';
 import { isTerminalSize } from './terminals';
@@ -189,13 +191,13 @@ export const BACKEND_WORKSPACE_COMMAND_POLICY = {
     'agents.setChatTitleProvider': OWNER_COMMAND,
 
     // Settings
-    'settings.setDelegation': localOnlyCommand('Daemon settings are not yet enabled over the relay'),
-    'settings.setWorkflowConcurrency': localOnlyCommand('Daemon settings are not yet enabled over the relay'),
-    'settings.setThreadLimit': localOnlyCommand('Daemon settings are not yet enabled over the relay'),
-    'settings.setBranchPrefix': localOnlyCommand('Daemon settings are not yet enabled over the relay'),
-    'settings.setMemory': localOnlyCommand('Daemon settings are not yet enabled over the relay'),
-    'settings.setWorktreeStart': localOnlyCommand('Daemon settings are not yet enabled over the relay'),
-    'settings.setAutopilotProfiles': localOnlyCommand('Daemon settings are not yet enabled over the relay'),
+    'settings.setDelegation': OWNER_COMMAND,
+    'settings.setWorkflowConcurrency': OWNER_COMMAND,
+    'settings.setThreadLimit': OWNER_COMMAND,
+    'settings.setBranchPrefix': OWNER_COMMAND,
+    'settings.setMemory': OWNER_COMMAND,
+    'settings.setWorktreeStart': OWNER_COMMAND,
+    'settings.setAutopilotProfiles': OWNER_COMMAND,
 
     // Skills
     'skills.setEnabled': OWNER_COMMAND,
@@ -1070,6 +1072,39 @@ const OPERATION_SPECS = [
         bodySchema: z
             .strictObject({ cols: z.number(), rows: z.number() })
             .refine(value => isTerminalSize(value.cols, value.rows)),
+    }),
+    defineOp({ operation: 'power-get', method: 'GET', path: '/v1/power', ownerOnly: true }),
+    defineOp({
+        operation: 'power-set',
+        method: 'POST',
+        path: '/v1/power',
+        ownerOnly: true,
+        bodySchema: z.strictObject({ sleepMode: z.enum(SLEEP_MODES) }),
+    }),
+    defineOp({ operation: 'archive-retention-get', method: 'GET', path: '/v1/archive-retention', ownerOnly: true }),
+    defineOp({
+        operation: 'archive-retention-set',
+        method: 'POST',
+        path: '/v1/archive-retention',
+        ownerOnly: true,
+        bodySchema: z.strictObject({ value: archiveRetentionSchema }),
+    }),
+    defineOp({
+        operation: 'archive-retention-preview',
+        method: 'GET',
+        path: '/v1/archive-retention/preview',
+        query: { value: candidate => parseArchiveRetention(candidate) !== undefined },
+        required: ['value'],
+        ownerOnly: true,
+    }),
+    defineOp({ operation: 'database-get', method: 'GET', path: '/v1/database', ownerOnly: true }),
+    defineOp({
+        operation: 'database-compact',
+        method: 'POST',
+        path: '/v1/database/compact',
+        ownerOnly: true,
+        deadlineMs: COMMAND_DEADLINE_MS,
+        bodySchema: z.strictObject({}),
     }),
     defineOp({ operation: 'git-auto-sync-get', method: 'GET', path: '/v1/git-auto-sync', ownerOnly: true }),
     defineOp({

@@ -127,6 +127,13 @@ describe('workspace route boundary', () => {
             ['GET', '/v1/server-auto-update', 'http'],
             ['POST', '/v1/server-auto-update', 'http'],
             ['GET', '/v1/pull-request-attribution', 'http'],
+            ['GET', '/v1/power', 'http'],
+            ['POST', '/v1/power', 'http'],
+            ['GET', '/v1/archive-retention', 'http'],
+            ['POST', '/v1/archive-retention', 'http'],
+            ['GET', '/v1/archive-retention/preview?value=7', 'http'],
+            ['GET', '/v1/database', 'http'],
+            ['POST', '/v1/database/compact', 'http'],
         ] as const) {
             expect(classifyBackendWorkspaceRoute(ownerTarget[0], ownerTarget[1], ownerTarget[2])).toEqual({
                 operation: expect.any(String),
@@ -138,13 +145,12 @@ describe('workspace route boundary', () => {
         }
 
         for (const denied of [
-            ['GET', '/v1/power', 'http'],
             ['POST', '/v1/shutdown', 'http'],
-            ['GET', '/v1/database', 'http'],
             ['POST', '/v1/backend-worker/pair', 'http'],
             ['GET', '/v1/browser/control', 'websocket'],
             ['GET', '/v1/browser-settings', 'http'],
-            ['GET', '/v1/archive-retention', 'http'],
+            ['GET', '/v1/archive-retention/preview?value=99', 'http'],
+            ['GET', '/v1/archive-retention/preview', 'http'],
             ['GET', '/v1/spaces/spc_1/chats/cht_1/binding', 'http'],
             ['POST', '/v1/spaces/spc_1/chats/cht_1/git/commit', 'http'],
             ['POST', '/v1/spaces/spc_1/chats/cht_1/worktree/removal-preview', 'http'],
@@ -483,13 +489,46 @@ describe('ordinary workspace command admission', () => {
         expect(JSON.parse(parseBackendWorkspaceBody('workspace-command', JSON.stringify(command))!)).toEqual(command);
     });
     test.each([
-        { type: 'settings.setWorktreeStart', value: 'new' },
         { type: 'task.update', taskId: 'task_1', assigneeUserId: 'another' },
-        { type: 'settings.setBranchPrefix', prefix: 'other' },
+        { type: 'project.delete', projectId: 'prj_1' },
     ])('refuses out of scope $type', command => {
         expect(
             parseBackendWorkspaceBody('workspace-command', JSON.stringify({ ...command, requestId: 'ordinary-123' }))
         ).toBeNull();
+    });
+    test('admits all settings.* commands and power, archive retention, database routes for owners only', () => {
+        for (const cmd of [
+            { requestId: 'set-delegation', type: 'settings.setDelegation', settings: { preferParentProvider: true } },
+            { requestId: 'set-workflow-c', type: 'settings.setWorkflowConcurrency', value: 4 },
+            { requestId: 'set-thread-lim', type: 'settings.setThreadLimit', key: 'maxThreadDepth', value: 4 },
+            { requestId: 'set-branch-pfx', type: 'settings.setBranchPrefix', prefix: 'dev' },
+            { requestId: 'set-memory-val', type: 'settings.setMemory', enabled: true },
+            { requestId: 'set-wt-start-1', type: 'settings.setWorktreeStart', value: 'base' },
+            { requestId: 'set-autopilot1', type: 'settings.setAutopilotProfiles', profiles: {} },
+        ]) {
+            const raw = JSON.stringify(cmd);
+            expect(validateBackendWorkspaceJsonBody('workspace-command', raw, true)).toEqual({
+                ok: true,
+                canonical: raw,
+            });
+            expect(validateBackendWorkspaceJsonBody('workspace-command', raw, false)).toEqual({
+                ok: false,
+                reason: 'owner_only',
+                message: 'Only the machine owner can run this command',
+                requestId: cmd.requestId,
+            });
+        }
+        expect(parseBackendWorkspaceBody('power-set', JSON.stringify({ sleepMode: 'always' }))).toBe(
+            '{"sleepMode":"always"}'
+        );
+        expect(parseBackendWorkspaceBody('power-set', JSON.stringify({ sleepMode: 'invalid' }))).toBeNull();
+        expect(parseBackendWorkspaceBody('archive-retention-set', JSON.stringify({ value: 14 }))).toBe('{"value":14}');
+        expect(parseBackendWorkspaceBody('archive-retention-set', JSON.stringify({ value: 'never' }))).toBe(
+            '{"value":"never"}'
+        );
+        expect(parseBackendWorkspaceBody('archive-retention-set', JSON.stringify({ value: 99 }))).toBeNull();
+        expect(parseBackendWorkspaceBody('database-compact', '{}')).toBe('{}');
+        expect(parseBackendWorkspaceBody('database-compact', '{"force":true}')).toBeNull();
     });
     test('admits project.add with backend for owners only and rejects unknown backend fields', () => {
         const linkedAdd = JSON.stringify({

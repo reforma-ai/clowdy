@@ -157,11 +157,28 @@ test('Stage B2: unified tunnel streams interactive WS, blocks non-owners and adm
             'alice saw own chat event'
         );
 
-        // Admin routes denied on tunnel for ALL callers, including owner.
-        expect((await f.remote(f.client.token, 'power')).status).toBe(400);
+        // Owner-only daemon settings routes work for the machine owner over HTTP and interactive WS.
+        expect((await f.remote(f.client.token, 'power')).status).toBe(200);
+        expect((await f.remote(f.client.token, 'archive-retention')).status).toBe(200);
+        expect((await f.remote(f.client.token, 'archive-retention/preview?value=7')).status).toBe(200);
+        expect((await f.remote(f.client.token, 'database')).status).toBe(200);
+
+        const settingsCmd = await f.remote(f.client.token, 'commands', 'POST', {
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                requestId: 'owner-wt-start-1',
+                type: 'settings.setWorktreeStart',
+                value: 'base',
+            }),
+        });
+        expect(settingsCmd.status).toBe(200);
+        expect(await settingsCmd.json()).toMatchObject({ ok: true, requestId: 'owner-wt-start-1' });
+
+        // Local-only routes stay denied on tunnel for ALL callers, including owner.
+        expect((await f.remote(f.client.token, 'browser-settings')).status).toBe(400);
         expect((await f.remote(f.client.token, 'shutdown', 'POST')).status).toBe(400);
 
-        // Admin route also denied inside interactive WS.
+        // Local-only route also denied inside interactive WS.
         aliceWs.socket.send(
             JSON.stringify({
                 v: INTERACTIVE_VERSION,
@@ -169,7 +186,7 @@ test('Stage B2: unified tunnel streams interactive WS, blocks non-owners and adm
                 id: 'req-admin',
                 lane: 'control',
                 method: 'GET',
-                path: '/v1/power',
+                path: '/v1/browser-settings',
             })
         );
         await waitFor(
