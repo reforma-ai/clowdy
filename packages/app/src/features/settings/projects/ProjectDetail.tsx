@@ -176,6 +176,7 @@ function NameRow({ project, onRename, onUpload, onReset }: { project: Project } 
                 type="text"
                 aria-label={m.web_space_name()}
                 maxLength={200}
+                size="sm"
                 variant="bordered"
                 className={styles.nameField}
             >
@@ -428,7 +429,7 @@ const IconField = observer(function IconField({
                 disabled={uploading}
                 onClick={() => file.current?.click()}
             >
-                {uploading ? <Spinner size="xs" /> : <ProjectIcon project={project} size={20} />}
+                {uploading ? <Spinner size="xs" /> : <ProjectIcon project={project} size={16} />}
             </button>
             {shown && onReset && !uploading && (
                 <button
