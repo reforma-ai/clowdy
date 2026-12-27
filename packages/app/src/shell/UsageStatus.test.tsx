@@ -622,7 +622,7 @@ describe('the refresh action', () => {
         await start(agentsWith());
         await openPopover();
 
-        const command = vi.spyOn(store, 'command');
+        const command = vi.spyOn(store.transport, 'command');
 
         await press(button(dialog()!, 'Refresh usage'));
 
@@ -845,7 +845,7 @@ describe('reading the agents again', () => {
 
     it('when the network comes back online, skipping hidden windows and coalescing with focus', async () => {
         const asked = await startCounting();
-        const command = vi.spyOn(store, 'command');
+        const command = vi.spyOn(store.transport, 'command');
 
         setHidden(true);
         await act(async () => {
@@ -871,7 +871,7 @@ describe('reading the agents again', () => {
                 providers.codex.usage = { state: 'error', windows: [], detail: 'offline' };
             })
         );
-        const command = vi.spyOn(store, 'command');
+        const command = vi.spyOn(store.transport, 'command');
 
         await act(async () => {
             window.dispatchEvent(new Event('online'));
