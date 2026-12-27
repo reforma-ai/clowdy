@@ -756,6 +756,11 @@ export class NewChatDrafts {
         return true;
     }
 
+    /** A draft that names no device, as an older version kept one with only words, is of this computer. */
+    #deviceOf(draft: NewChatDraft): string | undefined {
+        return draft.daemonId ?? this.#sync?.localDaemonId;
+    }
+
     /**
      * Hydrates `ProjectSnapshot.newChatDrafts`, removes previously-synced drafts absent from the snapshot,
      * and pushes non-empty local drafts once when the daemon does not hold them yet.
@@ -787,7 +792,7 @@ export class NewChatDrafts {
         if (!this.#migratedProjects.has(projectKey)) {
             this.#migratedProjects.add(projectKey);
             for (const draft of this.drafts) {
-                if ((draft.daemonId ?? undefined) !== stampedDaemonId) continue;
+                if (this.#deviceOf(draft) !== stampedDaemonId) continue;
                 if (remoteById.has(draft.id)) continue;
                 if (draft.deleting || draft.createdChat || draft.operation || draft.firstMessage) continue;
                 if (!hasSyncedNewChatContent(toSyncedNewChatDraftInput(draft))) continue;
@@ -798,7 +803,7 @@ export class NewChatDrafts {
         for (const [id, state] of this.#syncState) {
             if (!state.dirty || state.inFlight) continue;
             const draft = this.get(id);
-            if (draft && (draft.daemonId ?? undefined) === stampedDaemonId) {
+            if (draft && this.#deviceOf(draft) === stampedDaemonId) {
                 void this.flushSync(id);
             }
         }

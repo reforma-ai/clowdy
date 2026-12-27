@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setFiles } from '../features/chats/composerFiles';
 import { NewChatDrafts } from './NewChatDrafts';
 
+import type { Transport } from '../daemon/transport';
 import type { KeyValueStorage } from './storage';
 
 function memory(): KeyValueStorage & { data: Map<string, string> } {
@@ -35,6 +36,31 @@ describe('NewChatDrafts', () => {
         const again = new NewChatDrafts('p', storage, sync);
         expect(again.get(chosen.id)?.daemonId).toBe('computer');
         again.dispose();
+    });
+
+    it('hands a draft with only words, which names no device, to this computer at the first sync', async () => {
+        const upsertNewChatDraft = vi.fn(async (_project: string, draft: Record<string, unknown>) => ({
+            ...draft,
+            projectId: 'p',
+            revision: 1,
+            updatedAt: 1,
+        }));
+        const drafts = new NewChatDrafts('p', memory(), {
+            localDaemonId: 'computer',
+            resolveTarget: (projectId, daemonId = 'computer') => ({
+                daemonId,
+                projectId,
+                transport: { upsertNewChatDraft } as unknown as Transport,
+            }),
+        });
+        const words = drafts.createWithDoc(null, null, text('only words'));
+        upsertNewChatDraft.mockClear();
+        drafts.reconcileRemoteSnapshot('peer', 'p', []);
+        expect(upsertNewChatDraft).not.toHaveBeenCalled();
+        drafts.reconcileRemoteSnapshot('computer', 'p', []);
+        await vi.waitFor(() => expect(upsertNewChatDraft).toHaveBeenCalled());
+        expect(JSON.stringify(upsertNewChatDraft.mock.calls[0])).toContain(words.id);
+        drafts.dispose();
     });
 
     it('keeps documents for separate places and reopens a target', () => {
