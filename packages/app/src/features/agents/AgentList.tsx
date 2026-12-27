@@ -573,7 +573,7 @@ export function AgentList({
             : undefined;
     };
 
-    const { showFinishedThreads, showWorkingSummary, showUnusedWorktrees } = chatListPreferences;
+    const { showFinishedThreads, showWorkingSummary, showUnusedWorktrees, showWorkProgress } = chatListPreferences;
     const rank = new Map(ui.worktreeOrder.map((key, index) => [key, index]));
     const additionalCards: WorktreeCard[] = [];
     const mainCards: WorktreeCard[] = [];
@@ -1914,7 +1914,7 @@ export function AgentList({
                 agentsInside={agentsInside}
                 draft={draft}
                 unread={unread}
-                showWorkProgress
+                showWorkProgress={showWorkProgress}
                 className={styles.archiveStatus}
             />
         );

@@ -1366,16 +1366,20 @@ export function shownRunReason(run: Pick<Run, 'status' | 'awaitingUser' | 'statu
 }
 
 /**
- * Run IDs whose `workPlan` should be included in `ActivitySnapshot`: active `running` / `waiting_background` runs
- * and orchestrator runs whose chat still has pending coordination or active descendant threads/subagents.
+ * Run IDs whose `workPlan` should be included in `ActivitySnapshot`: active runs (`!isTerminalRunStatus`),
+ * orchestrator runs whose chat still has pending coordination or active descendant threads/subagents,
+ * and orchestrator runs with an unread completion or intermediate reply for the actor.
  */
 export function activeWorkPlanRunIds(
     chats: readonly {
         id: string;
+        projectId?: string;
         orchestratorRunId?: string | null;
         parentChatId?: string | null;
         archivedAt?: number | null;
         workPending?: boolean | number | null;
+        completion?: { id: string; at: number; legacyFinishedAt?: number } | null;
+        intermediateReply?: { id: string; at: number } | null;
     }[],
     runs: readonly {
         id: string;
@@ -1383,7 +1387,8 @@ export function activeWorkPlanRunIds(
         parentRunId?: string | null;
         status: RunStatus;
         archivedAt?: number | null;
-    }[]
+    }[],
+    readStates?: Readonly<Record<string, { since?: number; seen: Readonly<Record<string, string>> }>>
 ): Set<string> {
     const activeRunIds = new Set<string>();
     const chatById = new Map<string, (typeof chats)[number]>();
@@ -1409,16 +1414,36 @@ export function activeWorkPlanRunIds(
         }
     };
 
+    const isUnreadNotice = (
+        projectId: string | undefined,
+        targetKey: string,
+        notice: { id: string; at: number; legacyFinishedAt?: number } | null | undefined
+    ) => {
+        if (!notice || !projectId || !readStates) return false;
+        const state = readStates[projectId];
+        if (!state) return false;
+        const seen = state.seen[targetKey];
+        if (seen === notice.id) return false;
+        if (seen !== undefined) return true;
+        return state.since !== undefined && (notice.legacyFinishedAt ?? notice.at) > state.since;
+    };
+
     for (const chat of chats) {
-        if (chat.archivedAt == null && chat.workPending) markWithAncestors(chat.id, true);
+        if (chat.archivedAt != null) continue;
+        if (chat.workPending) markWithAncestors(chat.id, true);
+        if (
+            chat.orchestratorRunId &&
+            (isUnreadNotice(chat.projectId, chat.id, chat.completion) ||
+                isUnreadNotice(chat.projectId, `reply:${chat.id}`, chat.intermediateReply))
+        ) {
+            activeRunIds.add(chat.orchestratorRunId);
+        }
     }
 
     for (const run of runs) {
         if (run.archivedAt != null) continue;
-        if (run.status === 'running' || run.status === 'waiting_background') {
-            activeRunIds.add(run.id);
-        }
         if (!isTerminalRunStatus(run.status)) {
+            activeRunIds.add(run.id);
             if (run.parentRunId != null) {
                 markWithAncestors(chatByOrchestrator.get(run.rootRunId)?.id, true);
             } else {

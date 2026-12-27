@@ -4,6 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-26
 
+- Follow an agent's checklist in the Info panel above Tasks and Agents, or as a progress pill around chat and activity status dots with a step-list card on hover; configure message-box and chat-list visibility in Settings → Chat and the Space Display menu (awaiting integration).
 - Open a Space of your account on a new computer and start working right away: Clowdy links the folders it finds and gives every other one a place in the projects folder. A folder that isn't ready yet is yellow in the sidebar and opens **Edit folders**, where one button does what it needs: clone it, or choose a copy you already have. A first message or **Clone repository** in a new chat, Changes and Info clones it too. Settings → Spaces shows every Space in one list with one page each (awaiting integration).
 - Delete a Space for good: its page asks for the Space's name, then erases it with its tasks, attachments, notes and settings for everyone. The same confirmation can delete it from this device with its chats, and move its folders to Trash. Otherwise, and on every other device, the Space goes on as a local one with its chats and files. Any Space can also be hidden on one device, from its menu or its page. Both replace archiving a Space (awaiting integration).
 - Your Spaces keep one order on all your devices: drag them in Settings → Spaces, including those with no folder on this computer (awaiting integration).

@@ -15,6 +15,7 @@ import { SummaryGroup } from './SummaryRow';
 import { SummaryServers } from './SummaryServers';
 import { TasksBanner } from './TasksBanner';
 import { type SummaryGit, summaryGitState } from './useSummaryGit';
+import { WorkProgressBanner } from './WorkProgressBanner';
 
 import type { Chat, GitChanges, Run } from '@clowdy/protocol';
 import type { RunStream } from '../../stores';
@@ -42,6 +43,7 @@ export function SummaryContent({
     const project = useProjectState();
     const ui = useProjectUi();
     const progress = chat ? chatProgress(project.tasksOfChat(chat.id), project.statuses) : undefined;
+    const workPlan = run?.workPlan?.steps.length ? run.workPlan : undefined;
     const lastRun = useLastRunPlate(chat, run, restingItems(run, stream));
     const changes = useSummaryChanges(git);
     const { folder, workspace } = git.place;
@@ -63,6 +65,9 @@ export function SummaryContent({
                 />
             )}
             <SummaryChanges git={git} chatId={chat?.id} pickerKey={pickerKey} />
+            {chat && run && workPlan && (
+                <WorkProgressBanner key={`work-progress:${run.id}`} run={run} plan={workPlan} />
+            )}
             {progress && chat && <TasksBanner key={`tasks:${chat.id}`} progress={progress} />}
             {chat && <RunningAgents key={`agents:${chat.id}`} chat={chat} />}
             {chat && lastRun && (
