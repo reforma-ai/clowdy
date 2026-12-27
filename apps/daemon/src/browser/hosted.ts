@@ -524,6 +524,18 @@ export class HostedTab {
         return this.agentOpened();
     }
 
+    /**
+     * The user's own typing, into whatever the page focused. Unlike the agent's, it needs no page permit, so a page may
+     * have frames, and it may move the page on: a search box that rewrites the address must not refuse the next key.
+     */
+    async #type(request: Extract<HostedBrowserControl, { action: 'type' | 'key' }>): Promise<void> {
+        const host = this.#agentInputHost();
+        const admitted = () => undefined;
+        if (request.action === 'type')
+            await insertBrowserText(host, { type: 'type', ref: null, text: request.text }, admitted);
+        else await pressBrowserKey(host, { type: 'key', ref: null, key: request.key }, admitted);
+    }
+
     #agentInputHost() {
         return {
             // Releases run on this original session even after admission ends.
@@ -875,19 +887,9 @@ export class HostedTab {
             }
             if (request.action === 'type' || request.action === 'key') {
                 if (!ready || !crop) throw conflict('Browser input needs a displayed frame');
-                const check = () => {
-                    ready();
-                    if (this.#inputUnsafe || this.pipe.stopped?.aborted)
-                        throw unavailable('Browser input target changed');
-                };
-                const permit = await this.agentContext(check);
-                await this.agentInput(
-                    request.action === 'type'
-                        ? { type: 'type', ref: null, text: request.text }
-                        : { type: 'key', ref: null, key: request.key },
-                    check,
-                    permit
-                );
+                await this.#cancelPointer();
+                ready();
+                await this.#type(request);
             }
             if (request.action === 'pointer' || request.action === 'wheel') {
                 if (!ready || !crop) throw conflict('Browser input needs a displayed frame');
@@ -903,7 +905,12 @@ export class HostedTab {
     }
 
     /** Pushes the page's frames to one viewer. A viewer that attaches again replaces its earlier stream. */
-    async stream(signal: AbortSignal, capture: HostedBrowserCapture, active: () => void): Promise<HostedBrowserStream> {
+    async stream(
+        signal: AbortSignal,
+        capture: HostedBrowserCapture,
+        active: () => void,
+        assertCurrent?: () => void
+    ): Promise<HostedBrowserStream> {
         const stream = new HostedBrowserStream(
             {
                 present: captured => this.#present(captured),
@@ -913,6 +920,7 @@ export class HostedTab {
                     void this.#stopCast();
                 },
                 resume: () => void this.#recapture(),
+                assertCurrent,
                 active,
                 closed: closing => {
                     if (this.#stream !== closing) return;
@@ -1404,14 +1412,22 @@ export class HostedBrowser {
         return fresh;
     }
 
+    /**
+     * Admits an actor with a live check of the grant, which is a round trip to the relay. Do it once per attachment or
+     * request, never per frame or input: the relay pushes a revocation, which aborts the scope's lifetime.
+     */
     async #authorize(preview: Preview, actor: ActorContext, signal: AbortSignal): Promise<void> {
-        signal.throwIfAborted();
-        preview.scope?.assertCurrent();
+        this.#assertCurrent(preview, signal);
         await preview.scope?.authorize(actor, signal);
+        this.#assertCurrent(preview, signal);
+    }
+
+    /** What an admitted attachment checks before each step, without leaving the device. */
+    #assertCurrent(preview: Preview, signal: AbortSignal): void {
+        signal.throwIfAborted();
         preview.scope?.assertCurrent();
         preview.scope?.lifetime.throwIfAborted();
         preview.lifetime.signal.throwIfAborted();
-        signal.throwIfAborted();
     }
 
     /** A new scoped manual target. Existing legacy sessions can never acquire scope retroactively. */
@@ -1791,23 +1807,13 @@ export class HostedBrowser {
             const tab = await preview.tab;
             signal.throwIfAborted();
             if (this.#sessions.get(key) !== preview) throw unavailable('The browser preview has closed');
-            await this.#authorize(preview, actor, signal);
-            const stream = await tab.stream(signal, capture, () => this.#touch(key, preview));
-            if (preview.scope) {
-                const next = stream.next.bind(stream);
-                const control = stream.control.bind(stream);
-                stream.next = async () => {
-                    await this.#authorize(preview, actor, signal);
-                    const frame = await next();
-                    await this.#authorize(preview, actor, signal);
-                    return frame;
-                };
-                stream.control = async (request, revision) => {
-                    await this.#authorize(preview, actor, signal);
-                    await control(request, revision);
-                    await this.#authorize(preview, actor, signal);
-                };
-            }
+            this.#assertCurrent(preview, signal);
+            const stream = await tab.stream(
+                signal,
+                capture,
+                () => this.#touch(key, preview),
+                () => this.#assertCurrent(preview, signal)
+            );
             // A later viewer may already have replaced this one.
             if (!stream.closed) preview.stream = stream;
             return stream;
