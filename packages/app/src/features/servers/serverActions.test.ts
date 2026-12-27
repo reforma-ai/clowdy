@@ -15,6 +15,7 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { type PlaceRef, TransportError } from '../../daemon/transport';
 import { RootStore } from '../../stores';
 import { browserPreference } from '../browser/browserPreference';
+import { onHostedBrowserLink } from '../browser/hostedBrowserLinks';
 import { chatPlace, type Place } from '../sidePanel/currentPlace';
 import { terminalsStoreOf } from '../terminal/useTerminalsStore';
 import {
@@ -425,6 +426,75 @@ describe('opening a server', () => {
 
         expect(command).toHaveBeenCalledExactlyOnceWith({ type: 'new', url: 'http://localhost:3000/app' });
         expect({ open: ui().sidePanelOpen, tab: ui().sidePanelTab }).toEqual({ open: true, tab: 'browser' });
+    });
+
+    describe('of another device', () => {
+        const REACHABLE = 'http://192.168.0.10:3000/app';
+        const refusal = { ok: false, message: 'Use an address reachable from this computer' };
+        const open = vi.fn();
+        const opened = vi.fn();
+        let stop = () => undefined as unknown;
+
+        beforeEach(() => {
+            open.mockReset();
+            opened.mockReset();
+            vi.spyOn(window, 'open').mockImplementation(open);
+            const local = root.panelPlaceBinding(FIXTURE_PROJECT_ID)!;
+            const remote = Object.assign(Object.create(local), { isLocal: false, daemonId: 'enrolled:c:a' });
+            vi.spyOn(root, 'panelPlaceBinding').mockReturnValue(remote);
+            stop = onHostedBrowserLink(
+                { uiProjectId: FIXTURE_PROJECT_ID, daemonId: 'enrolled:c:a', nativeProjectId: local.project.id },
+                opened
+            );
+        });
+
+        afterEach(() => {
+            stop();
+            browserPreference.setLocal('clowdy');
+            browserPreference.setWeb('system');
+            vi.restoreAllMocks();
+        });
+
+        it.each(['navigate', 'browser-new-tab', 'new-tab'] as const)(
+            'refuses its localhost without an explicit transport, whatever the link preference (%s)',
+            async mode => {
+                for (const preference of ['system', 'clowdy'] as const) {
+                    browserPreference.setLocal(preference);
+                    expect(await openServer(root, FIXTURE_PROJECT_ID, await running(), mode)).toEqual(refusal);
+                }
+                expect(await root.browserSettings.setEnabled(false)).toBe(true);
+                expect(await openServer(root, FIXTURE_PROJECT_ID, await running(), mode)).toEqual(refusal);
+                expect([open, opened, command].map(call => call.mock.calls.length)).toEqual([0, 0, 0]);
+            }
+        );
+
+        it('opens a reachable address in the panel of that device, or where the person sends web links', async () => {
+            const server = { ...(await running()), url: REACHABLE };
+            browserPreference.setWeb('clowdy');
+            expect(await openServer(root, FIXTURE_PROJECT_ID, server, 'new-tab')).toEqual({ ok: true });
+            expect(opened).toHaveBeenCalledExactlyOnceWith(REACHABLE);
+            expect(command).not.toHaveBeenCalled();
+            browserPreference.setWeb('system');
+            expect(await openServer(root, FIXTURE_PROJECT_ID, server, 'new-tab')).toEqual({ ok: true });
+            expect(open).toHaveBeenCalledExactlyOnceWith(REACHABLE, '_blank', 'noopener');
+        });
+
+        it('does not open a server of this computer in the panel of that device', async () => {
+            expect(
+                await openServer(root, FIXTURE_PROJECT_ID, await running(), 'new-tab', root.transport)
+            ).toMatchObject({ ok: false });
+            expect([open, opened, command].map(call => call.mock.calls.length)).toEqual([0, 0, 0]);
+        });
+
+        it('refuses localhost of a device that cannot be told', async () => {
+            vi.mocked(root.panelPlaceBinding).mockReturnValue(undefined);
+            browserPreference.setLocal('system');
+            expect(await openServer(root, FIXTURE_PROJECT_ID, await running(), 'new-tab')).toEqual(refusal);
+            expect(
+                await openServer(root, FIXTURE_PROJECT_ID, await running(), 'new-tab', new FixtureTransport())
+            ).toEqual(refusal);
+            expect([open, command].map(call => call.mock.calls.length)).toEqual([0, 0]);
+        });
     });
 
     it('leaves the panel alone and hands the address to the system browser when local links go there', async () => {

@@ -201,6 +201,12 @@ export interface DeviceBrowserRoute {
     proxy: BrowserProxy;
 }
 
+function browserDeviceKey({ backendId, userId, machineId }: WorkspaceSelection): string {
+    return createHash('sha256')
+        .update(JSON.stringify([backendId, userId, machineId]))
+        .digest('hex');
+}
+
 interface BrowserBinding {
     environmentId: string;
     backendId: string;
@@ -688,14 +694,15 @@ export class BackendService implements BackendsBridge {
         return this.#browserRoute(daemonId).state;
     }
 
-    #browserRoute(daemonId: string):
-        | { state: Exclude<BrowserRouteState, 'available'> }
-        | (Extract<RemoteBrowserRoute, { state: 'available' }> & {
-              selection: Readonly<WorkspaceSelection>;
-              connected: AbortSignal;
-          }) {
+    /** Compares a retired tab's owner to the current selection without reopening a route. */
+    browserDeviceKey(daemonId: string): string | undefined {
+        const binding = this.#browserSelection(daemonId);
+        return binding && browserDeviceKey(binding.selection);
+    }
+
+    #browserSelection(daemonId: string) {
         const device = parseEnrolledDaemonId(daemonId);
-        if (!device || !this.#sshBrowserRoute || this.#closed) return { state: 'unsupported' };
+        if (!device || this.#closed) return undefined;
         const stored = this.#stored(device.connectionId);
         const workspace = this.#workspaces.get(daemonId);
         const account = this.#entry(device.connectionId).status;
@@ -707,9 +714,20 @@ export class BackendService implements BackendsBridge {
             workspace?.status === 'revoked' ||
             workspace?.status === 'incompatible'
         )
-            return { state: 'unsupported' };
+            return undefined;
         const selection = workspace?.selection ?? { ...device, backendId: stored.backendId, userId: stored.userId };
-        if (!this.#isSavedAccount(selection)) return { state: 'unsupported' };
+        return this.#isSavedAccount(selection) ? { selection, workspace } : undefined;
+    }
+
+    #browserRoute(daemonId: string):
+        | { state: Exclude<BrowserRouteState, 'available'> }
+        | (Extract<RemoteBrowserRoute, { state: 'available' }> & {
+              selection: Readonly<WorkspaceSelection>;
+              connected: AbortSignal;
+          }) {
+        const binding = this.#browserSelection(daemonId);
+        if (!binding || !this.#sshBrowserRoute) return { state: 'unsupported' };
+        const { selection, workspace } = binding;
         const route = this.#sshBrowserRoute(selection);
         if (route.state !== 'available') return route;
         const connected = workspace?.connectedSignal;
@@ -759,10 +777,7 @@ export class BackendService implements BackendsBridge {
                 await proxy.close();
                 lifetime.throwIfAborted();
             }
-            const deviceKey = createHash('sha256')
-                .update(JSON.stringify([backendId, userId, machineId]))
-                .digest('hex');
-            return { deviceKey, proxy };
+            return { deviceKey: browserDeviceKey(route.selection), proxy };
         } catch (error) {
             this.#browserBindings.delete(binding);
             signal.throwIfAborted();

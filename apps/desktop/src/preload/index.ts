@@ -254,6 +254,21 @@ const desktop: DesktopBridge = {
         },
         showDownload: id => ipcRenderer.invoke(IPC_CHANNELS.browserShowDownload, id),
         clearBrowsingData: choice => ipcRenderer.invoke(IPC_CHANNELS.browserClearData, choice),
+        device: {
+            open: target => ipcRenderer.invoke(IPC_CHANNELS.deviceBrowserOpen, target),
+            command: (target, command) => ipcRenderer.invoke(IPC_CHANNELS.deviceBrowserCommand, target, command),
+            freeze: target => ipcRenderer.invoke(IPC_CHANNELS.deviceBrowserFreeze, target),
+            onState: listener => {
+                const handler = (_event: unknown, ...values: Parameters<typeof listener>) => listener(...values);
+                ipcRenderer.on(IPC_CHANNELS.deviceBrowserState, handler);
+                return () => void ipcRenderer.removeListener(IPC_CHANNELS.deviceBrowserState, handler);
+            },
+            onRouteChanged: listener => {
+                const handler = (_event: unknown, target: Parameters<typeof listener>[0]) => listener(target);
+                ipcRenderer.on(IPC_CHANNELS.deviceBrowserRouteChanged, handler);
+                return () => void ipcRenderer.removeListener(IPC_CHANNELS.deviceBrowserRouteChanged, handler);
+            },
+        },
     },
     titlePointer: () => ipcRenderer.invoke(IPC_CHANNELS.titlePointer),
     platform: process.platform as DesktopBridge['platform'],

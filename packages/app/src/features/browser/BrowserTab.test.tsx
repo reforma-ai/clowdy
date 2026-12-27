@@ -1186,3 +1186,88 @@ it('closes the active browser tab, draft, or empty panel via closeTarget', async
         container.remove();
     }
 });
+
+it('shows the tabs of another device without what belongs to this computer', async () => {
+    importOffer.value = true;
+    const remember = vi.spyOn(siteIcons, 'rememberTabs');
+    const state: BrowserState = {
+        selectedId: 'one',
+        tabs: [
+            {
+                id: 'one',
+                title: 'Dev server',
+                url: 'http://localhost:3000/',
+                loading: false,
+                canGoBack: false,
+                canGoForward: false,
+                error: null,
+            },
+        ],
+    };
+    const local = vi.fn().mockResolvedValue({ tabs: [], selectedId: null });
+    const command = vi.fn().mockResolvedValue(state);
+    const off = () => () => undefined;
+    Object.defineProperty(window, 'desktop', {
+        configurable: true,
+        value: { browser: { command: local, clearData: vi.fn(), onState: off, onFocusAddress: off } },
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+        await act(async () =>
+            root.render(
+                <BrowserTab
+                    device={{ browser: { command, onState: off, onFocusAddress: off }, projectId: 'prj_native' }}
+                />
+            )
+        );
+        expect(container.querySelector('[role="tab"]')?.textContent).toBe('Dev server');
+        expect(container.querySelector('button[aria-label="Open in external browser"]')).toBeNull();
+        await act(async () => watcher.report({ x: 1, y: 2, width: 300, height: 200 }, false));
+        expect(command).toHaveBeenCalledWith(expect.objectContaining({ type: 'bounds' }));
+        expect(setBrowserPage).not.toHaveBeenCalledWith(expect.objectContaining({ url: expect.any(String) }));
+        expect(remember).not.toHaveBeenCalled();
+    } finally {
+        await act(async () => root.unmount());
+        container.remove();
+        remember.mockRestore();
+    }
+    expect(command).toHaveBeenLastCalledWith({ type: 'bounds', bounds: null });
+    expect(local).not.toHaveBeenCalled();
+});
+
+it('shows only the error on a blank tab whose device is out of reach', async () => {
+    const tab = {
+        id: 'one',
+        title: '',
+        url: 'about:blank',
+        loading: false,
+        canGoBack: false,
+        canGoForward: false,
+        error: null as string | null,
+    };
+    let update: (state: BrowserState) => void = () => {};
+    const browser = {
+        command: vi.fn().mockResolvedValue({ selectedId: 'one', tabs: [tab] }),
+        onState: (listener: typeof update) => {
+            update = listener;
+            return () => undefined;
+        },
+        onFocusAddress: () => () => undefined,
+    };
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const card = () => container.querySelector('[data-testid="servers-card"]');
+    try {
+        await act(async () => root.render(<BrowserTab device={{ browser, projectId: 'prj_native' }} />));
+        expect(card()).not.toBeNull();
+        await act(async () => update({ selectedId: 'one', tabs: [{ ...tab, error: 'lost' }] }));
+        expect(card()).toBeNull();
+        expect(container.textContent).toContain("Couldn't load this page");
+    } finally {
+        await act(async () => root.unmount());
+        container.remove();
+    }
+});

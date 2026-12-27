@@ -1,7 +1,13 @@
 import type { Theme } from '@clowdy/constants';
 import type { AnnotationSurfaceBridge } from './annotationSurface';
 import type { BackendsBridge } from './backends';
-import type { BrowserCommand, BrowserImportProfile, BrowserImportResult, BrowserState } from './browser';
+import type {
+    BrowserCommand,
+    BrowserImportProfile,
+    BrowserImportResult,
+    BrowserState,
+    DeviceBrowserBridge,
+} from './browser';
 import type { BrowserAnnotationCommand, BrowserAnnotationEvent, BrowserAnnotationResult } from './browserAnnotation';
 import type { DownloadNotice, DownloadPreferences } from './browserDownloads';
 import type { BrowsingDataChoice } from './browsingData';
@@ -50,6 +56,11 @@ export const IPC_CHANNELS = {
     browserClearData: 'desktop:browser-clear-data',
     browserImportSources: 'desktop:browser-import-sources',
     browserImport: 'desktop:browser-import',
+    deviceBrowserOpen: 'desktop:device-browser-open',
+    deviceBrowserCommand: 'desktop:device-browser-command',
+    deviceBrowserFreeze: 'desktop:device-browser-freeze',
+    deviceBrowserState: 'desktop:device-browser-state',
+    deviceBrowserRouteChanged: 'desktop:device-browser-route-changed',
     titlePointer: 'desktop:title-pointer',
     getLocale: 'desktop:get-locale',
     setLocale: 'desktop:set-locale',
@@ -362,7 +373,14 @@ export interface DesktopBridge {
         onFocusAddress: (listener: () => void) => () => void;
         /** A focused page got Cmd or Ctrl+N (new chat) or Shift+T (reopen a closed tab): the window's own handler decides. */
         onPageShortcut?: (
-            listener: (request: { space: string; tabId: string; action: 'newChat' | 'reopen'; time: number }) => void
+            listener: (request: {
+                space: string;
+                tabId: string;
+                /** The device whose tab it is; absent for a tab of this computer. */
+                daemonId?: string;
+                action: 'newChat' | 'reopen';
+                time: number;
+            }) => void
         ) => () => void;
         /** A page asked for a new tab (Cmd or Ctrl+T): the panel shows its new tab page and focuses the address. */
         onNewTab?: (listener: () => void) => () => void;
@@ -386,6 +404,8 @@ export interface DesktopBridge {
         showDownload?: (id: string) => Promise<void>;
         /** Deletes the cookies and site data, or the cached files, the browser stored. Optional for compatibility with older shells. */
         clearBrowsingData?: (choice: BrowsingDataChoice) => Promise<void>;
+        /** Tabs that browse through another device. Absent in older shells, where the device's own browser is shown. */
+        device?: DeviceBrowserBridge;
     };
     titlePointer?: () => Promise<{ x: number; y: number } | null>;
     platform: 'darwin' | 'win32' | 'linux';

@@ -1,0 +1,452 @@
+import { EventEmitter } from 'node:events';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('electron', () => ({ BrowserWindow: { fromWebContents: vi.fn() } }));
+
+import { BrowserRouteError } from '../backends/service';
+import { checkDeviceBrowserCommand, parseDeviceBrowserTarget } from './deviceBrowserIpc';
+import { DeviceBrowsers } from './deviceBrowsers';
+
+import type { BrowserWindow, Session } from 'electron';
+import type { BrowserCommand, BrowserState } from '../../shared/browser';
+import type { BrowserRouteState, DeviceBrowserRoute } from '../backends/service';
+
+const A = { daemonId: 'enrolled:c:a', space: 'one' };
+const B = { daemonId: 'enrolled:c:b', space: 'one' };
+const bounds = { x: 0, y: 0, width: 400, height: 300 };
+
+/** Views that keep tabs as `BrowserViews` does, enough to follow what the manager asks of them. */
+function fakeViews(notify: (state: BrowserState) => void) {
+    let tabs: { url: string; title: string; space: string | null }[] = [];
+    let selected: { space: string | null; index: number }[] = [];
+    let space: string | null = null;
+    const state = (): BrowserState => {
+        const chosen = selected.find(item => item.space === space);
+        return {
+            tabs: tabs.flatMap((tab, index) =>
+                tab.space === space
+                    ? [
+                          {
+                              id: String(index),
+                              title: tab.title,
+                              url: tab.url,
+                              loading: false,
+                              canGoBack: false,
+                              canGoForward: false,
+                              error: null,
+                          },
+                      ]
+                    : []
+            ),
+            selectedId: chosen ? String(chosen.index) : null,
+        };
+    };
+    return {
+        execute: vi.fn((command: BrowserCommand) => {
+            if (command.type === 'space') space = command.space;
+            if (command.type === 'new') {
+                tabs.push({ url: command.url ?? 'about:blank', title: '', space });
+                selected = [...selected.filter(item => item.space !== space), { space, index: tabs.length - 1 }];
+            }
+            notify(state());
+            return state();
+        }),
+        state,
+        snapshot: () => ({ tabs, selected }),
+        restore: vi.fn(saved => {
+            tabs = saved.tabs;
+            selected = Object.entries(saved.selected).map(([key, index]) => ({ space: key, index: index as number }));
+        }),
+        hide: vi.fn(),
+        retire: vi.fn(() => notify({ tabs: [], selectedId: null })),
+        freeze: vi.fn(async () => 'data:'),
+        hasPages: () => tabs.length > 0,
+        closeAll: async () => true,
+        resumeAfterClose: vi.fn(),
+        forgetClosedTabs: vi.fn(),
+    };
+}
+
+function setup() {
+    const states: Record<string, BrowserRouteState> = { [A.daemonId]: 'available', [B.daemonId]: 'available' };
+    const keys: Record<string, string> = { [A.daemonId]: 'key-a', [B.daemonId]: 'key-b' };
+    const order: string[] = [];
+    const routes: { daemonId: string; signal: AbortSignal; carrier: AbortController }[] = [];
+    const profiles: { session: Session; clear: () => Promise<void>; retire: ReturnType<typeof vi.fn> }[] = [];
+    const views: (ReturnType<typeof fakeViews> & { session: Session; daemonId: string })[] = [];
+    const window = Object.assign(new EventEmitter(), { id: 1, isDestroyed: () => false }) as unknown as BrowserWindow;
+    const open = vi.fn(async (daemonId: string, signal: AbortSignal): Promise<DeviceBrowserRoute> => {
+        const carrier = new AbortController();
+        routes.push({ daemonId, signal, carrier });
+        const proxySignal = AbortSignal.any([signal, carrier.signal]);
+        proxySignal.addEventListener('abort', () => order.push('traffic stopped'));
+        return {
+            deviceKey: keys[daemonId]!,
+            proxy: { port: 1, signal: proxySignal, authenticate: () => undefined, close: async () => undefined },
+        };
+    });
+    const profileReady: { wait: Promise<unknown> } = { wait: Promise.resolve() };
+    const publish = vi.fn();
+    const routeChanged = vi.fn();
+    const browsers = new DeviceBrowsers({
+        routes: { state: daemonId => states[daemonId] ?? 'unsupported', deviceKey: daemonId => keys[daemonId], open },
+        openProfile: async () => {
+            await profileReady.wait;
+            const session = { id: profiles.length } as unknown as Session;
+            const profile = {
+                session,
+                clear: async () => undefined,
+                retire: vi.fn(async () => void order.push('profile retired')),
+            };
+            profiles.push(profile);
+            return profile;
+        },
+        createViews: (_window, session, daemonId, notify) => {
+            const created = Object.assign(fakeViews(notify), { session, daemonId });
+            created.retire.mockImplementation(() => {
+                order.push('pages closed');
+                notify({ tabs: [], selectedId: null });
+            });
+            views.push(created);
+            return created;
+        },
+        publish,
+        routeChanged,
+    });
+    return {
+        browsers,
+        window,
+        states,
+        keys,
+        order,
+        routes,
+        profiles,
+        profileReady,
+        views,
+        open,
+        publish,
+        routeChanged,
+    };
+}
+
+describe('device browsers', () => {
+    it('opens one route for a panel, however many calls and commands follow', async () => {
+        const { browsers, window, open } = setup();
+        expect(await Promise.all([browsers.open(window, A), browsers.open(window, A)])).toEqual(['native', 'native']);
+        await browsers.command(window, A, { type: 'new', url: 'http://localhost:3000/' });
+        await browsers.command(window, A, { type: 'reload' });
+        await browsers.open(window, { ...A, space: 'two' });
+        expect(open).toHaveBeenCalledOnce();
+    });
+
+    it('opens no route for a device without one, nor for a command before the panel is shown', async () => {
+        const { browsers, window, states, open } = setup();
+        states[A.daemonId] = 'unsupported';
+        states[B.daemonId] = 'unavailable';
+        expect(await browsers.open(window, A)).toBe('unsupported');
+        expect(await browsers.open(window, B)).toBe('unavailable');
+        const fresh = setup();
+        await expect(fresh.browsers.command(window, A, { type: 'new', url: 'http://localhost/' })).rejects.toThrow();
+        expect([open, fresh.open].map(call => call.mock.calls.length)).toEqual([0, 0]);
+    });
+
+    it('tells a refused device from one that may recover', async () => {
+        const { browsers, window, open } = setup();
+        open.mockRejectedValueOnce(new BrowserRouteError('unsupported', 'x'));
+        expect(await browsers.open(window, A)).toBe('unsupported');
+        open.mockRejectedValueOnce(new BrowserRouteError('unavailable', 'x'));
+        expect(await browsers.open(window, A)).toBe('unavailable');
+        open.mockRejectedValueOnce(new Error('x'));
+        expect(await browsers.open(window, A)).toBe('unavailable');
+    });
+
+    it('keeps each device in its own profile and keeps its pages while another is shown', async () => {
+        const { browsers, window, views, open } = setup();
+        await browsers.open(window, A);
+        await browsers.command(window, A, { type: 'new', url: 'http://localhost:3000/' });
+        await browsers.command(window, A, { type: 'bounds', bounds });
+        await browsers.open(window, B);
+        expect(views[0]!.hide).toHaveBeenCalled();
+        expect(views[0]!.retire).not.toHaveBeenCalled();
+        expect(views[0]!.session).not.toBe(views[1]!.session);
+        expect((await browsers.command(window, B, { type: 'state' })).tabs).toEqual([]);
+        // A late command of the panel that left must not draw its page over this one.
+        await expect(browsers.command(window, A, { type: 'bounds', bounds })).rejects.toThrow();
+
+        await browsers.open(window, A);
+        expect((await browsers.command(window, A, { type: 'state' })).tabs).toMatchObject([
+            { url: 'http://localhost:3000/', error: null },
+        ]);
+        expect(open).toHaveBeenCalledTimes(2);
+    });
+
+    it('refuses a late command of a space that is not on show', async () => {
+        const { browsers, window, views } = setup();
+        await browsers.open(window, A);
+        await browsers.open(window, { ...A, space: 'two' });
+        views[0]!.execute.mockClear();
+        await expect(browsers.command(window, A, { type: 'navigate', url: 'http://localhost/' })).rejects.toThrow();
+        await expect(browsers.command(window, A, { type: 'bounds', bounds })).rejects.toThrow();
+        expect(await browsers.freeze(window, A)).toBeNull();
+        expect(views[0]!.execute).not.toHaveBeenCalled();
+    });
+
+    it('does not show a page whose panel was hidden while its route opened', async () => {
+        const { browsers, window, views } = setup();
+        const opening = browsers.open(window, A);
+        await browsers.command(window, A, { type: 'bounds', bounds });
+        await browsers.command(window, A, { type: 'bounds', bounds: null });
+        await opening;
+        expect(views[0]!.execute).toHaveBeenLastCalledWith({ type: 'bounds', bounds: null });
+    });
+
+    it('stops traffic, then closes the pages, then retires the profile when the route is lost', async () => {
+        const { browsers, window, routes, order, publish, open } = setup();
+        await browsers.open(window, A);
+        await browsers.command(window, A, { type: 'new', url: 'http://localhost:3000/' });
+        routes[0]!.carrier.abort();
+        expect(order).toEqual(['traffic stopped', 'pages closed', 'profile retired']);
+        expect(publish).toHaveBeenLastCalledWith(window, A, {
+            tabs: [
+                expect.objectContaining({ url: 'http://localhost:3000/', loading: false, error: expect.any(String) }),
+            ],
+            selectedId: expect.any(String),
+        });
+        expect(open).toHaveBeenCalledOnce();
+    });
+
+    it('keeps the error of a lost page through later availability changes, until the user reloads it', async () => {
+        const { browsers, window, routes, states, profiles, views, open, routeChanged } = setup();
+        await browsers.open(window, A);
+        await browsers.command(window, A, { type: 'new', url: 'http://localhost:3000/' });
+        routes[0]!.carrier.abort();
+        for (const state of ['unavailable', 'available', 'unsupported', 'available'] as const) {
+            states[A.daemonId] = state;
+            browsers.routesChanged();
+        }
+        browsers.hide(window);
+        expect(await browsers.open(window, { ...A, space: 'two' })).toBe('native');
+        expect(await browsers.open(window, A)).toBe('native');
+        expect(routeChanged).not.toHaveBeenCalled();
+        expect(open).toHaveBeenCalledOnce();
+        expect((await browsers.command(window, A, { type: 'state' })).tabs[0]?.error).toBeTruthy();
+
+        const reloaded = await browsers.command(window, A, { type: 'reload' });
+        expect(reloaded.tabs).toMatchObject([{ url: 'http://localhost:3000/', error: null }]);
+        expect(open).toHaveBeenCalledTimes(2);
+        expect(views[1]!.session).not.toBe(views[0]!.session);
+        expect(profiles[0]!.retire).toHaveBeenCalledOnce();
+        expect(profiles[1]!.retire).not.toHaveBeenCalled();
+    });
+
+    it('leaves a live page alone when availability changes', async () => {
+        const { browsers, window, states, views, routeChanged, open } = setup();
+        await browsers.open(window, A);
+        await browsers.command(window, A, { type: 'new', url: 'http://localhost:3000/' });
+        for (const state of ['unavailable', 'available', 'unsupported'] as const) {
+            states[A.daemonId] = state;
+            browsers.routesChanged();
+        }
+        expect(views[0]!.retire).not.toHaveBeenCalled();
+        expect(routeChanged).not.toHaveBeenCalled();
+        expect(open).toHaveBeenCalledOnce();
+    });
+
+    it('keeps the error when a reload finds the route still gone', async () => {
+        const { browsers, window, routes, states } = setup();
+        await browsers.open(window, A);
+        await browsers.command(window, A, { type: 'new', url: 'http://localhost:3000/' });
+        routes[0]!.carrier.abort();
+        states[A.daemonId] = 'unsupported';
+        const state = await browsers.command(window, A, { type: 'reload' });
+        expect(state.tabs).toMatchObject([{ url: 'http://localhost:3000/', error: expect.any(String) }]);
+        states[A.daemonId] = 'unavailable';
+        expect(await browsers.open(window, A)).toBe('native');
+    });
+
+    describe('closing the last lost tab while its reload waits', () => {
+        async function lost() {
+            const test = setup();
+            await test.browsers.open(test.window, A);
+            await test.browsers.command(test.window, A, { type: 'new', url: 'http://localhost:3000/' });
+            return test;
+        }
+        const lostTab = async ({ browsers, window }: ReturnType<typeof setup>) =>
+            (await browsers.command(window, A, { type: 'state' })).tabs[0]!.id;
+
+        it('gives the route up before it opens, and a later address opens a new one', async () => {
+            const test = await lost();
+            const { browsers, window, routes, open, profiles, views, keys } = test;
+            routes[0]!.carrier.abort();
+            const id = await lostTab(test);
+            const late = Promise.withResolvers<DeviceBrowserRoute>();
+            let signal: AbortSignal | undefined;
+            open.mockImplementationOnce((_id, given) => {
+                signal = given;
+                return late.promise;
+            });
+            const reloading = browsers.command(window, A, { type: 'reload' });
+            expect((await browsers.command(window, A, { type: 'close', id })).tabs).toEqual([]);
+            expect(signal?.aborted).toBe(true);
+
+            // The abandoned attempt does not hold the next address back, and what it brings later is retired unused.
+            const next = await browsers.command(window, A, { type: 'new', url: 'http://localhost:4000/' });
+            expect(next.tabs).toMatchObject([{ url: 'http://localhost:4000/', error: null }]);
+            late.resolve({
+                deviceKey: keys[A.daemonId]!,
+                proxy: { port: 2, signal: signal!, authenticate: () => undefined, close: async () => undefined },
+            });
+            await reloading;
+            expect(views).toHaveLength(2);
+            expect(profiles.map(({ retire }) => retire.mock.calls.length)).toEqual([1, 0, 1]);
+            expect((await browsers.command(window, A, { type: 'state' })).tabs).toHaveLength(1);
+        });
+
+        it('retires a profile that was being made, and makes no views for it', async () => {
+            const test = await lost();
+            const { browsers, window, routes, profiles, profileReady, views } = test;
+            routes[0]!.carrier.abort();
+            const id = await lostTab(test);
+            const ready = Promise.withResolvers<void>();
+            profileReady.wait = ready.promise;
+            const reloading = browsers.command(window, A, { type: 'reload' });
+            await vi.waitFor(() => expect(routes).toHaveLength(2));
+            await browsers.command(window, A, { type: 'close', id });
+            ready.resolve();
+            expect((await reloading).tabs).toEqual([]);
+            expect(views).toHaveLength(1);
+            expect(profiles[1]!.retire).toHaveBeenCalledOnce();
+        });
+
+        it('keeps the route and the tab of another space of the device', async () => {
+            const test = await lost();
+            const { browsers, window, routes, profileReady } = test;
+            const two = { ...A, space: 'two' };
+            await browsers.open(window, two);
+            await browsers.command(window, two, { type: 'new', url: 'http://localhost:5000/' });
+            await browsers.open(window, A);
+            routes[0]!.carrier.abort();
+            const id = await lostTab(test);
+            const ready = Promise.withResolvers<void>();
+            profileReady.wait = ready.promise;
+            const reloading = browsers.command(window, A, { type: 'reload' });
+            await browsers.command(window, A, { type: 'close', id });
+            ready.resolve();
+            expect((await reloading).tabs).toEqual([]);
+            expect(await browsers.open(window, two)).toBe('native');
+            expect((await browsers.command(window, two, { type: 'state' })).tabs).toMatchObject([
+                { url: 'http://localhost:5000/', error: null },
+            ]);
+            expect(routes).toHaveLength(2);
+        });
+
+        it('leaves a route that the panel itself waits for', async () => {
+            const { browsers, window, profileReady, views } = setup();
+            const ready = Promise.withResolvers<void>();
+            profileReady.wait = ready.promise;
+            const opening = browsers.open(window, A);
+            const adding = browsers.command(window, A, { type: 'new', url: 'http://localhost:3000/' });
+            const { tabs } = await browsers.command(window, A, { type: 'state' });
+            await browsers.command(window, A, { type: 'close', id: tabs[0]!.id });
+            ready.resolve();
+            expect(await opening).toBe('native');
+            expect((await adding).tabs).toEqual([]);
+            expect(views).toHaveLength(1);
+        });
+    });
+
+    it('clears every device before it reports that one failed', async () => {
+        const { browsers, window, profiles } = setup();
+        await browsers.open(window, A);
+        await browsers.open(window, B);
+        const cleared = vi.fn(async () => undefined);
+        profiles[0]!.clear = async () => {
+            throw new Error('disk');
+        };
+        profiles[1]!.clear = cleared;
+        await expect(browsers.clear({ cookies: true, cache: false })).rejects.toMatchObject({
+            errors: [new Error('disk')],
+        });
+        expect(cleared).toHaveBeenCalledOnce();
+    });
+
+    it('does not carry pages over to another account or machine behind the same ID', async () => {
+        const { browsers, window, routes, keys } = setup();
+        await browsers.open(window, A);
+        await browsers.command(window, A, { type: 'new', url: 'http://localhost:3000/' });
+        routes[0]!.carrier.abort();
+        keys[A.daemonId] = 'key-other';
+        await browsers.open(window, A);
+        expect((await browsers.command(window, A, { type: 'state' })).tabs).toEqual([]);
+    });
+
+    it('lets an empty space wait for the device when another space has failed tabs', async () => {
+        const { browsers, window, routes, states, routeChanged, open } = setup();
+        await browsers.open(window, A);
+        await browsers.command(window, A, { type: 'new', url: 'http://localhost:3000/' });
+        routes[0]!.carrier.abort();
+        states[A.daemonId] = 'unavailable';
+        expect(await browsers.open(window, A)).toBe('native');
+        const otherSpace = { ...A, space: 'two' };
+        expect(await browsers.open(window, otherSpace)).toBe('unavailable');
+        browsers.routesChanged();
+        expect(routeChanged).not.toHaveBeenCalled();
+        states[A.daemonId] = 'available';
+        browsers.routesChanged();
+        browsers.routesChanged();
+        expect(routeChanged).toHaveBeenCalledExactlyOnceWith(window, otherSpace);
+        expect(await browsers.open(window, otherSpace)).toBe('native');
+        expect(open).toHaveBeenCalledOnce();
+    });
+
+    it('retires a profile that is ready only after its window closed', async () => {
+        const { browsers, window, profiles, views, routes } = setup();
+        const opening = browsers.open(window, A);
+        browsers.windowClosed(window);
+        await opening;
+        expect(routes[0]!.signal.aborted).toBe(true);
+        expect(profiles[0]!.retire).toHaveBeenCalledOnce();
+        expect(views).toEqual([]);
+    });
+
+    it('gives the route of the device shown longest ago back beyond its limit', async () => {
+        const { browsers, window, states, routes, keys } = setup();
+        for (let index = 0; index < 5; index++) {
+            const daemonId = `enrolled:c:m${index}`;
+            states[daemonId] = 'available';
+            keys[daemonId] = daemonId;
+            await browsers.open(window, { daemonId, space: 'one' });
+        }
+        expect(routes.map(route => route.signal.aborted)).toEqual([true, false, false, false, false]);
+    });
+});
+
+describe('device browser commands from the page', () => {
+    it('takes enrolled devices only', () => {
+        expect(parseDeviceBrowserTarget(A)).toEqual(A);
+        for (const value of [
+            null,
+            {},
+            { ...A, daemonId: 'local' },
+            { ...A, daemonId: 'enrolled:c' },
+            { ...A, space: '' },
+        ])
+            expect(() => parseDeviceBrowserTarget(value)).toThrow();
+    });
+
+    it('refuses files, the agent, previews, the system browser and another space', () => {
+        const refused: BrowserCommand[] = [
+            { type: 'new', url: 'file:///etc/hosts' },
+            { type: 'navigate', url: 'file:///etc/hosts' },
+            { type: 'agentPause' },
+            { type: 'openExternal', id: '1' },
+            { type: 'previewBounds', bounds: null },
+            { type: 'bounds', bounds, preview: true },
+            { type: 'space', space: 'one' },
+            { type: 'reopen', space: 'two' },
+        ];
+        for (const command of refused) expect(() => checkDeviceBrowserCommand(command, 'one')).toThrow();
+        const allowed: BrowserCommand = { type: 'new', url: 'http://localhost:3000/' };
+        expect(checkDeviceBrowserCommand(allowed, 'one')).toBe(allowed);
+    });
+});

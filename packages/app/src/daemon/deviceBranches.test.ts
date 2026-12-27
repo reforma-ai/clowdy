@@ -49,8 +49,8 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
         8,
         'A window without a daemon has no such device; the others are reached through their account.',
     ],
-    'features/browser/BrowserLinks.tsx': [3, 'localhost of another device needs a tunnel.'],
     'features/browser/HostedBrowserPage.tsx': [1, 'localhost of another device needs a tunnel.'],
+    'features/browser/deviceBrowser.ts': [2, 'Pages of another device open on its network, never in the local tabs.'],
     'features/changes/gitAutoSync.ts': [2, 'A choice an older version kept in this window belongs to this computer.'],
     'features/changes/sourceControlPreferences.ts': [
         3,

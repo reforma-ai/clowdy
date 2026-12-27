@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../daemon/fixtureTransport';
+import { onHostedBrowserLink } from '../features/browser/hostedBrowserLinks';
 import { RootStore, RootStoreProvider } from '../stores';
 import { BrowserSitePreview } from './BrowserSitePreview';
 
@@ -67,6 +68,23 @@ describe('the card of a site the agent opened', () => {
         });
         expect(open).not.toHaveBeenCalled();
         expect(store.ui.forProject(store.selectedProjectId!).sidePanelTab).toBe('browser');
+    });
+
+    it('opens the site on the device the panel shows, never in the local tabs behind it', async () => {
+        const projectId = store.selectedProjectId!;
+        const binding = store.panelPlaceBinding(projectId)!;
+        vi.spyOn(store, 'panelPlaceBinding').mockReturnValue(
+            Object.assign(Object.create(binding), { isLocal: false, daemonId: 'enrolled:c:a' })
+        );
+        const opened = vi.fn();
+        const stop = onHostedBrowserLink(
+            { uiProjectId: projectId, daemonId: 'enrolled:c:a', nativeProjectId: binding.project.id },
+            opened
+        );
+        await click(byLabel('Open in Browser')[0]!);
+        stop();
+        expect(opened).toHaveBeenCalledExactlyOnceWith('https://example.com/docs');
+        expect(command).not.toHaveBeenCalled();
     });
 
     it('shows the very tab the agent opened the site in while the browser still has it, and opens the address once it is gone', async () => {

@@ -5,6 +5,7 @@ import { ArrowUpRight, Globe } from '@clowdy/icons/14';
 import { use, useId } from 'react';
 
 import { usePlaceTransport } from '../daemon/usePlaceTransport';
+import { openOnBoundDevice } from '../features/browser/deviceBrowser';
 import { isRemoteDaemon } from '../features/remote/useRemoteMode';
 import { useRootStore } from '../stores';
 import { useBrowserEnabled } from '../stores/useBrowserEnabled';
@@ -67,6 +68,8 @@ export function BrowserSitePreview({
         const projectId = root.selectedProjectId;
         const browser = window.desktop?.browser;
         if (!projectId || !browser) return;
+        // The agent's tab is a local one; without it the address opens where the panel is.
+        if (!tabId && openOnBoundDevice(root, projectId, url)) return;
         root.ui.forProject(projectId).openSidePanelTab('browser');
         void browser
             .command({ type: 'revealOrOpen', space: projectId, url, ...(tabId && { id: tabId }) })
