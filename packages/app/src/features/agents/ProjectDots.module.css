@@ -10,7 +10,7 @@
     display: grid;
     place-items: center;
     flex: 0 0 auto;
-    height: 24px;
+    height: var(--spacing-30);
     border: 0;
     padding: 0 3px;
     background: transparent;

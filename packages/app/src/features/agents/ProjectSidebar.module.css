@@ -38,21 +38,27 @@
     align-items: center;
     gap: var(--spacing-4);
     flex-shrink: 0;
-    min-height: calc(var(--spacing-24) + var(--spacing-4) * 2);
-    padding: var(--spacing-4) var(--spacing-8);
+    min-height: calc(var(--spacing-30) + var(--spacing-8) * 2);
+    padding: var(--spacing-8);
 }
 
 .footerStart {
+    display: flex;
+    align-items: center;
     justify-self: start;
 }
 
 .footerCenter {
+    display: flex;
+    align-items: center;
     justify-self: center;
     min-width: 0;
     max-width: 100%;
 }
 
 .footerEnd {
+    display: flex;
+    align-items: center;
     justify-self: end;
 }
 

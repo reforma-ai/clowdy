@@ -76,7 +76,7 @@ export const HiddenFoldersButton = observer(function HiddenFoldersButton() {
             <Button
                 ref={triggerRef}
                 iconOnly
-                size="xs"
+                size="sm"
                 variant="filling"
                 color="secondary"
                 className={styles.trigger}
