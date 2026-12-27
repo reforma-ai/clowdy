@@ -78,7 +78,7 @@ describe('spaceSync', () => {
         }
     });
 
-    it('creates missing folders, updates changed git URLs, deletes removed names, and refreshes taskSource', async () => {
+    it('creates missing folders, updates changed git URLs, keeps what only the account has, and refreshes taskSource', async () => {
         const requests: Array<{ method: string; path: string; body?: unknown }> = [];
         const existing: BackendFolder[] = [
             { id: 'bf_web', spaceId: 's_team', name: 'web', git: null },
@@ -136,7 +136,6 @@ describe('spaceSync', () => {
                 ['fld_gone_renamed', null],
             ]),
             goneFolderIds: new Set(['fld_gone', 'fld_gone_renamed']),
-            removedFolderNames: ['legacy'],
             refreshSource,
         });
 
@@ -150,10 +149,6 @@ describe('spaceSync', () => {
                 method: 'POST',
                 path: '/v1/spaces/s_team/folders',
                 body: { name: 'docs' },
-            },
-            {
-                method: 'DELETE',
-                path: '/v1/spaces/s_team/folders/bf_old',
             },
         ]);
         expect(refreshSource).toHaveBeenCalledTimes(1);

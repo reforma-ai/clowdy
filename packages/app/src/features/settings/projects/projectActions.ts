@@ -235,10 +235,8 @@ async function saveSpaceFolders(
     if (notTrashed.length) {
         toast.error({ message: m.desktop_settings_trash_failed({ paths: notTrashed.join(', ') }) });
     }
-    const names = folderNames(initial);
-    const removedNames = names.filter((_, index) => !paths.includes(initial[index]!.path));
     const updated = (result.data as { project: Project }).project;
-    void root.syncProjectFolders?.(updated, { removedFolderNames: removedNames });
+    void root.syncProjectFolders?.(updated);
     return updated;
 }
 

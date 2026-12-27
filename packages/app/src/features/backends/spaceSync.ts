@@ -88,7 +88,8 @@ function serializeSync(key: string, work: () => Promise<void>): Promise<void> {
 }
 
 /**
- * Keeps `space_folders` on a project's linked backend aligned with its device's folders and `origin` git URLs.
+ * Gives a project's linked backend the folders of its device and their `origin` git URLs. A folder taken out of the Space on one
+ * device stays in the account, since the other devices may work in it.
  * Never throws; intended for Space creation, folder add/remove, and background reconciliation.
  */
 export function syncLocalSpaceFolders({
@@ -98,7 +99,6 @@ export function syncLocalSpaceFolders({
     project,
     folderRemoteUrls,
     goneFolderIds,
-    removedFolderNames,
     refreshSource,
 }: {
     backends: Backends;
@@ -108,7 +108,6 @@ export function syncLocalSpaceFolders({
     folderRemoteUrls?: ReadonlyMap<string, string | null>;
     /** Folders that are not on the disk now. They say nothing of their repository, and the Space keeps what it has. */
     goneFolderIds?: ReadonlySet<string>;
-    removedFolderNames?: readonly string[];
     refreshSource?: () => void;
 }): Promise<void> {
     const link = linkOf(project.id);
@@ -182,24 +181,6 @@ export function syncLocalSpaceFolders({
                     const idx = existing.indexOf(match);
                     if (idx !== -1) existing[idx] = updated;
                     changed = true;
-                }
-            }
-
-            if (removedFolderNames?.length) {
-                const activeNames = new Set(names);
-                for (const removedName of removedFolderNames) {
-                    if (activeNames.has(removedName)) continue;
-                    const obsolete = existing.filter(
-                        candidate => candidate.name === removedName && !protectedIds.has(candidate.id)
-                    );
-                    for (const folder of obsolete) {
-                        await backends.request(
-                            connection.id,
-                            'DELETE',
-                            `/v1/spaces/${encodeURIComponent(link.spaceId)}/folders/${encodeURIComponent(folder.id)}`
-                        );
-                        changed = true;
-                    }
                 }
             }
 
