@@ -10,6 +10,7 @@ import {
     isOpaqueClientId,
     negotiateBackendWorkspaceOperations,
     negotiateExecutionGrantVersion,
+    REMOTE_BROWSER_CONTROL_OPERATION,
     validateBackendWorkspaceJsonBody,
     WORKSPACE_CONTRACT_REVISION,
 } from '@clowdy/protocol';
@@ -94,6 +95,8 @@ export interface ConnectWorkspaceOptions {
     maxBackoffMs?: number;
     /** Advertises and admits `hosted-browser-target` only when `true` and `executionGrantVersion >= 1` is negotiated. */
     hostedBrowserTargets?: boolean;
+    /** Advertises and admits `remote-browser-control` only when `true` and `executionGrantVersion >= 1` is negotiated. */
+    remoteBrowserControl?: boolean;
 }
 
 export function connectWorkspace(
@@ -286,10 +289,13 @@ export function connectWorkspace(
                 delay = baseDelay;
                 executionGrantVersion = negotiateExecutionGrantVersion(msg.executionGrantVersion);
                 const negotiated = negotiateBackendWorkspaceOperations(msg.operations);
-                operations =
-                    options?.hostedBrowserTargets === true && executionGrantVersion >= 1
-                        ? negotiated
-                        : negotiated.filter(op => op !== 'hosted-browser-target');
+                const allowHostedTargets = options?.hostedBrowserTargets === true && executionGrantVersion >= 1;
+                const allowRemoteControl = options?.remoteBrowserControl === true && executionGrantVersion >= 1;
+                operations = negotiated.filter(
+                    op =>
+                        (allowHostedTargets || op !== 'hosted-browser-target') &&
+                        (allowRemoteControl || op !== REMOTE_BROWSER_CONTROL_OPERATION)
+                );
                 grantClient = new WorkerExecutionGrantClient(
                     m.backendId,
                     m.machineId,

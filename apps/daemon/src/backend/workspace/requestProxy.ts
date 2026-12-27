@@ -4,6 +4,7 @@ import {
     daemonFailureEnvelope,
     getBackendWorkspaceOperation,
     isBackendWorkspaceLiveOperation,
+    REMOTE_BROWSER_CONTROL_OPERATION,
     validateBackendWorkspaceJsonBody,
     WORKSPACE_INCOMPATIBLE_ERROR,
     workspaceCommandRevision,
@@ -110,7 +111,8 @@ export class TunnelRequestProxy {
             throw new BackendError('invalid', 'This daemon request is not supported');
         if (
             !peer.data.operations?.includes(route.operation) ||
-            (route.operation === 'hosted-browser-target' && (peer.data.executionGrantVersion ?? 0) < 1)
+            ((route.operation === 'hosted-browser-target' || route.operation === REMOTE_BROWSER_CONTROL_OPERATION) &&
+                (peer.data.executionGrantVersion ?? 0) < 1)
         ) {
             if (route.operation === 'health')
                 return Response.json(

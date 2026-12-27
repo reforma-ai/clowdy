@@ -75,6 +75,8 @@ export interface BackendWorkerOptions {
     maxBackoffMs?: number;
     /** Advertises and admits `hosted-browser-target` only when `true` and `executionGrantVersion >= 1` is negotiated (default `false`). */
     hostedBrowserTargets?: boolean;
+    /** Advertises and admits `remote-browser-control` only when `true` and `executionGrantVersion >= 1` is negotiated (default `false`). */
+    remoteBrowserControl?: boolean;
 }
 
 /** One outgoing connection to one backend, opened again after every loss. */
@@ -103,6 +105,7 @@ class BackendConnection {
                 backoffMs: worker.options.backoffMs,
                 maxBackoffMs: worker.options.maxBackoffMs,
                 hostedBrowserTargets: worker.options.hostedBrowserTargets,
+                remoteBrowserControl: worker.options.remoteBrowserControl,
             });
     }
 
@@ -332,6 +335,7 @@ export class BackendWorker {
             backoffMs: options.backoffMs ?? 500,
             maxBackoffMs: options.maxBackoffMs ?? 30_000,
             hostedBrowserTargets: options.hostedBrowserTargets === true,
+            remoteBrowserControl: options.remoteBrowserControl === true,
         };
     }
 
