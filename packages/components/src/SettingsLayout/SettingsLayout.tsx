@@ -1,5 +1,7 @@
 import * as m from '@clowdy/i18n/messages';
+import { ChevronLeft } from '@clowdy/icons/16';
 import { cn } from '@clowdy/lib';
+import { useCompactScreen } from '@clowdy/lib/compactScreen';
 import { observer } from 'mobx-react-lite';
 import { AnimatePresence, motion, useIsPresent, usePresenceData, useReducedMotion } from 'motion/react';
 import { createContext, type RefObject, use, useCallback, useEffect, useRef, useState } from 'react';
@@ -7,6 +9,7 @@ import { createPortal } from 'react-dom';
 
 import { Box } from '../Box';
 import { Breadcrumb } from '../Breadcrumb';
+import { Button } from '../Button';
 import { For } from '../For';
 import { SearchInput } from '../Input';
 import { ListBox, ListBoxHeader, ListBoxItem, ListBoxSection } from '../List';
@@ -68,6 +71,9 @@ interface SettingsLayoutContextValue {
     items: readonly SettingsNavItem[];
     edgeFade: ScrollableProps['edgeFade'];
     selectedId: string;
+    compact: boolean;
+    pageShown: boolean;
+    showPage: (shown: boolean) => void;
     select: (id: string) => void;
     stack: readonly SettingsStackItem[];
     isControlledStack: boolean;
@@ -114,6 +120,9 @@ export interface SettingsLayoutProps {
     /** Likewise for the nested views over the section, deepest last: `onStackChange` is told the whole stack that a push, a pop, a rename or leaving the section makes. */
     stack?: readonly SettingsStackItem[];
     onStackChange?: (stack: readonly SettingsStackItem[]) => void;
+    /** On compact screens, show the selected page instead of the list. Both remain mounted. */
+    pageShown?: boolean;
+    onPageShownChange?: (shown: boolean) => void;
     className?: string;
     children: ReactNode;
 }
@@ -127,9 +136,18 @@ function SettingsLayoutRoot({
     onSelectedChange,
     stack: stackProp,
     onStackChange,
+    pageShown: pageShownProp,
+    onPageShownChange,
     className,
     children,
 }: SettingsLayoutProps) {
+    const compact = useCompactScreen();
+    const [ownPageShown, setOwnPageShown] = useState(false);
+    const pageShown = pageShownProp ?? ownPageShown;
+    const showPage = (shown: boolean) => {
+        if (pageShownProp === undefined) setOwnPageShown(shown);
+        onPageShownChange?.(shown);
+    };
     const [ownSelectedId, setOwnSelectedId] = useState(defaultSelected ?? items[0]?.id ?? '');
     const [ownStack, setOwnStack] = useState<readonly SettingsStackItem[]>(() =>
         defaultStack ? [...defaultStack] : []
@@ -167,6 +185,7 @@ function SettingsLayoutRoot({
     };
 
     const select = (id: string) => {
+        showPage(true);
         const changeTab = id !== selectedId;
         const clearStack = stack.length > 0;
 
@@ -232,6 +251,9 @@ function SettingsLayoutRoot({
                 items,
                 edgeFade,
                 selectedId,
+                compact,
+                pageShown,
+                showPage,
                 select,
                 stack,
                 isControlledStack: stackProp !== undefined,
@@ -251,7 +273,9 @@ function SettingsLayoutRoot({
                 markJumpConsumed,
             }}
         >
-            <div className={cn(styles.root, className)}>{children}</div>
+            <div className={cn(styles.root, className)} data-compact={compact || undefined}>
+                {children}
+            </div>
         </SettingsLayoutContext>
     );
 }
@@ -298,7 +322,8 @@ const Sidebar = observer(function Sidebar({
     footer,
     search,
 }: SettingsLayoutSidebarProps) {
-    const { items, selectedId, select, isControlledStack, push, reset, jumpTo } = useSettingsLayout();
+    const { items, selectedId, select, isControlledStack, push, reset, jumpTo, compact, pageShown, showPage } =
+        useSettingsLayout();
     const sidebarRef = useRef<HTMLDivElement>(null);
     const searchInputRef = useRef<HTMLInputElement>(null);
     const searchListRef = useRef<HTMLDivElement>(null);
@@ -357,6 +382,7 @@ const Sidebar = observer(function Sidebar({
     }, [search]);
 
     const activateResult = (result: SettingsSearchResult) => {
+        showPage(true);
         jumpTo({
             pageId: result.pageId,
             targetId: result.targetId,
@@ -383,7 +409,12 @@ const Sidebar = observer(function Sidebar({
     };
 
     return (
-        <div ref={sidebarRef} className={cn(styles.sidebar, className)}>
+        <div
+            ref={sidebarRef}
+            className={cn(styles.sidebar, className)}
+            hidden={compact && pageShown}
+            inert={compact && pageShown}
+        >
             <Show when={title || search}>
                 <div className={styles.sidebarHeader}>
                     <Show when={title}>
@@ -502,8 +533,16 @@ const Sidebar = observer(function Sidebar({
 });
 
 function Title() {
-    const { items, selectedId, stack, reset } = useSettingsLayout();
+    const { items, selectedId, stack, reset, compact } = useSettingsLayout();
     const rootLabel = items.find(item => item.id === selectedId)?.label ?? '';
+
+    if (compact) {
+        return (
+            <Text variant="heading-2" className={styles.title}>
+                {stack.at(-1)?.label ?? rootLabel}
+            </Text>
+        );
+    }
 
     return (
         <Breadcrumb variant="heading-2" className={styles.title}>
@@ -784,7 +823,7 @@ function Shell({
     footer?: ReactNode;
     children: ReactNode;
 }) {
-    const { items, selectedId, stack, edgeFade, jumpTarget } = useSettingsLayout();
+    const { items, selectedId, stack, edgeFade, jumpTarget, compact, pageShown, showPage, pop } = useSettingsLayout();
     const [overlay, setOverlay] = useState<HTMLDivElement | null>(null);
     const [description, setDescription] = useState<HTMLDivElement | null>(null);
     const reducedMotion = useReducedMotion();
@@ -807,12 +846,26 @@ function Shell({
     return (
         <SettingsOverlayContext value={overlay}>
             <SettingsDescriptionContext value={description}>
-                <div className={cn(styles.content, className)}>
+                <div
+                    className={cn(styles.content, className)}
+                    hidden={compact && !pageShown}
+                    inert={compact && !pageShown}
+                >
                     <div className={styles.visuallyHidden} role="status" aria-live="polite">
                         {jumpTarget?.label ?? ''}
                     </div>
                     {/* The title, what the section is for, and its action are one block that stays put: only what is below it moves. */}
                     <div className={styles.header}>
+                        {compact && (
+                            <Button
+                                variant="inline"
+                                className={styles.back}
+                                onPress={() => (stack.length > 0 ? pop() : showPage(false))}
+                            >
+                                <ChevronLeft aria-hidden />
+                                {m.desktop_settings_copy_back()}
+                            </Button>
+                        )}
                         <div className={styles.headerRow}>
                             <Title />
                             {action}

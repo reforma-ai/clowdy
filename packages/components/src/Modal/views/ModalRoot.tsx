@@ -1,3 +1,4 @@
+import { useCompactScreen } from '@clowdy/lib/compactScreen';
 import clsx from 'clsx';
 import { observer } from 'mobx-react-lite';
 import { useCallback, useLayoutEffect, useMemo } from 'react';
@@ -23,7 +24,36 @@ function syncOverlayTabIndex(overlay: HTMLElement) {
 }
 
 export const ModalRoot = observer(({ modal }: ModalRootProps) => {
+    const compact = useCompactScreen();
     const options = modal.currentOptions;
+
+    useLayoutEffect(() => modal.setCompactScreen(compact), [modal, compact]);
+
+    useLayoutEffect(() => {
+        const viewport = window.visualViewport;
+        const overlay = modal.overlay;
+        if (!modal.isDrawer || !viewport || !overlay) return;
+
+        const update = () => {
+            overlay.style.top = `${viewport.offsetTop}px`;
+            overlay.style.height = `${viewport.height}px`;
+            overlay.style.bottom = 'auto';
+            const focused = document.activeElement;
+            if (focused instanceof HTMLElement && modal.windowEl?.contains(focused)) {
+                focused.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            }
+        };
+        update();
+        viewport.addEventListener('resize', update);
+        viewport.addEventListener('scroll', update);
+        return () => {
+            viewport.removeEventListener('resize', update);
+            viewport.removeEventListener('scroll', update);
+            overlay.style.top = '';
+            overlay.style.height = '';
+            overlay.style.bottom = '';
+        };
+    }, [modal, modal.isDrawer]);
     const themeClass = options.theme || 'light';
 
     const overlayStyle = useMemo(() => {
@@ -85,6 +115,7 @@ export const ModalRoot = observer(({ modal }: ModalRootProps) => {
             ref={setOverlayRef}
             data-modal={modal.name}
             data-modal-overlay=""
+            data-modal-drawer={modal.isDrawer || undefined}
             className={clsx(
                 overlayStyles.overlay,
                 options.overlay && overlayStyles.on,

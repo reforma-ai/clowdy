@@ -1,0 +1,197 @@
+/*
+ * The views of a phone stand side by side on a track that slides: the list of chats at the left, the chat, the tools at the right. The list is narrower than the screen, so the chat
+ * stays in sight beside it and a tap there goes back.
+ */
+.shell {
+    --view-bar-height: var(--spacing-44);
+    --view-slide: 240ms;
+    --list-width: min(calc(100% - var(--spacing-48)), 22rem);
+    /* The plates of the wide shell are the views' own surfaces here. */
+    --plate-inset: 0px;
+    --plate-gap: 0px;
+    --plate-radius: 0px;
+
+    position: fixed;
+    inset: 0;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    background-color: var(--color-surface);
+    color: var(--color-text);
+    overflow: clip;
+    overscroll-behavior: none;
+}
+
+/* Two fingers slide the views, so the page does not zoom with them. */
+.track {
+    position: relative;
+    height: 100%;
+    touch-action: pan-x pan-y;
+    transition: transform var(--view-slide) cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.track[data-view='list'] {
+    transform: translateX(var(--list-width));
+}
+
+.track[data-view='tools'] {
+    transform: translateX(-100%);
+}
+
+.track[data-dragging] {
+    transition: none;
+}
+
+.list,
+.chat,
+.tools {
+    position: absolute;
+    inset-block: 0;
+    left: 0;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    min-width: 0;
+    background-color: var(--color-surface);
+}
+
+.list {
+    left: calc(-1 * var(--list-width));
+    width: var(--list-width);
+    border-right: 1px solid var(--color-surface-border);
+}
+
+.tools {
+    left: 100%;
+}
+
+/* A view that is away is not drawn, once it has slid out. */
+.list,
+.tools {
+    transition: visibility 0s;
+}
+
+:is(.list, .tools)[inert] {
+    visibility: hidden;
+    transition-delay: var(--view-slide);
+}
+
+.track[data-dragging] :is(.list, .tools) {
+    visibility: visible;
+    transition-delay: 0s;
+}
+
+/* The page hides itself under an open tool, for the wide shell. Here it slides away with its content in it. */
+.track .chat [data-covered] {
+    visibility: visible;
+}
+
+.scrim {
+    position: absolute;
+    z-index: var(--z-raised);
+    inset: 0;
+    border: 0;
+    background-color: var(--color-modal-overlay);
+}
+
+.listBar {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    padding-inline: var(--spacing-8);
+}
+
+.listTools {
+    display: flex;
+    align-items: center;
+    height: var(--view-bar-height);
+}
+
+.space {
+    flex: 1;
+}
+
+.slot {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    --panel-width: 100%;
+}
+
+.page {
+    position: relative;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+}
+
+/* A conversation has its title between the two buttons. Any other page starts under them. */
+.page[data-has-bar]:has(:global([data-conversation-header])) {
+    --page-header-inset: calc(var(--view-bar-height) - var(--spacing-4));
+}
+
+.page[data-has-bar]:not(:has(:global([data-conversation-header]))) {
+    padding-top: var(--view-bar-height);
+}
+
+.toList,
+.toTools {
+    position: absolute;
+    z-index: var(--z-raised);
+    top: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--view-bar-height);
+    height: var(--view-bar-height);
+}
+
+.toList {
+    left: 0;
+}
+
+.toTools {
+    right: 0;
+}
+
+/* The icon buttons of the top bars fill the finger's room. */
+:is(.toList, .toTools, .listTools) > button[data-size] {
+    --clowdy-button-size: var(--spacing-40);
+}
+
+.listIcon {
+    transform: scaleX(-1);
+}
+
+.activity {
+    position: absolute;
+    top: var(--spacing-8);
+    right: var(--spacing-8);
+    pointer-events: none;
+}
+
+.tool {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.toolBar {
+    display: flex;
+    flex: none;
+    justify-content: space-around;
+    padding: var(--spacing-6) var(--spacing-8);
+    border-top: 1px solid var(--color-surface-border);
+}
+
+.toolBar > button {
+    flex: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .track {
+        transition: none;
+    }
+}

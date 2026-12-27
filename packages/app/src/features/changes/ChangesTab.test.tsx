@@ -28,6 +28,7 @@ import { chatPlace } from '../sidePanel/currentPlace';
 import ChangesTab from './ChangesTab';
 import { gitFactsOf } from './gitFacts';
 import { openRunInChanges } from './openRunInChanges';
+import { placeChangesOf } from './PlaceChanges';
 import { changesSidebarLayout } from './sidebarLayout';
 import { sourceControlPreferences } from './sourceControlPreferences';
 
@@ -41,7 +42,7 @@ vi.mock('../files/openInFiles', async importOriginal => ({
     kindOnDisk: vi.fn(async () => 'file'),
 }));
 // happy-dom has no layout: the view builds its resizable group once its box has a width, which it is told.
-vi.mock('./useBoxWidth', () => ({
+vi.mock('../../../../components/src/SplitView/useBoxWidth', () => ({
     useBoxWidth: () => [() => undefined, 900],
 }));
 // The diff view has specs of its own (`packages/file-manager/specs`); here it only has to be given the right texts.
@@ -1292,6 +1293,54 @@ describe('the sidebar', () => {
             await new Promise(resolve => setTimeout(resolve, 210));
         });
         expect(sidebar()).toBeNull();
+    });
+});
+
+describe('the Changes tab on a phone', () => {
+    const sidebar = () => container.querySelector('[aria-label="Changes sidebar"]')!;
+    const reading = () => container.querySelector('[data-changes-reading]')!;
+    const inFront = (element: Element) => element.closest('[inert]') === null;
+
+    beforeEach(() => {
+        vi.stubGlobal('matchMedia', () => ({
+            matches: true,
+            addEventListener: () => undefined,
+            removeEventListener: () => undefined,
+        }));
+    });
+
+    it('opens on the diffs, goes to Source control and back, and leaves the remembered sidebar alone', async () => {
+        await start();
+        await draw();
+
+        expect(changesSidebarLayout.open).toBe(true);
+        expect(inFront(reading())).toBe(true);
+        expect(inFront(sidebar())).toBe(false);
+
+        await press(button('Source control'));
+        expect(inFront(reading())).toBe(false);
+        expect(inFront(sidebar())).toBe(true);
+
+        await press(button('Source control'));
+        expect(inFront(reading())).toBe(true);
+        expect(changesSidebarLayout.open).toBe(true);
+    });
+
+    it('comes to the diffs when a file is asked for from Source control', async () => {
+        await start();
+        await draw();
+        await press(button('Source control'));
+
+        const facts = gitFactsOf(transport).of({
+            projectId: FIXTURE_PROJECT_ID,
+            folderId: 'fld_car_rental',
+            workspaceId: 'wks_ab12cd34',
+        });
+
+        act(() => placeChangesOf(transport, facts).showAllFile('src/limits.ts'));
+        await settle();
+
+        expect(inFront(reading())).toBe(true);
     });
 });
 

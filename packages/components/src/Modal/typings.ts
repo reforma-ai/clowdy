@@ -35,6 +35,8 @@ export interface ModalOptions<Props extends ModalComponentProps = any> {
     handle?: string | boolean; // true = whole modal window, string = selector, false = disabled
 
     type: 'window' | 'overlay';
+    /** On a phone, use a bottom drawer unless this window opts out. Anchored windows keep their placement. */
+    compact?: 'drawer' | 'window';
     theme?: 'light' | 'dark';
     animate: boolean;
     duplicate: boolean; // Allow duplicate modals with the same name. Duplicates with the same ID are never allowed.

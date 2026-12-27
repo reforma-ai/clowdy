@@ -110,6 +110,24 @@ describe('opening a path in the Files tab', () => {
         }
     });
 
+    it('leaves the tree and the place of a wide window as they were when a phone opens a folder', async () => {
+        const wide: Place = { folder: { id: 'fld_other', path: '/Users/dev/other' } };
+        if (treeLayout.open) treeLayout.toggle();
+        ui().setSidePanelPlace(wide);
+        store.ui.setCompact(true);
+        try {
+            expect(ui().sidePanelPlace).toBeNull();
+            expect(await open('src/booking')).toBe(true);
+            expect(ui().sidePanelPlace).toEqual(PLACE);
+            expect(treeLayout.open).toBe(false);
+
+            store.ui.setCompact(false);
+            expect(ui().sidePanelPlace).toEqual(wide);
+        } finally {
+            if (!treeLayout.open) treeLayout.toggle();
+        }
+    });
+
     it('keeps the latest folder when an earlier listing finishes late', async () => {
         const files = await manager();
         const list = files.provider.list.bind(files.provider);

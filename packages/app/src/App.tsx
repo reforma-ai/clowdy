@@ -6,7 +6,7 @@ import { useEffect } from 'react';
 import { DesktopAuthGate } from './features/backends/DesktopAuthGate';
 import { NativeActivityPopover } from './features/native-activity/ActivityPopover';
 import { useColorScheme } from './shared/useColorScheme';
-import { Shell } from './shell/Shell';
+import { AppShell } from './shell/AppShell';
 import { type RootStore, RootStoreProvider } from './stores';
 import { toastWheelInversion } from './toastWheelInversion';
 import { showUpdateApplied } from './updateOffer';
@@ -35,7 +35,7 @@ export function App({ root }: { root: RootStore }) {
             <RootStoreProvider value={root}>
                 <FileIconColorScheme value={scheme}>
                     <DesktopAuthGate>
-                        <Shell />
+                        <AppShell />
                     </DesktopAuthGate>
                     <NativeActivityPopover />
                     <ToastRegion wheelInversion={wheelInversion} />

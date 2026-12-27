@@ -37,7 +37,8 @@ export interface ServerHandlers {
     start: (row: ServerRow) => void;
     stop: (row: ServerRow) => void;
     open: (row: ServerRow) => void;
-    output: (row: ServerRow) => void;
+    /** Absent where the window has no Terminal tab to show it in. */
+    output?: (row: ServerRow) => void;
 }
 
 type ControlKind = 'start' | 'stop' | 'open' | 'output';
@@ -161,7 +162,7 @@ function Control({
                     label={m.desktop_show_output_named({ name })}
                     tooltip={m.desktop_workspace_show_output()}
                     isDisabled={!row.canShowOutput}
-                    onPress={() => handlers.output(row)}
+                    onPress={() => handlers.output?.(row)}
                 />
             );
     }
@@ -205,7 +206,7 @@ function ServerEnd({
     const kinds: readonly ControlKind[] =
         server.kind === 'link'
             ? ['open']
-            : [...(row.canShowOutput ? (['output'] as const) : []), ...CONTROLS[server.status]];
+            : [...(row.canShowOutput && handlers.output ? (['output'] as const) : []), ...CONTROLS[server.status]];
 
     return (
         <>

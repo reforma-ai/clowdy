@@ -76,7 +76,7 @@ export function ConversationHeader({
             : openRun(root, project, ui, target.runId));
 
     return (
-        <header className={styles.root}>
+        <header className={styles.root} data-conversation-header="">
             <ContentColumn className={styles.header}>
                 <div className={styles.line}>
                     <div ref={pathRef} className={styles.path}>

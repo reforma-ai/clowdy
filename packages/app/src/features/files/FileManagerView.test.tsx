@@ -16,6 +16,10 @@ vi.mock('use-resize-observer', () => ({
     default: () => ({ ref: () => undefined, width: box.width, height: box.height }),
 }));
 
+vi.mock('../../../../components/src/SplitView/useBoxWidth', () => ({
+    useBoxWidth: () => [() => undefined, box.width],
+}));
+
 let container: HTMLDivElement;
 let root: Root;
 let manager: FileManager;
@@ -914,3 +918,98 @@ describe('a scope with several roots, each under a gray label', () => {
 
 /** A root with nothing in it, under a name nothing has. */
 const KIRO_EMPTY = () => ({ id: 'empty', label: 'Empty', root: 'nowhere/at/all' });
+
+describe('on a phone', () => {
+    const tree = () => container.querySelector('aside')!;
+    const inFront = (element: Element) => element.closest('[inert]') === null;
+    const toggle = () => container.querySelector<HTMLButtonElement>('button[aria-label="File tree"]');
+    const editor = () => container.querySelector('.cm-content');
+
+    beforeEach(async () => {
+        vi.stubGlobal('matchMedia', () => ({
+            matches: true,
+            addEventListener: () => undefined,
+            removeEventListener: () => undefined,
+        }));
+        act(() => root.unmount());
+        root = createRoot(container);
+        manager.setViewOnly(true);
+    });
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('shows the tree first, the file once it is opened, and the tree again on its button', async () => {
+        const onSidebarToggle = vi.fn();
+
+        draw({ onSidebarToggle, sidebarOpen: false });
+        await settle();
+
+        expect(inFront(tree())).toBe(true);
+        expect(toggle()).toBeNull();
+
+        const row = [...container.querySelectorAll<HTMLElement>('[role="treeitem"]')].find(
+            element => element.textContent === 'a.ts'
+        )!;
+
+        act(() => row.click());
+        await settle();
+
+        expect(inFront(tree())).toBe(false);
+        expect(inFront(editor()!)).toBe(true);
+
+        act(() => toggle()!.click());
+        await settle();
+
+        expect(inFront(tree())).toBe(true);
+        expect(inFront(editor()!)).toBe(false);
+        expect(onSidebarToggle).not.toHaveBeenCalled();
+    });
+
+    it('shows a file that was opened before the view was drawn', async () => {
+        await manager.open('b.ts');
+        draw({ onSidebarToggle: () => undefined, sidebarOpen: true });
+        await settle();
+
+        expect(inFront(tree())).toBe(false);
+        expect(inFront(editor()!)).toBe(true);
+    });
+
+    it('comes back to the tree when the last file closes', async () => {
+        await manager.open('b.ts');
+        draw();
+        await settle();
+        act(() => manager.close('b.ts'));
+        await settle();
+
+        expect(inFront(tree())).toBe(true);
+    });
+
+    it('draws a file that is not a field to type in and can take the focus', async () => {
+        await manager.open('b.ts');
+        draw();
+        await settle();
+
+        expect(editor()!.getAttribute('contenteditable')).toBe('false');
+        expect(editor()!.getAttribute('tabindex')).toBe('0');
+
+        act(() => manager.setViewOnly(false));
+        await settle();
+
+        expect(editor()!.getAttribute('contenteditable')).toBe('true');
+    });
+
+    it('offers nothing that changes files in the menu of a row', async () => {
+        draw({ menuItems: () => [{ id: 'copy-path', label: 'Copy path', onAction: vi.fn() }] });
+        await settle();
+        await act(
+            async () =>
+                void container
+                    .querySelector('[role="treeitem"] [class*="row"]')!
+                    .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+        );
+
+        expect([...document.body.querySelectorAll('[role="menuitem"]')].map(item => item.textContent)).toEqual([
+            'Copy path',
+        ]);
+    });
+});

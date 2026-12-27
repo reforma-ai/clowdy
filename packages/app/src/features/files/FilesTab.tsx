@@ -1,8 +1,9 @@
 import { FileManagerView } from '@clowdy/file-manager/react';
 import * as m from '@clowdy/i18n/messages';
 import { Message } from '@clowdy/icons/14';
+import { useCompactScreen } from '@clowdy/lib/compactScreen';
 import { observer } from 'mobx-react-lite';
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 
 import { useCommands, useHotkeyScope } from '../../hotkeys';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
@@ -40,6 +41,7 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
     const ui = useProjectUi();
     const files = useFilesStore();
     const manager = files.managerOf(project.project.id, place, variant);
+    const viewOnly = useCompactScreen();
     const openCount = manager.tabs.documents.length;
     // The count at the previous render of this same manager. A different manager is another place, or Files against Docs.
     const seen = useRef({ manager, openCount });
@@ -58,9 +60,14 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
         place,
         programs: chosenPrograms(apps),
         git,
-        inTerminal: relative => void openInTerminal(root, project.id, place, relative),
+        inTerminal: root.ui.hasPanelTab('terminal')
+            ? relative => void openInTerminal(root, project.id, place, relative)
+            : undefined,
         inBrowser,
     });
+
+    // A phone reads the files and does not edit them. Before the paint, so an editor that takes the keyboard never shows there.
+    useLayoutEffect(() => manager.setViewOnly(viewOnly), [manager, viewOnly]);
 
     // The tree of every place follows the one choice of the window; a place that was not on show when it changed catches up here.
     useEffect(() => {
@@ -71,14 +78,15 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
     }, [manager, treeLayout.showHidden]);
 
     // Closing the last file, or the last document, shuts the panel the way the last shell does. Opening it again shows the empty editor; nothing is opened for the person.
+    // A phone goes back to the tree instead, which is the view a file is opened from there.
     // An empty manager that just came on show (another place, or the other of Files and Docs) is that view's own state, so the panel stays.
     useEffect(() => {
         const previous = seen.current;
 
         seen.current = { manager, openCount };
         if (previous.manager !== manager) return;
-        if (previous.openCount > 0 && openCount === 0 && closeWithLastTab.enabled) ui.closeSidePanel();
-    }, [manager, openCount, ui]);
+        if (previous.openCount > 0 && openCount === 0 && closeWithLastTab.enabled && !viewOnly) ui.closeSidePanel();
+    }, [manager, openCount, ui, viewOnly]);
 
     useHotkeyScope(FILES_SCOPE);
     useCommands(FILES_SCOPE, filesCommands({ toggleHidden: () => treeLayout.setShowHidden(!treeLayout.showHidden) }));

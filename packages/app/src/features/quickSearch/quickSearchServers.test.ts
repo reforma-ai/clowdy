@@ -40,7 +40,7 @@ function rowOf(overrides: Partial<ServerInfo>, rowOverrides: Partial<ServerRow> 
 }
 
 describe('the commands the palette searches', () => {
-    const root = { browserSettings: { enabled: false } } as unknown as RootStore;
+    const root = { ui: { hasPanelTab: () => false } } as unknown as RootStore;
     const place = { folder: { id: 'f1', name: 'app', path: '/app' } } as Place;
     const transport = { isLocal: true } as Transport;
     const projectId = 'p1' as ProjectId;

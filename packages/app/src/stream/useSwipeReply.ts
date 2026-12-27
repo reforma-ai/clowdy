@@ -198,6 +198,14 @@ export function useSwipeReply<T extends HTMLElement>({ enabled, onReply }: Swipe
             if (result.claim) event.preventDefault();
         };
 
+        // A second finger, wherever it is, makes the touch another gesture: a phone slides between its views with two.
+        const onTouchMove = (event: TouchEvent) => {
+            if (event.touches.length < 2 || !drag) return;
+
+            drag = undefined;
+            end(false);
+        };
+
         const onPointerEnd = (event: PointerEvent) => {
             if (event.pointerId !== drag?.pointerId) return;
 
@@ -233,6 +241,7 @@ export function useSwipeReply<T extends HTMLElement>({ enabled, onReply }: Swipe
         view.addEventListener('blur', blur);
         message.addEventListener('pointerdown', onPointerDown);
         message.addEventListener('pointermove', onPointerMove);
+        message.addEventListener('touchmove', onTouchMove, { passive: true });
         message.addEventListener('pointerup', onPointerEnd);
         message.addEventListener('pointercancel', onPointerEnd);
 
@@ -242,6 +251,7 @@ export function useSwipeReply<T extends HTMLElement>({ enabled, onReply }: Swipe
             view.removeEventListener('blur', blur);
             message.removeEventListener('pointerdown', onPointerDown);
             message.removeEventListener('pointermove', onPointerMove);
+            message.removeEventListener('touchmove', onTouchMove);
             message.removeEventListener('pointerup', onPointerEnd);
             message.removeEventListener('pointercancel', onPointerEnd);
             message.style.touchAction = touchAction;
