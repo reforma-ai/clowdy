@@ -1,0 +1,220 @@
+---
+- name: Require a login by SSH key before passwords are turned off
+  ansible.builtin.ping:
+  vars:
+    ansible_ssh_extra_args: >-
+      -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no -o ControlMaster=no -o ControlPath=none
+
+- name: Allow only SSH keys
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/10-clowdy.conf
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin prohibit-password
+    owner: root
+    group: root
+    mode: '0644'
+  register: clowdy_sshd
+
+- name: Check the SSH configuration
+  ansible.builtin.command: /usr/sbin/sshd -t
+  changed_when: false
+
+- name: Apply the SSH configuration
+  ansible.builtin.systemd_service:
+    name: ssh.service
+    state: reloaded
+  when: clowdy_sshd.changed
+
+- name: Trust the CrowdSec package key
+  ansible.builtin.get_url:
+    url: https://packagecloud.io/crowdsec/crowdsec/gpgkey
+    dest: /etc/apt/keyrings/crowdsec.asc
+    checksum: "sha256:{{ clowdy_crowdsec_key_sha256 }}"
+    owner: root
+    group: root
+    mode: '0644'
+
+# Debian 13 has CrowdSec 1.4, without allowlists. The repository may supply CrowdSec packages only.
+- name: Take only CrowdSec packages from its repository
+  ansible.builtin.copy:
+    dest: /etc/apt/preferences.d/crowdsec
+    content: |
+      Package: *
+      Pin: origin packagecloud.io
+      Pin-Priority: -1
+
+      Package: crowdsec crowdsec-firewall-bouncer-nftables
+      Pin: origin packagecloud.io
+      Pin-Priority: 1001
+
+      Package: crowdsec*
+      Pin: release o=Debian
+      Pin-Priority: -1
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Add the CrowdSec repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/crowdsec.list
+    content: |
+      deb [signed-by=/etc/apt/keyrings/crowdsec.asc] https://packagecloud.io/crowdsec/crowdsec/any any main
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Refresh the package lists
+  ansible.builtin.apt:
+    update_cache: true
+  changed_when: false
+
+- name: Create the access log for CrowdSec to follow
+  ansible.builtin.file:
+    path: "{{ clowdy_access_log }}"
+    state: touch
+    owner: caddy
+    group: caddy
+    mode: '0600'
+    access_time: preserve
+    modification_time: preserve
+
+# CrowdSec does not start without a log source, and the package starts it.
+- name: Create the folder for CrowdSec log sources
+  ansible.builtin.file:
+    path: /etc/crowdsec/acquis.d
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Install the CrowdSec log sources
+  ansible.builtin.template:
+    src: crowdsec/acquis.yaml.j2
+    dest: /etc/crowdsec/acquis.d/clowdy.yaml
+    owner: root
+    group: root
+    mode: '0644'
+  register: clowdy_crowdsec_sources
+
+# Nothing about visitors leaves the host. This also leaves out the shared blocklist: it lists VPN exits and cloud ranges, and
+# would cut off real users and the GitHub runners that deploy over SSH.
+- name: Keep CrowdSec local
+  ansible.builtin.debconf:
+    name: crowdsec
+    question: crowdsec/capi
+    vtype: boolean
+    value: 'false'
+
+- name: Install the firewall, CrowdSec and automatic security updates
+  ansible.builtin.apt:
+    name:
+      - crowdsec
+      - nftables
+      - ufw
+      - unattended-upgrades
+  environment:
+    # On its own the package sets up every service it finds. Its generic web rules would ban busy API clients.
+    CROWDSEC_SETUP_UNATTENDED_DISABLE: '1'
+
+- name: Turn on automatic security updates
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Read the ports SSH listens on
+  ansible.builtin.command: /usr/sbin/sshd -T
+  changed_when: false
+  register: clowdy_sshd_settings
+
+- name: Open SSH
+  community.general.ufw:
+    rule: allow
+    port: "{{ item | split | last }}"
+    proto: tcp
+  loop: "{{ clowdy_sshd_settings.stdout_lines | select('match', '^port ') | list }}"
+
+- name: Open the public site
+  community.general.ufw:
+    rule: allow
+    port: "{{ item.port }}"
+    proto: "{{ item.proto }}"
+  loop:
+    - { port: '80', proto: tcp }
+    - { port: '443', proto: tcp }
+    - { port: '443', proto: udp }
+
+- name: Close every other incoming port
+  community.general.ufw:
+    state: enabled
+    direction: incoming
+    policy: deny
+
+# These also create the folders for the rules below.
+- name: Install the SSH brute-force rules
+  ansible.builtin.command: "cscli {{ item.type }} install crowdsecurity/{{ item.name }}"
+  args:
+    creates: "/etc/crowdsec/{{ item.path }}"
+  loop:
+    - { type: collections, name: linux, path: collections/linux.yaml }
+    # Loopback and private addresses are never banned.
+    - { type: parsers, name: whitelists, path: parsers/s02-enrich/whitelists.yaml }
+  register: clowdy_crowdsec_sshd
+
+- name: Install the parser and rules for the proxy log
+  ansible.builtin.template:
+    src: "crowdsec/{{ item.src }}"
+    dest: "/etc/crowdsec/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: '0644'
+  loop:
+    - { src: parser.yaml.j2, dest: parsers/s01-parse/clowdy-caddy.yaml }
+    - { src: decoy.yaml.j2, dest: scenarios/clowdy-decoy.yaml }
+    - { src: flood.yaml.j2, dest: scenarios/clowdy-flood.yaml }
+    - { src: profiles.yaml.j2, dest: profiles.yaml.local }
+  register: clowdy_crowdsec_rules
+
+- name: Check the CrowdSec configuration
+  ansible.builtin.command: crowdsec -t -c /etc/crowdsec/config.yaml
+  changed_when: false
+
+- name: Start CrowdSec with the current rules
+  ansible.builtin.systemd_service:
+    name: crowdsec.service
+    enabled: true
+    state: >-
+      {{ 'restarted' if clowdy_crowdsec_sources.changed or clowdy_crowdsec_rules.changed or clowdy_crowdsec_sshd.changed
+      else 'started' }}
+
+- name: Read the addresses that are never banned
+  ansible.builtin.command: cscli allowlists list -o json
+  changed_when: false
+  register: clowdy_allowlists
+
+- name: Create the list of addresses that are never banned
+  ansible.builtin.command: cscli allowlists create clowdy-trusted --description "Set by clowdy_trusted_ips"
+  when: "'clowdy-trusted' not in clowdy_allowlists.stdout"
+
+- name: Never ban the trusted addresses
+  ansible.builtin.command:
+    argv: "{{ ['cscli', 'allowlists', 'add', 'clowdy-trusted'] + clowdy_trusted_ips }}"
+  when: clowdy_trusted_ips | default([]) | length > 0
+  changed_when: false
+
+# Installed after CrowdSec runs: the package registers itself with it.
+- name: Install the firewall side of the bans
+  ansible.builtin.apt:
+    name: crowdsec-firewall-bouncer-nftables
+
+- name: Start the firewall side of the bans
+  ansible.builtin.systemd_service:
+    name: crowdsec-firewall-bouncer.service
+    enabled: true
+    state: started
