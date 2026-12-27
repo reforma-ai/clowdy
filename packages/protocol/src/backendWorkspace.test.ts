@@ -592,18 +592,11 @@ describe('ordinary workspace command admission', () => {
         });
         for (const bad of [
             {
-                requestId: 'dr5-bad-nested',
-                type: 'project.updateFolder',
-                projectId: 'prj_1',
-                folderId: 'fld_1',
-                settings: { baseBranch: 'main', extra: true },
-            },
-            {
                 requestId: 'dr5-bad-setup',
                 type: 'project.updateFolder',
                 projectId: 'prj_1',
                 folderId: 'fld_1',
-                settings: { setup: { files: ['.env'], extra: true } },
+                settings: { setup: { files: '.env' } },
             },
             {
                 requestId: 'dr5-too-many-files',

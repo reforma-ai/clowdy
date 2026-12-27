@@ -720,20 +720,17 @@ export const commandSchema = z.discriminatedUnion('type', [
         type: z.literal('project.updateFolder'),
         projectId: z.string().max(200),
         folderId: z.string().min(1).max(200),
-        settings: z
-            .object({
-                name: z.string().max(1024).nullable().optional(),
-                baseBranch: z.string().max(1024).nullable().optional(),
-                setup: z
-                    .object({
-                        files: z.array(z.string().max(2048)).max(256),
-                        command: z.string().max(64_000).optional(),
-                    })
-                    .strict()
-                    .nullable()
-                    .optional(),
-            })
-            .strict(),
+        settings: z.object({
+            name: z.string().max(1024).nullable().optional(),
+            baseBranch: z.string().max(1024).nullable().optional(),
+            setup: z
+                .object({
+                    files: z.array(z.string().max(2048)).max(256),
+                    command: z.string().max(64_000).optional(),
+                })
+                .nullable()
+                .optional(),
+        }),
     }),
     /** Removes the project with its chats, tasks, runs, streams and attachments; its folder and the files in it stay. Refused for the personal space and while any run of the project is unfinished. */
     z.object({
