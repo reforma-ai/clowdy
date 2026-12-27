@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    realpathSync,
+    rmSync,
+    statSync,
+    writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -226,6 +235,10 @@ describe('update through the CLI`s own updater', () => {
         expect(text).toContain('omit=none');
         expect(text).toContain('tuning=none');
         expect(text).toContain('saved=yes');
+        // Not the shared temporary folder, where another user of a server could leave settings for it.
+        const neutral = join(s.dir, 'data', 'neutral');
+        expect(text).toContain(`cwd=${realpathSync(neutral)}\n`);
+        expect(statSync(neutral).mode & 0o777).toBe(0o700);
         s.maintenance.stop();
     });
 
@@ -507,7 +520,10 @@ esac
     test('a check that fails or is not understood leaves the release unknown, and an override path is not asked', async () => {
         const s = setup('cursor');
         fakeCursor(s.bin);
-        const probe = (id: string) => s.registry.probeTarget(id);
+        const probe = async (id: string) => {
+            const target = await s.registry.probeTarget(id);
+            return target && { ...target, cwd: s.dir };
+        };
         const info = { ...(await s.registry.list())[0]!, canUpdate: true, updateCommand: 'cursor-agent update' };
         const checks = (provider: Provider, fetcher?: typeof fetch) => {
             let wake: () => void = () => {};
@@ -560,7 +576,7 @@ esac
     test('runCheck gives up on a program that says nothing', async () => {
         const s = setup('cursor');
         fakeCursor(s.bin);
-        const target = (await s.registry.probeTarget('cursor'))!;
+        const target = { ...(await s.registry.probeTarget('cursor'))!, cwd: s.dir };
         const provider = {
             ...s.provider,
             updater: { args: ['update'], check: { args: ['--version'], read: readCursorAbout } },

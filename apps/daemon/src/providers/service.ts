@@ -1,8 +1,9 @@
-import { homedir, tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 
 import { PROVIDERS } from './builtin';
 import { LoginSessions, SignInError, signInArgs } from './login';
 import { Maintenance } from './maintenance';
+import { neutralDir } from './neutralDir';
 import { ReleaseChecks } from './releases';
 
 import type { AgentInfo, AgentSignIn, AgentUsage } from '@clowdy/protocol';
@@ -106,7 +107,7 @@ export class ProvidersService {
                 void this.readNow(id).then(() => this.announce());
             },
             now: this.now,
-            cwd: options.cwd ?? tmpdir(),
+            cwd: options.cwd ?? neutralDir(options.dataDir),
             timeoutMs: options.loginTimeoutMs,
             headless: this.headless,
         });
@@ -331,7 +332,7 @@ export class ProvidersService {
         return (
             target && {
                 ...target,
-                cwd: this.options.cwd ?? tmpdir(),
+                cwd: this.options.cwd ?? neutralDir(this.options.dataDir),
                 fetch: this.options.fetch ?? fetch,
                 now: this.now,
                 platform: this.options.platform ?? process.platform,

@@ -66,6 +66,7 @@ import { inheritedEnv } from './process/env';
 import { announceAgentsChanged, announceModelsChanged } from './providers/announce';
 import { TextGeneration } from './providers/generate';
 import { ModelCatalog } from './providers/models';
+import { neutralDir } from './providers/neutralDir';
 import { PullRequestDescriptions } from './providers/prDescription';
 import { ProvidersService } from './providers/service';
 import { type ArchiveRetentionOptions, ArchiveRetentionService } from './retention';
@@ -312,6 +313,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 registry: agents,
                 providers: agents.providerDeclarations(),
                 db: store.db,
+                cwd: neutralDir(config.dataDir),
                 onChanged: id => announceModelsChanged(store, id),
             });
         const providers =

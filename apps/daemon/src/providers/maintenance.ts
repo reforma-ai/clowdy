@@ -10,7 +10,6 @@ import {
     rmSync,
     writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { parseVersion } from '../engine/acp/discovery';
@@ -18,6 +17,7 @@ import { buildAgentEnv } from '../engine/acp/env';
 import { killTree } from '../process/kill';
 import { windowsPowerShell } from '../process/powershell';
 import { wingetInstall } from '../process/winget';
+import { neutralDir } from './neutralDir';
 import {
     chooseNode,
     highestMinNode,
@@ -42,6 +42,7 @@ import type { AgentInfo, AgentMaintenance, AgentNode, AgentNodeJob, TerminalInfo
 import type { AgentRegistry } from '../engine/acp/registry';
 import type { RunOptions, RunResult } from '../process/run';
 import type { Provider } from './types';
+import type { UpdaterTarget } from './updater';
 
 /** What an update of the person's own copy came to stays on its card this long, then the card is quiet again. */
 const KEEP_DONE_MS = 10 * 60_000;
@@ -189,12 +190,13 @@ export class Maintenance {
      * itself) with the variables they saved for the agent, but not the ones a run of the agent starts with: an adapter's package runner leaves optional packages out
      * (`npm_config_omit`), which would give an npm-installed client no binary. `undefined` where Clowdy does not update the copy (see `updatesItself`).
      */
-    async updaterTarget(id: string): Promise<{ program: string; env: Record<string, string> } | undefined> {
+    async updaterTarget(id: string): Promise<UpdaterTarget | undefined> {
         const provider = this.providers.get(id);
         const info = (await this.registry.list()).find(candidate => candidate.id === id);
         if (!info?.path || !this.updatesItself(info, provider)) return undefined;
         return {
             program: info.path,
+            cwd: neutralDir(this.dataDir),
             env: buildAgentEnv({
                 daemonEnv: process.env,
                 path: await this.registry.pathFor(id),
@@ -466,7 +468,7 @@ export class Maintenance {
         const path = await this.registry.systemPath();
         const env = buildAgentEnv({ daemonEnv: process.env, path, scrub: [SECRET_NAMES] });
         const result = await this.terminalRunner(id)!(plan.program, plan.args, {
-            cwd: tmpdir(),
+            cwd: neutralDir(this.dataDir),
             env,
             timeoutMs: 5 * 60_000,
             signal: this.stopper.signal,
@@ -784,7 +786,7 @@ export class Maintenance {
             this.globalPackage(provider)!,
         ];
         const result = await runner(npm, args, {
-            cwd: tmpdir(),
+            cwd: neutralDir(this.dataDir),
             env,
             timeoutMs: 5 * 60_000,
             signal: this.stopper.signal,
