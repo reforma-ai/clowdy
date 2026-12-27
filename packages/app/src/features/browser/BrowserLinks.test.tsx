@@ -10,9 +10,10 @@ import { overrideTransport } from '../../daemon/testing';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { Backends } from '../backends/backendsStore';
 import { fixtureBackends } from '../backends/fixtureBackends';
+import { SidePanel } from '../sidePanel/SidePanel';
 import { BrowserLinks } from './BrowserLinks';
 
-import type { BackendMachineView, Project, RootSnapshot } from '@clowdy/protocol';
+import type { BackendMachineView, HostedBrowserReply, Project, RootSnapshot } from '@clowdy/protocol';
 import type { BackendConnection, BackendsBridge, BackendWorkspaceBinding } from '../../bridge/backends';
 
 const store = vi.hoisted(() => ({ current: undefined as unknown }));
@@ -38,6 +39,7 @@ it('tells the browser which space the window shows, when it starts and each time
         selectedProjectId: 'prj_a' as string | undefined,
         hasActivePlace: true,
         browserSettings: { enabled: true },
+        panelPlaceBinding: () => ({ isLocal: true, status: 'connected' }),
         ui: { forProject: () => ({ chatId: null, openSidePanelTab: () => undefined }) },
     });
     const command = vi.fn(async () => ({ tabs: [], selectedId: null as string | null }));
@@ -81,6 +83,7 @@ async function mount({ enabled, compactPreview }: { enabled: boolean; compactPre
             return panel;
         },
         browserSettings: { enabled },
+        panelPlaceBinding: () => ({ isLocal: true, status: 'connected' }),
         ui: { forProject: () => ({ chatId: 'cht_1', openSidePanelTab, ...panel }) },
     });
     const handlers: {
@@ -274,9 +277,11 @@ describe('BrowserLinks with a second device', () => {
             spaceLinks: [{ projectId: 'prj_remote', backendId: 'backend_team', spaceId: 'space_site' }],
             cursor: 1,
         };
+        const hostedBrowser = vi.fn(async (): Promise<HostedBrowserReply> => ({}));
         const remoteTransport = overrideTransport(new FixtureTransport({ data: remoteData }), {
             isLocal: false,
             getRootSnapshot: async () => remoteSnapshot,
+            hostedBrowser,
         });
         const connection: BackendConnection = {
             id: 'team',
@@ -321,11 +326,11 @@ describe('BrowserLinks with a second device', () => {
             }),
             createEnrolledTransport: () => remoteTransport,
         });
-        return { root, backends, bridge };
+        return { root, backends, bridge, hostedBrowser };
     }
 
     async function setupDeviceSpace(opts: { withLocalProject: boolean; online?: boolean }) {
-        const { root, backends, bridge } = makeRemoteRoot(opts);
+        const { root, backends, bridge, hostedBrowser } = makeRemoteRoot(opts);
         const started = backends.start(bridge);
         await started.loaded;
         await backends.refreshDirectory(backends.connectionOf('team')!);
@@ -369,16 +374,16 @@ describe('BrowserLinks with a second device', () => {
             );
             runInAction(() => root.ui.forProject(uiProject.id).openChat('cht_remote_1'));
         }
-        return { root, uiProjectId: uiProject.id };
+        return { root, uiProjectId: uiProject.id, hostedBrowser };
     }
 
     it.each([
         ['with a local project', true],
         ['without a local project', false],
     ])(
-        'connects space, link destinations, links, active chat, control reveal and reopen shortcut (%s)',
+        'delivers a built-in link to the selected hosted Browser and ignores native shortcuts (%s)',
         async (_label, withLocalProject) => {
-            const { root, uiProjectId } = await setupDeviceSpace({ withLocalProject });
+            const { root, uiProjectId, hostedBrowser } = await setupDeviceSpace({ withLocalProject });
             const handlers: {
                 link?: (url: string) => void;
                 control?: (chatId: string) => void;
@@ -411,22 +416,34 @@ describe('BrowserLinks with a second device', () => {
             const container = document.createElement('div');
             document.body.append(container);
             const tree = createRoot(container);
-            try {
-                await act(async () =>
+            const draw = (showPanel: boolean) =>
+                act(async () =>
                     tree.render(
                         <RootStoreProvider value={root}>
                             <BrowserLinks />
+                            {showPanel && <SidePanel expanded={false} animateOnMount={false} />}
                         </RootStoreProvider>
                     )
                 );
+            try {
+                await draw(false);
                 expect(command).toHaveBeenCalledWith({ type: 'space', space: uiProjectId });
                 expect(setLinkDestinations).toHaveBeenLastCalledWith({ web: 'system', local: 'clowdy' });
                 expect(setActiveChat).toHaveBeenLastCalledWith('cht_remote_1');
 
-                handlers.link!('https://example.com/docs');
+                const url = 'http://localhost:5173/docs';
+                handlers.link!(url);
                 expect(open).not.toHaveBeenCalled();
                 expect(root.ui.forProject(uiProjectId).sidePanelTab).toBe('browser');
-                expect(command).toHaveBeenCalledWith({ type: 'new', url: 'https://example.com/docs' });
+                expect(command).not.toHaveBeenCalledWith({ type: 'new', url });
+                await draw(true);
+                await vi.waitFor(() =>
+                    expect(hostedBrowser).toHaveBeenCalledWith(
+                        'prj_remote',
+                        { action: 'open', sessionId: expect.any(String), url },
+                        expect.any(AbortSignal)
+                    )
+                );
 
                 runInAction(() => root.ui.forProject(uiProjectId).closeSidePanel());
                 handlers.control!('cht_remote_1');
@@ -436,7 +453,7 @@ describe('BrowserLinks with a second device', () => {
                 await act(async () => {
                     handlers.shortcut!({ space: uiProjectId, tabId: 't-1', action: 'reopen', time: Date.now() });
                 });
-                expect(command).toHaveBeenLastCalledWith({ type: 'reopen', space: uiProjectId });
+                expect(command).not.toHaveBeenCalledWith({ type: 'reopen', space: uiProjectId });
             } finally {
                 await act(async () => tree.unmount());
                 container.remove();
@@ -481,7 +498,8 @@ describe('BrowserLinks with a second device', () => {
             expect(setLinkDestinations).toHaveBeenLastCalledWith({ web: 'system', local: 'system' });
             expect(setActiveChat).toHaveBeenLastCalledWith(null);
             handlers.link!('https://example.com/offline');
-            expect(open).toHaveBeenCalledWith('https://example.com/offline', '_blank', 'noopener');
+            expect(open).not.toHaveBeenCalled();
+            expect(command).not.toHaveBeenCalledWith({ type: 'new', url: 'https://example.com/offline' });
         } finally {
             await act(async () => tree.unmount());
             container.remove();

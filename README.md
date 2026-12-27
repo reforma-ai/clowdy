@@ -184,6 +184,7 @@ Clowdy brings the developer tools and the conversation together:
 - **Syntax highlighting:** Edit files and review diffs with support for Bash, YAML, SCSS, Python, Go, Rust, SQL and dozens of other languages.
 - **Ask:** Open a separate side conversation or ask about selected text. Dock it or let it float without interrupting your main chat.
 - **Browser and computer use (alpha):** Browse alongside the agent, watch the floating live preview, test responsive layouts and annotate elements or regions with screenshots. Background use of tabs the agent already controls while you switch Spaces is awaiting integration. Agents using Clowdy tools can also interact with supported local macOS apps, subject to permissions and platform limits. Manage app approvals in Computer Use settings.
+- **Device browser (opt-in preview, awaiting integration):** Open a page in the existing Browser panel and interact with Chromium running on the selected Linux device. The page reaches that device's `localhost` and uses its network. See [Linux server setup](apps/daemon/server/README.md#device-browser-preview).
 - **Preview servers:** Start project commands and development servers, then open their configured URLs. Chat Markdown renders Mermaid diagrams.
 - **Voice dictation:** Speak your prompt with live offline transcription and microphone selection.
 

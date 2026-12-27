@@ -3,10 +3,12 @@ import * as m from '@clowdy/i18n/messages';
 import { compareStructural, reaction } from 'mobx';
 import { useEffect } from 'react';
 
+import { externalBrowserUrl } from '../../bridge/browser';
 import { SYSTEM_LINK_DESTINATIONS } from '../../bridge/linkDestinations';
 import { newChatFromShell } from '../../shell/shellCommands';
 import { useRootStore } from '../../stores';
 import { browserPreference } from './browserPreference';
+import { keepHostedBrowserLinkFor, openHostedBrowserLink } from './hostedBrowserLinks';
 
 export function BrowserLinks() {
     const root = useRootStore();
@@ -24,6 +26,21 @@ export function BrowserLinks() {
         );
         let scopeChangedAt = 0;
         let interactedAt = 0;
+        const stopHosted = reaction(
+            () => {
+                const uiProjectId = root.selectedProjectId;
+                if (!uiProjectId || !root.browserSettings.enabled) return undefined;
+                const binding = root.panelPlaceBinding(uiProjectId);
+                return binding && !binding.isLocal && binding.status === 'connected'
+                    ? { uiProjectId, daemonId: binding.daemonId, nativeProjectId: binding.project.id }
+                    : undefined;
+            },
+            target => {
+                scopeChangedAt = Date.now();
+                keepHostedBrowserLinkFor(target);
+            },
+            { equals: compareStructural }
+        );
         const interaction = () => {
             interactedAt = Date.now();
         };
@@ -49,12 +66,29 @@ export function BrowserLinks() {
         );
         const off = browser.onOpenLink(url => {
             // A link that was on its way when the browser was turned off goes to the system browser, as main now sends the rest.
-            if (!root.browserSettings.enabled || !root.hasActivePlace) {
+            const projectId = root.selectedProjectId;
+            if (!root.browserSettings.enabled || !projectId) {
                 window.open(url, '_blank', 'noopener');
                 return;
             }
-            const projectId = root.selectedProjectId;
-            if (!projectId) return;
+            const binding = root.panelPlaceBinding(projectId);
+            if (!root.hasActivePlace || binding?.status !== 'connected') {
+                toast.error({ message: m.desktop_conversation_couldn_t_open_the_link() });
+                return;
+            }
+            if (!binding.isLocal) {
+                const address = externalBrowserUrl(url);
+                if (!address) {
+                    toast.error({ message: m.desktop_conversation_couldn_t_open_the_link() });
+                    return;
+                }
+                openHostedBrowserLink(
+                    { uiProjectId: projectId, daemonId: binding.daemonId, nativeProjectId: binding.project.id },
+                    address
+                );
+                root.ui.forProject(projectId).openSidePanelTab('browser');
+                return;
+            }
             root.ui.forProject(projectId).openSidePanelTab('browser');
             void browser
                 .command({ type: 'new', url })
@@ -66,6 +100,7 @@ export function BrowserLinks() {
                 root.browserSettings.enabled &&
                 root.showsProjectScreen &&
                 root.hasActivePlace &&
+                root.panelPlaceBinding(request.space)?.isLocal === true &&
                 (request.action === 'newChat' ||
                     (root.selectedProjectUi?.sidePanelOpen === true &&
                         root.selectedProjectUi.sidePanelTab === 'browser')) &&
@@ -100,6 +135,8 @@ export function BrowserLinks() {
         return () => {
             stop();
             stopSpace();
+            stopHosted();
+            keepHostedBrowserLinkFor();
             document.removeEventListener('pointerdown', interaction, true);
             document.removeEventListener('keydown', interaction, true);
             stopChat();

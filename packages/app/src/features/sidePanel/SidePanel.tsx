@@ -19,6 +19,7 @@ import { SideChatsView } from '../sideChats/SideChatsView';
 import { sideChatsOf } from '../sideChats/sideChatsStore';
 import { useCloseTarget } from './closeTarget';
 import { SIDE_PANEL_TAB_LABELS } from './commands';
+import { panelPlace, placeKey } from './currentPlace';
 import { panelPlaceTarget } from './infoSelection';
 import styles from './SidePanel.module.css';
 import { useSidePanel } from './useSidePanel';
@@ -32,6 +33,7 @@ const TasksTab = lazy(() => import('../tasks').then(({ Screen }) => ({ default: 
 // And for the changes: the diff view and the editor's languages come with it.
 const ChangesTab = lazy(() => import('../changes/ChangesTab'));
 const BrowserTab = lazy(() => import('../browser/BrowserTab'));
+const HostedBrowserPage = lazy(() => import('../browser/HostedBrowserPage'));
 
 /**
  * The column at the right of the window, beside the page, as a second sidebar: a paper plate on the window's chrome that shows the tab that is chosen, which the
@@ -179,7 +181,21 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
                     {chosen === 'browser' &&
                         withPlace(
                             <Suspense fallback={<PanelLoadingState />}>
-                                <BrowserTab key={activeProject?.id ?? ui.projectId} />
+                                {!binding ? (
+                                    <PanelEmptyState label={m.desktop_connections_couldn_t_open_a_browser_tab()} />
+                                ) : binding.isLocal ? (
+                                    <BrowserTab key={activeProject?.id ?? ui.projectId} />
+                                ) : (
+                                    <HostedBrowserPage
+                                        key={JSON.stringify([
+                                            binding.daemonId,
+                                            binding.project.id,
+                                            activeProject && placeKey(panelPlace(activeProject, ui)),
+                                        ])}
+                                        transport={binding.transport}
+                                        projectId={binding.project.id}
+                                    />
+                                )}
                             </Suspense>
                         )}
                     {chosen === 'sideChats' &&
