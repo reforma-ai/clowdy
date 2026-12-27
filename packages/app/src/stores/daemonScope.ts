@@ -27,22 +27,22 @@ export function daemonAgentsState(root: RootStore, transport: Transport) {
 
 /** Reads the model list store for `transport`. */
 export function daemonModels(root: RootStore, transport: Transport) {
-    return root.sessionForTransport(transport)?.models ?? root.modelsFor({ transport });
+    return root.modelsFor({ transport });
 }
 
 /** Reads the GitHub setup store for `transport`. */
 export function daemonGitHub(root: RootStore, transport: Transport) {
-    return root.sessionForTransport(transport)?.github ?? root.githubFor(transport);
+    return root.githubFor(transport);
 }
 
 /** Reads the GitLab setup store for `transport`. */
 export function daemonGitLab(root: RootStore, transport: Transport) {
-    return root.sessionForTransport(transport)?.gitlab ?? root.gitlabFor(transport);
+    return root.gitlabFor(transport);
 }
 
 /** Reads the project list for `transport`. */
 export function daemonProjects(root: RootStore, transport: Transport) {
-    return root.sessionForTransport(transport)?.projects ?? root.projectsFor(transport);
+    return root.projectsFor(transport);
 }
 
 /** The worktree default of this device, never another device's setting. */

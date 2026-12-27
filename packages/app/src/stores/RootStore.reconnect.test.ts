@@ -10,7 +10,7 @@ import { keyOf } from '../features/backends/sharedSpaceDirectory';
 import { mockBackends, ok, TEAM_BACKEND } from '../features/backends/testing';
 import { BANNER_DELAY_MS, ENROLLED_OFFLINE_STALE_MS, RootStore, WAKE_DEBOUNCE_MS } from './RootStore';
 
-import type { ClowdyEvent, WorkerBackendLink } from '@clowdy/protocol';
+import type { BackendFolder, ClowdyEvent, WorkerBackendLink } from '@clowdy/protocol';
 import type { BackendResponse } from '../bridge/backends';
 import type { FeedStatus, Transport } from '../daemon/transport';
 import type { KeyValueStorage } from './storage';
@@ -248,11 +248,24 @@ describe('RootStore device recovery', () => {
                 return remoteBase.getAgents();
             },
         });
+        const publishedFolders: BackendFolder[] = [];
         const backends = new Backends();
         const bridge = mockBackends([TEAM_BACKEND], {
             'GET /v1/spaces': ok([{ id: 'spc_1', name: 'clowdy', teamId: 'team_1', createdAt: 1 }]),
             'GET /v1/organizations': ok([{ id: 'team_1', name: 'Personal', shortId: 'personal', personal: true }]),
             'GET /v1/invitations/mine': ok([]),
+            'GET /v1/spaces/spc_1/folders': () => ok([...publishedFolders]),
+            'POST /v1/spaces/spc_1/folders': request => {
+                const body = request.body as { name: string; gitUrl?: string };
+                const folder = {
+                    id: `folder_${body.name}`,
+                    spaceId: 'spc_1',
+                    name: body.name,
+                    git: body.gitUrl ? { url: body.gitUrl } : null,
+                };
+                publishedFolders.push(folder);
+                return ok(folder);
+            },
             'GET /v1/machines': ok([
                 {
                     id: 'mach_remote',
@@ -298,6 +311,7 @@ describe('RootStore device recovery', () => {
         await settle();
         return {
             root,
+            publishedFolders,
             peer,
             answerLinks: (links: WorkerBackendLink[]) => {
                 spaceLinks = links;
@@ -333,6 +347,67 @@ describe('RootStore device recovery', () => {
             },
         };
     }
+
+    it('applies permissions to every connected daemon even when this computer refuses the write', async () => {
+        const { root, remoteBase } = await setup({ desktop: true });
+        const original = root.transport.command.bind(root.transport);
+        const command = vi
+            .spyOn(root.transport, 'command')
+            .mockImplementation(async input =>
+                input.type === 'settings.setAutopilotProfiles'
+                    ? { ok: false, requestId: 'denied', error: { code: 'invalid', message: 'Denied' } }
+                    : original(input)
+            );
+        try {
+            const preferences = {
+                ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')),
+                permissions: 'accept-edits' as const,
+            };
+            expect(await root.applyAutopilotProfileToAll('safe', preferences)).toBe(false);
+            expect((await remoteBase.getRootSnapshot()).autopilotProfiles?.safe?.permissions).toBe('accept-edits');
+        } finally {
+            command.mockRestore();
+            root.dispose();
+        }
+    });
+
+    it('drops deleted project state when reopening a device after a failed full reload', async () => {
+        const { root, peer, remoteBase, feeds, failSnapshots } = await setup();
+        try {
+            const state = root.prepareProject(FIXTURE_EMPTY_PROJECT_ID)!;
+            await state.load();
+            expect(peer.states.has(FIXTURE_EMPTY_PROJECT_ID)).toBe(true);
+            failSnapshots(true);
+            feeds.at(-1)!('resync');
+            await settle();
+            expect(peer.phase).toBe('unreachable');
+            expect((await remoteBase.command({ type: 'project.delete', projectId: FIXTURE_EMPTY_PROJECT_ID })).ok).toBe(
+                true
+            );
+            failSnapshots(false);
+            await root.openEnrolledDaemon({
+                connectionId: TEAM_BACKEND.id,
+                machineId: 'mach_remote',
+                backendId: TEAM_BACKEND.backendId!,
+            });
+            expect(peer.states.has(FIXTURE_EMPTY_PROJECT_ID)).toBe(false);
+            expect(peer.phase).toBe('ready');
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('publishes folders discovered in a connected device session during background reconciliation', async () => {
+        const { root, publishedFolders } = await setup();
+        const stop = root.watchLinks();
+        try {
+            await settle();
+            expect(publishedFolders.map(folder => folder.name)).toContain('car-rental');
+        } finally {
+            stop();
+            root.dispose();
+        }
+    });
 
     it('offers this computer as an unlinked device for a Space set up only elsewhere', async () => {
         const { root } = await setup({ desktop: true });

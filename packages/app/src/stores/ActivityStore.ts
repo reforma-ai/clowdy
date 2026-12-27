@@ -67,7 +67,6 @@ interface ActivityContext {
     projectState: (projectId: ProjectId) => ProjectState | undefined;
     uiProjectId?: (projectId: ProjectId) => ProjectId;
     connected: (daemonId?: string) => boolean;
-    peerConnected?: () => boolean;
     isLocalDaemon?: (daemonId?: string) => boolean;
     isRemovedDevice?: (daemonId: string) => boolean;
     syncReadState?: (daemonId: string | undefined, projectId: ProjectId, update: ChatReadUpdate) => void;

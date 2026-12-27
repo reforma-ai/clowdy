@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { overrideTransport } from '../../daemon/testing';
 import {
     disableRemoteControl,
+    discardSpace,
     enableRemoteControl,
     linkProjectToBackend,
     pairThisComputer,
@@ -47,6 +50,29 @@ async function start(routes: Record<string, Answer> = {}, state: WorkerBackendSt
     await store.start(bridge, daemon.transport).loaded;
     await store.refreshWorker();
 }
+
+describe('discarding unused Spaces', () => {
+    it.each([true, false])('checks the owning device before removing a Space (linked: %s)', async linked => {
+        const spaces = new Set(['new_space']);
+        await start({
+            'DELETE /v1/spaces/new_space': () => {
+                spaces.delete('new_space');
+                return ok({ spaceId: 'new_space' });
+            },
+        });
+        const remote = overrideTransport(new FixtureTransport(), {
+            getRootSnapshot: async () => ({
+                projects: [],
+                cursor: 0,
+                spaceLinks: linked
+                    ? [{ projectId: 'remote_project', backendId: TEAM_BACKEND.backendId!, spaceId: 'new_space' }]
+                    : [],
+            }),
+        });
+        await discardSpace(store, { backendId: TEAM_BACKEND.backendId!, spaceId: 'new_space' }, remote, false);
+        expect(spaces.has('new_space')).toBe(linked);
+    });
+});
 
 describe('pairing this computer', () => {
     it('makes a code and redeems it with the connection address and certificate authority', async () => {

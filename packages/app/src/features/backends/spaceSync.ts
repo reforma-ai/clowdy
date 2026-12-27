@@ -88,7 +88,7 @@ function serializeSync(key: string, work: () => Promise<void>): Promise<void> {
 }
 
 /**
- * Keeps `space_folders` on a project's linked backend aligned with the local Space's folders and `origin` git URLs.
+ * Keeps `space_folders` on a project's linked backend aligned with its device's folders and `origin` git URLs.
  * Never throws; intended for Space creation, folder add/remove, and background reconciliation.
  */
 export function syncLocalSpaceFolders({
@@ -205,7 +205,7 @@ export function syncLocalSpaceFolders({
 
             if (changed) refreshSource?.();
         } catch {
-            // Backends offline or missing folder routes must never break local Space operations.
+            // Backends offline or missing folder routes must never break device Space operations.
         }
     });
 }

@@ -375,18 +375,32 @@ async function makeSpace(
 export async function discardSpace(
     store: Backends,
     { backendId, spaceId }: { backendId: string; spaceId: string },
-    uncertainTransport?: Transport
+    transport?: Transport,
+    uncertain = false
 ): Promise<void> {
     const connection = store.connectionOfBackend(backendId);
     if (!connection) return;
 
-    await store.refreshWorker().catch(() => undefined);
-    if (!store.workerFailed && isLinkedHere(store, backendId, spaceId)) return;
+    let linksKnown = false;
+    try {
+        if (transport) {
+            const snapshot = await transport.getRootSnapshot();
+            const links = snapshot.spaceLinks ?? (await transport.getBackendWorker()).links;
+            if (links.some(link => link.backendId === backendId && link.spaceId === spaceId)) return;
+            linksKnown = true;
+        } else {
+            await store.refreshWorker();
+            linksKnown = !store.workerFailed;
+            if (linksKnown && isLinkedHere(store, backendId, spaceId)) return;
+        }
+    } catch {
+        // An unavailable device may already own the Space; keep it until its links can be read.
+    }
 
     // While the links cannot be read the project may be there, so the Space is only remembered: the next try finds out.
     const deleted =
-        !uncertainTransport &&
-        !store.workerFailed &&
+        !uncertain &&
+        linksKnown &&
         (await store.request(connection.id, 'DELETE', `/v1/spaces/${encodeURIComponent(spaceId)}`).then(
             () => true,
             () => false
@@ -395,7 +409,7 @@ export async function discardSpace(
 
     const spaces = unusedSpaces.get(store) ?? new Map<string, { spaceId: string; transport?: Transport }>();
     unusedSpaces.set(store, spaces);
-    spaces.set(accountKey(connection), { spaceId, transport: uncertainTransport });
+    spaces.set(accountKey(connection), { spaceId, transport });
 }
 
 /** Reads current admin-level teams for a connected backend directly from the server. */
