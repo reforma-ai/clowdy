@@ -5,6 +5,7 @@ import { Folder, Version, WorktreeFolder } from '@clowdy/icons/14';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { useWorkspaceBinding } from '../../stores/WorkspaceBinding';
 import { type OpenTarget, OpenWithMenu, useFolderGit, useFolderRepair } from '../openWith';
 import { useIsFolderGone } from '../spaceFolders/useFolderSetupState';
 import { worktreeMenuExtras } from '../worktrees/worktreeMenuExtras';
@@ -12,6 +13,7 @@ import { ChipTrigger } from './ChipTrigger';
 import { MoveChatWorktreeItem } from './MoveChatWorktreeItem';
 import { openNewChatIn } from './openNewChat';
 import { PlaceTooltip } from './PlaceTooltip';
+import { worktreeKey, worktreeNameScope } from './worktreeCards';
 
 import type { Chat, ChatWorkspace, ProjectFolder } from '@clowdy/protocol';
 
@@ -22,16 +24,27 @@ export interface ChatFolderProps {
     missing: boolean;
     /** The worktree the chat works in, if it does. */
     workspace?: ChatWorkspace;
+    /** Git's canonical path for this worktree, when available. */
+    worktreePath?: string;
     chat?: Chat;
     /** Whether to show the folder alongside the workspace. */
     showFolder?: boolean;
 }
 
 /** The current place of an existing chat, with path actions and guarded worktree management. */
-export function ChatFolder({ name, folder, missing, workspace, chat, showFolder = true }: ChatFolderProps) {
+export function ChatFolder({
+    name,
+    folder,
+    missing,
+    workspace,
+    worktreePath,
+    chat,
+    showFolder = true,
+}: ChatFolderProps) {
     const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
+    const binding = useWorkspaceBinding();
     const secondaryReady = root.secondaryDataReady;
     const git = useFolderGit(project.id, folder.id, workspace, secondaryReady);
     const transport = usePlaceTransport();
@@ -39,11 +52,19 @@ export function ChatFolder({ name, folder, missing, workspace, chat, showFolder 
     const gone = missing || isFolderGone || git?.gone === true;
     const path = workspace?.path ?? folder.path;
     const repair = useFolderRepair(folder, gone && workspace === undefined);
+    const daemonId = binding?.daemonId ?? root.resolveDaemonId({ projectId: project.id });
+    const nameScope = worktreeNameScope(project.id, daemonId, binding?.isLocal === false ? binding.space : undefined);
+    const worktreeName = workspace
+        ? root.ui.worktreeNames.find(nameScope, [
+              worktreeKey(workspace.folderId, workspace.path),
+              ...(worktreePath ? [worktreeKey(workspace.folderId, worktreePath)] : []),
+          ])?.name
+        : undefined;
     const branch = git?.branch;
-    const place = branch ?? (workspace ? m.desktop_conversation_worktree() : undefined);
+    const place = worktreeName ?? branch ?? (workspace ? m.desktop_conversation_worktree() : undefined);
     // A non-git folder still needs a name when it is the project's only folder.
     const detail = branch ? (git?.detached ? `detached at ${branch}` : `branch ${branch}`) : undefined;
-    const ariaLabel = `Current place: ${[showFolder || !place ? name : undefined, workspace ? m.desktop_conversation_worktree() : undefined, detail].filter(Boolean).join(', ')}`;
+    const ariaLabel = `Current place: ${[showFolder || !place ? name : undefined, workspace ? m.desktop_conversation_worktree() : undefined, worktreeName, detail].filter(Boolean).join(', ')}`;
     const note = gone
         ? workspace
             ? m.desktop_conversation_this_worktree_no_longer_exists()
@@ -51,7 +72,15 @@ export function ChatFolder({ name, folder, missing, workspace, chat, showFolder 
               ? m.desktop_space_folders_not_cloned()
               : m.desktop_conversation_this_folder_no_longer_exists()
         : undefined;
-    const tooltip = <PlaceTooltip path={path} worktree={!!workspace} note={note} detached={git?.detached} />;
+    const tooltip = (
+        <PlaceTooltip
+            path={path}
+            worktree={!!workspace}
+            note={note}
+            detached={git?.detached}
+            branch={worktreeName ? branch : undefined}
+        />
+    );
     const icon = workspace ? (
         <WorktreeFolder aria-hidden="true" />
     ) : branch ? (

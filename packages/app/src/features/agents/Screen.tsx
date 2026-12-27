@@ -25,6 +25,7 @@ import { spaceFolderConnection, spaceFolderSetupConnection } from '../spaceFolde
 import { SpacePlacementState } from '../spaceFolders/SpacePlacementState';
 import { AgentList } from './AgentList';
 import { chatFolder, draftTarget, orchestratorOf, resolveSelection, visibleChats } from './agentTree';
+import { ChatDevice } from './ChatDevice';
 import { ChatFolder } from './ChatFolder';
 import { CheckoutOverview } from './CheckoutOverview';
 import { DraftChat } from './DraftChat';
@@ -159,6 +160,12 @@ export function Screen() {
     // The sidebar names the folder when its chats are grouped by folder.
     const where =
         chat && activeProject ? chatFolder(activeProject.chats, activeProject.project.folders, chat.id) : undefined;
+    const chatWorkspace = chat?.workspace;
+    const worktreePath = chatWorkspace
+        ? activeSidebarWorktrees
+              ?.find(group => group.folderId === chatWorkspace.folderId)
+              ?.worktrees.find(tree => tree.workspaceId === chatWorkspace.id)?.path
+        : undefined;
 
     // An agent may have pushed, opened a pull request, or switched its worktree without using the panel.
     // Refresh the affected folders once when a turn finishes, even if its chat was not the selected one.
@@ -763,16 +770,22 @@ export function Screen() {
                             key={chat.id}
                             chat={chat}
                             controls={
-                                where && (
-                                    <ChatFolder
-                                        name={where.name}
-                                        folder={where.folder}
-                                        missing={activeMissing.has(where.folder.id)}
-                                        workspace={chat.workspace}
-                                        chat={chat}
-                                        showFolder={!ui.groupByFolder}
-                                    />
-                                )
+                                <>
+                                    {activeBinding?.isLocal === false && (
+                                        <ChatDevice daemonId={activeBinding.daemonId} />
+                                    )}
+                                    {where && (
+                                        <ChatFolder
+                                            name={where.name}
+                                            folder={where.folder}
+                                            missing={activeMissing.has(where.folder.id)}
+                                            workspace={chatWorkspace}
+                                            worktreePath={worktreePath}
+                                            chat={chat}
+                                            showFolder={!ui.groupByFolder}
+                                        />
+                                    )}
+                                </>
                             }
                         />
                     )

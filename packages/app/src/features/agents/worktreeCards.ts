@@ -1,11 +1,22 @@
 import { folderNames } from '@clowdy/protocol';
 
+import { parseEnrolledDaemonId } from '../../bridge/daemons';
 import { folderById } from './agentTree';
 
 import type { Chat, ChatWorkspace, FolderWorktrees, ProjectFolder, ProjectInfo, WorktreeInfo } from '@clowdy/protocol';
 import type { DaemonEntryStatus } from '../../daemon/registry';
 import type { Transport } from '../../daemon/transport';
 import type { ProjectState } from '../../stores/ProjectState';
+
+/** Names follow the same Space and device even if an enrolled daemon reconnects through another connection. */
+export function worktreeNameScope(
+    projectId: string,
+    daemonId: string | undefined,
+    space?: { backendId: string; spaceId: string }
+): string {
+    const machineId = daemonId && (parseEnrolledDaemonId(daemonId)?.machineId ?? daemonId);
+    return JSON.stringify(space ? [space.backendId, space.spaceId, machineId] : [projectId, daemonId]);
+}
 
 /** A path-based key survives a workspace record being created for an external worktree. */
 export function worktreeKey(folderId: string, path: string): string {

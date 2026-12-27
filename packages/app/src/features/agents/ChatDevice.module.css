@@ -1,0 +1,21 @@
+.device {
+    flex-shrink: 0;
+    max-width: min(100%, 10rem);
+    padding-inline: var(--spacing-8);
+}
+
+@container chat-controls (width < 24rem) {
+    .device {
+        max-width: 32cqi;
+    }
+}
+
+@container chat-controls (width < 17rem) {
+    .name {
+        display: none;
+    }
+
+    .device {
+        gap: 0;
+    }
+}

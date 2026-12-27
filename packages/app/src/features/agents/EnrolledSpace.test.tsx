@@ -301,6 +301,17 @@ describe('Enrolled machines in one Space', () => {
         expect(root.panelPlaceBinding(FIXTURE_PROJECT_ID)?.project.id).toBe('prj_remote');
         expect(root.projectUi('prj_remote')).toBe(ui);
 
+        await act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Screen />
+                </RootStoreProvider>
+            );
+        });
+        expect(named(container, '[role="img"]', m.desktop_runs_on_name({ name: 'Build box' }))?.textContent).toBe(
+            'Build box'
+        );
+
         // Fails closed when enrolled peer is revoked or goes offline — never falls back to local.
         root.applyWorkspaceStatus({ daemonId: 'enrolled:team:machine_build', status: 'revoked' });
         const revokedBinding = root.activePlaceBinding(FIXTURE_PROJECT_ID);

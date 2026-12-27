@@ -61,6 +61,13 @@
     color: var(--color-secondary-muted-text);
 }
 
+@container chat-controls (width < 26rem) {
+    .value,
+    .chevron {
+        display: none;
+    }
+}
+
 .popover {
     max-width: min(calc(100vw - var(--spacing-16)), 23rem);
 }

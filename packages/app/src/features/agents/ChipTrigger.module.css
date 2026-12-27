@@ -6,6 +6,16 @@
     max-width: min(100%, 24rem);
 }
 
+.trigger:not(:first-child) {
+    padding-inline-start: var(--spacing-6);
+}
+
+.trigger[data-device] {
+    flex-shrink: 0;
+    max-width: min(100%, 10rem);
+    padding-inline-end: var(--spacing-6);
+}
+
 .trigger[data-detail] {
     max-width: min(100%, 28rem);
 }
@@ -45,7 +55,7 @@
     opacity: 0.25;
 }
 
-/* The dim words around the label: the lead stays whole, and the trail is what gives way, since a label with a trail after it is read whole (`.whole`), and it may also be cut at a length of its own. */
+/* The dim words around the label: the lead stays whole and the trail gives way first. */
 .lead {
     flex-shrink: 0;
     margin-inline-end: calc(-1 * var(--spacing-2));
@@ -57,7 +67,32 @@
     max-width: 9rem;
 }
 
-/* A label with a trail after it is read whole: the trail is what is cut. */
-.whole {
+.label:has(~ .trail) {
     flex-shrink: 0;
+}
+
+@container chat-controls (width < 24rem) {
+    .trail {
+        display: none;
+    }
+
+    .trigger[data-device='remote'] {
+        max-width: 32cqi;
+    }
+
+    .trigger[data-device='remote'] .chevron {
+        display: none;
+    }
+}
+
+@container chat-controls (width < 22rem) {
+    .trigger[data-device='local'] :is(.label, .chevron) {
+        display: none;
+    }
+}
+
+@container chat-controls (width < 19rem) {
+    .trigger[data-device='remote'] :is(.label, .chevron) {
+        display: none;
+    }
 }

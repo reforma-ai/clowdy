@@ -7,6 +7,7 @@ import * as m from '@clowdy/i18n/messages';
 import { ChevronRight } from '@clowdy/icons/8';
 import { GitFolder, Settings, WorktreeFolder } from '@clowdy/icons/14';
 import { capitalize } from '@clowdy/lib';
+import { observer } from 'mobx-react-lite';
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
 import { OverlayTriggerStateContext, PopoverContext, type PressEvent } from 'react-aria-components';
 
@@ -43,20 +44,21 @@ import type { BranchListing } from '../changes/branchChoices';
 import type { FolderRepository } from './useFolderRepository';
 
 /** A chosen worktree remains visible while its repository data is unavailable. */
-function WorkspaceLabel({ worktree, branch }: { worktree: string; branch?: string }) {
+function WorkspaceLabel({ worktree, branch, name }: { worktree: string; branch?: string; name?: string }) {
+    const detail = [name, branch && branchWords(branch, false)].filter(Boolean).join(', ');
     return (
-        <Tooltip content={<PlaceTooltip path={worktree} worktree />}>
+        <Tooltip content={<PlaceTooltip path={worktree} worktree branch={branch} />}>
             <div
                 role="img"
                 className={styles.label}
                 aria-label={
-                    branch
-                        ? m.desktop_where_worktree_branch({ name: branch })
+                    detail
+                        ? m.desktop_where_it_runs_worktree_detail({ detail })
                         : m.desktop_conversation_where_it_runs_worktree()
                 }
             >
                 <WorktreeFolder aria-hidden="true" />
-                <Text truncate>{branch ?? m.desktop_conversation_worktree()}</Text>
+                <Text truncate>{name ?? branch ?? m.desktop_conversation_worktree()}</Text>
             </div>
         </Tooltip>
     );
@@ -143,6 +145,7 @@ interface FolderChoices {
     folders: readonly ProjectFolder[];
     selectedFolderId: FolderId;
     missing: ReadonlySet<FolderId>;
+    worktreeName: (path: string, aliases: readonly string[]) => string | undefined;
 }
 
 interface WorkspaceChipProps extends FolderChoices {
@@ -184,7 +187,7 @@ interface WorkspaceChipProps extends FolderChoices {
  * check: the row that is on is the one the menu highlights. `Worktree settings…` ends the menu behind a separator: it shuts the menu and opens the settings of this folder (`onManage`), and chooses
  * nothing. The list of branches is drawn inside the menu's popover, as its child, so that focus moving into it does not shut the menu; picking a branch chooses a new worktree from it and shuts both.
  */
-function WorkspaceChip({
+const WorkspaceChip = observer(function WorkspaceChip({
     git,
     worktreeStart,
     folderHead,
@@ -195,6 +198,7 @@ function WorkspaceChip({
     chats,
     worktreeOrder,
     sidebarCards,
+    worktreeName,
     sidebarGrouped,
     draftWorktrees,
     showUnusedWorktrees,
@@ -248,8 +252,18 @@ function WorkspaceChip({
     const worktrees = pickableWorktrees(git);
     // Match the sidebar: visible cards first, then the saved card order, with Git order as the fallback.
     const rank = new Map(worktreeOrder.map((key, index) => [key, index]));
-    const cardOf = (worktree: GitWorktree) =>
-        sidebarCards.find(card => card.folder.id === selectedFolderId && samePath(card.path, worktree.path));
+    const cardOf = (worktree: { path: string }) => {
+        const key = sidebarWorktreeKey(selectedFolderId, worktree.path);
+        return sidebarCards.find(
+            card =>
+                card.folder.id === selectedFolderId &&
+                (samePath(card.path, worktree.path) || card.orderAliases?.includes(key))
+        );
+    };
+    const nameOf = (worktree: { path: string }) => {
+        const card = cardOf(worktree);
+        return worktreeName(card?.path ?? worktree.path, card?.orderAliases ?? []);
+    };
     const visible = (worktree: GitWorktree) =>
         sidebarGrouped &&
         (showUnusedWorktrees ||
@@ -264,19 +278,32 @@ function WorkspaceChip({
     const orderedWorktrees = [...worktrees].sort(
         (a, b) => Number(visible(b)) - Number(visible(a)) || rankOf(a) - rankOf(b)
     );
-    const worktreeItem = (worktree: GitWorktree) => (
-        <MenuItem
-            key={worktree.path}
-            id={worktreeKey(worktree.path)}
-            shouldCloseOnSelect
-            stacked
-            data-align="center"
-            data-worktree=""
-            icon={<WorktreeFolder aria-hidden="true" />}
-            text={worktreeLabel(worktree)}
-            description={usersLine(chatsUsing(chats.values(), worktree.path))}
-        />
-    );
+    const worktreeItem = (worktree: GitWorktree) => {
+        const branch = worktreeLabel(worktree);
+        const name = nameOf(worktree);
+        const named = Boolean(name && name !== branch);
+        const users = chatsUsing(chats.values(), worktree.path);
+        return (
+            <MenuItem
+                key={worktree.path}
+                id={worktreeKey(worktree.path)}
+                shouldCloseOnSelect
+                stacked
+                data-align="center"
+                data-worktree=""
+                icon={<WorktreeFolder aria-hidden="true" />}
+                text={name ?? branch}
+                description={named ? branch : usersLine(users)}
+                endAffix={
+                    named && users.length > 0 ? (
+                        <Text color="secondary" truncate>
+                            {m.desktop_workspace_chat_count({ count: users.length })}
+                        </Text>
+                    ) : undefined
+                }
+            />
+        );
+    };
     const known =
         choice?.mode === 'existing'
             ? (worktrees.find(worktree => samePath(worktree.path, choice.path)) ??
@@ -295,6 +322,8 @@ function WorkspaceChip({
     const detached = folderHead?.detached ?? git.detached;
     const defaultBase = worktreeStart === 'checkout' && !detached ? (branch ?? git.defaultBranch) : git.defaultBranch;
     const base = choice?.mode === 'new' ? (choice.base ?? defaultBase) : defaultBase;
+    const chosenName = choice?.mode === 'existing' ? nameOf(chosen ?? { path: choice.path }) : undefined;
+    const chosenRef = chosen ? worktreeLabel(chosen) : undefined;
     const canMakeOne = loading || defaultBase !== undefined;
     const selected = choice?.mode === 'new' ? 'new' : chosen ? worktreeKey(chosen.path) : 'checkout';
     // The base at the end of the row is pressed, and so is the row under it: react-aria's row takes the release of a press that began on the base as its own and acts. The row's
@@ -336,8 +365,8 @@ function WorkspaceChip({
     const path =
         choice?.mode === 'existing' ? choice.path : folders.find(folder => folder.id === selectedFolderId)?.path;
     const placeTooltip = path
-        ? (worktree: boolean, note?: string, detached?: boolean) => (
-              <PlaceTooltip path={path} worktree={worktree} note={note} detached={detached} />
+        ? (worktree: boolean, note?: string, detached?: boolean, branch?: string) => (
+              <PlaceTooltip path={path} worktree={worktree} note={note} detached={detached} branch={branch} />
           )
         : undefined;
     const trigger =
@@ -347,24 +376,29 @@ function WorkspaceChip({
                       return m.desktop_conversation_worktree();
                   },
                   trail: base === undefined ? undefined : m.desktop_from_base({ base }),
+                  tooltip: base === undefined ? undefined : m.desktop_from_base({ base }),
                   ariaLabel: m.desktop_where_it_runs_new_worktree_detail({
                       detail: base === undefined ? '' : ` ${m.desktop_from_base({ base })}`,
                   }),
               }
             : choice?.mode === 'existing'
               ? {
-                    label: chosen ? worktreeLabel(chosen) : m.desktop_conversation_worktree(),
-                    ariaLabel: chosen
-                        ? m.desktop_where_it_runs_worktree_detail({
-                              detail: chosen.branch
-                                  ? m.desktop_branch_name({ name: chosen.branch })
-                                  : worktreeLabel(chosen),
-                          })
-                        : m.desktop_conversation_where_it_runs_worktree(),
+                    label: chosenName ?? chosenRef ?? m.desktop_conversation_worktree(),
+                    ariaLabel:
+                        chosen || chosenName
+                            ? m.desktop_where_it_runs_worktree_detail({
+                                  detail: [chosenName, chosen?.branch ? branchWords(chosen.branch, false) : chosenRef]
+                                      .filter(Boolean)
+                                      .join(', '),
+                              })
+                            : m.desktop_conversation_where_it_runs_worktree(),
                     tooltip: placeTooltip?.(
                         true,
                         undefined,
-                        Boolean(chosen && 'head' in chosen && chosen.head && !chosen.branch)
+                        Boolean(chosen && 'head' in chosen && chosen.head && !chosen.branch),
+                        chosenName
+                            ? (chosen?.branch ?? (chosen && 'head' in chosen ? chosen.head : undefined))
+                            : undefined
                     ),
                 }
               : picked !== undefined
@@ -610,7 +644,7 @@ function WorkspaceChip({
             </MenuTrigger>
         </>
     );
-}
+});
 
 /**
  * The branch at the end of a row of the menu (the base of a new worktree, the branch of the main worktree), a press target of its own: it opens the list of branches at the menu's side and leaves
@@ -683,7 +717,7 @@ export interface WorkspaceChipsProps extends FolderChoices {
  * a new worktree and the ref it starts from, or an existing worktree and its branch, and opens the menu to change it. Only a folder that is a repository offers a worktree; a
  * folder with missing Git offers setup where available. Other failed reads show their reason on hover. The lists come from `useFolderRepository`.
  */
-export function WorkspaceChips({
+export const WorkspaceChips = observer(function WorkspaceChips({
     worktreeStart,
     folderHead,
     workspaceHead,
@@ -693,6 +727,7 @@ export function WorkspaceChips({
     chats,
     worktreeOrder,
     sidebarCards,
+    worktreeName,
     sidebarGrouped,
     draftWorktrees,
     showUnusedWorktrees,
@@ -745,6 +780,7 @@ export function WorkspaceChips({
                 chats={chats}
                 worktreeOrder={worktreeOrder}
                 sidebarCards={sidebarCards}
+                worktreeName={worktreeName}
                 sidebarGrouped={sidebarGrouped}
                 draftWorktrees={draftWorktrees}
                 showUnusedWorktrees={showUnusedWorktrees}
@@ -774,7 +810,11 @@ export function WorkspaceChips({
         );
     }
 
-    if (choice?.mode === 'existing') return <WorkspaceLabel worktree={choice.path} branch={workspaceRow?.branch} />;
+    if (choice?.mode === 'existing') {
+        const card = sidebarCards.find(card => card.folder.id === selectedFolderId && samePath(card.path, choice.path));
+        const name = worktreeName(choice.path, card?.orderAliases ?? []);
+        return <WorkspaceLabel worktree={choice.path} branch={workspaceRow?.branch} name={name} />;
+    }
 
     const why = whyUnread(repository);
 
@@ -798,4 +838,4 @@ export function WorkspaceChips({
             {m.desktop_git_unavailable()}
         </Button>
     );
-}
+});

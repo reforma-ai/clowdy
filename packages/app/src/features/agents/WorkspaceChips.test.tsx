@@ -1383,8 +1383,20 @@ describe('the first message', () => {
 
     it('makes a chat in the existing worktree that was picked, sharing the worktree with the chats that have it', async () => {
         const before = new Set(store.selectedProject!.chats.keys());
+        await draw(() => {
+            store.ui.worktreeNames.save(
+                JSON.stringify([FIXTURE_PROJECT_ID, store.daemons.primaryId]),
+                [worktreeKey('fld_car_rental', WORKTREE)],
+                'Dev'
+            );
+        });
 
-        await chooseWorktree('clowdy/ab12cd34');
+        await openWorktrees();
+        const named = worktreeRow('Dev');
+        expect(named.textContent).toContain('clowdy/ab12cd34');
+        await press(named);
+        await settle();
+        expect(chip()?.textContent).toBe('Dev');
         await send('Fix the price');
 
         expect(made(before)[0]?.workspace).toMatchObject({ path: WORKTREE, ready: true, branch: 'clowdy/ab12cd34' });
