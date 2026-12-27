@@ -8,7 +8,7 @@ import { shownRunStatus } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { use, useState } from 'react';
 
-import { WORK_PLAN_STATUS_VIEW, workPlanProgress } from '../../shared';
+import { WORK_PLAN_STATUS_VIEW, WorkStepNumber, workPlanProgress } from '../../shared';
 import { PriorityMark } from '../tasks/taskPriority';
 import { ComposerBanner, ComposerBannerHeader, ComposerBannerList } from './ComposerBanner';
 import styles from './ComposerBanner.module.css';
@@ -94,7 +94,9 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
                         className={styles.staticStep}
                         textValue={title}
                         aria-label={`${title}, ${statusLabel}`}
+                        align={description ? 'start' : undefined}
                         stacked={Boolean(description)}
+                        icon={<WorkStepNumber number={index + 1} />}
                         description={
                             description ? (
                                 <Text slot="description" variant="xs" color="secondary" truncate title={description}>

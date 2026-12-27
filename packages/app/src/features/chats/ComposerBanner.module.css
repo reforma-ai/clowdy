@@ -162,6 +162,7 @@
 }
 
 .staticStep {
+    --clowdy-listbox-item-start-gap: var(--spacing-8);
     cursor: default;
 }
 
