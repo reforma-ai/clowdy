@@ -498,7 +498,7 @@
     align-items: center;
     min-width: 0;
     min-height: var(--spacing-40);
-    padding: 0 var(--spacing-6);
+    padding: 0 var(--spacing-4);
     cursor: pointer;
     user-select: none;
     transition: color var(--transition-duration-fast);
@@ -517,7 +517,7 @@
     display: flex;
     flex: 1;
     align-items: center;
-    gap: var(--spacing-6);
+    gap: var(--spacing-xs);
     min-width: 0;
 }
 

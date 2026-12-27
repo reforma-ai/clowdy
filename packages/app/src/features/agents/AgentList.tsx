@@ -2092,7 +2092,7 @@ export function AgentList({
                                         <span className={styles.deviceLabel}>
                                             <span className={styles.deviceFold}>
                                                 <span className={styles.deviceIcon}>
-                                                    <DeviceIcon daemonId={device.daemonId} size={12} />
+                                                    <DeviceIcon daemonId={device.daemonId} />
                                                 </span>
                                                 <button
                                                     type="button"
