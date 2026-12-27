@@ -9,6 +9,7 @@ import { resolveBrowserElement, visiblePoint } from './browserElement';
 import { BrowserFrameInventory } from './browserFrameInventory';
 import { INPUT_ACK_TIMEOUT_MS, inputAcknowledgement, keyEvent } from './browserInput';
 import { navigateBrowser } from './browserNavigation';
+import { observeBrowserPage } from './browserPageObservation';
 import { captureBrowserScreenshot } from './browserScreenshot';
 import { SELECT_TEXT_FUNCTION } from './browserSelectText';
 import { BrowserSnapshot } from './browserSnapshot';
@@ -1104,21 +1105,17 @@ export class BrowserAgent {
                     break;
                 }
                 case 'observe': {
-                    const text = await lease.snapshot.observe(
-                        (method, params, session) => contents.debugger.sendCommand(method, params, session),
-                        contents.getTitle(),
-                        contents.getURL(),
-                        action.mode,
-                        action.full
+                    return await observeBrowserPage(
+                        lease.snapshot,
+                        {
+                            send: (method, params, session) => contents.debugger.sendCommand(method, params, session),
+                            getTitle: () => contents.getTitle(),
+                            getURL: () => contents.getURL(),
+                            getUserAt: () => lease.userAt,
+                        },
+                        action,
+                        () => this.#check(lease, epoch)
                     );
-                    this.#check(lease, epoch);
-                    return {
-                        url: contents.getURL(),
-                        title: contents.getTitle(),
-                        generation: lease.snapshot.generation,
-                        text,
-                        ...(lease.userAt && { userActiveMs: Date.now() - lease.userAt }),
-                    };
                 }
                 case 'find': {
                     const text = lease.snapshot.find(action);

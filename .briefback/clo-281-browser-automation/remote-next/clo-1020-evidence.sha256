@@ -1,0 +1,8 @@
+90ad96a41d83152b0cffe511b54b87f34f21f8e1528d2b59093725d43a215cfd  apps/desktop/src/main/browser/browserAgent.ts
+aada532a6f54a0a069b5267a62237373d9d1cf0b38e520f9477d088e3111b9ad  apps/desktop/src/main/browser/browserPageObservation.ts
+b952e1f9c451840fa3aa16eae289518272bf86d3f1394f80667e5057d27ec06d  apps/desktop/src/main/browser/browserPageObservation.test.ts
+ec3c110a50665e9e59499a3346cfa8d5413a0e6e567da5f5ef76dc910ac92194  apps/desktop/src/main/browser/browserSnapshot.ts
+5819334543685f3cd09e510e4738c1ecd3ac5575c30beb9783117a3a8817220e  .briefback/clo-281-browser-automation/remote-next/clo-1020-fixture/run.ts
+8c94cdb724f10cb8bc89ae21fb4bba07c53b836da505f939f477400545199d8e  .briefback/clo-281-browser-automation/remote-next/clo-1020-fixture/electron.cjs
+6b389b721550667d6137ab8310bdf420092c9be64d61d74490b4a71d6081a1e7  .briefback/clo-281-browser-automation/remote-next/clo-1020-fixture/chromium.cjs
+6079e5b52130caf5dc7b1cf30c6003d8b068e06c16951a16e52bd534036f4822  .briefback/clo-281-browser-automation/remote-next/clo-1020-fixture/page.cjs
