@@ -136,6 +136,22 @@ test('saves the auto-sync choice and reads it back over the interactive socket',
     expect(await client.answer('read')).toMatchObject({ type: 'response', status: 200, body: { enabled: false } });
 });
 
+test('serves browser setup reads and install validation on the interactive socket', async () => {
+    const client = await ready();
+    const path = ROUTES.hostedBrowserSetup;
+    const setup = await h.fetch(path);
+    expect(setup.status).toBe(200);
+    client.send({ type: 'request', id: 'read-setup', lane: 'interactive', method: 'GET', path });
+    // A body verifies POST reaches the installer handler without touching system packages.
+    client.send({ type: 'request', id: 'start-setup', lane: 'interactive', method: 'POST', path, body: {} });
+    expect(await client.answer('read-setup')).toMatchObject({
+        type: 'response',
+        status: 200,
+        body: await setup.json(),
+    });
+    expect(await client.answer('start-setup')).toMatchObject({ type: 'response', status: 400 });
+});
+
 test('runs a route that lifts the idle timeout of its HTTP connection', async () => {
     const folder = openFolder(h, { 'a.txt': 'needle' });
     const client = await ready();
