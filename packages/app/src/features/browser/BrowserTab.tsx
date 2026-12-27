@@ -48,6 +48,7 @@ interface Draft {
     key: number;
     selectedId: string | null;
     control: string | undefined;
+    tabIds: readonly string[];
 }
 
 export default function BrowserTab() {
@@ -66,7 +67,7 @@ export default function BrowserTab() {
     const addressInput = useRef<HTMLInputElement>(null);
     const selectAddressOnFocus = useRef(false);
     const warnedAboutRestore = useRef(false);
-    const seenTabCount = useRef(0);
+    const seen = useRef({ tabCount: 0, drafting: false });
     const draftKeys = useRef(0);
     // The latest `startDraft`, for the shortcut that reaches the panel from a page.
     const startDraftRef = useRef<() => void>(() => undefined);
@@ -82,11 +83,32 @@ export default function BrowserTab() {
     useLayoutEffect(() => {
         selectedViewport.current = viewport;
     }, [viewport]);
-    const draftHolds =
+    const draftMatchesSelection =
         draft !== null && draft.selectedId === state.selectedId && draft.control === selected?.control?.phase;
+    const draftFallback =
+        draft !== null &&
+        !draftMatchesSelection &&
+        draft.selectedId !== null &&
+        !state.tabs.some(tab => tab.id === draft.selectedId) &&
+        state.selectedId !== null &&
+        draft.tabIds.includes(state.selectedId);
+    const draftHolds = draftMatchesSelection || draftFallback;
+    const draftTabsChanged =
+        draft !== null &&
+        (draft.tabIds.length !== state.tabs.length || draft.tabIds.some((id, index) => state.tabs[index]?.id !== id));
 
-    // A draft that no longer holds is gone for good: choosing the same tab again later does not bring it back.
-    if (draft && !draftHolds) setDraft(null);
+    if (draft && (draftFallback || (draftMatchesSelection && draftTabsChanged))) {
+        // Closing the previously selected tab shifts selection to a neighbor rather than choosing or opening another tab, so the draft stays open on the new selection.
+        setDraft({
+            ...draft,
+            selectedId: state.selectedId,
+            control: selected?.control?.phase,
+            tabIds: state.tabs.map(tab => tab.id),
+        });
+    } else if (draft && !draftHolds) {
+        // A draft that no longer holds is gone for good: choosing the same tab again later does not bring it back.
+        setDraft(null);
+    }
 
     // With no tabs at all the panel is on its new tab page, as it is on a draft: nothing is opened until an address is entered. Before the first state is read nothing is known.
     const drafting = initialized && (tabCount === 0 || draftHolds);
@@ -210,13 +232,14 @@ export default function BrowserTab() {
             void bridge.command({ type: 'bounds', bounds: null });
         };
     }, [bridge]);
-    // Closing the last tab shuts the panel, as closing the last file does in Files. Opening the panel again starts with a new tab. A browser that had no tabs when it came on show is left alone.
+    // Closing the last tab shuts the panel, as closing the last file does in Files. Opening the panel again starts with a new tab. A browser that had no tabs when it came on show or still has an open new-tab draft is left alone.
     useEffect(() => {
-        const previous = seenTabCount.current;
+        const previous = seen.current;
 
-        seenTabCount.current = tabCount;
-        if (previous > 0 && tabCount === 0 && closeWithLastTab.enabled) projectUi.closeSidePanel();
-    }, [tabCount, projectUi]);
+        seen.current = { tabCount, drafting };
+        if (previous.tabCount > 0 && !previous.drafting && tabCount === 0 && closeWithLastTab.enabled)
+            projectUi.closeSidePanel();
+    }, [tabCount, drafting, projectUi]);
     useEffect(() => {
         if (!ui.settingsOpen && welcomeOpen && !shouldOfferBrowserImport()) setWelcomeOpen(false);
     }, [ui.settingsOpen, welcomeOpen]);
@@ -280,7 +303,12 @@ export default function BrowserTab() {
     // [+] and Cmd+T: the address bar is put in front of the new tab page, empty and ready for the address.
     const startDraft = () => {
         if (!drafting) {
-            setDraft({ key: ++draftKeys.current, selectedId: state.selectedId, control: selected?.control?.phase });
+            setDraft({
+                key: ++draftKeys.current,
+                selectedId: state.selectedId,
+                control: selected?.control?.phase,
+                tabIds: state.tabs.map(tab => tab.id),
+            });
             setValue('');
         }
 
