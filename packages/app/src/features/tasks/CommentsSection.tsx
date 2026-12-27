@@ -28,7 +28,7 @@ import { MAX_COMMENTS, useTaskComments } from './useTaskComments';
 import { useTaskEvents } from './useTaskEvents';
 
 import type { ChatId, Run, Task, TaskComment, TaskId } from '@clowdy/protocol';
-import type { TaskChatActivityOptions } from '../backends/taskChatActivity';
+import type { DeviceChatResolver } from './sharedChatResolvers';
 
 export interface CommentsSectionProps {
     taskId: TaskId;
@@ -42,11 +42,9 @@ export interface CommentsSectionProps {
     onOpenRun: (runId: string) => void;
     /** Opens a task a comment names by its key. */
     onOpenTask: (taskId: TaskId) => void;
-    /** Shared-Space resolvers for own local and enrolled remote agent chats. */
-    localChatOf?: TaskChatActivityOptions['localChatOf'];
-    remoteChatOf?: TaskChatActivityOptions['remoteChatOf'];
-    onOpenLocal?: (localChatId: string) => void;
-    onOpenRemote?: (machineId: string, chatId: string) => void;
+    /** Shared-Space resolver for own agent chats on any device of this Space. */
+    chatOf?: DeviceChatResolver;
+    onOpenDeviceChat?: (machineId: string, chatId: string) => void;
     /** The task is archived: its timeline is read only, with no composer and no Edit or Delete on comments. */
     isReadOnly?: boolean;
 }
@@ -113,10 +111,8 @@ export function CommentsSection({
     onOpenChat,
     onOpenRun,
     onOpenTask,
-    localChatOf,
-    remoteChatOf,
-    onOpenLocal,
-    onOpenRemote,
+    chatOf,
+    onOpenDeviceChat,
     isReadOnly = false,
 }: CommentsSectionProps) {
     const root = useRootStore();
@@ -183,10 +179,8 @@ export function CommentsSection({
                     taskCreator: project.backendExtras.get(taskId)?.createdBy,
                     onOpenChat,
                     onOpenRun,
-                    localChatOf,
-                    remoteChatOf,
-                    onOpenLocal,
-                    onOpenRemote,
+                    chatOf,
+                    onOpenDeviceChat,
                 };
 
                 const count =

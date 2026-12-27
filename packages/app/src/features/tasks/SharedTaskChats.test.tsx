@@ -3,12 +3,12 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
 
-import { localChatResolver } from '../backends/taskChatActivity';
 import { settle } from '../remote/testing';
 import { SharedTaskChats } from './SharedTaskChats';
 
 import type { BackendTaskChatActivity } from '@clowdy/protocol';
 import type { BackendTaskSource } from '../backends/taskSource';
+import type { DeviceChatResolver } from './sharedChatResolvers';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -64,7 +64,7 @@ describe('shared task chats', () => {
         }
     });
 
-    it('shows provider marks and opens chats available through the local or enrolled device', async () => {
+    it('shows provider marks and opens chats on any device through one machineId resolver', async () => {
         const own = (machineId: string): BackendTaskChatActivity => ({
             readable: false,
             visibility: 'private',
@@ -79,13 +79,11 @@ describe('shared task chats', () => {
             taskChats: vi.fn(async () => [own('machine_here'), own('machine_other')]),
             memberName: () => 'You',
         } as unknown as BackendTaskSource;
-        const onOpenLocal = vi.fn();
-        const onOpenRemote = vi.fn();
-        const localChatOf = localChatResolver(
-            'backend_here',
-            [{ backendId: 'backend_here', machineId: 'machine_here' }],
-            new Map([['chat_local', { title: 'Footer fix', engine: 'codex' }]])
-        );
+        const onOpenDeviceChat = vi.fn();
+        const localOnly: DeviceChatResolver = (machineId, chatId) =>
+            machineId === 'machine_here' && chatId === 'chat_local'
+                ? { title: 'Footer fix', engine: 'codex', canOpen: true }
+                : undefined;
         const container = document.createElement('div');
         document.body.append(container);
         const root = createRoot(container);
@@ -95,9 +93,8 @@ describe('shared task chats', () => {
                     <SharedTaskChats
                         taskId="tsk_1"
                         source={source}
-                        onOpenLocal={onOpenLocal}
-                        onOpenRemote={onOpenRemote}
-                        localChatOf={localChatOf}
+                        onOpenDeviceChat={onOpenDeviceChat}
+                        chatOf={localOnly}
                     />
                 )
             );
@@ -107,25 +104,25 @@ describe('shared task chats', () => {
             expect(rows[0].querySelector('svg[data-provider="codex"]')).not.toBeNull();
             expect(rows[1].textContent).toContain('Chat unavailable');
             await act(async () => rows[1].click());
-            expect(onOpenLocal).not.toHaveBeenCalled();
-            expect(onOpenRemote).not.toHaveBeenCalled();
+            expect(onOpenDeviceChat).not.toHaveBeenCalled();
             await act(async () => rows[0].click());
-            expect(onOpenLocal).toHaveBeenCalledWith('chat_local');
+            expect(onOpenDeviceChat).toHaveBeenCalledWith('machine_here', 'chat_local');
 
-            // Clicking an own chat on another enrolled machine opens via `onOpenRemote(machineId, chatId)`.
+            // Both devices resolve and open through the same resolver and handler.
+            const bothDevices: DeviceChatResolver = (machineId, chatId) => {
+                if (machineId === 'machine_here' && chatId === 'chat_local')
+                    return { title: 'Footer fix', engine: 'codex', canOpen: true };
+                if (machineId === 'machine_other' && chatId === 'chat_elsewhere')
+                    return { title: 'Studio chat', engine: 'claude', canOpen: true };
+                return undefined;
+            };
             await act(async () =>
                 root.render(
                     <SharedTaskChats
                         taskId="tsk_1"
                         source={source}
-                        onOpenLocal={onOpenLocal}
-                        onOpenRemote={onOpenRemote}
-                        localChatOf={localChatOf}
-                        remoteChatOf={machineId =>
-                            machineId === 'machine_other'
-                                ? { title: 'Studio chat', engine: 'claude', canOpen: true }
-                                : undefined
-                        }
+                        onOpenDeviceChat={onOpenDeviceChat}
+                        chatOf={bothDevices}
                     />
                 )
             );
@@ -134,7 +131,7 @@ describe('shared task chats', () => {
             expect(updatedRows[1].textContent).toContain('Studio chat');
             expect(updatedRows[1].querySelector('svg[data-provider="claude"]')).not.toBeNull();
             await act(async () => updatedRows[1].click());
-            expect(onOpenRemote).toHaveBeenCalledWith('machine_other', 'chat_elsewhere');
+            expect(onOpenDeviceChat).toHaveBeenCalledWith('machine_other', 'chat_elsewhere');
         } finally {
             act(() => root.unmount());
             container.remove();

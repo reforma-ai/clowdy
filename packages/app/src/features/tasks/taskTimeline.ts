@@ -17,8 +17,8 @@ import type {
     TaskEvent,
     TaskId,
 } from '@clowdy/protocol';
-import type { TaskChatActivityOptions } from '../backends/taskChatActivity';
 import type { BackendTaskSource } from '../backends/taskSource';
+import type { DeviceChatResolver } from './sharedChatResolvers';
 
 export interface TimelineAuthor {
     /** Display name for the author: You, member name, chat title, provider name, Agent on <machine>, or Agent. */
@@ -230,10 +230,8 @@ export interface TimelineAuthorContext {
     taskCreator?: BackendActor;
     onOpenChat?: (chatId: ChatId) => void;
     onOpenRun?: (runId: RunId) => void;
-    localChatOf?: TaskChatActivityOptions['localChatOf'];
-    remoteChatOf?: TaskChatActivityOptions['remoteChatOf'];
-    onOpenLocal?: (localChatId: string) => void;
-    onOpenRemote?: (machineId: string, chatId: string) => void;
+    chatOf?: DeviceChatResolver;
+    onOpenDeviceChat?: (machineId: string, chatId: string) => void;
 }
 
 function resolveBackendActor(
@@ -257,28 +255,16 @@ function resolveBackendActor(
     const fallbackName = source.actorLabel(backendActor);
 
     if (backendActor.chatId) {
-        const own = ctx.localChatOf?.(backendActor.machineId, backendActor.chatId);
-        if (own) {
-            const name = own.title.trim() || fallbackName;
+        const resolved = ctx.chatOf?.(backendActor.machineId, backendActor.chatId);
+        if (resolved && (resolved.title || resolved.canOpen)) {
+            const name = resolved.title?.trim() || fallbackName;
             return {
                 kind: 'agent',
                 name,
-                engine: own.engine,
-                onOpen: ctx.onOpenLocal ? () => ctx.onOpenLocal!(backendActor.chatId!) : undefined,
-                title: name,
-            };
-        }
-
-        const remote = ctx.remoteChatOf?.(backendActor.machineId, backendActor.chatId);
-        if (remote && (remote.title || remote.canOpen)) {
-            const name = remote.title?.trim() || fallbackName;
-            return {
-                kind: 'agent',
-                name,
-                engine: remote.engine,
+                engine: resolved.engine,
                 onOpen:
-                    remote.canOpen && ctx.onOpenRemote
-                        ? () => ctx.onOpenRemote!(backendActor.machineId, backendActor.chatId!)
+                    resolved.canOpen && ctx.onOpenDeviceChat
+                        ? () => ctx.onOpenDeviceChat!(backendActor.machineId, backendActor.chatId!)
                         : undefined,
                 title: name,
             };
