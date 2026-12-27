@@ -14,11 +14,9 @@
     min-height: 0;
 }
 
-/* Each section supplies its own horizontal inset. */
+/* Each section supplies its own horizontal inset and divider spacing. */
 .content {
-    --info-section-gap: var(--spacing-8);
-
-    padding-block: var(--info-section-gap) var(--spacing-lg);
+    padding-block: 0;
 }
 
 .footer {

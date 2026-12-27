@@ -16,11 +16,15 @@ export const INFO_PANEL_BLOCKS = [
 export type InfoPanelBlock = (typeof INFO_PANEL_BLOCKS)[number];
 /** All toggleable sections inside the Info panel, including the sticky Context usage footer. */
 export type InfoPanelSection = InfoPanelBlock | 'context';
+/** Collapsible groups inside the Info panel body. */
+export type InfoPanelGroupId = InfoPanelBlock | 'backgroundWork' | 'commits';
 
 export const INFO_PANEL_SECTIONS: readonly InfoPanelSection[] = [...INFO_PANEL_BLOCKS, 'context'];
+export const INFO_PANEL_GROUPS: readonly InfoPanelGroupId[] = [...INFO_PANEL_BLOCKS, 'backgroundWork', 'commits'];
 
 const ORDER_KEY = 'clowdy:info-panel-order';
 const VISIBLE_KEY = 'clowdy:info-panel-visible';
+const COLLAPSED_KEY = 'clowdy:info-panel-collapsed';
 
 function normalizedOrder(value: unknown): InfoPanelBlock[] {
     const order: InfoPanelBlock[] = [];
@@ -60,16 +64,43 @@ function normalizedVisibility(value: unknown): Record<InfoPanelSection, boolean>
     return result;
 }
 
-/** Visibility and section order preferences for the chat Info panel. */
+function defaultCollapsed(): Record<InfoPanelGroupId, boolean> {
+    return {
+        changes: false,
+        commands: false,
+        workProgress: false,
+        agents: false,
+        backgroundWork: false,
+        tasks: false,
+        commits: false,
+        changedFiles: false,
+        lastRun: false,
+    };
+}
+
+function normalizedCollapsed(value: unknown): Record<InfoPanelGroupId, boolean> {
+    const result = defaultCollapsed();
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+        const record = value as Record<string, unknown>;
+        for (const group of INFO_PANEL_GROUPS) {
+            if (typeof record[group] === 'boolean') result[group] = record[group];
+        }
+    }
+    return result;
+}
+
+/** Visibility, collapsed state, and section order preferences for the chat Info panel. */
 export class InfoPanelPreferences {
     order: InfoPanelBlock[];
     visible: Record<InfoPanelSection, boolean>;
+    collapsed: Record<InfoPanelGroupId, boolean>;
     readonly #storage: KeyValueStorage | undefined;
 
     constructor(storage?: KeyValueStorage) {
         this.#storage = storage;
         this.order = normalizedOrder(readStored(storage, ORDER_KEY));
         this.visible = normalizedVisibility(readStored(storage, VISIBLE_KEY));
+        this.collapsed = normalizedCollapsed(readStored(storage, COLLAPSED_KEY));
         makeAutoObservable(this);
     }
 
@@ -83,6 +114,20 @@ export class InfoPanelPreferences {
         writeStored(this.#storage, VISIBLE_KEY, this.visible);
     }
 
+    isCollapsed(group: InfoPanelGroupId): boolean {
+        return this.collapsed[group];
+    }
+
+    setCollapsed(group: InfoPanelGroupId, collapsed: boolean): void {
+        if (this.collapsed[group] === collapsed) return;
+        this.collapsed[group] = collapsed;
+        writeStored(this.#storage, COLLAPSED_KEY, this.collapsed);
+    }
+
+    toggleCollapsed(group: InfoPanelGroupId): void {
+        this.setCollapsed(group, !this.collapsed[group]);
+    }
+
     setOrder(order: readonly InfoPanelBlock[]): void {
         this.order = normalizedOrder(order);
         writeStored(this.#storage, ORDER_KEY, this.order);
@@ -91,8 +136,10 @@ export class InfoPanelPreferences {
     reset(): void {
         this.order = [...INFO_PANEL_BLOCKS];
         this.visible = defaultVisibility();
+        this.collapsed = defaultCollapsed();
         writeStored(this.#storage, ORDER_KEY, this.order);
         writeStored(this.#storage, VISIBLE_KEY, this.visible);
+        writeStored(this.#storage, COLLAPSED_KEY, this.collapsed);
     }
 }
 

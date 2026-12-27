@@ -62,11 +62,17 @@ export function SummaryBranchLists({
     return (
         <>
             {base.state === 'ready' && base.commits.length > 0 && (
-                <CommitList commits={base.commits} onCommit={openChanges} uncommitted={uncommitted} />
+                <CommitList
+                    commits={base.commits}
+                    onCommit={openChanges}
+                    uncommitted={uncommitted}
+                    collapseId="commits"
+                />
             )}
             <div>
                 <SummaryGroup
                     title={m.desktop_conversation_changed_files()}
+                    collapseId="changedFiles"
                     summary={
                         changes && (
                             <span title={incomplete}>

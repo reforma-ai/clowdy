@@ -39,6 +39,8 @@ export const SourceControl = observer(function SourceControl({
     fallback,
     pickerKey,
     onPullRequestOpen,
+    groupRole = true,
+    renderGroup,
 }: {
     facts?: PlaceFacts;
     place: Place;
@@ -49,6 +51,8 @@ export const SourceControl = observer(function SourceControl({
     fallback?: ReactNode;
     pickerKey?: string;
     onPullRequestOpen?: () => void;
+    groupRole?: boolean;
+    renderGroup?: (content: ReactNode) => ReactNode;
 }) {
     const transport = usePlaceTransport();
     const histories = branchPullRequestsOf(transport);
@@ -118,8 +122,12 @@ export const SourceControl = observer(function SourceControl({
                   : undefined
             : undefined;
 
-    return (
-        <div className={cn(styles.section, className)} role="group" aria-label={m.desktop_workspace_source_control()}>
+    const content = (
+        <div
+            className={cn(styles.section, className)}
+            role={groupRole ? 'group' : undefined}
+            aria-label={groupRole ? m.desktop_workspace_source_control() : undefined}
+        >
             {facts && showStatus ? (
                 <SourceControlStatus
                     facts={facts}
@@ -153,4 +161,6 @@ export const SourceControl = observer(function SourceControl({
             {facts && showGitLabSetup && <GitLabSetup facts={facts} />}
         </div>
     );
+
+    return renderGroup ? renderGroup(content) : content;
 });

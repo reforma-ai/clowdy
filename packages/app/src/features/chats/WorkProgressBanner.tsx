@@ -128,7 +128,7 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
 
     if (isPopover) {
         return (
-            <SummaryGroup title={title} summary={segments} label={title}>
+            <SummaryGroup title={title} summary={segments} label={title} collapseId="workProgress">
                 <Collapsible as="Fragment" defaultOpen>
                     {list}
                 </Collapsible>

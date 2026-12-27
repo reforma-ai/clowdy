@@ -306,6 +306,29 @@ describe('the environment block', () => {
         expect(text('Source control')).not.toContain(FIXTURE_WORKTREE_PATH);
     });
 
+    it('collapses and expands a group from its heading chevron and persists across reopening', async () => {
+        await start();
+        await open();
+
+        const toggle = block('Changed files').querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+        expect(toggle.getAttribute('aria-expanded')).toBe('true');
+        expect(block('Changed files').querySelector('[role="row"]')).not.toBeNull();
+
+        await press(toggle);
+        await vi.waitFor(() => {
+            expect(toggle.getAttribute('aria-expanded')).toBe('false');
+            expect(block('Changed files').querySelector('[role="row"]')).toBeNull();
+        });
+        expect(infoPanelPreferences.isCollapsed('changedFiles')).toBe(true);
+
+        await press(toggle);
+        await vi.waitFor(() => {
+            expect(toggle.getAttribute('aria-expanded')).toBe('true');
+            expect(block('Changed files').querySelector('[role="row"]')).not.toBeNull();
+        });
+        expect(infoPanelPreferences.isCollapsed('changedFiles')).toBe(false);
+    });
+
     it('opens branch merge from the Sync menu in Info', async () => {
         await start();
         await open();

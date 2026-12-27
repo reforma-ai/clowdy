@@ -220,6 +220,7 @@ export function SummaryLastRun({ chat, lastRun }: { chat: Chat; lastRun: LastRun
     return (
         <SummaryGroup
             title={m.desktop_run_last()}
+            collapseId="lastRun"
             summary={
                 <span className={styles.counts}>
                     <RunTotals changes={changes} />
