@@ -45,8 +45,10 @@ export function DraftMachineSelect({
     const trigger = (
         <ChipTrigger
             icon={isEnsuring ? <Spinner size="xxs" aria-hidden="true" /> : <DeviceIcon daemonId={displayed.daemonId} />}
+            device={'isLocal' in displayed && displayed.isLocal ? 'local' : 'remote'}
             label={displayedLabel}
             aria-label={isEnsuring ? m.desktop_connecting_name({ name: displayedLabel }) : `Machine: ${displayedLabel}`}
+            tooltip={isEnsuring ? m.desktop_connecting_name({ name: displayedLabel }) : displayedLabel}
             isDisabled={disabled}
             disabledReason={disabledReason}
         />

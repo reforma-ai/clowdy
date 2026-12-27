@@ -2621,6 +2621,18 @@ describe('a chat that works in a worktree', () => {
             container.querySelector('[aria-label="Current place: Worktree, branch clowdy/ab12cd34"]')?.textContent
         ).toBe('clowdy/ab12cd34');
 
+        await draw(() => {
+            const workspace = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
+            store.ui.worktreeNames.save(
+                JSON.stringify([FIXTURE_PROJECT_ID, store.daemons.primaryId]),
+                [worktreeKey(workspace.folderId, workspace.path)],
+                'Dev'
+            );
+        });
+        expect(
+            container.querySelector('[aria-label="Current place: Worktree, Dev, branch clowdy/ab12cd34"]')?.textContent
+        ).toBe('Dev');
+
         await draw(() => ui().openChat('c-1'));
 
         await vi.waitFor(() =>

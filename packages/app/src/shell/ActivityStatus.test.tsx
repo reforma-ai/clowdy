@@ -327,12 +327,11 @@ describe('agent activity in the title band', () => {
         expect(spaces.querySelector('[data-live="true"]')).not.toBeNull();
         expect(spaces.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Editing component, 1 of 3 done');
 
-        // A run waiting on user input keeps its purple tone and status text inside the work-progress pill and hover card.
-        const layoutPill = layout.querySelector('[data-work-progress]')!;
-        expect(layoutPill.textContent).toBe('0/1');
-        expect(layoutPill.getAttribute('data-tone')).toBe('accent');
-        expect(layoutPill.querySelector('[data-live="true"]')).toBeNull();
-        expect(layout.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Waiting for you, 0 of 1 done');
+        // A run waiting on user input hides the progress pill so the purple dot never reads as still running.
+        expect(layout.querySelector('[data-work-progress]')).toBeNull();
+        expect(layout.querySelector('[data-tone="accent"]')).not.toBeNull();
+        expect(layout.querySelector('[data-live="true"]')).toBeNull();
+        expect(layout.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Waiting for you');
 
         // Focusing the pill opens the full step-list card with status chips.
         const trigger = spaces.querySelector<HTMLElement>('[role="img"]')!;
@@ -346,17 +345,9 @@ describe('agent activity in the title band', () => {
         expect(tooltip.textContent).toContain('In progress');
         expect(tooltip.textContent).toContain('Run tests');
         expect(tooltip.textContent).toContain('Pending');
-
-        // Focusing the waiting_user pill opens its checklist card without duplicating the row status in the header.
-        const layoutTrigger = layout.querySelector<HTMLElement>('[role="img"]')!;
-        await act(async () => layoutTrigger.focus());
-        const layoutTooltip = document.body.querySelector<HTMLElement>('[role="tooltip"]')!;
-        expect(layoutTooltip.textContent).toContain('0 of 1 done');
-        expect(layoutTooltip.textContent).toContain('Confirm');
-        expect(layoutTooltip.textContent).not.toContain('Waiting for you');
     });
 
-    it('keeps a neutral progress pill with a warning dot for an unread completed chat with a workPlan', async () => {
+    it('shows only a warning dot without a progress pill for an unread completed chat with a workPlan', async () => {
         const entries = state.store.activity.spaces[0].entries as ActivityEntry[];
         entries.push({
             id: 'done-plan',
@@ -381,10 +372,8 @@ describe('agent activity in the title band', () => {
 
             const rows = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
             const doneRow = rows.find(row => row.textContent?.includes('Finished plan'))!;
-            const pill = doneRow.querySelector('[data-work-progress]')!;
-            expect(pill.textContent).toBe('2/2');
-            expect(pill.getAttribute('data-tone')).toBe('warning');
-            expect(pill.getAttribute('data-border-tone')).toBeNull();
+            expect(doneRow.querySelector('[data-work-progress]')).toBeNull();
+            expect(doneRow.querySelector('[data-tone="warning"]')).not.toBeNull();
         } finally {
             entries.pop();
         }

@@ -169,7 +169,26 @@
 
 .staticStep {
     --clowdy-listbox-item-start-gap: var(--spacing-8);
+    --clowdy-listbox-item-copy-gap: var(--spacing-2);
     cursor: default;
+}
+
+.staticStep[data-align='start'] {
+    padding-block: calc((var(--spacing-30) - var(--spacing-20)) / 2);
+}
+
+.staticStep[data-align='start'] .stepTitle {
+    min-height: var(--spacing-20);
+}
+
+.stepDescription {
+    @ruleset typography-text-xs;
+
+    white-space: normal;
+    overflow: visible;
+    text-overflow: unset;
+    line-height: var(--leading-xs);
+    overflow-wrap: anywhere;
 }
 
 .agentRows {

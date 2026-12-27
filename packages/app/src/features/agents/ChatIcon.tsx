@@ -5,6 +5,7 @@ import { shownRunStatus } from '@clowdy/protocol';
 import {
     RUN_STATUS_VIEW,
     StatusDot,
+    showsWorkProgressForTone,
     WorkProgressPill,
     WorkProgressTooltip,
     workPlanProgress,
@@ -81,7 +82,8 @@ export function ChatStatus({
     const showAgents = threads === 'working' && tone === 'success' && ownStatus !== 'running';
     const showDraft = draft && tone === 'neutral' && ownStatus === undefined;
     const showBackground = ownStatus === 'waiting_background';
-    const progress = showWorkProgress && !showDraft ? workPlanProgress(run?.workPlan) : undefined;
+    const progress =
+        showWorkProgress && !showDraft && showsWorkProgressForTone(tone) ? workPlanProgress(run?.workPlan) : undefined;
     const baseLabel = showAgents
         ? agentsInside
             ? `${agentsInside} ${agentsInside === 1 ? 'agent works' : 'agents work'} inside`

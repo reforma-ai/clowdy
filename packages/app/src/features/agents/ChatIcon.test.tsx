@@ -103,10 +103,10 @@ describe('chat activity status', () => {
         const waiting = renderToStaticMarkup(
             <ChatStatus run={{ ...run(), status: 'running', awaitingUser: true, workPlan }} showWorkProgress />
         );
-        expect(waiting).toContain('data-work-progress');
+        expect(waiting).not.toContain('data-work-progress');
         expect(waiting).toContain('data-tone="accent"');
         expect(waiting).not.toContain('data-live="true"');
-        expect(waiting).toContain('aria-label="Waiting for you, 1 of 3 done"');
+        expect(waiting).toContain('aria-label="Waiting for you"');
 
         const unreadDone = renderToStaticMarkup(
             <ChatStatus
@@ -125,11 +125,9 @@ describe('chat activity status', () => {
                 showWorkProgress
             />
         );
-        expect(unreadDone).toContain('data-work-progress');
+        expect(unreadDone).not.toContain('data-work-progress');
         expect(unreadDone).toContain('data-tone="warning"');
-        expect(unreadDone).not.toContain('data-border-tone');
-        expect(unreadDone).toContain('3/3');
-        expect(unreadDone).toContain('aria-label="Done, 3 of 3 done"');
+        expect(unreadDone).toContain('aria-label="Done"');
 
         const failed = renderToStaticMarkup(
             <ChatStatus run={{ ...run(), status: 'failed', workPlan }} showWorkProgress />
