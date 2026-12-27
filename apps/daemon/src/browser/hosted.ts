@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { BrowserSnapshot, observeBrowserPage } from '@clowdy/lib/browserObservation';
@@ -14,7 +15,14 @@ import { CommandError, conflict, unavailable } from '../errors';
 import { HostedBrowserStream } from './hosted-stream';
 import { prepareBrowserLaunch } from './launch-profile';
 
-import type { BrowserAction, BrowserResult, HostedBrowserReply, HostedBrowserRequest } from '@clowdy/protocol';
+import type {
+    BrowserAction,
+    BrowserContext,
+    BrowserDocument,
+    BrowserResult,
+    HostedBrowserReply,
+    HostedBrowserRequest,
+} from '@clowdy/protocol';
 import type { BrowserViewport } from '@clowdy/protocol/browserDevices';
 import type { ActorContext } from '../actor';
 import type { BrowserBroker, BrowserConnection, BrowserOwner } from './broker';
@@ -247,16 +255,80 @@ function isPresentable(url: unknown): url is string {
 
 export class HostedTab {
     readonly #agentSnapshot = new BrowserSnapshot();
+    #contextGeneration = randomUUID();
+    #contextIdentity?: string;
+    onManualInput?: () => void;
+
+    /** Complete only for a stable, top-only web page; framed and opaque scopes stay diagnostic. */
+    async agentContext(check: () => void): Promise<BrowserContext> {
+        check();
+        let generation = this.#contextGeneration;
+        type Tree = {
+            frame: { id: string; url: string; securityOrigin?: string; loaderId?: string };
+            childFrames?: Tree[];
+        };
+        const first = await this.pipe.send('Page.getFrameTree', {}, this.sessionId);
+        check();
+        const second = await this.pipe.send('Page.getFrameTree', {}, this.sessionId);
+        check();
+        if (
+            generation !== this.#contextGeneration ||
+            JSON.stringify(first.frameTree) !== JSON.stringify(second.frameTree)
+        )
+            throw unavailable('Browser page changed');
+        const identity = JSON.stringify(second.frameTree);
+        if (identity !== this.#contextIdentity) {
+            this.#contextIdentity = identity;
+            generation = this.#contextGeneration = randomUUID();
+        }
+        const frames: BrowserDocument[] = [];
+        let count = 0;
+        const read = (tree: Tree): BrowserDocument => {
+            if (
+                !tree?.frame ||
+                typeof tree.frame.id !== 'string' ||
+                typeof tree.frame.url !== 'string' ||
+                ++count > 256
+            )
+                throw unavailable('Browser frame scope is unavailable');
+            const url = URL.parse(tree.frame.url);
+            const site =
+                url &&
+                (url.protocol === 'http:' || url.protocol === 'https:') &&
+                url.origin === tree.frame.securityOrigin;
+            const document: BrowserDocument = site
+                ? { kind: 'site', origin: url.origin, generation }
+                : { kind: 'opaque', generation };
+            for (const child of tree.childFrames ?? []) frames.push(read(child));
+            return document;
+        };
+        const top = read(second.frameTree as Tree);
+        return { generation, top, frames, complete: count === 1 && top.kind === 'site' };
+    }
 
     async agentObservation(
         action: Extract<BrowserAction, { type: 'observe' }>,
-        check: () => void
+        check: () => void,
+        permit?: BrowserContext
     ): Promise<BrowserResult> {
         check();
+        const scope = await this.agentContext(check);
+        if (
+            !scope.complete ||
+            !permit ||
+            permit.generation !== scope.generation ||
+            JSON.stringify(permit.top) !== JSON.stringify(scope.top)
+        )
+            throw unavailable('Browser page scope changed or is unsupported');
+        const generation = this.#contextGeneration;
+        const guard = () => {
+            check();
+            if (generation !== this.#contextGeneration) throw unavailable('Browser page changed');
+        };
         const { targetInfo } = await this.pipe.send('Target.getTargetInfo', { targetId: this.targetId });
-        check();
+        guard();
         const info = targetInfo as { title: string; url: string };
-        return observeBrowserPage(
+        const result = await observeBrowserPage(
             this.#agentSnapshot,
             {
                 send: (method, params, session) => this.pipe.send(method, params, session ?? this.sessionId),
@@ -264,8 +336,9 @@ export class HostedTab {
                 getURL: () => this.#url,
             },
             action,
-            check
+            guard
         );
+        return { ...result, tabId: this.targetId };
     }
 
     agentOpened(): BrowserResult {
@@ -307,6 +380,15 @@ export class HostedTab {
 
     /** Follows the navigation of the page itself. The main frame has the target's ID, and child frames change nothing. */
     #observe(method: string, params: Record<string, unknown>): void {
+        if (
+            [
+                'Page.frameNavigated',
+                'Page.frameAttached',
+                'Page.frameDetached',
+                'Page.navigatedWithinDocument',
+            ].includes(method)
+        )
+            this.#contextGeneration = randomUUID();
         if (method === 'Page.javascriptDialogOpening') {
             // The page stops until a dialog is answered. These are the answers it gets with no debugger attached.
             const accept = params.type === 'beforeunload';
@@ -345,6 +427,8 @@ export class HostedTab {
     act(request: HostedBrowserControl, ready?: () => HostedBrowserCrop | undefined): Promise<void> {
         const run = this.#tail.then(async () => {
             const crop = ready?.();
+            if (['open', 'back', 'forward', 'reload', 'click', 'scroll'].includes(request.action))
+                this.onManualInput?.();
             try {
                 if (request.action === 'open') await this.navigate(request.url);
                 if (request.action === 'back' || request.action === 'forward') await this.traverse(request.action);
@@ -780,7 +864,7 @@ export class HostedBrowser {
         broker: BrowserBroker,
         owner: BrowserOwner,
         signal: AbortSignal
-    ): Promise<{ leaseId: string; release: () => void }> {
+    ): Promise<{ leaseId: string; actionId: string; result: BrowserResult; release: () => void }> {
         owner = { ...owner };
         signal.throwIfAborted();
         const key = this.#key(actor, projectId, sessionId);
@@ -790,6 +874,8 @@ export class HostedBrowser {
         preview.agent = true;
         clearTimeout(preview.idle);
         let active = true;
+        let attachedTab: HostedTab | undefined;
+        let probe: { leaseId: string; context: BrowserContext } | undefined;
         const check = () => {
             if (!active || signal.aborted || preview.lifetime.signal.aborted || this.#sessions.get(key) !== preview)
                 throw unavailable('Browser attachment ended');
@@ -800,6 +886,7 @@ export class HostedBrowser {
             signal.removeEventListener('abort', release);
             preview.lifetime.signal.removeEventListener('abort', release);
             preview.agent = false;
+            if (attachedTab?.onManualInput === release) attachedTab.onManualInput = undefined;
             broker.releaseAttachment(connection);
             this.#touch(key, preview);
         };
@@ -821,11 +908,24 @@ export class HostedBrowser {
                         const result = tab.agentOpened();
                         if (action.url !== result.url) throw new Error('unsupported');
                         broker.reply(connection, message.leaseId, message.actionId, result);
-                    } else if (action.type === 'observe') {
-                        const result = await tab.agentObservation(action, () => {
+                    } else if (action.type === 'context') {
+                        const result = await tab.agentContext(() => {
                             check();
                             if (!broker.canAct(owner, message.leaseId)) throw unavailable('Browser attachment ended');
                         });
+                        check();
+                        probe = { leaseId: message.leaseId, context: result };
+                        broker.reply(connection, message.leaseId, message.actionId, { ...result, complete: false });
+                    } else if (action.type === 'observe') {
+                        const result = await tab.agentObservation(
+                            action,
+                            () => {
+                                check();
+                                if (!broker.canAct(owner, message.leaseId))
+                                    throw unavailable('Browser attachment ended');
+                            },
+                            probe?.leaseId === message.leaseId ? probe.context : undefined
+                        );
                         check();
                         broker.reply(connection, message.leaseId, message.actionId, result);
                     }
@@ -845,12 +945,14 @@ export class HostedBrowser {
         try {
             const tab = await preview.tab;
             check();
+            attachedTab = tab;
+            tab.onManualInput = release;
             const opened = await broker.openAttached(owner, projectId, tab.agentOpened().url, signal, connection, {
                 type: 'hello',
                 version: BROWSER_CONTRACT_VERSION,
-                actions: ['open', 'observe'],
+                actions: ['open', 'observe', 'context'],
             });
-            return { leaseId: opened.leaseId, release };
+            return { ...opened, release };
         } catch (error) {
             release();
             throw error;

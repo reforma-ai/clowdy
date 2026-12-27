@@ -1,0 +1,6 @@
+d82ffce9e8be8372ef0501313d31b7af969cb96c0147600915efa9df25e99bd5  apps/daemon/src/browser/broker.ts
+148553058bb1a881fef3eeb297ddd023f3fd9c180182ae39265775d7bf6e2b75  apps/daemon/src/browser/repl.ts
+2dac2d5f9fb052457d97974d7e9156816c5844e37c31a8585a09d7e10d19dd12  apps/daemon/src/browser/hosted.ts
+87f004e327295f1d5146b9a94ce3bd58cb64b7619f2eecc34c979e2b161ba1e9  apps/daemon/src/browser/hosted-agent.test.ts
+7f6edbdbe4ee482638410a972f4394adfaf23eca018b0f07cb663b7c6ba443bc  apps/daemon/test/browser-repl.test.ts
+6925826fa2aeac3099e340d4d54e6371f5ea583817462d7dbf47a216abb2557e  apps/daemon/test/hosted-agent-real.ts
