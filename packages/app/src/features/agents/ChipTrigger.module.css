@@ -4,16 +4,12 @@
     flex-shrink: 1;
     min-width: 0;
     max-width: min(100%, 24rem);
-}
-
-.trigger:not(:first-child) {
-    padding-inline-start: var(--spacing-6);
+    padding-inline: var(--spacing-8);
 }
 
 .trigger[data-device] {
     flex-shrink: 0;
     max-width: min(100%, 10rem);
-    padding-inline-end: var(--spacing-6);
 }
 
 .trigger[data-detail] {
