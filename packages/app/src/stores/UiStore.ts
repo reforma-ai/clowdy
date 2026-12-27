@@ -301,6 +301,7 @@ interface StoredProjectUi {
     worktreeCreations?: Record<string, { time: number; chatId: ChatId }>;
     worktreeMoves?: string[];
     collapsedWorktrees: string[];
+    collapsedDevices?: string[];
     agentsFoldedByChat: Record<ChatId, boolean>;
     sidePanelOpen: boolean;
     sidePanelTab: SidePanelTab;
@@ -491,6 +492,7 @@ export class ProjectUi {
     worktreeCreations: Readonly<Record<string, { time: number; chatId: ChatId }>> = {};
     worktreeMoves: readonly string[] = [];
     collapsedWorktrees: readonly string[] = [];
+    collapsedDevices: readonly string[] = [];
 
     /** The side panel is open for the current scope (`global`, `space`, `place`, or `chat`). */
     get sidePanelOpen(): boolean {
@@ -731,6 +733,7 @@ export class ProjectUi {
                     )
                 );
             this.collapsedWorktrees = strings(stored.collapsedWorktrees);
+            this.collapsedDevices = strings(stored.collapsedDevices);
             if (
                 agentsFolded === undefined &&
                 stored.agentsFoldedByChat &&
@@ -779,6 +782,7 @@ export class ProjectUi {
             worktreeCreations: observableRef,
             worktreeMoves: observableRef,
             collapsedWorktrees: observableRef,
+            collapsedDevices: observableRef,
             tasksCollapsed: observableRef,
         });
         reaction(
@@ -795,6 +799,7 @@ export class ProjectUi {
                 worktreeCreations: { ...this.worktreeCreations },
                 worktreeMoves: [...this.worktreeMoves],
                 collapsedWorktrees: [...this.collapsedWorktrees],
+                collapsedDevices: [...this.collapsedDevices],
                 agentsFoldedByChat: Object.fromEntries(this.#agentsFoldedByChat),
                 sidePanelOpen: this.#spacePanel.open,
                 sidePanelTab: this.#spacePanel.tab,
@@ -1608,6 +1613,19 @@ export class ProjectUi {
     expandFolder(folderId: FolderId): void {
         if (this.collapsedFolders.includes(folderId))
             this.collapsedFolders = this.collapsedFolders.filter(id => id !== folderId);
+    }
+
+    /** Folds a device section in the multi-device sidebar, or opens it again. */
+    toggleDeviceCollapsed(daemonId: string): void {
+        this.collapsedDevices = this.collapsedDevices.includes(daemonId)
+            ? this.collapsedDevices.filter(id => id !== daemonId)
+            : [...this.collapsedDevices, daemonId];
+    }
+
+    /** Opens a device section when a chat or draft inside it becomes active. */
+    expandDevice(daemonId: string): void {
+        if (this.collapsedDevices.includes(daemonId))
+            this.collapsedDevices = this.collapsedDevices.filter(id => id !== daemonId);
     }
 
     /** Whether a chat's running-agents strip is folded. Other chats do not share its choice. */
