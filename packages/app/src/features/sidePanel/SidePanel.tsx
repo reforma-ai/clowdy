@@ -6,6 +6,7 @@ import { ArrowLeft, ArrowRight } from '@clowdy/icons/14';
 import { lazy, Suspense, useRef } from 'react';
 
 import { useOptionalProjectState, useOptionalRootStore, useProjectUi } from '../../stores';
+import { clearHostedBrowserTarget, useHostedBrowserTarget } from '../browser/hostedBrowserTarget';
 import { InfoTab } from '../chats/InfoTab';
 import { SideChatsView } from '../sideChats/SideChatsView';
 import { sideChatsOf } from '../sideChats/sideChatsStore';
@@ -47,6 +48,13 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
     const browserProject = binding?.state;
     const browserPlace =
         chosen === 'browser' && browserProject?.project.folders.length ? panelPlace(browserProject, ui) : undefined;
+    const targetPlace = browserPlace
+        ? {
+              folderId: browserPlace.folder.id,
+              ...(browserPlace.workspace && { workspaceId: browserPlace.workspace.id }),
+          }
+        : undefined;
+    const hostedTarget = useHostedBrowserTarget(binding?.transport, binding?.project.id, targetPlace);
     const panelRef = useRef<HTMLElement>(null);
 
     useCloseTarget(panelRef, {
@@ -131,6 +139,17 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
                             <Suspense fallback={<PanelLoadingState />}>
                                 {!binding ? (
                                     <PanelEmptyState label={m.desktop_connections_couldn_t_open_a_browser_tab()} />
+                                ) : hostedTarget ? (
+                                    <HostedBrowserPage
+                                        transport={binding.transport}
+                                        projectId={binding.project.id}
+                                        place={browserPlace}
+                                        target={hostedTarget}
+                                        onTargetClosed={() =>
+                                            targetPlace &&
+                                            clearHostedBrowserTarget(binding.transport, binding.project.id, targetPlace)
+                                        }
+                                    />
                                 ) : binding.isLocal ? (
                                     <BrowserTab key={activeProject?.id ?? ui.projectId} />
                                 ) : (

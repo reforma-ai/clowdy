@@ -151,7 +151,7 @@ async function fixture(
     };
 }
 
-it('keeps streamed browser HTTP and WebSocket traffic on the relay when an SSH route is available', async () => {
+it('keeps scoped browser requests and streams on the relay when an SSH route is available', async () => {
     const direct = createServer((req, res) => {
         res.setHeader('content-type', 'application/json');
         res.end(req.url === '/v1/health' ? '{"ok":true}' : '{"via":"ssh"}');
@@ -172,6 +172,7 @@ it('keeps streamed browser HTTP and WebSocket traffic on the relay when an SSH r
                 'workspace-command',
                 'hosted-browser',
                 'hosted-browser-stream',
+                'hosted-browser-target',
             ],
         },
         resolveDirect: () => ({ url: `http://127.0.0.1:${port}`, token: 'direct-only' }),
@@ -197,6 +198,14 @@ it('keeps streamed browser HTTP and WebSocket traffic on the relay when an SSH r
         });
     expect(await (await open()).json()).toEqual({ via: 'ssh' });
     expect(await (await open('?stream=1')).json()).toMatchObject({ body: { action: 'open', sessionId } });
+    const selection = { action: 'select', place: { folderId: 'folder' }, sessionId, tabId: 'tab' };
+    const select = () =>
+        f.request('/v1/projects/project/browser-target', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(selection),
+        });
+    expect(await (await select()).json()).toMatchObject({ body: selection });
 
     const address = f.connection.address!;
     const connect = () => {
@@ -229,12 +238,15 @@ it('keeps streamed browser HTTP and WebSocket traffic on the relay when an SSH r
         expect(client.readyState).toBe(WebSocket.CLOSED);
     });
     expect((await open('?stream=1')).status).toBe(503);
+    expect((await select()).status).toBe(503);
     expect(await (await open()).json()).toEqual({ via: 'ssh' });
 
     f.setWorkspace(undefined);
     f.offline(false);
     f.connection.refreshDirect();
     await vi.waitFor(async () => expect((await open('?stream=1')).status).toBe(501));
+    expect((await select()).status).toBe(501);
+    expect(await (await open()).json()).toEqual({ via: 'ssh' });
     const legacy = connect();
     legacy.on('error', () => undefined);
     await vi.waitFor(() => expect(legacy.readyState).toBe(WebSocket.CLOSED));

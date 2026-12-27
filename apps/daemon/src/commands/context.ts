@@ -4,6 +4,7 @@ import type { AttachmentsService } from '../attachments/service';
 import type { BrowserBroker } from '../browser/broker';
 import type { HostedBrowser } from '../browser/hosted';
 import type { HostedExecutions } from '../browser/hostedExecution';
+import type { HostedBrowserTargets } from '../browser/hostedTargets';
 import type { HostedBrowserSetupService } from '../browser/setup';
 import type { Config } from '../config';
 import type { AgentRegistry } from '../engine/acp/registry';
@@ -61,6 +62,7 @@ export interface Services {
     browser: BrowserBroker;
     hostedExecutions?: HostedExecutions;
     hostedBrowser?: HostedBrowser;
+    hostedBrowserTargets?: HostedBrowserTargets;
     hostedBrowserSetup?: HostedBrowserSetupService;
     /** The GitHub App connection: device authorization, the repositories granted to Clowdy, and the token that only trusted daemon code receives. */
     githubApp: GitHubAppAuth;

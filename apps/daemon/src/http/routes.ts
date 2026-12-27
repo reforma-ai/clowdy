@@ -12,6 +12,8 @@ import {
     GIT_BRANCH_MERGE_STRATEGIES,
     GITHUB_TOOL_IDS,
     hostedBrowserRequestSchema,
+    hostedBrowserTargetReplySchema,
+    hostedBrowserTargetRequestSchema,
     MAX_ATTACHMENT_BYTES,
     MAX_BROWSER_COMMENTS,
     mainFolder,
@@ -521,6 +523,20 @@ export function createRoutes(context: RouteContext): Route[] {
                 if (request.body !== null) throw invalid('Browser installation takes no input');
                 if (!services.hostedBrowserSetup) throw unavailable('Browser setup is unavailable on this device');
                 return json(await services.hostedBrowserSetup.install());
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/projects\/([^/]+)\/browser-target$/,
+            handle: async (request, _url, [id]) => {
+                const actor = actorOf(request);
+                assertMachineOwner(actor, 'Only the machine owner can select hosted browser targets');
+                requireProject(store, id);
+                if (!readBrowserEnabled(store.db)) throw unavailable('The built-in browser is turned off in Settings');
+                const action = await readJson(request, hostedBrowserTargetRequestSchema, 4096);
+                if (!services.hostedBrowserTargets) throw unavailable('Hosted browser targets are unavailable');
+                const result = await services.hostedBrowserTargets.request(actor, id, action, request.signal);
+                return json(hostedBrowserTargetReplySchema.parse(result));
             },
         },
         {

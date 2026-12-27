@@ -147,13 +147,19 @@ function positionInFrame(image: HTMLImageElement, x: number, y: number) {
     return { x: (x - left) / width, y: (y - top) / height };
 }
 
-type PageProps = { transport: Transport; projectId: ProjectId; place?: Place };
+type PageProps = {
+    transport: Transport;
+    projectId: ProjectId;
+    place?: Place;
+    target?: import('@clowdy/protocol').HostedBrowserTarget;
+    onTargetClosed?: () => void;
+};
 
 /** Switching the transport replaces the whole viewer even when the device and worktree ids stay the same. */
 export default function HostedBrowserPage(props: PageProps) {
     const request = props.transport.hostedBrowser;
     const { transport, projectId } = props;
-    const scope = `${transport.hostedBrowserGeneration ?? 0}|${projectId}|${props.place?.folder.id ?? ''}|${props.place?.workspace?.id ?? ''}`;
+    const scope = `${transport.hostedBrowserGeneration ?? 0}|${projectId}|${props.place?.folder.id ?? ''}|${props.place?.workspace?.id ?? ''}|${props.target?.sessionId ?? ''}`;
     const [source, setSource] = useState({ transport, projectId, request, scope, generation: 0 });
     if (
         source.transport !== props.transport ||
@@ -169,7 +175,11 @@ export default function HostedBrowserPage(props: PageProps) {
             {...props}
             request={request}
             scope={scope}
-            closePage={() => setSource(current => ({ ...current, generation: current.generation + 1 }))}
+            closePage={() =>
+                props.onTargetClosed
+                    ? props.onTargetClosed()
+                    : setSource(current => ({ ...current, generation: current.generation + 1 }))
+            }
         />
     );
 }
@@ -181,6 +191,7 @@ function HostedBrowserViewer({
     request,
     closePage,
     scope,
+    target,
 }: PageProps & { request?: PreviewRequest; closePage: () => void; scope: string }) {
     const viewer = useRef<{
         send: (action: Action) => void;
@@ -247,8 +258,8 @@ function HostedBrowserViewer({
             observer.disconnect();
         };
     }, [streaming]);
-    const [requested, setRequested] = useState(() =>
-        streaming ? (retainedHostedSession(transport, scope)?.url ?? '') : ''
+    const [requested, setRequested] = useState(
+        () => target?.url ?? (streaming ? (retainedHostedSession(transport, scope)?.url ?? '') : '')
     );
     const [draft, setDraft] = useState<string | null>(null);
     const [frame, setFrame] = useState<Frame | null>(null);
@@ -344,6 +355,10 @@ function HostedBrowserViewer({
 
     useEffect(() => {
         if (!request) return;
+        if (target && (!streaming || !transport.capabilities.hostedBrowserTargets)) {
+            setError(m.desktop_connections_couldn_t_load_this_page());
+            return;
+        }
         let visitedUrl: string | undefined;
         const make = streaming
             ? (
@@ -368,7 +383,11 @@ function HostedBrowserViewer({
                           if (pageInput.current) pageInput.current.value = '';
                           pageInput.current?.blur();
                       },
-                      setPointerSupported
+                      setPointerSupported,
+                      target,
+                      place
+                          ? { folderId: place.folder.id, ...(place.workspace && { workspaceId: place.workspace.id }) }
+                          : undefined
                   );
               }
             : createViewer;
@@ -408,7 +427,20 @@ function HostedBrowserViewer({
             if ('detach' in current && typeof current.detach === 'function') current.detach();
             else current.close();
         };
-    }, [projectId, request, transport, uiProjectId, daemonId, open, scope, streaming, history]);
+    }, [
+        projectId,
+        request,
+        transport,
+        uiProjectId,
+        daemonId,
+        open,
+        scope,
+        streaming,
+        history,
+        target,
+        place?.folder.id,
+        place?.workspace?.id,
+    ]);
 
     return (
         <div className={styles.root} data-browser-toast-anchor="">

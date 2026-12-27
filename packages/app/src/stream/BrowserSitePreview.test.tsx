@@ -126,3 +126,19 @@ describe('the card of a site the agent opened', () => {
         expect(open).toHaveBeenCalledOnce();
     });
 });
+
+it('refuses an explicit hosted card without target capability instead of opening another browser', async () => {
+    act(() =>
+        tree.render(
+            <RootStoreProvider value={store}>
+                <BrowserSitePreview url="https://example.com" runId="run" tabId="hosted-tab" browserHost="hosted" />
+            </RootStoreProvider>
+        )
+    );
+    await act(async () => {
+        buttons().forEach(button => button.click());
+    });
+    expect(command).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+    expect(buttons().every(button => button.disabled)).toBe(true);
+});

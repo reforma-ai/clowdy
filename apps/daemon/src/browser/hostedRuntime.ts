@@ -2,6 +2,7 @@ import type { BrowserBroker, BrowserOwner } from './broker';
 import type { HostedBrowser } from './hosted';
 import type { HostedAdmissionRuntime, HostedAdmissionTarget } from './hostedAdmission';
 import type { HostedExecution, HostedExecutions } from './hostedExecution';
+import type { HostedBrowserTargets } from './hostedTargets';
 
 /** Server-held authority, independent of panel visibility or its viewer connection. */
 export interface HostedSelectedTarget {
@@ -12,11 +13,16 @@ export interface HostedSelectedTarget {
     lifetime: AbortSignal;
     /** Throws on authoritative rotation; passive deselection or viewer detach leaves a grant intact. */
     assertCurrent(): void;
+    /** Pending adoption must still name the explicitly selected reference. */
+    assertSelected?(): void;
 }
 export interface HostedRuntimeOptions {
-    executions: Pick<HostedExecutions, 'daemonId' | 'read' | 'assertCurrent'>;
+    executions: Pick<HostedExecutions, 'daemonId' | 'read' | 'assertCurrent'> &
+        Partial<Pick<HostedExecutions, 'hostedRequired' | 'verify'>>;
     hosted: Pick<HostedBrowser, 'inspectAgentTarget' | 'createAgent' | 'attachAgent'>;
     broker: BrowserBroker;
+    /** Optional scoped presentation integration; authority remains injected and disabled by default. */
+    targets?: Pick<HostedBrowserTargets, 'presentation' | 'resolveSelected' | 'recordRun'>;
     /** Trusted resolver must verify principal, enrollment, device, project, place and execution.
      * Metadata inspection alone proves none of these; no agent-supplied selector is accepted. */
     resolveSelected?: (execution: HostedExecution, signal: AbortSignal) => Promise<HostedSelectedTarget | undefined>;
@@ -24,13 +30,15 @@ export interface HostedRuntimeOptions {
 
 /** Optional composition only: installing execution capture does not enable a browser provider. */
 export function createHostedAdmissionRuntime(options: HostedRuntimeOptions): HostedAdmissionRuntime {
-    const { executions, hosted, broker, resolveSelected } = options;
+    const { executions, hosted, broker, targets } = options;
+    const resolveSelected = options.resolveSelected ?? targets?.resolveSelected.bind(targets);
     const chosen = new Set<string>();
     const key = (owner: BrowserOwner) => JSON.stringify([owner.runId, owner.chatId]);
     const executionFor = (owner: BrowserOwner) => {
         const execution = executions.read(owner);
         if (execution) chosen.add(key(owner));
-        else if (chosen.has(key(owner))) throw new Error('Browser execution is unavailable');
+        else if (chosen.has(key(owner)) || executions.hostedRequired?.(owner))
+            throw new Error('Browser execution is unavailable');
         return execution;
     };
     return {
@@ -42,6 +50,8 @@ export function createHostedAdmissionRuntime(options: HostedRuntimeOptions): Hos
             signal.throwIfAborted();
             const execution = executionFor(owner);
             if (!execution) return { kind: 'native' };
+            executions.assertCurrent(execution, signal);
+            await executions.verify?.(execution, signal);
             executions.assertCurrent(execution, signal);
             let selected: HostedSelectedTarget | undefined;
             if (intent.kind === 'attach-selected') {
@@ -64,6 +74,7 @@ export function createHostedAdmissionRuntime(options: HostedRuntimeOptions): Hos
                     generation: value.generation,
                     lifetime: value.lifetime,
                     assertCurrent: validate,
+                    assertSelected: value.assertSelected?.bind(value),
                 });
             }
             const lifetime = selected ? AbortSignal.any([execution.lifetime, selected.lifetime]) : execution.lifetime;
@@ -76,6 +87,9 @@ export function createHostedAdmissionRuntime(options: HostedRuntimeOptions): Hos
             const check = async (currentSignal: AbortSignal) => {
                 currentSignal.throwIfAborted();
                 assert();
+                await executions.verify?.(execution, currentSignal);
+                assert();
+                if (!attached) selected?.assertSelected?.();
                 const expected = attached ?? selected;
                 if (expected) {
                     const live = await hosted.inspectAgentTarget(
@@ -85,6 +99,7 @@ export function createHostedAdmissionRuntime(options: HostedRuntimeOptions): Hos
                         currentSignal
                     );
                     assert();
+                    if (!attached) selected?.assertSelected?.();
                     currentSignal.throwIfAborted();
                     if (
                         live.sessionId !== expected.sessionId ||
@@ -122,8 +137,9 @@ export function createHostedAdmissionRuntime(options: HostedRuntimeOptions): Hos
                     await check(currentSignal);
                     currentSignal.throwIfAborted();
                     assert();
-                    const grant = selected
-                        ? await hosted.attachAgent(
+                    const presentation = !selected ? await targets?.presentation(execution, currentSignal) : undefined;
+                    const grant = await (selected
+                        ? hosted.attachAgent(
                               execution.actor,
                               execution.projectId,
                               selected.sessionId,
@@ -132,7 +148,7 @@ export function createHostedAdmissionRuntime(options: HostedRuntimeOptions): Hos
                               lifetime,
                               { operationSignal: currentSignal, allowNavigation: true, assertCurrent: assert }
                           )
-                        : await hosted.createAgent(
+                        : hosted.createAgent(
                               execution.actor,
                               execution.projectId,
                               intent.kind === 'create' ? intent.url : '',
@@ -140,11 +156,17 @@ export function createHostedAdmissionRuntime(options: HostedRuntimeOptions): Hos
                               execution.owner,
                               lifetime,
                               currentSignal,
-                              assert
-                          );
+                              assert,
+                              presentation
+                          )
+                    ).catch(error => {
+                        presentation?.closed?.();
+                        throw error;
+                    });
                     try {
                         currentSignal.throwIfAborted();
                         assert();
+                        selected?.assertSelected?.();
                         const sessionId = selected?.sessionId ?? ('sessionId' in grant ? grant.sessionId : undefined);
                         if (typeof sessionId !== 'string' || !grant.result.tabId)
                             throw new Error('Browser target is unavailable');
@@ -152,9 +174,12 @@ export function createHostedAdmissionRuntime(options: HostedRuntimeOptions): Hos
                         if (selected && (attached.tabId !== selected.tabId || attached.url !== selected.url))
                             throw new Error('Browser selected target changed');
                         await check(currentSignal);
+                        selected?.assertSelected?.();
+                        targets?.recordRun(execution, attached, presentation);
                         return grant;
                     } catch (error) {
                         grant.release();
+                        presentation?.closed?.();
                         if ('dispose' in grant && typeof grant.dispose === 'function') await grant.dispose();
                         throw error;
                     }

@@ -1,6 +1,7 @@
 import * as m from '@clowdy/i18n/messages';
 import {
     hostedBrowserReplySchema,
+    hostedBrowserTargetReplySchema,
     INTERACTIVE_SOCKET_PATH,
     MAX_INTERACTIVE_TIMEOUT_MS,
     ROUTES,
@@ -425,6 +426,9 @@ export class HttpTransport implements Transport {
                 capabilities: {
                     ...this.#channel.capabilities,
                     hostedBrowserStream: workspaceOperations.includes('hosted-browser-stream'),
+                    hostedBrowserTargets:
+                        workspaceOperations.includes('hosted-browser-target') &&
+                        workspaceOperations.includes('hosted-browser-stream'),
                 },
             };
         this.#headers = headersFor(token, this.#channel);
@@ -793,6 +797,9 @@ export class HttpTransport implements Transport {
             capabilities: {
                 ...this.#channel.capabilities,
                 hostedBrowserStream: workspaceOperations?.includes('hosted-browser-stream') ?? false,
+                hostedBrowserTargets:
+                    !!workspaceOperations?.includes('hosted-browser-target') &&
+                    !!workspaceOperations?.includes('hosted-browser-stream'),
             },
         };
         // A refresh must never share a read that belonged to the previous daemon address.
@@ -1682,6 +1689,44 @@ export class HttpTransport implements Transport {
         }
         this.#hosted.add(new WeakRef(stream));
         return stream;
+    }
+
+    async resolveHostedRunTarget(
+        projectId: ProjectId,
+        request: import('@clowdy/protocol').HostedBrowserRunTargetRequest,
+        signal?: AbortSignal
+    ) {
+        const reply = await this.#hostedTarget(projectId, { action: 'resolve-run', ...request }, signal);
+        if (!('target' in reply)) throw new Error('Hosted target is unavailable');
+        return reply.target;
+    }
+    async openHostedBrowserTarget(
+        projectId: ProjectId,
+        request: { sessionId: string; url: string; place: import('./transport').PlaceRef },
+        signal?: AbortSignal
+    ) {
+        const reply = await this.#hostedTarget(projectId, { action: 'open-manual', ...request }, signal);
+        if (!('target' in reply)) throw new Error('Hosted target is unavailable');
+        return reply.target;
+    }
+    async selectHostedBrowserTarget(
+        projectId: ProjectId,
+        request: { sessionId: string; tabId: string; place: import('./transport').PlaceRef },
+        signal?: AbortSignal
+    ) {
+        const reply = await this.#hostedTarget(projectId, { action: 'select', ...request }, signal);
+        if (!('generation' in reply)) throw new Error('Hosted selection is unavailable');
+        return reply;
+    }
+    async #hostedTarget(
+        projectId: ProjectId,
+        request: import('@clowdy/protocol').HostedBrowserTargetRequest,
+        signal?: AbortSignal
+    ) {
+        if (!this.capabilities.hostedBrowserTargets) throw new Error('Hosted target resolution is not advertised');
+        return hostedBrowserTargetReplySchema.parse(
+            await this.#write(`/v1/projects/${encodeURIComponent(projectId)}/browser-target`, request, signal)
+        );
     }
 
     async hostedBrowser(

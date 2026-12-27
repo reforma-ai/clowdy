@@ -15,7 +15,10 @@ import { createWorkerTunnelHandler } from './backend/worker/tunnel';
 import { BackendWorker, machinePlatform } from './backend/worker/worker';
 import { BrowserBroker } from './browser/broker';
 import { HostedBrowser } from './browser/hosted';
+import { createHostedTargetAuthority } from './browser/hostedAuthority';
 import { HostedExecutions } from './browser/hostedExecution';
+import { createHostedAdmissionRuntime } from './browser/hostedRuntime';
+import { HostedBrowserTargets } from './browser/hostedTargets';
 import { HostedBrowserSetupService } from './browser/setup';
 import { installShimOrWarn } from './cli/shim';
 import { Checkpointer } from './db/checkpointer';
@@ -119,6 +122,8 @@ export interface Daemon {
 }
 
 export interface DaemonOptions {
+    /** Integration gate; only the negotiated authenticated worker path can use hosted targets. */
+    enableHostedBrowserTargets?: boolean;
     /** Authenticated browser admission supplied by the target-selection composition. No authority is inferred when absent. */
     browserAdmission?: HostedAdmissionRuntime;
     /** Replaces the engine registry; tests use it to script engines. */
@@ -213,7 +218,9 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // Before the run service and the driver: an answer to a question carries files as a message does, and both read where they are.
         const attachments = new AttachmentsService(store, config.dataDir);
         const browser = new BrowserBroker(30_000, store);
-        const hostedExecutions = new HostedExecutions(store);
+        const hostedExecutions = new HostedExecutions(store, undefined, {
+            captureCloudGrant: options.enableHostedBrowserTargets === true,
+        });
         const runs = new RunService(store, config, engines, attachments, agents);
         const power = new PowerService(
             config.dataDir,
@@ -247,6 +254,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             directory: join(config.dataDir, 'github-git'),
         });
         let gitRemote: GitRemote | undefined;
+        let browserAdmission = options.browserAdmission;
         const driver = new RunDriver({
             beforeLaunch: runId => hostedExecutions.begin(runId),
             store,
@@ -262,7 +270,11 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                     {
                         store,
                         browser,
-                        browserAdmission: options.browserAdmission,
+                        browserAdmission:
+                            options.browserAdmission ??
+                            (run.chatId && hostedExecutions.hostedRequired({ runId: run.id, chatId: run.chatId })
+                                ? browserAdmission
+                                : undefined),
                         gitNetwork,
                         gitRemote,
                         mcp,
@@ -323,6 +335,21 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         const hostedBrowser = new HostedBrowser(signal => hostedBrowserSetup.executable(signal), {
             useSystemUser: process.env.CLOWDY_HOSTED_BROWSER === undefined,
         });
+        const hostedBrowserTargets = options.enableHostedBrowserTargets
+            ? new HostedBrowserTargets({
+                  store,
+                  hosted: hostedBrowser,
+                  authority: createHostedTargetAuthority(hostedExecutions),
+              })
+            : undefined;
+        if (hostedBrowserTargets && !browserAdmission) {
+            browserAdmission = createHostedAdmissionRuntime({
+                executions: hostedExecutions,
+                hosted: hostedBrowser,
+                broker: browser,
+                targets: hostedBrowserTargets,
+            });
+        }
         const models =
             options.models ??
             new ModelCatalog({
@@ -422,6 +449,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         const services: Services = {
             browser,
             hostedExecutions,
+            hostedBrowserTargets,
             hostedBrowser,
             hostedBrowserSetup,
             githubApp,
@@ -660,6 +688,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             const worker = new BackendWorker(workerStore, {
                 version: pkg.version,
                 ...options.backendWorker,
+                hostedBrowserTargets: hostedBrowserTargets !== undefined,
                 onConnected: backendId => chatActivityRef?.syncBackend(backendId),
                 ops: defaultWorkerOps,
                 workspaceFetch: createWorkerTunnelHandler(services, workerStore, server.dispatch, options.heartbeatMs, {

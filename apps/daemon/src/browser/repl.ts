@@ -418,7 +418,7 @@ export interface BrowserReplResult {
     /** True when the script invoked an embedded browser action rather than only native macOS app controls. */
     usedBrowser: boolean;
     /** The page the call opened last, when it opened one: where the chat offers to open the site, and the desktop tab it is in when the desktop named it. */
-    navigation?: { url: string; title: string; tabId?: string };
+    navigation?: { url: string; title: string; tabId?: string; browserHost?: 'hosted' };
 }
 
 /** Preserves partial operations and whether the embedded browser was touched when a script throws. */
@@ -1217,7 +1217,12 @@ ${MANUAL.replace(
             }
             if (blankId && goto) session?.entry.blankTabs.delete(blankId);
             if (goto)
-                navigation = { url: result.url, title: result.title, ...(result.tabId && { tabId: result.tabId }) };
+                navigation = {
+                    url: result.url,
+                    title: result.title,
+                    ...(result.tabId && { tabId: result.tabId }),
+                    ...(this.attachedTarget && { browserHost: 'hosted' as const }),
+                };
             if (result.uiImage || (historyOnly && result.image)) uiImage = result.uiImage ?? result.image;
             this.currentUrl = result.url;
             this.currentTabId = result.tabId ?? this.currentTabId;

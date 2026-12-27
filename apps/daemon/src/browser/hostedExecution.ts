@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { isTerminalRunStatus } from '@clowdy/protocol';
 
-import { authenticatedWorkerAuthority, getRunOwner } from '../actor';
+import { authenticatedWorkerAuthority, getRunOwner, registerAuthenticatedWorkerAuthority } from '../actor';
 import { getChat } from '../db/chats';
 import { getProject } from '../db/projects';
 import { getRun, getRunWork } from '../db/runs';
 import { registeredPlaceForPath, resolvePlace, workingFolder } from '../domain/places';
+import { SharedHostedGrant } from './hostedGrant';
 
 import type { ActorContext } from '../actor';
 import type { Store } from '../store';
@@ -28,19 +29,26 @@ interface Entry {
     identity: string;
     abort: AbortController;
     unsubscribe?: () => void;
+    grant?: SharedHostedGrant;
 }
 
 /** Authenticated eligibility only; it neither selects a browser nor enables hosted tools. */
 export class HostedExecutions {
     private readonly entries = new Map<string, Entry>();
     private readonly staged = new Set<string>();
+    private readonly required = new Map<string, string>();
     private readonly unsubscribeStore: () => void;
     constructor(
         private readonly store: Store,
-        readonly daemonId = randomUUID()
+        readonly daemonId = randomUUID(),
+        private readonly options: { captureCloudGrant?: boolean } = {}
     ) {
         this.unsubscribeStore = store.subscribe(() => {
             for (const entry of this.entries.values()) this.read(entry.binding.owner);
+            for (const runId of this.required.keys()) {
+                const run = getRun(store.db, runId);
+                if (!run || isTerminalRunStatus(run.status)) this.required.delete(runId);
+            }
         });
     }
 
@@ -92,8 +100,10 @@ export class HostedExecutions {
         const expected = selected;
         this.store.afterCommit(() => {
             this.invalidate(runId);
+            this.required.delete(runId);
             this.staged.add(runId);
             if (!actor || !authority || !expected) return;
+            if (this.options.captureCloudGrant) this.required.set(runId, expected.run.chatId!);
             try {
                 const current = this.facts(runId, actor, authority);
                 if (current.identity !== expected.identity) return;
@@ -107,6 +117,8 @@ export class HostedExecutions {
                             spaceIds: new Set(actor.workerScope.spaceIds),
                         }),
                 });
+                // Preserve the authenticated capability on this server-created snapshot, never on copied input fields.
+                registerAuthenticatedWorkerAuthority(capturedActor, authority);
                 const binding: HostedExecution = Object.freeze({
                     executionId: randomUUID(),
                     owner: Object.freeze({ runId, chatId: current.run.chatId! }),
@@ -119,7 +131,34 @@ export class HostedExecutions {
                 });
                 const entry: Entry = { binding, authority, identity: current.identity, abort };
                 this.entries.set(runId, entry);
-                const unsubscribe = authority.subscribe(binding.projectId, () => this.invalidate(runId));
+                if (this.options.captureCloudGrant && authority.acquireExecutionGrant && authority.clientId) {
+                    entry.grant = new SharedHostedGrant(() => authority.acquireExecutionGrant!(binding.projectId));
+                    void entry.grant.ready.then(
+                        grant => {
+                            if (this.entries.get(runId) !== entry) return;
+                            try {
+                                grant.assertCurrent();
+                            } catch {
+                                this.invalidate(runId);
+                                return;
+                            }
+                            const stop = grant.subscribe(() => {
+                                if (this.entries.get(runId) === entry) this.invalidate(runId);
+                            });
+                            const prior = entry.unsubscribe;
+                            entry.unsubscribe = () => {
+                                prior?.();
+                                stop();
+                            };
+                        },
+                        () => {
+                            if (this.entries.get(runId) === entry) this.invalidate(runId);
+                        }
+                    );
+                }
+                const unsubscribe = authority.subscribe(binding.projectId, () => {
+                    if (this.entries.get(runId) === entry) this.invalidate(runId);
+                });
                 if (this.entries.get(runId) === entry) entry.unsubscribe = unsubscribe;
                 else unsubscribe();
             } catch {
@@ -148,6 +187,36 @@ export class HostedExecutions {
             return;
         }
     }
+    async verify(binding: HostedExecution, signal: AbortSignal): Promise<void> {
+        this.assertCurrent(binding, signal);
+        const entry = this.entries.get(binding.owner.runId)!;
+        if (!this.options.captureCloudGrant) return;
+        if (!entry.grant) throw new Error('Hosted execution grant is unavailable');
+        const grant = await entry.grant.ready;
+        this.assertCurrent(binding, signal);
+        await grant.verify(signal);
+        this.assertCurrent(binding, signal);
+        grant.assertCurrent();
+    }
+    /** Retains an already initiated grant; never mints through a captured actor later. */
+    async retainPresentation(binding: HostedExecution, signal: AbortSignal) {
+        this.assertCurrent(binding, signal);
+        const entry = this.entries.get(binding.owner.runId)!;
+        if (!entry.grant) throw new Error('Hosted execution grant is unavailable');
+        const retained = entry.grant.retain();
+        try {
+            const grant = await retained.ready;
+            this.assertCurrent(binding, signal);
+            grant.assertCurrent();
+            return { grant, release: retained.release };
+        } catch (error) {
+            retained.release();
+            throw error;
+        }
+    }
+    hostedRequired(owner: BrowserOwner): boolean {
+        return this.required.get(owner.runId) === owner.chatId;
+    }
     currentExecution(owner: BrowserOwner): string | undefined {
         return this.read(owner)?.executionId;
     }
@@ -161,10 +230,12 @@ export class HostedExecutions {
         this.entries.delete(runId);
         entry?.unsubscribe?.();
         entry?.abort.abort();
+        entry?.grant?.releaseExecution();
     }
     stop(): void {
         this.unsubscribeStore();
         for (const id of this.entries.keys()) this.invalidate(id);
         this.staged.clear();
+        this.required.clear();
     }
 }

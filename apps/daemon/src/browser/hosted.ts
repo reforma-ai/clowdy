@@ -1326,7 +1326,16 @@ async function launch(
     }
 }
 
+/** Injected presentation authority; never derived from a session ID or viewer request lifetime. */
+export interface HostedSessionScope {
+    readonly lifetime: AbortSignal;
+    authorize(actor: ActorContext, signal: AbortSignal): Promise<void>;
+    assertCurrent(): void;
+    closed?(): void;
+}
+
 interface Preview {
+    scope?: HostedSessionScope;
     agent?: boolean;
     tab: Promise<HostedTab>;
     lifetime: AbortController;
@@ -1346,7 +1355,9 @@ export class HostedBrowser {
         private readonly options: { useSystemUser?: boolean; idleMs?: number } = {}
     ) {}
 
-    #reserve(key: string, signal: AbortSignal): Preview {
+    #reserve(key: string, signal: AbortSignal, scope?: HostedSessionScope): Preview {
+        scope?.assertCurrent();
+        scope?.lifetime.throwIfAborted();
         signal.throwIfAborted();
         if (this.#stopped || process.platform !== 'linux')
             throw unavailable('Browser preview is unavailable on this device');
@@ -1355,6 +1366,7 @@ export class HostedBrowser {
         const lifetime = new AbortController();
         // Reserve the session before discovery yields: close and competing opens see the same lifetime.
         const fresh: Preview = {
+            scope,
             attaching: 0,
             busy: false,
             lifetime,
@@ -1380,7 +1392,61 @@ export class HostedBrowser {
             }),
         };
         this.#sessions.set(key, fresh);
+        if (scope) {
+            lifetime.signal.addEventListener('abort', () => scope.closed?.(), { once: true });
+            const retire = () => void this.#retire(key, fresh);
+            scope.lifetime.addEventListener('abort', retire, { once: true });
+            lifetime.signal.addEventListener('abort', () => scope.lifetime.removeEventListener('abort', retire), {
+                once: true,
+            });
+            if (scope.lifetime.aborted) retire();
+        }
         return fresh;
+    }
+
+    async #authorize(preview: Preview, actor: ActorContext, signal: AbortSignal): Promise<void> {
+        signal.throwIfAborted();
+        preview.scope?.assertCurrent();
+        await preview.scope?.authorize(actor, signal);
+        preview.scope?.assertCurrent();
+        preview.scope?.lifetime.throwIfAborted();
+        preview.lifetime.signal.throwIfAborted();
+        signal.throwIfAborted();
+    }
+
+    /** A new scoped manual target. Existing legacy sessions can never acquire scope retroactively. */
+    async openScoped(
+        actor: ActorContext,
+        projectId: string,
+        sessionId: string,
+        url: string,
+        scope: HostedSessionScope,
+        signal: AbortSignal
+    ): Promise<{ sessionId: string; tabId: string; url: string }> {
+        if (!isWebPage(url)) throw new Error('unsupported');
+        await scope.authorize(actor, signal);
+        scope.assertCurrent();
+        const key = this.#key(actor, projectId, sessionId);
+        if (this.#sessions.has(key)) throw conflict('The browser session already exists');
+        const preview = this.#reserve(key, signal, scope);
+        preview.busy = true;
+        try {
+            const tab = await preview.tab;
+            await this.#authorize(preview, actor, signal);
+            await tab.agentNavigate(url, () => {
+                signal.throwIfAborted();
+                scope.assertCurrent();
+                scope.lifetime.throwIfAborted();
+                preview.lifetime.signal.throwIfAborted();
+            });
+            return await this.inspectAgentTarget(actor, projectId, sessionId, signal);
+        } catch (error) {
+            await this.#retire(key, preview);
+            throw error;
+        } finally {
+            preview.busy = false;
+            this.#touch(key, preview);
+        }
     }
 
     async inspectAgentTarget(
@@ -1393,10 +1459,12 @@ export class HostedBrowser {
         const key = this.#key(actor, projectId, sessionId);
         const preview = this.#sessions.get(key);
         if (!preview) throw unavailable('The browser preview has closed');
+        await this.#authorize(preview, actor, signal);
         const tab = await preview.tab;
         signal.throwIfAborted();
         if (this.#sessions.get(key) !== preview || preview.lifetime.signal.aborted)
             throw unavailable('The browser preview has closed');
+        await this.#authorize(preview, actor, signal);
         const result = tab.agentOpened();
         return { sessionId, tabId: result.tabId!, url: result.url };
     }
@@ -1409,7 +1477,8 @@ export class HostedBrowser {
         owner: BrowserOwner,
         lifetime: AbortSignal,
         operationSignal: AbortSignal,
-        assertCurrent: () => void
+        assertCurrent: () => void,
+        presentation?: HostedSessionScope
     ): Promise<{
         leaseId: string;
         actionId: string;
@@ -1424,16 +1493,18 @@ export class HostedBrowser {
         if (!isWebPage(url)) throw new Error('unsupported');
         const sessionId = randomUUID();
         const key = this.#key(actor, projectId, sessionId);
-        const preview = this.#reserve(key, operationSignal);
+        if (presentation) await presentation.authorize(actor, operationSignal);
+        const preview = this.#reserve(key, operationSignal, presentation);
+        const targetLifetime = presentation?.lifetime ?? lifetime;
         const dispose = async () => {
-            lifetime.removeEventListener('abort', abort);
+            targetLifetime.removeEventListener('abort', abort);
             operationSignal.removeEventListener('abort', abort);
             await this.#retire(key, preview);
         };
         const abort = () => {
             void dispose();
         };
-        lifetime.addEventListener('abort', abort, { once: true });
+        targetLifetime.addEventListener('abort', abort, { once: true });
         operationSignal.addEventListener('abort', abort, { once: true });
         try {
             const opened = await this.attachAgent(actor, projectId, sessionId, broker, owner, lifetime, {
@@ -1471,6 +1542,7 @@ export class HostedBrowser {
         const key = this.#key(actor, projectId, sessionId);
         const preview = this.#sessions.get(key);
         if (!preview) throw unavailable('The browser preview has closed');
+        await this.#authorize(preview, actor, options.operationSignal ?? signal);
         if (preview.agent) throw conflict('The browser tab is already controlled');
         preview.agent = true;
         clearTimeout(preview.idle);
@@ -1480,6 +1552,8 @@ export class HostedBrowser {
         let attachedTab: HostedTab | undefined;
         let probe: { leaseId: string; context: BrowserContext } | undefined;
         const check = () => {
+            preview.scope?.assertCurrent();
+            preview.scope?.lifetime.throwIfAborted();
             options.assertCurrent?.();
             if (initializing) options.operationSignal?.throwIfAborted();
             if (!active || signal.aborted || preview.lifetime.signal.aborted || this.#sessions.get(key) !== preview)
@@ -1506,8 +1580,14 @@ export class HostedBrowser {
                 if (message.type !== 'action') return;
                 void (async () => {
                     check();
+                    await this.#authorize(preview, actor, initializing ? (options.operationSignal ?? signal) : signal);
                     const tab = await preview.tab;
                     check();
+                    const reply = async (result: BrowserResult | BrowserContext) => {
+                        await this.#authorize(preview, actor, signal);
+                        check();
+                        broker.reply(connection, message.leaseId, message.actionId, result);
+                    };
                     const action = message.action;
                     if (action.type === 'open') {
                         let result = tab.agentOpened();
@@ -1521,7 +1601,7 @@ export class HostedBrowser {
                         } else if (action.url !== result.url) throw new Error('unsupported');
                         opening = false;
                         check();
-                        broker.reply(connection, message.leaseId, message.actionId, result);
+                        await reply(result);
                     } else if (action.type === 'navigate') {
                         if (!options.allowNavigation || !action.url || action.history) throw new Error('unsupported');
                         probe = undefined;
@@ -1530,7 +1610,7 @@ export class HostedBrowser {
                             if (!broker.canAct(owner, message.leaseId)) throw unavailable('Browser attachment ended');
                         });
                         check();
-                        broker.reply(connection, message.leaseId, message.actionId, result);
+                        await reply(result);
                     } else if (action.type === 'context') {
                         const result = await tab.agentContext(() => {
                             check();
@@ -1538,7 +1618,7 @@ export class HostedBrowser {
                         });
                         check();
                         probe = { leaseId: message.leaseId, context: result };
-                        broker.reply(connection, message.leaseId, message.actionId, { ...result, complete: false });
+                        await reply({ ...result, complete: false });
                     } else if (action.type === 'click') {
                         const result = await tab.agentClick(
                             action,
@@ -1550,7 +1630,7 @@ export class HostedBrowser {
                             probe?.leaseId === message.leaseId ? probe.context : undefined
                         );
                         check();
-                        broker.reply(connection, message.leaseId, message.actionId, result);
+                        await reply(result);
                     } else if (action.type === 'screenshot') {
                         const result = await tab.agentScreenshot(
                             action,
@@ -1562,7 +1642,7 @@ export class HostedBrowser {
                             probe?.leaseId === message.leaseId ? probe.context : undefined
                         );
                         check();
-                        broker.reply(connection, message.leaseId, message.actionId, result);
+                        await reply(result);
                     } else if (action.type === 'type' || action.type === 'key') {
                         const result = await tab.agentInput(
                             action,
@@ -1574,7 +1654,7 @@ export class HostedBrowser {
                             probe?.leaseId === message.leaseId ? probe.context : undefined
                         );
                         check();
-                        broker.reply(connection, message.leaseId, message.actionId, result);
+                        await reply(result);
                     } else if (action.type === 'observe') {
                         const result = await tab.agentObservation(
                             action,
@@ -1586,7 +1666,7 @@ export class HostedBrowser {
                             probe?.leaseId === message.leaseId ? probe.context : undefined
                         );
                         check();
-                        broker.reply(connection, message.leaseId, message.actionId, result);
+                        await reply(result);
                     }
                 })().catch(error =>
                     broker.reply(
@@ -1645,6 +1725,7 @@ export class HostedBrowser {
     ): Promise<HostedBrowserReply> {
         const key = this.#key(actor, projectId, request.sessionId);
         let preview = this.#sessions.get(key);
+        if (preview) await this.#authorize(preview, actor, signal);
         if (request.action === 'close') {
             if (preview) await this.#retire(key, preview);
             return {};
@@ -1666,8 +1747,11 @@ export class HostedBrowser {
         try {
             const tab = await active.tab;
             active.lifetime.signal.throwIfAborted();
+            await this.#authorize(active, actor, signal);
             if (request.action !== 'frame') await tab.act(request);
-            return await tab.frame();
+            const result = await tab.frame();
+            await this.#authorize(active, actor, signal);
+            return result;
         } catch (error) {
             const interrupted = active.lifetime.signal.aborted;
             await this.#retire(key, active);
@@ -1699,6 +1783,7 @@ export class HostedBrowser {
         const key = this.#key(actor, projectId, sessionId);
         const preview = this.#sessions.get(key);
         if (!preview) throw unavailable('The browser preview has closed');
+        await this.#authorize(preview, actor, signal);
         if (preview.attaching >= MAX_ATTACHING) throw conflict('The browser preview is attaching other viewers');
         // The idle time does not end the session meanwhile, and goes on however this ends.
         preview.attaching++;
@@ -1706,7 +1791,23 @@ export class HostedBrowser {
             const tab = await preview.tab;
             signal.throwIfAborted();
             if (this.#sessions.get(key) !== preview) throw unavailable('The browser preview has closed');
+            await this.#authorize(preview, actor, signal);
             const stream = await tab.stream(signal, capture, () => this.#touch(key, preview));
+            if (preview.scope) {
+                const next = stream.next.bind(stream);
+                const control = stream.control.bind(stream);
+                stream.next = async () => {
+                    await this.#authorize(preview, actor, signal);
+                    const frame = await next();
+                    await this.#authorize(preview, actor, signal);
+                    return frame;
+                };
+                stream.control = async (request, revision) => {
+                    await this.#authorize(preview, actor, signal);
+                    await control(request, revision);
+                    await this.#authorize(preview, actor, signal);
+                };
+            }
             // A later viewer may already have replaced this one.
             if (!stream.closed) preview.stream = stream;
             return stream;

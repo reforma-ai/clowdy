@@ -65,6 +65,7 @@ export function browserTools(
                         navigationUrl,
                         pageTitle: result.navigation?.title,
                         tabId: result.navigation?.tabId,
+                        browserHost: result.navigation?.browserHost,
                     }),
                     operations: result.operations,
                 });

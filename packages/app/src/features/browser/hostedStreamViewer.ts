@@ -41,9 +41,18 @@ export function createHostedStreamViewer(
     settled: () => void = () => {},
     keyboardSupport: (supported: boolean) => void = () => {},
     disarmInput: () => void = () => {},
-    pointerSupport: (supported: boolean) => void = () => {}
+    pointerSupport: (supported: boolean) => void = () => {},
+    target?: import('@clowdy/protocol').HostedBrowserTarget,
+    manualPlace?: import('../../daemon/transport').PlaceRef
 ) {
-    const retained = retainedHostedSession(transport, key);
+    const retained = target
+        ? {
+              ...target,
+              expires: Number.POSITIVE_INFINITY,
+              keyboard: target.keyboard === true,
+              pointer: target.pointer === true,
+          }
+        : retainedHostedSession(transport, key);
     const sessionId = retained?.sessionId ?? crypto.randomUUID();
     const abort = new AbortController();
     let stream: HostedBrowserViewerStream | undefined;
@@ -369,7 +378,27 @@ export function createHostedStreamViewer(
                 started = true;
                 url = action.url;
                 busy = true;
-                void transport.hostedBrowser!(projectId, { ...action, sessionId }, abort.signal).then(reply => {
+                const open = async () => {
+                    if (!manualPlace || !transport.openHostedBrowserTarget || !transport.selectHostedBrowserTarget)
+                        throw new Error('Scoped hosted browsing is unavailable');
+                    const opened = await transport.openHostedBrowserTarget(
+                        projectId,
+                        { sessionId, url: action.url, place: manualPlace },
+                        abort.signal
+                    );
+                    if (abort.signal.aborted || !currentScope()) throw new Error('Browser connection changed');
+                    if (opened.sessionId !== sessionId) throw new Error('Browser target changed');
+                    await transport.selectHostedBrowserTarget(
+                        projectId,
+                        { sessionId, tabId: opened.tabId, place: manualPlace },
+                        abort.signal
+                    );
+                    return opened;
+                };
+                const opening = transport.capabilities?.hostedBrowserTargets
+                    ? open()
+                    : transport.hostedBrowser!(projectId, { ...action, sessionId }, abort.signal);
+                void opening.then(reply => {
                     if (abort.signal.aborted || !currentScope()) return;
                     busy = false;
                     inputWindow = reply.inputWindow === 4 ? 4 : 1;
@@ -420,6 +449,7 @@ export function createHostedStreamViewer(
                 (transport.hostedBrowserGeneration ?? 0) !== Number(key.split('|')[0])
             )
                 return;
+            if (target) return;
             const entries = sessions.get(transport) ?? new Map<string, RetainedHostedSession>();
             sessions.set(transport, entries);
             if (entries.size >= 8) entries.delete(entries.keys().next().value!);

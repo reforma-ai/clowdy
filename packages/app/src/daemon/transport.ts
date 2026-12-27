@@ -738,6 +738,21 @@ export interface Transport {
     getHealth: (signal?: AbortSignal) => Promise<Health>;
     getPowerSettings: () => Promise<PowerSettings>;
     getBrowserSettings: () => Promise<BrowserSettings>;
+    openHostedBrowserTarget?: (
+        projectId: ProjectId,
+        request: { sessionId: string; url: string; place: PlaceRef },
+        signal?: AbortSignal
+    ) => Promise<import('@clowdy/protocol').HostedBrowserTarget>;
+    selectHostedBrowserTarget?: (
+        projectId: ProjectId,
+        request: { sessionId: string; tabId: string; place: PlaceRef },
+        signal?: AbortSignal
+    ) => Promise<{ generation: string }>;
+    resolveHostedRunTarget?: (
+        projectId: ProjectId,
+        request: import('@clowdy/protocol').HostedBrowserRunTargetRequest,
+        signal?: AbortSignal
+    ) => Promise<import('@clowdy/protocol').HostedBrowserTarget>;
     hostedBrowser?: (
         projectId: ProjectId,
         request: import('@clowdy/protocol').HostedBrowserRequest,

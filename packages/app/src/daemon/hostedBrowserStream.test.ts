@@ -151,3 +151,45 @@ test.each([true, false])('HTTP browser actions use the advertised stream scope: 
         transport.close();
     }
 });
+
+test('target resolution requires capability without legacy browser fallback', async () => {
+    const fetch = vi.fn(async () => Response.json({}));
+    const transport = new HttpTransport({ url: 'http://fixture', token: 'one', fetch });
+    try {
+        await expect(
+            transport.resolveHostedRunTarget('project', { runId: 'run', tabId: 'tab', place: { folderId: 'folder' } })
+        ).rejects.toThrow('not advertised');
+        expect(fetch).not.toHaveBeenCalled();
+    } finally {
+        transport.close();
+    }
+});
+
+test.each([
+    { operations: undefined, enabled: false },
+    { operations: ['hosted-browser-stream'], enabled: false },
+    { operations: ['hosted-browser-target'], enabled: false },
+    { operations: ['hosted-browser-stream', 'hosted-browser-target'], enabled: true },
+])('negotiates exact targets only with both advertised operations: $operations', ({ operations, enabled }) => {
+    const transport = new HttpTransport({
+        url: 'http://fixture',
+        token: 'one',
+        isLocal: false,
+        workspaceOperations: operations,
+    });
+    try {
+        expect(transport.capabilities.hostedBrowserTargets === true).toBe(enabled);
+        transport.setAddress({
+            url: 'http://replacement',
+            token: 'two',
+            workspaceOperations: ['hosted-browser-stream', 'hosted-browser-target'],
+        });
+        expect(transport.capabilities.hostedBrowserTargets).toBe(true);
+        const generation = transport.hostedBrowserGeneration;
+        transport.setAddress({ url: 'http://old-peer', token: 'three', workspaceOperations: operations });
+        expect(transport.capabilities.hostedBrowserTargets === true).toBe(enabled);
+        expect(transport.hostedBrowserGeneration).toBeGreaterThan(generation);
+    } finally {
+        transport.close();
+    }
+});

@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { createHostedStreamViewer } from './hostedStreamViewer';
 
-import type { HostedBrowserRequest } from '@clowdy/protocol';
+import type { HostedBrowserRequest, HostedBrowserTarget } from '@clowdy/protocol';
 import type { HostedBrowserStreamControl } from '@clowdy/protocol/hostedBrowserStream';
 import type { HostedBrowserStreamHandlers } from '../../daemon/hostedBrowserStream';
 import type { Transport } from '../../daemon/transport';
@@ -17,7 +17,13 @@ const frame = {
     crop: { x: 0, y: 0, width: 800, height: 600 },
 };
 afterEach(() => vi.restoreAllMocks());
-function fixture(keyboard = false, pointer = false, pipeline = false) {
+function fixture(
+    keyboard = false,
+    pointer = false,
+    pipeline = false,
+    target?: HostedBrowserTarget,
+    manualPlace?: import('../../daemon/transport').PlaceRef
+) {
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:fixture');
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     let handlers!: HostedBrowserStreamHandlers;
@@ -52,7 +58,10 @@ function fixture(keyboard = false, pointer = false, pipeline = false) {
         fail,
         () => {},
         support,
-        disarm
+        disarm,
+        () => {},
+        target,
+        manualPlace
     );
     return {
         viewer,
@@ -546,4 +555,42 @@ it('resets a failed attachment window on explicit reopen', async () => {
     f.result();
     expect(f.connection.control).toHaveBeenCalledTimes(5);
     f.viewer.close();
+});
+
+it('attaches an exact hosted target without opening or contaminating the manual session cache', () => {
+    const f = fixture(false, false, false, { sessionId: 'agent-session', tabId: 'agent-tab', url: frame.url });
+    expect(f.attach.mock.calls[0].slice(0, 2)).toEqual(['prj_fixture', 'agent-session']);
+    expect(f.request).not.toHaveBeenCalled();
+    f.frame();
+    f.viewer.detach();
+    expect(f.request).not.toHaveBeenCalled();
+    const manual = createHostedStreamViewer(f.transport, 'prj_fixture', '0|fixture', f.show, f.fail);
+    expect(f.attach).toHaveBeenCalledTimes(1);
+    manual.detach();
+});
+
+it('creates and selects a scoped manual session without legacy open', async () => {
+    const place = { folderId: 'folder', workspaceId: 'worktree' };
+    const f = fixture(false, false, false, undefined, place);
+    const select = vi.fn(async () => ({ generation: 'selection' }));
+    const create = vi.fn(async (_project: string, request: { sessionId: string; url: string; place: unknown }) => ({
+        sessionId: request.sessionId,
+        tabId: 'manual-tab',
+        url: request.url,
+    }));
+    Object.assign(f.transport, {
+        capabilities: { hostedBrowserTargets: true },
+        openHostedBrowserTarget: create,
+        selectHostedBrowserTarget: select,
+    });
+    f.viewer.send({ action: 'open', url: frame.url });
+    await vi.waitFor(() => expect(f.attach).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0][1]).toMatchObject({ url: frame.url, place });
+    expect(select).toHaveBeenCalledWith(
+        'prj_fixture',
+        { sessionId: create.mock.calls[0][1].sessionId, tabId: 'manual-tab', place },
+        expect.any(AbortSignal)
+    );
+    expect(f.request).not.toHaveBeenCalled();
+    f.viewer.detach();
 });

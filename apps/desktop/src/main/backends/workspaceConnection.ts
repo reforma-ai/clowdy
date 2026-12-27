@@ -648,16 +648,24 @@ export class WorkspaceConnection {
         // The streamed viewer must open, control, and close the tab in the same worker scope as its stream.
         const streamedBrowser =
             route.operation === 'hosted-browser' && new URLSearchParams(route.target.split('?')[1]).has('stream');
-        const direct = spaceFolderSetup || streamedBrowser ? undefined : this.#direct;
+        const direct =
+            spaceFolderSetup || streamedBrowser || route.operation === 'hosted-browser-target'
+                ? undefined
+                : this.#direct;
         const target = this.#target;
         const viaDirect = direct !== undefined;
         const unsupportedSpaceFolderSetup =
             spaceFolderSetup && (this.#targetIncompatible || (target && !this.#capabilities));
         const unsupportedHostedStream =
             streamedBrowser && target && !this.#capabilities?.operations.includes('hosted-browser-stream');
+        const unsupportedHostedTarget =
+            route.operation === 'hosted-browser-target' &&
+            target &&
+            !this.#capabilities?.operations.includes('hosted-browser-target');
         if (
             unsupportedSpaceFolderSetup ||
             unsupportedHostedStream ||
+            unsupportedHostedTarget ||
             (!viaDirect && target && !this.#operations.has(route.operation))
         ) {
             sendFailure(
