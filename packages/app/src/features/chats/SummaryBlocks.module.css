@@ -41,7 +41,7 @@
 .timing {
     display: inline-flex;
     align-items: center;
-    gap: var(--spacing-xs);
+    gap: var(--spacing-sm);
     color: var(--color-secondary-muted-text);
     border-radius: calc(var(--radius-xs) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
@@ -54,6 +54,15 @@
 .timing:focus-visible {
     outline: var(--spacing-2) solid var(--color-primary-muted-border);
     outline-offset: var(--spacing-2);
+}
+
+.timingMark {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: var(--spacing-12);
+    height: var(--spacing-12);
 }
 
 .timingDot,
