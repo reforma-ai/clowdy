@@ -1,11 +1,12 @@
 import { Alert, AlertAction, AlertDescription, AlertIcon } from '@clowdy/components/Alert';
-import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
-import { PanelEmptyState, PanelLoadingState } from '@clowdy/components/Panel';
+import { PanelLoadingState } from '@clowdy/components/Panel';
+import { Spinner } from '@clowdy/components/Spinner';
+import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { AttentionCircle } from '@clowdy/icons/14';
 import { BrowserChrome } from '@clowdy/icons/assets';
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react';
 
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import styles from './HostedBrowserSetup.module.css';
@@ -130,6 +131,7 @@ export interface HostedBrowserSetupProps {
 export function HostedBrowserSetup({ transport, opensByItself, onInstalled, onRetry }: HostedBrowserSetupProps) {
     /** Unset until the output is first asked for, so the terminal's code is loaded only then. */
     const [showOutput, setShowOutput] = useState<boolean>();
+    const titleId = useId();
     const { setup, error, starting, read, install } = useHostedBrowserSetup(transport, byRequest => {
         if (byRequest || opensByItself) onInstalled();
     });
@@ -165,34 +167,46 @@ export function HostedBrowserSetup({ transport, opensByItself, onInstalled, onRe
     }
 
     return (
-        <div className={styles.root} role="status">
-            <PanelEmptyState
-                icon={setup && !running && !setup.installed ? <BrowserChrome size={36} aria-hidden /> : undefined}
-                title={title}
-                description={description}
-                action={
-                    <Box align="center" gap="lg">
-                        {problem && (
-                            <Alert color="danger" className={styles.alert}>
-                                <AlertIcon>
-                                    <AttentionCircle />
-                                </AlertIcon>
-                                <AlertDescription>{problem}</AlertDescription>
-                                {(failed?.terminal || failed?.log) && (
-                                    <AlertAction>
-                                        <Button variant="bordered" size="sm" onPress={() => setShowOutput(true)}>
-                                            {m.desktop_workspace_show_output()}
-                                        </Button>
-                                    </AlertAction>
-                                )}
-                            </Alert>
+        <section className={styles.root} role="status" aria-labelledby={titleId}>
+            <div className={styles.card}>
+                <div className={styles.icons} aria-hidden>
+                    <BrowserChrome size={28} />
+                    {running && <Spinner size="sm" />}
+                </div>
+                <h2 id={titleId} className={styles.title}>
+                    {title}
+                </h2>
+                {description && (
+                    <Text as="p" variant="sm" color="secondary" className={styles.description}>
+                        {description}
+                    </Text>
+                )}
+                {problem && (
+                    <Alert color="danger" className={styles.alert}>
+                        <AlertIcon>
+                            <AttentionCircle />
+                        </AlertIcon>
+                        <AlertDescription>{problem}</AlertDescription>
+                        {(failed?.terminal || failed?.log) && (
+                            <AlertAction>
+                                <Button variant="bordered" size="sm" onPress={() => setShowOutput(true)}>
+                                    {m.desktop_workspace_show_output()}
+                                </Button>
+                            </AlertAction>
                         )}
-                        <Button color={running ? 'secondary' : 'contrast'} size="sm" onPress={action.onPress}>
-                            {action.label}
-                        </Button>
-                    </Box>
-                }
-            />
+                    </Alert>
+                )}
+                <div className={styles.actions}>
+                    <Button
+                        variant="filled"
+                        color={running ? 'secondary' : 'contrast'}
+                        size="sm"
+                        onPress={action.onPress}
+                    >
+                        {action.label}
+                    </Button>
+                </div>
+            </div>
             {showOutput !== undefined && (
                 // The terminal belongs to the device of this page, which may not be the one the rest of the window shows.
                 <PlaceTransportProvider value={transport}>
@@ -208,6 +222,6 @@ export function HostedBrowserSetup({ transport, opensByItself, onInstalled, onRe
                     </Suspense>
                 </PlaceTransportProvider>
             )}
-        </div>
+        </section>
     );
 }
