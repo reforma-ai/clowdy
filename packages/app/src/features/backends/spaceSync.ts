@@ -2,7 +2,8 @@ import { folderNames } from '@clowdy/protocol';
 
 import { isConnected } from './backendsView';
 
-import type { BackendFolder, Project, ProjectFolder, ProjectInfo } from '@clowdy/protocol';
+import type { BackendFolder, Project, ProjectFolder, ProjectInfo, WorkerBackendLink } from '@clowdy/protocol';
+import type { Transport } from '../../daemon/transport';
 import type { Backends } from './backendsStore';
 
 const syncQueues = new Map<string, Promise<void>>();
@@ -60,10 +61,10 @@ export async function spaceFolderBindings(
     backends: Backends,
     backendId: string,
     spaceId: string,
-    folders: readonly BackendFolder[]
+    folders: readonly BackendFolder[],
+    transport = backends.transport
 ): Promise<Map<string, string>> {
-    const transport = backends.transport;
-    if (!transport?.isLocal) return new Map();
+    if (!transport) return new Map();
     const result = await transport.discoverSpaceFolders({
         backendId,
         spaceId,
@@ -87,26 +88,29 @@ function serializeSync(key: string, work: () => Promise<void>): Promise<void> {
 }
 
 /**
- * Keeps `space_folders` on a project's linked backend aligned with the local Space's folders and `origin` git URLs.
+ * Gives a project's linked backend the folders of its device and their `origin` git URLs. A folder taken out of the Space on one
+ * device stays in the account, since the other devices may work in it.
  * Never throws; intended for Space creation, folder add/remove, and background reconciliation.
  */
 export function syncLocalSpaceFolders({
     backends,
+    transport = backends.transport,
+    linkOf = id => backends.linkOf(id),
     project,
     folderRemoteUrls,
     goneFolderIds,
-    removedFolderNames,
     refreshSource,
 }: {
     backends: Backends;
+    transport?: Transport;
+    linkOf?: (projectId: string) => WorkerBackendLink | undefined;
     project: Pick<Project, 'id' | 'folders' | 'personal'>;
     folderRemoteUrls?: ReadonlyMap<string, string | null>;
     /** Folders that are not on the disk now. They say nothing of their repository, and the Space keeps what it has. */
     goneFolderIds?: ReadonlySet<string>;
-    removedFolderNames?: readonly string[];
     refreshSource?: () => void;
 }): Promise<void> {
-    const link = backends.linkOf(project.id);
+    const link = linkOf(project.id);
     const connection = link && backends.connectionOfBackend(link.backendId);
     if (!link || !connection || !isConnected(connection)) return Promise.resolve();
 
@@ -118,15 +122,15 @@ export function syncLocalSpaceFolders({
                 'GET',
                 `/v1/spaces/${encodeURIComponent(link.spaceId)}/folders`
             );
-            const bindings = await spaceFolderBindings(backends, link.backendId, link.spaceId, existing);
+            const bindings = await spaceFolderBindings(backends, link.backendId, link.spaceId, existing, transport);
             const current = backends.connectionOf(connection.id);
             if (
                 !current ||
                 !isConnected(current) ||
                 current.user?.id !== connection.user?.id ||
                 current.backendId !== connection.backendId ||
-                backends.linkOf(project.id)?.spaceId !== link.spaceId ||
-                backends.linkOf(project.id)?.backendId !== link.backendId
+                linkOf(project.id)?.spaceId !== link.spaceId ||
+                linkOf(project.id)?.backendId !== link.backendId
             )
                 return;
             const protectedIds = new Set(bindings.values());
@@ -180,27 +184,9 @@ export function syncLocalSpaceFolders({
                 }
             }
 
-            if (removedFolderNames?.length) {
-                const activeNames = new Set(names);
-                for (const removedName of removedFolderNames) {
-                    if (activeNames.has(removedName)) continue;
-                    const obsolete = existing.filter(
-                        candidate => candidate.name === removedName && !protectedIds.has(candidate.id)
-                    );
-                    for (const folder of obsolete) {
-                        await backends.request(
-                            connection.id,
-                            'DELETE',
-                            `/v1/spaces/${encodeURIComponent(link.spaceId)}/folders/${encodeURIComponent(folder.id)}`
-                        );
-                        changed = true;
-                    }
-                }
-            }
-
             if (changed) refreshSource?.();
         } catch {
-            // Backends offline or missing folder routes must never break local Space operations.
+            // Backends offline or missing folder routes must never break device Space operations.
         }
     });
 }

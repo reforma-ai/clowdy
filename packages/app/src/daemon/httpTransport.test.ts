@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { COMMUNICATION_DELAY_MS, HttpTransport, monitorBody } from './httpTransport';
 import { type ScriptedSocket, scriptedSockets, TestHttpTransport } from './testing';
-import { type CommunicationStatus, type FeedStatus, TransportError } from './transport';
+import { type CommunicationStatus, type FeedStatus, isUnknownRequest, TransportError } from './transport';
 
 import type { ClowdyEvent } from '@clowdy/protocol';
 
@@ -679,12 +679,107 @@ describe('HttpTransport commands', () => {
         expect(new Set(calls.map(call => JSON.parse(String(call.init.body)).requestId)).size).toBe(2);
     });
 
+    it('sends project.add with backend over HTTP instead of the interactive socket for fresh Space authorization', async () => {
+        const { open, sockets } = scriptedSockets();
+        const { fetchImpl, calls } = scriptedFetch([
+            call => json({ ok: true, requestId: JSON.parse(String(call.init.body)).requestId, data: {} }),
+        ]);
+        const transport = new HttpTransport({
+            url: 'http://daemon',
+            token: 'secret',
+            isLocal: false,
+            fetch: fetchImpl,
+            openSocket: open,
+        });
+        try {
+            const result = await transport.command({
+                type: 'project.add',
+                name: 'Linked',
+                backend: { backendId: 'b_1', spaceId: 'spc_1' },
+                requestId: 'dr1-http-1',
+            });
+            expect(result).toMatchObject({ ok: true, requestId: 'dr1-http-1' });
+            expect(calls).toHaveLength(1);
+            expect(calls[0]!.url).toBe('http://daemon/v1/commands');
+            expect(sockets).toHaveLength(0);
+        } finally {
+            transport.close();
+        }
+    });
+
     it('returns a refusal as a result and does not retry it', async () => {
         const refusal = { ok: false, requestId: 'x', error: { code: 'conflict', message: 'The file changed on disk' } };
         const { fetchImpl, calls } = scriptedFetch([json(refusal, 409)]);
         const transport = new TestHttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl });
 
         expect(await transport.command(rename)).toEqual(refusal);
+        expect(calls).toHaveLength(1);
+    });
+
+    it('turns an older remote device refusal into an update message without retrying', async () => {
+        const { fetchImpl, calls } = scriptedFetch([
+            json({ error: 'invalid', message: 'This daemon request body is not supported' }, 400),
+        ]);
+        const transport = new TestHttpTransport({
+            url: 'http://d',
+            token: 't',
+            isLocal: false,
+            fetch: fetchImpl,
+            sleep: async () => undefined,
+        });
+
+        const result = await transport.command({ type: 'chat.compact', chatId: 'c1', requestId: 'compact-1' });
+        expect(result).toEqual({
+            ok: false,
+            requestId: 'compact-1',
+            error: {
+                code: 'unavailable',
+                message: 'Update Clowdy on this device to use this feature',
+                details: { reason: 'unsupported' },
+            },
+        });
+        expect(calls).toHaveLength(1);
+    });
+
+    it('translates an unsupported remote route refusal into an update message while preserving isUnknownRequest', async () => {
+        const { fetchImpl } = scriptedFetch([
+            json({ error: 'invalid', message: 'This machine does not support this daemon request' }, 400),
+        ]);
+        const transport = new TestHttpTransport({ url: 'http://d', token: 't', isLocal: false, fetch: fetchImpl });
+
+        let caught: unknown;
+        try {
+            await transport.getPowerSettings();
+        } catch (error) {
+            caught = error;
+        }
+        expect(caught).toBeInstanceOf(TransportError);
+        expect((caught as TransportError).message).toBe('Update Clowdy on this device to use this feature');
+        expect(isUnknownRequest(caught)).toBe(true);
+    });
+
+    it('does not resend a 4xx relay refusal that omits requestId', async () => {
+        const { fetchImpl, calls } = scriptedFetch([
+            json({ error: 'forbidden', message: 'Only the machine owner can run this command' }, 403),
+        ]);
+        const transport = new TestHttpTransport({
+            url: 'http://d',
+            token: 't',
+            isLocal: false,
+            fetch: fetchImpl,
+            sleep: async () => undefined,
+        });
+
+        const result = await transport.command({
+            type: 'project.add',
+            name: 'Space',
+            requestId: 'add-no-id-1',
+        });
+        expect(result).toEqual({
+            ok: false,
+            requestId: 'add-no-id-1',
+            error: { code: 'unauthorized', message: 'Only the machine owner can run this command' },
+        });
         expect(calls).toHaveLength(1);
     });
 

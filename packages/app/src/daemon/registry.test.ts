@@ -64,6 +64,30 @@ describe('DaemonRegistry', () => {
         expect(registry.transportOf('enrolled:conn_1:mach_1')).toBe(remote);
     });
 
+    it('preserves device transport identity and feature drafts when reopening at a new address', async () => {
+        const setAddress = vi.fn();
+        let port = 4445;
+        const registry = new DaemonRegistry(new FixtureTransport(), {
+            ensureWorkspace: async () => ({
+                daemonId: 'enrolled:conn_1:mach_1',
+                url: `http://127.0.0.1:${port}`,
+                token: 'rotated',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => Object.assign(new FixtureTransport(), { setAddress }),
+        });
+        try {
+            const first = await registry.openEnrolled({ connectionId: 'conn_1', machineId: 'mach_1' });
+            registry.applyWorkspaceStatus({ daemonId: first.daemonId, status: 'offline' });
+            port = 5556;
+            const reopened = await registry.openEnrolled({ connectionId: 'conn_1', machineId: 'mach_1' });
+            expect(reopened.transport).toBe(first.transport);
+            expect(setAddress).toHaveBeenCalledWith({ url: 'http://127.0.0.1:5556', token: 'rotated' });
+        } finally {
+            registry.dispose();
+        }
+    });
+
     it('forwards applyDaemonChange and applyEnrolledToken to wrapped transports without instanceof HttpTransport', async () => {
         const primarySetAddress = vi.fn();
         const enrolledSetToken = vi.fn();
@@ -89,6 +113,21 @@ describe('DaemonRegistry', () => {
 });
 
 describe('Multi-daemon RootStore routing & fail-closed persistence', () => {
+    it('never exposes or refreshes this computer projects for an unknown device transport', async () => {
+        const local = new FixtureTransport();
+        const root = new RootStore(local, { storage: memoryStorage() });
+        try {
+            await root.load();
+            const transport = root.daemons.transportOf('enrolled:unknown:device');
+            expect(root.projectsFor(transport)).toEqual([]);
+            const read = vi.spyOn(local, 'getAgents');
+            await root.refreshAgentsFor(transport);
+            expect(read).not.toHaveBeenCalled();
+        } finally {
+            root.dispose();
+        }
+    });
+
     it('isolates projects, streams, files, and home folders across local and enrolled daemons', async () => {
         const localData = createFixtureData();
         const remoteData = createFixtureData();
@@ -445,7 +484,7 @@ describe('Multi-daemon RootStore routing & fail-closed persistence', () => {
         expect(root.resolveDaemonId({ workspaceId: 'ws_remote_open_1' })).toBe(UNRESOLVED_DAEMON_ID);
         await expect(
             root.transportFor({ projectId: 'prj_sync_rem' }).command({ type: 'chat.rename', chatId: 'x', title: 'y' })
-        ).rejects.toThrow('This machine is unavailable');
+        ).rejects.toThrow('This device is unavailable');
         expect(localCmd).not.toHaveBeenCalled();
 
         // homeFolder.forTransport never falls back to local home for an unknown remote transport.
@@ -787,7 +826,7 @@ describe('Multi-daemon RootStore routing & fail-closed persistence', () => {
         root.dispose();
     });
 
-    it('resolves backendOnly shared spaces as UNRESOLVED_DAEMON_ID and matches shared space workspaceBindingFor to ready peers', async () => {
+    it('resolves backendOnly shared spaces as UNRESOLVED_DAEMON_ID and binds the shared Space to the ready peer that has it', async () => {
         const local = new FixtureTransport();
         const remoteData = createFixtureData();
         remoteData.projects = [
@@ -856,13 +895,16 @@ describe('Multi-daemon RootStore routing & fail-closed persistence', () => {
         // Must NEVER resolve a backendOnly shared Space to the local primary daemon.
         expect(root.resolveDaemonId({ projectId: sharedKey })).toBe(UNRESOLVED_DAEMON_ID);
 
-        // Once an enrolled peer provides the Space, workspaceBindingFor(sharedKey) resolves that peer & native projectId.
+        // Once an enrolled peer provides the Space, its binding is that peer's project.
         const peer = await root.openEnrolledDaemon({ connectionId: 'conn_1', machineId: 'mach_shared' });
         await root.prepareProject('prj_shared_native')?.load();
-        const resolved = root.workspaceBindingFor(sharedKey);
-        expect(resolved.daemonId).toBe(peer.daemonId);
-        expect(resolved.nativeProjectId).toBe('prj_shared_native');
-        expect(resolved.isLocal).toBe(false);
+        expect(root.projectBindings(sharedKey)).toEqual([
+            expect.objectContaining({
+                daemonId: peer.daemonId,
+                isLocal: false,
+                project: expect.objectContaining({ id: 'prj_shared_native' }),
+            }),
+        ]);
         root.dispose();
     });
 

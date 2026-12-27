@@ -7,6 +7,7 @@ import { useEffect, useId } from 'react';
 
 import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { useRootStore } from '../../stores';
+import { openDeviceSettings } from '../settings/openDeviceSettings';
 import styles from './GitHubSetup.module.css';
 import { gitFactsOf } from './gitFacts';
 
@@ -31,13 +32,13 @@ export function GitHubSetup({ facts }: { facts: PlaceFacts }) {
             : m.desktop_workspace_github_cli_is_not_signed_in();
     const { key } = facts;
 
-    const github = typeof root.githubFor === 'function' ? root.githubFor(transport) : root.github;
+    const github = root.githubFor(transport);
 
     useEffect(() => {
-        if (github !== root.github && github.status === 'idle' && typeof github.refresh === 'function') {
+        if (github.status === 'idle' && typeof github.refresh === 'function') {
             void github.refresh();
         }
-    }, [github, root.github]);
+    }, [github]);
 
     useEffect(
         () =>
@@ -69,7 +70,7 @@ export function GitHubSetup({ facts }: { facts: PlaceFacts }) {
                 variant="bordered"
                 color="secondary"
                 aria-describedby={statusId}
-                onPress={() => root.ui.openSettings('source-control')}
+                onPress={() => openDeviceSettings(root, 'source-control', transport)}
             >
                 {m.desktop_github_setup()}
             </Button>

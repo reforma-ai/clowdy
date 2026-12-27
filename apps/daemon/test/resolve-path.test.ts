@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, symlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 
+import { resolveWrittenPath } from '../src/fs/resolve-path';
 import { openFolder, put } from './fs-helpers';
 import { cleanTempDirs, Harness, startHarness, tempDir } from './helpers';
 
@@ -130,5 +131,26 @@ describe('path resolution', () => {
         expect((await h.fetch(url(folder, '', { folderId: 'fld_unknown' }))).status).toBe(404);
         expect((await h.fetch(url(folder, '', { workspaceId: 'wks_unknown' }))).status).toBe(404);
         expect((await h.fetch(url(folder, '').replace(folder.project.id, 'prj_unknown'))).status).toBe(404);
+    });
+
+    test('confineToRoot refuses backslash traversal, home expansion, UNC paths, and escaping symlinks', async () => {
+        const folder = openFolder(h, { 'inside.txt': 'ok' });
+        expect(await resolveWrittenPath(folder.dir, 'inside.txt', { confineToRoot: true })).toMatchObject({
+            kind: 'file',
+            relative: 'inside.txt',
+        });
+        for (const unsafe of ['..\\secret', '~\\.ssh', '\\\\attacker.example\\share\\file', '../outside', '~/file']) {
+            await expect(resolveWrittenPath(folder.dir, unsafe, { confineToRoot: true })).rejects.toThrow(
+                'The path is invalid'
+            );
+        }
+        if (process.platform !== 'win32') {
+            const external = tempDir('resolve-confined-link');
+            put(external, { 'secret.txt': 'nope' });
+            symlinkSync(external, join(folder.dir, 'escape'));
+            await expect(resolveWrittenPath(folder.dir, 'escape/secret.txt', { confineToRoot: true })).rejects.toThrow(
+                'The path is outside the project folder'
+            );
+        }
     });
 });

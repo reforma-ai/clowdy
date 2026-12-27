@@ -49,6 +49,26 @@ afterEach(() => {
 });
 
 describe('RootStore', () => {
+    it('settles the default chat stream without waiting for a view to select the chat', async () => {
+        const data = createFixtureData();
+        data.chats = data.chats
+            .filter(chat => chat.projectId === FIXTURE_PROJECT_ID && chat.orchestratorRunId)
+            .slice(0, 1);
+        const transport = new FixtureTransport({ data });
+        const items = vi.spyOn(transport, 'getItems');
+        const root = new RootStore(transport, { storage: memoryStorage() });
+        try {
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await settle();
+            expect(root.projectUi(FIXTURE_PROJECT_ID).chatId).toBeNull();
+            expect(items).toHaveBeenCalled();
+            expect(root.openChatSettled(FIXTURE_PROJECT_ID)).toBe(true);
+        } finally {
+            root.dispose();
+        }
+    });
+
     it('loads, switches local Spaces and sends while a device never answers', async () => {
         let release!: () => void;
         const gate = new Promise<void>(resolve => {
@@ -439,6 +459,24 @@ describe('RootStore', () => {
                 error: { message: 'No such folder' },
             });
 
+            expect(spaces.map(space => space.name)).toEqual(['Cloud']);
+            root.dispose();
+        });
+
+        it('leaves no Space behind when the device is too old to add one', async () => {
+            const { root, spaces, state } = await openCloudSpace(() => async () => ({
+                ok: false,
+                requestId: 'r',
+                error: { code: 'unavailable', message: 'Update Clowdy', details: { reason: 'unsupported' } },
+            }));
+            // It does not say which Spaces it has either.
+            const { getRootSnapshot } = root.transport;
+            root.transport.getRootSnapshot = async () => {
+                state.daemonDown = true;
+                return { ...(await getRootSnapshot.call(root.transport)), spaceLinks: undefined };
+            };
+
+            expect(await root.addProject({ name: 'Garden', folders: [] })).toMatchObject({ ok: false });
             expect(spaces.map(space => space.name)).toEqual(['Cloud']);
             root.dispose();
         });
@@ -1525,6 +1563,7 @@ describe('RootStore resync', () => {
     it('loads a deferred linked Space board immediately when the Tasks side panel tab opens', async () => {
         const base = new FixtureTransport();
         const transport = overrideTransport(base, {
+            getItems: () => new Promise(() => undefined),
             getBackendWorker: async () => ({
                 memberships: [],
                 links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_active' }],
@@ -1984,6 +2023,10 @@ describe('RootStore resync', () => {
                 'enrolled:cloud:machine_other',
                 'enrolled:cloud:machine_cloud',
             ]);
+            expect(root.availableCreateMachines({ backendId: 'backend_home' }).map(device => device.daemonId)).toEqual([
+                'local',
+                'enrolled:home:machine_ssh',
+            ]);
             expect(
                 root.availableCreateMachines({ preferredDaemonId: 'enrolled:home:machine_ssh' }).map(m => m.daemonId)
             ).toEqual(['local', 'enrolled:cloud:machine_other', 'enrolled:home:machine_ssh']);
@@ -2011,10 +2054,10 @@ describe('RootStore resync', () => {
             // Online routes always beat offline linked routes, regardless of which side is offline.
             const spaceId = 'space_local_1';
             const localLink = { projectId: FIXTURE_PROJECT_ID, backendId: 'backend_home', spaceId };
-            const spyLinks = vi
-                .spyOn(backends, 'linkOf')
-                .mockImplementation(id => (id === FIXTURE_PROJECT_ID ? localLink : undefined));
-            try {
+            runInAction(() => {
+                root.primarySession!.spaceLinks = [localLink];
+            });
+            {
                 const setPeer = (daemonId: string, connectionId: string, machineId: string, online: boolean) => {
                     const peerTransport = new FixtureTransport();
                     runInAction(() => {
@@ -2080,8 +2123,6 @@ describe('RootStore resync', () => {
                     'local',
                     'enrolled:home:machine_ssh',
                 ]);
-            } finally {
-                spyLinks.mockRestore();
             }
         } finally {
             remote.stop();

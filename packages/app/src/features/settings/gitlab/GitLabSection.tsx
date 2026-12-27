@@ -163,7 +163,9 @@ function GitLabHostRow({ setup, host, commands }: { setup: GitLabSetup; host: Gi
                 </>
             }
             footer={
-                (failure || session?.step === 'waiting' || (terminal && terminal.state !== 'done')) && (
+                (failure ||
+                    (session?.step === 'waiting' && !session.finishing) ||
+                    (terminal && terminal.state !== 'done')) && (
                     <div className={styles.notices}>
                         {failure && <SignInFailed message={failure} />}
                         {isSignInRunning(session) && <SignInPlate session={session} site="GitLab" />}
@@ -188,7 +190,7 @@ function GitLabHostRow({ setup, host, commands }: { setup: GitLabSetup; host: Gi
             {isSignInRunning(session) && (
                 <>
                     <SignInStatus session={session} />
-                    <CancelSignIn commands={commands} />
+                    {!session.finishing && <CancelSignIn commands={commands} />}
                 </>
             )}
             {signedIn ? signIn && <SettingsLayout.RowActions>{signIn}</SettingsLayout.RowActions> : signIn}

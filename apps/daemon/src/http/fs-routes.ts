@@ -79,8 +79,11 @@ export function fsRoutes(context: RouteContext): FsRoute[] {
                 if (written === null) throw invalid('The path is not given');
 
                 const { place } = placed(request, id, folderId, workspaceId);
+                const actor = requestActor(context, request);
+                // Everyone who comes through the relay stays in the folder: the owner on another device and the members of the Space.
+                const confineToRoot = !actor.owner || actor.workerScope !== undefined;
 
-                return Response.json(await resolveWrittenPath(place.path, written), {
+                return Response.json(await resolveWrittenPath(place.path, written, { confineToRoot }), {
                     headers: { 'cache-control': 'no-store' },
                 });
             },

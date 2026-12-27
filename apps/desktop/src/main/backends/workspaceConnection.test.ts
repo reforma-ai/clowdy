@@ -3,6 +3,7 @@ import {
     MAX_BACKEND_WORKSPACE_JSON_BYTES,
     MAX_BACKEND_WORKSPACE_WRITE_BYTES,
     PROTOCOL_VERSION,
+    WORKSPACE_CONTRACT_REVISION,
 } from '@clowdy/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
@@ -368,13 +369,13 @@ it('admits only the relay capabilities known to both peers', async () => {
     const f = await fixture({
         workspace: {
             operations: ['health', 'snapshot', 'interactive', 'workspace-command', 'future-workspace-op'],
-            revision: 2,
+            revision: WORKSPACE_CONTRACT_REVISION + 1,
         },
     });
     expect(f.connection.status).toBe('connected');
     expect(f.connection.capabilities).toEqual({
         operations: ['health', 'snapshot', 'interactive', 'workspace-command'],
-        revision: 1,
+        revision: WORKSPACE_CONTRACT_REVISION,
     });
     expect((await f.request('/v1/projects/project/path/resolve?folderId=folder&path=a')).status).toBe(501);
 });

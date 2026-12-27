@@ -15,17 +15,13 @@ afterEach(() => {
     stops.splice(0).forEach(stop => stop());
 });
 
-async function start({ refuse = false } = {}) {
+async function start() {
     const bridge = fixtureBackends();
     const daemon = mockDaemon({
         memberships: [],
         links: [],
     });
-    const command = vi.fn(async () =>
-        refuse
-            ? { ok: false as const, requestId: 'r', error: { code: 'invalid' as const, message: 'No' } }
-            : { ok: true as const, requestId: 'r', data: {} }
-    );
+    const command = vi.fn(async () => ({ ok: true as const, requestId: 'r', data: {} }));
     const transport = Object.assign(daemon.transport, { command }) as Transport;
     const backends = new Backends();
     const started = backends.start(bridge, transport);
@@ -105,26 +101,5 @@ describe('telling the daemon', () => {
         await older.memory.deliver();
         expect(older.command).not.toHaveBeenCalled();
         expect(older.memory.supported).toBe(false);
-    });
-});
-
-describe('the memory switch', () => {
-    it('sends the switch and keeps it', async () => {
-        const { memory, command, transport } = await start();
-
-        memory.connect({ enabled: true, personalBackendId: 'backend_team' }, transport);
-
-        expect(await memory.setEnabled(false)).toBe(true);
-        expect(command).toHaveBeenCalledWith({ type: 'settings.setMemory', enabled: false });
-        expect(memory.enabled).toBe(false);
-    });
-
-    it('puts the switch back when the daemon refuses it', async () => {
-        const { memory, transport } = await start({ refuse: true });
-
-        memory.connect({ enabled: true, personalBackendId: 'backend_team' }, transport);
-
-        expect(await memory.setEnabled(false)).toBe(false);
-        expect(memory.enabled).toBe(true);
     });
 });

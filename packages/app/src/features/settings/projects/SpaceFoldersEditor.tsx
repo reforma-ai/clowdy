@@ -1,9 +1,5 @@
 import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
-import { ListBoxItem } from '@clowdy/components/List';
-import { Select } from '@clowdy/components/Select';
-import { Shimmer } from '@clowdy/components/Shimmer';
-import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
@@ -16,9 +12,12 @@ import { PlaceTransportProvider } from '../../../daemon/usePlaceTransport';
 import { displayError } from '../../../shared/i18nDaemon';
 import { openCloneRepository } from '../../../shell/CloneRepositoryForm';
 import { FolderList } from '../../../shell/FolderList';
-import { DeviceIcon } from '../../backends/DeviceIcon';
+import { FolderListError, FolderListLoading } from '../../../shell/FolderListState';
+import { folderChooser } from '../../../shell/folderChooser';
+import { daemonProjects } from '../../../stores/daemonScope';
+import { DevicePicker } from '../../backends/DevicePicker';
+import { deviceChoices, useDevice } from '../../backends/useDevice';
 import { projectsInfoOf } from '../../openWith/projectsInfoStore';
-import { nativeFolderDialog } from '../../remote/useRemoteMode';
 import {
     SpaceFolderAction,
     SpaceFolderMenu,
@@ -28,7 +27,7 @@ import {
 import { SpaceFolderSetup } from '../../spaceFolders/SpaceFolderSetup';
 import {
     folderPicker,
-    spaceFolderEditConnection,
+    spaceFolderConnection,
     spaceFolderSetupScope,
     useFolderSetup,
 } from '../../spaceFolders/SpaceFolders';
@@ -47,30 +46,6 @@ import type { CloneJob } from '../../../shell/cloneJob';
 import type { RootStore } from '../../../stores';
 
 const EMPTY_KEYS = () => '';
-
-/** In place of the folders when they could not be had. */
-function FolderCardError({ text, action }: { text: string; action?: ReactNode }) {
-    return (
-        <>
-            <Text role="alert" variant="sm" color="danger" align="center" wrap="anywhere">
-                {text}
-            </Text>
-            {action}
-        </>
-    );
-}
-
-/** In place of the folders while they are on their way. */
-function FolderCardLoading({ text }: { text: string }) {
-    return (
-        <Box direction="row" align="center" gap="sm">
-            <Spinner size="xxs" aria-hidden="true" />
-            <Text role="status" variant="sm" color="secondary" wrap="anywhere">
-                <Shimmer>{text}</Shimmer>
-            </Text>
-        </Box>
-    );
-}
 
 export interface SpaceFoldersEditorProps {
     root: RootStore;
@@ -100,183 +75,106 @@ export const SpaceFoldersEditor = observer(function SpaceFoldersEditor({
 }) {
     const [scope] = useState(() => spaceFolderSetupScope(root, initial.id));
     const [followsSelection] = useState(() => scope && root.selectedProjectId === initial.id);
-    // Of a Space that is only in the account there is no project to edit here, whether or not the account can be reached now.
-    const [backendOnly] = useState(
+    // A Space whose account cannot be reached now, or that is in none, has its folders on the device that has its project.
+    const [picked, setDaemonId] = useState(
         () =>
-            !root.projects.some(project => project.id === initial.id) &&
-            Boolean(scope || root.spaceForUiProject(initial.id) || root.projectState(initial.id)?.backendOnly)
+            initialDaemonId ??
+            (scope
+                ? root.cloudOnly
+                    ? undefined
+                    : root.daemons.primaryId
+                : root.resolveDaemonId({ projectId: initial.id }))
     );
-    const [picked, setDaemonId] = useState(initialDaemonId ?? (root.cloudOnly ? undefined : root.daemons.primaryId));
-    const [opening, setOpening] = useState(false);
-    const [connectionError, setConnectionError] = useState('');
-    const [retry, setRetry] = useState(0);
     const selectedSpace = root.selectedProjectId && root.spaceForUiProject(root.selectedProjectId);
     const inScope =
         !followsSelection ||
         (selectedSpace && selectedSpace.backendId === scope?.backendId && selectedSpace.spaceId === scope.spaceId);
-    const connection = scope && inScope ? spaceFolderEditConnection(root, scope, scope.account) : undefined;
-    const machines = scope
-        ? root
-              .availableCreateMachines({ ownerOnly: true, preferredDaemonId: picked })
-              .filter(machine => machine.isLocal || machine.backendId === scope.backendId)
-        : [];
+    const connection = scope && inScope ? spaceFolderConnection(root, scope, scope.account) : undefined;
+    const { devices, chosenId } = scope
+        ? deviceChoices(root, picked, scope.backendId)
+        : { devices: [], chosenId: picked };
     // The web version has no computer of its own, so it starts with the device that has the Space. Opening the window makes folders on the device, so with several and none that has it the user chooses.
-    const isLookingForDevice = !picked && root.isSpaceDevicesLoading(initial.id);
+    const isLookingForDevice = !chosenId && root.isSpaceDevicesLoading(initial.id);
     const daemonId =
-        picked ??
+        chosenId ??
         (isLookingForDevice
             ? undefined
-            : (deviceWithSpace(root, initial.id, machines) ?? (machines.length === 1 ? machines[0] : undefined))
-                  ?.daemonId) ??
-        '';
+            : (deviceWithSpace(root, initial.id, devices) ?? (devices.length === 1 ? devices[0] : undefined))
+                  ?.daemonId);
     // The choice then stays: a device that goes offline must not hand the window over to another one.
     if (!picked && daemonId) setDaemonId(daemonId);
-    const local = daemonId === root.daemons.primaryId;
-    const machine = machines.find(candidate => candidate.daemonId === daemonId);
-    const peer = !local && root.enrolled.get(daemonId);
-    const connected = peer && peer.phase === 'ready' && root.daemons.entryOf(daemonId)?.status === 'connected';
-    const transport = local ? root.transport : connected ? peer.gatedTransport : undefined;
+    const device = useDevice(root, daemonId);
+    const { transport } = device;
     const project =
-        (scope && connection && root.spaceFolderDeviceProject(scope, daemonId)) ??
-        (local && !backendOnly ? (root.projectById(initial.id) ?? initial) : undefined);
-    const connectionId = machine?.connectionId;
-    const machineId = machine?.machineId;
-    useEffect(() => {
-        if (local || !connection || !connectionId || !machineId || connected) return;
-        let active = true;
-        setOpening(true);
-        setConnectionError('');
-        void root
-            .openEnrolledDaemon({ connectionId, machineId, backendId: connection.backendId ?? undefined })
-            .then(
-                result => {
-                    if (active && result.phase === 'unreachable') {
-                        setConnectionError(result.loadError || m.desktop_settings_space_remote_unavailable());
-                    }
-                },
-                error => {
-                    if (active) setConnectionError(displayError(error));
-                }
-            )
-            .finally(() => {
-                if (active) setOpening(false);
-            });
-        return () => {
-            active = false;
-        };
-    }, [root, local, connection, connectionId, machineId, connected, retry]);
+        transport && daemonId
+            ? ((scope && root.spaceFolderDeviceProject(scope, daemonId)) ??
+              daemonProjects(root, transport).find(({ id }) => id === initial.id))
+            : undefined;
 
+    // What the page knows already is of this computer's project.
+    const known = project && project.id === initial.id && transport === root.transport ? info : undefined;
     const { info: loaded } = useProjectsInfo({
-        enabled: Boolean(project && (!info || project.id !== initial.id)),
-        refreshProjectId: project?.id,
+        enabled: Boolean(project && !known),
+        only: transport && project && { transport, projectId: project.id },
         reloadKey: JSON.stringify(project?.folders),
     });
-    const targetName =
-        machine?.name ?? root.daemonLabel(scope ? daemonId : root.resolveDaemonId({ projectId: initial.id }));
-    const deviceOptions = machines.map(item => ({ id: item.daemonId, name: item.name }));
-    if (!machine && scope && daemonId) deviceOptions.push({ id: daemonId, name: targetName });
-    const targetInfo = project && ((project.id === initial.id ? info : undefined) ?? loaded.get(project.id));
-    const error = daemonId === initialDaemonId ? preparation : undefined;
-
-    const device = deviceOptions.length > (daemonId ? 1 : 0) && !isLookingForDevice && (
-        <Select
-            aria-label={m.desktop_settings_target_device()}
-            className={styles.folderDevice}
-            popoverClassName={styles.folderDevicePopover}
-            size="sm"
-            variant="filling"
-            placement="bottom end"
-            icon={<DeviceIcon daemonId={daemonId} />}
-            items={deviceOptions}
-            selectedKey={daemonId || null}
-            placeholder={m.desktop_settings_target_device()}
-            onSelectionChange={(key: unknown) => {
-                if (!key) return;
-                setOpening(false);
-                setConnectionError('');
-                setDaemonId(String(key));
-            }}
-        >
-            {item => (
-                <ListBoxItem id={item.id} textValue={item.name} icon={<DeviceIcon daemonId={item.id} />}>
-                    <Text slot="label" whitespace="normal" wrap="anywhere">
-                        {item.name}
-                    </Text>
-                </ListBoxItem>
-            )}
-        </Select>
-    );
+    const targetInfo = known ?? (project && loaded.get(project.id));
 
     return frame(
-        device,
-        <>
-            {(scope && !local && (!connection || !transport)) || (backendOnly && !connection) ? (
-                <FolderList
-                    items={[]}
-                    getKey={EMPTY_KEYS}
-                    getPath={EMPTY_KEYS}
-                    getName={EMPTY_KEYS}
-                    empty={
-                        opening ? (
-                            <FolderCardLoading text={m.desktop_preparing_space_on_name({ name: targetName })} />
-                        ) : isLookingForDevice ? (
-                            <FolderCardLoading text={m.desktop_connecting_to_devices()} />
-                        ) : !daemonId && machines.length > 0 ? (
-                            m.desktop_choose_device_for_this_space()
-                        ) : (
-                            <FolderCardError
-                                text={
-                                    connectionError ||
-                                    (daemonId
-                                        ? m.desktop_settings_space_remote_unavailable()
-                                        : m.desktop_workspace_no_machine_is_available_for_this_space_yet())
-                                }
-                                action={
-                                    connection &&
-                                    machine && (
-                                        <Button
-                                            size="sm"
-                                            variant="bordered"
-                                            onPress={() => setRetry(value => value + 1)}
-                                        >
-                                            {m.common_retry()}
-                                        </Button>
-                                    )
-                                }
-                            />
-                        )
-                    }
-                />
-            ) : (
-                <FolderEditorSession
-                    key={JSON.stringify([scope?.account, scope?.spaceId, daemonId, Boolean(connection)])}
-                    root={root}
-                    spaceProjectId={initial.id}
-                    isPersonal={Boolean(initial.personal)}
-                    daemonId={daemonId || root.resolveDaemonId({ projectId: initial.id })}
-                    project={project}
-                    info={targetInfo}
-                    transport={scope ? (transport ?? root.transport) : root.transportFor({ projectId: initial.id })}
-                    canEditProject={local || !scope}
-                    preparation={error}
-                    isOpen={isOpen}
-                    create={() =>
-                        scope && connection && transport
-                            ? new SpaceFolderSetup(
-                                  root,
-                                  connection,
-                                  scope.backendId,
-                                  scope.spaceId,
-                                  initial.name,
-                                  isOpen,
-                                  daemonId,
-                                  transport
-                              )
-                            : undefined
-                    }
-                />
-            )}
-        </>
+        !isLookingForDevice && (
+            <DevicePicker devices={devices} chosenId={daemonId} onChoose={setDaemonId} variant="filling" />
+        ),
+        transport && daemonId && (project || connection) ? (
+            <FolderEditorSession
+                key={JSON.stringify([scope?.account, scope?.spaceId, daemonId, Boolean(connection)])}
+                root={root}
+                spaceProjectId={initial.id}
+                isPersonal={Boolean(initial.personal)}
+                daemonId={daemonId}
+                project={project}
+                info={targetInfo}
+                transport={transport}
+                preparation={daemonId === initialDaemonId ? preparation : undefined}
+                isOpen={isOpen}
+                create={() =>
+                    scope && connection
+                        ? new SpaceFolderSetup(
+                              root,
+                              connection,
+                              scope.backendId,
+                              scope.spaceId,
+                              initial.name,
+                              isOpen,
+                              daemonId,
+                              transport
+                          )
+                        : undefined
+                }
+            />
+        ) : (
+            <FolderList
+                items={[]}
+                getKey={EMPTY_KEYS}
+                getPath={EMPTY_KEYS}
+                getName={EMPTY_KEYS}
+                empty={
+                    device.status === 'connecting' ? (
+                        <FolderListLoading
+                            text={m.desktop_preparing_space_on_name({ name: root.daemonLabel(daemonId ?? '') })}
+                        />
+                    ) : isLookingForDevice ? (
+                        <FolderListLoading text={m.desktop_connecting_to_devices()} />
+                    ) : device.status === 'none' && devices.length > 0 ? (
+                        m.desktop_choose_device_for_this_space()
+                    ) : (
+                        <FolderListError
+                            text={device.error ?? m.desktop_workspace_no_machine_is_available_for_this_space_yet()}
+                            onRetry={device.status === 'failed' ? device.retry : undefined}
+                        />
+                    )
+                }
+            />
+        )
     );
 });
 
@@ -288,7 +186,6 @@ const FolderEditorSession = observer(function FolderEditorSession({
     project,
     info,
     transport,
-    canEditProject,
     preparation,
     isOpen,
     create,
@@ -300,7 +197,6 @@ const FolderEditorSession = observer(function FolderEditorSession({
     project?: Project;
     info?: ProjectInfo;
     transport: Transport;
-    canEditProject: boolean;
     preparation?: SpaceFoldersEditorProps['preparation'];
     isOpen?: () => boolean;
     create: () => SpaceFolderSetup | undefined;
@@ -332,7 +228,7 @@ const FolderEditorSession = observer(function FolderEditorSession({
                       url,
                       path,
                       root,
-                      ...(setup && { deviceName: root.daemonLabel(setup.daemonId) }),
+                      deviceName: root.daemonLabel(daemonId),
                   }
                 : undefined;
         return { path, view, row, clone, job: jobByPath.get(path) };
@@ -383,13 +279,18 @@ const FolderEditorSession = observer(function FolderEditorSession({
         return done;
     }
 
-    const edit = canEditProject && project;
-    // The project of this computer is edited here, and the Space follows it. On another device, and for the first folder of a Space, the folder goes into the Space's list first.
+    // Only an administrator of the organization changes the shared list of a Space.
+    const memberOnly = Boolean(setup && isMemberOnly(root, setup));
+    const publishes = setup?.status === 'ready' && !setup.unpaired && !memberOnly;
+    // The folder goes into the Space's list and to the device in one step. A Space whose list cannot be changed now or by this user gets it on the device alone.
     const join = async (paths: string[]) => {
-        if (edit) {
-            await addFolders(root, edit, paths);
+        const known = new Set(project?.folders.map(({ path }) => path));
+        if (publishes) for (const path of paths) if (!known.has(path)) await setup.add(path);
+        // Also for a folder it has already: a clone may have given it a repository the Space does not know.
+        if (project && (!publishes || paths.some(path => known.has(path)))) {
+            await addFolders(root, transport, project, publishes ? paths.filter(path => known.has(path)) : paths);
             await setup?.load();
-        } else for (const path of paths) await setup?.add(path);
+        }
     };
 
     const add = (paths: string[]) => {
@@ -398,9 +299,13 @@ const FolderEditorSession = observer(function FolderEditorSession({
 
     /** The Space learns the address before its folders are read again. A folder that was moved or removed meanwhile stays as the user left it. */
     const restore = async (projectId: ProjectId, { id, path }: ProjectFolder) => {
-        const current = root.projectById(projectId);
-        if (current?.folders.some(folder => folder.id === id && folder.path === path))
-            await root.syncProjectFolders(current);
+        if (
+            root
+                .projectsFor(transport)
+                .find(({ id }) => id === projectId)
+                ?.folders.some(folder => folder.id === id && folder.path === path)
+        )
+            await root.syncProjectFolders(transport, projectId);
         await setup?.load();
         await projectsInfoOf(transport).refreshProject(projectId, { coalesce: false });
     };
@@ -424,9 +329,7 @@ const FolderEditorSession = observer(function FolderEditorSession({
         return true;
     };
 
-    // Only an administrator of the organization changes the shared list of a Space.
-    const memberOnly = Boolean(setup && !edit && isMemberOnly(root, setup));
-    const canAdd = Boolean(edit) || (setup?.status === 'ready' && !setup.unpaired && !memberOnly);
+    const canAdd = Boolean(project) || publishes;
     const pickerOf = ({ view, row }: (typeof entries)[number]) => {
         if (row && setup)
             return folderPicker(setup, path => {
@@ -435,9 +338,8 @@ const FolderEditorSession = observer(function FolderEditorSession({
                 if (setup.isCurrent() && path !== previousPath)
                     void setup.choosePath(row.folder.id, path, { previousPath, create });
             });
-        // The dialog picks a folder of this computer, not of the server the project's folders are on.
-        if (!view || !edit || setup?.status === 'loading' || !nativeFolderDialog(transport)) return undefined;
-        return () => void change(() => locateFolderByDialog(root, edit, view.folder));
+        if (!view || !project || setup?.status === 'loading' || !folderChooser(transport)) return undefined;
+        return () => void change(() => locateFolderByDialog(root, transport, project, view.folder));
     };
     // One that something else on the device clones is not for this window to start or to wait for.
     const isRunning = ({ projectId, folderId }: FolderClone) => spaceClones.isRunning(projectId, folderId);
@@ -450,14 +352,7 @@ const FolderEditorSession = observer(function FolderEditorSession({
     const isGitMissing = root.githubFor(transport).setup?.git?.installed === false;
     const emptyError =
         entries.length === 0 && setup?.error ? (
-            <FolderCardError
-                text={setup.error}
-                action={
-                    <Button size="sm" variant="bordered" isDisabled={setup.busy} onPress={() => void setup.load()}>
-                        {m.common_retry()}
-                    </Button>
-                }
-            />
+            <FolderListError text={setup.error} isDisabled={setup.busy} onRetry={() => void setup.load()} />
         ) : undefined;
     const rowKeyOf = (entry: (typeof entries)[number]) => entry.row?.folder.id ?? entry.view?.folder.id ?? entry.path;
     const folderKeysOf = (entry: (typeof entries)[number]) =>
@@ -465,7 +360,7 @@ const FolderEditorSession = observer(function FolderEditorSession({
     const hiddenRowKeys = new Set(
         entries
             .filter(entry => {
-                if (isPersonal || typeof root.isFolderHidden !== 'function') return false;
+                if (isPersonal) return false;
                 const keys = folderKeysOf(entry);
                 return keys.length > 0 && root.isFolderHidden(spaceProjectId, daemonId, keys);
             })
@@ -491,7 +386,7 @@ const FolderEditorSession = observer(function FolderEditorSession({
                     const isBusy = pending || Boolean(setup?.busy);
                     const folderKeys = folderKeysOf(entry);
                     const hidden = hiddenRowKeys.has(rowKeyOf(entry));
-                    const canHide = !isPersonal && folderKeys.length > 0 && typeof root.setFolderHidden === 'function';
+                    const canHide = !isPersonal && folderKeys.length > 0;
                     // A folder that is not in the account's list is moved on this computer alone, which needs no connection to the account.
                     const isBlocked =
                         isBusy ||
@@ -499,12 +394,12 @@ const FolderEditorSession = observer(function FolderEditorSession({
                         Boolean(view?.setup?.cloning || (entry.clone && isRunning(entry.clone)));
                     const { job } = entry;
                     const onCloneFromGit =
-                        edit && view?.missing && setup?.status !== 'loading'
+                        project && view?.missing && setup?.status !== 'loading'
                             ? () =>
                                   openCloneRepository({
                                       transport,
                                       root,
-                                      ...(setup && { deviceName: root.daemonLabel(setup.daemonId) }),
+                                      deviceName: root.daemonLabel(daemonId),
                                       destination: view.folder.path,
                                       onClone: started => startClone(started, view.folder),
                                   })
@@ -533,11 +428,12 @@ const FolderEditorSession = observer(function FolderEditorSession({
                                             : undefined
                                     }
                                     onRename={
-                                        view && edit && !edit.personal
+                                        view && project && !project.personal
                                             ? () =>
                                                   openFolderSettings({
                                                       root,
-                                                      projectId: edit.id,
+                                                      transport,
+                                                      projectId: project.id,
                                                       folderId: view.folder.id,
                                                       name: entry.name,
                                                       section: 'name',
@@ -560,21 +456,21 @@ const FolderEditorSession = observer(function FolderEditorSession({
                     )
                 }
                 onRemove={
-                    edit
+                    project
                         ? async ({ job, view }) => {
                               if (job) return cancelJob(job) && !view;
                               if (!view) return false;
-                              return change(() => removeFolder(root, edit, view.folder, !view.missing));
+                              return change(() => removeFolder(root, transport, project, view.folder, !view.missing));
                           }
                         : undefined
                 }
                 onReorder={
-                    edit
+                    project
                         ? next => {
                               const reordered = next.flatMap(entry => entry.view?.folder ?? []);
-                              const base = edit.folders;
+                              const base = project.folders;
                               setOrder({ base, folders: reordered });
-                              void change(() => reorderSpaceFolders(root, edit, reordered)).then(() =>
+                              void change(() => reorderSpaceFolders(root, transport, project, reordered)).then(() =>
                                   setOrder(undefined)
                               );
                           }
@@ -584,10 +480,11 @@ const FolderEditorSession = observer(function FolderEditorSession({
                 onAdd={canAdd ? add : undefined}
                 onClone={job => startClone(job)}
                 transport={transport}
+                deviceName={root.daemonLabel(daemonId)}
                 empty={
                     emptyError ??
                     (setup?.status === 'loading' ? (
-                        <FolderCardLoading text={m.desktop_space_folders_loading()} />
+                        <FolderListLoading text={m.desktop_space_folders_loading()} />
                     ) : setup?.status === 'ready' ? (
                         memberOnly ? (
                             m.desktop_space_folders_empty_member()

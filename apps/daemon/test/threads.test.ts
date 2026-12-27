@@ -952,6 +952,7 @@ describe('thread_spawn', () => {
             'memory_read',
             'memory_write',
             'memory_delete',
+            'plan_update',
             'ask_user',
         ]);
     });

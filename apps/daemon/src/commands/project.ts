@@ -9,7 +9,7 @@ import {
     updateProjectFolder,
 } from '../domain/projects';
 import { assertProjectChatsAvailable, assertWorkspaceAvailable } from '../domain/workspaces';
-import { conflict, invalid } from '../errors';
+import { conflict, invalid, unauthorized } from '../errors';
 import { activeWorkOutsideLiveWorkflows, cancelWorkflowsOfTrees, projectChatRoots } from './chat';
 
 import type { Command } from '@clowdy/protocol';
@@ -19,11 +19,19 @@ export const projectHandlers: Pick<
     Handlers,
     'project.add' | 'project.update' | 'project.updateFolder' | 'project.delete' | 'project.reorder'
 > = {
-    'project.add': ({ store, config }, command) => {
+    'project.add': ({ store, config, actor }, command) => {
         for (const path of command.folders ?? []) assertWorkspaceAvailable(store, path);
         const worker = command.backend ? workerStoreFor(config.dataDir) : undefined;
-        if (command.backend && !worker?.membership(command.backend.backendId))
-            throw invalid('Local backend unavailable');
+        if (command.backend) {
+            const scope = actor?.workerScope;
+            if (
+                scope &&
+                (scope.backendId !== command.backend.backendId || !scope.spaceIds.has(command.backend.spaceId))
+            ) {
+                throw unauthorized('This Space is unavailable through the selected backend');
+            }
+            if (!worker?.membership(command.backend.backendId)) throw invalid('Local backend unavailable');
+        }
         const { project, existing } = addProject(store, config, command);
         if (!existing && command.backend && worker) {
             worker.link(project.id, command.backend.backendId, command.backend.spaceId);

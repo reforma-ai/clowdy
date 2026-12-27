@@ -1,0 +1,88 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createFixtureData, FIXTURE_PROJECT_ID as PROJECT } from '../daemon/fixtureData';
+import { FixtureTransport } from '../daemon/fixtureTransport';
+import { Backends } from '../features/backends/backendsStore';
+import { CLOUD_IN, machine, mockBackends, ok } from '../features/backends/testing';
+import { RootStore } from './RootStore';
+
+const SERVER = 'enrolled:cloud:m_server';
+const LINK = { projectId: PROJECT, backendId: 'backend_cloud', spaceId: 'space_site' };
+
+let root: RootStore;
+let server: FixtureTransport;
+let stop: () => void;
+
+/** The Space is on this computer and on the server. */
+beforeEach(async () => {
+    const linked = () => {
+        const transport = new FixtureTransport({ data: createFixtureData() });
+        const read = transport.getRootSnapshot.bind(transport);
+        transport.getRootSnapshot = async () => ({ ...(await read()), spaceLinks: [LINK] });
+        return transport;
+    };
+    const mac = linked();
+    server = Object.assign(linked(), { isLocal: false });
+    const backends = new Backends();
+    const started = backends.start(
+        mockBackends([CLOUD_IN], {
+            'GET /v1/machines': () => ok([machine({ id: 'm_server', name: 'Server', workspace: { access: 'owner' } })]),
+            'GET /v1/spaces': ok([{ id: 'space_site', teamId: 'team', name: 'Website' }]),
+            'GET /v1/teams': ok([]),
+        }),
+        mac
+    );
+    stop = started.stop;
+    await started.loaded;
+    root = new RootStore(mac, {
+        backends,
+        storage: undefined,
+        ensureWorkspace: async () => ({ daemonId: SERVER, url: 'http://127.0.0.1:1', token: 't', status: 'connected' }),
+        createEnrolledTransport: () => server,
+    });
+    await root.load();
+    await backends.refresh();
+    await root.openEnrolledDaemon({ connectionId: 'cloud', machineId: 'm_server' });
+    root.selectProject(PROJECT);
+    await vi.waitFor(() =>
+        expect(root.projectBindings(PROJECT).map(({ state }) => state?.status)).toEqual(['ready', 'ready'])
+    );
+});
+afterEach(() => {
+    root.dispose();
+    stop();
+});
+
+describe('the device the window asks for', () => {
+    it('is the one of the draft or the checkout, and none for a draft without one', () => {
+        const ui = root.projectUi(PROJECT);
+        ui.openDraft([], null, null, null, SERVER);
+        expect(root.requestedDaemonId()).toBe(SERVER);
+        ui.draftDaemonId = null;
+        expect(root.requestedDaemonId()).toBeUndefined();
+    });
+
+    it('is the owner of the open chat, also while that device is offline', () => {
+        const chat = [...root.projectState(PROJECT)!.chats.values()][0]!;
+        root.rememberChatDaemon(chat.id, SERVER);
+        root.projectUi(PROJECT).openChat(chat.id);
+        expect(root.requestedDaemonId(PROJECT)).toBe(SERVER);
+        root.applyWorkspaceStatus({ daemonId: SERVER, status: 'offline' });
+        expect(root.requestedDaemonId(PROJECT)).toBe(SERVER);
+    });
+});
+
+describe('the device to work on in a Space', () => {
+    it('is the kept one or none, never another', () => {
+        expect(root.preferredSpaceMachine(PROJECT, SERVER)?.daemonId).toBe(SERVER);
+        root.applyWorkspaceStatus({ daemonId: SERVER, status: 'offline' });
+        expect(root.preferredSpaceMachine(PROJECT, SERVER)).toBeUndefined();
+        expect(root.preferredSpaceMachine(PROJECT)?.daemonId).toBe('local');
+    });
+
+    it('prefers a device that has the Space loaded to one that is still loading it', () => {
+        root.primarySession!.states.get(PROJECT)!.status = 'loading';
+        expect(root.preferredSpaceMachine(PROJECT)?.daemonId).toBe(SERVER);
+        expect(root.defaultPlaceBinding(PROJECT)?.daemonId).toBe(SERVER);
+    });
+});

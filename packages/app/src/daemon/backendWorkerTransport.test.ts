@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
 import { FixtureTransport } from './fixtureTransport';
-import { HttpTransport } from './httpTransport';
 import { TestHttpTransport } from './testing';
 
 interface Call {
@@ -112,8 +111,8 @@ const attach = {
     folders: [{ id: 'cloud-folder', name: 'Plain', git: null, path: '/fixture/plain' }],
 };
 
-it.each([{}, { isLocal: false, enrolled: true }, { backendTunnel: true }])(
-    'discovers and attaches on the authenticated daemon %j without a catalog write',
+it.each([{}, { isLocal: false }, { backendTunnel: true }])(
+    'discovers, attaches, and places Space folders on every daemon transport kind %j without a catalog write',
     async options => {
         const calls: { url: string; method: string; authorization: string | null; body: unknown }[] = [];
         const transport = new TestHttpTransport({
@@ -176,23 +175,4 @@ it('cancels a local discovery request through its signal', async () => {
     await expect(transport.discoverSpaceFolders(request, controller.signal)).rejects.toMatchObject({
         name: 'AbortError',
     });
-});
-
-it('refuses remote folder discovery and attachment before sending physical paths', async () => {
-    const calls: string[] = [];
-    const transport = new HttpTransport({
-        url: 'https://example.test',
-        token: 'fixture',
-        isLocal: false,
-        fetch: (async input => {
-            calls.push(String(input));
-            return Response.json({});
-        }) as typeof fetch,
-    });
-    await expect(transport.discoverSpaceFolders(request)).rejects.toMatchObject({ status: 403 });
-    await expect(transport.attachSpaceFolders(attach)).rejects.toMatchObject({ status: 403 });
-    await expect(transport.placeSpaceFolders({ ...request, spaceName: 'Cloud', folders: [] })).rejects.toMatchObject({
-        status: 403,
-    });
-    expect(calls).toEqual([]);
 });

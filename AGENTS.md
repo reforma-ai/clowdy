@@ -18,6 +18,8 @@ Ongoing work in a toast uses `toast.progress` and a horizontal bar. Set `initial
 
 Interactive list rows must use the shared `@clowdy/components/List` components: `Menu`/`MenuItem`, `ListBox`/`ListBoxItem`, or `GridList`/`GridListItem`, as appropriate. Keep the shared sliding hover and keyboard highlight across rows and groups; do not replace list items with standalone buttons, hand-built rows, or separate hover backgrounds. If a list needs behavior the components lack, extend the shared components instead of building a parallel list.
 
+A feature works the same on this computer and on any other device: both are a connection to a daemon. Take the device's transport, session or ID from the caller and ask `transport.capabilities` what it can do, instead of asking whether it is the local one. `packages/app/src/daemon/deviceBranches.test.ts` lists the few files that may treat this computer specially, each with its reason. A command the daemon gains needs a decision in `BACKEND_WORKSPACE_COMMAND_POLICY` (`packages/protocol/src/backendWorkspace.ts`), with `since` when older devices do not know it.
+
 ## Layout
 
 | Path | What |

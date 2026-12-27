@@ -1,14 +1,16 @@
+import { defaultAutopilotPolicy, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createUnavailableTransport } from '../daemon/config';
-import { FIXTURE_PROJECT_ID } from '../daemon/fixtureData';
+import { createFixtureData, FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PROJECT_ID } from '../daemon/fixtureData';
 import { FixtureTransport } from '../daemon/fixtureTransport';
 import { overrideTransport } from '../daemon/testing';
 import { Backends } from '../features/backends/backendsStore';
 import { keyOf } from '../features/backends/sharedSpaceDirectory';
 import { mockBackends, ok, TEAM_BACKEND } from '../features/backends/testing';
-import { ENROLLED_OFFLINE_STALE_MS, RootStore, WAKE_DEBOUNCE_MS } from './RootStore';
+import { BANNER_DELAY_MS, ENROLLED_OFFLINE_STALE_MS, RootStore, WAKE_DEBOUNCE_MS } from './RootStore';
 
+import type { BackendFolder, ClowdyEvent, WorkerBackendLink } from '@clowdy/protocol';
 import type { BackendResponse } from '../bridge/backends';
 import type { FeedStatus, Transport } from '../daemon/transport';
 import type { KeyValueStorage } from './storage';
@@ -185,29 +187,55 @@ describe('RootStore shared Spaces on a flaky network', () => {
 });
 
 describe('RootStore device recovery', () => {
-    async function setup() {
-        const remoteBase = new FixtureTransport();
+    async function setup({ desktop = false, failFirstSnapshot = false, readSync = false } = {}) {
+        const data = createFixtureData();
+        if (readSync) {
+            const chat = data.chats.find(chat => chat.projectId === FIXTURE_PROJECT_ID)!;
+            chat.completion = { id: 'queued-completion', at: 100, runId: chat.orchestratorRunId! };
+        }
+        const remoteBase = new FixtureTransport({
+            data,
+            ...(readSync && {
+                chatCompletions: true,
+                readStates: { [FIXTURE_PROJECT_ID]: { since: 0, seen: {} } },
+            }),
+        });
         const feeds: Array<(status: FeedStatus) => void> = [];
+        let onRemoteEvent: ((event: ClowdyEvent) => void) | undefined;
+        const notify = vi.fn();
+        let spaceLinks: WorkerBackendLink[] = [
+            { projectId: FIXTURE_PROJECT_ID, backendId: TEAM_BACKEND.backendId!, spaceId: 'spc_1' },
+        ];
         let expireFeed = false;
         let holdFeed = false;
         let snapshots = 0;
+        let emittedCursor = 0;
         let gate: Promise<void> | undefined;
-        let failing = false;
+        let failing = failFirstSnapshot;
         let agentsFailing = false;
         const wakes = vi.fn();
         const remote: Transport = overrideTransport(remoteBase, {
             getRootSnapshot: async () => {
                 snapshots++;
+                const cursor = emittedCursor;
                 await gate;
                 if (failing) throw new Error('The tunnel dropped');
+                const snapshot = await remoteBase.getRootSnapshot();
                 return {
-                    ...(await remoteBase.getRootSnapshot()),
-                    spaceLinks: [
-                        { projectId: FIXTURE_PROJECT_ID, backendId: TEAM_BACKEND.backendId!, spaceId: 'spc_1' },
-                    ],
+                    ...snapshot,
+                    cursor: Math.max(snapshot.cursor, cursor),
+                    worktreeStart: 'base' as const,
+                    autopilotProfiles: {
+                        safe: {
+                            ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')),
+                            permissions: 'ask' as const,
+                        },
+                    },
+                    spaceLinks,
                 };
             },
             subscribe: (cursor, onEvent, onStatus) => {
+                onRemoteEvent = onEvent;
                 feeds.push(onStatus);
                 // A device that has not answered the subscription yet.
                 if (holdFeed) return () => undefined;
@@ -224,11 +252,29 @@ describe('RootStore device recovery', () => {
                 return remoteBase.getAgents();
             },
         });
+        const publishedFolders: BackendFolder[] = [];
         const backends = new Backends();
         const bridge = mockBackends([TEAM_BACKEND], {
             'GET /v1/spaces': ok([{ id: 'spc_1', name: 'clowdy', teamId: 'team_1', createdAt: 1 }]),
             'GET /v1/organizations': ok([{ id: 'team_1', name: 'Personal', shortId: 'personal', personal: true }]),
             'GET /v1/invitations/mine': ok([]),
+            'GET /v1/spaces/spc_1/folders': () => ok([...publishedFolders]),
+            'POST /v1/machines/mach_remote/spaces/spc_1/ensure': ok({
+                spaceId: 'spc_1',
+                projectId: FIXTURE_PROJECT_ID,
+                folders: [],
+            }),
+            'POST /v1/spaces/spc_1/folders': request => {
+                const body = request.body as { name: string; gitUrl?: string };
+                const folder = {
+                    id: `folder_${body.name}`,
+                    spaceId: 'spc_1',
+                    name: body.name,
+                    git: body.gitUrl ? { url: body.gitUrl } : null,
+                };
+                publishedFolders.push(folder);
+                return ok(folder);
+            },
             'GET /v1/machines': ok([
                 {
                     id: 'mach_remote',
@@ -244,22 +290,26 @@ describe('RootStore device recovery', () => {
         await backends.start(bridge, undefined).loaded;
         await backends.refresh();
         const ensures: string[] = [];
-        const root = new RootStore(createUnavailableTransport('Local unavailable', false), {
-            storage: memoryStorage(),
-            backends,
-            cloudOnly: true,
-            ensureWorkspace: async ({ machineId }) => {
-                ensures.push(machineId);
-                return {
-                    daemonId: `enrolled:team:${machineId}`,
-                    url: 'https://team.clowdy.app/v1/machines/mach_remote/daemon',
-                    token: 'tkn',
-                    status: 'connected',
-                    backendTunnel: true,
-                };
-            },
-            createEnrolledTransport: () => remote,
-        });
+        const root = new RootStore(
+            desktop ? new FixtureTransport() : createUnavailableTransport('Local unavailable', false),
+            {
+                storage: memoryStorage(),
+                notify,
+                backends,
+                cloudOnly: !desktop,
+                ensureWorkspace: async ({ machineId }) => {
+                    ensures.push(machineId);
+                    return {
+                        daemonId: `enrolled:team:${machineId}`,
+                        url: 'https://team.clowdy.app/v1/machines/mach_remote/daemon',
+                        token: 'tkn',
+                        status: 'connected',
+                        backendTunnel: true,
+                    };
+                },
+                createEnrolledTransport: () => remote,
+            }
+        );
         await root.load();
         await root.refreshSharedSpaces(true);
         const peer = await root.openEnrolledDaemon({
@@ -270,7 +320,16 @@ describe('RootStore device recovery', () => {
         await settle();
         return {
             root,
+            publishedFolders,
             peer,
+            answerLinks: (links: WorkerBackendLink[]) => {
+                spaceLinks = links;
+            },
+            notify,
+            emit: (event: ClowdyEvent) => {
+                emittedCursor = Math.max(emittedCursor, event.cursor);
+                onRemoteEvent?.(event);
+            },
             feeds,
             wakes,
             ensures,
@@ -300,6 +359,424 @@ describe('RootStore device recovery', () => {
             },
         };
     }
+
+    it('does not restore a project deleted by the feed during an attached-folder snapshot read', async () => {
+        const { root, peer, emit, remoteBase } = await setup();
+        const transport = remoteBase;
+        const snapshot = await transport.getRootSnapshot();
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        const read = vi.spyOn(transport, 'getRootSnapshot').mockImplementationOnce(async () => {
+            await gate;
+            return snapshot;
+        });
+        try {
+            const refreshing = root.refreshAttachedSpace(peer.daemonId);
+            emit({
+                cursor: Math.max(snapshot.cursor, peer.cursor) + 1,
+                at: Date.now(),
+                projectId: FIXTURE_PROJECT_ID,
+                data: { type: 'project.deleted' },
+            });
+            read.mockImplementation(async () => ({
+                ...snapshot,
+                cursor: peer.cursor,
+                projects: snapshot.projects.filter(project => project.id !== FIXTURE_PROJECT_ID),
+            }));
+            release();
+            await refreshing;
+            expect(peer.projects.some(project => project.id === FIXTURE_PROJECT_ID)).toBe(false);
+        } finally {
+            read.mockRestore();
+            root.dispose();
+        }
+    });
+
+    it('recovers a device whose event counter started again after its database was reset', async () => {
+        const { root, peer, remoteBase, feeds } = await setup();
+        try {
+            const subscriptions = feeds.length;
+            const { cursor } = await remoteBase.getRootSnapshot();
+            peer.cursor = cursor + 1_000;
+            feeds.at(-1)!('resync');
+            await settle();
+            expect(peer.cursor).toBe(cursor);
+            expect(feeds.length).toBe(subscriptions + 1);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('follows the feed again when the projects were refreshed during a recovery', async () => {
+        const { root, peer, feeds } = await setup();
+        try {
+            const subscriptions = feeds.length;
+            const state = peer.states.get(FIXTURE_PROJECT_ID)!;
+            const load = state.load.bind(state);
+            let release!: () => void;
+            const gate = new Promise<void>(resolve => {
+                release = resolve;
+            });
+            vi.spyOn(state, 'load').mockImplementationOnce(async () => {
+                await gate;
+                return load();
+            });
+            feeds.at(-1)!('resync');
+            await settle();
+            await root.refreshAttachedSpace(peer.daemonId);
+            release();
+            await settle();
+            expect(feeds.length).toBe(subscriptions + 1);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('keeps a draft on its chosen computer when only another device is loaded', async () => {
+        const { root, peer } = await setup({ desktop: true });
+        try {
+            const id = keyOf(root.allSharedSpaces[0]!);
+            expect(peer.states.size).toBeGreaterThan(0);
+            root.projectUi(id).openDraft([], null, null, null, root.daemons.primaryId);
+            expect(root.projectUi(id).draftDaemonId).toBe(root.daemons.primaryId);
+            expect(root.activePlaceBinding(id)?.daemonId).not.toBe(peer.daemonId);
+            expect(root.projectUi(id).newChatDrafts.get(root.projectUi(id).draftId!)?.daemonId).toBe(
+                root.daemons.primaryId
+            );
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('defaults to a provisionable device instead of an unlinked computer without a binding', async () => {
+        const { root, peer } = await setup({ desktop: true });
+        try {
+            const id = keyOf(root.allSharedSpaces[0]!);
+            peer.states.clear();
+            expect((await root.ensureSpaceMachine(id))?.daemonId).toBe(peer.daemonId);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('refreshes attached folders without restarting the feed or loaded chat streams', async () => {
+        const { root, peer, remoteBase, feeds } = await setup();
+        try {
+            const run = [...peer.states.get(FIXTURE_PROJECT_ID)!.runs.values()][0]!;
+            const stream = peer.streams.of(run.id);
+            await stream.load();
+            const rows = stream.items;
+            const requests = vi.spyOn(remoteBase, 'getItems');
+            const subscriptions = feeds.length;
+            await root.refreshAttachedSpace(peer.daemonId);
+            expect(feeds.length).toBe(subscriptions);
+            expect(requests).not.toHaveBeenCalled();
+            expect(stream.items).toEqual(rows);
+            expect(stream.items.every((row, index) => row === rows[index])).toBe(true);
+            expect(stream.status).toBe('ready');
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('does not wait for an unlinked device before folder placement can start', async () => {
+        const { root, peer, emit } = await setup({ desktop: true });
+        try {
+            const id = keyOf(root.allSharedSpaces[0]!);
+            emit({
+                cursor: peer.cursor + 1,
+                at: Date.now(),
+                projectId: FIXTURE_PROJECT_ID,
+                data: { type: 'project.spaceLink.changed', link: null },
+            });
+            root.selectProject(id, { instant: true });
+            expect(root.spaceMachineChoices(id).some(choice => choice.isLocal && !choice.linked)).toBe(true);
+            expect(root.openChatSettled(id)).toBe(true);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('applies permissions to every connected daemon even when this computer refuses the write', async () => {
+        const { root, remoteBase } = await setup({ desktop: true });
+        const original = root.transport.command.bind(root.transport);
+        const command = vi
+            .spyOn(root.transport, 'command')
+            .mockImplementation(async input =>
+                input.type === 'settings.setAutopilotProfiles'
+                    ? { ok: false, requestId: 'denied', error: { code: 'invalid', message: 'Denied' } }
+                    : original(input)
+            );
+        try {
+            const preferences = {
+                ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')),
+                permissions: 'accept-edits' as const,
+            };
+            expect(await root.applyAutopilotProfileToAll('safe', preferences)).toBe(false);
+            expect((await remoteBase.getRootSnapshot()).autopilotProfiles?.safe?.permissions).toBe('accept-edits');
+        } finally {
+            command.mockRestore();
+            root.dispose();
+        }
+    });
+
+    it('drops deleted project state when reopening a device after a failed full reload', async () => {
+        const { root, peer, remoteBase, feeds, failSnapshots } = await setup();
+        try {
+            const state = root.prepareProject(FIXTURE_EMPTY_PROJECT_ID)!;
+            await state.load();
+            expect(peer.states.has(FIXTURE_EMPTY_PROJECT_ID)).toBe(true);
+            failSnapshots(true);
+            feeds.at(-1)!('resync');
+            await settle();
+            expect(peer.phase).toBe('unreachable');
+            expect((await remoteBase.command({ type: 'project.delete', projectId: FIXTURE_EMPTY_PROJECT_ID })).ok).toBe(
+                true
+            );
+            failSnapshots(false);
+            await root.openEnrolledDaemon({
+                connectionId: TEAM_BACKEND.id,
+                machineId: 'mach_remote',
+                backendId: TEAM_BACKEND.backendId!,
+            });
+            expect(peer.states.has(FIXTURE_EMPTY_PROJECT_ID)).toBe(false);
+            expect(peer.phase).toBe('ready');
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('publishes folders discovered in a connected device session during background reconciliation', async () => {
+        const { root, peer, publishedFolders } = await setup();
+        root.projectUi(keyOf(root.allSharedSpaces[0]!)).openDraft([], null, null, null, peer.daemonId);
+        const stop = root.watchLinks();
+        try {
+            await settle();
+            expect(publishedFolders.map(folder => folder.name)).toContain('car-rental');
+        } finally {
+            stop();
+            root.dispose();
+        }
+    });
+
+    it('offers this computer as an unlinked device for a Space set up only elsewhere', async () => {
+        const { root } = await setup({ desktop: true });
+        try {
+            const spaceKey = keyOf(root.allSharedSpaces[0]!);
+            expect(root.spaceMachineChoices(spaceKey)).toEqual(
+                expect.arrayContaining([
+                    expect.objectContaining({
+                        daemonId: root.daemons.primaryId,
+                        isLocal: true,
+                        linked: false,
+                        online: true,
+                        status: 'connected',
+                    }),
+                ])
+            );
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('rereads a project link from older devices that announce only the project', async () => {
+        const { root, peer, emit, snapshots, answerLinks } = await setup();
+        try {
+            const project = peer.projects.find(project => project.id === FIXTURE_EMPTY_PROJECT_ID)!;
+            peer.projects = peer.projects.filter(({ id }) => id !== project.id);
+            const before = snapshots();
+            answerLinks([{ projectId: project.id, backendId: TEAM_BACKEND.backendId!, spaceId: 'spc_1' }]);
+            emit({
+                cursor: peer.cursor + 1,
+                at: Date.now(),
+                projectId: project.id,
+                data: { type: 'project.upserted', project, statuses: [] },
+            });
+            await settle();
+            expect(root.projectBindings(keyOf(root.allSharedSpaces[0]!)).map(binding => binding.project.id)).toEqual([
+                project.id,
+            ]);
+            expect(snapshots()).toBe(before + 1);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('updates a device Space binding from link events without reconnecting', async () => {
+        const { root, peer, emit, snapshots } = await setup();
+        try {
+            const spaceKey = keyOf(root.allSharedSpaces[0]!);
+            const before = snapshots();
+            const cursor = peer.cursor + 1;
+            emit({
+                cursor,
+                at: Date.now(),
+                projectId: FIXTURE_PROJECT_ID,
+                data: { type: 'project.spaceLink.changed', link: null },
+            });
+            expect(root.projectBindings(spaceKey)).toHaveLength(0);
+            emit({
+                cursor: cursor + 1,
+                at: Date.now(),
+                projectId: FIXTURE_PROJECT_ID,
+                data: {
+                    type: 'project.spaceLink.changed',
+                    link: { projectId: FIXTURE_PROJECT_ID, backendId: TEAM_BACKEND.backendId!, spaceId: 'spc_1' },
+                },
+            });
+            expect(root.projectBindings(spaceKey).map(binding => binding.daemonId)).toEqual([peer.daemonId]);
+            expect(snapshots()).toBe(before);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('flushes read marks queued during a short device outage when its retained feed resumes', async () => {
+        const { root, peer, remoteBase, snapshots } = await setup({ readSync: true });
+        try {
+            const activity = (await remoteBase.getRootSnapshot()).activity!;
+            const chat = activity.chats.find(chat => chat.projectId === FIXTURE_PROJECT_ID && chat.completion)!;
+            expect(chat.completion).toBeDefined();
+            const before = snapshots();
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'offline' });
+            root.projectUi(FIXTURE_PROJECT_ID).markChatCompletionSeen(chat, undefined, true);
+            await settle();
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'connected' });
+            await settle();
+            expect((await remoteBase.getRootSnapshot()).activity?.readStates?.[FIXTURE_PROJECT_ID]?.seen[chat.id]).toBe(
+                chat.completion!.id
+            );
+            expect(snapshots()).toBe(before + 1);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('shows feed loss for the active device and retries failed agents after its feed reconnects', async () => {
+        const { root, peer, feeds, failAgents } = await setup();
+        try {
+            failAgents(true);
+            await root.refreshPeerAgents(peer);
+            expect(peer.agentsStatus).toBe('failed');
+            feeds.at(-1)!('reconnecting');
+            expect(root.sessionForTransport(peer.transport)?.syncStatus).toBe('reconnecting');
+            await vi.advanceTimersByTimeAsync(BANNER_DELAY_MS);
+            expect(root.bannerVisible).toBe(true);
+            failAgents(false);
+            feeds.at(-1)!('connected');
+            await settle();
+            expect(root.bannerVisible).toBe(false);
+            expect(root.sessionForTransport(peer.transport)?.syncStatus).toBe('connected');
+            expect(peer.agentsStatus).toBe('ready');
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('retries a failed first device snapshot on desktop without a wake or manual retry', async () => {
+        const { root, peer, failSnapshots } = await setup({ desktop: true, failFirstSnapshot: true });
+        try {
+            expect(peer.phase).toBe('unreachable');
+            failSnapshots(false);
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(peer.phase).toBe('ready');
+            expect(peer.projects.some(project => project.id === FIXTURE_PROJECT_ID)).toBe(true);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('shows the run device permissions and applies a profile to connected daemons from the web app', async () => {
+        const { root, peer, remoteBase } = await setup();
+        try {
+            expect(root.profilesForProject(FIXTURE_PROJECT_ID).safe?.permissions).toBe('ask');
+            const preferences = {
+                ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')),
+                permissions: 'accept-edits' as const,
+            };
+            expect(await root.applyAutopilotProfileToAll('safe', preferences)).toBe(true);
+            expect((await remoteBase.getRootSnapshot()).autopilotProfiles?.safe?.permissions).toBe('accept-edits');
+            expect(root.sessionForTransport(peer.transport)?.autopilotProfiles.safe?.permissions).toBe('accept-edits');
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('selects the shared Space key when opening an existing project on another device', async () => {
+        const { root, peer } = await setup();
+        try {
+            const project = peer.projects.find(project => project.id === FIXTURE_PROJECT_ID)!;
+            const spaceKey = keyOf(root.allSharedSpaces[0]!);
+            expect(
+                (
+                    await root.addProject(
+                        { folders: project.folders.map(folder => folder.path) },
+                        {
+                            daemonId: peer.daemonId,
+                        }
+                    )
+                ).ok
+            ).toBe(true);
+            expect(root.selectedProjectId).toBe(spaceKey);
+            expect(root.projectUi(spaceKey).draftDaemonId).toBe(peer.daemonId);
+            await root.refreshSharedSpaces();
+            expect(root.selectedProjectId).toBe(spaceKey);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('shows a device notice once and skips notices older than its snapshot', async () => {
+        const { root, peer, notify, emit } = await setup();
+        try {
+            const event = {
+                at: Date.now(),
+                cursor: peer.cursor + 1,
+                projectId: FIXTURE_PROJECT_ID,
+                data: { type: 'notice' as const, level: 'warn' as const, text: 'Usage limit reached' },
+            };
+            emit({ ...event, cursor: peer.cursor });
+            expect(notify).not.toHaveBeenCalled();
+            emit(event);
+            emit(event);
+            expect(notify).toHaveBeenCalledTimes(1);
+            expect(notify).toHaveBeenCalledWith({ level: 'warn', text: 'Macbook Pro: Usage limit reached' });
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('keeps the selected device settings from its snapshot and subsequent feed updates', async () => {
+        const { root, peer, remoteBase } = await setup();
+        try {
+            expect({
+                worktreeStart: root.sessionForTransport(peer.transport)?.worktreeStart,
+                autopilotProfiles: root.sessionForTransport(peer.transport)?.autopilotProfiles,
+            }).toMatchObject({
+                worktreeStart: 'base',
+                autopilotProfiles: { safe: { permissions: 'ask' } },
+            });
+            await remoteBase.command({ type: 'settings.setWorktreeStart', value: 'checkout' });
+            await remoteBase.command({
+                type: 'settings.setAutopilotProfiles',
+                profiles: {
+                    safe: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')), permissions: 'full' },
+                },
+            });
+            await settle();
+            expect({
+                worktreeStart: root.sessionForTransport(peer.transport)?.worktreeStart,
+                autopilotProfiles: root.sessionForTransport(peer.transport)?.autopilotProfiles,
+            }).toMatchObject({
+                worktreeStart: 'checkout',
+                autopilotProfiles: { safe: { permissions: 'full' } },
+            });
+        } finally {
+            root.dispose();
+        }
+    });
 
     it('runs one resync per device reconnect however many signals report it', async () => {
         const { root, peer, feeds, snapshots, hold } = await setup();
@@ -342,7 +819,7 @@ describe('RootStore device recovery', () => {
             await settle();
 
             expect(peer.phase).toBe('ready');
-            expect(snapshots()).toBe(before);
+            expect(snapshots()).toBe(before + 1);
             expect(state.chats).toBe(chats);
             expect([...state.chats.values()].filter(chat => chat.title === 'Created during the outage')).toHaveLength(
                 1
@@ -361,7 +838,7 @@ describe('RootStore device recovery', () => {
             expect([...state.chats.values()].filter(chat => chat.title === 'Created during the outage')).toHaveLength(
                 1
             );
-            expect(snapshots()).toBe(before);
+            expect(snapshots()).toBe(before + 2);
         } finally {
             root.dispose();
         }
@@ -394,7 +871,7 @@ describe('RootStore device recovery', () => {
             feeds.at(-1)!('connected');
             expect((await opened).phase).toBe('ready');
             expect(root.activity.chats.size).toBe(shown);
-            expect(snapshots()).toBe(before);
+            expect(snapshots()).toBe(before + 1);
         } finally {
             root.dispose();
         }

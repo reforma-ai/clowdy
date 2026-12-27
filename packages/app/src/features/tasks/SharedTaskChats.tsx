@@ -6,10 +6,10 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { StatusDot } from '../../shared';
 import { AgentMark } from '../agents/AgentMark';
-import { type TaskChatActivityOptions, taskChatActivityRows } from '../backends/taskChatActivity';
 import { POLL_INTERVAL_MS } from '../backends/taskSource';
 import { InlineRetry, Section } from './DetailSections';
 import styles from './DetailSections.module.css';
+import { type DeviceChatResolver, sharedTaskChatRows } from './sharedChatResolvers';
 
 import type { BackendTaskChatActivity } from '@clowdy/protocol';
 import type { BackendTaskSource } from '../backends/taskSource';
@@ -18,19 +18,15 @@ import type { BackendTaskSource } from '../backends/taskSource';
 export const SharedTaskChats = observer(function SharedTaskChats({
     taskId,
     source,
-    onOpenLocal,
-    localChatOf,
-    onOpenRemote,
-    remoteChatOf,
+    chatOf,
+    onOpenDeviceChat,
 }: {
     taskId: string;
     source: BackendTaskSource;
-    /** Opens the member's own local chat of this computer. */
-    onOpenLocal?: (localChatId: string) => void;
-    localChatOf?: TaskChatActivityOptions['localChatOf'];
-    /** Opens the member's own chat hosted on an enrolled remote machine. */
-    onOpenRemote?: (machineId: string, chatId: string) => void;
-    remoteChatOf?: TaskChatActivityOptions['remoteChatOf'];
+    /** Resolves an own chat hosted on any device of this Space by `machineId`. */
+    chatOf?: DeviceChatResolver;
+    /** Opens an own chat hosted on any device of this Space by `machineId`. */
+    onOpenDeviceChat?: (machineId: string, chatId: string) => void;
 }) {
     const [state, setState] = useState<{ taskId: string; activity?: BackendTaskChatActivity[]; error?: string }>({
         taskId,
@@ -73,10 +69,7 @@ export const SharedTaskChats = observer(function SharedTaskChats({
                 <InlineRetry message={m.desktop_task_chats_failed()} onRetry={retry} />
             </Section>
         );
-    const rows = taskChatActivityRows(current.activity ?? [], userId => source.memberName(userId), {
-        localChatOf,
-        remoteChatOf,
-    });
+    const rows = sharedTaskChatRows(current.activity ?? [], userId => source.memberName(userId), chatOf);
     if (rows.length === 0) return null;
 
     return (
@@ -91,11 +84,9 @@ export const SharedTaskChats = observer(function SharedTaskChats({
                         icon={<AgentMark engine={row.engine} />}
                         description={row.who}
                         onAction={
-                            row.remote && row.machineId && row.localChatId && onOpenRemote
-                                ? () => onOpenRemote(row.machineId!, row.localChatId!)
-                                : !row.remote && row.localChatId && onOpenLocal
-                                  ? () => onOpenLocal(row.localChatId!)
-                                  : undefined
+                            row.machineId && row.chatId && onOpenDeviceChat
+                                ? () => onOpenDeviceChat(row.machineId!, row.chatId!)
+                                : undefined
                         }
                         endAffix={
                             <Chip

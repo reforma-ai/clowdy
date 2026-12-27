@@ -4,12 +4,14 @@ import { cpus, homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import {
     archiveRetentionSchema,
+    backendWorkspaceMaxBodyBytes,
     browserAnnotationSchema,
     browserSettingsUpdateSchema,
     chatReadUpdateSchema,
     commandSchema,
     GIT_BRANCH_MERGE_STRATEGIES,
     GITHUB_TOOL_IDS,
+    hostedBrowserRequestSchema,
     MAX_ATTACHMENT_BYTES,
     MAX_BROWSER_COMMENTS,
     mainFolder,
@@ -42,6 +44,7 @@ import { folderLinksOf, folderSetupState, realPath } from '../backend/worker/fol
 import { WorkerStore } from '../backend/worker/store';
 import { executeCommandAsync, waitsForAgent } from '../commands';
 import {
+    readBrowserEnabled,
     readBrowserSettings,
     readGitAutoSync,
     readPullRequestAttribution,
@@ -150,6 +153,7 @@ const OWNER_ONLY_ROUTES: readonly RegExp[] = [
     /^\/v1\/power$/,
     /^\/v1\/database(?:\/compact)?$/,
     /^\/v1\/browser-settings$/,
+    /^\/v1\/projects\/[^/]+\/browser-preview$/,
     /^\/v1\/archive-retention(?:\/preview)?$/,
     /^\/v1\/git-auto-sync$/,
     /^\/v1\/server-update$/,
@@ -496,7 +500,28 @@ export function createRoutes(context: RouteContext): Route[] {
             pattern: /^\/v1\/browser-settings$/,
             handle: async request => {
                 const { siteAccess, enabled, revision } = await readJson(request, browserSettingsUpdateSchema);
-                return json(writeBrowserSettings(store.db, { siteAccess, enabled }, revision));
+                const settings = writeBrowserSettings(store.db, { siteAccess, enabled }, revision);
+                if (!settings.enabled) await services.hostedBrowser?.closeAll();
+                return json(settings);
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/projects\/([^/]+)\/browser-preview$/,
+            handle: async (request, _url, [id]) => {
+                const action = await readJson(
+                    request,
+                    hostedBrowserRequestSchema,
+                    backendWorkspaceMaxBodyBytes('hosted-browser')
+                );
+                if (action.action !== 'close') {
+                    requireProject(store, id);
+                    if (!readBrowserEnabled(store.db))
+                        throw unavailable('The built-in browser is turned off in Settings');
+                }
+                if (!services.hostedBrowser) throw unavailable('Browser preview is unavailable on this device');
+                const result = await services.hostedBrowser.request(actorOf(request), id, action, request.signal);
+                return Response.json(result, { headers: { 'cache-control': 'no-store' } });
             },
         },
         {
@@ -676,7 +701,8 @@ export function createRoutes(context: RouteContext): Route[] {
                         : [];
                 return json({
                     ...rootSnapshot(store, actor),
-                    ...(links.length > 0 && { spaceLinks: links }),
+                    // Also when there are none: a snapshot without them is one of an older daemon.
+                    spaceLinks: links,
                     threadLimits: readThreadLimits(store.db, services.config),
                     workflowMaxConcurrentAgents: readWorkflowConcurrency(
                         store.db,

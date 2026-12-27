@@ -24,7 +24,7 @@ export function InfoTab() {
     const hasPlace = hasInfoTarget(project, ui);
     const run = chat?.orchestratorRunId ? project.runs.get(chat.orchestratorRunId) : undefined;
     const stream = useChatStream(chat);
-    const secondaryReady = typeof root?.secondaryDataReady === 'boolean' ? root.secondaryDataReady : true;
+    const secondaryReady = root ? root.secondaryDataReady : true;
     const git = useSummaryGit(chat, hasPlace && secondaryReady);
     const pickerKey = git ? JSON.stringify([git.place.folder.id, git.place.workspace?.id, chat?.id]) : '';
     const panel = useRef<HTMLDivElement>(null);

@@ -2058,3 +2058,23 @@ describe('UiStore', () => {
         ui.dispose();
     });
 });
+
+it('migrates a legacy checkout device once and keeps web and unchosen UI state unchosen', () => {
+    const sync = { localDaemonId: 'computer', resolveTarget: () => undefined };
+    const store = new UiStore(memoryStorage(), undefined, undefined, undefined, {}, undefined, sync);
+    const ui = store.forProject('p');
+    const checkout = { folder: { id: 'f', path: '/repo' }, title: 'Repo', daemonId: null };
+    const legacy = { ...ui.view, checkout };
+    delete legacy.deviceIdsVersion;
+    ui.show(legacy);
+    expect(ui.checkout?.daemonId).toBe('computer');
+    const migrated = ui.view;
+    ui.show(migrated);
+    expect(ui.checkout?.daemonId).toBe('computer');
+    ui.show({ ...ui.view, checkout: null, draftDaemonId: null });
+    expect(ui.draftDaemonId).toBeNull();
+    const web = new UiStore(memoryStorage()).forProject('p');
+    web.show(legacy);
+    expect(web.checkout?.daemonId).toBeNull();
+    store.dispose();
+});

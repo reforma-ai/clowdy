@@ -10,6 +10,7 @@ import { parseRemoteState } from '../../bridge/remoteState';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { remoteEnvironments } from '../remote/remoteStore';
 import { BUILD, buttonNamed, mockBridge, press, settle, type } from '../remote/testing';
+import { named } from '../settings/accessibleName';
 import { Backends } from './backendsStore';
 import { deviceOrder } from './deviceOrder';
 import { MachinesPage } from './MachinesPage';
@@ -507,7 +508,7 @@ describe('Machines page', () => {
         });
 
         expect(text(container)).toContain('Connect to a device');
-        expect(text(container)).toContain('Run agents on another Mac, Windows, or Linux machine via Cloud or SSH');
+        expect(text(container)).toContain('Run agents on another Mac, Windows, or Linux device via Cloud or SSH');
         const connectButton = buttonNamed(container, 'Connect device')!;
         expect(connectButton).toBeDefined();
 
@@ -654,7 +655,7 @@ describe('Machines page', () => {
         failMachines = true;
         await press(buttonNamed(document.body, 'Check connection'));
         await settle();
-        expect(text(document.body)).toContain("Couldn't read the machines: Backend offline");
+        expect(text(document.body)).toContain("Couldn't read the devices: Backend offline");
         expect(document.body.querySelector('[role="alert"]')?.textContent).toContain('Backend offline');
 
         failMachines = false;
@@ -693,7 +694,7 @@ describe('Machines page', () => {
 
     it('shows matching empty-state copy when only Cloud or only SSH is available', async () => {
         await draw([CLOUD_OUT], [MINE]);
-        expect(text(container)).toContain('Run agents on another Mac, Windows, or Linux machine via Cloud');
+        expect(text(container)).toContain('Run agents on another Mac, Windows, or Linux device via Cloud');
         expect(buttonNamed(container, 'Connect device')).toBeDefined();
 
         stop?.();
@@ -706,7 +707,7 @@ describe('Machines page', () => {
         act(() => root.render(<MachinesPage />));
         await settle();
 
-        expect(text(container)).toContain('Run agents on another Linux machine via SSH');
+        expect(text(container)).toContain('Run agents on another Linux device via SSH');
         expect(buttonNamed(container, 'Connect device')).toBeDefined();
     });
 
@@ -1087,7 +1088,7 @@ describe('Machines page', () => {
         }
     });
 
-    it('shows Keep this Mac awake when remote access is enabled and updates sleepMode', async () => {
+    it('has one control for sleep, also when remote access is enabled', async () => {
         const enrolledMine = machine({
             id: 'machine_me',
             name: 'Studio Mac',
@@ -1115,22 +1116,20 @@ describe('Machines page', () => {
             );
             await settle();
 
-            const switches = [...container.querySelectorAll<HTMLInputElement>('input[role="switch"]')];
-            expect(switches).toHaveLength(2);
-            const awakeSwitch = switches[1]!;
-            expect(text(container)).toContain('Keep this Mac awake');
-            expect(text(container)).toContain('Prevent idle sleep while remote access is enabled');
-            expect(awakeSwitch.checked).toBe(false);
+            expect(container.querySelectorAll('input[role="switch"]')).toHaveLength(1);
+            expect(text(container)).not.toContain('Keep this Mac awake');
+            const mode = named<HTMLElement>(container, 'button', 'Sleep mode')!;
+            expect(mode.textContent).toBe('Keep awake while agents work');
 
-            await press(awakeSwitch);
+            await press(mode);
+            await press(
+                [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+                    item => item.textContent === 'Always keep awake'
+                )!
+            );
             await settle();
             expect(daemon.transport.setSleepMode).toHaveBeenCalledWith('always');
-            expect(awakeSwitch.checked).toBe(true);
-
-            await press(awakeSwitch);
-            await settle();
-            expect(daemon.transport.setSleepMode).toHaveBeenCalledWith('while-working');
-            expect(awakeSwitch.checked).toBe(false);
+            expect(mode.textContent).toBe('Always keep awake');
         } finally {
             rootStore.dispose();
         }
@@ -1343,7 +1342,7 @@ describe('Machines page', () => {
         );
         const connected = [...sshRow.querySelectorAll('[data-shape]')].find(node => text(node) === 'Connected');
         expect(connected?.getAttribute('data-tone')).toBe('success');
-        expect(text(sshRow)).toContain('Install Clowdy server to run Spaces and agents on this machine');
+        expect(text(sshRow)).toContain('Install Clowdy server to run Spaces and agents on this device');
         expect(text(sshRow)).not.toContain('Server unavailable');
         expect(text(sshRow)).not.toContain('Clowdy could not reach the server');
 
@@ -1608,7 +1607,7 @@ describe('Machines page', () => {
         });
         expect(purgeCheckbox.checked).toBe(true);
 
-        await press(buttonNamed(dialog, 'Remove machine'));
+        await press(buttonNamed(dialog, 'Remove device'));
         await settle();
         expect(ssh.uninstall).toHaveBeenCalledExactlyOnceWith(BUILD.id, true);
         expect(ssh.remove).toHaveBeenCalledExactlyOnceWith(BUILD.id);
@@ -1954,7 +1953,7 @@ describe('Machines page', () => {
         await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="remove"]'));
         await settle();
         const dialog = document.body.querySelector('[role="alertdialog"]')!;
-        await press(buttonNamed(dialog, 'Remove machine'));
+        await press(buttonNamed(dialog, 'Remove device'));
         await settle();
 
         expect(bridge.request).toHaveBeenCalledWith(
@@ -2023,7 +2022,7 @@ describe('Machines page', () => {
         await act(async () => {
             uninstallCheckbox.click();
         });
-        await press(buttonNamed(dialog, 'Remove machine'));
+        await press(buttonNamed(dialog, 'Remove device'));
         await settle();
 
         expect(ssh.uninstall).toHaveBeenCalledExactlyOnceWith(sshEnv.id, false);
@@ -2074,7 +2073,7 @@ describe('Machines page', () => {
         await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="remove"]'));
         await settle();
         const dialog = document.body.querySelector('[role="alertdialog"]')!;
-        await press(buttonNamed(dialog, 'Remove machine'));
+        await press(buttonNamed(dialog, 'Remove device'));
         await settle();
 
         expect(bridge.request).toHaveBeenCalledWith(

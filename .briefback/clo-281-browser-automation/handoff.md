@@ -2,11 +2,16 @@
 
 The user resumed the feasibility check on 2026-12-25. The [native SSH prototype](research/native-ssh-prototype.md) records the executable fixture, observed routes and remaining production checks.
 
+## Resume here
+
+- CLO-544 tracks two browser modes. The [device-hosted preview](remote-next/hosted-browser-plan.md) is implemented on `kachurun/devices` in CLO-992 and CLO-993. The existing Browser panel uses Chromium on the selected Linux device when the device has the preview configured. The disposable Linux and Electron test verified navigation and a trusted click. Deployment and the device's public egress were outside that verification.
+- The [native Desktop plan](remote-next/native-desktop-plan.md) remains open. The authenticated SSH route, profile setup, and worker authentication are verified in the fixture. CLO-982 still requires an Electron candidate with per-profile WebRTC isolation. The native route stays disabled while this check is open. CLO-935 resumes with the existing Browser panel after that gate. CLO-936 follows it with agent control and takeover checks.
+
 ## Context
 
-- **CLO-544** tracks remote agent browser sessions under **CLO-281**. **CLO-932** tracks the completed SSH feasibility check. The user chose the native Desktop mode with remote network egress. The previous standalone Linux browser prototype is deferred.
+- **CLO-544** tracks remote agent browser sessions under **CLO-281**. **CLO-932** tracks the completed SSH feasibility check. The user prefers a native Desktop tab with remote egress and prioritized the device-hosted preview as the first mode to try.
 - [Browser placement research](research/remote-browser-runtime.md) records the decision and the alternatives. [Earlier desktop proxy investigation](remote-next/index.md) records the containment and transport issues to revisit. The adjacent [browser control plan](plan.md) covers existing local automation.
-- The research and handoff are on `clowdy/dev`, in the chat worktree. Resume from the task references. Confirm the tracked checkout before adding prototype files.
+- The initial research and handoff were recorded on `clowdy/dev`. Resume from the task references and confirm the tracked checkout before adding prototype files.
 
 ## Selected direction
 

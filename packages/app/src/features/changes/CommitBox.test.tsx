@@ -14,15 +14,15 @@ import {
     withFixtureWorkspace,
 } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
-import { type Transport, TransportError } from '../../daemon/transport';
+import { TransportError } from '../../daemon/transport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { registerComposer } from '../chats/composerBridge';
 import { CommitBox } from './CommitBox';
-import { CommitDraft, commitDraftOf } from './CommitDraft';
+import { CommitDraft, type CommitTransport, commitDraftOf } from './CommitDraft';
+import { gitAutoSyncOf } from './gitAutoSync';
 import { type GitPlaceKey, gitFactsOf } from './gitFacts';
 import { placeChangesOf } from './PlaceChanges';
 import { type RemoteActions, remoteActionsOf } from './RemoteActions';
-import { sourceControlPreferences } from './sourceControlPreferences';
 
 import type { GitChangedFile, GitStatus } from '@clowdy/protocol';
 import type { FixtureGitWritesOptions } from '../../daemon/fixtureGitWrites';
@@ -96,6 +96,9 @@ async function type(text: string) {
 }
 
 /** A place in a worktree with three uncommitted files, on the fixtures, the box drawn once the files were read. */
+/** The choice of the device whose folder is shown. */
+const setAutoSync = (enabled: boolean) => act(() => gitAutoSyncOf(transport).save(enabled));
+
 async function start({
     tweak,
     gitWrites,
@@ -155,7 +158,6 @@ afterEach(async () => {
     container.remove();
     stop?.();
     store.dispose();
-    sourceControlPreferences.setAutoSync(true);
     vi.restoreAllMocks();
 });
 
@@ -744,7 +746,7 @@ describe('Commit and sync', () => {
 
     /** Opens the menu beside Commit. */
     async function openMenu() {
-        act(() => sourceControlPreferences.setAutoSync(false));
+        await setAutoSync(false);
         await press(more());
         await settle();
     }
@@ -858,12 +860,12 @@ describe('Commit and sync', () => {
 
         expect(sync).not.toHaveBeenCalled();
         expect(message().value).toBe('');
-        expect(sourceControlPreferences.autoSync).toBe(true);
+        expect(gitAutoSyncOf(transport).enabled).toBe(true);
     });
 
     it('commits locally when automatic sync is off', async () => {
-        sourceControlPreferences.setAutoSync(false);
         await start();
+        await setAutoSync(false);
         await type('feat: surcharge');
 
         const sync = vi.spyOn(transport, 'syncGit');
@@ -880,8 +882,8 @@ describe('the commit button and the line under the box', () => {
     const reasonStop = () => container.querySelector<HTMLElement>('[role="button"][aria-disabled="true"]');
 
     it('counts the selected files for a local commit', async () => {
-        sourceControlPreferences.setAutoSync(false);
         await start();
+        await setAutoSync(false);
 
         expect(commitButton()?.textContent).toBe('Commit 3 files');
         await press(tickOf('src/limits.ts'));
@@ -893,8 +895,8 @@ describe('the commit button and the line under the box', () => {
     });
 
     it('switches the contrast button to Commit and sync while Shift is held and automatic sync is off', async () => {
-        sourceControlPreferences.setAutoSync(false);
         await start();
+        await setAutoSync(false);
         await type('feat: surcharge');
         const commit = vi.spyOn(transport, 'commitGit');
         const sync = vi.spyOn(transport, 'syncGit');
@@ -1071,9 +1073,10 @@ describe('the draft of a commit', () => {
                 result: { state: 'done', branch, pulled: 0, pushed: true },
             })),
         };
+        const autoSync = { getGitAutoSync: async () => ({ enabled: true }) };
         const draft = new CommitDraft(
             fakeModel,
-            { commitGit, generateGitMessage } as unknown as Pick<Transport, 'commitGit' | 'generateGitMessage'>,
+            { commitGit, generateGitMessage, ...autoSync } as unknown as CommitTransport,
             refresh,
             remote
         );
@@ -1120,6 +1123,7 @@ describe('the draft of a commit', () => {
         const { draft, remote } = draftOver(['a.ts']);
 
         draft.setMessage('feat: add');
+        await vi.waitFor(() => expect(draft.syncsByDefault).toBe(true));
         await draft.commit();
 
         expect(remote.sync).toHaveBeenCalledWith(

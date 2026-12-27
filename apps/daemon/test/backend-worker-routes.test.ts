@@ -318,3 +318,62 @@ test('local owner folder discovery and attachment require authentication and mak
     });
     expect(upstreamCalls).toEqual([]);
 });
+
+test('emits project.spaceLink.changed whenever a project gains, changes, or loses its Space link', async () => {
+    const { store, url, harness, code, call } = await setup();
+    const backendId = store.backendId;
+    const seen: { projectId: string; link: unknown }[] = [];
+    const unsubscribe = harness.store.subscribe(events => {
+        for (const event of events) {
+            if (event.data.type === 'project.spaceLink.changed') {
+                seen.push({ projectId: event.projectId, link: event.data.link });
+            }
+        }
+    });
+    try {
+        await call('POST', '/pair', { url, code: await code() });
+
+        // 1. project.add with backend emits the link event.
+        const added = harness.ok('project.add', {
+            name: 'Linked on add',
+            folders: [],
+            backend: { backendId, spaceId: 'spc_add' },
+        }).project;
+        expect(seen.at(-1)).toEqual({
+            projectId: added.id,
+            link: { projectId: added.id, backendId, spaceId: 'spc_add' },
+        });
+
+        // 2. PUT /links/:id changing the link emits the new link; repeating the same link emits nothing.
+        const countBeforeChange = seen.length;
+        await call('PUT', `/links/${added.id}`, { backendId, spaceId: 'spc_moved' });
+        expect(seen).toHaveLength(countBeforeChange + 1);
+        expect(seen.at(-1)).toEqual({
+            projectId: added.id,
+            link: { projectId: added.id, backendId, spaceId: 'spc_moved' },
+        });
+        await call('PUT', `/links/${added.id}`, { backendId, spaceId: 'spc_moved' });
+        expect(seen).toHaveLength(countBeforeChange + 1);
+
+        // 3. Releasing a Space emits null for the affected project.
+        const second = harness.ok('project.add', {
+            name: 'Released space',
+            folders: [],
+            backend: { backendId, spaceId: 'spc_release' },
+        }).project;
+        workerStoreFor(harness.config.dataDir).releaseSpace(backendId, 'spc_release');
+        expect(seen.at(-1)).toEqual({ projectId: second.id, link: null });
+
+        // 4. Removing a membership emits null for every remaining linked project on that backend.
+        await call('DELETE', `/memberships/${encodeURIComponent(backendId)}`);
+        expect(seen.at(-1)).toEqual({ projectId: added.id, link: null });
+
+        // 5. Log replay returns the newest spaceLink state for the project.
+        const replayed = harness.store
+            .eventsAfter(0, added.id, 100)
+            .filter(event => event.data.type === 'project.spaceLink.changed');
+        expect(replayed.at(-1)?.data).toEqual({ type: 'project.spaceLink.changed', link: null });
+    } finally {
+        unsubscribe();
+    }
+});

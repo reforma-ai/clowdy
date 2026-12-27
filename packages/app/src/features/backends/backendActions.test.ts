@@ -1,11 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { overrideTransport } from '../../daemon/testing';
 import {
     disableRemoteControl,
+    discardSpace,
     enableRemoteControl,
     linkProjectToBackend,
     pairThisComputer,
     prepareRemoteSpace,
+    prepareSpaceForMachine,
     renameMachine,
     selectAuthorizedSpace,
     unpairMachine,
@@ -47,6 +51,49 @@ async function start(routes: Record<string, Answer> = {}, state: WorkerBackendSt
     await store.start(bridge, daemon.transport).loaded;
     await store.refreshWorker();
 }
+
+describe('discarding unused Spaces', () => {
+    it.each([true, false])('checks the owning device before removing a Space (linked: %s)', async linked => {
+        const spaces = new Set(['new_space']);
+        await start({
+            'DELETE /v1/spaces/new_space': () => {
+                spaces.delete('new_space');
+                return ok({ spaceId: 'new_space' });
+            },
+        });
+        const remote = overrideTransport(new FixtureTransport(), {
+            getRootSnapshot: async () => ({
+                projects: [],
+                cursor: 0,
+                spaceLinks: linked
+                    ? [{ projectId: 'remote_project', backendId: TEAM_BACKEND.backendId!, spaceId: 'new_space' }]
+                    : [],
+            }),
+        });
+        await discardSpace(store, { backendId: TEAM_BACKEND.backendId!, spaceId: 'new_space' }, remote);
+        expect(spaces.has('new_space')).toBe(linked);
+    });
+
+    it('does not wait for the device a Space was left on when another device needs one', async () => {
+        let made = 0;
+        await start({
+            'GET /v1/teams': ok([{ id: 'team', name: 'Personal', role: 'owner' }]),
+            'POST /v1/spaces': () => ok({ id: `space_${++made}`, name: 'Next', teamId: 'team', createdAt: 1 }),
+        });
+        const offline = overrideTransport(new FixtureTransport(), {
+            getRootSnapshot: async () => {
+                throw new Error('The device is offline');
+            },
+        });
+        await discardSpace(store, { backendId: TEAM_BACKEND.backendId!, spaceId: 'left' }, offline);
+
+        expect(await prepareSpaceForMachine(store, TEAM_BACKEND.id, 'Next')).toMatchObject({ spaceId: 'space_1' });
+        await expect(prepareSpaceForMachine(store, TEAM_BACKEND.id, 'Again', undefined, offline)).rejects.toThrow(
+            'offline'
+        );
+        expect(made).toBe(1);
+    });
+});
 
 describe('pairing this computer', () => {
     it('makes a code and redeems it with the connection address and certificate authority', async () => {
@@ -299,7 +346,7 @@ describe('linking a Space to a backend Space', () => {
         expect(result).toEqual({
             ok: false,
             step: 'pair',
-            message: "Couldn't make this computer a machine of the backend: Already paired with another user",
+            message: "Couldn't make this computer a device of the backend: Already paired with another user",
         });
         expect(daemon.linkProjectToBackend).not.toHaveBeenCalled();
     });

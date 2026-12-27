@@ -548,9 +548,12 @@ describe('showing a server’s output', () => {
         const server = await serverOf('buzz-api');
 
         expect(terminals.sessions).toEqual([]);
-        expect(await showServerOutput(context(worktree), server)).toEqual({ ok: true });
+        expect(await showServerOutput({ ...context(worktree), transport: root.transport }, server)).toEqual({
+            ok: true,
+        });
 
         expect(terminals.activeOf(FIXTURE_PROJECT_ID, place.folderId, place.workspaceId)?.id).toBe(server.terminalId);
+        expect(ui().sidePanelPlace?.daemonId).toBe(root.daemons.primaryId);
         expect({ open: ui().sidePanelOpen, tab: ui().sidePanelTab, place: ui().sidePanelPlace?.workspace?.id }).toEqual(
             {
                 open: true,

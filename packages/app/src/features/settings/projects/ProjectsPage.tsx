@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { SortableList } from '@clowdy/components/SortableList';
+import { formatList } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
 import { Plus } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
@@ -21,6 +22,7 @@ import { useProjectsInfo } from './useProjectsInfo';
 import { useSpaceAdmin } from './useSpaceAdmin';
 
 import type { Project, ProjectInfo } from '@clowdy/protocol';
+import type { RootStore } from '../../../stores';
 
 /**
  * Settings > Spaces: one list of every Space of the user in their own order, which they drag, and the page of the one that is open over it.
@@ -107,7 +109,7 @@ export const ProjectsPage = observer(function ProjectsPage() {
         return [
             teams.length > 1 && !space.personal && teams.find(team => team.id === space.teamId)?.name,
             remotes.length > 1 && connectionName(connection),
-            !root.cloudOnly && m.desktop_space_not_here(),
+            whereNotHere(root, keyOf({ connection, space })),
         ]
             .filter(Boolean)
             .join(', ');
@@ -163,6 +165,19 @@ export const ProjectsPage = observer(function ProjectsPage() {
     );
 });
 
+/** For a Space this computer has no folders of: the connected devices that have them, or that they are not here, which the web version has no computer to say of. */
+function whereNotHere(root: RootStore, spaceKey: string): string | false {
+    const devices = root.projectBindings(spaceKey).filter(({ project }) => project.folders.length > 0);
+    if (devices.length > 0)
+        return m.desktop_space_folders_on({
+            devices: formatList(
+                devices.map(({ daemonId }) => root.daemonLabel(daemonId)),
+                { type: 'conjunction' }
+            ),
+        });
+    return !root.cloudOnly && m.desktop_space_not_here();
+}
+
 interface SpaceRowProps {
     project: Project;
     info: ProjectInfo | undefined;
@@ -188,7 +203,7 @@ const SpaceRow = observer(function SpaceRow({ project, info, sharedNote }: Space
             onOpen={() => openProject(root, project)}
             onRemove={
                 !isShared && !project.personal && isOnlyHere(root, project)
-                    ? () => deleteSpace(root, project, { info })
+                    ? () => deleteSpace(root, root.transport, project, { info })
                     : undefined
             }
         />

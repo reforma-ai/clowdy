@@ -157,12 +157,12 @@ describe('the folder of a chat', () => {
     it('tells the branch that is checked out after its name, as one label with no word for the mode, and nothing for a folder git does not know', async () => {
         await draw({});
 
-        expect(container.textContent).toBe('web, main');
+        expect(container.textContent).toBe('webmain');
 
         const label = container.querySelector<HTMLElement>('[aria-label="Current place: web, branch main"]');
 
         // The git mark and the branch, in one label that says on hover and to a screen reader where it runs.
-        expect(label?.textContent).toBe('web, main');
+        expect(label?.textContent).toBe('webmain');
         expect((await tooltipFor(label!)).textContent).toBe('Working in main worktree~/car-rental');
         expect(label?.querySelector('svg')).not.toBeNull();
 
@@ -209,19 +209,17 @@ describe('the folder of a chat', () => {
         ]);
         await draw({});
 
-        expect(container.textContent).toBe('web, 5c4d3e2');
+        expect(container.textContent).toBe('web5c4d3e2');
         const label = container.querySelector<HTMLElement>('[aria-label="Current place: web, detached at 5c4d3e2"]')!;
         expect((await tooltipFor(label)).textContent).toBe('Working in main worktree~/car-rentalDetached HEAD');
     });
 
-    it('is read only outside the desktop app: its name, the path on hover, and nothing to press', async () => {
+    it('opens place actions without the desktop bridge and starts a chat there', async () => {
         await draw({});
-
-        const line = container.querySelector<HTMLElement>('[role="img"][aria-label^="Current place:"]');
-
-        expect(line?.textContent).toBe('web, main');
-        expect((await tooltipFor(line!)).textContent).toBe('Working in main worktree~/car-rental');
-        expect(container.querySelector('button')).toBeNull();
+        expect(pill()).not.toBeNull();
+        await press(pill()!);
+        await press(item(m.desktop_conversation_new_chat()));
+        expect(store.selectedProjectUi?.draft).toBe(true);
     });
 
     it('is a pill that opens a menu in the desktop app: the file manager and the editor, the first the computer has until others are picked', async () => {
@@ -570,13 +568,13 @@ describe('the folder of a chat that works in a worktree', () => {
     it('says it is a worktree, with its path on hover, and the branch the tree has checked out now', async () => {
         await draw({ workspace });
 
-        expect(container.textContent).toBe('web, clowdy/ab12cd34');
+        expect(container.textContent).toBe('webclowdy/ab12cd34');
 
         const label = container.querySelector<HTMLElement>(
             '[aria-label="Current place: web, Worktree, branch clowdy/ab12cd34"]'
         );
 
-        expect(label?.textContent).toBe('web, clowdy/ab12cd34');
+        expect(label?.textContent).toBe('webclowdy/ab12cd34');
         expect((await tooltipFor(label!)).textContent).toBe(
             'Working in worktree~/Clowdy/workspaces/car-rental/ab12cd34/car-rental'
         );
@@ -588,7 +586,7 @@ describe('the folder of a chat that works in a worktree', () => {
 
         await draw({ workspace });
 
-        expect(container.textContent).toBe('web, feature/other');
+        expect(container.textContent).toBe('webfeature/other');
 
         info.mockImplementation(async () => [
             {
@@ -603,7 +601,7 @@ describe('the folder of a chat that works in a worktree', () => {
         act(() => void window.dispatchEvent(new Event('focus')));
         await settle();
 
-        expect(container.textContent).toBe('web, 5c4d3e2');
+        expect(container.textContent).toBe('web5c4d3e2');
         // The hash stands in a branch's place, and the label says it is a commit: on hover with the worktree's path, and to a screen reader.
         const label = container.querySelector<HTMLElement>(
             '[aria-label="Current place: web, Worktree, detached at 5c4d3e2"]'
@@ -618,13 +616,13 @@ describe('the folder of a chat that works in a worktree', () => {
         await draw({ workspace });
 
         // The name the chat was made with may be out of date by now: it is not shown in its place.
-        expect(container.textContent).toBe('web, Worktree');
+        expect(container.textContent).toBe('webWorktree');
 
         never.mockRestore();
         reads([]);
         await draw({ workspace: { ...workspace, id: 'wks_other' } });
 
-        expect(container.textContent).toBe('web, Worktree');
+        expect(container.textContent).toBe('webWorktree');
     });
 
     it('shows the branch and explains the worktree and path in the tooltip', async () => {
@@ -646,20 +644,20 @@ describe('the folder of a chat that works in a worktree', () => {
         reads([]);
         await draw({ workspace: { ...workspace, ready: false } });
 
-        expect(container.textContent).toBe('web, clowdy/ab12cd34');
+        expect(container.textContent).toBe('webclowdy/ab12cd34');
     });
 
     it('reads the branch again when the worktree gets made', async () => {
         const info = reads([{ workspaceId: workspace.id, exists: true, branch: 'feature/other' }]);
 
         await draw({ workspace: { ...workspace, ready: false } });
-        expect(container.textContent).toBe('web, clowdy/ab12cd34');
+        expect(container.textContent).toBe('webclowdy/ab12cd34');
 
         info.mockClear();
         await draw({ workspace });
 
         expect(info).toHaveBeenCalled();
-        expect(container.textContent).toBe('web, feature/other');
+        expect(container.textContent).toBe('webfeature/other');
     });
 
     it('marks the folder as gone when the worktree is no longer on the disk', async () => {
@@ -817,13 +815,13 @@ describe('the folder of a chat that works in a worktree', () => {
         expect(item('Remove worktree…').getAttribute('aria-disabled')).not.toBe('true');
     });
 
-    it("is read only outside the desktop app, with the worktree's path on hover", async () => {
+    it('keeps the worktree path accessible without a desktop bridge', async () => {
         await draw({ workspace });
 
-        const label = container.querySelector<HTMLElement>('[role="img"][aria-label^="Current place:"]')!;
+        const label = container.querySelector<HTMLElement>('button[aria-label^="Current place:"]')!;
         expect((await tooltipFor(label)).textContent).toBe(
             'Working in worktree~/Clowdy/workspaces/car-rental/ab12cd34/car-rental'
         );
-        expect(container.querySelector('button')).toBeNull();
+        expect(pill()).not.toBeNull();
     });
 });

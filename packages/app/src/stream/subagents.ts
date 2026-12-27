@@ -88,7 +88,8 @@ export function toolActivity(name: string, input: unknown): string {
         const target = shell.actions.length === 1 ? shell.actions[0].target : undefined;
         return target ? m.desktop_tool_activity_target({ activity: label, target }) : label;
     }
-    const target = card.target && (card.icon === 'file' || card.icon === 'edit') ? basename(card.target) : card.target;
+    const ofFile = card.icon === 'read' || card.icon === 'file' || card.icon === 'edit';
+    const target = card.target && ofFile ? basename(card.target) : card.target;
 
     if (card.icon === 'terminal')
         return target ? m.desktop_tool_running_target({ target }) : m.desktop_tool_running_a_command();

@@ -184,6 +184,7 @@ Clowdy brings the developer tools and the conversation together:
 - **Syntax highlighting:** Edit files and review diffs with support for Bash, YAML, SCSS, Python, Go, Rust, SQL and dozens of other languages.
 - **Ask:** Open a separate side conversation or ask about selected text. Dock it or let it float without interrupting your main chat.
 - **Browser and computer use (alpha):** Browse alongside the agent, watch the floating live preview, test responsive layouts and annotate elements or regions with screenshots. Background use of tabs the agent already controls while you switch Spaces is awaiting integration. Agents using Clowdy tools can also interact with supported local macOS apps, subject to permissions and platform limits. Manage app approvals in Computer Use settings.
+- **Device browser (opt-in preview, awaiting integration):** Open a page in the existing Browser panel and interact with Chromium running on the selected Linux device. The page reaches that device's `localhost` and uses its network. See [Linux server setup](apps/daemon/server/README.md#device-browser-preview).
 - **Preview servers:** Start project commands and development servers, then open their configured URLs. Chat Markdown renders Mermaid diagrams.
 - **Voice dictation:** Speak your prompt with live offline transcription and microphone selection.
 
@@ -194,6 +195,8 @@ Clowdy brings the developer tools and the conversation together:
 In the remote execution preview, connect to a Linux machine over managed SSH or pair execution machines with your self-hosted collaboration backend. Start a remote chat and use the same Files, Terminal, Changes and project controls from your desktop. Agents can keep working on the server while your laptop is closed. Reconnect to pick up the same chat and worktree. Share Spaces and tasks with your team in the collaboration preview.
 
 Managed Linux devices have shared **Check for server updates**, **Update server** and **Automatic updates** controls in **Cloud & Devices**, over SSH or an authorized Cloud connection (awaiting release integration). Manual updates use the host’s signed release channel and retain their outcome after reconnect. Initial SSH setup installs a verified published package; source installations require replacement with a supported package. Updated native shells are required for the SSH host-update bridge.
+
+Each device keeps its own agents, memory, worktree and storage settings. Choose the device in **Settings** and change them as you do for this computer (awaiting integration).
 
 In **Settings → Cloud & Devices**, turn off **Connect to remote devices** to pause outgoing device connections on this desktop and keep your saved devices for later.
 

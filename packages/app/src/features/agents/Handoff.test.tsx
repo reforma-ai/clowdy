@@ -28,7 +28,8 @@ vi.mock('../../stream/Markdown', () => ({ Markdown: ({ text }: { text: string })
  */
 
 /** The new-chat page of each project: where the hand-off puts its words, and where the page keeps its files. */
-const draftKey = () => `${newChatDraftKey(FIXTURE_PROJECT_ID)}:${ui().newChatDrafts.findPlace(null, null)?.id ?? ''}`;
+const draftKey = () =>
+    `${newChatDraftKey(FIXTURE_PROJECT_ID)}:${ui().draftId ?? ui().newChatDrafts.findPlace(null, null, store.daemons.primaryId)?.id ?? ''}`;
 const OTHER_DRAFT_KEY = newChatDraftKey(FIXTURE_EMPTY_PROJECT_ID);
 const draftText = () => messageOf(draftOf(draftKey()));
 
@@ -112,6 +113,7 @@ describe('handing a read-only chat off', () => {
         expect(container.querySelector('[contenteditable="true"][aria-label="Message"]')).not.toBeNull();
         expect(container.textContent).toContain('Simplify booking');
         expect(draftText()).toContain('`c-1`');
+        expect(field()!.editor.getText()).toContain('Continue the work from');
         expect(docMentions(draftOf(draftKey()))[0]?.data).toMatchObject({
             through: expect.any(String),
             checkpoint: expect.stringMatching(/^[a-f0-9]{64}$/),

@@ -61,9 +61,9 @@ export function McpServerRow({
     onProbe,
     onOpenSource,
 }: McpServerRowProps) {
-    const isLocal = server.transport === 'stdio';
-    const envCount = isLocal ? Object.keys(server.env ?? {}).length : 0;
-    const hasBearerToken = !isLocal && Boolean(bearerAuthorization(server.headers));
+    const isStdio = server.transport === 'stdio';
+    const envCount = isStdio ? Object.keys(server.env ?? {}).length : 0;
+    const hasBearerToken = !isStdio && Boolean(bearerAuthorization(server.headers));
     const badge = hasBearerToken
         ? { label: m.desktop_settings_mcp_auth_badge(), tone: 'neutral' as const }
         : authBadge(server.auth);

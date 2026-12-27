@@ -22,14 +22,23 @@ export function tunnelFrame(data: string | Uint8Array, limit = DEFAULT_FRAME_LIM
 }
 
 /** Decodes length-prefixed WebSocket frames from a tunnel stream. */
-export async function* tunnelFrames(stream: ReadableStream<Uint8Array>, limit = DEFAULT_FRAME_LIMIT) {
+export async function* tunnelFrames(
+    stream: ReadableStream<Uint8Array>,
+    limit = DEFAULT_FRAME_LIMIT,
+    signal?: AbortSignal
+) {
     const reader = stream.getReader();
+    const onAbort = () => {
+        void reader.cancel().catch(() => {});
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    if (signal?.aborted) onAbort();
     let buffered = new Uint8Array(0);
     try {
         for (;;) {
             const { done, value } = await reader.read();
             if (done) {
-                if (buffered.length) throw new Error('Incomplete tunnel socket frame');
+                if (buffered.length && !signal?.aborted) throw new Error('Incomplete tunnel socket frame');
                 return;
             }
             if (buffered.length + value.length > limit + 65541) throw new Error('Tunnel socket buffer too large');
@@ -47,6 +56,7 @@ export async function* tunnelFrames(stream: ReadableStream<Uint8Array>, limit = 
             }
         }
     } finally {
+        signal?.removeEventListener('abort', onAbort);
         await reader.cancel().catch(() => {});
         reader.releaseLock();
     }

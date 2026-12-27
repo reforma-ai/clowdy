@@ -732,7 +732,7 @@ withStandIns('GitHubSetupService sign-in', () => {
         }, 3000);
 
         expect(read.signIn).toMatchObject({ status: 'signed-in', login: 'octo' });
-        expect(read.signInSession?.step).toBe('done');
+        await waitUntil(async () => ((await session(setup))?.step === 'done' ? true : undefined));
         expect(announced()).toBeGreaterThan(before);
         // gh's own login does not set the credentials of git up without a terminal: the daemon does it, once, where nobody has.
         await waitUntil(() => (machine.has('helper') ? true : undefined));

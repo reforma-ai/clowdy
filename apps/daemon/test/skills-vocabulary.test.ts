@@ -121,7 +121,8 @@ describe('the system skills and the tools the daemon gives agents', () => {
     test('give the orchestrator exactly the tools the skills teach', async () => {
         const { fields } = await daemonTools();
 
-        expect([...fields.keys()].sort()).toEqual(VOCABULARY);
+        // The skills speak of the Work progress checklist; the system prompt names its tool.
+        expect([...fields.keys()].sort()).toEqual([...VOCABULARY, 'plan_update'].sort());
     });
 
     test('teach no tool that was removed, and catch one that comes back', () => {

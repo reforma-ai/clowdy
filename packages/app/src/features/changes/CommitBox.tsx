@@ -21,6 +21,7 @@ import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useAgents, useProjectUi, useRootStore } from '../../stores';
 import { appendTextIntoComposer } from '../chats/composerBridge';
 import { PathMenu, placeTarget, refreshFolderGit } from '../openWith';
+import { openDeviceSettings } from '../settings/openDeviceSettings';
 import { ChangeKindGlyph } from './ChangeKindGlyph';
 import styles from './CommitBox.module.css';
 import { commitDraftOf } from './CommitDraft';
@@ -747,7 +748,7 @@ const NativeCommitBox = observer(function NativeCommitBox({ model, place, refres
                             onPress={() => {
                                 if (generating) draft.stopGenerating();
                                 else if (canWrite) void draft.generate();
-                                else device.root.ui.openSettings('source-control');
+                                else openDeviceSettings(device.root, 'source-control', transport);
                             }}
                         >
                             {generating ? (

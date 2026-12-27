@@ -17,14 +17,12 @@ export interface DraftFolderSelectProps {
     selectedId: FolderId;
     /** The folders that are gone from the disk: listed with the others, and not to be picked. */
     missing: ReadonlySet<FolderId>;
-    /** Folders that lack a portable git remote and cannot run on remote machines. */
+    /** Folders that lack a portable git remote and cannot be cloned onto the chosen device. */
     remoteNoGitIds?: ReadonlySet<FolderId>;
-    /** Folders that are not yet cloned on the selected remote machine. */
+    /** Folders that are not yet cloned on the selected device. */
     unprovisionedIds?: ReadonlySet<FolderId>;
-    /** Folder currently being prepared on the selected remote machine. */
+    /** Folder currently being prepared on the selected device. */
     ensuringFolderId?: FolderId | null;
-    /** Whether a remote machine is currently targeted for the new chat. */
-    isRemoteMachine?: boolean;
     /** The first message has already chosen the folder: the pill stays and does not open. */
     disabled?: boolean;
     /** Why the pill is off, shown while `disabled`. */
@@ -44,7 +42,6 @@ export function DraftFolderSelect({
     remoteNoGitIds,
     unprovisionedIds,
     ensuringFolderId,
-    isRemoteMachine = false,
     disabled = false,
     disabledReason,
     onPick,
@@ -57,7 +54,7 @@ export function DraftFolderSelect({
     const ensuringIndex = ensuringFolderId ? folders.findIndex(folder => folder.id === ensuringFolderId) : -1;
     const shown = ensuringIndex !== -1 ? ensuringIndex : selected;
     const shownId = folders[shown]?.id ?? selectedId;
-    const selectedNoGit = Boolean(isRemoteMachine && !missing.has(shownId) && remoteNoGitIds?.has(shownId));
+    const selectedNoGit = Boolean(!missing.has(shownId) && remoteNoGitIds?.has(shownId));
     const trigger = (
         <FolderTrigger
             name={names[shown] ?? folders[shown]?.path ?? ''}
@@ -84,18 +81,16 @@ export function DraftFolderSelect({
                     onSelectionChange={keys => {
                         const folder = keys === 'all' ? undefined : folders.find(candidate => keys.has(candidate.id));
 
-                        if (folder && !missing.has(folder.id) && !(isRemoteMachine && remoteNoGitIds?.has(folder.id))) {
+                        if (folder && !missing.has(folder.id) && !remoteNoGitIds?.has(folder.id)) {
                             onPick(folder);
                         }
                     }}
                 >
                     {folders.map((folder, index) => {
                         const isMissing = missing.has(folder.id);
-                        const noRemoteGit = Boolean(isRemoteMachine && !isMissing && remoteNoGitIds?.has(folder.id));
+                        const noRemoteGit = Boolean(!isMissing && remoteNoGitIds?.has(folder.id));
                         const isEnsuring = Boolean(ensuringFolderId && folder.id === ensuringFolderId);
-                        const notOnMachine = Boolean(
-                            isRemoteMachine && !isMissing && !noRemoteGit && unprovisionedIds?.has(folder.id)
-                        );
+                        const notOnMachine = Boolean(!isMissing && !noRemoteGit && unprovisionedIds?.has(folder.id));
                         const itemDescription = isMissing
                             ? m.desktop_conversation_this_folder_no_longer_exists()
                             : noRemoteGit

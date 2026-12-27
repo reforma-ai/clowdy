@@ -8,13 +8,12 @@ import * as m from '@clowdy/i18n/messages';
 import { Folder } from '@clowdy/icons/14';
 import { useEffect, useId, useRef, useState } from 'react';
 
-import { isRemoteDaemon, nativeFolderDialog } from '../features/remote/useRemoteMode';
 import { tildePath } from '../shared/displayPath';
 import { homeFolder } from '../shared/homeFolder';
 import { type RootStore, RootStoreProvider, useOptionalRootStore } from '../stores';
-import { openBrowseFolderDialog } from './BrowseFolderDialog';
 import styles from './CloneRepositoryForm.module.css';
 import { type CloneFailure, CloneJob, reasonOf } from './cloneJob';
+import { folderChooser } from './folderChooser';
 
 import type { GitCloneTarget } from '@clowdy/protocol';
 import type { Transport } from '../daemon/transport';
@@ -110,7 +109,7 @@ export function CloneRepositoryForm({
     const browseButton = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null);
     const folderInput = useRef<HTMLInputElement>(null);
     const destinationLabel = useId();
-    const choose = nativeFolderDialog(transport);
+    const choose = folderChooser(transport, deviceName);
     const address = url.trim();
     const chosen = folder.trim();
     const inputs = `${address}\n${chosen}`;
@@ -159,16 +158,12 @@ export function CloneRepositoryForm({
         modal.cancel();
     };
 
-    // A dialog that fails to open is a dialog that was closed: the folder stays as it was. A repository goes to one folder, and the dialog may hand back several.
+    // A repository goes to one folder, and the dialog may hand back several.
     const applyPicked = ([picked, ...more]: string[]) => {
         if (more.length > 0) setKept({ inputs, chooseOneFolder: true });
         else if (picked) setFolder(picked);
     };
-    const pick = choose
-        ? () => void choose().then(applyPicked, () => undefined)
-        : isRemoteDaemon(transport) && transport?.listDirectories
-          ? () => openBrowseFolderDialog(transport, applyPicked)
-          : undefined;
+    const pick = choose && (() => void choose().then(applyPicked));
     const reset = () => {
         setFolder('');
         (browseButton.current ?? folderInput.current)?.focus();

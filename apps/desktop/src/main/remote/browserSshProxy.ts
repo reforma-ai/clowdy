@@ -63,7 +63,9 @@ async function connectSshSocks(path: string, host: string, port: number, signal:
 }
 
 /** The socket path comes from main's SSH connection, never from a browser request. */
-export async function openSshBrowserProxy(socketPath: string, signal: AbortSignal) {
+export async function openSshBrowserProxy(socketPath: string, lifetime: AbortSignal) {
+    const closed = new AbortController();
+    const signal = AbortSignal.any([lifetime, closed.signal]);
     signal.throwIfAborted();
     const proxy = await openBrowserProxy((host, port, requestSignal) =>
         connectSshSocks(socketPath, host, port, AbortSignal.any([signal, requestSignal]))
@@ -75,9 +77,10 @@ export async function openSshBrowserProxy(socketPath: string, signal: AbortSigna
     signal.addEventListener('abort', proxy.disable, { once: true });
     return {
         port: proxy.port,
+        signal,
         authenticate: proxy.authenticate,
         close: () => {
-            signal.removeEventListener('abort', proxy.disable);
+            closed.abort();
             return proxy.close();
         },
     };

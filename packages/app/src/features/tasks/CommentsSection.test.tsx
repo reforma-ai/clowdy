@@ -9,7 +9,6 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { Backends } from '../backends/backendsStore';
-import { localChatResolver } from '../backends/taskChatActivity';
 import { BackendTaskSource } from '../backends/taskSource';
 import { mockBackends, ok, TEAM_BACKEND } from '../backends/testing';
 import { CommentsSection } from './CommentsSection';
@@ -443,17 +442,14 @@ describe('a comment', () => {
         const project = store.selectedProject!;
         const prevSource = project.source;
         project.source = source;
-        const onOpenLocal = vi.fn();
-        const onOpenRemote = vi.fn();
-        const localChatOf = localChatResolver(
-            'backend_team',
-            [{ backendId: 'backend_team', machineId: 'machine_here' }],
-            new Map([['c-1', { title: 'Checkout fix', engine: 'codex' }]])
-        );
-        const remoteChatOf = (machineId: string, chatId: string) =>
-            machineId === 'machine_remote' && chatId === 'chat_remote_1'
-                ? { title: 'Remote polish', engine: 'claude', canOpen: true }
-                : undefined;
+        const onOpenDeviceChat = vi.fn();
+        const chatOf = (machineId: string, chatId: string) => {
+            if (machineId === 'machine_here' && chatId === 'c-1')
+                return { title: 'Checkout fix', engine: 'codex' as const, canOpen: true };
+            if (machineId === 'machine_remote' && chatId === 'chat_remote_1')
+                return { title: 'Remote polish', engine: 'claude' as const, canOpen: true };
+            return undefined;
+        };
 
         feed.events = [
             {
@@ -480,10 +476,8 @@ describe('a comment', () => {
                             onOpenChat={onOpenChat}
                             onOpenRun={onOpenRun}
                             onOpenTask={onOpenTask}
-                            localChatOf={localChatOf}
-                            remoteChatOf={remoteChatOf}
-                            onOpenLocal={onOpenLocal}
-                            onOpenRemote={onOpenRemote}
+                            chatOf={chatOf}
+                            onOpenDeviceChat={onOpenDeviceChat}
                         />
                     </RootStoreProvider>
                 )
@@ -493,18 +487,18 @@ describe('a comment', () => {
             const localHeader = article('c-local-agent').querySelector('header')!;
             expect(localHeader.querySelector('svg[data-provider="codex"]')).not.toBeNull();
             await press(named('Checkout fix', localHeader));
-            expect(onOpenLocal).toHaveBeenCalledExactlyOnceWith('c-1');
+            expect(onOpenDeviceChat).toHaveBeenCalledWith('machine_here', 'c-1');
 
             // Remote own agent chat (comment + event)
             const remoteHeader = article('c-remote-agent').querySelector('header')!;
             expect(remoteHeader.querySelector('svg[data-provider="claude"]')).not.toBeNull();
             await press(named('Remote polish', remoteHeader));
-            expect(onOpenRemote).toHaveBeenCalledWith('machine_remote', 'chat_remote_1');
+            expect(onOpenDeviceChat).toHaveBeenCalledWith('machine_remote', 'chat_remote_1');
 
             const eventRow = container.querySelector<HTMLElement>('[data-timeline-event="evt-remote"]')!;
             expect(eventRow.querySelector('svg[data-provider="claude"]')).not.toBeNull();
             await press(named('Remote polish', eventRow));
-            expect(onOpenRemote).toHaveBeenCalledTimes(2);
+            expect(onOpenDeviceChat).toHaveBeenCalledTimes(3);
 
             // Inaccessible teammate agent chat falls back to "Agent on Teammate Mac" with no link
             const otherHeader = article('c-other-agent').querySelector('header')!;

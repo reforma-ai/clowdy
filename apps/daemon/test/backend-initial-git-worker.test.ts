@@ -16,6 +16,8 @@ afterAll(cleanTempDirs);
 async function fixture(publicRepository = false) {
     const h = await startHarness();
     cleanup.push(() => h.stop());
+    // The GitHub CLI of the person who runs the tests must not clone for them.
+    if (h.daemon.services.gitClone?.fallbacks) h.daemon.services.gitClone.fallbacks.findGh = async () => undefined;
     const fetch = globalThis.fetch;
     const githubFetch = (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
         if (input !== 'https://api.github.com/repos/octo/repo') return fetch(input, init);
@@ -140,7 +142,10 @@ case "$*" in
                 touch "$destination/partial"
                 exit 128
                 ;;
-            *) exit 128 ;;
+            *)
+                echo "git@github.com: Permission denied (publickey)." >&2
+                exit 128
+                ;;
         esac
         ;;
     *) exec ${JSON.stringify(nativeGit)} "$@" ;;
@@ -272,7 +277,8 @@ esac
                 owner: true,
                 folders: [{ id: 'folder', name: 'Repo', git: { url: 'git@github.com:octo/repo.git' } }],
             })
-        ).rejects.toMatchObject({ code: 'conflict' });
+        ).rejects.toMatchObject({ code: 'git_failed' });
+        expect(existsSync(`${f.managed}/folders/backend/space/folder/.git`)).toBe(false);
     } finally {
         process.env.PATH = prevPath;
         f.h.daemon.services.githubApp.checkRepository = originalCheck;

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setFiles } from '../features/chats/composerFiles';
 import { NewChatDrafts } from './NewChatDrafts';
 
+import type { Transport } from '../daemon/transport';
 import type { KeyValueStorage } from './storage';
 
 function memory(): KeyValueStorage & { data: Map<string, string> } {
@@ -14,6 +15,54 @@ function memory(): KeyValueStorage & { data: Map<string, string> } {
 const text = (value: string) => plainTextToDoc(value);
 
 describe('NewChatDrafts', () => {
+    it('migrates chosen computer drafts once while preserving remote, unchosen and web drafts', () => {
+        const storage = memory();
+        const before = new NewChatDrafts('p', storage);
+        const chosen = before.createWithDoc('folder', null, text('chosen'));
+        const remote = before.createWithDoc('folder', null, text('remote'), 'peer');
+        const unchosen = before.createWithDoc(null, null, text('unchosen'));
+        before.dispose();
+        const webStorage = memory();
+        webStorage.setItem('new-chat-drafts:p', storage.getItem('new-chat-drafts:p')!);
+        const sync = { localDaemonId: 'computer', resolveTarget: () => undefined };
+        const restored = new NewChatDrafts('p', storage, sync);
+        expect(restored.get(chosen.id)?.daemonId).toBe('computer');
+        expect(restored.get(remote.id)?.daemonId).toBe('peer');
+        expect(restored.get(unchosen.id)?.daemonId).toBeUndefined();
+        const web = new NewChatDrafts('p', webStorage);
+        expect(web.get(chosen.id)?.daemonId).toBeUndefined();
+        restored.dispose();
+        web.dispose();
+        const again = new NewChatDrafts('p', storage, sync);
+        expect(again.get(chosen.id)?.daemonId).toBe('computer');
+        again.dispose();
+    });
+
+    it('hands a draft with only words, which names no device, to this computer at the first sync', async () => {
+        const upsertNewChatDraft = vi.fn(async (_project: string, draft: Record<string, unknown>) => ({
+            ...draft,
+            projectId: 'p',
+            revision: 1,
+            updatedAt: 1,
+        }));
+        const drafts = new NewChatDrafts('p', memory(), {
+            localDaemonId: 'computer',
+            resolveTarget: (projectId, daemonId = 'computer') => ({
+                daemonId,
+                projectId,
+                transport: { upsertNewChatDraft } as unknown as Transport,
+            }),
+        });
+        const words = drafts.createWithDoc(null, null, text('only words'));
+        upsertNewChatDraft.mockClear();
+        drafts.reconcileRemoteSnapshot('peer', 'p', []);
+        expect(upsertNewChatDraft).not.toHaveBeenCalled();
+        drafts.reconcileRemoteSnapshot('computer', 'p', []);
+        await vi.waitFor(() => expect(upsertNewChatDraft).toHaveBeenCalled());
+        expect(JSON.stringify(upsertNewChatDraft.mock.calls[0])).toContain(words.id);
+        drafts.dispose();
+    });
+
     it('keeps documents for separate places and reopens a target', () => {
         const drafts = new NewChatDrafts('p', memory());
         const first = drafts.createOrOpen('folder', null);
@@ -475,9 +524,9 @@ describe('NewChatDrafts', () => {
             });
 
             // Seed one local non-empty draft and one in-flight operation draft before first snapshot.
-            const localDraft = drafts.createOrOpen('f1', { mode: 'new', base: 'main' });
+            const localDraft = drafts.createOrOpen('f1', { mode: 'new', base: 'main' }, 'local');
             drafts.updateDoc(localDraft.id, text('Migrate me'));
-            const pendingDraft = drafts.createOrOpen('f1', null);
+            const pendingDraft = drafts.createOrOpen('f1', null, 'local');
             drafts.updateDoc(pendingDraft.id, text('In flight'));
             drafts.updateOperation(pendingDraft.id, { type: 'chat.create', projectId: 'local-p', requestId: 'req-1' });
             // Clear pending debounce timer from setup to test snapshot migration cleanly.
@@ -485,7 +534,7 @@ describe('NewChatDrafts', () => {
 
             // Reconcile remote peer snapshot: stamps daemonId on remote draft and ignores local-daemon drafts.
             const remoteAtt = { id: 'att-1', name: 'doc.txt', mediaType: 'text/plain', size: 12 };
-            drafts.reconcileRemoteSnapshot('enrolled:c1:m1', 'remote-p', false, [
+            drafts.reconcileRemoteSnapshot('enrolled:c1:m1', 'remote-p', [
                 {
                     id: 'remote-d1',
                     projectId: 'remote-p',
@@ -519,7 +568,7 @@ describe('NewChatDrafts', () => {
             });
 
             // Reconcile local snapshot: migrates localDraft once, never migrates pendingDraft.
-            drafts.reconcileRemoteSnapshot('local', 'local-p', true, []);
+            drafts.reconcileRemoteSnapshot('local', 'local-p', []);
             await vi.waitFor(() => expect(upserts).toHaveLength(1));
             expect(upserts[0]).toMatchObject({
                 daemonId: 'local',
@@ -548,7 +597,7 @@ describe('NewChatDrafts', () => {
             expect(deletes).toContainEqual({ daemonId: 'local', projectId: 'local-p', draftId: localDraft.id });
 
             // Moving a synced draft to another daemon deletes on old daemon and upserts on new daemon.
-            drafts.updatePlace('remote-d1', null, null, null);
+            drafts.updatePlace('remote-d1', null, null, 'local');
             await vi.waitFor(() =>
                 expect(deletes).toContainEqual({
                     daemonId: 'enrolled:c1:m1',

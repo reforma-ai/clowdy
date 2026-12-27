@@ -337,7 +337,7 @@ test('mail to one address is spaced and capped while the answer stays the same',
 
 // Break: reset without the mailbox, keep old sessions or Desktop credentials, or reveal unknown addresses.
 test('password recovery by email replaces the password and signs out everywhere', async () => {
-    const { call, signIn, mail, store, auth, local } = await backend();
+    const { call, signIn, mail, store, auth } = await backend();
     await call('/auth/register', { email: 'cy@example.com' });
     await flush();
     const userId = (
@@ -369,13 +369,6 @@ test('password recovery by email replaces the password and signs out everywhere'
     expect((await signIn('cy@example.com')).status).toBe(401);
     expect((await signIn('cy@example.com', 'a brand new synthetic password')).status).toBe(200);
 
-    // Give the Personal organization another administrator before disabling its creator.
-    const personal = (
-        rawDb(store).query('SELECT teamId FROM personal_organizations WHERE userId=?').get(userId) as { teamId: string }
-    ).teamId;
-    await store.db.write(tx =>
-        store.setMembership(tx, local.admin.principal, personal, local.user.id, { role: 'admin' })
-    );
     // A disabled account gets no recovery mail.
     await store.db.write(tx => store.setUserDisabled(tx, { kind: 'admin', backendId: store.backendId }, userId, true));
     rawDb(store).run('DELETE FROM email_links');

@@ -127,8 +127,7 @@ export default function BrowserTab() {
     const project = useOptionalProjectState();
     const projectMatchesUi =
         project !== undefined &&
-        (project.id === projectUi.projectId ||
-            (typeof root.uiProjectIdFor === 'function' && root.uiProjectIdFor(project.id) === projectUi.projectId));
+        (project.id === projectUi.projectId || root.uiProjectIdFor(project.id) === projectUi.projectId);
     const selection = projectMatchesUi
         ? resolveSelection(
               project.chats,

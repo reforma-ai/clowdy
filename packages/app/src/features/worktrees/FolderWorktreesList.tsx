@@ -28,11 +28,14 @@ import type { FolderId, FolderWorktrees, Project, WorktreeInfo } from '@clowdy/p
 
 export function FolderWorktreesList({
     project,
+    daemonId: resolvedDaemonId,
     targetFolderId,
     headerTarget,
     footerTarget,
 }: {
     project: Project;
+    /** The device whose checkouts are listed. */
+    daemonId: string;
     targetFolderId?: FolderId;
     headerTarget: HTMLElement | null;
     footerTarget: HTMLElement | null;
@@ -44,7 +47,6 @@ export function FolderWorktreesList({
     const footerFocused = useRef(false);
     const root = useRootStore();
     const modal = use(ModalContext)?.modal;
-    const resolvedDaemonId = root.resolveDaemonId({ projectId });
     const read = useProjectWorktrees(projectId, true, resolvedDaemonId);
     const [cleanupRead, setCleanupRead] = useState<ProjectWorktrees>();
     // Hold the preview the person selected from. A background refresh must not replace a selected checkout.
@@ -149,7 +151,7 @@ export function FolderWorktreesList({
         onNewChat: (folder, worktree) => {
             leaveSettings();
             if (!worktree.main) refreshFolderGit(projectId, folder.id);
-            const draftDaemon = resolvedDaemonId === root.daemons.primaryId ? null : resolvedDaemonId;
+            const draftDaemon = resolvedDaemonId;
             // The main folder's chat has no folder of its own: it follows the main folder, as the sidebar's New chat does. The folder's own checkout is no worktree to choose.
             root.projectUi(projectId).openDraft(
                 [],
@@ -171,6 +173,7 @@ export function FolderWorktreesList({
             void openRemoveWorktree({
                 root,
                 projectId,
+                daemonId: resolvedDaemonId,
                 folderId: group.folderId,
                 path: worktree.path,
                 preview: worktree,
@@ -218,6 +221,7 @@ export function FolderWorktreesList({
                                               openCreateWorktree({
                                                   root,
                                                   projectId,
+                                                  daemonId: resolvedDaemonId,
                                                   folderId: group.folderId,
                                                   reload: reloadAfterIndividualAction,
                                               })
@@ -229,6 +233,7 @@ export function FolderWorktreesList({
                                         : () =>
                                               openFolderSettings({
                                                   root,
+                                                  transport: root.daemons.transportOf(resolvedDaemonId),
                                                   projectId,
                                                   folderId: folder.id,
                                                   name: group.name,
@@ -287,6 +292,7 @@ export function FolderWorktreesList({
                                     root,
                                     project,
                                     projectId,
+                                    daemonId: resolvedDaemonId,
                                     choices,
                                     snapshot,
                                     onStart: exitTidy,

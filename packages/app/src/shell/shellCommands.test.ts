@@ -63,6 +63,11 @@ beforeEach(() => {
                 { id: 'prj_a', personal: false },
                 { id: 'prj_b', personal: false },
             ] as ShellCommandsRoot['projects'],
+            activePlaceBinding: () => undefined,
+            requestedDaemonId: (id?: string) => {
+                const selected = ui.forProject(id ?? 'p');
+                return selected.checkout?.daemonId ?? selected.draftDaemonId ?? undefined;
+            },
             selectedProject: undefined,
             backendOnlySelected: false,
             selectedProjectId: 'p' as string | null,
@@ -521,6 +526,36 @@ describe('new chat', () => {
         expect(ui.settingsOpen).toBe(false);
         expect(ui.forProject('p').draft).toBe(true);
         expect(ui.forProject('p').chatId).toBe('c-1');
+    });
+
+    it.each(['connected', 'offline'] as const)('keeps Cmd+N on the active device when it is %s', status => {
+        Object.defineProperty(root, 'activePlaceBinding', {
+            value: () => ({ daemonId: 'device-2', isLocal: false, status }),
+            configurable: true,
+        });
+        ui.forProject('p').openChat('device-chat');
+
+        press({ key: 'n', code: 'KeyN', metaKey: true });
+
+        expect({ draft: ui.forProject('p').draft, daemonId: ui.forProject('p').draftDaemonId }).toEqual({
+            draft: true,
+            daemonId: 'device-2',
+        });
+    });
+
+    it('pins Cmd+N to an unknown device instead of using the selected local project', () => {
+        Object.defineProperty(root, 'requestedDaemonId', { value: () => 'missing-device' });
+        ui.forProject('p').openChat('missing-device-chat');
+        press({ key: 'n', code: 'KeyN', metaKey: true });
+        expect(ui.forProject('p').draftDaemonId).toBe('missing-device');
+    });
+
+    it('offers reopening browser tabs for a Space on another device', () => {
+        Object.defineProperty(root, 'hasActivePlace', { value: true });
+        Object.defineProperty(root, 'backendOnlySelected', { value: true });
+        Object.defineProperty(root, 'selectedProject', { value: { backendOnly: true } });
+        const command = shellCommands(root).find(command => command.id === 'browser.reopen')!;
+        expect(command.when?.()).toBe(true);
     });
 
     it('works on the Russian layout, where the key at N types "т"', () => {

@@ -76,7 +76,7 @@ export function serverFailure(error: unknown, action: 'start' | 'stop'): string 
 /**
  * Collects declared inputs before starting. A toast with a bar shows the wait until the server answers on its port (or, with no port, as soon as it lives), and ends in a note that it
  * runs or in the reason it did not. An entry with no address at all is a command: its terminal is shown, and nothing is waited for. While the toast is up the place is read as if a surface drew it, so the wait sees the server come up even when the surface that pressed Play has gone.
- * Nothing is asked of the daemon on a remote host. Resolves when the toast has ended; a server that is still starting after `START_WAIT_MS` leaves the toast, and its row goes on saying so.
+ * Resolves when the toast has ended; a server that is still starting after `START_WAIT_MS` leaves the toast, and its row goes on saying so.
  */
 export async function startServer(
     context: ServerContext,
@@ -85,8 +85,7 @@ export async function startServer(
 ): Promise<ServerResult> {
     const transport =
         context.transport ??
-        context.root.transportFor?.({ projectId: context.projectId, workspaceId: context.place.workspace?.id }) ??
-        context.root.transport;
+        context.root.transportFor({ projectId: context.projectId, workspaceId: context.place.workspace?.id });
 
     if (!isPlaceReady(context.place)) return refused('The worktree is not made yet');
 
@@ -182,12 +181,11 @@ export async function startServer(
     }
 }
 
-/** Ends a server and its process tree. Nothing is asked of the daemon on a remote host. A refusal is a toast and a result; a server that is not running is answered as it is. */
+/** Ends a server and its process tree. A refusal is a toast and a result; a server that is not running is answered as it is. */
 export async function stopServer(context: ServerContext, server: ServerInfo): Promise<ServerResult> {
     const transport =
         context.transport ??
-        context.root.transportFor?.({ projectId: context.projectId, workspaceId: context.place.workspace?.id }) ??
-        context.root.transport;
+        context.root.transportFor({ projectId: context.projectId, workspaceId: context.place.workspace?.id });
 
     if (!isPlaceReady(context.place)) return refused('The worktree is not made yet');
 
@@ -238,12 +236,16 @@ export function whyNotOpen(
     return undefined;
 }
 
-export function whyNotOpenRemoteServer(server: ServerInfo): string | undefined {
+export function whyNotOpenRemoteServer(
+    server: ServerInfo,
+    destination: 'desktop' | 'device' = 'desktop'
+): string | undefined {
     if (!server.url) return m.desktop_workspace_this_server_has_no_address_text();
     const url = URL.parse(server.url);
     if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password)
         return m.desktop_workspace_this_link_can_t_be_used_text();
-    if (isLocalAddress(url.href)) return m.desktop_workspace_use_an_address_reachable_from_this_computer_text();
+    if (destination === 'desktop' && isLocalAddress(url.href))
+        return m.desktop_workspace_use_an_address_reachable_from_this_computer_text();
     if (server.kind === 'link')
         return server.status === 'invalid' ? m.desktop_workspace_this_link_can_t_be_used_text() : undefined;
     return server.status === 'running' || server.status === 'external'
@@ -264,7 +266,7 @@ export async function openServer(
     transport?: Pick<Transport, 'isLocal'>
 ): Promise<ServerResult> {
     const enabled = root.browserSettings.enabled;
-    const bound = transport ?? (projectId !== undefined ? root.transportFor?.({ projectId }) : undefined);
+    const bound = transport ?? (projectId !== undefined ? root.transportFor({ projectId }) : undefined);
     const why = whyNotOpen(projectId, server, enabled, bound);
     const browser = window.desktop?.browser;
 
@@ -305,8 +307,7 @@ export async function openServer(
  */
 export async function showServerOutput(context: ServerContext, server: ServerInfo): Promise<ServerResult> {
     const { root, projectId, place } = context;
-    const transport =
-        context.transport ?? root.transportFor?.({ projectId, workspaceId: place.workspace?.id }) ?? root.transport;
+    const transport = context.transport ?? root.transportFor({ projectId, workspaceId: place.workspace?.id });
 
     const { terminalId } = server;
 
@@ -341,7 +342,7 @@ export async function showServerOutput(context: ServerContext, server: ServerInf
     }
 
     terminals.select(session);
-    ui.setSidePanelPlace(place);
+    ui.setSidePanelPlace(place, context.transport && root.daemonIdForTransport(context.transport));
     ui.openSidePanelTab('terminal');
 
     return done;

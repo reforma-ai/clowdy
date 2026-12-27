@@ -36,7 +36,7 @@ export function openQuickSearch(root: RootStore, tab: QuickSearchTab = 'all'): v
     const ui = root.ui.forProject(projectId);
     const binding = ui.checkout ? root.activePlaceBinding(projectId) : root.panelPlaceBinding(projectId);
     if ((ui.checkout?.daemonId || (ui.draft && ui.draftDaemonId)) && !binding) return;
-    if (binding && !binding.isLocal && binding.status !== 'connected') return;
+    if (binding && binding.status !== 'connected') return;
     const project = binding?.state ?? spaceProject;
     if (
         project.backendOnly ||

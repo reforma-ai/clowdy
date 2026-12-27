@@ -9,7 +9,7 @@ import { notificationPreferences } from './notificationPreferences';
 import { showNotificationToast } from './notificationToast';
 import { playSound } from './sounds';
 
-import type { ClowdyEvent } from '@clowdy/protocol';
+import type { ActivityChat, ClowdyEvent } from '@clowdy/protocol';
 import type { RootStore } from '../../stores/RootStore';
 
 const RASTERIZED_ICON_SIZE = 28;
@@ -84,25 +84,20 @@ function cachedProjectIconDataUrl(src: string | undefined): string | undefined {
     return rasterizedIconCache.get(src);
 }
 
-/** Notify only about new transitions, using the activity snapshot before this event is applied. */
-export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: string): void {
+/** Notify only about new transitions, using the activity snapshot before this event is applied. A question in a chat that `began` out of sight is new. */
+export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: string, began?: ActivityChat): void {
     const { data } = event;
     const sourceDaemonId =
         daemonId ??
-        (typeof root.resolveDaemonId === 'function'
-            ? root.resolveDaemonId({
-                  projectId: event.projectId,
-                  ...(data.type === 'chat.upserted'
-                      ? { chatId: data.chat.id }
-                      : data.type === 'run.upserted'
-                        ? { runId: data.run.id, ...(data.run.chatId && { chatId: data.run.chatId }) }
-                        : {}),
-              })
-            : undefined);
-    const chatCompletions =
-        typeof root.activity.chatCompletionsForDaemon === 'function'
-            ? root.activity.chatCompletionsForDaemon(sourceDaemonId)
-            : root.activity.chatCompletions;
+        root.resolveDaemonId({
+            projectId: event.projectId,
+            ...(data.type === 'chat.upserted'
+                ? { chatId: data.chat.id }
+                : data.type === 'run.upserted'
+                  ? { runId: data.run.id, ...(data.run.chatId && { chatId: data.run.chatId }) }
+                  : {}),
+        });
+    const chatCompletions = root.activity.chatCompletionsForDaemon(sourceDaemonId);
     let kind: 'completion' | 'attention';
     let chatId: string | undefined;
     let failed = false;
@@ -147,8 +142,7 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
         } else if (
             !run.chatId ||
             run.parentRunId ||
-            !before ||
-            shownRunStatus(before) === 'waiting_user' ||
+            (before ? shownRunStatus(before) === 'waiting_user' : !began) ||
             shownRunStatus(run) !== 'waiting_user'
         ) {
             return;
@@ -158,7 +152,7 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
         }
     } else return;
 
-    const chat = data.type === 'chat.upserted' ? data.chat : root.activity.chats.get(chatId);
+    const chat = data.type === 'chat.upserted' ? data.chat : (root.activity.chats.get(chatId) ?? began);
     if (!chat || chat.archivedAt !== undefined) return;
     const scope = notificationPreferences.scope;
     const eligible =
@@ -168,17 +162,13 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
 
     if (!eligible) return;
 
-    const uiProjectId =
-        typeof root.uiProjectIdFor === 'function' ? root.uiProjectIdFor(event.projectId) : event.projectId;
+    const uiProjectId = root.uiProjectIdFor(event.projectId);
     const ui = root.selectedProjectUi;
-    const eventProject =
-        (typeof root.projectState === 'function' ? root.projectState(event.projectId) : undefined) ??
-        root.selectedProject;
-    const activeBinding =
-        typeof root.activePlaceBinding === 'function' ? root.activePlaceBinding(uiProjectId) : undefined;
+    const eventProject = root.projectState(event.projectId) ?? root.selectedProject;
+    const activeBinding = root.activePlaceBinding(uiProjectId);
     const activeProject = activeBinding
         ? activeBinding.state
-        : typeof root.projectBindings === 'function' && root.projectBindings(uiProjectId).length > 0
+        : root.projectBindings(uiProjectId).length > 0
           ? undefined
           : root.selectedProject;
     const side = sideChatsOf(uiProjectId);
@@ -219,11 +209,7 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
                     : 'Chat finished',
             projectId: event.projectId,
             chatId,
-            daemonId:
-                sourceDaemonId ??
-                (typeof root.resolveDaemonId === 'function'
-                    ? root.resolveDaemonId({ projectId: event.projectId, chatId })
-                    : 'local'),
+            daemonId: sourceDaemonId ?? root.resolveDaemonId({ projectId: event.projectId, chatId }),
         };
         const delivery = notificationPreferences.effectiveDelivery();
         const islandNotify = window.desktop?.nativeActivity?.notify;

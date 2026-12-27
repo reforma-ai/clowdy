@@ -24,6 +24,8 @@ export function ProjectFolders({ spaceKey, project, info, infoFailed }: ProjectF
             root={root}
             project={project}
             info={info}
+            // The rest of the page is of this computer's project when it has one.
+            initialDaemonId={root.projects.some(({ id }) => id === project.id) ? root.daemons.primaryId : undefined}
             frame={(device, content) => (
                 <SettingsLayout.Section
                     title={m.desktop_settings_copy_folders()}

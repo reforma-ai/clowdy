@@ -71,6 +71,9 @@ describe('the names the palette looks for', () => {
         });
         const root = {
             transport: { getProjectFiles: vi.fn(listed), fileSystem },
+            transportFor(this: { transport: import('../../daemon/transport').Transport }) {
+                return this.transport;
+            },
             projects: [],
         } as unknown as RootStore;
 
@@ -251,7 +254,13 @@ describe('the documents the palette looks for', () => {
     ];
 
     function docs(read: () => Promise<DocsTree>) {
-        const root = { transport: { getDocsTree: vi.fn(read) }, projects: [] } as unknown as RootStore;
+        const root = {
+            transport: { getDocsTree: vi.fn(read) },
+            transportFor(this: { transport: import('../../daemon/transport').Transport }) {
+                return this.transport;
+            },
+            projects: [],
+        } as unknown as RootStore;
         const project = {
             id: 'p1' as ProjectId,
             chats: new Map(),
@@ -317,7 +326,13 @@ describe('the palette over a worktree', () => {
             ]
         );
         const fileSystem = vi.fn(() => new MemoryFileSystem({ 'src/weekend.ts': 'export const surcharge = 1;\n' }));
-        const root = { transport: { getProjectFiles, getDocsTree, fileSystem }, projects: [] } as unknown as RootStore;
+        const root = {
+            transport: { getProjectFiles, getDocsTree, fileSystem },
+            transportFor(this: { transport: import('../../daemon/transport').Transport }) {
+                return this.transport;
+            },
+            projects: [],
+        } as unknown as RootStore;
 
         return {
             source: quickSearchSource(root, project, { folder: FOLDER, workspace }),

@@ -56,8 +56,7 @@ const NO_PROJECT = 'No project is open';
 
 /**
  * The servers of a place of a project, read for as long as the component is drawn (the store counts the readers, so the empty browser tab, its popover and the Info tab are one reader of one
- * list, polled every couple of seconds while the window is visible), and the actions on them. Nothing is read or asked of the daemon on a remote host, and the view then carries the
- * explanation to show in place of the rows.
+ * list, polled every couple of seconds while the window is visible), and the actions on them.
  *
  * `place` is the folder and the worktree of the chat the surface belongs to (`chatPlace`, `currentPlace`), so every chat of a worktree shows the same servers. Read it from inside an observer.
  */

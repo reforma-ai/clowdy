@@ -6,13 +6,13 @@ const { EventEmitter, once } = require('node:events');
 const { readFileSync, writeFileSync } = require('node:fs');
 const { createServer: createHttpServer, request } = require('node:http');
 const path = require('node:path');
-const { app, BrowserWindow, session } = require('electron');
+const { app, BrowserWindow, net, session } = require('electron');
 
 const root = process.env.CLO932_DIR;
 assert(root && path.isAbsolute(root));
 const { BrowserViews, disableSpeculativeDns, installBrowserPermissions } = require(path.join(root, 'views.cjs'));
 const { BrowserAgent } = require(path.join(root, 'agent.cjs'));
-const { RemoteConnection, KnownHosts, nodeSshRunner, sshPaths, getLoopback, freeLoopbackPort, holdLoopbackPort } =
+const { configureBrowserProxy, RemoteConnection, KnownHosts, nodeSshRunner, sshPaths, getLoopback, freeLoopbackPort, holdLoopbackPort } =
     require(path.join(root, 'connection.cjs'));
 const connections = [];
 const name = process.env.CLO932_NAME;
@@ -102,22 +102,7 @@ async function remoteSession(label) {
     const proxy = await connection.openBrowserProxy(lifetime.signal);
     assert(proxy, 'the verified daemon connection should own a browser proxy');
     const partition = session.fromPartition(`persist:fixture-peer-${label}`);
-    app.on('login', (event, contents, _details, auth, callback) => {
-        if (contents && contents.session !== partition) return;
-        const credentials = proxy.authenticate(auth);
-        if (!credentials) return;
-        event.preventDefault();
-        callback(credentials.username, credentials.password);
-    });
-    await partition.setProxy({
-        mode: 'fixed_servers',
-        proxyRules: `127.0.0.1:${proxy.port}`,
-        proxyBypassRules: '<-loopback>',
-    });
-    await partition.forceReloadProxyConfig();
-    await partition.closeAllConnections();
-    const expected = `PROXY 127.0.0.1:${proxy.port}`;
-    assert.deepEqual(await Promise.all([partition.resolveProxy(page), partition.resolveProxy('https://browser-route.invalid/')]), [expected, expected]);
+    await configureBrowserProxy(partition, proxy);
     return { ...route, partition, lifetime, proxy };
 }
 
@@ -181,6 +166,82 @@ function execute(contents, script) {
 
 function openTab(views) {
     return views.agentTab('fixture').contents;
+}
+
+async function checkProxyCredentialsStayInPartition(proxy) {
+    const proxyPort = proxy.port;
+    const other = session.fromPartition('unregistered-fixture');
+    await assert.rejects(configureBrowserProxy(other, proxy), /already assigned/);
+    await other.setProxy({ mode: 'fixed_servers', proxyRules: `127.0.0.1:${proxyPort}`, proxyBypassRules: '<-loopback>' });
+    await other.forceReloadProxyConfig();
+    assert.equal(await other.resolveProxy(page), `PROXY 127.0.0.1:${proxyPort}`);
+    const views = await makeViews(other);
+    const tab = openTab(views);
+    let challenged = false;
+    const onLogin = (_event, contents, _details, auth) => {
+        if (contents === tab && auth.isProxy && auth.port === proxyPort) challenged = true;
+    };
+    app.on('login', onLogin);
+    try {
+        await tab.loadURL(page).catch(error => assert.match(error.code, /^ERR_(INVALID_AUTH_CREDENTIALS|PROXY_AUTH_REQUESTED)$/));
+        assert(challenged, 'the unregistered partition never reached the proxy challenge');
+        assert.notEqual(tab.getTitle(), 'remote-a', 'the unregistered partition obtained credentials');
+    } finally {
+        app.removeListener('login', onLogin);
+        views.dispose();
+    }
+    console.log('PASS the browser proxy refused a challenge from a different Electron partition');
+}
+
+async function checkWorkerProxyAuth() {
+    const { partition, proxy } = await remoteSession('b');
+    const tab = openTab(await makeViews(partition));
+    await tab.loadURL(page);
+    assert.equal(tab.getTitle(), 'remote-b');
+    await execute(tab, 'window.authWorker = new SharedWorker("/shared.js").port');
+    const workerFetch = () => execute(tab, `new Promise(resolve => {
+        authWorker.onmessage = event => resolve(event.data);
+        authWorker.postMessage('/marker?' + crypto.randomUUID());
+    })`);
+    assert.equal(await workerFetch(), 'remote-b');
+
+    await partition.clearAuthCache();
+    let challengedWithoutContents = false;
+    const onLogin = (_event, contents, details, challenge) => {
+        if (!contents && proxy.authenticate(challenge) && new URL(details.url).pathname === '/marker') {
+            challengedWithoutContents = true;
+        }
+    };
+    app.on('login', onLogin);
+    try {
+        assert.equal(await workerFetch(), 'blocked');
+        assert(challengedWithoutContents, 'expected a proxy challenge without a WebContents');
+    } finally {
+        app.removeListener('login', onLogin);
+    }
+    console.log('PASS the browser proxy denies a cold worker challenge without a WebContents');
+
+    let answered = false;
+    const status = await new Promise((resolve, reject) => {
+        const probe = net.request({ url: `${origin}/marker`, session: partition, redirect: 'error' });
+        probe.on('login', (challenge, reply) => {
+            const credentials = proxy.authenticate(challenge);
+            if (!credentials) return reply();
+            answered = true;
+            reply(credentials.username, credentials.password);
+        });
+        probe.on('response', response => {
+            response.on('error', reject);
+            response.on('end', () => resolve(response.statusCode));
+            response.resume();
+        });
+        probe.on('error', reject);
+        probe.end();
+    });
+    assert.equal(status, 200);
+    assert(answered, 'the main-process request did not answer the proxy challenge');
+    assert.equal(await workerFetch(), 'remote-b');
+    console.log('PASS a main-process request in the same session restores proxy access for the existing worker');
 }
 
 async function daemonMarker(route) {
@@ -315,6 +376,12 @@ async function run() {
     assert(hitsBeforeRemote > 0);
     console.log('PASS desktop tab reaches desktop localhost at the same URL and port');
 
+    if (process.env.CLOWDY_CHECK_BROWSER_WORKER_AUTH === '1') {
+        await checkWorkerProxyAuth();
+        assert.deepEqual(desktopHits.slice(hitsBeforeRemote), [], 'unexpected requests reached Desktop');
+        return;
+    }
+
     const aConfig = path.join(root, 'ssh-a.conf');
     const originalAConfig = `${readFileSync(aConfig, 'utf8')}    ForkAfterAuthentication yes\n`;
     const bConfig = readFileSync(path.join(root, 'ssh-b.conf'), 'utf8');
@@ -347,12 +414,16 @@ async function run() {
     assert.equal(await execute(aTab, "fetch('/proxy-header').then(response => response.text())"), 'false');
     assert.equal(aViews.controlVisible, false);
     assert.equal(aViews.agentVisible(opened.tabId, 'fixture'), false);
+    assert.equal(aViews.agentInBackground(opened.tabId, 'fixture'), true);
+    // Keep animation frames available to the agent cursor in the off-screen fixture.
+    aTab.setBackgroundThrottling(false);
     const observed = await action({ type: 'observe', full: true });
     const button = observed.text.match(/(\d+) button "Fixture button"/);
     assert(button, observed.text);
     await action({ type: 'click', target: { ref: Number(button[1]) } });
     assert.equal(await execute(aTab, 'document.querySelector("button").dataset.clicked'), 'yes');
     console.log('PASS remote A localhost and real BrowserAgent observe/click on the same native tab with the panel hidden');
+    await checkProxyCredentialsStayInPartition(aRoute.proxy);
 
     if (process.env.CLOWDY_CHECK_BROWSER_DNS_PREFETCH === '1') await checkDnsPrefetch(localTab, aViews);
 
@@ -449,6 +520,7 @@ async function run() {
     console.log('PASS both forwards stay with their original peers after the A alias is retargeted to B');
 
     aRoute.lifetime.abort();
+    assert.equal(aRoute.proxy.signal.aborted, true);
     assert.equal((await proxyRequest(aPort, page)).status, 503);
     const failed = await execute(aTab, `(async () => ({
         fetch: await marker().catch(() => 'blocked'),

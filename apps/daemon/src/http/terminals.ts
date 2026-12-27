@@ -167,12 +167,19 @@ export function openTerminalStream(
         : failure('internal', 'The connection could not be upgraded');
 }
 
+/** Minimal transport seam shared by native WebSockets and tunneled terminal streams. */
+export interface TerminalClientTransport {
+    send(data: string | Uint8Array): unknown;
+    getBufferedAmount(): number;
+    close(code?: number, reason?: string): void;
+}
+
 /** One connected window: what the shell prints goes out as binary frames, and when the socket cannot keep up it is sent a fresh screen instead. */
 export class SocketClient implements TerminalListener {
     #behind = false;
 
     constructor(
-        readonly socket: ServerWebSocket<TerminalSocketData>,
+        readonly socket: TerminalClientTransport,
         readonly attach: (listener: TerminalListener) => Promise<void>
     ) {}
 
@@ -217,6 +224,30 @@ export class SocketClient implements TerminalListener {
     }
 }
 
+/** Applies one client-to-terminal input or resize frame; returns false when the frame violates the terminal protocol. */
+export function handleTerminalClientMessage(
+    session: { write(data: Uint8Array): void; resize(cols: number, rows: number): void },
+    message: string | Uint8Array | Buffer
+): boolean {
+    if (typeof message !== 'string') {
+        session.write(new Uint8Array(message.buffer, message.byteOffset, message.byteLength));
+        return true;
+    }
+
+    let parsed: TerminalClientMessage | undefined;
+    try {
+        parsed = JSON.parse(message) as TerminalClientMessage;
+    } catch {
+        return false;
+    }
+
+    if (parsed?.type === 'resize' && isTerminalSize(parsed.cols, parsed.rows)) {
+        session.resize(parsed.cols, parsed.rows);
+        return true;
+    }
+    return false;
+}
+
 const clients = new WeakMap<ServerWebSocket<TerminalSocketData>, SocketClient>();
 
 /** The socket side of the stream: the first thing a client is sent is its screen, and what it sends is the shell's input and its size. */
@@ -247,23 +278,7 @@ export function terminalSocket(terminals: TerminalService): WebSocketHandler<Ter
                 return;
             }
 
-            if (typeof message !== 'string') {
-                session.write(new Uint8Array(message.buffer, message.byteOffset, message.byteLength));
-
-                return;
-            }
-
-            let parsed: TerminalClientMessage | undefined;
-
-            try {
-                parsed = JSON.parse(message) as TerminalClientMessage;
-            } catch {
-                parsed = undefined;
-            }
-
-            if (parsed?.type === 'resize' && isTerminalSize(parsed.cols, parsed.rows)) {
-                session.resize(parsed.cols, parsed.rows);
-            } else {
+            if (!handleTerminalClientMessage(session, message)) {
                 socket.close(1008, 'Not a message of the terminal protocol');
             }
         },

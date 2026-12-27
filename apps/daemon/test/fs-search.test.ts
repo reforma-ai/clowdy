@@ -522,11 +522,15 @@ describe("content search, the daemon's own scan", () => {
             )
         );
         const collector = new Collector();
-        let checks = 0;
-        // Fires on the sixth look: the scan looks before every file.
-        const signal = Object.defineProperty({} as AbortSignal, 'aborted', { get: () => ++checks > 5 });
+        const controller = new AbortController();
+        const add = collector.add.bind(collector);
+        let added = 0;
+        collector.add = (...match) => {
+            if (++added === 5) controller.abort();
+            return add(...match);
+        };
 
-        await scanSearch(root, queryMatcher('needle', false, false), new PathFilter([]), collector, signal);
+        await scanSearch(root, queryMatcher('needle', false, false), new PathFilter([]), collector, controller.signal);
 
         expect(collector.result().files).toHaveLength(5);
     });

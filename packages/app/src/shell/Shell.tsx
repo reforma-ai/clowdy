@@ -16,7 +16,13 @@ import { BrowserPreview } from '../features/browser/BrowserPreview';
 import { openQuickSearch, quickSearchCommands } from '../features/quickSearch';
 import { SettingsDialog } from '../features/settings';
 import { FloatingSideChats } from '../features/sideChats/FloatingSideChats';
-import { SidePanelLayout, SidePanelRail, useSidePanel, useWindowFitsHalf } from '../features/sidePanel';
+import {
+    ActivePlaceProvider,
+    SidePanelLayout,
+    SidePanelRail,
+    useSidePanel,
+    useWindowFitsHalf,
+} from '../features/sidePanel';
 import { railLabels } from '../features/sidePanel/railLabelsPreference';
 import { spaceFolderSetupConnection } from '../features/spaceFolders/SpaceFolders';
 import { SpacePlacement } from '../features/spaceFolders/spacePlacement';
@@ -91,10 +97,12 @@ export const Shell = observer(function Shell() {
                     </SidePanelLayout>
                 </div>
             </div>
-            <SidePanelRail showMascot={!mascotInTitleBand} />
+            <ActivePlaceProvider>
+                <SidePanelRail showMascot={!mascotInTitleBand} />
+                <FloatingSideChats />
+            </ActivePlaceProvider>
             <BrowserLinks />
             <BrowserDownloads />
-            <FloatingSideChats />
             <BrowserPreview />
             <SyncBanner />
             <SpacePlacement />
@@ -153,10 +161,6 @@ const Outlet = observer(function Outlet() {
 
     const space = root.spaceForUiProject(project.id);
     const canSetUp = Boolean(spaceFolderSetupConnection(root, space));
-    if (project.status === 'loading') return <ScreenLoader label={m.desktop_settings_copy_loading()} />;
-
-    if (project.status === 'failed') return <Unreachable message={project.error} onRetry={() => void project.load()} />;
-
     const hasAgentBindings =
         root.projectBindings(project.id).some(binding => !root.isRemovedDevice(binding.daemonId)) ||
         root.spaceMachineChoices(project.id).length > 0;

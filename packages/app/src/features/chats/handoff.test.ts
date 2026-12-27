@@ -202,7 +202,7 @@ describe('startHandoff', () => {
     it('adds a real mention when the draft contains the same handoff as plain text', async () => {
         expect(await handOff(chatOf('c-1'))).toBe(true);
         const plain = messageOf(draftOf(key));
-        const draft = ui().newChatDrafts.findPlace(null, null)!;
+        const draft = ui().newChatDrafts.get(ui().draftId!)!;
         ui().newChatDrafts.updateDoc(draft.id, plainTextToDoc(plain));
 
         expect(await handOff(chatOf('c-1'))).toBe(true);

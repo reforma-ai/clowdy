@@ -57,12 +57,7 @@ function progress(watch: Watch, agent: Pick<Subject, 'name'>) {
     }
 }
 
-export function operationWatch(
-    root: RootStore,
-    agent: Subject,
-    action: Action,
-    scope: object = root.transport ?? root
-): Watch {
+export function operationWatch(root: RootStore, agent: Subject, action: Action, scope: object): Watch {
     const map = entries(scope);
     const current = map.get(agent.id);
     if (current) return current;
@@ -77,7 +72,7 @@ export function showOperation(watch: Watch, agent: Pick<Subject, 'name'>, visibl
     progress(watch, agent);
 }
 
-export function stopOperation(root: RootStore, id: string, watch: Watch, scope: object = root.transport ?? root) {
+export function stopOperation(root: RootStore, id: string, watch: Watch, scope: object) {
     if (entries(scope).get(id) !== watch) return;
     watch.dispose?.();
     watch.unregister?.();
@@ -89,23 +84,14 @@ export function stopOperation(root: RootStore, id: string, watch: Watch, scope: 
 }
 
 /** Ends a watch that has no result to report, and tells the card that shows its window, which may not be the one that sent the command. */
-export function dropOperation(root: RootStore, id: string, watch: Watch, scope: object = root.transport ?? root) {
+export function dropOperation(root: RootStore, id: string, watch: Watch, scope: object) {
     if (entries(scope).get(id) !== watch) return;
     const dropped = watch.onDropped;
     stopOperation(root, id, watch, scope);
     dropped?.();
 }
 
-export function acceptOperation(
-    root: RootStore,
-    id: string,
-    watch: Watch,
-    source: WatchSource = () => ({
-        subject: root.agents.find(agent => agent.id === id),
-        ready: root.agentsStatus === 'ready',
-    }),
-    scope: object = root.transport ?? root
-) {
+export function acceptOperation(root: RootStore, id: string, watch: Watch, source: WatchSource, scope: object) {
     if (entries(scope).get(id) !== watch || watch.accepted) return;
     watch.accepted = true;
     watch.onAccepted?.();
@@ -146,6 +132,6 @@ export function acceptOperation(
     check(source());
 }
 
-export function currentOperation(root: RootStore, id: string, scope: object = root.transport ?? root) {
+export function currentOperation(_root: RootStore, id: string, scope: object) {
     return entries(scope).get(id);
 }

@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, realpathSync } from 'node:fs';
+import { mkdirSync, realpathSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { type ActorContext, getChatOwner, getRunOwner, LOCAL_OWNER_ACTOR, memberActor } from '../src/actor';
@@ -414,6 +414,9 @@ describe('daemon actor isolation (Stage B1)', () => {
 
         // Owner-only endpoints refuse non-owners with unauthorized.
         expect(await call('GET', '/v1/power', bob)).toMatchObject({ code: 'unauthorized' });
+        for (const path of ['/v1/archive-retention', '/v1/archive-retention/preview?value=30', '/v1/database'])
+            expect(await call('GET', path, bob), path).toMatchObject({ code: 'unauthorized' });
+        expect(await call('POST', '/v1/database/compact', bob, {})).toMatchObject({ code: 'unauthorized' });
         expect(await call('GET', '/v1/backend-worker', bob)).toMatchObject({ code: 'unauthorized' });
         expect(
             await call('POST', `/v1/projects/${shared.id}/git/push`, bob, { folderId: shared.folders[0]!.id })
@@ -434,6 +437,18 @@ describe('daemon actor isolation (Stage B1)', () => {
             }
         );
         expect(await call('GET', `/v1/chats/${aliceChat.id}/items`, bob)).toMatchObject({ code: 'not_found' });
+
+        // A member learns nothing of the files beside the folder, also not through a link in it.
+        symlinkSync(privRepo, join(sharedRepo, 'beside'));
+        const resolvePath = (path: string) =>
+            call(
+                'GET',
+                `/v1/projects/${shared.id}/path/resolve?${new URLSearchParams({ folderId: shared.folders[0]!.id, path })}`,
+                bob
+            );
+        expect(await resolvePath('beside')).toMatchObject({ code: 'invalid' });
+        expect(await resolvePath(privRepo)).toMatchObject({ code: 'invalid' });
+        expect(await resolvePath('README.md')).toBeInstanceOf(Response);
 
         // Terminals and servers isolate state per actor.
         const terminals = new TerminalService({ spawn: fakePty });

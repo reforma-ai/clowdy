@@ -263,7 +263,7 @@ describe('Kimi Code update and install', () => {
             s.maintenance.stop();
         });
 
-        test('is refused on a Node older than the 22.19 the package asks for', async () => {
+        test('goes for a Node.js of its own when the selected one is older than the 22.19 the package asks for, and says what that lacks', async () => {
             const s = bareMachine(kimi, { nodeVersion: '22.16.0', latest: '2.8.1' });
 
             s.maintenance.start('kimi', 'install');
@@ -272,7 +272,7 @@ describe('Kimi Code update and install', () => {
 
             expect(failed.maintenance).toMatchObject({
                 state: 'failed',
-                message: 'Install Node.js 22.19.0 or newer in the selected environment',
+                message: 'Install tar in the selected environment, then try again',
             });
             expect(s.npmRan()).toBe(false);
             s.maintenance.stop();

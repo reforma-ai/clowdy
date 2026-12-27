@@ -1988,4 +1988,14 @@ describe('over HTTP', () => {
         rmSync(tree, { recursive: true });
         expect((await h.fetch(`${base}/file${at('&scope=all&path=lib.ts')}`)).status).toBe(503);
     });
+
+    test('DR7: checkPath allows backslashes on POSIX and refuses them on Windows', async () => {
+        const { checkPath } = await import('../src/git/changes');
+        expect(() => checkPath('we\\ird.ts', 'linux')).not.toThrow();
+        expect(() => checkPath('tab\tname.ts', 'linux')).not.toThrow();
+        expect(() => checkPath('we\\ird.ts', 'win32')).toThrow();
+        expect(() => checkPath('a\\..\\secret', 'win32')).toThrow();
+        expect(() => checkPath('../secret', 'linux')).toThrow();
+        expect(() => checkPath('a\0b', 'linux')).toThrow();
+    });
 });

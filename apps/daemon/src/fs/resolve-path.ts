@@ -1,6 +1,7 @@
 import { realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { relative, resolve, sep } from 'node:path';
+import { isSafeRelativePath } from '@clowdy/protocol';
 
 import { invalid } from '../errors';
 import { isBelow } from './paths';
@@ -8,8 +9,22 @@ import { isBelow } from './paths';
 import type { ResolvedPath } from '@clowdy/protocol';
 
 /** Resolves a written path on this daemon's host; no contents are read. */
-export async function resolveWrittenPath(root: string, written: string): Promise<ResolvedPath> {
+export async function resolveWrittenPath(
+    root: string,
+    written: string,
+    options?: { confineToRoot?: boolean }
+): Promise<ResolvedPath> {
     if (written.length > 4096 || written.includes('\0')) throw invalid('The path is invalid');
+    if (options?.confineToRoot) {
+        if (
+            !isSafeRelativePath(written, { allowEmpty: true }) ||
+            written.includes('\\') ||
+            /^~(?:\/|$)/.test(written) ||
+            written.includes(':')
+        ) {
+            throw invalid('The path is invalid');
+        }
+    }
 
     const homePath = written === '~' || written.startsWith('~/') || (sep === '\\' && written.startsWith('~\\'));
     const path = homePath ? resolve(homedir(), written.slice(2)) : resolve(root, written);
@@ -18,8 +33,9 @@ export async function resolveWrittenPath(root: string, written: string): Promise
 
     try {
         const real = await realpath(path);
-        const info = await stat(real);
         const inside = isBelow(realRoot, real, { allowSelf: true });
+        if (options?.confineToRoot && !inside) throw invalid('The path is outside the project folder');
+        const info = await stat(real);
 
         return {
             path,

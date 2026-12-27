@@ -519,7 +519,7 @@ describe('useFolderGit', () => {
             const { info: map } = useProjectsInfo({
                 poll: false,
                 refreshOnFocus: true,
-                refreshProjectId: 'p-1',
+                only: { transport: store.transport, projectId: 'p-1' },
             });
             observedInfo = map;
             return <span data-info-branch>{map.get('p-1')?.folders[0]?.branch ?? 'none'}</span>;

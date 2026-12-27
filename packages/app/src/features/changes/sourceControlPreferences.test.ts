@@ -5,9 +5,7 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import {
     currentPullRequestAttribution,
     SourceControlPreferences,
-    saveGitAutoSync,
     savePullRequestAttribution,
-    syncGitAutoSync,
 } from './sourceControlPreferences';
 
 const KEY = 'clowdy:pull-request-attribution';
@@ -40,8 +38,18 @@ describe('pull request attribution', () => {
         await expect(currentPullRequestAttribution(transport)).resolves.toBe(false);
     });
 
+    it('leaves another device its own choice', async () => {
+        localStorage.setItem(KEY, 'false');
+        const server = Object.assign(new FixtureTransport(), { isLocal: false });
+
+        await expect(currentPullRequestAttribution(server)).resolves.toBe(true);
+        await savePullRequestAttribution(server, true);
+        expect(localStorage.getItem(KEY)).toBe('false');
+    });
+
     it('does not treat a failed read as enabled', async () => {
         const transport = {
+            isLocal: true,
             getPullRequestAttribution: () => Promise.reject(new Error('down')),
             setPullRequestAttribution: () => Promise.reject(new Error('down')),
         };
@@ -54,31 +62,11 @@ describe('pull request attribution', () => {
 });
 
 describe('source control preferences', () => {
-    it('enables Smart mode and Sync by default and persists toggles independently', () => {
+    it('enables Smart mode by default and keeps the choice', () => {
         const prefs = new SourceControlPreferences(window.localStorage);
         expect(prefs.smartMode).toBe(true);
-        expect(prefs.autoSync).toBe(true);
 
         prefs.setSmartMode(false);
         expect(new SourceControlPreferences(window.localStorage).smartMode).toBe(false);
-        expect(new SourceControlPreferences(window.localStorage).autoSync).toBe(true);
-
-        prefs.setAutoSync(false);
-        expect(new SourceControlPreferences(window.localStorage).autoSync).toBe(false);
-        expect(new SourceControlPreferences(window.localStorage).smartMode).toBe(false);
-    });
-
-    it('migrates legacy auto-sync opt-out once and saves daemon-backed updates', async () => {
-        localStorage.setItem('clowdy:push-after-commit-and-merge', 'false');
-        const transport = new FixtureTransport();
-        const prefs = new SourceControlPreferences(window.localStorage);
-
-        await expect(syncGitAutoSync(transport, prefs)).resolves.toBe(false);
-        await expect(transport.getGitAutoSync()).resolves.toEqual({ enabled: false });
-        expect(prefs.autoSync).toBe(false);
-
-        await expect(saveGitAutoSync(transport, true, prefs)).resolves.toBe(true);
-        await expect(transport.getGitAutoSync()).resolves.toEqual({ enabled: true });
-        expect(prefs.autoSync).toBe(true);
     });
 });

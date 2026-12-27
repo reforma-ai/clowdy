@@ -16,8 +16,8 @@ export function personalHomeOf(backends: Backends): BackendConnection | undefine
 }
 
 /**
- * Agent memory on the daemon this window drives: the one switch, and the backend that holds the user's personal notes. The daemon
- * keeps both (`RootSnapshot.memory`, `settings.setMemory`); the window tells it the home whenever sign-in or the active remote changes,
+ * Tells the daemon of this computer which backend holds the user's personal notes. The daemon
+ * keeps it (`RootSnapshot.memory`, `settings.setMemory`); the window tells it the home whenever sign-in or the active remote changes,
  * and pairs this computer with that backend first when it is not a machine there yet.
  */
 export class MemorySettingsStore {
@@ -35,13 +35,9 @@ export class MemorySettingsStore {
         makeAutoObservable(this);
     }
 
-    /** The daemon knows memory: the switch can be shown and set. */
+    /** The daemon knows memory, so it can be told the home. */
     get supported(): boolean {
         return this.settings !== undefined;
-    }
-
-    get enabled(): boolean {
-        return this.settings?.enabled ?? false;
     }
 
     /** Takes the daemon's settings from its snapshot and starts telling it the home. */
@@ -94,29 +90,6 @@ export class MemorySettingsStore {
         this.#delivering = run();
 
         return this.#delivering;
-    }
-
-    /** Turns all memory on or off. Answers whether the daemon kept it; a refusal puts the switch back. */
-    async setEnabled(enabled: boolean): Promise<boolean> {
-        const transport = this.#transport;
-        const before = this.settings;
-
-        if (!transport || !before) return false;
-
-        this.settings = { ...before, enabled };
-
-        const kept = await transport
-            .command({ type: 'settings.setMemory', enabled })
-            .then(result => result.ok)
-            .catch(() => false);
-
-        if (!kept) {
-            runInAction(() => {
-                if (this.settings) this.settings = { ...this.settings, enabled: before.enabled };
-            });
-        }
-
-        return kept;
     }
 
     dispose(): void {

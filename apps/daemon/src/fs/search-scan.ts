@@ -185,7 +185,11 @@ export async function scanSearch(
     collector: Collector,
     signal: AbortSignal
 ): Promise<void> {
-    const queue = (await listProjectFiles(root, signal)).filter(path => !filter.excludes(path)).sort(byPath);
+    const files = await listProjectFiles(root, signal).catch(error => {
+        if (signal.aborted) return [];
+        throw error;
+    });
+    const queue = files.filter(path => !filter.excludes(path)).sort(byPath);
 
     for (let index = 0; index < queue.length; index++) {
         if (signal.aborted) {

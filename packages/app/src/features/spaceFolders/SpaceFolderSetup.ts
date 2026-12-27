@@ -63,9 +63,9 @@ export class SpaceFolderSetup {
         readonly backendId: string,
         readonly spaceId: string,
         readonly spaceName: string,
-        readonly isOpen?: () => boolean,
-        readonly daemonId = root.daemons.primaryId,
-        readonly transport = root.transport
+        readonly isOpen: (() => boolean) | undefined,
+        readonly daemonId: string,
+        readonly transport: import('../../daemon/transport').Transport
     ) {
         this.account = spaceFolderSetupAccount(connection);
         this.followsSelection = this.isSelectedSpace();
@@ -106,15 +106,12 @@ export class SpaceFolderSetup {
     /** The account and the device still answer for the Space, whether or not its window is open. */
     private isReachable(): boolean {
         const current = this.root.backends?.connectionOf(this.connection.id);
-        const local = this.daemonId === this.root.daemons.primaryId;
-        const device = local ? undefined : this.root.enrolled.get(this.daemonId);
+        const session = this.root.daemons.sessionForTransport(this.transport);
         return (
             !this.root.disposed &&
             Boolean(current && isConnected(current) && spaceFolderSetupAccount(current) === this.account) &&
-            (local
-                ? !this.root.cloudOnly && this.transport === this.root.transport && Boolean(this.transport.isLocal)
-                : device?.gatedTransport === this.transport &&
-                  this.root.daemons.entryOf(this.daemonId)?.status === 'connected')
+            session?.daemonId === this.daemonId &&
+            this.root.daemons.entryOf(this.daemonId)?.status === 'connected'
         );
     }
 

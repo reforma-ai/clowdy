@@ -4,14 +4,14 @@ import { newChatDefaults } from '../chats/newChatDefaults';
 import { groupFolderOf, resolveSelection, visibleChats } from './agentTree';
 
 import type { ChatWorkspace, FolderId, ProjectFolder } from '@clowdy/protocol';
-import type { ProjectState, ProjectUi } from '../../stores';
+import type { ProjectState, ProjectUi, RootStore } from '../../stores';
 
 /** A folder action starts in its checkout; the shortcut uses the open chat's place. */
 export function openNewChat(
     project: ProjectState | undefined,
     ui: ProjectUi,
     folderId?: FolderId,
-    daemonId: string | null = null
+    daemonId?: string | null
 ): void {
     if (folderId === undefined && ui.checkout) {
         const { folder, workspace, daemonId } = ui.checkout;
@@ -78,7 +78,7 @@ export function openNewChatIn(
     ui: Pick<ProjectUi, 'openDraft'>,
     folder: ProjectFolder,
     workspace: Pick<ChatWorkspace, 'path'> | undefined,
-    daemonId: string | null = null
+    daemonId?: string | null
 ): void {
     ui.openDraft(
         [],
@@ -86,5 +86,23 @@ export function openNewChatIn(
         workspace ? { mode: 'existing', path: workspace.path } : null,
         null,
         daemonId
+    );
+}
+
+/** All Space entry points start beside the active place, including an unavailable device. */
+export function startNewChat(
+    root: Pick<RootStore, 'selectedProjectId' | 'selectedProject' | 'ui' | 'activePlaceBinding' | 'requestedDaemonId'>
+): void {
+    if (!root.selectedProjectId) return;
+    const ui = root.ui.forProject(root.selectedProjectId);
+    const binding = root.activePlaceBinding(root.selectedProjectId);
+    const requested = root.requestedDaemonId(root.selectedProjectId);
+    const daemonId = requested ?? binding?.daemonId;
+    root.ui.closeSettings();
+    openNewChat(
+        binding ? binding.state : requested ? undefined : root.selectedProject,
+        ui,
+        undefined,
+        daemonId ?? null
     );
 }

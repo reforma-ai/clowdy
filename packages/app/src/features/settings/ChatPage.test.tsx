@@ -149,7 +149,7 @@ describe('ChatPage', () => {
         });
     });
 
-    it('changes next-message suggestions globally', async () => {
+    it('changes next-message suggestions for every agent of the device', async () => {
         await vi.waitFor(() => expect(store.agentsStatus).toBe('ready'));
         const input = container.querySelector<HTMLInputElement>('input[aria-label="Suggest next messages"]')!;
         expect(input.checked).toBe(true);
@@ -164,10 +164,10 @@ describe('ChatPage', () => {
         expect(input.checked).toBe(false);
     });
 
-    it('shows the global archive retention in Chat settings', async () => {
+    it('shows the archive retention of the device among its settings', async () => {
         const archive = () => select('Delete archived chats');
         await vi.waitFor(() => expect(archive().textContent).toContain('After 7 days'));
-        expect(archive().closest('section')?.querySelector('h2')?.textContent).toBe('Archived chats');
+        expect(archive().closest('section')?.querySelector('h2')?.textContent).toBe('Device settings');
         await choose('Delete archived chats', 'Never');
         await vi.waitFor(() => expect(archive().textContent).toContain('Never'));
         expect(await store.transport.getArchiveRetention()).toEqual({ value: 'never' });
@@ -347,9 +347,10 @@ describe('ChatPage', () => {
         expect(newChats).toBeDefined();
         const text = newChats.textContent ?? '';
         expect(text).not.toContain('Agent permissions');
-        const positions = ['Agent', 'Agent mode', 'Title provider'].map(label => text.indexOf(label));
+        const positions = ['Agent', 'Agent mode'].map(label => text.indexOf(label));
         expect(positions.every(pos => pos >= 0)).toBe(true);
         expect(positions).toEqual([...positions].sort((a, b) => a - b));
+        expect(text).not.toContain('Title provider');
 
         const configure = [...newChats.querySelectorAll<HTMLButtonElement>('button')].find(
             button => button.textContent?.trim() === 'Configure'
@@ -365,9 +366,9 @@ describe('ChatPage', () => {
         expect(newChatDefaults.autopilotLevel).toBe('safe');
     });
 
-    it('places sleep after all other sections', () => {
+    it('keeps what belongs to a device after the preferences of this window', () => {
         const sections = [...container.querySelectorAll('section h2')].map(heading => heading.textContent);
-        expect(sections.at(-1)).toBe('Sleep');
+        expect(sections.at(-1)).toBe('Device settings');
     });
 
     it('keeps the finished threads filter and removes the automatic chat sort setting', () => {

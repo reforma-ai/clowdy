@@ -1,5 +1,6 @@
 import { Modal } from '@clowdy/components/Modal';
 
+import { RootStoreProvider } from '../stores';
 import { AddProjectForm } from './AddProjectForm';
 
 import type { RootStore } from '../stores';
@@ -18,6 +19,10 @@ export function openAddProject(root: RootStore, options?: { daemonId?: string })
         closeOnEscape: true,
         closeButton: true,
         handle: false,
-        component: <AddProjectForm root={root} initialDaemonId={options?.daemonId} />,
+        component: (
+            <RootStoreProvider value={root}>
+                <AddProjectForm root={root} initialDaemonId={options?.daemonId} />
+            </RootStoreProvider>
+        ),
     });
 }

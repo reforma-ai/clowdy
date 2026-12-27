@@ -14,6 +14,7 @@ import type {
     BackendTaskDetail,
     BackendWorkerMessage,
     ChatTaskLink,
+    WorkerBackendLink,
 } from '@clowdy/protocol';
 import type { FolderLink } from '../../workspace-provisioning';
 
@@ -83,9 +84,26 @@ export function validBackendUrl(url: string): boolean {
 export class WorkerStore {
     readonly db: Database;
     private closed = false;
+    private readonly linkListeners = new Set<(projectId: string, link: WorkerBackendLink | null) => void>();
 
     get isClosed(): boolean {
         return this.closed;
+    }
+
+    /** Notifies listeners whenever a project's backend Space link is added, changed, or removed. */
+    subscribeLinks(listener: (projectId: string, link: WorkerBackendLink | null) => void): () => void {
+        this.linkListeners.add(listener);
+        return () => this.linkListeners.delete(listener);
+    }
+
+    private notifyLink(projectId: string, link: WorkerBackendLink | null): void {
+        for (const listener of this.linkListeners) {
+            try {
+                listener(projectId, link);
+            } catch (error) {
+                console.error('[clowdy] space link listener failed:', error);
+            }
+        }
     }
     constructor(dataDir: string) {
         mkdirSync(dataDir, { recursive: true, mode: 0o700 });
@@ -349,33 +367,52 @@ export class WorkerStore {
     }
 
     removeMembership(backendId: string): void {
-        this.db.transaction(() => {
-            this.db.run('DELETE FROM folder_links WHERE backendId=?', [backendId]);
-            this.db.run('DELETE FROM project_links WHERE backendId=?', [backendId]);
-            this.db.run('DELETE FROM receipts WHERE backendId=?', [backendId]);
-            this.db.run('DELETE FROM memberships WHERE backendId=?', [backendId]);
-        })();
+        const affected = this.db
+            .transaction(() => {
+                const rows = this.db
+                    .query('SELECT projectId FROM project_links WHERE backendId=? ORDER BY projectId')
+                    .all(backendId) as { projectId: string }[];
+                this.db.run('DELETE FROM folder_links WHERE backendId=?', [backendId]);
+                this.db.run('DELETE FROM project_links WHERE backendId=?', [backendId]);
+                this.db.run('DELETE FROM receipts WHERE backendId=?', [backendId]);
+                this.db.run('DELETE FROM memberships WHERE backendId=?', [backendId]);
+                return rows.map(row => row.projectId);
+            })
+            .immediate();
+        for (const projectId of affected) this.notifyLink(projectId, null);
     }
 
     link(projectId: string, backendId: string, spaceId: string): void {
         if (!this.membership(backendId)) throw new Error('This machine is not paired with that backend');
+        const previous = this.db
+            .query('SELECT backendId, spaceId FROM project_links WHERE projectId=?')
+            .get(projectId) as { backendId: string; spaceId: string } | null;
         this.db.run(
             'INSERT INTO project_links VALUES (?,?,?) ON CONFLICT(projectId) DO UPDATE SET backendId=excluded.backendId, spaceId=excluded.spaceId',
             [projectId, backendId, spaceId]
         );
+        if (previous?.backendId !== backendId || previous?.spaceId !== spaceId) {
+            this.notifyLink(projectId, { projectId, backendId, spaceId });
+        }
     }
 
     /** Claims a materialized project without replacing another Space's assignment. */
     assignProject(projectId: string, backendId: string, spaceId: string): boolean {
         if (!this.membership(backendId)) throw new Error('This machine is not paired with that backend');
-        return (
+        const previous = this.db
+            .query('SELECT backendId, spaceId FROM project_links WHERE projectId=?')
+            .get(projectId) as { backendId: string; spaceId: string } | null;
+        const assigned =
             this.db
                 .query(`INSERT INTO project_links VALUES (?,?,?)
             ON CONFLICT(projectId) DO UPDATE SET projectId=excluded.projectId
             WHERE project_links.backendId=excluded.backendId AND project_links.spaceId=excluded.spaceId
             RETURNING projectId`)
-                .get(projectId, backendId, spaceId) !== null
-        );
+                .get(projectId, backendId, spaceId) !== null;
+        if (assigned && (previous?.backendId !== backendId || previous?.spaceId !== spaceId)) {
+            this.notifyLink(projectId, { projectId, backendId, spaceId });
+        }
+        return assigned;
     }
 
     links(): { projectId: string; backendId: string; spaceId: string }[] {
@@ -387,7 +424,9 @@ export class WorkerStore {
     }
 
     unlink(projectId: string): void {
-        this.db.run('DELETE FROM project_links WHERE projectId=?', [projectId]);
+        if (this.db.run('DELETE FROM project_links WHERE projectId=?', [projectId]).changes > 0) {
+            this.notifyLink(projectId, null);
+        }
     }
 
     /**
@@ -395,16 +434,27 @@ export class WorkerStore {
      * kept for as long as the Space kept them, whatever this computer keeps its own for.
      */
     releaseSpace(backendId: string, spaceId: string): void {
-        this.db.transaction(() => {
-            this.db.run(
-                'INSERT OR REPLACE INTO released_projects SELECT projectId, ? FROM project_links WHERE backendId=? AND spaceId=?',
-                [String(this.settingsOf(backendId, spaceId)?.values.archiveRetention ?? 'never'), backendId, spaceId]
-            );
-            for (const table of ['project_links', 'task_cache', 'local_task_chats'])
-                this.db.run(`DELETE FROM ${table} WHERE backendId=? AND spaceId=?`, [backendId, spaceId]);
-            for (const table of ['task_board_cache', 'memory_cache', 'settings_cache', 'worker_outbox'])
-                this.db.run(`DELETE FROM ${table} WHERE backendId=? AND scope=?`, [backendId, spaceId]);
-        })();
+        const affected = this.db
+            .transaction(() => {
+                const rows = this.db
+                    .query('SELECT projectId FROM project_links WHERE backendId=? AND spaceId=? ORDER BY projectId')
+                    .all(backendId, spaceId) as { projectId: string }[];
+                this.db.run(
+                    'INSERT OR REPLACE INTO released_projects SELECT projectId, ? FROM project_links WHERE backendId=? AND spaceId=?',
+                    [
+                        String(this.settingsOf(backendId, spaceId)?.values.archiveRetention ?? 'never'),
+                        backendId,
+                        spaceId,
+                    ]
+                );
+                for (const table of ['project_links', 'task_cache', 'local_task_chats'])
+                    this.db.run(`DELETE FROM ${table} WHERE backendId=? AND spaceId=?`, [backendId, spaceId]);
+                for (const table of ['task_board_cache', 'memory_cache', 'settings_cache', 'worker_outbox'])
+                    this.db.run(`DELETE FROM ${table} WHERE backendId=? AND scope=?`, [backendId, spaceId]);
+                return rows.map(row => row.projectId);
+            })
+            .immediate();
+        for (const projectId of affected) this.notifyLink(projectId, null);
     }
 
     /** How long the deleted Space of a project kept archived chats. */

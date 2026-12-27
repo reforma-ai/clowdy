@@ -25,8 +25,16 @@ const event = (data: ClowdyEvent['data']): ClowdyEvent => ({ projectId: 'p1', cu
 function root(thread = false): RootStore {
     const claimed = new Set<string>();
     return {
+        resolveDaemonId: () => 'test-device',
+        uiProjectIdFor: (id: string) => id,
+        projectState: () => undefined,
+        activePlaceBinding: () => undefined,
+        projectBindings: () => [],
         activity: {
             chatCompletions: true,
+            chatCompletionsForDaemon() {
+                return this.chatCompletions;
+            },
             claimCompletion: (id: string) => {
                 if (claimed.has(id)) return false;
                 claimed.add(id);
@@ -71,6 +79,20 @@ describe('chat notifications', () => {
         expect([show.mock.calls.length, vi.mocked(playSound).mock.calls.length]).toEqual(focused ? [0, 0] : [1, 1]);
         focus.mockRestore();
         side.setFocused(false);
+    });
+
+    it('announces a question in a chat that began out of sight', () => {
+        const state = root();
+        state.activity.chats.clear();
+        state.activity.runs.clear();
+        const asks = event({
+            type: 'run.upserted',
+            run: { id: 'r2', rootRunId: 'r2', chatId: 'c1', projectId: 'p1', status: 'waiting_user' } as Run,
+        });
+        notifyActivity(asks, state);
+        expect(show).not.toHaveBeenCalled();
+        notifyActivity(asks, state, undefined, chat);
+        expect(show).toHaveBeenCalledTimes(1);
     });
 
     it('announces enabled intermediate replies once and leaves final completion separate', () => {

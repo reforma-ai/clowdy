@@ -9,7 +9,7 @@ import { useRef, useState } from 'react';
 import { useProjectState, useProjectUi } from '../../stores';
 import { CHAT_LIST_OPTIONS } from './chatListPreferences';
 import styles from './ProjectMenu.module.css';
-import { archivedChatsOf, SpaceArchivePopover, SpaceMenuItems } from './SpaceMenu';
+import { SpaceArchivePopover, SpaceMenuItems } from './SpaceMenu';
 
 const layouts = [
     {
@@ -42,7 +42,6 @@ export function ProjectMenu() {
     const layout = ui.groupByWorktree ? 'worktree' : ui.groupByFolder ? 'folder' : 'simple';
     const layoutLabel = layouts.find(option => option.id === layout)!.label;
     const filters = CHAT_LIST_OPTIONS.filter(option => option.isOn()).map(option => option.id);
-    const archivedChats = archivedChatsOf(projectState);
 
     return (
         <>
@@ -146,7 +145,6 @@ export function ProjectMenu() {
             </MenuTrigger>
             <SpaceArchivePopover
                 projectState={projectState}
-                chats={archivedChats}
                 triggerRef={menuButton}
                 isOpen={archiveOpen}
                 onOpenChange={setArchiveOpen}

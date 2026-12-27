@@ -1,0 +1,11 @@
+.picker {
+    --clowdy-select-width: fit-content;
+
+    flex-shrink: 0;
+    min-inline-size: 0;
+    max-inline-size: 11rem;
+}
+
+.popover {
+    min-inline-size: min(12rem, calc(100vw - var(--spacing-24)));
+}

@@ -6,7 +6,8 @@ import { UNSAFE_PortalProvider } from 'react-aria/PortalProvider';
 import { createPortal } from 'react-dom';
 
 import { useRootStore } from '../../stores';
-import { panelTabBeforeAsk } from '../sidePanel/infoSelection';
+import { ActivePlaceProvider } from '../sidePanel/ActivePlaceProvider';
+import { panelPlaceTarget, panelTabBeforeAsk } from '../sidePanel/infoSelection';
 import styles from './FloatingSideChats.module.css';
 import { SideChatsView } from './SideChatsView';
 import { sideChatsOf } from './sideChatsStore';
@@ -195,15 +196,18 @@ export const FloatingSideChats = observer(function FloatingSideChats() {
             inert={closing}
             style={{ width: store.width, height: store.height }}
         >
-            <SideChatsView
-                docked={false}
-                onDock={() => {
-                    store.rememberPanelTab(panelTabBeforeAsk(root.projectState(projectId), ui));
-                    store.setDocked(true);
-                    ui.openSidePanelTab('sideChats');
-                }}
-                onClose={() => store.toggle()}
-            />
+            <ActivePlaceProvider showUnavailable>
+                <SideChatsView
+                    docked={false}
+                    onDock={() => {
+                        const { activeProject } = panelPlaceTarget(root, root.projectState(projectId), ui);
+                        store.rememberPanelTab(panelTabBeforeAsk(activeProject, ui));
+                        store.setDocked(true);
+                        ui.openSidePanelTab('sideChats');
+                    }}
+                    onClose={() => store.toggle()}
+                />
+            </ActivePlaceProvider>
             <div
                 className={styles.top}
                 role="separator"

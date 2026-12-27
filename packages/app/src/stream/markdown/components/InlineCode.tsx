@@ -5,9 +5,10 @@ import { Fragment, isValidElement, use, useEffect, useState } from 'react';
 import { usePlaceTransport } from '../../../daemon/usePlaceTransport';
 import { ATTACHMENT_REFERENCE, CHAT_REFERENCE, COMMENT_REFERENCE } from '../../../features/chats/attachmentReferences';
 import { SkillChip } from '../../../features/chats/MentionChip';
-import { currentPlace } from '../../../features/sidePanel/currentPlace';
+import { currentPlace, placePath } from '../../../features/sidePanel/currentPlace';
 import { useProjectState, useProjectUi, useRootStore } from '../../../stores';
 import { StreamLinksContext } from '../../StreamLinks';
+import { pathForCheckout } from '../../toolView';
 import {
     AnnotationReference,
     AnnotationReferences,
@@ -229,6 +230,7 @@ const CandidateCode = observer(function CandidateCode({
     const project = useProjectState();
     const ui = useProjectUi();
     const place = currentPlace(project, ui);
+    const checkout = placePath(place);
     const transport = usePlaceTransport({ projectId: project.id, workspaceId: place.workspace?.id });
     const key = JSON.stringify([project.id, place.folder.id, place.workspace?.id, path]);
     const [found, setFound] = useState<string>();
@@ -237,7 +239,13 @@ const CandidateCode = observer(function CandidateCode({
         let timer: ReturnType<typeof setTimeout> | undefined;
         const lookup = async () => {
             const location = { folderId: place.folder.id, workspaceId: place.workspace?.id };
-            const exists = await pathExists(transport, project.id, location, path, controller.signal);
+            const exists = await pathExists(
+                transport,
+                project.id,
+                location,
+                pathForCheckout(path, checkout),
+                controller.signal
+            );
             if (controller.signal.aborted) return;
             if (exists === undefined) {
                 timer = setTimeout(() => void lookup(), 250);
@@ -246,7 +254,13 @@ const CandidateCode = observer(function CandidateCode({
             // When the first word is also a rooted path, the text may be a command with arguments.
             const command = exists && path.match(/^((?:\/|\.\.?[/\\]|~[/\\]|[A-Za-z]:[/\\])[^\s]+)\s+[^/\\]+$/);
             if (command) {
-                const executable = await pathExists(transport, project.id, location, command[1]!, controller.signal);
+                const executable = await pathExists(
+                    transport,
+                    project.id,
+                    location,
+                    pathForCheckout(command[1]!, checkout),
+                    controller.signal
+                );
                 if (controller.signal.aborted) return;
                 if (executable === undefined) {
                     timer = setTimeout(() => void lookup(), 250);
@@ -264,7 +278,7 @@ const CandidateCode = observer(function CandidateCode({
             controller.abort();
             if (timer !== undefined) clearTimeout(timer);
         };
-    }, [transport, project.id, place.folder.id, place.workspace?.id, path, key]);
+    }, [transport, project.id, place.folder.id, place.workspace?.id, checkout, path, key]);
     if (found === key)
         return (
             <ClipboardChip

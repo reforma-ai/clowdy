@@ -6,8 +6,14 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createFixtureData, FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
+import {
+    createFixtureData,
+    FIXTURE_PROJECT_ID,
+    FIXTURE_WORKSPACE_CHAT_ID,
+    withFixtureWorkspace,
+} from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { openInFiles } from '../files/openInFiles';
 import { SERVER_CAPTIONS, SERVER_CHANGED_NOTE, SERVER_CONTROL_GLYPH } from '../servers/serverRows';
@@ -128,6 +134,38 @@ describe('the empty tab card', () => {
         await press(rowOf('buzz-web'));
 
         expect(command).toHaveBeenCalledWith({ type: 'navigate', url: 'http://localhost:5280' });
+    });
+
+    it('opens the worktree server in the device preview without navigating the native browser', async () => {
+        await setup({ none: true });
+        const data = withFixtureWorkspace(createFixtureData());
+        const peer = new FixtureTransport({ data, servers: { states: ['running', 'stopped'], links: true } });
+        const peerList = vi.spyOn(peer, 'listServers');
+        const desktopList = vi.spyOn(transport, 'listServers');
+        const open = vi.fn();
+        const folder = root.selectedProject!.project.folders[0]!;
+        const workspace = data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
+        try {
+            await render(
+                <PlaceTransportProvider value={peer}>
+                    <Card preview={{ projectId: FIXTURE_PROJECT_ID, place: { folder, workspace }, open }} />
+                </PlaceTransportProvider>
+            );
+            await advance(0);
+
+            await press(rowOf('buzz-api'));
+            await press(control('Storybook', 'open'));
+
+            expect(peerList).toHaveBeenCalledWith(FIXTURE_PROJECT_ID, {
+                folderId: folder.id,
+                workspaceId: workspace.id,
+            });
+            expect(desktopList).not.toHaveBeenCalled();
+            expect(open.mock.calls).toEqual([['http://localhost:3000'], ['http://localhost:6006']]);
+            expect(command).not.toHaveBeenCalled();
+        } finally {
+            serversOf(peer).dispose();
+        }
     });
 
     it('lists a link with its address under the name and Open alone, that opens it whether or not its port answers', async () => {

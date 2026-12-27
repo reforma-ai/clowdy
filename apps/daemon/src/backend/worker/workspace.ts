@@ -8,7 +8,7 @@ import {
     classifyBackendWorkspaceRoute,
     daemonFailureEnvelope,
     negotiateBackendWorkspaceOperations,
-    parseBackendWorkspaceBody,
+    validateBackendWorkspaceJsonBody,
     WORKSPACE_CONTRACT_REVISION,
 } from '@clowdy/protocol';
 
@@ -115,6 +115,20 @@ export function connectWorkspace(
             if (!active.delete(id)) return;
             send(JSON.stringify({ type, id, backendId: m.backendId, machineId: m.machineId }));
         };
+        const respond = async (id: string, entry: Active, response: Response) => {
+            send(
+                JSON.stringify({
+                    type: 'response',
+                    id,
+                    backendId: m.backendId,
+                    machineId: m.machineId,
+                    status: response.status,
+                    headers: pickHeaders(response.headers, RESPONSE_HEADERS),
+                })
+            );
+            const sent = response.body ? await pump(response.body, entry.credit, frame => send(frame), id) : 'done';
+            if (!entry.abort.signal.aborted) finish(id, sent === 'done' ? 'end' : 'error');
+        };
         const serve = async (
             id: string,
             route: BackendWorkspaceRoute,
@@ -129,27 +143,39 @@ export function connectWorkspace(
                         daemonFailureEnvelope('unauthorized', 'Only the machine owner can access this endpoint'),
                         { status: 403 }
                     );
-                    send(
-                        JSON.stringify({
-                            type: 'response',
-                            id,
-                            backendId: m.backendId,
-                            machineId: m.machineId,
-                            status: denied.status,
-                            headers: pickHeaders(denied.headers, RESPONSE_HEADERS),
-                        })
-                    );
-                    const sent = denied.body ? await pump(denied.body, entry.credit, frame => send(frame), id) : 'done';
-                    if (!entry.abort.signal.aborted) finish(id, sent === 'done' ? 'end' : 'error');
+                    await respond(id, entry, denied);
                     return;
                 }
                 let body: ReadableStream<Uint8Array> | string | undefined = entry.upload?.stream;
                 if (body && backendWorkspaceBody(route.operation) === 'json') {
                     const maxJson = backendWorkspaceMaxBodyBytes(route.operation);
                     const read = await readCapped(entry.upload!.stream, maxJson);
-                    body =
-                        typeof read === 'object' ? (parseBackendWorkspaceBody(route.operation, read.text) ?? '') : '';
-                    if (!body || entry.abort.signal.aborted) throw new Error('Tunnel body refused');
+                    if (entry.abort.signal.aborted) return;
+                    const checked: ReturnType<typeof validateBackendWorkspaceJsonBody> =
+                        typeof read === 'object'
+                            ? validateBackendWorkspaceJsonBody(route.operation, read.text, actor.owner)
+                            : { ok: false, reason: 'invalid' };
+                    if (!checked.ok) {
+                        const code = checked.reason === 'owner_only' ? 'unauthorized' : 'invalid';
+                        const status = checked.reason === 'owner_only' ? 403 : 400;
+                        const message =
+                            checked.message ??
+                            (checked.reason === 'owner_only'
+                                ? 'Only the machine owner can run this command'
+                                : 'This daemon request body is not supported');
+                        const commandRequestId =
+                            route.operation === 'workspace-command' ? (checked.requestId ?? '') : undefined;
+                        await respond(
+                            id,
+                            entry,
+                            Response.json(
+                                daemonFailureEnvelope(code, message, undefined, undefined, commandRequestId),
+                                { status }
+                            )
+                        );
+                        return;
+                    }
+                    body = checked.canonical;
                     headers = { 'content-type': 'application/json' };
                 }
                 const response = await local(route, {
@@ -161,24 +187,14 @@ export function connectWorkspace(
                 });
                 clearTimeout(deadline);
                 if (entry.abort.signal.aborted) return;
-                send(
-                    JSON.stringify({
-                        type: 'response',
-                        id,
-                        backendId: m.backendId,
-                        machineId: m.machineId,
-                        status: response.status,
-                        headers: pickHeaders(response.headers, RESPONSE_HEADERS),
-                    })
-                );
-                const sent = response.body ? await pump(response.body, entry.credit, frame => send(frame), id) : 'done';
-                if (!entry.abort.signal.aborted) finish(id, sent === 'done' ? 'end' : 'error');
+                await respond(id, entry, response);
             } catch {
                 finish(id, 'error');
             } finally {
                 clearTimeout(deadline);
                 entry.abort.abort();
                 entry.credit.close();
+                entry.upload?.end();
             }
         };
         const handleEnsure = async (msg: Record<string, unknown>) => {

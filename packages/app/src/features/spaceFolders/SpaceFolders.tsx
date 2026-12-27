@@ -3,10 +3,9 @@ import { reaction } from 'mobx';
 import { useEffect } from 'react';
 
 import { isUnknownRequest, TransportError } from '../../daemon/transport';
-import { openBrowseFolderDialog } from '../../shell/BrowseFolderDialog';
 import { reasonOf } from '../../shell/cloneJob';
+import { folderChooser } from '../../shell/folderChooser';
 import { isConnected } from '../backends/backendsView';
-import { nativeFolderDialog } from '../remote/useRemoteMode';
 import { type SpaceFolderSetup, spaceFolderSetupAccount } from './SpaceFolderSetup';
 
 import type { BackendScope } from '@clowdy/protocol';
@@ -18,25 +17,8 @@ export interface SpaceFolderSetupScope extends BackendScope {
 
 type SetupRoot = Pick<RootStore, 'backends' | 'cloudOnly' | 'transport'>;
 
-/** The account connection of a Space whose folders this computer can hold. */
-export function spaceFolderSetupConnection(root: SetupRoot, space: BackendScope | undefined, account?: string) {
-    const connection = space && root.backends?.connectionOfBackend(space.backendId);
-    if (
-        !window.desktop ||
-        root.cloudOnly ||
-        !root.transport.isLocal ||
-        !connection?.user ||
-        (account !== undefined && account !== spaceFolderSetupAccount(connection)) ||
-        !isConnected(connection) ||
-        connection.ssh
-    )
-        return undefined;
-    return connection;
-}
-
-/** The account connection of a Space whose folders can be edited from here: on this computer or another device, and from the web version on the devices of the account. */
-export function spaceFolderEditConnection(root: SetupRoot, space: BackendScope | undefined, account?: string) {
-    if (!root.cloudOnly) return spaceFolderSetupConnection(root, space, account);
+/** The account connection the folders of a Space are read and changed through, whichever device they are on. */
+export function spaceFolderConnection(root: SetupRoot, space: BackendScope | undefined, account?: string) {
     const connection = space && root.backends?.connectionOfBackend(space.backendId);
     if (
         !connection?.user ||
@@ -47,19 +29,26 @@ export function spaceFolderEditConnection(root: SetupRoot, space: BackendScope |
     return connection;
 }
 
+/** The same for this computer, which has to be a machine of the account to hold the folders: over an SSH tunnel it cannot be one. */
+export function spaceFolderSetupConnection(root: SetupRoot, space: BackendScope | undefined) {
+    if (root.cloudOnly || !root.transport.isLocal) return undefined;
+    const connection = spaceFolderConnection(root, space);
+    return connection?.ssh ? undefined : connection;
+}
+
 export function spaceFolderSetupScope(root: RootStore, projectId: string): SpaceFolderSetupScope | undefined {
     const space = root.spaceForUiProject(projectId);
-    const connection = spaceFolderEditConnection(root, space);
+    const connection = spaceFolderConnection(root, space);
     return space && connection ? { ...space, account: spaceFolderSetupAccount(connection) } : undefined;
 }
 
 /** Why no chat can start in a Space that no reachable device holds: on this computer the user can set it up. */
 export function noMachineReason(
-    root: Partial<SetupRoot & Pick<RootStore, 'spaceForUiProject'>> | undefined,
+    root: (Partial<SetupRoot> & Pick<RootStore, 'spaceForUiProject'>) | undefined,
     projectId: string
 ): string {
     const { backends, transport, cloudOnly = false } = root ?? {};
-    const space = root?.spaceForUiProject?.(projectId);
+    const space = root?.spaceForUiProject(projectId);
     return transport && spaceFolderSetupConnection({ backends, transport, cloudOnly }, space)
         ? m.desktop_space_setup_required()
         : m.desktop_workspace_no_machine_is_available_for_this_space_yet();
@@ -90,22 +79,14 @@ export function useFolderSetup(setup: SpaceFolderSetup | undefined): void {
     }, [setup, settingsOpen]);
 }
 
-/** Asks for a folder of the device: the system's dialog on this computer, a list of its folders on another one. */
+/** Asks for one folder of the device. */
 export function folderPicker(setup: SpaceFolderSetup, picked: (path: string) => void): (() => void) | undefined {
-    const { transport } = setup;
-    const accept = ([path]: string[]) => {
-        if (path) picked(path);
-    };
-    if (setup.daemonId === setup.root.daemons.primaryId) {
-        const choose = nativeFolderDialog(transport);
-        return choose && (() => void choose().then(accept, () => undefined));
-    }
-    if (transport.listDirectories) return () => openBrowseFolderDialog(transport, accept);
-    return undefined;
+    const choose = folderChooser(setup.transport, setup.root.daemonLabel(setup.daemonId));
+    return choose && (() => void choose().then(([path]) => path && picked(path)));
 }
 
 /** Why the folders of a Space could not get their places on a device. */
-export function placementFailure(root: RootStore, error: unknown, daemonId = root.daemons.primaryId): string {
+export function placementFailure(root: RootStore, error: unknown, daemonId: string): string {
     if (daemonId !== root.daemons.primaryId && error instanceof TransportError) {
         const device = root.daemonLabel(daemonId);
         if (isUnknownRequest(error)) return m.desktop_space_folders_update_device({ device });

@@ -209,6 +209,7 @@ export function confirmTidyWorktrees({
     root,
     project,
     projectId,
+    daemonId,
     choices,
     snapshot,
     onStart,
@@ -216,6 +217,8 @@ export function confirmTidyWorktrees({
     root: RootStore;
     project: Project;
     projectId: ProjectId;
+    /** The device whose list the rows were selected in. */
+    daemonId: string;
     choices: { folderId: FolderId; row: WorktreeInfo; safe: boolean }[];
     snapshot: ProjectSnapshot;
     onStart?: () => void;
@@ -242,12 +245,12 @@ export function confirmTidyWorktrees({
     }
     const originCandidates = previews.filter(({ row }) => row.workspaceId && deleteBranchByDefault(row));
     const readOrigins =
-        root.transportFor({ projectId }).getWorktreeRemovalOptions && originCandidates.length
+        root.transportFor({ projectId, daemonId }).getWorktreeRemovalOptions && originCandidates.length
             ? async () => {
                   const origins = new Map<string, OriginRemoval>();
                   for (const { folderId, row, safe } of originCandidates) {
                       try {
-                          const origin = await readOriginRemoval({ root, projectId, folderId }, row, safe);
+                          const origin = await readOriginRemoval({ root, projectId, daemonId, folderId }, row, safe);
                           if (origin) origins.set(keyOf(folderId, row.path), origin);
                       } catch {
                           // Unavailable previews never become part of the confirmed origin list.
@@ -266,7 +269,7 @@ export function confirmTidyWorktrees({
             const archivedByThisAction = new Set<string>();
             for (const { folderId, row, safe, chats } of removalOrder(previews, deleteBranches)) {
                 try {
-                    const target = { root, projectId, folderId, path: row.path, deferRefresh: true };
+                    const target = { root, projectId, daemonId, folderId, path: row.path, deferRefresh: true };
                     const read = await readRemoval(target, { worktree: row, chats });
                     if (read.forgotten) throw new Error(m.desktop_worktree_tidy_forgotten());
                     const expectedChats = chats.affected.map(chat =>
@@ -278,19 +281,23 @@ export function confirmTidyWorktrees({
                         throw new Error(m.desktop_worktree_tidy_changed());
                     const origin = origins.get(keyOf(folderId, row.path));
                     if (safe) {
-                        const result = await runWorktreeRemoval(root, {
-                            type: 'workspace.remove',
-                            projectId,
-                            folderId,
-                            path: row.path,
-                            tidy: true,
-                            ...(read.chats.affected.some(chat => chat.archivedAt === undefined) && {
-                                chatDisposition: 'archive',
-                                expectedChatIds: [...read.chats.ids],
-                            }),
-                            ...(deleteBranches && removalPlan(row).branch?.selected && { deleteBranch: true }),
-                            ...origin,
-                        });
+                        const result = await runWorktreeRemoval(
+                            root,
+                            {
+                                type: 'workspace.remove',
+                                projectId,
+                                folderId,
+                                path: row.path,
+                                tidy: true,
+                                ...(read.chats.affected.some(chat => chat.archivedAt === undefined) && {
+                                    chatDisposition: 'archive',
+                                    expectedChatIds: [...read.chats.ids],
+                                }),
+                                ...(deleteBranches && removalPlan(row).branch?.selected && { deleteBranch: true }),
+                                ...origin,
+                            },
+                            daemonId
+                        );
                         if (!result.ok) throw new Error(displayError(result.error));
                     } else {
                         await removeWorktree(
@@ -310,7 +317,7 @@ export function confirmTidyWorktrees({
                     progress.update(removed + errors.length);
                 }
             }
-            const facts = gitFactsOf(root.transportFor({ projectId }));
+            const facts = gitFactsOf(root.transportFor({ projectId, daemonId }));
             for (const folder of project.folders) {
                 refreshFolderGit(projectId, folder.id);
                 facts.refreshFolder({ projectId, folderId: folder.id });

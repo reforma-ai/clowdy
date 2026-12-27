@@ -1,26 +1,25 @@
 import {
+    type BackendWorkspaceJsonBodyValidation,
+    type BackendWorkspaceOperation,
     type BackendWorkspaceRoute,
     classifyBackendWorkspaceRoute,
     getBackendWorkspaceOperation,
     INTERACTIVE_HIGH_WATER_BYTES,
     isBackendWorkspaceSpaceFolderOperation,
-    isTerminalSize,
     MAX_INTERACTIVE_BUFFERED_BYTES,
-    type TerminalClientMessage,
     validateBackendWorkspaceJsonBody,
 } from '@clowdy/protocol';
 
-import { type ActorContext, assertProjectAccess, LOCAL_OWNER_ACTOR, memberActor } from '../../actor';
-import { resolvePlace } from '../../domain/places';
-import { requireProject } from '../../domain/projects';
+import { type ActorContext, LOCAL_OWNER_ACTOR, memberActor } from '../../actor';
 import { CommandError } from '../../errors';
+import { followFsWatch, openProjectFsWatch } from '../../http/fs-watch-socket';
 import { InteractiveSession } from '../../http/interactive-session';
 import { daemonInteractiveHost } from '../../http/interactive-socket';
 import { failure } from '../../http/responses';
+import { handleTerminalClientMessage, SocketClient } from '../../http/terminals';
 import { tunnelFrame, tunnelFrames } from '../workspace/socket';
 
 import type { Services } from '../../commands';
-import type { ScreenMessage, TerminalListener } from '../../terminals/session';
 import type { WorkerMembership, WorkerStore } from './store';
 import type { TunnelActor } from './workspace';
 
@@ -74,6 +73,21 @@ function actorContextOf(workerStore: WorkerStore, membership: WorkerMembership, 
     return memberActor(membership.backendId, actor.userId, visibleProjectIds);
 }
 
+function bodyValidationFailure(
+    operation: BackendWorkspaceOperation,
+    checked: Extract<BackendWorkspaceJsonBodyValidation, { ok: false }>
+): Response {
+    const code = checked.reason === 'owner_only' ? 'unauthorized' : 'invalid';
+    const status = checked.reason === 'owner_only' ? 403 : 400;
+    const message =
+        checked.message ??
+        (checked.reason === 'owner_only'
+            ? 'Only the machine owner can run this command'
+            : 'This daemon request body is not supported');
+    const requestId = operation === 'workspace-command' ? (checked.requestId ?? '') : undefined;
+    return failure(code, message, undefined, requestId, status);
+}
+
 function openInteractiveTunnel(
     services: Services,
     dispatch: InProcessDispatch,
@@ -84,6 +98,7 @@ function openInteractiveTunnel(
     let controller!: ReadableStreamDefaultController<Uint8Array>;
     let closed = false;
     let session: InteractiveSession | undefined;
+    const stopInput = new AbortController();
 
     const bufferedAmount = () =>
         closed || controller.desiredSize === null
@@ -93,6 +108,7 @@ function openInteractiveTunnel(
     const closeAll = () => {
         if (closed) return;
         closed = true;
+        stopInput.abort();
         try {
             controller.close();
         } catch {
@@ -161,15 +177,24 @@ function openInteractiveTunnel(
                         actor.owner
                     );
                     if (!checked.ok) {
-                        return checked.reason === 'owner_only'
-                            ? failure(
-                                  'unauthorized',
-                                  'Only the machine owner can run this command',
-                                  undefined,
-                                  undefined,
-                                  403
-                              )
-                            : failure('invalid', 'This daemon request body is not supported');
+                        return bodyValidationFailure(route.operation, checked);
+                    }
+                    if (route.operation === 'workspace-command') {
+                        const parsed = JSON.parse(checked.canonical) as {
+                            type?: unknown;
+                            requestId?: string;
+                            backend?: unknown;
+                        };
+                        // Linked Space creation requires a fresh per-request Space authorization on HTTP.
+                        if (parsed.type === 'project.add' && parsed.backend !== undefined) {
+                            return failure(
+                                'unauthorized',
+                                'This Space link requires a direct HTTP request',
+                                undefined,
+                                parsed.requestId ?? '',
+                                403
+                            );
+                        }
                     }
                     const nextHeaders = new Headers(request.headers);
                     nextHeaders.set('content-type', 'application/json');
@@ -205,7 +230,7 @@ function openInteractiveTunnel(
 
     void (async () => {
         try {
-            for await (const data of tunnelFrames(input)) {
+            for await (const data of tunnelFrames(input, undefined, stopInput.signal)) {
                 if (closed || signal.aborted) break;
                 session.message(data);
             }
@@ -237,16 +262,23 @@ function openTerminalTunnel(
     }
 
     const session = services.terminals.find(terminalId, actor);
-    if (!session) return failure('not_found', `Terminal ${terminalId} does not exist`);
+    if (!session) {
+        void input.cancel().catch(() => {});
+        return failure('not_found', `Terminal ${terminalId} does not exist`);
+    }
 
     let controller!: ReadableStreamDefaultController<Uint8Array>;
     let closed = false;
-    let behind = false;
+    const stopInput = new AbortController();
+
+    const bufferedAmount = () =>
+        closed || controller.desiredSize === null ? 0 : Math.max(0, STREAM_HIGH_WATER - controller.desiredSize);
 
     const closeAll = () => {
         if (closed) return;
         closed = true;
-        session.detach(listener);
+        stopInput.abort();
+        session.detach(client);
         try {
             controller.close();
         } catch {
@@ -254,34 +286,17 @@ function openTerminalTunnel(
         }
     };
 
-    const listener: TerminalListener = {
-        screen: (message: ScreenMessage) => {
-            if (closed) return;
-            behind = false;
-            const frame = tunnelFrame(JSON.stringify(message));
-            if ((controller.desiredSize ?? 0) >= frame.length) controller.enqueue(frame);
+    const client = new SocketClient(
+        {
+            send: data => {
+                if (closed) return;
+                controller.enqueue(tunnelFrame(data));
+            },
+            getBufferedAmount: bufferedAmount,
+            close: () => closeAll(),
         },
-        output: (data: Uint8Array) => {
-            if (closed || behind) return;
-            const frame = tunnelFrame(data);
-            if ((controller.desiredSize ?? 0) < frame.length) {
-                behind = true;
-                return;
-            }
-            controller.enqueue(frame);
-        },
-        busy: (busy: boolean) => {
-            if (closed) return;
-            const frame = tunnelFrame(JSON.stringify({ type: 'busy', busy }));
-            if ((controller.desiredSize ?? 0) >= frame.length) controller.enqueue(frame);
-        },
-        exit: (exitCode: number) => {
-            if (closed) return;
-            const frame = tunnelFrame(JSON.stringify({ type: 'exit', exitCode }));
-            if ((controller.desiredSize ?? 0) >= frame.length) controller.enqueue(frame);
-        },
-        gone: () => closeAll(),
-    };
+        listener => session.attach(listener)
+    );
 
     const output = new ReadableStream<Uint8Array>(
         {
@@ -289,10 +304,7 @@ function openTerminalTunnel(
                 controller = c;
             },
             pull: () => {
-                if (behind && !closed && (controller.desiredSize ?? 0) > STREAM_HIGH_WATER / 2) {
-                    behind = false;
-                    void session.attach(listener);
-                }
+                client.drained();
             },
             cancel: closeAll,
         },
@@ -301,22 +313,13 @@ function openTerminalTunnel(
 
     const onAbort = () => closeAll();
     signal.addEventListener('abort', onAbort, { once: true });
-    void session.attach(listener);
+    void session.attach(client);
 
     void (async () => {
         try {
-            for await (const data of tunnelFrames(input)) {
+            for await (const data of tunnelFrames(input, undefined, stopInput.signal)) {
                 if (closed || signal.aborted) break;
-                if (typeof data !== 'string') {
-                    session.write(data);
-                    continue;
-                }
-                const parsed = JSON.parse(data) as TerminalClientMessage;
-                if (parsed?.type === 'resize' && isTerminalSize(parsed.cols, parsed.rows)) {
-                    session.resize(parsed.cols, parsed.rows);
-                } else {
-                    break;
-                }
+                if (!handleTerminalClientMessage(session, data)) break;
             }
         } catch {
             // Stream closed or invalid input frame.
@@ -337,73 +340,80 @@ async function openFsWatchSocketTunnel(
     heartbeatMs?: number
 ): Promise<Response> {
     const url = new URL(`http://127.0.0.1${target}`);
-    const match = /^\/v1\/projects\/([^/]+)\/fs\/watch-socket$/.exec(url.pathname);
-    if (!match) return failure('not_found', `No route ${url.pathname}`);
-    let projectId = match[1]!;
+    let reader: ReadableStreamDefaultReader<Uint8Array>;
     try {
-        projectId = decodeURIComponent(projectId);
-    } catch {
-        return failure('invalid', 'The path contains a malformed escape sequence');
-    }
-
-    try {
-        assertProjectAccess(actor, projectId);
-        const project = requireProject(services.store, projectId);
-        const place = resolvePlace(
-            services.store,
-            project,
-            url.searchParams.get('folderId') ?? '',
-            url.searchParams.get('workspaceId') ?? undefined,
-            actor
-        );
-        const rawStream = await services.fs.watch(project, place, heartbeatMs);
-        const reader = rawStream.getReader();
-        const decoder = new TextDecoder();
-
-        let closed = false;
-        const output = new ReadableStream<Uint8Array>(
-            {
-                async pull(controller) {
-                    try {
-                        const chunk = await reader.read();
-                        if (chunk.done || closed) {
-                            await reader.cancel().catch(() => undefined);
-                            controller.close();
-                            return;
-                        }
-                        const frame = tunnelFrame(decoder.decode(chunk.value, { stream: true }));
-                        controller.enqueue(frame);
-                    } catch {
-                        await reader.cancel().catch(() => undefined);
-                        try {
-                            controller.close();
-                        } catch {
-                            // Ignore.
-                        }
-                    }
-                },
-                cancel: async () => {
-                    closed = true;
-                    await reader.cancel().catch(() => undefined);
-                },
-            },
-            { highWaterMark: WATCH_HIGH_WATER, size: chunk => chunk?.length ?? 0 }
-        );
-
-        signal.addEventListener(
-            'abort',
-            () => {
-                closed = true;
-                void reader.cancel().catch(() => undefined);
-            },
-            { once: true }
-        );
-
-        return new Response(output);
+        reader = await openProjectFsWatch(url, services, actor, heartbeatMs);
     } catch (error) {
         if (error instanceof CommandError) return failure(error.code, error.message, error.details);
         return failure('internal', 'The daemon failed to open the file watch');
     }
+    if (signal.aborted) {
+        await reader.cancel().catch(() => undefined);
+        return new Response(null, { status: 499 });
+    }
+
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    let closed = false;
+    let wakePull: (() => void) | undefined;
+
+    const wake = () => {
+        const resolve = wakePull;
+        wakePull = undefined;
+        resolve?.();
+    };
+
+    const closeAll = () => {
+        if (closed) return;
+        closed = true;
+        wake();
+        try {
+            controller.close();
+        } catch {
+            // Ignore.
+        }
+    };
+
+    const output = new ReadableStream<Uint8Array>(
+        {
+            start: c => {
+                controller = c;
+            },
+            pull: () => {
+                wake();
+            },
+            cancel: async () => {
+                closed = true;
+                wake();
+                await reader.cancel().catch(() => undefined);
+            },
+        },
+        { highWaterMark: WATCH_HIGH_WATER, size: chunk => chunk?.length ?? 0 }
+    );
+
+    const onAbort = () => {
+        closeAll();
+        void reader.cancel().catch(() => undefined);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+
+    void followFsWatch(reader, {
+        send: async text => {
+            while (!closed && (controller.desiredSize ?? 0) <= 0) {
+                await new Promise<void>(resolve => {
+                    wakePull = resolve;
+                });
+            }
+            if (closed) return false;
+            controller.enqueue(tunnelFrame(text));
+            return true;
+        },
+        close: () => {
+            signal.removeEventListener('abort', onAbort);
+            closeAll();
+        },
+    });
+
+    return new Response(output);
 }
 
 /** In-process worker tunnel handler invoking daemon routes, interactive sockets, terminals, and file watches directly. */
@@ -444,9 +454,7 @@ export function createWorkerTunnelHandler(
         if (spec.body === 'json' && typeof body === 'string') {
             const checked = validateBackendWorkspaceJsonBody(route.operation, body, actorContext.owner);
             if (!checked.ok) {
-                return checked.reason === 'owner_only'
-                    ? failure('unauthorized', 'Only the machine owner can run this command', undefined, undefined, 403)
-                    : failure('invalid', 'This daemon request body is not supported');
+                return bodyValidationFailure(route.operation, checked);
             }
             body = checked.canonical;
         }

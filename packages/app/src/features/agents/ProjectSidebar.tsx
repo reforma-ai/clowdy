@@ -8,18 +8,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { attachHorizontalSwipe } from '../../gestures/horizontalSwipe';
 import { swipeDecision } from '../../gestures/swipeTracker';
 import { Unreachable } from '../../shell/Unreachable';
-import { ProjectProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
-import { isFolderMissing } from '../settings/projects/projectView';
+import { ProjectProvider, ProjectUiProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { AgentList } from './AgentList';
 import { resolveSelection, visibleChats } from './agentTree';
 import { HiddenFoldersButton } from './HiddenFoldersPopover';
 import { ProjectDots } from './ProjectDots';
 import styles from './ProjectSidebar.module.css';
-import { archivedChatsOf, SpaceArchivePopover } from './SpaceMenu';
+import { SpaceArchivePopover } from './SpaceMenu';
 import { spaceSwitcher } from './spaceSwitcherPreference';
-import { type SidebarWorktrees, useSidebarWorktrees } from './useSidebarWorktrees';
+import { type SpaceBindingsData, useSpaceBindingsData } from './useSpaceBindingsData';
 
-import type { ProjectInfo } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 import type { ProjectState, RootStore } from '../../stores';
 
@@ -40,33 +38,38 @@ function neighborsOf(root: RootStore, id: string | null | undefined) {
 
 function previewStateOf(root: RootStore, id: string | undefined): ProjectState | undefined {
     if (!id) return undefined;
-    return root.activePlaceBinding?.(id)?.state ?? root.projectState(id);
+    return root.activePlaceBinding(id)?.state ?? root.projectState(id);
 }
 
-function PrepareWorktrees({ onRead }: { onRead: (id: string, data: SidebarWorktrees | undefined) => void }) {
-    const project = useProjectState();
-    const ui = useProjectUi();
-    const data = useSidebarWorktrees(ui.groupByWorktree);
+function PrepareBindings({
+    id,
+    onRead,
+}: {
+    id: string;
+    onRead: (id: string, data: SpaceBindingsData | undefined) => void;
+}) {
+    const root = useRootStore();
+    const ui = root.projectUi(id);
+    const enabled = root.secondaryDataReady;
+    const data = useSpaceBindingsData(root, root.projectBindings(id), ui.groupByWorktree && enabled, enabled);
     useEffect(() => {
-        onRead(project.id, data);
-        return () => onRead(project.id, undefined);
-    }, [project.id, data, onRead]);
+        onRead(id, data);
+        return () => onRead(id, undefined);
+    }, [id, data, onRead]);
     return null;
 }
 
 function Preview({
     project,
-    info,
     covered,
-    worktrees,
+    data,
     bindings,
     machineChoices,
 }: {
     project: ProjectState;
-    info?: ProjectInfo;
     covered: boolean;
-    worktrees?: SidebarWorktrees;
-    bindings?: ReturnType<RootStore['projectBindings']>;
+    data?: SpaceBindingsData;
+    bindings: ReturnType<RootStore['projectBindings']>;
     machineChoices?: ReturnType<RootStore['spaceMachineChoices']>;
 }) {
     const ui = useProjectUi();
@@ -80,17 +83,12 @@ function Preview({
         ui.draft,
         !!ui.checkout
     );
-    const missing = new Set(info?.folders.filter(isFolderMissing).map(folder => folder.folderId));
 
     return (
         <AgentList
             selection={selection}
-            chats={chats}
-            missing={missing}
             isCovered={covered}
-            projectInfo={info}
-            sidebarWorktrees={worktrees?.worktrees}
-            unsettledWorkspaces={worktrees?.unsettledWorkspaces}
+            dataOf={data?.dataOf}
             bindings={bindings}
             machineChoices={machineChoices}
             preview
@@ -102,15 +100,7 @@ function Preview({
  * The selected panel and its immediate neighbors share a viewport, while the main screen keeps its selection. The plate, its edge and the dots
  * under the lists are drawn once, outside the track, so they stay put while the lists slide.
  */
-export function ProjectSidebar({
-    children,
-    info,
-    covered,
-}: {
-    children: ReactNode;
-    info: ReadonlyMap<string, ProjectInfo>;
-    covered: boolean;
-}) {
+export function ProjectSidebar({ children, covered }: { children: ReactNode; covered: boolean }) {
     const root = useRootStore();
     const current = useProjectState();
     const navList = root.shownProjects ?? root.projects;
@@ -122,10 +112,10 @@ export function ProjectSidebar({
     const [offset, setOffset] = useState(0);
     const [settling, setSettling] = useState(false);
     const [previewSide, setPreviewSide] = useState(0);
-    const worktrees = useRef(new Map<string, SidebarWorktrees>());
+    const worktrees = useRef(new Map<string, SpaceBindingsData>());
     const previewId = useRef<string | undefined>(undefined);
     const previewSpaceId = previewSide === -1 ? previous : previewSide === 1 ? next : undefined;
-    previewId.current = previewStateOf(root, previewSpaceId)?.id;
+    previewId.current = previewSpaceId;
     const shown = useRef<string | undefined>(undefined);
     const viewport = useRef<HTMLDivElement>(null);
     const track = useRef<HTMLDivElement>(null);
@@ -139,7 +129,7 @@ export function ProjectSidebar({
     const commitTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
     const currentId = currentNavId;
     const orderKey = navList.map(project => `${project.id}:${project.personal ? 1 : 0}`).join('\u0000');
-    const rememberWorktrees = useCallback((id: string, data: SidebarWorktrees | undefined) => {
+    const rememberWorktrees = useCallback((id: string, data: SpaceBindingsData | undefined) => {
         if (worktrees.current.get(id) === data) return;
         if (data) worktrees.current.set(id, data);
         else worktrees.current.delete(id);
@@ -287,23 +277,24 @@ export function ProjectSidebar({
     const panel = (id: string | undefined, side: number) => {
         const project = previewStateOf(root, id);
         if (previewSide !== side || !project || project.status === 'loading') return null;
-        const bindings = id ? root.projectBindings?.(id) : undefined;
-        const machineChoices = id ? root.spaceMachineChoices?.(id) : undefined;
+        const bindings = id ? root.projectBindings(id) : [];
+        const machineChoices = id ? root.spaceMachineChoices(id) : undefined;
         return (
             <div className={styles.panel} style={{ left: `${side * 100}%` }} inert aria-hidden="true">
                 {project.status === 'failed' ? (
                     <Unreachable message={project.error} onRetry={() => {}} />
                 ) : (
-                    <ProjectProvider value={project}>
-                        <Preview
-                            project={project}
-                            info={info.get(project.id)}
-                            covered={covered}
-                            worktrees={worktrees.current.get(project.id)}
-                            bindings={bindings && bindings.length > 0 ? bindings : undefined}
-                            machineChoices={machineChoices}
-                        />
-                    </ProjectProvider>
+                    <ProjectUiProvider value={root.projectUi(id!)}>
+                        <ProjectProvider value={project}>
+                            <Preview
+                                project={project}
+                                covered={covered}
+                                data={id ? worktrees.current.get(id) : undefined}
+                                bindings={bindings}
+                                machineChoices={machineChoices}
+                            />
+                        </ProjectProvider>
+                    </ProjectUiProvider>
                 )}
             </div>
         );
@@ -311,14 +302,9 @@ export function ProjectSidebar({
     return (
         <Panel side="left" className={covered ? styles.covered : undefined}>
             <div className={styles.viewport} ref={viewport} data-project-sidebar>
-                {[previous, next].map(id => {
-                    const project = previewStateOf(root, id);
-                    return project && project.status === 'ready' && !project.backendOnly ? (
-                        <ProjectProvider key={id} value={project}>
-                            <PrepareWorktrees onRead={rememberWorktrees} />
-                        </ProjectProvider>
-                    ) : null;
-                })}
+                {[previous, next].map(id =>
+                    id ? <PrepareBindings key={id} id={id} onRead={rememberWorktrees} /> : null
+                )}
                 <div
                     ref={track}
                     className={styles.track}
@@ -346,19 +332,9 @@ export function ProjectSidebar({
 }
 
 const ArchivedChatsButton = observer(function ArchivedChatsButton() {
-    const root = useRootStore();
     const current = useProjectState();
     const [archiveOpen, setArchiveOpen] = useState(false);
     const archiveButton = useRef<HTMLButtonElement>(null);
-
-    const activeState =
-        (typeof root.activePlaceBinding === 'function' ? root.activePlaceBinding(current.id)?.state : undefined) ??
-        (current.backendOnly
-            ? root.projectBindings?.(current.id).find(binding => binding.state && !binding.state.backendOnly)?.state
-            : current) ??
-        current;
-    const canShowArchive = Boolean(activeState && !activeState.backendOnly);
-    const archivedChats = canShowArchive ? archivedChatsOf(activeState) : [];
 
     useEffect(() => {
         setArchiveOpen(false);
@@ -374,7 +350,6 @@ const ArchivedChatsButton = observer(function ArchivedChatsButton() {
                 color="secondary"
                 aria-label={m.desktop_space_open_archived_chats()}
                 tooltip={m.desktop_settings_copy_archived_chats()}
-                isDisabled={!canShowArchive}
                 data-archived-chats-trigger
                 data-open={archiveOpen || undefined}
                 onPress={() => setArchiveOpen(open => !open)}
@@ -382,8 +357,7 @@ const ArchivedChatsButton = observer(function ArchivedChatsButton() {
                 <Archive aria-hidden="true" />
             </Button>
             <SpaceArchivePopover
-                projectState={canShowArchive ? activeState : undefined}
-                chats={archivedChats}
+                projectState={current}
                 triggerRef={archiveButton}
                 isOpen={archiveOpen}
                 onOpenChange={setArchiveOpen}
