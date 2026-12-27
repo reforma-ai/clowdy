@@ -100,7 +100,13 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
                         icon={<WorkStepNumber number={index + 1} />}
                         description={
                             description ? (
-                                <Text slot="description" variant="xs" color="secondary" truncate title={description}>
+                                <Text
+                                    slot="description"
+                                    variant="xs"
+                                    color="secondary"
+                                    className={styles.stepDescription}
+                                    title={description}
+                                >
                                     {description}
                                 </Text>
                             ) : undefined
