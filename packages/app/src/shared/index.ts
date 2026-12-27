@@ -19,6 +19,7 @@ export {
 } from './time';
 export { useRunLabel } from './useRunLabel';
 export {
+    showsWorkProgressForTone,
     WORK_PLAN_STATUS_VIEW,
     type WorkPlanProgress,
     WorkProgressCard,

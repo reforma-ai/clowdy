@@ -21,7 +21,13 @@ import { ActivityIndicator } from '../shared/ActivityIndicator';
 import { ProjectIcon } from '../shared/ProjectIcon';
 import { RUN_STATUS_VIEW, type StatusTone } from '../shared/runStatus';
 import { StatusDot } from '../shared/StatusDot';
-import { WorkProgressPill, WorkProgressTooltip, workPlanProgress, workProgressLabel } from '../shared/WorkProgressPill';
+import {
+    showsWorkProgressForTone,
+    WorkProgressPill,
+    WorkProgressTooltip,
+    workPlanProgress,
+    workProgressLabel,
+} from '../shared/WorkProgressPill';
 import { useRootStore } from '../stores';
 import styles from './ActivityStatus.module.css';
 import { activitySummary } from './activitySummary';
@@ -32,8 +38,8 @@ function rowStatus(entry: ActivityEntry, activity: ActivityStore) {
     const run = activity.runs.get(entry.id);
     const status = run && shownRunStatus(run);
     const plan = entry.kind === 'chat' ? run?.workPlan : undefined;
-    const progress = workPlanProgress(plan);
     const finish = (baseLabel: string, tone: StatusTone, options: { ring?: boolean; live?: boolean } = {}) => {
+        const progress = showsWorkProgressForTone(tone) ? workPlanProgress(plan) : undefined;
         const preferCurrentStep = tone === 'success' && !options.ring;
         return {
             label: progress ? workProgressLabel(baseLabel, progress, preferCurrentStep) : baseLabel,

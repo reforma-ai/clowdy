@@ -24,6 +24,9 @@ export interface WorkPlanProgress {
     currentStep?: string;
 }
 
+/** Whether a run status tone may show the compact progress pill (warning/accent stay plain dots so they do not read as still running). */
+export const showsWorkProgressForTone = (tone: StatusTone): boolean => tone !== 'warning' && tone !== 'accent';
+
 /** Summarizes a work-plan checklist as completed/total step counts plus the active step label. */
 export function workPlanProgress(plan: WorkPlan | undefined): WorkPlanProgress | undefined {
     if (!plan?.steps.length) return undefined;
