@@ -23,7 +23,7 @@ The current SSH connection resolves the host in `apps/desktop/src/main/remote/co
 
 ## 2. Use that device's route in native tabs
 
-**Task:** CLO-935. **Depends on:** CLO-934.
+**Task:** CLO-935. **Depends on:** CLO-934 and the CLO-982 release gate.
 
 - [x] Authenticate the browser-facing proxy and revoke its pending and open streams while retaining its port. CLO-973 covers the HTTP proxy and its connection to the SSH carrier's private Unix SOCKS socket. The existing fixture exercises it under `BrowserViews`.
 - [x] Suppress speculative DNS before Desktop starts Chromium renderers. Per-view settings did not reach a fresh child renderer. CLO-979 (`647f1cb53`) verifies that the process-level setting covers the routed page, its cross-site frame, and the child tab while ordinary Desktop DNS remains active.
@@ -52,4 +52,4 @@ The current SSH connection resolves the host in `apps/desktop/src/main/remote/co
 **Task:** CLO-980. This experiment can run independently of native routing.
 
 - [x] In a disposable Linux device with no display, navigate Chromium to its own `localhost`, capture and acknowledge a tab frame, and send input to the same tab. Reattach a viewer and confirm it sees the updated page.
-- [x] [Record the proof and remaining integration scope](../research/remote-browser-runtime.md#headless-linux-fixture). The server owns the runtime and the tab. An authenticated viewer and an integration with the existing Browser panel are future product work.
+- [x] [Record the proof](../research/remote-browser-runtime.md#headless-linux-fixture). The server owns the runtime and the tab. The [device-hosted preview plan](hosted-browser-plan.md) records the completed runtime and Browser panel integration in CLO-992 and CLO-993.
