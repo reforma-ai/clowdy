@@ -9,17 +9,43 @@ import {
 import { CLEAR_EMULATION, emulationCommands } from '@clowdy/protocol/browserEmulation';
 
 import { CommandError, conflict, unavailable } from '../errors';
+import { HostedBrowserStream } from './hosted-stream';
 import { prepareBrowserLaunch } from './launch-profile';
 
 import type { HostedBrowserReply, HostedBrowserRequest } from '@clowdy/protocol';
 import type { BrowserViewport } from '@clowdy/protocol/browserDevices';
 import type { ActorContext } from '../actor';
+import type {
+    CapturedFrame,
+    HostedBrowserCapture,
+    HostedBrowserControl,
+    HostedBrowserCrop,
+    HostedBrowserFrame,
+} from './hosted-stream';
 
 const { width: WIDTH, height: HEIGHT } = HOSTED_BROWSER_AUTO_SIZE;
+const JPEG_QUALITY = 65;
 const MAX_SESSIONS = 3;
 const IDLE_MS = 60_000;
 const COMMAND_MS = 4_000;
 const MAX_PIPE_MESSAGE = 2 * 1024 * 1024;
+/** Actions of a stream that may wait for the page. More means that the page stopped taking them. */
+const MAX_WAITING_CONTROLS = 64;
+/** How long after a frame published during a navigation to send the page again. */
+const SETTLE_MS = 200;
+/**
+ * How long after a page replaces another to capture it. Pictures of the earlier page can still arrive after the
+ * navigation. Chromium does not name the page of a picture, so this only waits longer than was measured: their capture
+ * times ended within 13 ms of the navigation in Chromium 156.
+ */
+const REPLACED_MS = 50;
+/** How far ahead of the clock a capture time can be. Chromium gives the time the picture is due on screen. */
+const MAX_LEAD_MS = 100;
+/** How often to capture again, and how many times, while no picture can be verified. Then the stream fails. */
+const VERIFY_MS = 1_000;
+const MAX_RECAPTURES = 4;
+/** Viewers that may be attaching to one session at a time. */
+const MAX_ATTACHING = 4;
 const STDERR_DRAIN_MS = 100;
 const CHROMIUM_ROOT_REFUSAL = 'Running as root without --no-sandbox is not supported';
 
@@ -27,6 +53,15 @@ interface Pending {
     resolve: (result: Record<string, unknown>) => void;
     reject: (error: Error) => void;
     timer: ReturnType<typeof setTimeout>;
+}
+
+interface PipeMessage {
+    id?: number;
+    method?: string;
+    params?: Record<string, unknown>;
+    sessionId?: string;
+    result?: Record<string, unknown>;
+    error?: { message: unknown };
 }
 
 class BrowserProtocolError extends CommandError {
@@ -42,6 +77,11 @@ class DebugPipe {
     #unread = Buffer.alloc(0);
     #closed?: Promise<void>;
     #groupSignaled = false;
+    readonly #stopped = new AbortController();
+    /** Aborted as soon as the browser starts to close, for any reason. */
+    readonly stopped = this.#stopped.signal;
+    /** Receives protocol events, which share the pipe with replies. `sessionId` names the target they came from. */
+    onEvent?: (method: string, params: Record<string, unknown>, sessionId?: string) => void;
     readonly #input: Writable;
     readonly #output: Readable;
     readonly #exited: Promise<void>;
@@ -74,22 +114,34 @@ class DebugPipe {
 
     #receive(data: Buffer): void {
         if (this.#closed) return;
+        // What was left over holds no separator. The limit is on one message, however many arrive together.
+        const scanned = this.#unread.length;
         this.#unread = Buffer.concat([this.#unread, data]);
-        if (this.#unread.length > MAX_PIPE_MESSAGE) return this.#abort();
-        for (let separator = this.#unread.indexOf(0); separator !== -1; separator = this.#unread.indexOf(0)) {
+        let start = 0;
+        for (let end = this.#unread.indexOf(0, scanned); end !== -1; end = this.#unread.indexOf(0, start)) {
+            if (end - start > MAX_PIPE_MESSAGE) return this.#abort();
             try {
-                const reply = JSON.parse(this.#unread.toString('utf8', 0, separator));
-                this.#unread = this.#unread.subarray(separator + 1);
-                const pending = this.#pending.get(reply.id);
-                if (!pending) continue;
-                clearTimeout(pending.timer);
-                this.#pending.delete(reply.id);
-                if (reply.error) pending.reject(new BrowserProtocolError(reply.error.message));
-                else pending.resolve(reply.result ?? {});
+                this.#dispatch(JSON.parse(this.#unread.toString('utf8', start, end)));
             } catch {
                 return this.#abort();
             }
+            start = end + 1;
         }
+        this.#unread = this.#unread.subarray(start);
+        if (this.#unread.length > MAX_PIPE_MESSAGE) this.#abort();
+    }
+
+    #dispatch(message: PipeMessage): void {
+        if (message.id === undefined) {
+            if (message.method) this.onEvent?.(message.method, message.params ?? {}, message.sessionId);
+            return;
+        }
+        const pending = this.#pending.get(message.id);
+        if (!pending) return;
+        clearTimeout(pending.timer);
+        this.#pending.delete(message.id);
+        if (message.error) pending.reject(new BrowserProtocolError(message.error.message));
+        else pending.resolve(message.result ?? {});
     }
 
     send(method: string, params: object = {}, sessionId?: string): Promise<Record<string, unknown>> {
@@ -104,6 +156,7 @@ class DebugPipe {
 
     close(): Promise<void> {
         this.#stopGroup();
+        this.#stopped.abort();
         return (this.#closed ??= Promise.resolve().then(async () => {
             this.signal.removeEventListener('abort', this.#abort);
             for (const pending of this.#pending.values()) {
@@ -151,6 +204,29 @@ interface VisualViewport {
     scale: number;
 }
 
+interface ScreencastFrame {
+    data: string;
+    /** The number to acknowledge, unrelated to the target's session. */
+    sessionId: number;
+    metadata: {
+        pageScaleFactor: number;
+        deviceWidth: number;
+        deviceHeight: number;
+        scrollOffsetX: number;
+        scrollOffsetY: number;
+        /** When the picture was captured, in seconds of the device's clock. */
+        timestamp?: unknown;
+    };
+}
+
+interface PageFrame {
+    parentId?: string;
+    url: string;
+    urlFragment?: string;
+    /** The address that failed to load, when the browser shows its error page. */
+    unreachableUrl?: string;
+}
+
 function isWebPage(url: string): boolean {
     const parsed = URL.parse(url);
     return (
@@ -161,22 +237,270 @@ function isWebPage(url: string): boolean {
     );
 }
 
+function isPresentable(url: unknown): url is string {
+    // The standard blank page can be reached by a link and must retain a usable Back control.
+    return typeof url === 'string' && url.length <= 2048 && (url === 'about:blank' || isWebPage(url));
+}
+
 class HostedTab {
     #viewport: BrowserViewport | null = null;
     #visible?: VisualViewport;
+    #stream?: HostedBrowserStream;
+    #capture: HostedBrowserCapture = {};
+    #sequence = 0;
+    #revision = 0;
+    /** The size of the last frame a stream delivered at the current revision. */
+    #shown?: HostedBrowserCrop;
+    /** The address of the page on screen. Other commands can already name the one being loaded. */
+    #url = 'about:blank';
+    /** An action started a navigation that has neither replaced the page nor been given up. */
+    #navigating = false;
+    /** Pictures captured before this time do not count. */
+    #since = 0;
+    #verifying?: ReturnType<typeof setInterval>;
+    #recaptures = 0;
+    #recapturing?: ReturnType<typeof setTimeout>;
+    #tail: Promise<unknown> = Promise.resolve();
+    #waiting = 0;
 
     constructor(
         private readonly pipe: DebugPipe,
         private readonly targetId: string,
         private readonly sessionId: string,
         private readonly chromeMajor: string
-    ) {}
+    ) {
+        pipe.onEvent = (method, params, from) => {
+            if (method === 'Page.screencastFrame' && from === sessionId)
+                this.#captured(params as unknown as ScreencastFrame);
+            else if (from === sessionId) this.#observe(method, params);
+        };
+    }
+
+    /** Follows the navigation of the page itself. The main frame has the target's ID, and child frames change nothing. */
+    #observe(method: string, params: Record<string, unknown>): void {
+        if (method === 'Page.javascriptDialogOpening') {
+            // The page stops until a dialog is answered. These are the answers it gets with no debugger attached.
+            const accept = params.type === 'beforeunload';
+            void this.pipe.send('Page.handleJavaScriptDialog', { accept }, this.sessionId).catch(() => undefined);
+        }
+        if (method === 'Page.frameNavigated') {
+            const frame = params.frame as PageFrame;
+            if (frame.parentId) return;
+            this.#url = frame.unreachableUrl ?? frame.url + (frame.urlFragment ?? '');
+            this.#navigating = false;
+            this.#invalidate();
+            void this.#stopCast();
+            this.#since = Date.now() + REPLACED_MS;
+            this.#recaptureIn(REPLACED_MS);
+        }
+        if (params.frameId !== this.targetId) return;
+        if (method === 'Page.frameStoppedLoading') this.#navigating = false;
+        if (method === 'Page.navigatedWithinDocument') {
+            this.#navigating = false;
+            this.#url = params.url as string;
+            // A script can change the address without painting. Input still reaches the same page.
+            this.#stream?.discard();
+            void this.#recapture();
+        }
+    }
+
+    /** Refuses input and frames that belong to what was on screen until now. */
+    #invalidate(): void {
+        this.#revision++;
+        this.#shown = undefined;
+        this.#stream?.discard();
+    }
+
+    /** Runs one action after the earlier ones. `ready` can still refuse it when its turn comes. */
+    act(request: HostedBrowserControl, ready?: () => HostedBrowserCrop | undefined): Promise<void> {
+        const run = this.#tail.then(async () => {
+            const crop = ready?.();
+            try {
+                if (request.action === 'open') await this.navigate(request.url);
+                if (request.action === 'back' || request.action === 'forward') await this.traverse(request.action);
+                if (request.action === 'reload') await this.reload();
+            } catch (error) {
+                // Chromium refused the command, so no navigation started. A page that fails to load still commits.
+                if (error instanceof BrowserProtocolError) this.#navigating = false;
+                throw error;
+            }
+            if (request.action === 'viewport') await this.viewport(request.viewport);
+            if (request.action === 'click' || request.action === 'scroll') await this.input(request, crop);
+        });
+        this.#tail = run.catch(() => undefined);
+        return run;
+    }
+
+    /** Pushes the page's frames to one viewer. A viewer that attaches again replaces its earlier stream. */
+    async stream(signal: AbortSignal, capture: HostedBrowserCapture, active: () => void): Promise<HostedBrowserStream> {
+        const stream = new HostedBrowserStream(
+            {
+                present: captured => this.#present(captured),
+                control: (request, revision, admit) => this.#control(request, revision, admit),
+                pause: () => {
+                    this.#verified();
+                    void this.#stopCast();
+                },
+                resume: () => void this.#recapture(),
+                active,
+                closed: closing => {
+                    if (this.#stream !== closing) return;
+                    this.#stream = undefined;
+                    this.#verified();
+                    void this.#stopCast();
+                },
+            },
+            [signal, this.pipe.stopped]
+        );
+        if (stream.closed) return stream;
+        this.#stream?.close();
+        this.#stream = stream;
+        // Input is for what this viewer has seen, not the one before.
+        this.#invalidate();
+        this.#capture = capture;
+        try {
+            await this.#startCast();
+        } catch (error) {
+            stream.close();
+            throw error;
+        }
+        return stream;
+    }
+
+    async #startCast(): Promise<void> {
+        // The upper limit is for a clock that was set back.
+        const now = Date.now();
+        this.#since = Math.min(Math.max(this.#since, now), now + REPLACED_MS);
+        this.#verify();
+        await this.#page('Page.startScreencast', {
+            format: 'jpeg',
+            quality: JPEG_QUALITY,
+            maxWidth: WIDTH,
+            maxHeight: HEIGHT,
+            // Skipping frames can skip the only one of a still page.
+            everyNthFrame: this.#recaptures ? 1 : (this.#capture.everyNthFrame ?? 1),
+        }).catch(error => {
+            // A later start can finish while a navigation holds this one back.
+            if (!(error instanceof BrowserProtocolError) || error.protocolMessage !== 'Screencast is already active')
+                throw error;
+        });
+        // The viewer can leave or fall behind while a navigation holds the start back.
+        if (!this.#stream || this.#stream.paused) await this.#stopCast();
+    }
+
+    /** Ends the stream if no picture can be shown to be of the page, so the viewer does not wait on an old one. */
+    #verify(): void {
+        if (!this.#stream || this.#stream.paused) return;
+        this.#verifying ??= setInterval(() => {
+            if (this.#recaptures++ < MAX_RECAPTURES) void this.#recapture();
+            else this.#stream?.fail(unavailable('Couldn’t get a live picture of the page'));
+        }, VERIFY_MS).unref();
+    }
+
+    #verified(): void {
+        clearInterval(this.#verifying);
+        this.#verifying = undefined;
+        this.#recaptures = 0;
+    }
+
+    #recaptureIn(ms: number): void {
+        clearTimeout(this.#recapturing);
+        this.#recapturing = setTimeout(() => {
+            this.#recapturing = undefined;
+            void this.#recapture();
+        }, ms).unref();
+    }
+
+    /** Sends the page again even if it is still. */
+    async #recapture(): Promise<void> {
+        const stream = this.#stream;
+        if (!stream || stream.paused) return;
+        void this.#stopCast();
+        // Without a capture the viewer would keep an old picture. Closing lets it attach again.
+        await this.#startCast().catch(() => stream.close());
+    }
+
+    async #stopCast(): Promise<void> {
+        await this.pipe.send('Page.stopScreencast', {}, this.sessionId).catch(() => undefined);
+    }
+
+    #captured({ data, sessionId, metadata }: ScreencastFrame): void {
+        if (!this.#stream) return;
+        // Chromium holds frames back until they are acknowledged. A slow viewer replaces them here instead.
+        void this.pipe.send('Page.screencastFrameAck', { sessionId }, this.sessionId).catch(() => undefined);
+        const url = this.#url;
+        if (!isPresentable(url)) return;
+        const { deviceWidth, deviceHeight, pageScaleFactor: scale } = metadata;
+        const { width, height } = this.#viewport ?? HOSTED_BROWSER_AUTO_SIZE;
+        // A screenshot resizes the page for a moment, and the first frames after a viewport change can show the old size.
+        if (Math.abs(deviceWidth - width) > 1 || Math.abs(deviceHeight - height) > 1 || !(scale > 0)) return;
+        // Encoding can finish after the page or the capture changed. The time is that of the picture itself, and a
+        // picture without a usable one could be of an earlier page.
+        const at = typeof metadata.timestamp === 'number' ? metadata.timestamp * 1000 : Number.NaN;
+        if (!(at >= this.#since && at <= Date.now() + MAX_LEAD_MS)) return;
+        if (data.length > MAX_HOSTED_BROWSER_JPEG_LENGTH) return;
+        this.#verified();
+        this.#stream.offer({
+            sequence: ++this.#sequence,
+            revision: this.#revision,
+            url,
+            data,
+            // Unlike the layout metrics, this includes the scrollbars, which the image shows.
+            crop: {
+                x: metadata.scrollOffsetX,
+                y: metadata.scrollOffsetY,
+                width: deviceWidth / scale,
+                height: deviceHeight / scale,
+            },
+        });
+    }
+
+    async #present({ sequence, revision, url, data, crop }: CapturedFrame): Promise<HostedBrowserFrame | undefined> {
+        const { url: listed, back, forward } = await this.history();
+        // The page or the viewer can change meanwhile, which moves the revision and has a capture of its own.
+        if (revision !== this.#revision || url !== this.#url) return;
+        // History already points at an entry that is loading, and nothing is painted if that load is canceled.
+        if (listed !== url && !this.#recapturing) this.#recaptureIn(SETTLE_MS);
+        // A page can lay out wider than the emulated device, so navigation alone can change the mapping.
+        if (this.#shown && (this.#shown.width !== crop.width || this.#shown.height !== crop.height)) this.#revision++;
+        this.#shown = crop;
+        return {
+            sequence,
+            revision: this.#revision,
+            format: 'jpeg',
+            data: Buffer.from(data, 'base64'),
+            url,
+            controls: {
+                canGoBack: back !== undefined,
+                canGoForward: forward !== undefined,
+                viewport: this.#viewport,
+            },
+            crop,
+        };
+    }
+
+    async #control(request: HostedBrowserControl, revision: number | undefined, admit: () => void): Promise<void> {
+        if (this.#waiting >= MAX_WAITING_CONTROLS) throw conflict('The browser page is not keeping up with input');
+        this.#waiting++;
+        try {
+            await this.act(request, () => {
+                admit();
+                if (request.action !== 'click' && request.action !== 'scroll') return;
+                if (this.#navigating || !this.#shown || revision !== this.#revision)
+                    throw conflict('The browser page changed since this frame');
+                return this.#shown;
+            });
+        } finally {
+            this.#waiting--;
+        }
+    }
 
     close(): Promise<void> {
         return this.pipe.close();
     }
 
     async navigate(url: string): Promise<void> {
+        this.#navigating = true;
         const result = await this.pipe.send('Page.navigate', { url }, this.sessionId);
         if (result.errorText || result.isDownload) throw unavailable('The device browser couldn’t open this page');
     }
@@ -199,11 +523,12 @@ class HostedTab {
         }
     }
 
-    async history(): Promise<{ back?: number; forward?: number }> {
+    async history(): Promise<{ url?: string; back?: number; forward?: number }> {
         const { currentIndex, entries } = (await this.#page(
             'Page.getNavigationHistory'
         )) as unknown as NavigationHistory;
         return {
+            url: entries[currentIndex]?.url,
             back: entries.slice(0, currentIndex).findLast(entry => isWebPage(entry.url))?.id,
             forward: entries.slice(currentIndex + 1).find(entry => isWebPage(entry.url))?.id,
         };
@@ -211,10 +536,13 @@ class HostedTab {
 
     async traverse(action: 'back' | 'forward'): Promise<void> {
         const entryId = (await this.history())[action];
-        if (entryId !== undefined) await this.#page('Page.navigateToHistoryEntry', { entryId });
+        if (entryId === undefined) return;
+        this.#navigating = true;
+        await this.#page('Page.navigateToHistoryEntry', { entryId });
     }
 
     async reload(): Promise<void> {
+        this.#navigating = true;
         await this.#page('Page.reload');
     }
 
@@ -233,6 +561,9 @@ class HostedTab {
         for (const { method, params } of commands) await this.pipe.send(method, params, this.sessionId);
         this.#viewport = viewport;
         this.#visible = undefined;
+        this.#invalidate();
+        // Chromium may not send a still page again at its new size unless the capture restarts.
+        await this.#recapture();
     }
 
     async visible(): Promise<VisualViewport> {
@@ -240,11 +571,16 @@ class HostedTab {
         return cssVisualViewport as VisualViewport;
     }
 
-    async input(request: Extract<HostedBrowserRequest, { action: 'click' | 'scroll' }>): Promise<void> {
+    async input(
+        request: Extract<HostedBrowserRequest, { action: 'click' | 'scroll' }>,
+        crop?: HostedBrowserCrop
+    ): Promise<void> {
         // Input is relative to the visual viewport in CSS pixels, never JPEG pixels or device pixels.
-        const visible = this.#visible ?? (await this.visible());
-        const x = Math.min(visible.clientWidth - 1, request.x * visible.clientWidth);
-        const y = Math.min(visible.clientHeight - 1, request.y * visible.clientHeight);
+        const visible = crop ? undefined : (this.#visible ?? (await this.visible()));
+        const width = crop?.width ?? visible!.clientWidth;
+        const height = crop?.height ?? visible!.clientHeight;
+        const x = Math.min(width - 1, request.x * width);
+        const y = Math.min(height - 1, request.y * height);
         if (request.action === 'scroll') {
             await this.pipe.send(
                 'Input.dispatchMouseEvent',
@@ -282,8 +618,7 @@ class HostedTab {
             targetInfo?: { url?: string };
         };
         const url = targetInfo?.url;
-        // The standard blank page can be reached by a link and must retain a usable Back control.
-        if (typeof url !== 'string' || url.length > 2048 || (url !== 'about:blank' && !isWebPage(url))) return {};
+        if (!isPresentable(url)) return {};
         const history = await this.history();
         const visible = await this.visible();
         const ratio = this.#viewport?.deviceScaleFactor || 1;
@@ -293,7 +628,7 @@ class HostedTab {
             'Page.captureScreenshot',
             {
                 format: 'jpeg',
-                quality: 65,
+                quality: JPEG_QUALITY,
                 captureBeyondViewport: false,
                 clip: {
                     x: visible.pageX,
@@ -309,6 +644,8 @@ class HostedTab {
             throw unavailable('The browser frame is too large');
         }
         this.#visible = visible;
+        // The screenshot resized the page for a moment, and a stream drops what was painted meanwhile.
+        void this.#recapture();
         return {
             frame: {
                 jpeg: data,
@@ -373,6 +710,7 @@ async function launch(
         const { product } = await pipe.send('Browser.getVersion');
         const chromeMajor = typeof product === 'string' ? /\/(\d+)/.exec(product)?.[1] : undefined;
         const tab = new HostedTab(pipe, targetId, sessionId, chromeMajor ?? '120');
+        await pipe.send('Page.enable', {}, sessionId);
         await tab.viewport(null);
         return tab;
     } catch {
@@ -391,6 +729,8 @@ interface Preview {
     tab: Promise<HostedTab>;
     lifetime: AbortController;
     idle?: ReturnType<typeof setTimeout>;
+    stream?: HostedBrowserStream;
+    attaching: number;
     busy: boolean;
 }
 
@@ -401,7 +741,7 @@ export class HostedBrowser {
 
     constructor(
         private readonly executable?: string | ((signal: AbortSignal) => Promise<string | undefined>),
-        private readonly options: { useSystemUser?: boolean } = {}
+        private readonly options: { useSystemUser?: boolean; idleMs?: number } = {}
     ) {}
 
     async request(
@@ -410,15 +750,7 @@ export class HostedBrowser {
         request: HostedBrowserRequest,
         signal: AbortSignal
     ): Promise<HostedBrowserReply> {
-        const { workerScope, backendId, userId } = actor;
-        const key = JSON.stringify([
-            workerScope?.backendId,
-            workerScope?.machineId,
-            backendId,
-            userId,
-            projectId,
-            request.sessionId,
-        ]);
+        const key = this.#key(actor, projectId, request.sessionId);
         let preview = this.#sessions.get(key);
         if (request.action === 'close') {
             if (preview) await this.#retire(key, preview);
@@ -435,6 +767,7 @@ export class HostedBrowser {
             const lifetime = new AbortController();
             // Reserve the session before discovery yields: close and competing opens see the same lifetime.
             const fresh: Preview = {
+                attaching: 0,
                 busy: false,
                 lifetime,
                 tab: Promise.resolve().then(async () => {
@@ -469,11 +802,7 @@ export class HostedBrowser {
         try {
             const tab = await active.tab;
             active.lifetime.signal.throwIfAborted();
-            if (request.action === 'open') await tab.navigate(request.url);
-            if (request.action === 'back' || request.action === 'forward') await tab.traverse(request.action);
-            if (request.action === 'reload') await tab.reload();
-            if (request.action === 'viewport') await tab.viewport(request.viewport);
-            if (request.action === 'click' || request.action === 'scroll') await tab.input(request);
+            if (request.action !== 'frame') await tab.act(request);
             return await tab.frame();
         } catch (error) {
             const interrupted = active.lifetime.signal.aborted;
@@ -483,8 +812,65 @@ export class HostedBrowser {
         } finally {
             signal.removeEventListener('abort', abort);
             active.busy = false;
-            if (this.#sessions.get(key) === active) active.idle = setTimeout(abort, IDLE_MS).unref();
+            this.#touch(key, active);
         }
+    }
+
+    /**
+     * Attaches a viewer to a live session of this actor and project. The stream ends when `signal` aborts, when it is
+     * closed and when the session ends. The session outlives it for the idle time, so the viewer can attach again.
+     *
+     * `next` throws `unavailable` when no picture of the page can be verified, for one in a browser that does not send
+     * capture times. The tab stays: `request`, which serves `POST /v1/projects/:projectId/browser-preview`, does not
+     * depend on the stream and still returns snapshots and takes input.
+     */
+    async subscribe(
+        actor: ActorContext,
+        projectId: string,
+        sessionId: string,
+        signal: AbortSignal,
+        capture: HostedBrowserCapture = {}
+    ): Promise<HostedBrowserStream> {
+        signal.throwIfAborted();
+        const key = this.#key(actor, projectId, sessionId);
+        const preview = this.#sessions.get(key);
+        if (!preview) throw unavailable('The browser preview has closed');
+        if (preview.attaching >= MAX_ATTACHING) throw conflict('The browser preview is attaching other viewers');
+        // The idle time does not end the session meanwhile, and goes on however this ends.
+        preview.attaching++;
+        try {
+            const tab = await preview.tab;
+            signal.throwIfAborted();
+            if (this.#sessions.get(key) !== preview) throw unavailable('The browser preview has closed');
+            const stream = await tab.stream(signal, capture, () => this.#touch(key, preview));
+            // A later viewer may already have replaced this one.
+            if (!stream.closed) preview.stream = stream;
+            return stream;
+        } finally {
+            preview.attaching--;
+            this.#touch(key, preview);
+        }
+    }
+
+    #key({ workerScope, backendId, userId }: ActorContext, projectId: string, sessionId: string): string {
+        return JSON.stringify([
+            workerScope?.backendId,
+            workerScope?.machineId,
+            backendId,
+            userId,
+            projectId,
+            sessionId,
+        ]);
+    }
+
+    /** Restarts the idle time. A viewer waiting on a still page keeps the session, one that stopped reading does not. */
+    #touch(key: string, preview: Preview): void {
+        if (preview.busy || this.#sessions.get(key) !== preview) return;
+        clearTimeout(preview.idle);
+        preview.idle = setTimeout(() => {
+            if (preview.attaching || preview.stream?.reading) this.#touch(key, preview);
+            else void this.#retire(key, preview);
+        }, this.options.idleMs ?? IDLE_MS).unref();
     }
 
     async stop(): Promise<void> {
