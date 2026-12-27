@@ -101,7 +101,7 @@ export const HiddenFoldersButton = observer(function HiddenFoldersButton() {
                 triggerRef={triggerRef}
                 isOpen={isOpen}
                 onOpenChange={setIsOpen}
-                placement="top start"
+                placement="top end"
                 spacing="xs"
                 width={LIST_WIDTH}
             >
