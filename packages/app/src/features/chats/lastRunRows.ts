@@ -1,4 +1,5 @@
 import { fileDiffStatLabel } from '@clowdy/components/DiffStat';
+import { formatFileSize } from '@clowdy/lib';
 import { isBusyRunStatus, turnScope } from '@clowdy/protocol';
 
 import { CHANGE_KIND_VIEW } from '../changes/gitSummary';
@@ -56,7 +57,7 @@ export function rowLabel(file: GitChangedFile): string {
 
     if (file.additions !== undefined && file.deletions !== undefined)
         parts.push(fileDiffStatLabel(file.additions, file.deletions));
-    else if (file.binary) parts.push('binary');
+    else if (file.binary) parts.push(file.size !== undefined ? formatFileSize(file.size) : 'binary');
     else parts.push('line counts unavailable');
 
     return parts.join(', ');

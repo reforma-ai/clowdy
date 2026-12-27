@@ -8,7 +8,7 @@ import { useState } from 'react';
 
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { chatFolder } from '../agents/agentTree';
-import { CHANGE_KIND_VIEW, filesWords, splitPath } from '../changes/gitSummary';
+import { binarySizeLabel, CHANGE_KIND_VIEW, filesWords, splitPath } from '../changes/gitSummary';
 import { openRunInChanges } from '../changes/openRunInChanges';
 import { chatPlace, currentPlace, isPlaceReady } from '../sidePanel/currentPlace';
 import { ComposerBanner, ComposerBannerHeader, ComposerBannerList } from './ComposerBanner';
@@ -66,6 +66,10 @@ function Row({ file }: { file: GitChangedFile }) {
             endAffix={
                 file.additions !== undefined && file.deletions !== undefined ? (
                     <FileDiffStat added={file.additions} removed={file.deletions} />
+                ) : file.binary ? (
+                    <Text variant="xs" color="secondary">
+                        {binarySizeLabel(file)}
+                    </Text>
                 ) : undefined
             }
         >

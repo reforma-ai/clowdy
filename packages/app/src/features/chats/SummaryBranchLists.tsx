@@ -11,6 +11,7 @@ import { useState } from 'react';
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useRootStore } from '../../stores';
 import { ChangeKindGlyph } from '../changes/ChangeKindGlyph';
+import { binarySizeLabel } from '../changes/gitSummary';
 import { openScopeInChanges } from '../changes/openRunInChanges';
 import { placeChangesOf } from '../changes/PlaceChanges';
 import { CommitList } from './CommitList';
@@ -102,7 +103,7 @@ export function SummaryBranchLists({
                                                 file.additions !== undefined && file.deletions !== undefined
                                                     ? fileDiffStatLabel(file.additions, file.deletions)
                                                     : file.binary
-                                                      ? m.desktop_conversation_binary()
+                                                      ? binarySizeLabel(file)
                                                       : m.desktop_conversation_line_counts_unavailable(),
                                         })}
                                         icon={<ChangeKindGlyph kind={file.kind} variant="xs" labelled />}
@@ -116,7 +117,7 @@ export function SummaryBranchLists({
                                                 />
                                             ) : (
                                                 <Text variant="xs" color="secondary">
-                                                    {file.binary ? m.desktop_conversation_binary() : '—'}
+                                                    {file.binary ? binarySizeLabel(file) : '—'}
                                                 </Text>
                                             )
                                         }

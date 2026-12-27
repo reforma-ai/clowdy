@@ -360,6 +360,8 @@ export interface GitChangedFile {
     deletions?: number;
     /** Git takes it for a binary file: it has no lines and sends no text. */
     binary?: true;
+    /** File size in bytes (current side, or old side when deleted), when known for a binary file. */
+    size?: number;
     /** Too big to draw (`MAX_GIT_DIFF_LINES` changed lines, or a side over `MAX_GIT_SIDE_BYTES`): it sends no text. */
     tooLarge?: true;
     /**

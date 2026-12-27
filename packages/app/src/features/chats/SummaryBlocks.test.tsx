@@ -1350,7 +1350,7 @@ describe('the rows of the changes group', () => {
         });
         await open();
         expect(text('Changed files')).not.toContain('7.txt');
-        expect(text('Changed files')).toContain('Binary');
+        expect(text('Changed files')).toContain('18 KB');
         const show = [...block('Changed files').querySelectorAll<HTMLElement>('[role="row"]')].find(button =>
             button.textContent?.includes('Show all')
         )!;
