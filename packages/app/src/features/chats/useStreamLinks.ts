@@ -2,6 +2,7 @@ import { useCallback, useMemo } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { pathForCheckout } from '../../stream/toolView';
 import { chatPlace, placePath } from '../sidePanel/currentPlace';
 import { openChat, openRun } from './archiveChat';
 import { chatProvider, startedChatProvider } from './chatProvider';
@@ -42,14 +43,14 @@ export function useStreamLinks(chat?: Chat): ConversationLinks {
         async (path: string, signal?: AbortSignal) => {
             if (!folderId) throw new Error('Image unavailable');
             const ref = { folderId, workspaceId };
-            const resolved = await transport.resolvePath(project.id, ref, path, signal);
+            const resolved = await transport.resolvePath(project.id, ref, pathForCheckout(path, cwd), signal);
             if (resolved.kind !== 'file' || resolved.relative === null) throw new Error('Image unavailable');
             const file = await transport
                 .fileSystem(project.id, ref.folderId, ref.workspaceId)
                 .read(resolved.relative, signal);
             return file.kind === 'binary' ? file.blob : new Blob([file.text]);
         },
-        [transport, project.id, folderId, workspaceId]
+        [transport, project.id, folderId, workspaceId, cwd]
     );
 
     return useMemo(

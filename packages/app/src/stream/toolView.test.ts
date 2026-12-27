@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { classifyTool, describeTool, inputText, mcpArguments, relativeToolPath } from './toolView';
+import { classifyTool, describeTool, inputText, mcpArguments, pathForCheckout, relativeToolPath } from './toolView';
 
 describe('waiting tools', () => {
     it('uses a clock for agent waits and blocking Claude task output', () => {
@@ -58,6 +58,19 @@ describe('file paths in tool activity', () => {
         expect(describeTool('StrReplace', { path: 'a.ts' })).toMatchObject({ icon: 'edit', fileOperation: true });
         expect(describeTool('Read', { title: 'Read b.ts' })).toMatchObject({ target: 'b.ts', fileOperation: true });
         expect(describeTool('apply_patch', { patch: 'patch contents' }).fileOperation).toBeUndefined();
+    });
+});
+
+describe('pathForCheckout', () => {
+    it.each([
+        ['/work/app/src/a.ts', '/work/app', 'src/a.ts'],
+        ['src/a.ts', '/work/app', 'src/a.ts'],
+        ['/work/other/a.ts', '/work/app', '/work/other/a.ts'],
+        ['/work/app/a\\b.ts', '/work/app', '/work/app/a\\b.ts'],
+        ['C:\\work\\app\\src\\a.ts', 'C:\\work\\app', 'src/a.ts'],
+        ['/work/app/a.ts', undefined, '/work/app/a.ts'],
+    ])('asks about %s in %s as %s', (path, checkout, asked) => {
+        expect(pathForCheckout(path, checkout)).toBe(asked);
     });
 });
 
