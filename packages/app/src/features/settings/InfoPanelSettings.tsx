@@ -9,14 +9,6 @@ import { type InfoPanelBlock, infoPanelPreferences } from '../chats/infoPanelPre
 import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
 
 const INFO_BLOCK_META: Record<InfoPanelBlock, { title: string; description: string }> = {
-    workspace: {
-        get title() {
-            return m.desktop_conversation_workspace();
-        },
-        get description() {
-            return m.desktop_settings_info_panel_workspace_description();
-        },
-    },
     changes: {
         get title() {
             return m.desktop_workspace_source_control();

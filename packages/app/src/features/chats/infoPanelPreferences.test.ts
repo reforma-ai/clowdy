@@ -19,7 +19,7 @@ describe('info panel preferences', () => {
     it('normalizes partial or damaged order and visibility records', () => {
         const preferences = new InfoPanelPreferences(
             memory({
-                'clowdy:info-panel-order': JSON.stringify(['agents', 'unknown', 'tasks', 'agents']),
+                'clowdy:info-panel-order': JSON.stringify(['agents', 'workspace', 'unknown', 'tasks', 'agents']),
                 'clowdy:info-panel-visible': JSON.stringify({
                     workspace: false,
                     context: 'nope',
@@ -31,14 +31,12 @@ describe('info panel preferences', () => {
         expect(preferences.order).toEqual([
             'agents',
             'tasks',
-            'workspace',
             'changes',
             'workProgress',
             'lastRun',
             'changedFiles',
             'commands',
         ]);
-        expect(preferences.isShown('workspace')).toBe(false);
         expect(preferences.isShown('commands')).toBe(false);
         expect(preferences.isShown('context')).toBe(true);
         expect(preferences.isShown('tasks')).toBe(true);

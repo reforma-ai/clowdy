@@ -298,7 +298,7 @@ describe('rail navigation', () => {
         expect(container.querySelector('button[aria-label="Close panel"]')).toBeNull();
 
         await changeUi(() => ui().setChatListLayout('simple'));
-        expect(column()?.querySelector('[aria-label="Workspace"] button[aria-haspopup="true"]')).not.toBeNull();
+        expect(column()?.querySelector('[aria-label="Workspace"]')).toBeNull();
         expect(column()?.querySelector('[data-info-header]')).toBeNull();
 
         await changeUi(() => ui().openSidePanelTab('terminal'));
@@ -391,7 +391,7 @@ describe('following the active chat', () => {
         await vi.waitFor(() => {
             expect(column()?.querySelector('[data-summary-content]')).not.toBeNull();
             expect(column()?.textContent).not.toContain('clowdy/ab12cd34');
-            expect(column()?.textContent).toContain('car-rental');
+            expect(column()?.querySelector('button[aria-label="Current branch: main"]')).not.toBeNull();
         });
         await changeUi(() => {
             ui().setDraftWorkspace({ mode: 'existing', path: worktree.path });
@@ -427,7 +427,9 @@ describe('following the active chat', () => {
         await render(<Frame chatId={CHAT_ID} />);
         await settle();
         expect(column()?.querySelector('[data-summary-content]')).not.toBeNull();
-        await vi.waitFor(() => expect(column()?.textContent).toContain('car-rental'));
+        await vi.waitFor(() =>
+            expect(column()?.querySelector('button[aria-label="Current branch: main"]')).not.toBeNull()
+        );
     });
 
     it('follows draft folder changes and new worktree fallback to main checkout', async () => {
@@ -444,10 +446,12 @@ describe('following the active chat', () => {
         });
         await render(<Frame chatId={CHAT_ID} />);
         await settle();
-        await vi.waitFor(() => expect(column()?.textContent).toContain('car-rental'));
+        await vi.waitFor(() =>
+            expect(column()?.querySelector('button[aria-label="Current branch: main"]')).not.toBeNull()
+        );
 
         await changeUi(() => ui().setDraftFolder(FIXTURE_API_FOLDER.id));
-        await vi.waitFor(() => expect(column()?.textContent).toContain('car-rental-api'));
+        await vi.waitFor(() => expect(column()?.textContent).toContain('feature/payments'));
     });
 
     it('does not auto-open Info on New chat when the target daemon is unavailable or the project has no folders', async () => {
