@@ -246,7 +246,7 @@ test('login throttling persists across service instances and rejects oversized i
 test('throttled logins and desktop starts return 429 without naming accounts and purge expired rows', async () => {
     const { store, raw, local, auth } = await fixture();
     const { startBackend } = await import('../src/backend/server');
-    const server = startBackend(store, { web: { respond: () => undefined } });
+    const server = startBackend(store, { trustProxy: true, web: { respond: () => undefined } });
     cleanup.push(() => server.stop(true));
     const origin = `http://127.0.0.1:${server.port}`;
     await auth.setup(
@@ -254,6 +254,7 @@ test('throttled logins and desktop starts return 429 without naming accounts and
         'alice',
         'a long synthetic password'
     );
+    // Several addresses share the work here, so the limits of the account and of the server answer, not the one of an address.
     const post = (path: string, body: unknown, headers: Record<string, string>) =>
         fetch(origin + path, {
             method: 'POST',
@@ -263,7 +264,15 @@ test('throttled logins and desktop starts return 429 without naming accounts and
     const statuses: number[] = [];
     for (const login of ['alice', 'nobody-here'])
         for (let i = 0; i < 10; i++)
-            statuses.push((await post('/auth/login', { login, password: 'an incorrect password' }, { origin })).status);
+            statuses.push(
+                (
+                    await post(
+                        '/auth/login',
+                        { login, password: 'an incorrect password' },
+                        { origin, 'x-forwarded-for': `203.0.113.${i}` }
+                    )
+                ).status
+            );
     for (const offset of [0, 10]) {
         expect(statuses.slice(offset, offset + 8)).toEqual(Array(8).fill(401));
         expect(statuses.slice(offset + 8, offset + 10)).toEqual([429, 429]);
@@ -274,7 +283,11 @@ test('throttled logins and desktop starts return 429 without naming accounts and
     const state = 'b'.repeat(43);
     raw.run('DELETE FROM login_attempts');
     const starts: number[] = [];
-    for (let i = 0; i < 62; i++) starts.push((await post('/auth/desktop/start', { state }, native)).status);
+    for (let i = 0; i < 62; i++)
+        starts.push(
+            (await post('/auth/desktop/start', { state }, { ...native, 'x-forwarded-for': `203.0.113.${i % 10}` }))
+                .status
+        );
     expect(starts.filter(status => status === 200)).toHaveLength(60);
     expect(starts.slice(60)).toEqual([429, 429]);
     expect((raw.query('SELECT count(*) AS n FROM desktop_authorizations').get() as { n: number }).n).toBe(60);

@@ -34,6 +34,10 @@ const clientTrustRecoverySchema = z.strictObject({
 
 const CLIENT_TRUST_RECOVERY_ROUTE = '/v1/client-trust/recovery';
 
+const MAX_INTERACTIVE_SOCKETS = 1024;
+/** One account's part of the sockets, so it cannot keep everyone else out. */
+const MAX_USER_INTERACTIVE_SOCKETS = 32;
+
 const TASK_ROUTE = /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)$/;
 const GITHUB_EXECUTE_ROUTE = /^\/v1\/spaces\/([^/]+)\/github\/execute$/;
 
@@ -272,6 +276,7 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
     };
 
     let interactiveCount = 0;
+    const interactiveByUser = new Map<string, number>();
     const interactiveSockets = new Set<ServerWebSocket<WorkerSocketData>>();
     const pendingInteractive = new Map<InteractiveSession, (socket: ServerWebSocket<WorkerSocketData>) => void>();
 
@@ -282,6 +287,8 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
         pendingInteractive.delete(session);
         interactiveSockets.add(socket);
         interactiveCount++;
+        const userId = socket.data.interactiveUserId!;
+        interactiveByUser.set(userId, (interactiveByUser.get(userId) ?? 0) + 1);
         session.open();
     };
 
@@ -290,6 +297,10 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
         if (!session) return;
         interactiveSockets.delete(socket);
         interactiveCount--;
+        const userId = socket.data.interactiveUserId!;
+        const left = (interactiveByUser.get(userId) ?? 1) - 1;
+        if (left > 0) interactiveByUser.set(userId, left);
+        else interactiveByUser.delete(userId);
         session.closedBySocket();
     };
 
@@ -309,8 +320,12 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
     ): Response | undefined => {
         if (actor.kind !== 'client') throw new BackendError('forbidden');
         if (!isWsUpgrade || !offeredProtocols.includes(INTERACTIVE_SUBPROTOCOL)) throw new BackendError('invalid');
-        if (interactiveCount >= 64) return Response.json({ error: 'busy' }, { status: 503 });
-        const data: WorkerSocketData = { machineId: '', ready: false };
+        if (
+            interactiveCount >= MAX_INTERACTIVE_SOCKETS ||
+            (interactiveByUser.get(actor.userId) ?? 0) >= MAX_USER_INTERACTIVE_SOCKETS
+        )
+            return Response.json({ error: 'busy' }, { status: 503 });
+        const data: WorkerSocketData = { machineId: '', ready: false, interactiveUserId: actor.userId };
         // Bound to the upgraded socket below; no client headers or worker execution identity are accepted.
         let native: ServerWebSocket<WorkerSocketData>;
         data.interactive = new InteractiveSession(

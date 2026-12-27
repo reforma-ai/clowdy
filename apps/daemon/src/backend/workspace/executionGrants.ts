@@ -17,6 +17,9 @@ import { isRequestId } from './wire';
 import type { BackendTransaction } from '../database';
 import type { BackendMachines } from '../machines';
 
+/** Grants of one account over all its machines, well below `MAX_EXECUTION_GRANTS_TOTAL`. */
+const MAX_EXECUTION_GRANTS_PER_USER = 64;
+
 /** Snapshot of an already-authorized live tunnel request from which an owner execution grant may be minted. */
 export interface LiveRequestAuthority {
     readonly policy: BackendMachines;
@@ -39,6 +42,7 @@ export interface ExecutionGrantManagerOptions {
     maxTotal?: number;
     maxPerPeer?: number;
     maxPerActor?: number;
+    maxPerUser?: number;
     now?: () => number;
 }
 
@@ -72,6 +76,7 @@ export class BackendExecutionGrantManager {
     private readonly maxTotal: number;
     private readonly maxPerPeer: number;
     private readonly maxPerActor: number;
+    private readonly maxPerUser: number;
     private readonly now: () => number;
     private readonly customNow?: () => number;
 
@@ -85,6 +90,7 @@ export class BackendExecutionGrantManager {
         this.maxTotal = options.maxTotal ?? MAX_EXECUTION_GRANTS_TOTAL;
         this.maxPerPeer = options.maxPerPeer ?? MAX_EXECUTION_GRANTS_PER_PEER;
         this.maxPerActor = options.maxPerActor ?? MAX_EXECUTION_GRANTS_PER_ACTOR;
+        this.maxPerUser = options.maxPerUser ?? MAX_EXECUTION_GRANTS_PER_USER;
         this.customNow = options.now;
         this.now = options.now ?? (() => Date.now());
     }
@@ -117,11 +123,14 @@ export class BackendExecutionGrantManager {
         if (this.grants.size >= this.maxTotal) return false;
         let onPeer = 0;
         let forActor = 0;
+        let forUser = 0;
         for (const grant of this.grants.values()) {
             if (grant.peer === peer) onPeer++;
-            if (grant.machineId === machineId && grant.userId === userId) forActor++;
+            if (grant.userId !== userId) continue;
+            forUser++;
+            if (grant.machineId === machineId) forActor++;
         }
-        return onPeer < this.maxPerPeer && forActor < this.maxPerActor;
+        return onPeer < this.maxPerPeer && forActor < this.maxPerActor && forUser < this.maxPerUser;
     }
 
     private async validateInTx(

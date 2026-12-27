@@ -4,6 +4,7 @@ import { isGitHubComRemote, parseRemote } from '../../../git/githubRemote';
 import { BackendError } from '../../errors';
 import { validRemoteBranchName } from '../../githubChannel';
 import { createTeamPullRequest } from '../../githubOperations';
+import { BackendMachines } from '../../machines';
 import { parseJson, printableIdSchema, readParsedJson } from '../validation';
 
 import type { BackendPrincipal } from '@clowdy/protocol';
@@ -54,6 +55,7 @@ export async function executeSpaceGitHub(
 ): Promise<{ ok: true }> {
     const { store, github, githubIssuer, tasks, hub } = services;
     if (!githubIssuer) throw new BackendError('forbidden');
+    const machines = new BackendMachines(store);
     const parsed = parseJson(rawBody, executeGitHubSchema);
     const { pullRequest, chatId, folderId, ...selection } = parsed;
     const validateTarget = async (tx: BackendTransaction) => {
@@ -65,6 +67,8 @@ export async function executeSpaceGitHub(
         );
         if (!native || native.ownerUserId !== actor.userId) throw new BackendError('not_found');
         if (native.machineId !== selection.machineId) throw new BackendError('forbidden');
+        // Git runs on the machine, so the client needs the approval that every other remote access to it needs.
+        await machines.authorizeWorkspace(tx, actor, selection.machineId, await store.credentialId(tx, bearer));
         const folder = (await tasks.folders(tx, actor, spaceId)).find(folder => folder.id === folderId);
         const remote = folder?.git?.url;
         const repository = remote && isGitHubComRemote(remote) && parseRemote(remote);

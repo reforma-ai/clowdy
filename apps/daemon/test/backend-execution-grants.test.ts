@@ -352,6 +352,114 @@ describe('Cloud worker execution grant authority (CLO-1031)', () => {
         await expect(grant2.verify()).rejects.toThrow();
     });
 
+    // Break: count the limits of an account per machine only, so many machines take the whole relay.
+    test('one account shares its tunnel requests and execution grants over all its machines', async () => {
+        const store = await BackendStore.openSqlite(tempDir('eg-user-limit-'));
+        cleanup.push(() => store.close());
+        const { admin, client, user, team } = (await store.db.write(tx => store.bootstrap(tx)))!;
+        const machines = new BackendMachines(store);
+        const tunnel = new BackendDaemonTunnel(store, machines);
+        cleanup.push(() => tunnel.stop());
+        const enroll = async (account: { principal: typeof client.principal; token: string }, userId: string) => {
+            const space = await store.db.write(tx => store.createSpace(tx, account.principal, team.id, 'Main'));
+            const hosts: RawPeerHarness[] = [];
+            for (let i = 0; i < 9; i++) {
+                const paired = await store.db.write(async tx =>
+                    machines.pair(tx, {
+                        code: (await machines.createPairing(tx, account.principal)).code,
+                        machineKey: crypto.randomUUID(),
+                        name: `Machine ${i}`,
+                        platform: 'linux',
+                        arch: 'x64',
+                    })
+                );
+                await store.db.write(async tx => {
+                    await machines.update(
+                        tx,
+                        account.principal,
+                        paired.machine.id,
+                        { controllerRequired: true },
+                        false
+                    );
+                    if (i > 0) return;
+                    const trust = new BackendClientTrust(store);
+                    const credentialId = await store.credentialId(tx, account.token);
+                    const request = await trust.request(tx, userId, credentialId, { name: 'Client' });
+                    const code = await trust.physicalCode(tx, paired.credential.token, request.id);
+                    expect(await trust.confirm(tx, userId, credentialId, request.id, code.code)).toBe(true);
+                });
+                const host = makeFakePeer(paired.machine.id, paired.credential.token);
+                tunnel.open(host.peer);
+                tunnel.message(
+                    host.peer,
+                    JSON.stringify({
+                        type: 'ready',
+                        backendId: store.backendId,
+                        machineId: paired.machine.id,
+                        operations: BACKEND_WORKSPACE_LIVE_OPERATIONS,
+                        workspaceRevision: WORKSPACE_CONTRACT_REVISION,
+                        executionGrantVersion: WORKSPACE_EXECUTION_GRANT_VERSION,
+                    })
+                );
+                await waitFor(() => host.peer.data.ready, 'peer ready');
+                hosts.push(host);
+            }
+            const ask = (host: RawPeerHarness) =>
+                tunnel.request(
+                    account.token,
+                    host.peer.data.machineId,
+                    new Request('http://127.0.0.1/v1/health'),
+                    'health',
+                    '',
+                    () => undefined
+                );
+            const acquire = async (host: RawPeerHarness) => {
+                const id = crypto.randomUUID();
+                tunnel.message(
+                    host.peer,
+                    JSON.stringify({
+                        type: 'grant-acquire',
+                        id,
+                        requestId: host.sent.find(message => message.type === 'request')!.id,
+                        spaceId: space.id,
+                        backendId: store.backendId,
+                        machineId: host.peer.data.machineId,
+                    })
+                );
+                await waitFor(() => host.sent.some(message => message.id === id), 'acquire result');
+                return host.sent.find(message => message.id === id)!;
+            };
+            return { hosts, ask, acquire };
+        };
+        const first = await enroll(client, user.id);
+        for (const host of first.hosts.slice(0, 8))
+            for (let i = 0; i < 16; i++) void first.ask(host).catch(() => undefined);
+        await waitFor(
+            () => first.hosts.slice(0, 8).every(h => h.sent.filter(m => m.type === 'request').length === 16),
+            'requests reached the machines'
+        );
+        await expect(first.ask(first.hosts[8]!)).rejects.toThrow('Too many tunnel requests');
+        for (const host of first.hosts.slice(0, 4)) {
+            const grants = await Promise.all(Array.from({ length: 16 }, () => first.acquire(host)));
+            expect(grants.every(grant => grant.ok === true)).toBe(true);
+        }
+        expect(await first.acquire(first.hosts[4]!)).toMatchObject({ ok: false, reason: 'limit_exceeded' });
+
+        // Another account keeps its own part.
+        const other = await store.db.write(async tx => {
+            const created = await store.createUser(tx, admin.principal, 'Other');
+            await store.setMembership(tx, admin.principal, team.id, created.user.id, 'admin');
+            return created;
+        });
+        const second = await enroll(
+            { principal: other.credential.principal as typeof client.principal, token: other.credential.token },
+            other.user.id
+        );
+        void second.ask(second.hosts[0]!).catch(() => undefined);
+        await waitFor(() => second.hosts[0]!.sent.some(m => m.type === 'request'), 'request of the other account');
+        expect(await second.acquire(second.hosts[0]!)).toMatchObject({ ok: true });
+    });
+
     test('enforces peer replacement, cross-peer denial, TTL expiry, bounded quotas, and legacy mixed-version negotiation', async () => {
         const dir = tempDir('eg-direct-tunnel-');
         const store = await BackendStore.openSqlite(dir);

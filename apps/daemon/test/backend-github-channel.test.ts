@@ -140,6 +140,7 @@ test('real authenticated worker socket executes without durable credential envel
     const { join } = await import('node:path');
     const { BackendStore } = await import('../src/backend/store');
     const { BackendGitHub } = await import('../src/backend/github');
+    const { BackendClientTrust } = await import('../src/backend/clientTrust');
     const { BackendMachines } = await import('../src/backend/machines');
     const { startBackend } = await import('../src/backend/server');
     const { BackendTasks } = await import('../src/backend/tasks');
@@ -239,22 +240,22 @@ test('real authenticated worker socket executes without durable credential envel
             if (Date.now() > deadline) throw new Error('No worker connection');
             await Bun.sleep(5);
         }
-        const response = await fetch(`http://127.0.0.1:${server.port}/v1/spaces/${space.id}/github/execute`, {
-            method: 'POST',
-            headers: {
-                authorization: `Bearer ${b.client.token}`,
-                'x-clowdy-backend-protocol': '1',
-                'content-type': 'application/json',
-            },
-            body: JSON.stringify({
-                identity: 'team',
-                repository: 'org/repo',
-                machineId: paired.machine.id,
-                operation: 'push',
-                chatId: 'chat',
-                folderId: folder.id,
-            }),
+        // A signed-in client the owner has not approved for remote access runs nothing on the machine.
+        expect((await invoke(b.client.token, operation)).status).toBe(403);
+        expect(ran).toBe(0);
+        await store.db.write(tx =>
+            machines.update(tx, b.client.principal, paired.machine.id, { controllerRequired: true }, false)
+        );
+        expect((await invoke(b.client.token, operation)).status).toBe(403);
+        expect(ran).toBe(0);
+        await store.db.write(async tx => {
+            const trust = new BackendClientTrust(store);
+            const credentialId = await store.credentialId(tx, b.client.token);
+            const request = await trust.request(tx, b.user.id, credentialId, { name: 'Client' });
+            const code = await trust.physicalCode(tx, local.membership(store.backendId)!.token, request.id);
+            expect(await trust.confirm(tx, b.user.id, credentialId, request.id, code.code)).toBe(true);
         });
+        const response = await invoke(b.client.token, operation);
         expect(response.status).toBe(200);
         expect(await response.json()).toEqual({ ok: true });
         expect(ran).toBe(1);
