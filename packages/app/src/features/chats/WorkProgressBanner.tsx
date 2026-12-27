@@ -11,7 +11,6 @@ import {
     RUN_STATUS_VIEW,
     WORK_PLAN_STATUS_VIEW,
     WorkProgressPill,
-    WorkProgressTooltip,
     workPlanProgress,
     workProgressLabel,
 } from '../../shared';
@@ -40,29 +39,10 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
             : RUN_STATUS_VIEW[shown].label;
     const pillLabel = workProgressLabel(statusLabel, progress, active);
 
-    const pill = <WorkProgressPill completed={completed} total={total} tone={tone} live={shown === 'running'} />;
-
-    const indicator = isPopover ? (
-        <span className={styles.workProgressStatic} role="img" aria-label={pillLabel}>
-            {pill}
+    const indicator = (
+        <span className={styles.workProgressBadge} role="img" aria-label={pillLabel}>
+            <WorkProgressPill completed={completed} total={total} tone={tone} dot={false} />
         </span>
-    ) : (
-        <WorkProgressTooltip
-            label={pillLabel}
-            plan={expanded ? undefined : plan}
-            status={!active ? { label: statusLabel, tone } : undefined}
-            placement="top"
-            nonInteractiveTrigger
-        >
-            <span
-                className={styles.workProgressAction}
-                role="img"
-                aria-label={pillLabel}
-                onClick={() => setExpanded(value => !value)}
-            >
-                {pill}
-            </span>
-        </WorkProgressTooltip>
     );
 
     const list = (
@@ -135,7 +115,7 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
                 {({ state }) => (
                     <>
                         <CollapsibleTrigger asChild>
-                            <ComposerBannerHeader expanded={state.isExpanded} action={indicator}>
+                            <ComposerBannerHeader expanded={state.isExpanded} summary={indicator}>
                                 {(active && currentStep) || summary}
                             </ComposerBannerHeader>
                         </CollapsibleTrigger>

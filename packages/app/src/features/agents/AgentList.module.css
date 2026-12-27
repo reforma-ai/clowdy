@@ -71,7 +71,7 @@
 }
 
 .actionControls {
-    gap: var(--spacing-xs);
+    gap: var(--spacing-xxs);
 }
 
 .rowAction {
@@ -148,7 +148,7 @@
     }
 
     & .chatActions:has(.archiveStatus, .pullRequests) .rowAction:not(.archiveAction) {
-        inset-inline-end: calc(100% + var(--spacing-24) + 2 * var(--spacing-xs));
+        inset-inline-end: calc(100% + var(--spacing-24) + var(--spacing-xs) + var(--spacing-xxs));
     }
 }
 

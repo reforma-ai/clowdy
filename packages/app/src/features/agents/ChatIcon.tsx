@@ -100,12 +100,7 @@ export function ChatStatus({
     const label = progress ? workProgressLabel(baseLabel, progress, preferCurrentStep) : baseLabel;
 
     return (
-        <WorkProgressTooltip
-            label={label}
-            plan={progress ? run?.workPlan : undefined}
-            status={progress && !preferCurrentStep ? { label: baseLabel, tone: borderTone } : undefined}
-            placement="right"
-        >
+        <WorkProgressTooltip label={label} plan={progress ? run?.workPlan : undefined} placement="right">
             <span className={className} role="img" aria-label={label} tabIndex={-1}>
                 {progress ? (
                     <WorkProgressPill
