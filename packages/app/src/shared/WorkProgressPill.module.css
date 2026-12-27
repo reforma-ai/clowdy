@@ -15,7 +15,8 @@
     border-radius: var(--radius-full);
     background: var(--color-secondary-muted-light);
     color: var(--color-secondary-muted-text);
-    font-size: var(--text-xs);
+    font-size: var(--spacing-10);
+    font-weight: 500;
     white-space: nowrap;
     transition: --work-progress var(--transition-duration-fast) ease-out;
 }
@@ -50,6 +51,8 @@
 
 .count {
     line-height: 1;
+    text-box-trim: trim-both;
+    text-box-edge: cap alphabetic;
 }
 
 .ring[data-tone='success'] {
