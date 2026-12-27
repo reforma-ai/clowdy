@@ -425,7 +425,7 @@ export class HostedBrowser {
         preview.attaching++;
         try {
             const tab = await preview.tab;
-            signal.throwIfAborted();
+            this.#assertCurrent(preview, signal);
             if (this.#sessions.get(key) !== preview) throw unavailable('The browser preview has closed');
             const stream = await tab.stream(
                 signal,

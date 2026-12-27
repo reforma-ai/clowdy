@@ -89,6 +89,8 @@ export class HostedTab {
     readonly #input: BrowserInputHost;
     #pointerDocument = 0;
     #pointerAdmission = 0;
+    /** The viewer sent a press and no release yet, also when the page has lost the button since. */
+    #holding = false;
     readonly #pointer: HostedPointer;
     #viewport: BrowserViewport | null = null;
     #autoSize = { ...HOSTED_BROWSER_AUTO_SIZE };
@@ -458,9 +460,12 @@ export class HostedTab {
     async #control(request: HostedBrowserControl, revision: number | undefined, admit: () => void): Promise<void> {
         if (request.action === 'pointer' && request.phase === 'cancel') {
             admit();
+            this.#holding = false;
             await this.#cancelPointer();
             return;
         }
+        if (request.action === 'pointer' && request.phase !== 'move') this.#holding = request.phase === 'down';
+        const hover = request.action === 'pointer' && request.phase === 'move' && !this.#holding;
         const pointerAdmission = this.#pointerAdmission;
         if (this.#waiting >= MAX_WAITING_CONTROLS) throw conflict('The browser page is not keeping up with input');
         this.#waiting++;
@@ -479,8 +484,10 @@ export class HostedTab {
             });
         } catch (error) {
             // Nothing was meant by a move with no button down. Refusing it would cost the user the typing sent after it.
-            const hover = request.action === 'pointer' && request.phase === 'move' && !this.#pointer.pressed;
-            if (!hover || !(error instanceof CommandError) || error.code !== 'conflict') throw error;
+            if (hover && error instanceof CommandError && error.code === 'conflict') return;
+            // The viewer lets go of the button when it hears of a refusal, without sending a release.
+            this.#holding = false;
+            throw error;
         } finally {
             this.#waiting--;
         }

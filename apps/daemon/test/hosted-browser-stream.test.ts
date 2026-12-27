@@ -296,6 +296,10 @@ test.skipIf(!isLinux)('a hover that an ad outran is dropped, and what is typed a
         expect(fake.count('Input.insertText')).toBe(1);
         // A press is meant for what was under it.
         expect(await during({ ...pointer, phase: 'down', button: 'left' })).toBe('conflict');
+        // A drag that lost its button has to be heard of, or the page would see the rest of it as a hover.
+        await stream.control({ ...pointer, phase: 'down', button: 'left' }, first.revision);
+        expect(await during({ ...pointer, phase: 'move' })).toBe('conflict');
+        expect(await during({ ...pointer, phase: 'move' })).toBe('ok');
     } finally {
         await stop();
     }
