@@ -29,6 +29,7 @@ import { ViewportButton } from './BrowserViewport';
 import { BrowserWelcome } from './BrowserWelcome';
 import { BrowserWorkingChip } from './BrowserWorkingChip';
 import { watchBrowserBounds } from './browserBounds';
+import { browserHistory, useRecentPages } from './browserHistory';
 import { shouldOfferBrowserImport } from './browserImportOffer';
 import { browserPreviewRoute } from './browserPreviewRoute';
 import { canClearBrowsingData, openClearBrowsingData } from './ClearBrowsingDataDialog';
@@ -70,6 +71,10 @@ export default function BrowserTab({ device }: { device?: DeviceTabs }) {
     const projectUi = useProjectUi();
     const bridge: PanelBrowser | undefined = device?.browser ?? window.desktop?.browser;
     const isDevice = device !== undefined;
+    const historyOwner = device ? transport : bridge;
+    const historySpace = device?.projectId ?? projectUi.projectId;
+    const history = historyOwner && historySpace ? browserHistory(historyOwner, `native:${historySpace}`) : undefined;
+    const recent = useRecentPages(history);
     const [state, setState] = useState<BrowserState>(empty);
     const [initialized, setInitialized] = useState(false);
     const [welcomeOpen, setWelcomeOpen] = useState(() => !!bridge && !device && shouldOfferBrowserImport());
@@ -203,6 +208,15 @@ export default function BrowserTab({ device }: { device?: DeviceTabs }) {
             ?.command(command)
             .catch(() => toast.error({ message: m.desktop_connections_couldn_t_update_the_browser() }));
     };
+    const openPage = (url: string) => {
+        if (drafting) {
+            void bridge
+                ?.command({ type: 'new', url })
+                .then(() => setDraft(null))
+                .catch(() => toast.error({ message: m.desktop_connections_couldn_t_open_a_browser_tab() }));
+        } else send({ type: 'navigate', url });
+        addressInput.current?.blur();
+    };
 
     useEffect(() => {
         if (!bridge) return;
@@ -212,6 +226,7 @@ export default function BrowserTab({ device }: { device?: DeviceTabs }) {
             setState(next);
             // Icons are kept by address, and localhost of a device is another site.
             if (!isDevice) siteIcons.rememberTabs(next.tabs);
+            if (history && (next.space === undefined || next.space === historySpace)) history.recordSelectedTab(next);
             if (next.sessionRestoreAvailable === false && !warnedAboutRestore.current) {
                 warnedAboutRestore.current = true;
                 toast.error({ message: m.desktop_connections_browser_tabs_couldn_t_be_saved_or_restored() });
@@ -239,7 +254,7 @@ export default function BrowserTab({ device }: { device?: DeviceTabs }) {
             offNewTab?.();
             void bridge.command({ type: 'bounds', bounds: null }).catch(() => undefined);
         };
-    }, [bridge, isDevice]);
+    }, [bridge, isDevice, history, historySpace]);
     // Closing the last tab shuts the panel, as closing the last file does in Files. Opening the panel again starts with a new tab. A browser that had no tabs when it came on show or still has an open new-tab draft is left alone.
     useEffect(() => {
         const previous = seen.current;
@@ -421,20 +436,8 @@ export default function BrowserTab({ device }: { device?: DeviceTabs }) {
                         onBlur={() => setEditing(false)}
                         onSubmit={() => {
                             const url = browserAddress(value);
-                            if (url) {
-                                if (drafting)
-                                    // The tab opens now, and the draft is over even when the tab that is shown again was the one selected before it.
-                                    void bridge
-                                        .command({ type: 'new', url })
-                                        .then(() => setDraft(null))
-                                        .catch(() =>
-                                            toast.error({
-                                                message: m.desktop_connections_couldn_t_open_a_browser_tab(),
-                                            })
-                                        );
-                                else send({ type: 'navigate', url });
-                                addressInput.current?.blur();
-                            } else if (value.trim())
+                            if (url) openPage(url);
+                            else if (value.trim())
                                 toast.error({ message: m.desktop_connections_enter_a_valid_address() });
                         }}
                     >
@@ -564,6 +567,7 @@ export default function BrowserTab({ device }: { device?: DeviceTabs }) {
                         key={drafting ? `draft-${draft?.key ?? 'first'}` : current?.id}
                         mode={drafting ? 'browser-new-tab' : 'navigate'}
                         coversPage={tabCount > 0}
+                        recent={{ pages: recent, open: openPage }}
                         preview={
                             device?.place && {
                                 projectId: device.projectId,

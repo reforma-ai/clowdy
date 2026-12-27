@@ -66,6 +66,8 @@ const controls = (name: string) =>
 const control = (name: string, action: string) =>
     rowOf(name)?.querySelector<HTMLButtonElement>(`[data-action="${action}"]`);
 
+const addShortcut = () => container.querySelector(`button[aria-label="${m.desktop_connections_add_shortcut()}"]`);
+
 const menuItem = (label: string) =>
     [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes(label));
 
@@ -90,7 +92,7 @@ afterEach(() => {
 });
 
 describe('the empty tab card', () => {
-    it('gives each server the controls of its state, under a hint that says what the tab is for', async () => {
+    it('gives each shortcut the controls of its server state', async () => {
         await setup({ states: ['running', 'failed'] });
         await render(<Card />);
         await advance(0);
@@ -111,12 +113,6 @@ describe('the empty tab card', () => {
         expect(rowOf('buzz-api')?.textContent).toContain('localhost:3000');
         expect(rowOf('buzz-api')?.querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('success');
         expect(rowOf('buzz-web')?.querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('danger');
-        // The hint comes first, with nothing about files in it and nothing under the list.
-        expect(container.textContent?.startsWith('Run a server to preview your app, or enter a URL')).toBe(true);
-        expect(container.textContent).not.toContain('launch.json');
-        expect(
-            container.querySelector('section > div')?.lastElementChild?.querySelector('[role="row"]')
-        ).not.toBeNull();
     });
 
     it('opens a server that answers by a press on its row, with no Open button of its own', async () => {
@@ -240,10 +236,9 @@ describe('the empty tab card', () => {
 
         expect(types).toEqual(['server', 'server', 'link', 'link']);
         expect(rowOf('bun-install')).toBeUndefined();
-        expect(container.textContent).not.toContain('Add a server to run or a link to open');
     });
 
-    it('says to add a server or a link when the project lists only commands, and still opens the file from the settings button', async () => {
+    it('offers to add a shortcut when the project lists only commands', async () => {
         await setup({ states: ['stopped', 'stopped', 'stopped'], commands: true });
         const all = (await transport.listServers(FIXTURE_PROJECT_ID, FOLDER)).servers;
 
@@ -255,30 +250,27 @@ describe('the empty tab card', () => {
         await advance(0);
 
         expect(container.querySelector('[role="row"]')).toBeNull();
-        expect(container.textContent).toBe(
-            'Run a server to preview your app, or enter a URLAdd a server to run or a link to open'
-        );
-        expect(container.querySelector('button[aria-label="Edit commands and links"]')).not.toBeNull();
+        expect(addShortcut()).not.toBeNull();
     });
 
-    it('opens the shared Edit menu from the settings button next to the hint', async () => {
+    it('opens the existing launch file from the shortcut menu', async () => {
         await setup({ states: ['stopped', 'stopped'] });
         await render(<Card />);
         await advance(0);
 
-        await press(container.querySelector('[aria-label="Edit commands and links"]'));
+        await press(addShortcut());
         await advance(0);
         await press(menuItem(m.desktop_workspace_commands_open_file()));
 
         expect(vi.mocked(openInFiles).mock.calls.map(call => call[3])).toEqual(['.clowdy/launch.json']);
     });
 
-    it('opens a separate New chat draft when asking the agent from the Browser settings button', async () => {
+    it('opens a separate New chat draft when asking the agent from the shortcut menu', async () => {
         await setup({ states: ['stopped', 'stopped'] });
         await render(<Card />);
         await advance(0);
 
-        await press(container.querySelector('[aria-label="Edit commands and links"]'));
+        await press(addShortcut());
         await advance(0);
         await press(menuItem(m.desktop_workspace_commands_add_link()));
 
@@ -453,22 +445,13 @@ describe('the empty tab card', () => {
         );
     });
 
-    it('says in a card as tall as one row to add a server to a project that lists none, and adds it from the settings button', async () => {
+    it('offers the shortcut menu when the project has no launch entries', async () => {
         await setup({ none: true });
         await render(<Card />);
         await advance(0);
 
         expect(container.querySelector('[role="row"]')).toBeNull();
-        expect(container.querySelector('[aria-label="Edit commands and links"]')).toBeNull();
-        // The same hint as with servers, then the card with what to do in it, and no button of its own: the settings button at the end of the hint's line adds the first server.
-        expect(container.textContent).toBe(
-            'Run a server to preview your app, or enter a URLAdd a server to run or a link to open'
-        );
-        expect([...container.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toEqual([
-            'Add a command or link',
-        ]);
-
-        await press(container.querySelector('button[aria-label="Add a command or link"]'));
+        await press(addShortcut());
         await advance(0);
         await press(menuItem(m.desktop_workspace_commands_open_file()));
 

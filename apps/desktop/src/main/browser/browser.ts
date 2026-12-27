@@ -524,6 +524,7 @@ export class BrowserViews {
     /** The shown space's tabs. */
     state(): BrowserState {
         return {
+            space: this.#space,
             tabs: (this.#space === null ? [] : this.#tabsOf(this.#space)).map((tab): BrowserTabState => {
                 const { id, view, error } = tab;
                 const contents = view.webContents;

@@ -97,6 +97,16 @@ it('focuses the new tab address and returns to the start page when the remote ta
     );
     expect(newTab()).not.toBeNull();
     expect(container.querySelector('input')?.value).toBe('');
+
+    const recent = container.querySelector<HTMLElement>(
+        `[role="grid"][aria-label="${m.desktop_connections_recently_opened()}"] [role="row"]`
+    );
+    await act(async () => recent!.click());
+    expect(request).toHaveBeenLastCalledWith(
+        'prj_site',
+        expect.objectContaining({ action: 'open', url: 'http://localhost:5173/' }),
+        expect.any(AbortSignal)
+    );
 });
 
 it('uses the device tab history and reloads its current page', async () => {

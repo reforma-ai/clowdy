@@ -49,6 +49,8 @@ export interface BrowserTabState {
 export interface BrowserState {
     tabs: BrowserTabState[];
     selectedId: string | null;
+    /** Identifies the Space whose tabs were read, including during a Space switch. */
+    space?: string | null;
     sessionRestoreAvailable?: boolean;
     /** The space on show has a tab the person closed a moment ago that Reopen can bring back. */
     reopenable?: boolean;

@@ -12,9 +12,11 @@ import { useWorkspaceBinding } from '../../stores/WorkspaceBinding';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import { BrowserFavicon } from './BrowserFavicon';
 import { BrowserNavigationButtons } from './BrowserNavigationButtons';
-import { BrowserServersCard } from './BrowserServers';
+import { BrowserRecentPages, BrowserServersCard } from './BrowserServers';
+import startStyles from './BrowserServers.module.css';
 import styles from './BrowserTab.module.css';
 import { ViewportButton } from './BrowserViewport';
+import { browserHistory, useRecentPages } from './browserHistory';
 import { canSetUpHostedBrowser, HostedBrowserSetup } from './HostedBrowserSetup';
 import { onHostedBrowserLink } from './hostedBrowserLinks';
 import { createHostedStreamViewer, retainedHostedSession } from './hostedStreamViewer';
@@ -204,6 +206,8 @@ function HostedBrowserViewer({
     );
     const [draft, setDraft] = useState<string | null>(null);
     const [frame, setFrame] = useState<Frame | null>(null);
+    const history = browserHistory(transport, `hosted:${transport.hostedBrowserGeneration ?? 0}:${projectId}`);
+    const recent = useRecentPages(history);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [browserMissing, setBrowserMissing] = useState(false);
@@ -260,6 +264,7 @@ function HostedBrowserViewer({
 
     useEffect(() => {
         if (!request) return;
+        let visitedUrl: string | undefined;
         const make = streaming
             ? (
                   request: Parameters<typeof createViewer>[0],
@@ -280,6 +285,9 @@ function HostedBrowserViewer({
         const current = make(
             (action, signal) => request.call(transport, projectId, action, signal),
             frame => {
+                const favicon = 'favicon' in frame && typeof frame.favicon === 'string' ? frame.favicon : undefined;
+                history.record({ url: frame.url, title: '', favicon }, visitedUrl !== frame.url);
+                visitedUrl = frame.url;
                 setRequested(frame.url);
                 setFrame(frame);
                 setLoading(false);
@@ -310,7 +318,7 @@ function HostedBrowserViewer({
             if ('detach' in current && typeof current.detach === 'function') current.detach();
             else current.close();
         };
-    }, [projectId, request, transport, uiProjectId, daemonId, open, scope, streaming]);
+    }, [projectId, request, transport, uiProjectId, daemonId, open, scope, streaming, history]);
 
     return (
         <div className={styles.root} data-browser-toast-anchor="">
@@ -384,7 +392,15 @@ function HostedBrowserViewer({
                 {request &&
                     !requested &&
                     (place ? (
-                        <BrowserServersCard coversPage={false} preview={{ projectId, place, open }} />
+                        <BrowserServersCard
+                            coversPage={false}
+                            preview={{ projectId, place, open }}
+                            recent={{ pages: recent, open }}
+                        />
+                    ) : recent.length ? (
+                        <section className={startStyles.overlay} aria-label={m.desktop_connections_new_tab()}>
+                            <BrowserRecentPages pages={recent} open={open} />
+                        </section>
                     ) : (
                         <PanelEmptyState label={m.desktop_connections_enter_a_url_to_preview_your_app()} />
                     ))}
