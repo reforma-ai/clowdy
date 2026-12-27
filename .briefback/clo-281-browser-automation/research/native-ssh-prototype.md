@@ -91,3 +91,18 @@ Keep native routing disabled until the release build enforces the network bounda
 The pinned Chromium build exposes `RTCPeerConnection` without a Blink runtime feature guard on the interface. Electron's Blink feature list therefore cannot disable it as a per-view toggle. [Pinned Chromium interface](https://github.com/chromium/chromium/blob/156.0.8078.75/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.idl#L58-L65) · [Electron web preferences](https://www.electronjs.org/docs/latest/api/structures/web-preferences).
 
 Apple's documented per-app VPN rules apply to managed macOS apps. An app proxy extension also requires a Network Extension entitlement. Those controls concern application sockets. An OS-level approach would need to distinguish the processes that serve routed tabs from the processes that serve ordinary Desktop sessions, then verify separation at that boundary. [Apple per-app routing](https://developer.apple.com/documentation/networkextension/routing-your-vpn-network-traffic#Route-network-traffic-to-and-from-specific-apps) · [Apple app proxy provider](https://developer.apple.com/documentation/networkextension/neappproxyprovider).
+
+## WebRTC DNS release check
+
+```sh
+clowdy with-lock tests -- env CLOWDY_CHECK_BROWSER_DNS_PREFETCH=1 CLOWDY_CHECK_BROWSER_WEBRTC_DNS=1 bash .briefback/clo-281-browser-automation/research/native-ssh-fixture/run.sh
+```
+
+CLO-982 ran this check at `748c7200d` with the updated `electron.cjs` fixture on macOS 27.3 arm64, Electron 45.2.1 and Docker Engine 29.10.2. The controlled egress listener saw peer A's Docker bridge address. The 15 preceding checks passed, and the same command with only the prefetch flag exited 0. The full command exited 1 because both the direct control and the tab on peer B logged Desktop Chromium DNS transactions for separate reserved fixture names. Peer B's tab had Electron's `disable_non_proxied_udp` policy enabled before navigation. NetLog records resolver activity and does not measure packets or the device's public IP. Stock Electron should fail this opt-in check until isolation is in place.
+
+Two experiments used scratch profiles and the same stock Electron build:
+
+- Startup host resolver mapping suppressed the tagged lookups for both the routed tab and the ordinary local control while the tunneled navigation and egress checks passed. Chromium reads these mappings from the process command line. A global mapping would also affect local tabs, so it cannot supply isolated routing per profile. [Chromium resolver configuration](https://github.com/chromium/chromium/blob/156.0.8078.75/services/network/network_context.cc#L2980-L2998).
+- A separate Electron process inside `sandbox-exec` with only one outbound loopback port allowed could not start its Chromium network and GPU services. Electron exited via `SIGTRAP` after the child sandbox initialization failed with `Operation not permitted`. The same program without the outer sandbox passed through both the loopback proxy and the direct control listener. The experiment kept Chromium's sandbox enabled.
+
+The native product tab still uses Desktop networking. A possible upstream change is a per-session Electron option that disables peer networking in the selected browser context, including the P2P socket manager and mDNS responder. Validate it in the released runtime with new frames, new tabs, service workers and an ordinary local control. Verify all other required network channels before enabling device routing. The device-hosted mode can proceed with a separate browser runtime and keeps its own acceptance checks.
