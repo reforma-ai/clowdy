@@ -97,13 +97,21 @@ class SpacePlacements {
         this.settled.set(key, wanted);
         this.states.set(key, { status: 'placing' });
         try {
-            const { projectId } = await this.root.placeSpaceFolders(request);
+            const { projectId } = await this.root.placeSpaceFolders(
+                request,
+                this.root.daemonIdForTransport(this.root.transport)!
+            );
             if (projectId) await projectsInfoOf(this.root.transport).refreshProject(projectId, { coalesce: false });
             if (this.settled.get(key) === wanted) runInAction(() => this.states.delete(key));
         } catch (error) {
             if (this.settled.get(key) !== wanted) return;
             this.settled.delete(key);
-            runInAction(() => this.states.set(key, { status: 'failed', error: placementFailure(this.root, error) }));
+            runInAction(() =>
+                this.states.set(key, {
+                    status: 'failed',
+                    error: placementFailure(this.root, error, this.root.daemonIdForTransport(this.root.transport)!),
+                })
+            );
         }
     }
 

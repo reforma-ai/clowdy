@@ -24,6 +24,7 @@ import { CLOUD_IN, mockBackends, ok, refused } from '../backends/testing';
 import { projectsInfoOf } from '../openWith/projectsInfoStore';
 import { press } from '../remote/testing';
 import { SpaceFoldersEditor } from '../settings/projects/SpaceFoldersEditor';
+import { SpaceFolderSetup } from './SpaceFolderSetup';
 import { placementFailure } from './SpaceFolders';
 import { SpaceClones } from './spaceClones';
 
@@ -833,3 +834,21 @@ it('moves a folder to an alias through the real daemon and shows one canonical p
         }
     }
 }, 30_000);
+
+it('stops setup when this computer is no longer connected in the registry', async () => {
+    const { transport, connection } = await open();
+    const setup = new SpaceFolderSetup(
+        root,
+        connection,
+        connection.backendId!,
+        's1',
+        'Opened Space',
+        undefined,
+        root.daemons.primaryId,
+        transport
+    );
+    expect(setup.isCurrent()).toBe(true);
+    root.daemons.entryOf(root.daemons.primaryId)!.status = 'offline';
+    expect(setup.isCurrent()).toBe(false);
+    setup.dispose();
+});

@@ -77,9 +77,9 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
         1,
         'The Browser tab shows a page this computer opens, or one that is open on the other device.',
     ],
-    'features/spaceFolders/SpaceFolderSetup.ts': [6, 'This computer is paired with the account by its own daemon.'],
+    'features/spaceFolders/SpaceFolderSetup.ts': [3, 'This computer is paired with the account by its own daemon.'],
     'features/spaceFolders/SpaceFolders.tsx': [
-        3,
+        2,
         'Folders are placed at start on this computer only. Another device is named in the error.',
     ],
     'features/spaceFolders/spacePlacement.tsx': [2, 'Folders are placed at start on this computer only.'],

@@ -86,7 +86,7 @@ export function folderPicker(setup: SpaceFolderSetup, picked: (path: string) => 
 }
 
 /** Why the folders of a Space could not get their places on a device. */
-export function placementFailure(root: RootStore, error: unknown, daemonId = root.daemons.primaryId): string {
+export function placementFailure(root: RootStore, error: unknown, daemonId: string): string {
     if (daemonId !== root.daemons.primaryId && error instanceof TransportError) {
         const device = root.daemonLabel(daemonId);
         if (isUnknownRequest(error)) return m.desktop_space_folders_update_device({ device });
