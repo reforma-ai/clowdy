@@ -96,13 +96,14 @@ export function ChatStatus({
                 ? m.desktop_conversation_unsent_draft()
                 : 'A thread is waiting for you';
     const preferCurrentStep = tone === 'success' && !showAgents;
+    const borderTone = ownStatus === 'succeeded' ? 'success' : tone;
     const label = progress ? workProgressLabel(baseLabel, progress, preferCurrentStep) : baseLabel;
 
     return (
         <WorkProgressTooltip
             label={label}
             plan={progress ? run?.workPlan : undefined}
-            status={progress && !preferCurrentStep ? { label: baseLabel, tone } : undefined}
+            status={progress && !preferCurrentStep ? { label: baseLabel, tone: borderTone } : undefined}
             placement="right"
         >
             <span className={className} role="img" aria-label={label} tabIndex={-1}>
@@ -111,6 +112,7 @@ export function ChatStatus({
                         completed={progress.completed}
                         total={progress.total}
                         tone={tone}
+                        borderTone={borderTone}
                         live={ownStatus === 'running'}
                         ring={showAgents}
                     />
