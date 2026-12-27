@@ -2,7 +2,8 @@ const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const { randomUUID, X509Certificate } = require('node:crypto');
 const { lookup } = require('node:dns/promises');
-const { readFileSync } = require('node:fs');
+const { EventEmitter, once } = require('node:events');
+const { readFileSync, writeFileSync } = require('node:fs');
 const { createServer: createHttpServer, request } = require('node:http');
 const path = require('node:path');
 const { app, BrowserWindow, session } = require('electron');
@@ -11,7 +12,9 @@ const root = process.env.CLO932_DIR;
 assert(root && path.isAbsolute(root));
 const { BrowserViews, disableSpeculativeDns, installBrowserPermissions } = require(path.join(root, 'views.cjs'));
 const { BrowserAgent } = require(path.join(root, 'agent.cjs'));
-const { openSshBrowserProxy } = require(path.join(root, 'proxy.cjs'));
+const { RemoteConnection, KnownHosts, nodeSshRunner, sshPaths, getLoopback, freeLoopbackPort, holdLoopbackPort } =
+    require(path.join(root, 'connection.cjs'));
+const connections = [];
 const name = process.env.CLO932_NAME;
 const port = Number(process.env.CLO932_HTTP);
 const tlsPort = Number(process.env.CLO932_TLS);
@@ -48,9 +51,56 @@ async function makeViews(partition) {
     return views;
 }
 
+function newConnection(label, afterDiscovery) {
+    const config = path.join(root, `ssh-${label}.conf`);
+    const ssh = nodeSshRunner();
+    const known = new KnownHosts(path.join(root, 'known_hosts'));
+    const args = ['-F', config, '-o', 'IdentitiesOnly=yes', '-o', 'IdentityAgent=none'];
+    const lifecycle = new EventEmitter();
+    let carrier;
+    const connection = new RemoteConnection({
+        id: `env_fixture_${label}`,
+        name: `Peer ${label}`,
+        host: `fixture-${label}`,
+        dataDir: '/tmp/clowdy-fixture-daemon',
+    }, {
+        runner: {
+            async run(program, options, control) {
+                const result = await ssh.run(program, program === 'ssh' ? [...args, ...options] : options, control);
+                if (result.code === 0 && program === 'ssh' && control.input !== undefined) afterDiscovery?.();
+                return result;
+            },
+            start: options => (carrier = ssh.start([...args, ...options])),
+        },
+        paths: sshPaths(known.file, process.platform, root),
+        known,
+        get: (port, route, options) => {
+            assert(options.socketPath, 'browser carrier must verify the daemon through a private socket');
+            return getLoopback(port, route, options);
+        },
+        freePort: freeLoopbackPort,
+        hold: holdLoopbackPort,
+        browserEgress: true,
+        now: Date.now,
+        timings: { backoffMinMs: 300, backoffMaxMs: 1200 },
+        log: () => {},
+    }, {
+        status: status => lifecycle.emit(status.state),
+        address: () => {},
+    });
+    connections.push(connection);
+    return { connection, lifecycle, disconnectCarrier: () => carrier.kill() };
+}
+
 async function remoteSession(label) {
+    const route = newConnection(label);
+    const { connection } = route;
+    assert.equal(connection.openBrowserProxy(), undefined);
+    const state = await connection.start();
+    assert.equal(state.state, 'connected', `fixture peer ${label} did not bind: ${JSON.stringify(state)}`);
     const lifetime = new AbortController();
-    const proxy = await openSshBrowserProxy(path.join(root, `socks-${label}`), lifetime.signal);
+    const proxy = await connection.openBrowserProxy(lifetime.signal);
+    assert(proxy, 'the verified daemon connection should own a browser proxy');
     const partition = session.fromPartition(`persist:fixture-peer-${label}`);
     app.on('login', (event, contents, _details, auth, callback) => {
         if (contents && contents.session !== partition) return;
@@ -68,7 +118,46 @@ async function remoteSession(label) {
     await partition.closeAllConnections();
     const expected = `PROXY 127.0.0.1:${proxy.port}`;
     assert.deepEqual(await Promise.all([partition.resolveProxy(page), partition.resolveProxy('https://browser-route.invalid/')]), [expected, expected]);
-    return { partition, lifetime, proxy };
+    return { ...route, partition, lifetime, proxy };
+}
+
+async function checkDiscoveryRetarget(aConfig, originalAConfig, bConfig) {
+    const bPort = bConfig.match(/^\s*Port (\d+)$/m)?.[1];
+    assert(bPort, 'expected the second SSH peer port');
+    const { connection } = newConnection('a', () => {
+        // Route to B despite the explicit account and port. B is also in the shared fixture trust file.
+        writeFileSync(aConfig, `${originalAConfig}\n    ProxyCommand /usr/bin/nc 127.0.0.1 ${bPort}\n`);
+    });
+    try {
+        const state = await connection.start();
+        assert.equal(state.state, 'failed', JSON.stringify(state));
+        assert.equal(state.failure, 'host-key-changed', JSON.stringify(state));
+        assert.equal(connection.openBrowserProxy(), undefined);
+        console.log('PASS an already trusted second peer cannot replace the pinned peer between discovery and carrier startup');
+    } finally {
+        writeFileSync(aConfig, originalAConfig);
+        await connection.stop();
+    }
+}
+
+async function checkRevokedPeer(aConfig) {
+    const peerPort = aConfig.match(/^\s*Port (\d+)$/m)?.[1];
+    const file = path.join(root, 'known_hosts');
+    const original = readFileSync(file, 'utf8');
+    const entry = original.split('\n').find(line => line.startsWith(`[127.0.0.1]:${peerPort} `));
+    assert(entry, 'expected the trusted key for peer A');
+    const { connection } = newConnection('a');
+    writeFileSync(file, `${original}@revoked ${entry}\n`);
+    try {
+        const state = await connection.start();
+        assert.equal(state.state, 'failed', JSON.stringify(state));
+        assert.equal(state.failure, 'host-key-changed', JSON.stringify(state));
+        assert.equal(connection.openBrowserProxy(), undefined);
+        console.log('PASS the carrier respects OpenSSH host-key revocation');
+    } finally {
+        writeFileSync(file, original);
+        await connection.stop();
+    }
 }
 
 function proxyRequest(port, url, headers = {}, body) {
@@ -94,9 +183,8 @@ function openTab(views) {
     return views.agentTab('fixture').contents;
 }
 
-async function daemonMarker(label) {
-    const daemonPort = Number(readFileSync(path.join(root, `daemon-${label}`), 'utf8'));
-    const response = await fetch(`http://127.0.0.1:${daemonPort}/marker`, { signal: AbortSignal.timeout(3000) });
+async function daemonMarker(route) {
+    const response = await fetch(`${route.connection.address.url}/marker`, { signal: AbortSignal.timeout(3000) });
     assert.equal(response.status, 200);
     return response.text();
 }
@@ -189,6 +277,13 @@ async function run() {
     const hitsBeforeRemote = desktopHits.length;
     assert(hitsBeforeRemote > 0);
     console.log('PASS desktop tab reaches desktop localhost at the same URL and port');
+
+    const aConfig = path.join(root, 'ssh-a.conf');
+    const originalAConfig = `${readFileSync(aConfig, 'utf8')}    ForkAfterAuthentication yes\n`;
+    const bConfig = readFileSync(path.join(root, 'ssh-b.conf'), 'utf8');
+    writeFileSync(aConfig, originalAConfig);
+    await checkRevokedPeer(originalAConfig);
+    await checkDiscoveryRetarget(aConfig, originalAConfig, bConfig);
 
     const aRoute = await remoteSession('a');
     const a = aRoute.partition;
@@ -299,13 +394,20 @@ async function run() {
     assert.equal(seen, process.env.CLO932_PEER_IP);
     console.log(`PASS Docker DNS name reached a separate egress endpoint, which saw the SSH host bridge address ${seen}`);
 
-    const { partition: b } = await remoteSession('b');
+    const bRoute = await remoteSession('b');
+    const b = bRoute.partition;
     const bTab = openTab(await makeViews(b));
     assert.deepEqual(await b.cookies.get({ url: origin, name: 'remote_profile' }), []);
     await bTab.loadURL(page);
     assert.equal(bTab.getTitle(), 'remote-b');
+    writeFileSync(aConfig, bConfig.replace('Host fixture-b', 'Host fixture-a'));
+    execFileSync('ssh', [
+        '-F', aConfig, '-o', 'IdentitiesOnly=yes', '-o', 'IdentityAgent=none',
+        '-o', 'StrictHostKeyChecking=yes', '-o', `UserKnownHostsFile=${path.join(root, 'known_hosts')}`,
+        '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=3', '-T', 'fixture-a', 'true',
+    ], { timeout: 5000, stdio: 'pipe' });
     assert.equal(await execute(aTab, 'marker()'), 'remote-a');
-    assert.deepEqual(await Promise.all([daemonMarker('a'), daemonMarker('b')]), ['remote-a', 'remote-b']);
+    assert.deepEqual(await Promise.all([daemonMarker(aRoute), daemonMarker(bRoute)]), ['remote-a', 'remote-b']);
     console.log('PASS both forwards stay with their original peers after the A alias is retargeted to B');
 
     aRoute.lifetime.abort();
@@ -325,21 +427,47 @@ async function run() {
     const status = new Promise(resolve => namedTab.once('did-navigate', (_event, _url, code) => resolve(code)));
     await namedTab.loadURL(`${page}?disconnect=1`);
     assert.equal(await status, 503);
-    assert.equal(await daemonMarker('a'), 'remote-a', 'proxy revocation must not depend on SSH having exited');
+    assert.equal(await daemonMarker(aRoute), 'remote-a', 'proxy revocation must not depend on SSH having exited');
     console.log('PASS revoking A closes its WebSocket and denies further requests at the same proxy port');
 
+    const carrierProxy = await aRoute.connection.openBrowserProxy();
+    assert(carrierProxy, 'the live connection can issue another proxy after the first consumer leaves');
+    writeFileSync(aConfig, originalAConfig);
+    const disconnected = once(aRoute.lifecycle, 'reconnecting');
+    const reconnected = once(aRoute.lifecycle, 'connected');
+    aRoute.disconnectCarrier();
+    await disconnected;
+    assert.equal(aRoute.connection.openBrowserProxy(), undefined);
+    assert.equal((await proxyRequest(carrierProxy.port, page)).status, 503);
+    await reconnected;
+    const replacement = await aRoute.connection.openBrowserProxy();
+    assert(replacement);
+    assert.notEqual(replacement.port, carrierProxy.port);
+    assert.equal((await proxyRequest(carrierProxy.port, page)).status, 503);
+    const secret = replacement.authenticate({ isProxy: true, host: '127.0.0.1', port: replacement.port, scheme: 'basic', realm: 'clowdy-remote' });
+    assert(secret);
+    assert.deepEqual(await proxyRequest(replacement.port, `${origin}/marker`, {
+        'Proxy-Authorization': `Basic ${Buffer.from(`${secret.username}:${secret.password}`).toString('base64')}`,
+    }), { status: 200, body: 'remote-a' });
+    await carrierProxy.close();
+    console.log('PASS a new SSH carrier can route A again while the previous proxy stays revoked');
+
+    const lost = once(aRoute.lifecycle, 'reconnecting');
     execFileSync('docker', ['kill', `${name}-a`], { timeout: 10_000, stdio: 'pipe' });
+    await lost;
+    assert.equal((await proxyRequest(replacement.port, page)).status, 503);
+    await replacement.close();
     await bTab.loadURL(`${page}?other=1`);
     assert.equal(bTab.getTitle(), 'remote-b');
-    await assert.rejects(daemonMarker('a'), TypeError);
-    assert.equal(await daemonMarker('b'), 'remote-b');
+    await assert.rejects(daemonMarker(aRoute), TypeError);
+    assert.equal(await daemonMarker(bRoute), 'remote-b');
     assert.deepEqual(desktopHits.slice(hitsBeforeRemote), [], 'unexpected requests reached Desktop');
     console.log('PASS B remains reachable and the desktop listener receives zero remote-fixture requests');
 
     agent.end('fixture-lease');
 }
 
-app.whenReady().then(run).then(() => app.exit(0), error => {
+app.whenReady().then(run).finally(() => Promise.all(connections.map(connection => connection.stop()))).then(() => app.exit(0), error => {
     console.error(error);
     app.exit(1);
 });

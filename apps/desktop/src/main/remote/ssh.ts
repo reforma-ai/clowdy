@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { chmodSync, lstatSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 
-import type { RemoteEnvironment, RemoteFailure } from '../../shared/remote';
+import { isValidRemoteUser, type RemoteEnvironment, type RemoteFailure } from '../../shared/remote';
 
 /**
  * The system OpenSSH client, driven as three kinds of process (`.briefback/clo-280-remote-linux/plan.md`, decisions 1 to 3):
@@ -25,6 +25,8 @@ export interface SshPaths {
     nullDevice: string;
     /** Private `0o700` socket folder for Clowdy-managed SSH ControlMaster multiplexing (POSIX only). */
     controlDir?: string;
+    /** The resolved peer's name in a private snapshot of the known-hosts file. */
+    pinnedHostKeyName?: string;
 }
 
 const SSH_CONTROL_PERSIST_SECONDS = 600;
@@ -69,7 +71,7 @@ export function sshPaths(
 
 /** Deterministic per-target ControlPath inside `paths.controlDir`, scoped to knownHosts, target and identityFile. */
 export function sshControlSocket(target: SshTarget, paths: SshPaths): string | undefined {
-    if (!paths.controlDir) return undefined;
+    if (!paths.controlDir || paths.pinnedHostKeyName) return undefined;
 
     const digest = createHash('sha256')
         .update(
@@ -308,11 +310,14 @@ function identityArgument(file: string): string {
 /**
  * The options of every `ssh` run. Trust comes from the app's own known_hosts only; nothing is forwarded except what a
  * caller adds; no prompt can open (`BatchMode`); and a config file cannot hand out the agent, a display or a control socket.
- * `IgnoreUnknown` comes first so an older OpenSSH that does not know `KnownHostsCommand` still runs.
+ * `IgnoreUnknown` comes first so older OpenSSH clients still run.
  */
-export function commonOptions({ knownHosts, nullDevice }: SshPaths, controlSocket?: string): string[] {
+export function commonOptions(
+    { knownHosts, nullDevice, pinnedHostKeyName }: SshPaths,
+    controlSocket?: string
+): string[] {
     const options: string[] = [
-        'IgnoreUnknown=KnownHostsCommand',
+        'IgnoreUnknown=KnownHostsCommand,ForkAfterAuthentication',
         'BatchMode=yes',
         'StrictHostKeyChecking=yes',
         sshPathOption('UserKnownHostsFile', knownHosts),
@@ -322,6 +327,7 @@ export function commonOptions({ knownHosts, nullDevice }: SshPaths, controlSocke
         'VerifyHostKeyDNS=no',
         'UpdateHostKeys=no',
         'HashKnownHosts=no',
+        ...(pinnedHostKeyName ? [`HostKeyAlias=${pinnedHostKeyName}`, 'ForkAfterAuthentication=no'] : []),
         'ExitOnForwardFailure=yes',
         'ServerAliveInterval=15',
         'ServerAliveCountMax=3',
@@ -415,7 +421,8 @@ export function discoveryArguments(target: SshTarget, paths: SshPaths): string[]
 
 /** The effective configuration of a host (`ssh -G`): what its alias and the config files make of it. */
 export function configArguments(target: SshTarget, paths: SshPaths): string[] {
-    return [...baseArguments(target, paths), '-G', '--', target.host];
+    // A user's background preference can make OpenSSH reject -G because it has no remote command.
+    return [...baseArguments(target, paths), '-o', 'ForkAfterAuthentication=no', '-G', '--', target.host];
 }
 
 /**
@@ -430,16 +437,42 @@ export const TUNNEL_HOLD_COMMAND = "sh -c 'exec cat >/dev/null'";
  * config's own forwards are refused instead (`resolveHost`), and `ClearAllForwardings=no` (in the common options) keeps
  * them when the config asks to clear all.
  */
-export function tunnelArguments(target: SshTarget, paths: SshPaths, localPort: number, remotePort: number): string[] {
+export interface BrowserForwardSockets {
+    daemon: string;
+    socks: string;
+}
+
+export function tunnelArguments(
+    target: SshTarget,
+    paths: SshPaths,
+    localPort: number,
+    remotePort: number,
+    browser?: BrowserForwardSockets
+): string[] {
     if (!Number.isInteger(localPort) || !Number.isInteger(remotePort)) throw new Error('A forward needs two ports');
 
-    const holdOpen = sshControlSocket(target, paths) !== undefined;
+    // A new foreground carrier keeps both forwards on one SSH connection. OpenSSH does not add a Unix SOCKS
+    // listener to an existing master, and the carrier must close its own browser streams when it exits.
+    const tunnelPaths = browser ? { ...paths, controlDir: undefined } : paths;
+    const holdOpen = sshControlSocket(target, tunnelPaths) !== undefined;
 
     return [
-        ...baseArguments(target, paths),
+        ...baseArguments(target, tunnelPaths),
         ...(holdOpen ? ['-T'] : ['-N', '-T']),
         '-L',
         `127.0.0.1:${localPort}:127.0.0.1:${remotePort}`,
+        ...(browser
+            ? [
+                  '-o',
+                  'StreamLocalBindMask=0177',
+                  '-o',
+                  'StreamLocalBindUnlink=no',
+                  '-L',
+                  `${browser.daemon}:127.0.0.1:${remotePort}`,
+                  '-D',
+                  browser.socks,
+              ]
+            : []),
         '--',
         target.host,
         ...(holdOpen ? [TUNNEL_HOLD_COMMAND] : []),
@@ -454,6 +487,7 @@ export function keyscanArguments(hostname: string, port: number): string[] {
 export interface EffectiveConfig {
     hostname: string;
     port: number;
+    user?: string;
     /** The name known_hosts entries are keyed by when `HostKeyAlias` is set. */
     hostKeyAlias?: string;
     /** The host is reached through `ProxyJump` or `ProxyCommand`. */
@@ -478,6 +512,7 @@ export function parseEffectiveConfig(output: string): EffectiveConfig | undefine
 
     const hostname = settings.get('hostname')?.[0];
     const port = Number(settings.get('port')?.[0]);
+    const user = settings.get('user')?.[0];
 
     if (!hostname || !Number.isInteger(port) || port < 1 || port > 65535) return undefined;
 
@@ -486,6 +521,7 @@ export function parseEffectiveConfig(output: string): EffectiveConfig | undefine
     return {
         hostname: hostname.toLowerCase(),
         port,
+        ...(user && isValidRemoteUser(user) && { user }),
         ...(set('hostkeyalias')?.[0] && { hostKeyAlias: set('hostkeyalias')?.[0] }),
         proxied: Boolean(set('proxyjump')?.length || set('proxycommand')?.length),
         forwards: ['localforward', 'remoteforward', 'dynamicforward'].flatMap(key =>

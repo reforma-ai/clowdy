@@ -1,7 +1,25 @@
+import { mkdtemp, rm } from 'node:fs/promises';
 import { connect, createServer, type Server } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 
-import { freeLoopbackPort, holdLoopbackPort, type PortHolder } from './probe';
+import { freeLoopbackPort, getLoopback, holdLoopbackPort, type PortHolder } from './probe';
+
+test.skipIf(process.platform === 'win32')(
+    'waits for a private daemon socket that SSH has not created yet',
+    async () => {
+        const directory = await mkdtemp(join(tmpdir(), 'clowdy-probe-'));
+        try {
+            const socketPath = join(directory, 'daemon');
+            await expect(getLoopback(1, '/v1/health', { socketPath, timeoutMs: 1000 })).resolves.toEqual({
+                kind: 'refused',
+            });
+        } finally {
+            await rm(directory, { recursive: true, force: true });
+        }
+    }
+);
 
 const holders: PortHolder[] = [];
 const servers: Server[] = [];

@@ -1,4 +1,9 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import { join } from 'node:path';
+
 import { isValidRemoteHost } from '../../shared/remote';
+import { openSshBrowserProxy } from './browserSshProxy';
 import { holdLoopbackPort, type PortHolder } from './probe';
 import {
     cancelControlForwards,
@@ -18,6 +23,8 @@ import {
     tunnelArguments,
 } from './ssh';
 import { confirmHostKey, type KnownHosts, scanHostKeys } from './trust';
+
+import type { BrowserForwardSockets } from './ssh';
 
 /** The host's key is not trusted yet: `keyType` and `fingerprint` describe what the host shows now. */
 export class NeedsTrust extends Error {
@@ -137,6 +144,7 @@ export interface ManagedSshTunnelOptions {
     target: SshTarget;
     localPort: number;
     remotePort: number;
+    browserEgress?: boolean;
 }
 
 /**
@@ -149,6 +157,7 @@ export class ManagedSshTunnel {
     readonly remotePort: number;
     readonly url: string;
     readonly #abort = new AbortController();
+    readonly #browser?: BrowserForwardSockets;
     #alive = true;
     #lastExit?: SshExit;
 
@@ -156,13 +165,26 @@ export class ManagedSshTunnel {
         this.localPort = options.localPort;
         this.remotePort = options.remotePort;
         this.url = `http://127.0.0.1:${options.localPort}`;
-        this.process = options.runner.start(
-            tunnelArguments(options.target, options.paths, options.localPort, options.remotePort)
-        );
+        let directory: string | undefined;
+        if (options.browserEgress) {
+            if (!options.paths.controlDir)
+                throw new RemoteError('unknown', 'A private SSH socket directory is unavailable');
+            directory = mkdtempSync(join(options.paths.controlDir, 'b-'));
+            this.#browser = { daemon: join(directory, 'daemon'), socks: join(directory, 'socks') };
+        }
+        try {
+            this.process = options.runner.start(
+                tunnelArguments(options.target, options.paths, options.localPort, options.remotePort, this.#browser)
+            );
+        } catch (error) {
+            if (directory) rmSync(directory, { recursive: true, force: true });
+            throw error;
+        }
         void this.process.exited.then(exit => {
             this.#alive = false;
             this.#lastExit = exit;
             this.#abort.abort();
+            if (directory) void rm(directory, { recursive: true, force: true }).catch(() => undefined);
         });
     }
 
@@ -178,6 +200,15 @@ export class ManagedSshTunnel {
         return this.#abort.signal;
     }
 
+    get daemonSocketPath(): string | undefined {
+        return this.#browser?.daemon;
+    }
+
+    openBrowserProxy(signal: AbortSignal): ReturnType<typeof openSshBrowserProxy> | undefined {
+        if (!this.#browser || !this.alive) return;
+        return openSshBrowserProxy(this.#browser.socks, AbortSignal.any([this.signal, signal]));
+    }
+
     kill(): void {
         this.#alive = false;
         this.#abort.abort();
@@ -185,6 +216,7 @@ export class ManagedSshTunnel {
     }
 
     async cancelForwards(): Promise<void> {
+        if (this.#browser) return;
         await cancelControlForwards(
             this.options.runner,
             this.options.target,
@@ -195,6 +227,7 @@ export class ManagedSshTunnel {
     }
 
     async closeControlMaster(): Promise<void> {
+        if (this.#browser) return;
         await closeControlMaster(this.options.runner, this.options.target, this.options.paths);
     }
 
