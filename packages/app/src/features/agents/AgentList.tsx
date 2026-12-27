@@ -1140,12 +1140,12 @@ export function AgentList({
                 return (
                     !checkout.workspace &&
                     entry.group.folder.id === checkout.folder.id &&
-                    (entry.binding.isLocal ? null : entry.binding.daemonId) === checkout.daemonId
+                    entry.binding.daemonId === checkout.daemonId
                 );
             if (entry.kind !== 'worktree') return false;
             const { card } = entry;
             return (
-                (card.isLocal === false ? card.daemonId : null) === checkout.daemonId &&
+                card.daemonId === checkout.daemonId &&
                 card.folder.id === checkout.folder.id &&
                 (checkout.workspace
                     ? !card.main &&
@@ -1348,13 +1348,13 @@ export function AgentList({
             ui.openCheckout({
                 folder: group.folder,
                 title: group.name,
-                daemonId: binding.isLocal ? null : binding.daemonId,
+                daemonId: binding.daemonId,
             });
             return;
         }
 
         const { card } = entry;
-        const daemonId = card.isLocal === false ? (card.daemonId ?? null) : null;
+        const daemonId = card.daemonId ?? null;
         if (card.main) {
             ui.openCheckout({ folder: card.folder, title: card.folderName, daemonId });
             return;
@@ -1445,8 +1445,7 @@ export function AgentList({
     ) => {
         const bMissing = dataOf(ownerBinding.daemonId).missing;
         const isMissing = bMissing.has(group.folder.id);
-        const startChat = () =>
-            openNewChat(ownerBinding.state, ui, group.folder.id, ownerBinding.isLocal ? null : ownerBinding.daemonId);
+        const startChat = () => openNewChat(ownerBinding.state, ui, group.folder.id, ownerBinding.daemonId);
 
         return (
             <WorktreeCardHeader

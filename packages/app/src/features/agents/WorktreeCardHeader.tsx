@@ -200,7 +200,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
                 card.folder.id === mainFolder(project.project).id ? null : card.folder.id,
                 card.main ? null : { mode: 'existing', path: card.path },
                 null,
-                card.isLocal === false ? card.daemonId : null
+                card.daemonId
             ));
     const branch = card.main
         ? undefined

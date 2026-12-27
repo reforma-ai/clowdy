@@ -148,7 +148,7 @@ const HiddenFoldersList = observer(function HiddenFoldersList({
             ui.openCheckout({
                 folder: item.folder,
                 title: item.name,
-                daemonId: section.isLocal ? null : section.daemonId,
+                daemonId: section.daemonId,
             });
             onClose();
             return;

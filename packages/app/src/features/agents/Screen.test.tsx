@@ -733,7 +733,8 @@ describe('the new-chat row', () => {
             await draw();
 
             expect(command).toHaveBeenCalledWith(
-                expect.objectContaining({ type: 'chat.create', engine: 'codex', mode: 'default' })
+                expect.objectContaining({ type: 'chat.create', engine: 'codex', mode: 'default' }),
+                store.daemons.primaryId
             );
             expect(project().chats.get(ui().chatId!)).toMatchObject({ engine: 'codex', mode: 'default' });
         } finally {

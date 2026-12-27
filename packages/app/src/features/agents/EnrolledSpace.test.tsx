@@ -1464,7 +1464,9 @@ describe('Enrolled machines in one Space', () => {
             expect.objectContaining({ method: 'POST', path: '/v1/machines/machine_build/spaces' })
         );
 
-        await addFolders(root, createdRemoteProject, ['/srv/gpu-data']);
+        await addFolders(root, root.daemons.transportOf('enrolled:team:machine_build'), createdRemoteProject, [
+            '/srv/gpu-data',
+        ]);
         expect(commandSpy).toHaveBeenCalledWith({
             type: 'project.update',
             projectId: 'prj_remote_new',
@@ -2526,7 +2528,7 @@ describe('Enrolled machines in one Space', () => {
             await press(document.querySelector('[role="menuitemradio"][data-key="local"]')!);
             await vi.waitFor(() =>
                 expect({ device: ui.draftDaemonId, folder: ui.draftFolderId }).toEqual({
-                    device: null,
+                    device: root.daemons.primaryId,
                     folder: 'local_notes',
                 })
             );
@@ -2635,7 +2637,7 @@ describe('Enrolled machines in one Space', () => {
                     el.textContent?.includes('This Mac')
                 ) as HTMLElement
             );
-            await vi.waitFor(() => expect(ui.draftDaemonId).toBeNull());
+            await vi.waitFor(() => expect(ui.draftDaemonId).toBe(root.daemons.primaryId));
             await act(async () => {
                 ui.openChat('cht_remote_1');
             });
@@ -2734,7 +2736,7 @@ describe('Enrolled machines in one Space', () => {
             await vi.waitFor(() => {
                 expect(container.querySelector('[aria-label="Machine: This Mac"]')).not.toBeNull();
             });
-            expect(root.ui.forProject(FIXTURE_PROJECT_ID).draftDaemonId).toBeNull();
+            expect(root.ui.forProject(FIXTURE_PROJECT_ID).draftDaemonId).toBe(root.daemons.primaryId);
 
             // A late failure from the abandoned background ensure must not surface an error banner
             await act(async () => {
@@ -3420,7 +3422,7 @@ describe('Enrolled machines in one Space', () => {
             );
             expect(localOption).toBeDefined();
             await press(localOption);
-            expect(ui.draftDaemonId).toBeNull();
+            expect(ui.draftDaemonId).toBe(root.daemons.primaryId);
             expect(container.querySelector('button[aria-label^="Machine: "]')?.textContent).toContain(
                 thisComputerName()
             );

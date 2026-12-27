@@ -434,6 +434,22 @@ describe('RootStore device recovery', () => {
         }
     });
 
+    it('keeps a draft on its chosen computer when only another device is loaded', async () => {
+        const { root, peer } = await setup({ desktop: true });
+        try {
+            const id = keyOf(root.allSharedSpaces[0]!);
+            expect(peer.states.size).toBeGreaterThan(0);
+            root.projectUi(id).openDraft([], null, null, null, root.daemons.primaryId);
+            expect(root.projectUi(id).draftDaemonId).toBe(root.daemons.primaryId);
+            expect(root.activePlaceBinding(id)?.daemonId).not.toBe(peer.daemonId);
+            expect(root.projectUi(id).newChatDrafts.get(root.projectUi(id).draftId!)?.daemonId).toBe(
+                root.daemons.primaryId
+            );
+        } finally {
+            root.dispose();
+        }
+    });
+
     it('defaults to a provisionable device instead of an unlinked computer without a binding', async () => {
         const { root, peer } = await setup({ desktop: true });
         try {

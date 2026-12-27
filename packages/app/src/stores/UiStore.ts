@@ -98,13 +98,14 @@ const TREE_TABS: readonly SidePanelTab[] = ['files', 'docs', 'changes', 'tasks']
 
 /** Where a project's window is: the chat or run open in it. Tasks navigation is recorded separately; display options are not places. */
 export interface ProjectView {
+    deviceIdsVersion?: 1;
     chatId: ChatId | null;
     runId: RunId | null;
     /** Agents: the new-chat row is selected, and no chat exists yet. */
     draft: boolean;
     checkout?: CheckoutSelection | null;
     draftId?: string | null;
-    /** Agents: the daemon owning the new chat draft (`null` for the project's primary daemon). Meaningful only with `draft`. */
+    /** Agents: the daemon owning the new chat draft (`null` when no device has been chosen). Meaningful only with `draft`. */
     draftDaemonId?: string | null;
     /** Agents: the folder the new chat is for, `null` for the main folder. Meaningful only with `draft`. */
     draftFolderId: FolderId | null;
@@ -112,6 +113,18 @@ export interface ProjectView {
     draftWorkspace: ChatWorkspaceChoice | null;
     /** Agents: the agent the new chat starts on when the page was opened for one (a hand-off to another agent), `null` for the one the project and the last pick say. Meaningful only with `draft`. */
     draftEngine: string | null;
+}
+
+function migrateDeviceView<T extends Partial<ProjectView>>(view: T, computerId?: string): T {
+    if (view.deviceIdsVersion === 1 || !computerId) return view;
+    return {
+        ...view,
+        deviceIdsVersion: 1,
+        ...(view.checkout && { checkout: { ...view.checkout, daemonId: view.checkout.daemonId ?? computerId } }),
+        ...(view.draft &&
+            !view.draftDaemonId &&
+            (view.draftFolderId || view.draftWorkspace) && { draftDaemonId: computerId }),
+    };
 }
 
 export interface SidePanelState {
@@ -436,8 +449,10 @@ export class ProjectUi {
     runId: RunId | null = null;
     /** Agents: the new-chat row is selected, and the chat it starts does not exist until its first message is sent. Not kept between sessions. */
     draft = false;
-    /** Agents: the daemon owning the new-chat page (`null` for default). Not kept between sessions. */
+    /** Agents: the daemon owning the new-chat page (`null` when no device has been chosen). Not kept between sessions. */
     draftDaemonId: string | null = null;
+    readonly #computerId?: string;
+    readonly #defaultDaemonId: () => string | undefined;
     /** Agents: the folder the new-chat page is for, `null` for the main folder. Not kept between sessions. */
     draftFolderId: FolderId | null = null;
     /** The page the Browser tab shows now, not its new tab page or a blank one, for a message to carry; none while the tab is not mounted. Not kept between sessions. */
@@ -603,6 +618,9 @@ export class ProjectUi {
         newChatDraftSync?: NewChatDraftSync,
         onUiOrderChange?: OnUiOrderChange
     ) {
+        this.#computerId = newChatDraftSync?.localDaemonId;
+        this.#defaultDaemonId = () =>
+            newChatDraftSync?.deviceForProject?.(projectId) ?? newChatDraftSync?.resolveTarget(projectId)?.daemonId;
         this.newChatDrafts = new NewChatDrafts(projectId, storage, newChatDraftSync);
         this.taskDraft = new TaskComposerDraft(projectId, storage);
         const key = uiKey(projectId);
@@ -741,7 +759,9 @@ export class ProjectUi {
             this.#chatPanels = observable.map<string, SidePanelState>();
         }
 
-        Object.assign(this, initialView);
+        const migratedInitial = migrateDeviceView<Partial<ProjectView>>(initialView, this.#computerId);
+        const { deviceIdsVersion: _deviceIdsVersion, ...initialState } = migratedInitial;
+        Object.assign(this, initialState);
         if (initialView.groupByFolder === false && initialView.groupByWorktree === undefined)
             this.groupByWorktree = false;
         if (this.groupByWorktree) this.groupByFolder = true;
@@ -820,11 +840,10 @@ export class ProjectUi {
     reconcileRemoteNewChatDrafts(
         daemonId: string,
         daemonProjectId: ProjectId,
-        isLocal: boolean,
         remoteDrafts: readonly SyncedNewChatDraft[]
     ): void {
         const openIdBefore = this.draft ? this.draftId : null;
-        this.newChatDrafts.reconcileRemoteSnapshot(daemonId, daemonProjectId, isLocal, remoteDrafts);
+        this.newChatDrafts.reconcileRemoteSnapshot(daemonId, daemonProjectId, remoteDrafts);
         if (openIdBefore && !this.newChatDrafts.get(openIdBefore)) {
             this.openDraft([], this.draftFolderId, this.draftWorkspace, null, this.draftDaemonId);
             return;
@@ -1114,6 +1133,7 @@ export class ProjectUi {
     /** The place the window shows, as a value that can be kept and shown again with `show`. */
     get view(): ProjectView {
         return {
+            deviceIdsVersion: 1,
             chatId: this.chatId,
             runId: this.runId,
             draft: this.draft,
@@ -1127,17 +1147,9 @@ export class ProjectUi {
     }
 
     /** Shows a place kept from `view`, as one change. */
-    show({
-        chatId,
-        runId,
-        draft,
-        checkout,
-        draftId,
-        draftDaemonId,
-        draftFolderId,
-        draftWorkspace,
-        draftEngine,
-    }: ProjectView): void {
+    show(view: ProjectView): void {
+        const { chatId, runId, draft, checkout, draftId, draftDaemonId, draftFolderId, draftWorkspace, draftEngine } =
+            migrateDeviceView(view, this.#computerId);
         this.navigationVersion++;
         this.sidePanelPlace = null;
         const changed =
@@ -1153,7 +1165,9 @@ export class ProjectUi {
         const saved = draftId ? this.newChatDrafts.get(draftId) : undefined;
         this.draftId = saved?.id ?? null;
         this.draft = draft && !!saved;
-        this.draftDaemonId = saved ? (saved.daemonId ?? null) : (draftDaemonId ?? null);
+        if (saved && !saved.daemonId && draftDaemonId)
+            this.newChatDrafts.updatePlace(saved.id, saved.folderId, saved.workspace, draftDaemonId);
+        this.draftDaemonId = saved ? (saved.daemonId ?? draftDaemonId ?? null) : (draftDaemonId ?? null);
         this.draftFolderId = saved ? saved.folderId : draftFolderId;
         this.draftWorkspace = saved ? saved.workspace : draftWorkspace;
         this.draftEngine = saved ? (saved.engine ?? null) : draftEngine;
@@ -1198,7 +1212,7 @@ export class ProjectUi {
         folderId: FolderId | null = null,
         workspace: ChatWorkspaceChoice | null = null,
         engine: string | null = null,
-        daemonId: string | null = null
+        daemonId: string | null = this.#defaultDaemonId() ?? null
     ): void {
         this.#showDraft(
             this.newChatDrafts.createOrOpen(folderId, workspace, daemonId ?? undefined).id,
@@ -1218,7 +1232,7 @@ export class ProjectUi {
         taskId: string,
         doc: ComposerDoc,
         workspace: ChatWorkspaceChoice | null,
-        daemonId?: string | null
+        daemonId: string | null = this.#defaultDaemonId() ?? null
     ): void {
         this.openDraftId(this.newChatDrafts.forTask(taskId, doc, workspace, daemonId).id);
     }
@@ -1227,7 +1241,7 @@ export class ProjectUi {
         doc: ComposerDoc,
         folderId: FolderId | null = null,
         workspace: ChatWorkspaceChoice | null = null,
-        daemonId: string | null = null
+        daemonId: string | null = this.#defaultDaemonId() ?? null
     ): void {
         const draft = this.newChatDrafts.createWithDoc(folderId, workspace, doc, daemonId ?? undefined);
         this.openDraftId(draft.id);

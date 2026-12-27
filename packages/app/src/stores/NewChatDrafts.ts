@@ -20,7 +20,7 @@ import {
     toSyncedReplyMessage,
 } from '../features/chats/draftSync';
 import { registerNewChatFiles } from '../features/chats/newChatFileStore';
-import { browserStorage, type KeyValueStorage, readStored } from './storage';
+import { browserStorage, type KeyValueStorage, readStored, writeStored } from './storage';
 
 import type {
     Attachment,
@@ -40,11 +40,12 @@ import type { ReplyMessage } from '../stream/MessageActions';
 export interface NewChatDraftSyncTarget {
     daemonId: string;
     projectId: ProjectId;
-    isLocal: boolean;
     transport: Transport;
 }
 
 export interface NewChatDraftSync {
+    localDaemonId?: string;
+    deviceForProject?: (projectId: ProjectId) => string | undefined;
     resolveTarget: (uiProjectId: ProjectId, daemonId?: string) => NewChatDraftSyncTarget | undefined;
     onSynced?: (daemonId: string, draft: SyncedNewChatDraft) => void;
     onDeleted?: (daemonId: string, projectId: ProjectId, draftId: string) => void;
@@ -375,12 +376,25 @@ export class NewChatDrafts {
         const raw = readStored(storage, this.#key);
         const migrated = Array.isArray(raw)
             ? raw.map(item => {
+                  if (isObject(item) && item.daemonId === null) item = { ...item, daemonId: undefined };
                   if (!isObject(item) || typeof item.id !== 'string' || Array.isArray(item.files)) return item;
                   const legacy = readStored(storage, `clowdy:composer-files:@new-chat:${projectId}:${item.id}`);
                   return Array.isArray(legacy) ? { ...item, files: legacy, hasFiles: legacy.length > 0 } : item;
               })
             : raw;
-        this.drafts = restore(migrated);
+        const deviceIdsMigrated = readStored(storage, `${this.#key}:device-ids`) === true;
+        this.drafts = restore(migrated).map(draft =>
+            !deviceIdsMigrated &&
+            !draft.daemonId &&
+            sync?.localDaemonId &&
+            (draft.folderId || draft.workspace || draft.operation || draft.createdChat)
+                ? { ...draft, daemonId: sync.localDaemonId }
+                : draft
+        );
+        if (!deviceIdsMigrated && sync?.localDaemonId) {
+            this.persist();
+            writeStored(storage, `${this.#key}:device-ids`, true);
+        }
         if (Array.isArray(raw) && raw.some(item => isObject(item) && item.boundChatId !== undefined)) {
             this.persist();
         }
@@ -749,10 +763,9 @@ export class NewChatDrafts {
     reconcileRemoteSnapshot(
         daemonId: string,
         daemonProjectId: ProjectId,
-        isLocal: boolean,
         remoteDrafts: readonly SyncedNewChatDraft[]
     ): void {
-        const stampedDaemonId = isLocal ? undefined : daemonId;
+        const stampedDaemonId = daemonId;
         const projectKey = `${daemonId}\0${daemonProjectId}`;
         const previousRemote = this.#remoteIdsByProject.get(projectKey);
         const remoteById = new Map<string, SyncedNewChatDraft>();

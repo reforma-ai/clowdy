@@ -337,12 +337,7 @@ function closeChatToCheckout(root: ShellCommandsRoot): void {
     const folderIndex = folders.findIndex(candidate => candidate.id === place.folder.id);
     const folderName = folderNames(folders)[Math.max(0, folderIndex)] ?? place.folder.path;
     const title = place.workspace ? place.workspace.branch || folderName : folderName;
-    const daemonId =
-        ui.draft && ui.draftDaemonId !== undefined
-            ? ui.draftDaemonId
-            : activeBinding && !activeBinding.isLocal
-              ? activeBinding.daemonId
-              : null;
+    const daemonId = ui.draft && ui.draftDaemonId !== undefined ? ui.draftDaemonId : (activeBinding?.daemonId ?? null);
 
     ui.openCheckout({
         folder: place.folder,

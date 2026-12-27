@@ -11,7 +11,7 @@ export function openNewChat(
     project: ProjectState | undefined,
     ui: ProjectUi,
     folderId?: FolderId,
-    daemonId: string | null = null
+    daemonId?: string | null
 ): void {
     if (folderId === undefined && ui.checkout) {
         const { folder, workspace, daemonId } = ui.checkout;
@@ -78,7 +78,7 @@ export function openNewChatIn(
     ui: Pick<ProjectUi, 'openDraft'>,
     folder: ProjectFolder,
     workspace: Pick<ChatWorkspace, 'path'> | undefined,
-    daemonId: string | null = null
+    daemonId?: string | null
 ): void {
     ui.openDraft(
         [],
@@ -115,6 +115,6 @@ export function startNewChat(
         binding ? binding.state : otherDevice ? undefined : root.selectedProject,
         ui,
         undefined,
-        binding ? (binding.isLocal ? null : binding.daemonId) : otherDevice ? daemonId! : null
+        daemonId ?? null
     );
 }

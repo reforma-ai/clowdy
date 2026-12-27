@@ -92,13 +92,7 @@ export function ChatFolder({ name, folder, missing, workspace, chat, showFolder 
                     }
                     onNewChat={() => {
                         const daemonId = root.resolveDaemonId({ projectId: project.id });
-                        openNewChatIn(
-                            project,
-                            ui,
-                            folder,
-                            workspace,
-                            daemonId === root.daemons.primaryId ? null : daemonId
-                        );
+                        openNewChatIn(project, ui, folder, workspace, daemonId);
                     }}
                     extra={
                         workspace

@@ -126,7 +126,7 @@ export function startTask(
                 });
                 return false;
             }
-            ui.openTaskDraft(task.id, taskDraftDoc(task), { mode: 'new' }, ready.isLocal ? null : ready.daemonId);
+            ui.openTaskDraft(task.id, taskDraftDoc(task), { mode: 'new' }, ready.daemonId);
             if (!ready.isLocal && !ready.binding?.state && ready.connectionId && ready.machineId) {
                 const sourceFolders = [...(project.source.folders?.values() ?? [])];
                 const localFolders = project.project.folders ?? [];

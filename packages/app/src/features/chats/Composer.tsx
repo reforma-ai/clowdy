@@ -1345,7 +1345,7 @@ export function Composer({
                     )
                 )
                     throw new Error('Could not save the pending message');
-                const targetDaemonId = daemonId && daemonId !== root.daemons?.primaryId ? daemonId : undefined;
+                const targetDaemonId = daemonId;
                 const create = () => (targetDaemonId ? root.command(command, targetDaemonId) : root.command(command));
                 const created = await (start.around ? start.around(create) : create());
                 if (!created) {

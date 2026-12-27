@@ -769,7 +769,7 @@ describe('Manage worktrees', () => {
         expect(groups()).toEqual([]);
         // The table the list will be, in two rows of blocks, with no spinner: the same card and the same rows, so the list takes the place without a jump.
         expect(dialog()!.querySelectorAll('ul[data-skeleton] > li')).toHaveLength(2);
-        expect(dialog()!.querySelector('[role="status"]')?.textContent).toBe('Loading worktrees…');
+        expect(dialog()!.querySelector('[aria-busy="true"] [role="status"]')?.textContent).toBe('Loading worktrees…');
         expect(dialog()!.querySelector('[aria-busy="true"]')).not.toBeNull();
 
         await act(async () =>

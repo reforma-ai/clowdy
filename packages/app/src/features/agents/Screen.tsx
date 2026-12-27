@@ -211,8 +211,7 @@ export function Screen() {
             options?: { auto?: boolean; backendFolderId?: string }
         ) => {
             if (!choice.isLocal && disableRemoteReason) return;
-            const canUsePickedFolder = () =>
-                (choice.isLocal ? null : choice.daemonId) === ui.draftDaemonId || !ui.draftHasAnnotations;
+            const canUsePickedFolder = () => choice.daemonId === ui.draftDaemonId || !ui.draftHasAnnotations;
             if (!canUsePickedFolder()) return;
             const attempt = ++pickAttemptRef.current;
             setMachineError(null);
@@ -295,7 +294,7 @@ export function Screen() {
                     return;
                 }
                 moveDraftToDevice(
-                    choice.isLocal ? null : choice.daemonId,
+                    choice.daemonId,
                     target.folder.id === target.binding.project.folders[0]?.id ? null : target.folder.id,
                     target.binding.project.id,
                     target.binding.transport

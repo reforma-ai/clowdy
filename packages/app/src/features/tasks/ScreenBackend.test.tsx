@@ -92,6 +92,7 @@ describe('Tasks screen of a linked Space', () => {
 
         await mountScreen({
             backends,
+            transport: base => overrideTransport(base, { getItems: () => new Promise(() => undefined) }),
             prepare: window => window.openChat('c-1'),
         });
         await wait();

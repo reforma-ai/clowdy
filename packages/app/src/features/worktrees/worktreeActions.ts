@@ -344,7 +344,7 @@ export async function removeWorktree(
     const daemonId = root.resolveDaemonId({ projectId });
     root.history.forgetWorktree(
         root.uiProjectIdFor(projectId),
-        daemonId === root.daemons.primaryId ? null : daemonId,
+        daemonId,
         folderId,
         worktree.path,
         worktree.workspaceId ?? target.workspaceId
