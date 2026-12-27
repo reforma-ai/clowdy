@@ -72,6 +72,34 @@ export function peerAddress(request: Request, socketIp: string | undefined, trus
     return socketIp ?? 'unknown';
 }
 
+/**
+ * What a peer is counted under: its IPv4 address, or the /64 network of an IPv6 one, since a single client may use any
+ * address of its /64.
+ */
+export function ratePeer(address: string): string {
+    const bare = address.replace(/%.*$/, '').toLowerCase();
+    const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(bare)?.[1];
+    if (mapped) return mapped;
+    if (isIP(bare) !== 6) return bare;
+    const [head = '', tail] = bare.split('::');
+    const groups = head ? head.split(':') : [];
+    if (tail !== undefined) {
+        const rest = tail ? tail.split(':') : [];
+        // A trailing dotted IPv4 part stands for two groups.
+        const restLength = rest.length + (rest.at(-1)?.includes('.') ? 1 : 0);
+        groups.push(...Array<string>(Math.max(0, 8 - groups.length - restLength)).fill('0'), ...rest);
+    }
+    return `${groups
+        .slice(0, 4)
+        .map(group => Number.parseInt(group, 16).toString(16))
+        .join(':')}::/64`;
+}
+
+/** The /48 around an IPv6 `ratePeer`: one customer may hold as much. An IPv4 peer has none. */
+export function rateNetwork(peer: string): string | undefined {
+    return peer.endsWith('::/64') ? `${peer.split(':').slice(0, 3).join(':')}::/48` : undefined;
+}
+
 export function createHostChecker(hostname: string, allowedHosts: string[]): (host: string | null) => boolean {
     const hosts = new Set(
         [...allowedHosts, ...(LOOPBACK.has(hostname) ? [] : [hostname])].map(host => host.toLowerCase())

@@ -52,7 +52,7 @@ Take a PostgreSQL-native backup before upgrades. Rehearse restoring it to a sepa
 
 ### Backend administration
 
-Sign-in and enrollment requests are rate limited by peer address and account. Users on a shared network may encounter a temporary limit; retry after 60 seconds. Admin and worker credentials do not yet support automatic expiry or rotation. Credential reset revokes user sessions without changing the password.
+Sign-in and enrollment requests are rate limited by peer (an IPv4 address or an IPv6 /64 network) and account. Users on a shared network may encounter a temporary limit; retry after 60 seconds. Admin and worker credentials do not yet support automatic expiry or rotation. Credential reset revokes user sessions without changing the password.
 
 Administration and pairing, on the host:
 

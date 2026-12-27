@@ -377,6 +377,25 @@ test('password recovery by email replaces the password and signs out everywhere'
     expect(mail).toHaveLength(2);
 });
 
+// Break: let a session holder guess the account password through the email change.
+test('the password check of an email change is limited per account', async () => {
+    const { call, signIn, mail, store, local, auth } = await backend();
+    await auth.setup(
+        await store.db.write(tx => auth.setupLink(tx, local.admin.principal, local.user.id)),
+        'alice',
+        PASSWORD
+    );
+    expect((await signIn('alice')).status).toBe(200);
+    const change = async (password: string) =>
+        (await call('/auth/email', { email: 'alice@example.com', password })).status;
+    const statuses: number[] = [];
+    for (let i = 0; i < 10; i++) statuses.push(await change('not the password at all'));
+    expect(statuses).toEqual([...Array(8).fill(403), 429, 429]);
+    expect(await change(PASSWORD)).toBe(429);
+    await flush();
+    expect(mail).toHaveLength(0);
+});
+
 // Break: lose username sign-in, let an account claim another's address, or let an unverified account create Organizations.
 test('a legacy username account keeps signing in and can add a verified address', async () => {
     const { call, signIn, mail, store, local, auth } = await backend();
