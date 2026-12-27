@@ -143,6 +143,31 @@ describe('the Last run plate', () => {
         expect(rows()).toHaveLength(0);
     });
 
+    it('includes the commit count alongside changed files, and draws commits alone when there is no file diff', async () => {
+        const baseLastRun = chatOf(FIXTURE_LAST_RUN_CHAT_ID).lastRun!;
+
+        await draw({ chatFields: { lastRun: { ...baseLastRun, commitCount: 2 } } });
+        expect(header()?.textContent).toBe('7 files changed, 2 commits+178−29');
+
+        await act(async () => reactRoot.render(null));
+        vi.spyOn(transport, 'getGitChanges').mockResolvedValueOnce({
+            isRepository: true,
+            scope: FIXTURE_RUN_SCOPE,
+            files: [],
+            fileCount: 0,
+            additions: 0,
+            deletions: 0,
+            statsComplete: true,
+        });
+        await draw({
+            chatFields: {
+                lastRun: { ...baseLastRun, startTree: 'e'.repeat(40), endTree: 'e'.repeat(40), commitCount: 1 },
+            },
+        });
+        expect(plate()?.textContent).toBe('1 commit');
+        expect(header()).toBeNull();
+    });
+
     it('unfolds the full file list from the header and folds it again', async () => {
         await draw();
         await act(async () => header()!.click());

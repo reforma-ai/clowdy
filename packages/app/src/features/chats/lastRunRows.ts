@@ -38,9 +38,12 @@ export function isLastRunCurrent({ chat, run, items }: PlateFacts): boolean {
     return !items.some(item => item.seq > lastRun.seq && item.body.kind === 'user' && item.body.from === undefined);
 }
 
-/** The files of a list that the plate may draw: a list of a repository that has some. */
-export function plateFilesOf(changes: GitChanges | undefined): RepositoryChanges | undefined {
-    return changes?.isRepository === true && changes.fileCount > 0 && changes.files.length > 0 ? changes : undefined;
+/** The files of a list that the plate may draw: a repository with changed files, or with commits made during the turn. */
+export function plateFilesOf(changes: GitChanges | undefined, commitCount?: number): RepositoryChanges | undefined {
+    if (changes?.isRepository !== true) return undefined;
+    const hasFiles = changes.fileCount > 0 && changes.files.length > 0;
+
+    return hasFiles || (commitCount ?? 0) > 0 ? changes : undefined;
 }
 
 /** The totals of the header as the Changes tab writes them: `+152` and `−22` with a real minus sign. */
