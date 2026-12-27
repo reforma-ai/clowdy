@@ -32,10 +32,11 @@ app.whenReady().then(async () => {
         const input = ref(observed.text, 'textbox', 'Name');
         const save = ref(observed.text, 'button', 'Save');
         await execute({ type: 'click', target: { ref: input } });
-        await execute({ type: 'type', ref: input, text: 'Electron' });
+        await execute({ type: 'type', ref: input, text: 'Electron 🦊é' });
+        await execute({ type: 'key', ref: null, key: 'Backspace' });
         await execute({ type: 'click', target: { ref: save } });
         observed = await execute({ type: 'observe', full: true });
-        assert.match(observed.text, /Saved Electron/);
+        assert.match(observed.text, /Saved Electron 🦊/);
         const picture = await execute({ type: 'screenshot' });
         assert.equal(picture.image.mimeType, 'image/png');
         assert.ok(Buffer.from(picture.image.data, 'base64').length > 100);
@@ -60,7 +61,7 @@ app.whenReady().then(async () => {
         release();
         await refused;
         await assert.rejects(execute({ type: 'type', ref: null, text: 'forbidden' }), /paused|stopped|control/i);
-        assert.equal(await tab.contents.executeJavaScript('document.querySelector("input").value'), 'Electron');
+        assert.equal(await tab.contents.executeJavaScript('document.querySelector("input").value'), 'Electron 🦊');
         tab.contents.debugger.sendCommand = send;
         console.log(JSON.stringify({ host: 'Electron', version: process.versions.electron,
             passed: ['normal BrowserAgent entry', 'hidden BrowserViews tab', 'observe child frame', 'password redaction',

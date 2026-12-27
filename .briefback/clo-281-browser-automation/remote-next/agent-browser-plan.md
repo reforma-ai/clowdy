@@ -27,6 +27,8 @@ The [next slice](clo-1020-continuation.md) is in `8443052b9`. `@clowdy/lib/brows
 
 The [hosted REPL slice](clo-1020-repl-report.md) now adopts an explicit hosted grant after the existing origin approval. A sandboxed Chromium check exercised reading the granted top-level document, reading after the viewer disconnected, and withholding a held result after manual takeover. Production selection and the remaining shared actions are still open.
 
+The [shared input slice](clo-1020-input-report.md) moves key mapping and input acknowledgments into `@clowdy/lib/browserInput`. Desktop uses them through its existing input adapter. The new focused-document text and key primitives can use the hosted tab's original debugging session once its adapter supplies revocation and unsafe-input cleanup. Real Electron and Chromium checks verified Unicode text entry and Backspace. The hosted viewer still needs its keyboard integration.
+
 - [ ] Exercise the same agent sequence in Electron and hosted Chromium, covering navigation, inspection, clicks, typing, screenshots and takeover in the tab the user sees.
 - [ ] Verify the hosted agent continues when the viewer hides or disconnects. Verify takeover stops input and late results in both hosts.
 - [ ] Confirm a host-specific primitive can report unsupported without adding a second tool or a parallel implementation of common commands.

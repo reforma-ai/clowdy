@@ -3,6 +3,7 @@ const { spawn } = require('node:child_process');
 const { mkdtemp, rm, readFile } = require('node:fs/promises');
 const { observeBrowserPage } = require('./observation.cjs');
 const { BrowserSnapshot } = require('./snapshot.cjs');
+const { insertBrowserText, pressBrowserKey } = require('./input.cjs');
 const { serve, ref } = require('./page.cjs');
 
 (async () => {
@@ -84,7 +85,17 @@ const { serve, ref } = require('./page.cjs');
         // Primitives only: hosted actions are not a second implementation of BrowserAgent's dispatcher.
         const { object } = await pageSend('DOM.resolveNode', { backendNodeId: input.backendNodeId }, input.session);
         await pageSend('DOM.focus', { objectId: object.objectId }, input.session);
-        await pageSend('Input.insertText', { text: 'Chromium' });
+        const inputHost = {
+            send: pageSend,
+            failClosed: async () => { active = false; await send('Target.closeTarget', { targetId }); },
+        };
+        await pageSend('Runtime.evaluate', { expression: `window.keyEvents=[]; for (const type of ['keydown','keyup']) document.addEventListener(type,e=>keyEvents.push([e.type,e.key]));` });
+        await insertBrowserText(inputHost, { type: 'type', ref: null, text: 'Chromium 🦊é' }, check);
+        await pressBrowserKey(inputHost, { type: 'key', ref: null, key: 'Backspace' }, check);
+        const edited = await pageSend('Runtime.evaluate', { expression: 'document.querySelector("input").value', returnByValue: true });
+        assert.equal(edited.result.value, 'Chromium 🦊');
+        const keys = await pageSend('Runtime.evaluate', { expression: 'keyEvents', returnByValue: true });
+        assert.deepEqual(keys.result.value, [['keydown','Backspace'],['keyup','Backspace']]);
         const save = snapshot.resolve(ref(observed.text, 'button', 'Save'));
         const { model } = await pageSend('DOM.getBoxModel', { backendNodeId: save.backendNodeId }, save.session);
         const x = (model.content[0] + model.content[2]) / 2;
@@ -92,7 +103,7 @@ const { serve, ref } = require('./page.cjs');
         await pageSend('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', x, y, clickCount: 1 });
         await pageSend('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', x, y, clickCount: 1 });
         observed = await observe();
-        assert.match(observed.text, /Saved Chromium/);
+        assert.match(observed.text, /Saved Chromium 🦊/);
         const picture = await pageSend('Page.captureScreenshot', { format: 'png' });
         assert.equal(Buffer.from(picture.data, 'base64').subarray(1, 4).toString(), 'PNG');
         // Exercise screencast lifecycle independently of the page attachment and observation.
@@ -101,7 +112,7 @@ const { serve, ref } = require('./page.cjs');
         while (!frames && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
         assert.ok(frames > 0, 'No viewer frame');
         await pageSend('Page.stopScreencast');
-        assert.match((await observe()).text, /No changes|Saved Chromium/);
+        assert.match((await observe()).text, /No changes|Saved Chromium 🦊/);
         const generation = snapshot.generation;
         await pageSend('Page.navigate', { url: `${url}?next` });
         const nextDeadline = Date.now() + 5000;
@@ -140,7 +151,7 @@ const { serve, ref } = require('./page.cjs');
         assert.ok(renderers.every(entry => /Seccomp:\s+2/.test(entry.status) && /NoNewPrivs:\s+1/.test(entry.status)));
         assert.ok(renderers.every(entry => !entry.cmd.includes('--no-sandbox')));
         console.log(JSON.stringify({ host: 'Chromium', version: version.product, sandboxedRenderers: renderers.length,
-            passed: ['debugging pipe adapter', 'observe child frame', 'password redaction', 'input primitives', 'screenshot primitive',
+            passed: ['debugging pipe adapter', 'observe child frame', 'password redaction', 'shared Unicode insertion and editing key pair', 'screenshot primitive',
                 'observation before viewer and after screencast stops', 'navigation invalidates refs', 'same target', 'takeover rejects held result'] }));
     } finally {
         try { process.kill(-child.pid, 'SIGKILL'); } catch {}

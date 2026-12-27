@@ -15,6 +15,7 @@ async function run(command: string[], env = process.env) {
 try {
     for (const [name, file] of Object.entries({
         agent: 'apps/desktop/src/main/browser/browserAgent.ts',
+        input: 'packages/lib/src/browserInput.ts',
         observation: 'packages/lib/src/browserObservation.ts', snapshot: 'packages/lib/src/browserObservation.ts',
     })) {
         const built = await Bun.build({

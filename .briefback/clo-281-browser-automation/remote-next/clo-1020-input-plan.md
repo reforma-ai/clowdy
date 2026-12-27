@@ -1,6 +1,6 @@
 # CLO-1020 bounded input follow-up
 
-This is the next extraction after granted observation, not implemented by this slice.
+The shared leaf and Desktop mapping extraction are implemented in the bounded input slice. Hosted transport/agent wiring remains deferred while favicon integration owns those files. See clo-1020-input-report.md for the API, evidence and integration hook.
 
 Use the existing BrowserAction type/key variants as the page-action contract. Text remains bounded by MAX_BROWSER_TYPED_CHARS, key strings by the existing 64-character key schema. Agent refs continue through BrowserAgent's current resolve/focus and user-serial guards before reaching the primitive. The human viewer uses the focused document (equivalent to ref:null), after its existing viewer revision/crop admission and manual takeover revokes the run grant. Do not let the viewer manufacture an agent ref, lease or run identity.
 
