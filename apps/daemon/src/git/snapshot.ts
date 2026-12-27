@@ -165,10 +165,60 @@ export interface TurnSnapshotsOptions {
     now?: () => number;
 }
 
+/** Head commit OID and symbolic branch name around one turn, if readable. */
+export interface HeadState {
+    oid?: string;
+    branch?: string;
+}
+
+/** Reads the current commit OID and symbolic branch of `cwd`, or `undefined` when unavailable. */
+async function readHead(cwd: string): Promise<HeadState | undefined> {
+    try {
+        const [oidResult, branchResult] = await Promise.all([
+            gitRead(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']),
+            gitRead(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']),
+        ]);
+        const oid = oidResult.ok ? oidResult.stdout.trim() || undefined : undefined;
+        const branch = branchResult.ok ? branchResult.stdout.trim() || undefined : undefined;
+
+        return oid || branch ? { oid, branch } : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/** Counts linear commits added on the same branch between `start` and `end`, or `undefined` when none or incomparable. */
+async function countCommits(
+    cwd: string,
+    start: HeadState | undefined,
+    end: HeadState | undefined
+): Promise<number | undefined> {
+    if (!start || !end?.oid || start.oid === end.oid || start.branch !== end.branch) return undefined;
+
+    try {
+        if (start.oid) {
+            const ancestor = await gitRead(cwd, ['merge-base', '--is-ancestor', start.oid, end.oid]);
+
+            if (!ancestor.ok) return undefined;
+        }
+
+        const revSpec = start.oid ? `${start.oid}..${end.oid}` : end.oid;
+        const countResult = await gitRead(cwd, ['rev-list', '--count', revSpec]);
+
+        if (!countResult.ok) return undefined;
+
+        const count = Number.parseInt(countResult.stdout.trim(), 10);
+
+        return Number.isInteger(count) && count > 0 ? count : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
 /**
  * The two trees around a turn of a chat's orchestrator, which say what the turn changed (`Chat.lastRun`, `turnScope`). One `TurnTrees` is made when a turn starts (`begin`): it takes the
  * tree of the chat's working directory at once, and when the turn ends (`end`) takes a second and keeps the pair on the chat; they are the same tree for a turn that changed nothing
- * and then nothing is kept, and the chat's earlier record goes, since it is not the latest turn's any more. Only the orchestrator of a chat is measured, and only while it works in the
+ * and then nothing is kept (unless commits were made during the turn), and the chat's earlier record goes, since it is not the latest turn's any more. Only the orchestrator of a chat is measured, and only while it works in the
  * chat's own place: a sub-agent and a run that was given a folder of its own (a thread's `cwd`) have none, and the work of both is in the orchestrator's tree anyway.
  */
 export class TurnSnapshots {
@@ -203,6 +253,16 @@ export class TurnSnapshots {
     }
 
     /** @internal for `TurnTrees` */
+    head(cwd: string): Promise<HeadState | undefined> {
+        return readHead(cwd);
+    }
+
+    /** @internal for `TurnTrees` */
+    commits(cwd: string, start: HeadState | undefined, end: HeadState | undefined): Promise<number | undefined> {
+        return countCommits(cwd, start, end);
+    }
+
+    /** @internal for `TurnTrees` */
     get waits(): { start: number; end: number } {
         return { start: this.#startWaitMs, end: this.#endWaitMs };
     }
@@ -215,7 +275,7 @@ export class TurnSnapshots {
     /** @internal for `TurnTrees`: keeps what the turn changed on the chat (or forgets the earlier turn's), and publishes the chat when that changed it. */
     keep(
         chatId: string,
-        trees: Pick<ChatLastRun, 'startTree' | 'endTree'> | undefined,
+        trees: Pick<ChatLastRun, 'startTree' | 'endTree' | 'commitCount'> | undefined,
         mark: { seq: number; at: number }
     ): void {
         const { store } = this;
@@ -243,6 +303,7 @@ export class TurnSnapshots {
 /** The trees around one turn: see `TurnSnapshots`. */
 export class TurnTrees {
     readonly #start: Promise<string | undefined>;
+    readonly #startHead: Promise<HeadState | undefined>;
     #finished?: Promise<void>;
 
     /** @internal made by `TurnSnapshots.begin` */
@@ -253,15 +314,16 @@ export class TurnTrees {
         readonly cwd: string
     ) {
         this.#start = owner.take(cwd);
+        this.#startHead = owner.head(cwd);
     }
 
     /** Resolves once the start tree is made, or after `START_WAIT_MS`, whatever the snapshot has come to. Never rejects. */
     async started(): Promise<void> {
-        await within(this.#start, this.owner.waits.start);
+        await within(Promise.all([this.#start, this.#startHead]), this.owner.waits.start);
     }
 
     /**
-     * Ends the turn: takes the second tree, keeps the pair on the chat when they differ and forgets the chat's earlier record when they do not (or when either could not be made),
+     * Ends the turn: takes the second tree, keeps the pair on the chat when they differ or commits were made and forgets the chat's earlier record when they do not (or when either could not be made),
      * and resolves when that is done or after `END_WAIT_MS`, whichever comes first; the work goes on by itself past that, and the chat is published when it is done. Asked again,
      * it is the first answer. Never rejects.
      */
@@ -280,14 +342,21 @@ export class TurnTrees {
     }
 
     async #finish(mark: { seq: number; at: number }): Promise<void> {
-        const startTree = await this.#start;
+        const [startTree, startHead] = await Promise.all([this.#start, this.#startHead]);
         // A turn that could not be measured at its start is not measured at its end either: one failed attempt (not a repository, git gone) is not tried twice.
-        const endTree = startTree === undefined ? undefined : await this.owner.take(this.cwd);
+        const [endTree, endHead] =
+            startTree === undefined
+                ? [undefined, undefined]
+                : await Promise.all([this.owner.take(this.cwd), this.owner.head(this.cwd)]);
+        const commitCount =
+            startTree !== undefined && endTree !== undefined
+                ? await this.owner.commits(this.cwd, startHead, endHead)
+                : undefined;
 
         this.owner.keep(
             this.chatId,
-            startTree !== undefined && endTree !== undefined && startTree !== endTree
-                ? { startTree, endTree }
+            startTree !== undefined && endTree !== undefined && (startTree !== endTree || commitCount !== undefined)
+                ? { startTree, endTree, ...(commitCount !== undefined && { commitCount }) }
                 : undefined,
             mark
         );

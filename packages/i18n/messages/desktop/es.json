@@ -4587,5 +4587,8 @@
     "desktop_space_all_folders_hidden": "Todas las carpetas están ocultas",
     "desktop_space_open_archived_chats": "Abrir chats archivados",
     "desktop_daemon_update_device_required": "Actualiza Clowdy en este dispositivo para usar esta función",
-    "desktop_hosted_browser_update_required": "Actualiza Clowdy en el servidor y el dispositivo para usar estos controles del navegador"
+    "desktop_hosted_browser_update_required": "Actualiza Clowdy en el servidor y el dispositivo para usar estos controles del navegador",
+    "desktop_recheck": "Volver a comprobar",
+    "desktop_github_required_for_pull_requests": "Necesario para pull requests",
+    "desktop_gitlab_required_for_merge_requests": "Necesario para merge requests"
 }
