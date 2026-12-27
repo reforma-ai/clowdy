@@ -10,7 +10,16 @@ import { AttentionCircle } from '@clowdy/icons/14';
 import { COMMIT_MESSAGE_SETTING_ID } from '@clowdy/protocol';
 import { useState } from 'react';
 
-import { AccountLine, AccountNotice, SignInAction, SignInPanel, SignInTerminalPanel } from './Account';
+import { useTerminalsStore } from '../../terminal/useTerminalsStore';
+import {
+    AccountLine,
+    AccountNotice,
+    SignInAction,
+    SignInPanel,
+    SignInStatus,
+    SignInTerminalPanel,
+    signInControlKind,
+} from './Account';
 import { CustomAgent } from './CustomAgent';
 import { CustomAgentCheck } from './CustomAgentCheck';
 import { MissingProviderDialog } from './MissingProviderDialog';
@@ -38,6 +47,7 @@ function updateHint(agent: AgentInfo, version: string): string {
  * less, because there is nothing to sign in to or to read.
  */
 export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo; unconfigured?: boolean }) {
+    const terminals = useTerminalsStore();
     const commands = useAgentCommands(agent.id);
     const operation = useOperation(agent);
     const { showUpdate, maintenance, fresh, watched } = operation;
@@ -65,6 +75,9 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
     // A provider that is turned off says nothing of updates: they would only be noise on a card nobody uses.
     const showUpdates = agent.enabled;
     const usage = isOn ? agent.usage : undefined;
+    const signedIn = agent.signIn?.status === 'signed-in';
+    const alwaysShowSignIn =
+        !signedIn && signInControlKind(agent, Boolean(terminals.signIns.get(agent.id)?.isRunning)) !== undefined;
     const updating =
         (agent.maintenance?.state === 'running' && agent.maintenance.action === 'update') ||
         watched?.action === 'update' ||
@@ -84,7 +97,13 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
         ) ?? [];
 
     return (
-        <SettingsLayout.Card as="section" divided aria-label={agent.name} className={styles.card}>
+        <SettingsLayout.Card
+            as="section"
+            divided
+            aria-label={agent.name}
+            data-settings-search-id={`provider.${agent.id}`}
+            className={styles.card}
+        >
             <SettingsLayout.Block className={styles.identity}>
                 <span className={styles.icon}>
                     <ProviderIcon agentId={agent.id} size={24} />
@@ -171,7 +190,8 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                 </div>
 
                 <div className={styles.actions}>
-                    <SettingsLayout.RowActions className={styles.actions}>
+                    <SignInStatus session={agent.signInSession} />
+                    <SettingsLayout.RowActions className={styles.actions} alwaysVisible={alwaysShowSignIn}>
                         {uncheckedUpdateCommand && (
                             <Tooltip
                                 content={m.desktop_settings_provider_run_command({ command: uncheckedUpdateCommand })}

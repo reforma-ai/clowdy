@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MAX_GIT_CHECKS } from '@clowdy/protocol';
+import { gitSiteOf, MAX_GIT_CHECKS } from '@clowdy/protocol';
 
 import {
     canArchivePullRequest,
@@ -667,7 +667,9 @@ export class PullRequests {
                 isRepository: true,
                 repo,
                 access: remoteState,
-                ...(remoteState === 'unsupported' && same && { gitLabCreate: true as const }),
+                ...(remoteState === 'unsupported' &&
+                    same &&
+                    (gitSiteOf(repo.host) ? { siteCreate: true as const } : { gitLabCreate: true as const })),
             });
         }
 

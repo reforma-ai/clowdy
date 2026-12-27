@@ -10,26 +10,7 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { EditPen, LinkBroken, More, Plug, Refresh, Server, Trash } from '@clowdy/icons/14';
-import {
-    OsAlmalinux,
-    OsAlpine,
-    OsArch,
-    OsCentos,
-    OsDebian,
-    OsFedora,
-    OsKali,
-    OsLinux,
-    OsLinuxMint,
-    OsManjaro,
-    OsNixos,
-    OsOpensuse,
-    OsPop,
-    OsRaspbian,
-    OsRedhat,
-    OsUbuntu,
-} from '@clowdy/icons/assets';
-import { canonicalizeLinuxDistro, type KnownLinuxDistro } from '@clowdy/protocol';
+import { EditPen, LinkBroken, More, Plug, Refresh, Trash } from '@clowdy/icons/14';
 import { useEffect, useRef, useState } from 'react';
 
 import { openEnvironmentDialog } from '../remote/EnvironmentDialog';
@@ -37,10 +18,11 @@ import { EnvironmentNotice } from '../remote/EnvironmentNotice';
 import { fieldsOf, inputOf, NAME_MAX_LENGTH } from '../remote/environmentFields';
 import { reasonOf } from '../remote/remoteActions';
 import { remoteEnvironments } from '../remote/remoteStore';
-import { addressOf, failureAdvice, type StatusView, statusView } from '../remote/remoteView';
+import { addressOf, failureAdvice, type StatusView, sshDistroOf, statusView } from '../remote/remoteView';
 import styles from './Backends.module.css';
 import { renameMachine, unpairMachine } from './backendActions';
 import { backends } from './backendsStore';
+import { systemIcon } from './DeviceIcon';
 import { DeviceName } from './DeviceName';
 import { openRenameDeviceDialog, openRenameMachineDialog } from './RenameMachineDialog';
 import {
@@ -53,30 +35,6 @@ import {
 import type { BackendMachineView } from '@clowdy/protocol';
 import type { BackendConnection } from '../../bridge/backends';
 import type { RemoteBridge, RemoteEnvironment, RemoteStatus } from '../../bridge/remote';
-
-const LINUX_DISTRO_ICONS: Record<KnownLinuxDistro, typeof OsLinux> = {
-    ubuntu: OsUbuntu,
-    debian: OsDebian,
-    fedora: OsFedora,
-    arch: OsArch,
-    alpine: OsAlpine,
-    centos: OsCentos,
-    redhat: OsRedhat,
-    nixos: OsNixos,
-    manjaro: OsManjaro,
-    linuxmint: OsLinuxMint,
-    opensuse: OsOpensuse,
-    kali: OsKali,
-    pop: OsPop,
-    almalinux: OsAlmalinux,
-    raspbian: OsRaspbian,
-};
-
-/** Selects a Linux distribution icon for a detected distro ID, falling back to `OsLinux`. */
-export function linuxDistroIcon(distro: string | undefined): typeof OsLinux {
-    const known = canonicalizeLinuxDistro(distro);
-    return known ? LINUX_DISTRO_ICONS[known] : OsLinux;
-}
 
 export interface PairedMachineRef {
     connection: BackendConnection;
@@ -589,11 +547,11 @@ export function RemoteMachineSshRow({
               failureAdvice(status.failure, environment).title
             : '';
 
-    const distro =
-        (status.state === 'connected' ? status.distro : undefined) ??
-        environment.distro ??
-        paired?.machine.capabilities?.distro;
-    const RowIcon = distro ? linuxDistroIcon(distro) : Server;
+    const RowIcon = systemIcon({
+        platform: paired?.machine.platform,
+        distro: sshDistroOf(environment, status) ?? paired?.machine.capabilities?.distro,
+    });
+    const canRename = !paired || (paired.isOwner && !paired.needsCode);
     const sshAutoUpdate =
         environment.transport !== 'direct' &&
         status.state === 'connected' &&
@@ -610,10 +568,7 @@ export function RemoteMachineSshRow({
                         <RowIcon size={16} />
                     </div>
                     <div className={styles.pairedIdentity}>
-                        <DeviceName
-                            name={displayName}
-                            onRename={!paired || (paired.isOwner && !paired.needsCode) ? rename : undefined}
-                        />
+                        <DeviceName name={displayName} onRename={canRename ? rename : undefined} />
                         <Text variant="xs" color="secondary" truncate>
                             {subtitle}
                         </Text>
@@ -674,6 +629,7 @@ export function RemoteMachineSshRow({
                                         void call('disconnect', () => bridge.disconnect(environment.id));
                                     } else if (key === 'update') triggerUpdate();
                                     else if (key === 'auto-update') return;
+                                    else if (key === 'rename') rename();
                                     else if (key === 'edit') {
                                         openEnvironmentDialog({
                                             bridge,
@@ -747,6 +703,7 @@ export function RemoteMachineSshRow({
                                         request={autoUpdate}
                                     />
                                 )}
+                                {canRename && <MenuItem id="rename" text={m.common_rename()} icon={<EditPen />} />}
                                 <MenuItem
                                     id="edit"
                                     text={m.desktop_connections_edit_ssh_connection()}

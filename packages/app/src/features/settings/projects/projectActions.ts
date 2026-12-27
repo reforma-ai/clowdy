@@ -144,7 +144,11 @@ export async function addFolders(root: RootStore, project: Project, picked: read
 
             const known = new Set(current.folders.map(folder => folder.path));
             const added = [...new Set(picked)].filter(path => !known.has(path));
-            if (!added.length) return;
+            if (!added.length) {
+                // A clone into a folder the Space has already may give it a repository the Space does not know.
+                await root.syncProjectFolders(current);
+                return;
+            }
 
             const result = await root.command({
                 type: 'project.update',

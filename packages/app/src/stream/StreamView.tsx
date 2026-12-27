@@ -95,8 +95,6 @@ export interface StreamViewProps {
     ref?: Ref<StreamViewHandle>;
     items: StreamItem[];
     history?: { loading: boolean; error?: string; load: () => Promise<void> };
-    /** Keep only the two latest completed compaction boundaries by default. */
-    trimCompactedHistory?: boolean;
     /** Reveal a referenced message after the stream and any collapsed work have mounted. */
     revealMessage?: string;
     onMessageRevealed?: (found: boolean) => void;
@@ -133,6 +131,8 @@ export interface StreamViewProps {
     onDecide?: (approvalId: string, decision: ApprovalDecision) => void | Promise<void>;
     /** Shown while there are no items. */
     emptyState?: ReactNode;
+    /** Rendered right after the stream blocks (before any idle or waiting notice). */
+    afterBlocks?: ReactNode;
     /** Rendered right after an item, in the stream's own flow. */
     /** What the text may point at in the app: a task key becomes a chip that opens the task. */
     links?: StreamLinks;
@@ -182,9 +182,8 @@ function commandBeforeReply(items: readonly StreamItem[]) {
  * "Worked for" line.
  */
 export const StreamView = observer(function StreamView({
-    items: allItems,
+    items,
     history,
-    trimCompactedHistory = false,
     entranceIds,
     onEntrancesShown,
     scrollMemory,
@@ -202,6 +201,7 @@ export const StreamView = observer(function StreamView({
     emptyState,
     links = NO_LINKS,
     errorAction,
+    afterBlocks,
     messageActions,
     editing,
     forkedFrom,
@@ -211,32 +211,6 @@ export const StreamView = observer(function StreamView({
     onCanJumpToLastPromptChange,
     ref,
 }: StreamViewProps) {
-    const cutoff = useMemo(() => {
-        if (!trimCompactedHistory) return 0;
-        let seen = 0;
-        let compactionCutoff = 0;
-        for (let index = allItems.length - 1; index >= 0; index--) {
-            const body = allItems[index].body;
-            if (body.kind === 'tool' && body.name === COMPACT_TOOL && body.state === 'done' && ++seen === 2) {
-                compactionCutoff = index;
-                break;
-            }
-        }
-        if (compactionCutoff === 0) return 0;
-        const latestHumanUser = allItems.findLastIndex(item => item.body.kind === 'user' && !item.body.from);
-        const latestUser =
-            latestHumanUser >= 0 ? latestHumanUser : allItems.findLastIndex(item => item.body.kind === 'user');
-        return latestUser >= 0 ? Math.min(compactionCutoff, latestUser) : compactionCutoff;
-    }, [allItems, trimCompactedHistory]);
-    const boundary = cutoff > 0 ? allItems[cutoff].id : undefined;
-    const [expandedBoundary, setExpandedBoundary] = useState<string>();
-    const revealIndex = revealMessage === undefined ? -1 : allItems.findIndex(item => item.id === revealMessage);
-    const revealOlder = revealIndex >= 0 && revealIndex < cutoff;
-    useEffect(() => {
-        if (revealOlder) setExpandedBoundary(boundary);
-    }, [revealOlder, boundary]);
-    const hidden = boundary !== undefined && expandedBoundary !== boundary && !revealOlder;
-    const items = useMemo(() => (hidden ? allItems.slice(cutoff) : allItems), [allItems, cutoff, hidden]);
     const scroller = useRef<HTMLDivElement>(null);
     const inset = Number.isFinite(composerInset) ? Math.max(0, composerInset) : 0;
     const surfaceInset = Number.isFinite(composerSurfaceInset)
@@ -456,7 +430,7 @@ export const StreamView = observer(function StreamView({
             restoreScrollPosition(scroller.current, olderPosition.current);
             olderPosition.current = undefined;
         }
-    }, [allItems, history?.loading]);
+    }, [items, history?.loading]);
 
     const project = useOptionalProjectState();
     const nextChildCalls = new Set<string>();
@@ -563,8 +537,11 @@ export const StreamView = observer(function StreamView({
         (!command || lastBlock.items.some(({ body }) => body.kind === 'tool' && body.state === 'running'))
             ? lastBlock
             : undefined;
-    // A message or a thought that is still arriving carries its own marker, and so does a compaction that runs (Reforma hides its pending line the same way).
-    const live = compacting || ((last?.kind === 'assistant' || last?.kind === 'reasoning') && !last.done);
+    // A message with text or a thought that is still arriving carries its own marker, and so does a compaction that runs (Reforma hides its pending line the same way).
+    const live =
+        compacting ||
+        (last?.kind === 'reasoning' && !last.done) ||
+        (last?.kind === 'assistant' && !last.done && last.text.trim() !== '');
     const showWorking = !liveToolGroup && (Boolean(command) || (showWorkingPlaceholder && Boolean(working) && !live));
 
     // A frame closed with the focus in it (Escape, the X) hands the focus back to its message's Edit button.
@@ -688,15 +665,6 @@ export const StreamView = observer(function StreamView({
                                             )}
                                         </>
                                     )}
-                                    {hidden && (
-                                        <Marker variant="separator">
-                                            <MarkerContent>
-                                                <Button variant="inline" onPress={() => setExpandedBoundary(boundary)}>
-                                                    {m.desktop_show_older_messages()}
-                                                </Button>
-                                            </MarkerContent>
-                                        </Marker>
-                                    )}
                                     {items.length === 0 && emptyState}
                                     {blocks.map(block => {
                                         switch (block.kind) {
@@ -751,6 +719,7 @@ export const StreamView = observer(function StreamView({
                                                 );
                                         }
                                     })}
+                                    {afterBlocks}
                                     {showWorking && (
                                         <WorkingLine
                                             text={typeof working === 'string' ? working : undefined}

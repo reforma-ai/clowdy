@@ -1,11 +1,12 @@
 import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
-import { Menu, MenuItem, MenuSeparator, MenuTrigger } from '@clowdy/components/List';
+import { Menu, MenuItem, MenuSection, MenuSeparator, MenuTrigger } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
+import { SwitchIndicator } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/12';
-import { ArrowUpRight, Close, Copy, Edit, Folder, More } from '@clowdy/icons/14';
+import { ArrowUpRight, Close, Copy, Edit, EyeOff, Folder, More } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
 
@@ -14,7 +15,11 @@ import { tildePath } from '../../shared/displayPath';
 import { homeFolder } from '../../shared/homeFolder';
 import { CloneProgress, ProgressLine } from '../../shell/CloneProgress';
 import { GitHubAccessActions } from '../changes/GitHubAccessActions';
+import { openGitSetupModal } from '../changes/GitSetupModal';
+import { canOpenPaths, chosenPrograms, OpenInSubmenu, openActions, openEffects, useOpenApps } from '../openWith';
+import { isRemoteDaemon } from '../remote/useRemoteMode';
 import { type FolderView, siteName } from '../settings/projects/projectView';
+import { presentCloneError } from './cloneErrorCopy';
 import { type FolderClone, spaceClones } from './spaceClones';
 
 import type { ReactNode } from 'react';
@@ -50,13 +55,19 @@ const isGitMissing = ({ view, setup }: SpaceFolderEntry) =>
 const copiesOf = ({ row, view }: SpaceFolderEntry) =>
     row && !(view && !view.setup) && !view?.setup?.cloning ? row.candidates : [];
 
-function errorOf(entry: SpaceFolderEntry): string | undefined {
+function errorOf(entry: SpaceFolderEntry): { text: string; calm: boolean } | undefined {
     const failure = failureOf(entry);
-    if (failure) return [failure.message, failure.hint].filter(Boolean).join('. ');
-    return (
+    if (failure) {
+        const presented = presentCloneError(failure);
+        return { text: presented.message, calm: presented.calm };
+    }
+    const text =
         (entry.setup?.error ? undefined : entry.preparationError) ??
-        (isGitMissing(entry) ? m.desktop_git_not_installed() : undefined)
-    );
+        (isGitMissing(entry) ? m.desktop_git_not_installed() : undefined);
+    if (!text) return undefined;
+    // Keep pre-existing daemon preparation wording verbatim while adopting calm setup tone when actionable.
+    const presented = presentCloneError({ message: text });
+    return { text, calm: presented.calm };
 }
 
 /** What a folder that is not ready still needs, in a few words. */
@@ -77,7 +88,7 @@ export function spaceFolderStatus(entry: SpaceFolderEntry): ReactNode {
     if (job) return <CloneProgress job={job} />;
     if (isReady(entry)) return undefined;
     const error = isCloning(entry) ? undefined : errorOf(entry);
-    if (error) return <FolderError text={error} />;
+    if (error) return <FolderError text={error.text} calm={error.calm} />;
     if (view?.missing) return <MissingFolder path={view.folder.path} />;
     if (view?.setup?.cloning || isCloning(entry))
         return <ProgressLine role="status">{m.desktop_settings_clone_pending()}</ProgressLine>;
@@ -93,9 +104,9 @@ export function spaceFolderStatus(entry: SpaceFolderEntry): ReactNode {
     );
 }
 
-function FolderError({ text }: { text: string }) {
+function FolderError({ text, calm = false }: { text: string; calm?: boolean }) {
     return (
-        <Text role="alert" variant="sm" color="danger" wrap="anywhere">
+        <Text role="alert" variant="sm" color={calm ? 'warning' : 'danger'} wrap="anywhere">
             {text}
         </Text>
     );
@@ -112,26 +123,37 @@ function MissingFolder({ path }: { path: string }) {
 
 /** Under that line, only when something went wrong: the reason for a folder that keeps its path, and the way out. */
 export const SpaceFolderProblem = observer(function SpaceFolderProblem({ entry }: { entry: SpaceFolderEntry }) {
-    const { setup } = entry;
+    const { setup, clone } = entry;
     const error = errorOf(entry);
     if (!error || !setup || jobOf(entry) || isCloning(entry)) return null;
     const failure = failureOf(entry);
-    const needsGitHelp =
-        isGitMissing(entry) ||
-        /\b(?:ssh|git authentication|git is not installed|host key|credentials|publickey)\b/i.test(error);
+    const presented = failure ? presentCloneError(failure) : presentCloneError({ message: error.text });
+    const needsGitHelp = isGitMissing(entry) || presented.setupProblem !== undefined;
+    const deviceName = setup.root.daemonLabel(setup.daemonId);
 
     return (
         <Box gap="xs" align="start">
-            {isReady(entry) && <FolderError text={error} />}
-            {failure && <GitHubAccessActions details={failure.details} transport={setup.transport} />}
+            {isReady(entry) && <FolderError text={error.text} calm={error.calm} />}
+            {failure && !needsGitHelp && <GitHubAccessActions details={failure.details} transport={setup.transport} />}
             {needsGitHelp && (
                 <Button
                     variant="inline"
                     size="sm"
-                    onPress={() => {
-                        setup.root.ui.setSettingsDaemonId(setup.daemonId);
-                        setup.root.ui.openSettings('source-control');
-                    }}
+                    onPress={() =>
+                        openGitSetupModal({
+                            root: setup.root,
+                            transport: setup.transport,
+                            deviceName,
+                            failure: failure ?? { message: error.text },
+                            url: clone?.url ?? entry.view?.setup?.cloneUrl,
+                            onRetry: clone
+                                ? () => {
+                                      setup.forgetFailures();
+                                      void spaceClones.clone(clone);
+                                  }
+                                : undefined,
+                        })
+                    }
                 >
                     {m.desktop_conversation_set_up_git()}
                 </Button>
@@ -144,6 +166,8 @@ interface SpaceFolderActionProps {
     entry: SpaceFolderEntry;
     /** Asks where the folder is and puts it there. Absent where the device's folders cannot be browsed. */
     onPick?: () => void;
+    /** Asks for a repository and clones it into the folder's place, for one that is gone and that nothing says the address of. */
+    onCloneFromGit?: () => void;
     isDisabled?: boolean;
     onCancel?: () => void;
 }
@@ -157,6 +181,7 @@ function asksForPlace(entry: SpaceFolderEntry): boolean {
 export const SpaceFolderAction = observer(function SpaceFolderAction({
     entry,
     onPick,
+    onCloneFromGit,
     isDisabled,
     onCancel,
 }: SpaceFolderActionProps) {
@@ -164,9 +189,10 @@ export const SpaceFolderAction = observer(function SpaceFolderAction({
     if (jobOf(entry) || isCloning(entry))
         return (
             <Button
+                variant="ghost"
                 size="sm"
-                onPress={clone ? () => spaceClones.cancel(clone.projectId, clone.folderId) : onCancel}
-                isDisabled={!clone && !onCancel}
+                onPress={clone && !entry.job ? () => spaceClones.cancel(clone.projectId, clone.folderId) : onCancel}
+                isDisabled={(!clone || Boolean(entry.job)) && !onCancel}
             >
                 {m.common_cancel()}
             </Button>
@@ -230,13 +256,26 @@ export const SpaceFolderAction = observer(function SpaceFolderAction({
         );
     if (clone)
         return (
-            <Button size="sm" isDisabled={isDisabled} onPress={() => startClone()}>
+            <Button variant="ghost" size="sm" isDisabled={isDisabled} onPress={() => startClone()}>
                 {spaceClones.failureOf(clone) ? m.common_retry() : m.desktop_settings_clone_submit()}
+            </Button>
+        );
+    if (onCloneFromGit)
+        return (
+            <Button
+                variant="ghost"
+                size="sm"
+                aria-label={`${m.desktop_space_folders_clone_again()}: ${name}`}
+                isDisabled={isDisabled}
+                onPress={onCloneFromGit}
+            >
+                {m.desktop_space_folders_clone_again()}
             </Button>
         );
     return (
         onPick && (
             <Button
+                variant="ghost"
                 size="sm"
                 aria-label={m.desktop_settings_project_locate_folder({ name })}
                 isDisabled={isDisabled}
@@ -261,7 +300,7 @@ function FolderStepMenu({
 }) {
     return (
         <MenuTrigger>
-            <Button size="sm" aria-label={`${label}: ${name}`} isDisabled={isDisabled}>
+            <Button variant="ghost" size="sm" aria-label={`${label}: ${name}`} isDisabled={isDisabled}>
                 {label}
                 <ChevronDown />
             </Button>
@@ -289,27 +328,25 @@ function CopyItem({ path, onChoose }: { path: string; onChoose: () => void }) {
     );
 }
 
-/** What a folder can have done to it at any time. The menu stands in every row, so nothing in the list moves under the pointer. */
-export function SpaceFolderMenu({
-    entry,
-    onPick,
-    pickBlocked,
-    isDisabled,
-    onRename,
-    onRemove,
-    isRemoveDisabled,
-}: Omit<SpaceFolderActionProps, 'onCancel'> & {
+interface SpaceFolderMenuProps extends Omit<SpaceFolderActionProps, 'onCancel'> {
     /** Why the folder cannot be moved now. */
     pickBlocked?: string;
+    isHidden?: boolean;
+    onToggleHidden?: () => void;
     onRename?: () => void;
     onRemove?: () => void;
     isRemoveDisabled?: boolean;
-}) {
+}
+
+/** What a folder can have done to it at any time. The menu stands in every row, so nothing in the list moves under the pointer. */
+export function SpaceFolderMenu(props: SpaceFolderMenuProps) {
+    const { entry, onPick, onCloneFromGit, onToggleHidden, onRename, onRemove } = props;
     const { name, view } = entry;
-    const remote = view?.remote;
-    const canPick = onPick && !asksForPlace(entry);
-    if (!onRename && !canPick && !remote?.href && !onRemove) return null;
-    const site = remote?.href && siteName(remote.href);
+    // Programs of this computer open the folders on it, also the ones that still wait for their files.
+    const isRemote = isRemoteDaemon(useOptionalPlaceTransport());
+    const openPath = view && !view.missing && canOpenPaths() && !isRemote ? view.folder.path : undefined;
+    const canPick = onPick && (onCloneFromGit || !asksForPlace(entry));
+    if (!onRename && !canPick && !openPath && !view?.remote?.href && !onToggleHidden && !onRemove) return null;
 
     return (
         <MenuTrigger>
@@ -324,41 +361,105 @@ export function SpaceFolderMenu({
                 <More />
             </Button>
             <Popover placement="bottom end" spacing="xs">
-                <Menu aria-label={m.desktop_space_folders_more({ name })} size="sm">
-                    {onRename && <MenuItem id="rename" icon={<Edit />} text={m.common_rename()} onAction={onRename} />}
-                    {canPick && (
-                        <MenuItem
-                            id="change"
-                            icon={<Folder />}
-                            text={m.desktop_space_folders_change()}
-                            description={pickBlocked}
-                            stacked
-                            isDisabled={isDisabled || Boolean(pickBlocked)}
-                            onAction={onPick}
-                        />
-                    )}
-                    {site && (
-                        <MenuItem
-                            id="open"
-                            icon={site === 'GitHub' ? <Github size={14} /> : <ArrowUpRight />}
-                            text={m.desktop_open_in_named({ name: site })}
-                            href={remote.href}
-                            target="_blank"
-                            rel="noreferrer"
-                        />
-                    )}
-                    {onRemove && (
-                        <MenuItem
-                            id="remove"
-                            icon={<Close />}
-                            text={m.desktop_workspace_remove()}
-                            isDanger
-                            isDisabled={isRemoveDisabled}
-                            onAction={onRemove}
-                        />
-                    )}
-                </Menu>
+                <SpaceFolderMenuItems {...props} onPick={canPick ? onPick : undefined} openPath={openPath} />
             </Popover>
         </MenuTrigger>
+    );
+}
+
+/** The items by themselves, so the programs of the computer are read when a menu opens and not for every row. */
+function SpaceFolderMenuItems({
+    entry,
+    onPick,
+    openPath,
+    pickBlocked,
+    isDisabled,
+    isHidden = false,
+    onToggleHidden,
+    onRename,
+    onRemove,
+    isRemoveDisabled,
+}: SpaceFolderMenuProps & { openPath?: string }) {
+    const programs = chosenPrograms(useOpenApps());
+    const remote = entry.view?.remote;
+    const site = remote?.href && siteName(remote.href);
+    const actions = openPath
+        ? openActions({
+              target: { path: openPath, relative: '', kind: 'directory' },
+              programs,
+              effects: openEffects,
+          }).filter(action => action.program)
+        : [];
+    const hasTopItems = Boolean(onRename || onPick || actions.length > 0 || site);
+
+    return (
+        <Menu
+            aria-label={m.desktop_space_folders_more({ name: entry.name })}
+            size="sm"
+            selectionAppearance="control"
+            dependencies={[isHidden]}
+        >
+            {onRename && <MenuItem id="rename" icon={<Edit />} text={m.common_rename()} onAction={onRename} />}
+            {onPick && (
+                <MenuItem
+                    id="change"
+                    icon={<Folder />}
+                    text={
+                        entry.view?.missing ? m.desktop_space_folders_choose_folder() : m.desktop_space_folders_change()
+                    }
+                    description={pickBlocked}
+                    stacked
+                    isDisabled={isDisabled || Boolean(pickBlocked)}
+                    onAction={onPick}
+                />
+            )}
+            <OpenInSubmenu
+                actions={actions}
+                onAction={key => actions.find(action => action.id === key)?.run()}
+                separate={false}
+            />
+            {site && (
+                <MenuItem
+                    id="open"
+                    icon={site === 'GitHub' ? <Github size={14} /> : <ArrowUpRight />}
+                    text={m.desktop_open_in_named({ name: site })}
+                    href={remote.href}
+                    target="_blank"
+                    rel="noreferrer"
+                />
+            )}
+            {onToggleHidden && (
+                <>
+                    {hasTopItems && <MenuSeparator />}
+                    <MenuSection
+                        aria-label={m.desktop_space_folder_hide()}
+                        selectionMode="multiple"
+                        selectedKeys={isHidden ? ['hide'] : []}
+                        onSelectionChange={() => onToggleHidden()}
+                    >
+                        <MenuItem
+                            id="hide"
+                            icon={<EyeOff />}
+                            text={m.desktop_space_folder_hide()}
+                            shouldCloseOnSelect={false}
+                            endAffix={<SwitchIndicator size="sm" isSelected={isHidden} />}
+                        />
+                    </MenuSection>
+                </>
+            )}
+            {onRemove && (
+                <>
+                    {!onToggleHidden && hasTopItems && <MenuSeparator />}
+                    <MenuItem
+                        id="remove"
+                        icon={<Close />}
+                        text={m.desktop_workspace_remove()}
+                        isDanger
+                        isDisabled={isRemoveDisabled}
+                        onAction={onRemove}
+                    />
+                </>
+            )}
+        </Menu>
     );
 }

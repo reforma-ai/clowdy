@@ -19,6 +19,7 @@ import { MAX_FS_QUERY_LENGTH } from './fs';
 import { MAX_GIT_COMMIT_PATHS, MAX_GIT_DISCARD_PATHS, MAX_GIT_MESSAGE_CHARS, parseGitScope } from './git';
 import { GITHUB_TOOL_IDS } from './github';
 import { serverInputSubmissionSchema } from './servers';
+import { SSH_KEY_TYPES } from './sshKey';
 import { isTerminalSize } from './terminals';
 
 export type BackendWorkspaceTransport = 'http' | 'sse' | 'websocket';
@@ -1123,6 +1124,21 @@ const OPERATION_SPECS = [
         query: { host: text(255) },
         required: ['host'],
         ownerOnly: true,
+    }),
+    defineOp({
+        operation: 'ssh-key-get',
+        method: 'GET',
+        path: '/v1/ssh-key',
+        query: { type: text(16) },
+        ownerOnly: true,
+    }),
+    defineOp({
+        operation: 'ssh-key-create',
+        method: 'POST',
+        path: '/v1/ssh-key',
+        ownerOnly: true,
+        deadlineMs: SLOW_DEADLINE_MS,
+        bodySchema: z.strictObject({ type: z.enum(SSH_KEY_TYPES).optional() }),
     }),
     defineOp({ operation: 'skills-briefback-get', method: 'GET', path: '/v1/skills/briefback', ownerOnly: true }),
     defineOp({

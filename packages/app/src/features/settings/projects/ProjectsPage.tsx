@@ -17,7 +17,6 @@ import { ProjectDetail } from './ProjectDetail';
 import { ProjectRow } from './ProjectRow';
 import styles from './ProjectsPage.module.css';
 import { isOnlyHere, openProject, reorderSpaces } from './projectActions';
-import { projectNote } from './projectView';
 import { useProjectsInfo } from './useProjectsInfo';
 import { useSpaceAdmin } from './useSpaceAdmin';
 
@@ -29,7 +28,11 @@ import type { Project, ProjectInfo } from '@clowdy/protocol';
 export const ProjectsPage = observer(function ProjectsPage() {
     const root = useRootStore();
     const { info, failed } = useProjectsInfo();
-    const { data: directory, reload } = useOrganizationDirectory(root.webAuth);
+    const { data: freshDirectory, reload } = useOrganizationDirectory(root.webAuth);
+    // The account is read each time the page opens. Until it is, the page shows what the window knew already, so no row of it comes in late and moves the others.
+    const directory =
+        freshDirectory ??
+        (root.webAuth && root.lastAccountRead(root.webAuth.session.backendId, root.webAuth.session.userId));
 
     const cloudConnection = root.webAuth
         ? root.backends?.connectionOfBackend(root.webAuth.session.backendId)
@@ -86,7 +89,7 @@ export const ProjectsPage = observer(function ProjectsPage() {
     const selected = local ?? (opened && root.sharedProject(opened)) ?? (openId ? root.projectById(openId) : undefined);
     // The account was read when the page opened, so a Space connected since then is not in it: without another read its page has no rights to go by, and no Delete Space.
     const unreadSpaceId =
-        !choice && directory && link?.backendId === root.webAuth?.session.backendId ? link?.spaceId : undefined;
+        !choice && freshDirectory && link?.backendId === root.webAuth?.session.backendId ? link?.spaceId : undefined;
 
     useEffect(() => {
         if (unreadSpaceId) reload();
@@ -94,8 +97,9 @@ export const ProjectsPage = observer(function ProjectsPage() {
 
     const admin = useSpaceAdmin(choice, directory, reload);
     const spaceKey = choice ? keyOf(choice) : selected?.id;
-
-    const note = selected && projectNote(selected, info.get(selected.id));
+    // The page itself goes by the id it was opened with, as the title's path does: `spaceKey` changes when the account is read or the Space is connected, and a page with a new key
+    // slides in again over itself.
+    const pageKey = selected && openId ? openId : undefined;
 
     const remotes = (root.backends?.connected ?? []).filter(connection => !connection.ssh);
     const sharedNote = ({ connection, space }: SharedSpace) => {
@@ -117,10 +121,12 @@ export const ProjectsPage = observer(function ProjectsPage() {
 
     return (
         <>
-            <SettingsLayout.Pane paneKey={spaceKey}>
+            <SettingsLayout.Pane paneKey={pageKey}>
                 {selected && spaceKey && (
                     <>
-                        {note && <SettingsLayout.Intro>{note}</SettingsLayout.Intro>}
+                        {selected.personal && (
+                            <SettingsLayout.Intro>{m.desktop_settings_project_personal_note()}</SettingsLayout.Intro>
+                        )}
                         <ProjectDetail
                             project={selected}
                             spaceKey={spaceKey}

@@ -32,6 +32,8 @@
 
 .list .gridRow {
     padding: 0;
+    /* The card rounds the corners. A round row would bend the ends of its hairline. */
+    border-radius: 0;
     min-height: var(--folder-row-min);
     height: auto;
 }
@@ -45,8 +47,10 @@
     background: none;
 }
 
-.card > * + *,
-.list > * + * {
+/* By name and not `* + *`: the list that does not drag comes with hidden focus marks around it, which would put a hairline right under the edge of the card. */
+.card > :is(.list, .empty) ~ [data-folder-adder],
+.list > .gridRow ~ .gridRow,
+.draggable > * + * {
     border-top: 1px solid var(--color-secondary-muted-border);
 }
 
@@ -58,8 +62,10 @@
 /* The same height as a folder row, the words centred in it. */
 .empty {
     display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
+    gap: var(--spacing-md);
     box-sizing: border-box;
     width: 100%;
     min-height: var(--folder-row-min);

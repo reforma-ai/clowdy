@@ -52,9 +52,10 @@ function DestinationSelect({
 /** The two choices of where a link opens: the app's browser panel or the system browser, for web links and for local development links. */
 export const BrowserLinksSettings = observer(function BrowserLinksSettings() {
     return (
-        <SettingsLayout.Section title={m.desktop_connections_links()}>
+        <SettingsLayout.Section title={m.desktop_connections_links()} searchId="browser.links">
             <SettingsLayout.Card divided>
                 <SettingsLayout.Row
+                    searchId="browser.web-links"
                     title={m.desktop_connections_web_links()}
                     description={m.desktop_connections_where_links_to_websites_in_chats_and_terminals_open()}
                 >
@@ -65,6 +66,7 @@ export const BrowserLinksSettings = observer(function BrowserLinksSettings() {
                     />
                 </SettingsLayout.Row>
                 <SettingsLayout.Row
+                    searchId="browser.local-links"
                     title={m.desktop_connections_local_development_links()}
                     description={m.desktop_connections_where_links_to_localhost_and_other_servers_on_this_computer_open()}
                 >

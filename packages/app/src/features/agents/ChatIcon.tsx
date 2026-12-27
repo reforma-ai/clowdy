@@ -1,9 +1,15 @@
-import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
 import { BoltBordered, Edit } from '@clowdy/icons/12';
 import { shownRunStatus } from '@clowdy/protocol';
 
-import { RUN_STATUS_VIEW, StatusDot } from '../../shared';
+import {
+    RUN_STATUS_VIEW,
+    StatusDot,
+    WorkProgressPill,
+    WorkProgressTooltip,
+    workPlanProgress,
+    workProgressLabel,
+} from '../../shared';
 import { startedChatProvider } from '../chats/chatProvider';
 import { AgentMark } from './AgentMark';
 import { chatDotTone, type ThreadsActivity } from './agentTree';
@@ -47,6 +53,7 @@ export function ChatStatus({
     draft = false,
     unread = false,
     agentsInside,
+    showWorkProgress = false,
 }: {
     run: Run | undefined;
     threads?: ThreadsActivity;
@@ -55,6 +62,8 @@ export function ChatStatus({
     className?: string;
     draft?: boolean;
     unread?: boolean;
+    /** Show a compact work-progress pill around the status dot when a checklist is present. */
+    showWorkProgress?: boolean;
 }) {
     const tone = chatDotTone(run, threads, draft, unread);
 
@@ -72,7 +81,8 @@ export function ChatStatus({
     const showAgents = threads === 'working' && tone === 'success' && ownStatus !== 'running';
     const showDraft = draft && tone === 'neutral' && ownStatus === undefined;
     const showBackground = ownStatus === 'waiting_background';
-    const label = showAgents
+    const progress = showWorkProgress && !showDraft ? workPlanProgress(run?.workPlan) : undefined;
+    const baseLabel = showAgents
         ? agentsInside
             ? `${agentsInside} ${agentsInside === 1 ? 'agent works' : 'agents work'} inside`
             : m.desktop_conversation_agents_work_inside()
@@ -85,11 +95,21 @@ export function ChatStatus({
               : showDraft
                 ? m.desktop_conversation_unsent_draft()
                 : 'A thread is waiting for you';
+    const preferCurrentStep = tone === 'success' && !showAgents;
+    const label = progress ? workProgressLabel(baseLabel, progress, preferCurrentStep) : baseLabel;
 
     return (
-        <Tooltip content={label}>
+        <WorkProgressTooltip label={label} plan={progress ? run?.workPlan : undefined} placement="right">
             <span className={className} role="img" aria-label={label} tabIndex={-1}>
-                {showAgents ? (
+                {progress ? (
+                    <WorkProgressPill
+                        completed={progress.completed}
+                        total={progress.total}
+                        tone={tone}
+                        live={ownStatus === 'running'}
+                        ring={showAgents}
+                    />
+                ) : showAgents ? (
                     <StatusDot tone="success" className={styles.agents} />
                 ) : showDraft ? (
                     <Edit className={styles.draft} aria-hidden />
@@ -99,6 +119,6 @@ export function ChatStatus({
                     <StatusDot status={ownStatus} tone={tone} />
                 )}
             </span>
-        </Tooltip>
+        </WorkProgressTooltip>
     );
 }

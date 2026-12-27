@@ -1981,17 +1981,17 @@ describe('RootStore resync', () => {
 
             expect(root.availableCreateMachines().map(m => m.daemonId)).toEqual([
                 'local',
-                'enrolled:cloud:machine_cloud',
                 'enrolled:cloud:machine_other',
+                'enrolled:cloud:machine_cloud',
             ]);
             expect(
                 root.availableCreateMachines({ preferredDaemonId: 'enrolled:home:machine_ssh' }).map(m => m.daemonId)
-            ).toEqual(['local', 'enrolled:home:machine_ssh', 'enrolled:cloud:machine_other']);
+            ).toEqual(['local', 'enrolled:cloud:machine_other', 'enrolled:home:machine_ssh']);
 
             expect(root.spaceMachineChoices(FIXTURE_PROJECT_ID).map(c => c.daemonId)).toEqual([
                 'local',
-                'enrolled:cloud:machine_cloud',
                 'enrolled:cloud:machine_other',
+                'enrolled:cloud:machine_cloud',
             ]);
 
             // Removing the other connection keeps the saved machineId resolvable to the paired SSH environment.
@@ -2004,8 +2004,8 @@ describe('RootStore resync', () => {
             });
             expect(root.spaceMachineChoices(FIXTURE_PROJECT_ID).map(c => c.daemonId)).toEqual([
                 'local',
-                'enrolled:home:machine_ssh',
                 'enrolled:cloud:machine_other',
+                'enrolled:home:machine_ssh',
             ]);
 
             // Online routes always beat offline linked routes, regardless of which side is offline.

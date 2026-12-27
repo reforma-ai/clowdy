@@ -3,9 +3,11 @@ import * as m from '@clowdy/i18n/messages';
 
 import { type Transport, TransportError } from '../daemon/transport';
 import { showGitFailure } from '../features/changes/GitFailureDialog';
-import { gitHubAccessDetails } from '../features/changes/GitHubAccessActions';
+import { openGitSetupModal } from '../features/changes/GitSetupModal';
+import { presentCloneError } from '../features/spaceFolders/cloneErrorCopy';
 
 import type { GitCloneRequest } from '@clowdy/protocol';
+import type { RootStore } from '../stores/RootStore';
 
 /** What a clone that stopped says: git's line, and the hint the daemon added to it. */
 export interface CloneFailure {
@@ -55,11 +57,20 @@ export class CloneJob {
     constructor(
         transport: Transport,
         { url, path, moveAside }: GitCloneRequest,
-        { isQuiet = false }: { isQuiet?: boolean } = {}
+        {
+            isQuiet = false,
+            root,
+            deviceName,
+            onRetry,
+        }: { isQuiet?: boolean; root?: RootStore | null; deviceName?: string; onRetry?: () => void } = {}
     ) {
         this.url = url;
         this.path = path;
-        this.result = this.#run(transport, { url, path, ...(moveAside && { moveAside }) }, isQuiet);
+        this.result = this.#run(
+            transport,
+            { url, path, ...(moveAside && { moveAside }) },
+            { isQuiet, root, deviceName, onRetry }
+        );
     }
 
     /** For `useSyncExternalStore`. */
@@ -76,7 +87,16 @@ export class CloneJob {
         this.#controller.abort();
     }
 
-    async #run(transport: Transport, request: GitCloneRequest, isQuiet: boolean): Promise<string | undefined> {
+    async #run(
+        transport: Transport,
+        request: GitCloneRequest,
+        {
+            isQuiet,
+            root,
+            deviceName,
+            onRetry,
+        }: { isQuiet: boolean; root?: RootStore | null; deviceName?: string; onRetry?: () => void }
+    ): Promise<string | undefined> {
         const controller = this.#controller;
         const progress = isQuiet
             ? undefined
@@ -121,7 +141,10 @@ export class CloneJob {
 
                 if (isQuiet) return undefined;
 
-                if (gitHubAccessDetails(failure.details)) {
+                const presented = presentCloneError(failure);
+                if (presented.setupProblem) {
+                    openGitSetupModal({ root, transport, deviceName, failure, url: request.url, onRetry });
+                } else if (presented.githubAccess) {
                     showGitFailure(m.desktop_settings_clone_failed(), failure, undefined, transport);
                 } else {
                     toast.error({

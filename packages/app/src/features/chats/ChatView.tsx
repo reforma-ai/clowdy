@@ -8,6 +8,7 @@ import { openQuestion, type StreamEditing, type StreamMessageActions, type Strea
 import { useRefreshGitFactsAtRunEnd } from '../changes/useRefreshGitFactsAtRunEnd';
 import { startSideChat } from '../sideChats/startSideChat';
 import { useSidePanel } from '../sidePanel/useSidePanel';
+import { restoreAttachmentReferences } from './attachmentReferences';
 import { CancelledAnswerDraft } from './CancelledAnswerDraft';
 import { ChatControls } from './ChatControls';
 import { ChatDropZone } from './ChatDropZone';
@@ -22,6 +23,7 @@ import { chatScrollMemory } from './chatScrollMemory';
 import { perform } from './commands';
 import { composerBannerPreferences } from './composerBannerPreferences';
 import { docOfMessage, isDoc, messageOf } from './composerDrafts';
+import { infoPanelPreferences } from './infoPanelPreferences';
 import { LastRunBanner } from './LastRunBanner';
 import { clearMessageTarget, useMessageTarget } from './messageNavigation';
 import { chatProgress } from './progress';
@@ -183,12 +185,13 @@ export function ChatView({
         if (previous?.body.kind !== 'user') return undefined;
 
         const { text, handoffDoc, attachments } = previous.body;
+        const doc =
+            !attachments?.length && isDoc(handoffDoc) && messageOf(handoffDoc, chat.engine ?? undefined) === text
+                ? handoffDoc
+                : docOfMessage(text);
         return {
             id: previous.id,
-            doc:
-                !attachments?.length && isDoc(handoffDoc) && messageOf(handoffDoc, chat.engine ?? undefined) === text
-                    ? handoffDoc
-                    : docOfMessage(text),
+            doc: restoreAttachmentReferences(doc, [], [], chatId => project.chats?.get(chatId)),
         };
     };
 
@@ -228,9 +231,12 @@ export function ChatView({
                 onPasteFiles={files => composer.current?.pasteFiles(files)}
             >
                 <ConversationView
-                    trimCompactedHistory
                     ref={streamView}
                     compactComposer={sideChat}
+                    showWorkProgress={composerBannerPreferences.isShownAbove(
+                        'workProgress',
+                        summaryColumn && infoPanelPreferences.isShown('workProgress')
+                    )}
                     run={run}
                     stream={stream}
                     links={links}
@@ -247,6 +253,7 @@ export function ChatView({
                     forkedFrom={origin}
                     emptyState={<ChatGreeting className={styles.empty} />}
                     errorAction={errorAction}
+                    afterBlocks={<LastRunBanner chat={chat} run={run} stream={stream} />}
                     ownAnswer={
                         asked && {
                             questionId: asked.questionId,
@@ -277,16 +284,15 @@ export function ChatView({
                     )}
                     banners={
                         <>
-                            {composerBannerPreferences.isShownAbove('agents', summaryColumn) && (
-                                <RunningAgents chat={chat} />
-                            )}
-                            {/* What the chat's latest run changed, once it is at rest and the person has not written since; for a read only chat too. */}
-                            {composerBannerPreferences.isShownAbove('changes', summaryColumn) && (
-                                <LastRunBanner chat={chat} run={run} stream={stream} />
-                            )}
-                            {composerBannerPreferences.isShownAbove('tasks', summaryColumn) && progress && (
-                                <TasksBanner key={chat.id} progress={progress} />
-                            )}
+                            {composerBannerPreferences.isShownAbove(
+                                'agents',
+                                summaryColumn && infoPanelPreferences.isShown('agents')
+                            ) && <RunningAgents chat={chat} />}
+                            {composerBannerPreferences.isShownAbove(
+                                'tasks',
+                                summaryColumn && infoPanelPreferences.isShown('tasks')
+                            ) &&
+                                progress && <TasksBanner key={chat.id} progress={progress} />}
                         </>
                     }
                     bottom={
@@ -300,7 +306,12 @@ export function ChatView({
                                     run={run}
                                     controls={controls}
                                     providerUnavailable={writable ? undefined : writability.message}
-                                    hideContextRing={summaryColumn && !!run?.context && run.context.size > 0}
+                                    hideContextRing={
+                                        summaryColumn &&
+                                        infoPanelPreferences.isShown('context') &&
+                                        !!run?.context &&
+                                        run.context.size > 0
+                                    }
                                     suppressSuggestions={edit.session !== undefined}
                                     onSendMessage={followLatest}
                                     recallMessage={recallMessage}

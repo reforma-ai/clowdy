@@ -14,6 +14,7 @@ export type ProbeAnswer =
 
 export interface LoopbackGetOptions {
     host?: string;
+    socketPath?: string;
     headers?: Record<string, string>;
     timeoutMs: number;
     signal?: AbortSignal;
@@ -24,7 +25,7 @@ export interface LoopbackGetOptions {
 export function getLoopback(
     port: number,
     route: string,
-    { host = '127.0.0.1', headers, timeoutMs, signal, maxBytes = MAX_BODY_BYTES }: LoopbackGetOptions
+    { host = '127.0.0.1', socketPath, headers, timeoutMs, signal, maxBytes = MAX_BODY_BYTES }: LoopbackGetOptions
 ): Promise<ProbeAnswer> {
     return new Promise(resolve => {
         let settled = false;
@@ -37,7 +38,8 @@ export function getLoopback(
         const effectiveSignal = signal
             ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
             : AbortSignal.timeout(timeoutMs);
-        const req = request({ host, port, path: route, agent: false, headers, signal: effectiveSignal }, response => {
+        const endpoint = socketPath === undefined ? { host, port } : { socketPath };
+        const req = request({ ...endpoint, path: route, agent: false, headers, signal: effectiveSignal }, response => {
             let body = '';
 
             response.setEncoding('utf8');
@@ -57,7 +59,10 @@ export function getLoopback(
 
         req.on('error', (error: NodeJS.ErrnoException) => {
             if (error.name === 'AbortError' || error.name === 'TimeoutError') finish({ kind: 'timeout' });
-            else finish({ kind: error.code === 'ECONNREFUSED' ? 'refused' : 'closed' });
+            else {
+                const unboundSocket = socketPath !== undefined && error.code === 'ENOENT';
+                finish({ kind: error.code === 'ECONNREFUSED' || unboundSocket ? 'refused' : 'closed' });
+            }
         });
         req.end();
     });

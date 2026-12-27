@@ -30,16 +30,19 @@ import {
     COMMENT_REFERENCE,
 } from './attachmentReferences';
 import styles from './ComposerQueue.module.css';
-import { chatEngine } from './chatProvider';
+import { chatEngine, startedChatEngine } from './chatProvider';
 import { perform } from './commands';
 
 import type {
     Attachment,
     BrowserAnnotation,
     Chat,
+    EngineId,
     MessageSource,
     QueuedMessage,
     QueuePause,
+    Run,
+    ThreadNotice,
     ThreadOutcome,
     WorkflowEndState,
 } from '@clowdy/protocol';
@@ -524,13 +527,38 @@ function ThreadItemRow({ from, label, isFirst, steering, busy, onSendNow, onRemo
 }
 
 /**
- * The mark that opens a thread's row, the same as on its card in the stream: the outcome of the threads that stopped (a check for a finished one, and for several the
- * worst of them) or of the workflow that ended, or the agent of the chat that wrote the message.
+ * The started provider shared by every thread in a notice, or none when the threads ran on different providers or a chat is unstarted or no longer in the project.
+ */
+function noticeEngine(
+    chats: { get(id: string): Chat | undefined },
+    runs: { get(id: string): Run | undefined },
+    threads: readonly ThreadNotice[]
+): EngineId | undefined {
+    if (threads.length === 0) return undefined;
+
+    const first = startedChatEngine(chats, runs, threads[0]!.chatId);
+
+    if (first === undefined) return undefined;
+
+    return threads.every(thread => startedChatEngine(chats, runs, thread.chatId) === first) ? first : undefined;
+}
+
+/**
+ * The mark that opens a thread's row, the same as on its card in the stream: the provider of the thread (or shared provider of the threads) that stopped,
+ * falling back to the worst outcome when unknown or mixed; the outcome of a workflow that ended; or the agent of the chat that wrote the message.
  */
 function ThreadRowMark({ from }: { from: ThreadSource }) {
     const project = useProjectState();
 
-    if (from.kind === 'threadNotice') return <OutcomeMark outcome={worstOutcome(from.threads)} />;
+    if (from.kind === 'threadNotice') {
+        const engine = noticeEngine(project.chats, project.runs, from.threads);
+
+        return engine !== undefined ? (
+            <AgentMark engine={engine} />
+        ) : (
+            <OutcomeMark outcome={worstOutcome(from.threads)} />
+        );
+    }
 
     if (from.kind === 'workflow') return <OutcomeMark outcome={WORKFLOW_OUTCOME[from.state]} />;
 

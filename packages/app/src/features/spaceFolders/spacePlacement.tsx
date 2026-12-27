@@ -1,13 +1,14 @@
 import * as m from '@clowdy/i18n/messages';
 import { makeAutoObservable, observable, runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
-import { useEffect } from 'react';
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
 
 import { useRootStore } from '../../stores';
 import { projectsInfoOf } from '../openWith/projectsInfoStore';
+import { isFolderMissing } from '../settings/projects/projectView';
 import { placementFailure, spaceFolderSetupConnection } from './SpaceFolders';
 
-import type { BackendScope, WorkerSpaceFolderPlaceRequest } from '@clowdy/protocol';
+import type { BackendScope, ProjectInfo, WorkerSpaceFolderPlaceRequest } from '@clowdy/protocol';
 import type { RootStore } from '../../stores/RootStore';
 
 type Placement = { status: 'placing' } | { status: 'failed'; error: string };
@@ -16,14 +17,20 @@ const keyOf = ({ backendId, spaceId }: BackendScope) => JSON.stringify([backendI
 
 /**
  * Gives the folders of the Space that is open their places on this computer, so there is something to work in without setting anything up: again when the Space gets a folder, once
- * for each set of folders. Personal Spaces are left out, since their folder is the computer's own.
+ * for each set of folders. One that disappears from the disk is looked at once more: the device then knows what to clone it from. Personal Spaces are left out, since their folder is the computer's own.
  */
 class SpacePlacements {
     private readonly states = observable.map<string, Placement>({}, { deep: false });
     private readonly settled = new Map<string, string>();
+    /** The folders that were gone from the disk at the last placing of a Space. */
+    private readonly gone = new Map<string, ReadonlySet<string>>();
 
     constructor(private readonly root: RootStore) {
-        makeAutoObservable<this, 'root' | 'settled'>(this, { root: false, settled: false }, { autoBind: true });
+        makeAutoObservable<this, 'root' | 'settled' | 'gone'>(
+            this,
+            { root: false, settled: false, gone: false },
+            { autoBind: true }
+        );
     }
 
     of(space: BackendScope | undefined): Placement | undefined {
@@ -76,13 +83,17 @@ class SpacePlacements {
         };
     }
 
-    async place(request: WorkerSpaceFolderPlaceRequest): Promise<void> {
+    /** `gone` names the folders that are not on the disk and say nothing of what they need. */
+    async place(request: WorkerSpaceFolderPlaceRequest, gone = ''): Promise<void> {
         const key = keyOf(request);
         const wanted = JSON.stringify(request.folders);
         // A Space that has left this computer since then needs its places again.
         const isPlaced =
             this.states.has(key) || this.root.spaceFolderDeviceProject(request, this.root.daemons.primaryId);
-        if ((this.settled.get(key) === wanted && isPlaced) || this.root.disposed) return;
+        const goneIds = new Set(gone ? gone.split(',') : []);
+        const isKnownGone = goneIds.isSubsetOf(this.gone.get(key) ?? new Set());
+        this.gone.set(key, goneIds);
+        if ((this.settled.get(key) === wanted && isPlaced && isKnownGone) || this.root.disposed) return;
         this.settled.set(key, wanted);
         this.states.set(key, { status: 'placing' });
         try {
@@ -117,15 +128,26 @@ export function spacePlacementsOf(root: RootStore): SpacePlacements {
     return store;
 }
 
+const goneFolders = (info: ProjectInfo | undefined): string =>
+    (info?.folders ?? [])
+        .filter(isFolderMissing)
+        .map(folder => folder.folderId)
+        .join();
+
 export const SpacePlacement = observer(function SpacePlacement() {
-    const placements = spacePlacementsOf(useRootStore());
+    const root = useRootStore();
+    const placements = spacePlacementsOf(root);
     const { request } = placements;
+    const projectId = request && root.spaceFolderDeviceProject(request, root.daemons.primaryId)?.id;
+    const info = projectsInfoOf(root.transport);
+    const subscribe = useCallback((listener: () => void) => info.subscribe(listener), [info]);
+    const gone = useSyncExternalStore(subscribe, () => goneFolders(projectId ? info.get(projectId) : undefined));
     const key = request && JSON.stringify(request);
 
     // The request is a new object at every read, its text says when it changed.
     useEffect(() => {
-        if (request) void placements.place(request);
-    }, [placements, key]);
+        if (request) void placements.place(request, gone);
+    }, [placements, key, gone]);
 
     useEffect(() => {
         window.addEventListener('focus', placements.retry);

@@ -2,6 +2,7 @@ import { CHECK_TIMEOUT_MS, runCheck } from './updater';
 
 import type { AgentInfo, AgentRelease } from '@clowdy/protocol';
 import type { Provider, UpdateCheck } from './types';
+import type { UpdaterTarget } from './updater';
 
 const FRESH_MS = 60 * 60_000;
 const RETRY_MS = 60_000;
@@ -23,7 +24,7 @@ interface Entry {
 }
 
 /** The program and the environment a CLI's own check runs in (`Maintenance.updaterTarget`); `undefined` where the copy is not one Clowdy asks. */
-export type ProbeTarget = (id: string) => Promise<{ program: string; env: Record<string, string> } | undefined>;
+export type ProbeTarget = (id: string) => Promise<UpdaterTarget | undefined>;
 
 /** Release lookups belong to provider declarations and never mutate an installation. */
 export class ReleaseChecks {

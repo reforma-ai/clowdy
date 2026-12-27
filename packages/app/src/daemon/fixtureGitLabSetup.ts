@@ -34,11 +34,15 @@ export const FIXTURE_GITLAB_SCRIPTS = [
 
 /**
  * Where the fixture's repositories are (the page's `&forge=`): their `origin` is on GitLab.com (`gitlab`) or on the fixture's self-managed host (`gitlab_self`), so the pull requests the page's `&pr=`
- * scripts are merge requests. Without it they are on GitHub.
+ * scripts are merge requests, or on Bitbucket (`bitbucket`), whose pull requests are not read. Without it they are on GitHub.
  */
-export type FixtureForgeScript = 'gitlab' | 'gitlab_self';
+export type FixtureForgeScript = 'gitlab' | 'gitlab_self' | 'bitbucket';
 
-export const FIXTURE_FORGE_SCRIPTS = ['gitlab', 'gitlab_self'] as const satisfies readonly FixtureForgeScript[];
+export const FIXTURE_FORGE_SCRIPTS = [
+    'gitlab',
+    'gitlab_self',
+    'bitbucket',
+] as const satisfies readonly FixtureForgeScript[];
 
 /** The self-managed GitLab host the fixture's machine has added, and the user `glab` is signed in as there and on GitLab.com. */
 export const FIXTURE_GITLAB_SELF_HOST = 'gitlab.acme.dev';

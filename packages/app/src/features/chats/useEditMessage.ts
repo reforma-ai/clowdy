@@ -3,7 +3,7 @@ import * as m from '@clowdy/i18n/messages';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { displayError } from '../../shared/i18nDaemon';
-import { useRootStore } from '../../stores';
+import { useOptionalProjectState, useRootStore } from '../../stores';
 import { editDraftKey, replyPrefix } from './composerDrafts';
 import { beginEditSession, endEditSession } from './editSession';
 
@@ -40,6 +40,7 @@ export interface EditMessageOptions {
  */
 export function useEditMessage({ chat, stream, writable, attachmentBlob }: EditMessageOptions) {
     const root = useRootStore();
+    const project = useOptionalProjectState();
     const projectId = chat.projectId;
     const [itemId, setItemId] = useState<string>();
     const [pending, setPending] = useState(false);
@@ -82,11 +83,17 @@ export function useEditMessage({ chat, stream, writable, attachmentBlob }: EditM
 
             const key = editDraftKey(chat.id, id);
 
-            beginEditSession(key, item.body, attachmentBlob, chat.engine ?? undefined);
+            beginEditSession(
+                key,
+                item.body,
+                attachmentBlob,
+                chat.engine ?? undefined,
+                project?.chats ? chatId => project.chats.get(chatId) : undefined
+            );
             open.current = key;
             setItemId(id);
         },
-        [stream, chat.id, chat.engine, attachmentBlob]
+        [stream, chat.id, chat.engine, attachmentBlob, project]
     );
 
     const cancel = useCallback(() => {

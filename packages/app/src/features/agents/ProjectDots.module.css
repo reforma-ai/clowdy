@@ -3,7 +3,7 @@
     justify-content: safe center;
     flex-shrink: 0;
     overflow-x: auto;
-    padding: var(--spacing-4);
+    padding: 0 var(--spacing-2);
 }
 
 .dot {

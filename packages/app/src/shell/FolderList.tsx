@@ -8,6 +8,7 @@ import { Plus, Version } from '@clowdy/icons/14';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { nativeFolderDialog, useRemoteMode } from '../features/remote/useRemoteMode';
+import { useOptionalRootStore } from '../stores';
 import { openBrowseFolderDialog } from './BrowseFolderDialog';
 import { openCloneRepository } from './CloneRepositoryForm';
 import styles from './FolderList.module.css';
@@ -23,6 +24,10 @@ export interface FolderListProps<T> {
     getPath: (item: T) => string;
     /** What stands in place of a folder's path: what it needs, for one that is not ready. */
     renderStatus?: (item: T) => ReactNode;
+    /** Replaces the default folder icon for a row. */
+    renderIcon?: (item: T) => ReactNode;
+    /** Marks a row as hidden on the active device. */
+    isHidden?: (item: T) => boolean;
     getSpaceFolderId?: (item: T) => string | undefined;
     /** The short name `folderNames` gives it among the folders: the row's title, and what a screen reader hears while it is dragged. */
     getName: (item: T) => string;
@@ -65,6 +70,8 @@ export function FolderList<T>({
     getKey,
     getPath,
     renderStatus,
+    renderIcon,
+    isHidden,
     getSpaceFolderId,
     getName,
     renderDetails,
@@ -118,6 +125,8 @@ export function FolderList<T>({
                 removeBusy={isBusy}
                 name={getName(item)}
                 path={getPath(item)}
+                icon={renderIcon?.(item)}
+                isHidden={isHidden?.(item)}
                 status={renderStatus?.(item)}
                 spaceFolderId={getSpaceFolderId?.(item)}
                 onRemove={renderActions ? undefined : removeRow}
@@ -156,15 +165,20 @@ export function FolderList<T>({
         </GridList>
     );
 
+    if (items.length === 0 && !empty && !onAdd) return null;
+
     return (
         <div ref={card} className={styles.card} aria-busy={isBusy || undefined}>
             {items.length > 0
                 ? rows
-                : empty && (
+                : empty &&
+                  (typeof empty === 'string' ? (
                       <Text variant="sm" color="secondary" align="center" className={styles.empty}>
                           {empty}
                       </Text>
-                  )}
+                  ) : (
+                      <div className={styles.empty}>{empty}</div>
+                  ))}
             {onAdd && <FolderAdder onAdd={onAdd} onClone={onClone} transport={transport} />}
         </div>
     );
@@ -192,6 +206,7 @@ function FolderAdder({
     transport?: Transport;
 }) {
     const [path, setPath] = useState('');
+    const root = useOptionalRootStore();
     // The system's dialog picks a folder of this computer, so for a daemon on a server the path is typed, or the repository is cloned there.
     const { remote } = useRemoteMode(transport);
     const choose = nativeFolderDialog(transport);
@@ -207,6 +222,7 @@ function FolderAdder({
             onClick={() =>
                 openCloneRepository({
                     transport,
+                    root,
                     onClone: onClone ?? (job => void job.result.then(made => made !== undefined && onAdd([made]))),
                 })
             }

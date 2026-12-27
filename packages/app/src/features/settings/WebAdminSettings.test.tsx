@@ -752,6 +752,34 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         ).toBe(true);
     });
 
+    /** The last row of the organization select, which makes a new organization for the Space instead of being chosen. */
+    async function openCreateOrganization() {
+        const select = [...container.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="listbox"]')].find(
+            button => button.textContent?.includes('Personal')
+        );
+        // The arrows and typing choose on a closed select, which must not run its action.
+        for (const key of ['ArrowRight', 'c']) {
+            await act(async () => {
+                select!.focus();
+                select!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+                await flush();
+            });
+            expect(document.body.querySelector(`input[aria-label="${m.web_organization_name()}"]`)).toBeNull();
+        }
+        await act(async () => {
+            select!.click();
+            await flush();
+        });
+        const list = [...document.body.querySelectorAll<HTMLElement>('[role="listbox"]')].at(-1)!;
+        const options = [...list.querySelectorAll<HTMLElement>('[role="option"]')];
+        expect(options.map(option => option.textContent)).toEqual(['Personal', m.desktop_space_create_organization()]);
+        await act(async () => {
+            options.at(-1)!.click();
+            await flush();
+        });
+        expect(requests.some(request => request.path === 'spaces/update')).toBe(false);
+    }
+
     it('blocks People invitations in a personal organization and offers Create organization and move in Space settings', async () => {
         await createFixture(true);
         orgsState = [{ id: 'org_per', shortId: 'per001', name: 'Personal', role: 'admin', personal: true }];
@@ -786,15 +814,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         });
 
         expect(container.textContent).toContain(m.desktop_space_personal_organization_description());
-        const createAndMoveBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-            b => b.textContent?.trim() === m.desktop_space_create_organization_and_move()
-        );
-        expect(createAndMoveBtn).toBeDefined();
-
-        await act(async () => {
-            createAndMoveBtn!.click();
-            await flush();
-        });
+        await openCreateOrganization();
 
         const dialog = await vi.waitFor(() => {
             const el = document.body.querySelector<HTMLElement>('[role="dialog"]');
@@ -861,13 +881,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
             await flush();
         });
 
-        const createAndMoveBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-            b => b.textContent?.trim() === m.desktop_space_create_organization_and_move()
-        )!;
-        await act(async () => {
-            createAndMoveBtn.click();
-            await flush();
-        });
+        await openCreateOrganization();
 
         const dialog = await vi.waitFor(() => {
             const el = document.body.querySelector<HTMLElement>('[role="dialog"]');

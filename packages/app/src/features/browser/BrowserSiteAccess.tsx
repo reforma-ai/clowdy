@@ -29,7 +29,7 @@ export const BrowserSiteAccess = observer(function BrowserSiteAccess() {
     const { browserSettings: store } = useRootStore();
 
     return (
-        <SettingsLayout.Section title={m.desktop_connections_agent_access()}>
+        <SettingsLayout.Section title={m.desktop_connections_agent_access()} searchId="browser.site-access">
             <SettingsLayout.Card>
                 <SettingsLayout.Row
                     title={m.desktop_connections_site_access()}

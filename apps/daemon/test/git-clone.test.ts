@@ -798,32 +798,36 @@ withScripts('what git is run with', () => {
 
     test("never shows a credential of the address: not in a step, an error or a log, only git's line without it", async () => {
         const logged = spyOn(console, 'error').mockImplementation(() => undefined);
-        const addresses: [string, string, string][] = [
+        const addresses: [string, string, string, boolean][] = [
             [
                 'https://user:s3cr3tTOKEN@example.com/own/repo.git',
                 "fatal: unable to access 'https://user:s3cr3tTOKEN@example.com/own/repo.git/': Could not resolve host",
                 "fatal: unable to access 'https://example.com/own/repo.git/': Could not resolve host",
+                false,
             ],
             // ssh prints the credential bare, as `user:token@host`, and percent-decoded.
             [
                 'ssh://user:s3cr3tTOKEN@example.com/own/repo.git',
                 'user:s3cr3tTOKEN@example.com: Permission denied (publickey).',
                 'example.com: Permission denied (publickey).',
+                true,
             ],
             [
                 'ssh://user:p%40ss-s3cr3tTOKEN@example.com/own/repo.git',
                 'user:p@ss-s3cr3tTOKEN@example.com: Permission denied (publickey).',
                 'example.com: Permission denied (publickey).',
+                true,
             ],
             [
                 'https://s3cr3tTOKEN@example.com/own/repo.git',
                 'remote: Invalid username or token for s3cr3tTOKEN',
                 'remote: Invalid username or token for …',
+                true,
             ],
         ];
 
         try {
-            for (const [url, said, shown] of addresses) {
+            for (const [url, said, shown, isAuth] of addresses) {
                 const fake = standIn(
                     [
                         'echo "Cloning into \'$dest\'..." >&2',
@@ -843,7 +847,17 @@ withScripts('what git is run with', () => {
                 expect(text).not.toContain('s3cr3tTOKEN');
                 expect(eventsOf(text)).toEqual([
                     { type: 'progress', label: 'Receiving objects', percent: 10 },
-                    { type: 'error', status: 409, message: shown },
+                    {
+                        type: 'error',
+                        status: 409,
+                        message: shown,
+                        ...(isAuth && {
+                            details: {
+                                reason: 'git_auth_failed',
+                                repository: { host: 'example.com', owner: 'own', name: 'repo' },
+                            },
+                        }),
+                    },
                 ]);
                 expect(await target(h, url, dir)).toEqual({ folder: dir, path: dir });
                 expect(readdirSync(dir)).toEqual([]);
@@ -924,7 +938,15 @@ withScripts('what git is run with', () => {
         const dir = tempDir('git-clone');
 
         expect(await clone(h, 'https://example.com/own/repo.git', join(dir, 'repo'))).toEqual([
-            { type: 'error', status: 503, message: 'git is not installed or not on PATH' },
+            {
+                type: 'error',
+                status: 503,
+                message: 'git is not installed or not on PATH',
+                details: {
+                    reason: 'git_not_installed',
+                    repository: { host: 'example.com', owner: 'own', name: 'repo' },
+                },
+            },
         ]);
         expect(readdirSync(dir)).toEqual([]);
     });

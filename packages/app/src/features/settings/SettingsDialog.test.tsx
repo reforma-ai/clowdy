@@ -118,4 +118,45 @@ describe('the Settings window', () => {
         expect(store.ui.settingsOpen).toBe(false);
         expect(store.ui.settingsPage).toBe('skills');
     });
+
+    it('clears a non-empty sidebar search on first Escape without closing the modal, then closes on the next Escape', async () => {
+        act(() => store.ui.openSettings('appearance'));
+        await draw();
+
+        const searchInput = document.querySelector('[data-modal-window] input[type="search"]') as HTMLInputElement;
+        expect(searchInput).not.toBeNull();
+
+        act(() => {
+            const setVal = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+            setVal.call(searchInput, 'sleep');
+            searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await settle();
+
+        // Escape while composing IME text neither clears the query nor closes the modal.
+        act(() => {
+            const composing = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+            Object.defineProperty(composing, 'isComposing', { value: true });
+            searchInput.dispatchEvent(composing);
+        });
+        await settle();
+
+        expect(store.ui.settingsOpen).toBe(true);
+        expect(searchInput.value).toBe('sleep');
+
+        act(() => {
+            searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        });
+        await settle();
+
+        expect(store.ui.settingsOpen).toBe(true);
+        expect(searchInput.value).toBe('');
+
+        act(() => {
+            searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        });
+        await settle();
+
+        expect(store.ui.settingsOpen).toBe(false);
+    });
 });

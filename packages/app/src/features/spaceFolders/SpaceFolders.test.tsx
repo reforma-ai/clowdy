@@ -20,6 +20,7 @@ import { RootStore, RootStoreProvider } from '../../stores';
 import { SpaceSwitcher } from '../agents/SpaceSwitcher';
 import { Backends } from '../backends/backendsStore';
 import { CLOUD_IN, mockBackends, ok, refused } from '../backends/testing';
+import { projectsInfoOf } from '../openWith/projectsInfoStore';
 import { press } from '../remote/testing';
 import { SpaceFoldersEditor } from '../settings/projects/SpaceFoldersEditor';
 import { placementFailure } from './SpaceFolders';
@@ -232,6 +233,64 @@ it('gives the folders of an opened Space their places and shows the ones with no
         expect(Modal.opened.at(-1)?.windowEl?.querySelectorAll('[data-space-folder-id]')).toHaveLength(3)
     );
 });
+it('treats a folder that disappears from the disk as one that is not cloned yet', async () => {
+    const { transport, place } = await open({
+        shell: true,
+        folders: [folders[0]!],
+        found: { f_app: '/existing/app' },
+    });
+    await vi.waitFor(() => expect(root.selectedProject?.backendOnly).toBe(false));
+    const { id } = root.selectedProject!;
+    const before = place.mock.calls.length;
+    const info = transport.getProjectsInfo.bind(transport);
+    // The device knows what to clone only once it has looked for the folder.
+    vi.spyOn(transport, 'getProjectsInfo').mockImplementation(async projectId =>
+        (await info(projectId)).map(project => ({
+            ...project,
+            folders: project.folders.map(folder => ({
+                ...folder,
+                exists: false,
+                ...(place.mock.calls.length > before && { setup: { cloneUrl: folders[0]!.git!.url } }),
+            })),
+        }))
+    );
+    await act(async () => void (await projectsInfoOf(transport).refreshProject(id, { coalesce: false })));
+
+    await vi.waitFor(() => expect(listRow(needsSetup('app'))).not.toBeNull());
+    await vi.waitFor(() =>
+        expect(projectsInfoOf(transport).get(id)?.folders[0]?.setup).toEqual({ cloneUrl: folders[0]!.git!.url })
+    );
+    expect(place).toHaveBeenCalledTimes(before + 1);
+});
+it('looks once for a folder without a repository that disappears, and opens the window for it', async () => {
+    const { transport, place } = await open({
+        shell: true,
+        folders: [folders[2]!],
+        found: { f_plain: '/existing/plain' },
+    });
+    await vi.waitFor(() => expect(root.selectedProject?.backendOnly).toBe(false));
+    const { id } = root.selectedProject!;
+    const before = place.mock.calls.length;
+    const info = transport.getProjectsInfo.bind(transport);
+    vi.spyOn(transport, 'getProjectsInfo').mockImplementation(async projectId =>
+        (await info(projectId)).map(project => ({
+            ...project,
+            folders: project.folders.map(folder => ({ ...folder, exists: false })),
+        }))
+    );
+    const read = () => act(async () => void (await projectsInfoOf(transport).refreshProject(id, { coalesce: false })));
+    await read();
+    await vi.waitFor(() => expect(place).toHaveBeenCalledTimes(before + 1));
+    await read();
+    expect(place).toHaveBeenCalledTimes(before + 1);
+
+    const create = Modal.create.bind(Modal);
+    vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
+    await press(listRow(needsSetup('plain')));
+    await vi.waitFor(() =>
+        expect(Modal.opened.at(-1)?.windowEl?.querySelectorAll('[data-space-folder-id]')).toHaveLength(1)
+    );
+});
 it('places the folders again when the Space is opened after it was removed from this computer', async () => {
     const { place } = await open({ shell: true });
     await vi.waitFor(() => expect(root.selectedProject?.backendOnly).toBe(false));
@@ -256,7 +315,7 @@ it('places the folders again when the Space is opened after it was removed from 
 });
 it('clones the folder of a new chat before the first message, and keeps the words when the clone fails', async () => {
     const { clone, transport } = await open({ shell: true, folders: [folders[0]!] });
-    await vi.waitFor(() => expect(container.textContent).toContain(m.desktop_space_folders_clones_first()));
+    await vi.waitFor(() => expect(byLabel(m.desktop_settings_copy_clone_repository(), container)).not.toBeNull());
     const ui = root.ui.forProject(root.selectedProjectId!);
     const command = vi.spyOn(transport, 'command');
     const created = () => command.mock.calls.filter(([sent]) => sent.type === 'chat.create').length;
@@ -281,6 +340,24 @@ it('clones the folder of a new chat before the first message, and keeps the word
     await vi.waitFor(() => expect(created()).toBe(1), 5000);
     await vi.waitFor(() => expect(ui.draft).toBe(false));
 });
+it('clones the repository of a new chat from the button under the message, without sending anything', async () => {
+    const { clone } = await open({ shell: true, folders: [folders[0]!] });
+    const held = heldClones(clone);
+    const main = () => container.querySelector('main')!;
+    // The header has one too, which names itself for screen readers.
+    const button = () =>
+        [...main().querySelectorAll<HTMLButtonElement>('button:not([aria-label])')].find(
+            el => el.textContent === m.desktop_settings_copy_clone_repository()
+        ) ?? null;
+    await vi.waitFor(() => expect(button()).not.toBeNull());
+    await press(button());
+    await vi.waitFor(() => expect(clone).toHaveBeenCalledTimes(1));
+    expect(button()).toBeNull();
+    expect(main().textContent).toContain(m.desktop_settings_clone_pending());
+    await held.finish(APP);
+    await vi.waitFor(() => expect(main().textContent).not.toContain(m.desktop_settings_clone_pending()), 5000);
+    expect({ button: button(), chats: root.selectedProject!.chats.size }).toEqual({ button: null, chats: 0 });
+}, 10_000);
 it('offers to clone the repository in Info, where a folder with none has Create repository', async () => {
     const { clone } = await open({ shell: true, folders: [folders[0]!] });
     const held = heldClones(clone);
@@ -299,6 +376,21 @@ it('says why the folders of a Space got no places, and tries again when asked', 
     expect(root.selectedProject?.backendOnly).toBe(true);
     await press(byLabel(m.common_retry(), container));
     await vi.waitFor(() => expect(root.selectedProject?.backendOnly).toBe(false));
+});
+it('renders an empty folder load error inside the card with Retry below it', async () => {
+    await open({ refusals: 1 });
+    await vi.waitFor(() =>
+        expect(container.querySelector('[role="alert"]')?.textContent).toContain('The disk is full')
+    );
+    const alert = container.querySelector('[role="alert"]')!;
+    const retry = byLabel(m.common_retry(), container)!;
+    expect(retry).not.toBeNull();
+    expect(alert.parentElement).toBe(retry.parentElement);
+    const card = alert.parentElement?.parentElement;
+    expect(card?.children).toHaveLength(1);
+    expect(card?.parentElement?.children).toHaveLength(1);
+    await press(retry);
+    await vi.waitFor(() => expect(row('f_app')).not.toBeNull());
 });
 it('shows the path of a found folder, says what the others need and offers to clone what is not here', async () => {
     await open({ found: { f_docs: '/existing/docs' } });

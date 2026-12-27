@@ -154,7 +154,11 @@ export function DatabaseMaintenanceRow() {
     }
 
     return (
-        <SettingsLayout.Row title={m.desktop_settings_extra_database()} description={descriptionOf(info, failed)}>
+        <SettingsLayout.Row
+            searchId="about.database"
+            title={m.desktop_settings_extra_database()}
+            description={descriptionOf(info, failed)}
+        >
             <Button
                 variant="filling"
                 color="secondary"

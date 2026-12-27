@@ -2,7 +2,7 @@ import * as m from '@clowdy/i18n/messages';
 import { reaction } from 'mobx';
 import { useEffect } from 'react';
 
-import { TransportError } from '../../daemon/transport';
+import { isUnknownRequest, TransportError } from '../../daemon/transport';
 import { openBrowseFolderDialog } from '../../shell/BrowseFolderDialog';
 import { reasonOf } from '../../shell/cloneJob';
 import { isConnected } from '../backends/backendsView';
@@ -18,6 +18,7 @@ export interface SpaceFolderSetupScope extends BackendScope {
 
 type SetupRoot = Pick<RootStore, 'backends' | 'cloudOnly' | 'transport'>;
 
+/** The account connection of a Space whose folders this computer can hold. */
 export function spaceFolderSetupConnection(root: SetupRoot, space: BackendScope | undefined, account?: string) {
     const connection = space && root.backends?.connectionOfBackend(space.backendId);
     if (
@@ -33,9 +34,22 @@ export function spaceFolderSetupConnection(root: SetupRoot, space: BackendScope 
     return connection;
 }
 
+/** The account connection of a Space whose folders can be edited from here: on this computer or another device, and from the web version on the devices of the account. */
+export function spaceFolderEditConnection(root: SetupRoot, space: BackendScope | undefined, account?: string) {
+    if (!root.cloudOnly) return spaceFolderSetupConnection(root, space, account);
+    const connection = space && root.backends?.connectionOfBackend(space.backendId);
+    if (
+        !connection?.user ||
+        (account !== undefined && account !== spaceFolderSetupAccount(connection)) ||
+        !isConnected(connection)
+    )
+        return undefined;
+    return connection;
+}
+
 export function spaceFolderSetupScope(root: RootStore, projectId: string): SpaceFolderSetupScope | undefined {
     const space = root.spaceForUiProject(projectId);
-    const connection = spaceFolderSetupConnection(root, space);
+    const connection = spaceFolderEditConnection(root, space);
     return space && connection ? { ...space, account: spaceFolderSetupAccount(connection) } : undefined;
 }
 
@@ -90,17 +104,12 @@ export function folderPicker(setup: SpaceFolderSetup, picked: (path: string) => 
     return undefined;
 }
 
-/** What the relay, and a machine behind it, answer to a request they are too old to know. It is an ordinary refusal, told apart by its words alone. */
-const UNKNOWN_REQUEST = /^This (?:daemon request is not supported|machine does not support this daemon request)$/;
-
 /** Why the folders of a Space could not get their places on a device. */
 export function placementFailure(root: RootStore, error: unknown, daemonId = root.daemons.primaryId): string {
     if (daemonId !== root.daemons.primaryId && error instanceof TransportError) {
         const device = root.daemonLabel(daemonId);
-        if (UNKNOWN_REQUEST.test(error.message)) return m.desktop_space_folders_update_device({ device });
+        if (isUnknownRequest(error)) return m.desktop_space_folders_update_device({ device });
         switch (error.status) {
-            case 501:
-                return m.desktop_space_folders_update_device({ device });
             case 502:
             case 503:
             case 504:

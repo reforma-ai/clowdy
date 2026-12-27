@@ -87,7 +87,11 @@ describe('Settings', () => {
             workspace: { access: 'owner' },
         };
         const ssh = { ...cloud, id: 'machine_ssh', name: 'Build server over SSH' };
-        const other = { ...cloud, id: 'machine_other' };
+        const other = {
+            ...cloud,
+            id: 'machine_other',
+            capabilities: { version: '1.0.0', ops: ['machine.ping' as const], distro: 'debian' },
+        };
         const backends = new Backends();
         const connection = { user: { id: 'usr_1', name: 'Owner' }, ca: null, status: 'connected' as const };
         backends.connections = [
@@ -116,7 +120,9 @@ describe('Settings', () => {
             .spyOn(store, 'openEnrolledDaemon')
             .mockRejectedValue(new Error('Fixture connection unavailable'));
         const state = {
-            environments: [{ ...BUILD, remoteMachineIds: { backend_home: ssh.id, backend_cloud: cloud.id } }],
+            environments: [
+                { ...BUILD, distro: 'ubuntu', remoteMachineIds: { backend_home: ssh.id, backend_cloud: cloud.id } },
+            ],
             statuses: {},
         };
         const remote = remoteEnvironments.start(mockBridge(state));
@@ -134,15 +140,20 @@ describe('Settings', () => {
                 backendId: 'backend_home',
             });
             await press(trigger);
-            const names = () =>
+            const options = () =>
                 [
                     ...document.body.querySelectorAll(
                         '[role="listbox"]:not([aria-label="Settings pages"]) [role="option"]'
                     ),
-                ]
-                    .filter(item => !item.closest('[aria-hidden="true"]'))
-                    .map(item => item.textContent);
-            expect(names()).toEqual(['This device', ssh.name, other.name]);
+                ].filter(item => !item.closest('[aria-hidden="true"]'));
+            const names = () => options().map(item => item.textContent);
+            expect(names()).toEqual(['This device', other.name, ssh.name]);
+
+            // Each device has the logo of its system: from the machine itself (Debian), and from the SSH connection for one that does not say (Ubuntu).
+            const [, debian, ubuntu] = options();
+            expect(debian?.querySelector('svg')?.innerHTML).toContain('#d70751');
+            expect(ubuntu?.querySelector('svg')?.innerHTML).toContain('#e65e17');
+            expect(trigger?.querySelector('svg')?.innerHTML).toContain('#e65e17');
 
             await act(async () => runInAction(() => backends.directories.set('home', { machines: [], teams: [] })));
             expect(trigger?.textContent ?? '').toContain(cloud.name);
@@ -562,6 +573,49 @@ describe('Settings', () => {
         expect(store.ui.settingsProjectId).toBeNull();
         expect(store.ui.settingsPage).toBe('projects');
         expect(titleOf()).toBe('Spaces');
+    });
+
+    it('searches settings across pages, jumps to and highlights the chosen row, and keeps query until cleared', async () => {
+        store.ui.openSettings('appearance');
+        await draw();
+
+        const searchInput = container.querySelector('input[type="search"]') as HTMLInputElement;
+        expect(searchInput).not.toBeNull();
+
+        act(() => {
+            const setVal = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+            setVal.call(searchInput, 'sleep');
+            searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+
+        const resultsBox = named(container, '[role="listbox"]', 'Search');
+        expect(resultsBox).not.toBeNull();
+        const sleepOption = [...resultsBox!.querySelectorAll('[role="option"]')].find(item =>
+            item.textContent?.includes('Sleep mode')
+        );
+        expect(sleepOption).toBeDefined();
+        expect(sleepOption?.textContent).toContain('Chat');
+
+        await press(sleepOption);
+        await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 60));
+        });
+
+        expect(store.ui.settingsPage).toBe('chat');
+        expect(titleOf()).toBe('Chat');
+        expect(searchInput.value).toBe('sleep');
+        expect(
+            container
+                .querySelector('[data-settings-search-id="chat.sleep-mode"]')
+                ?.hasAttribute('data-settings-search-highlight')
+        ).toBe(true);
+
+        act(() => {
+            searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        });
+
+        expect(searchInput.value).toBe('');
+        expect(sidebarPages()).toContain('Appearance');
     });
 });
 

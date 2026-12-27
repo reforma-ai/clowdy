@@ -55,6 +55,16 @@ describe('parseRemote', () => {
         expect(parseRemote('https://github.com:443/acme/app.git')).toEqual(repo('github.com'));
         expect(parseRemote('http://github.com:80/acme/app.git')).toEqual(repo('github.com'));
         expect(parseRemote('http://gitlab.com:80/group/app.git')).toEqual(repo('gitlab.com', 'group', 'app'));
+        expect(parseRemote('git@ssh.bitbucket.org:acme/app.git')).toEqual(repo('bitbucket.org', 'acme', 'app'));
+        const azure = repo('dev.azure.com', 'acme/site/_git', 'app');
+        expect(parseRemote('git@ssh.dev.azure.com:v3/acme/site/app')).toEqual(azure);
+        expect(parseRemote('ssh://git@ssh.dev.azure.com/v3/acme/site/app')).toEqual(azure);
+        expect(parseRemote('https://acme@dev.azure.com/acme/site/_git/app')).toEqual(azure);
+        expect(parseRemote('git@ssh.dev.azure.com:v3/acme/app')).toBeUndefined();
+        expect(parseRemote('https://dev.azure.com/acme/My%20Site/_git/app')).toEqual(
+            repo('dev.azure.com', 'acme/My Site/_git', 'app')
+        );
+        expect(parseRemote('https://dev.azure.com/acme/a%2Fb/_git/app')).toBeUndefined();
         expect(parseRemote('http://gitlab.com:443/group/app.git')).toEqual(repo('gitlab.com:443', 'group', 'app'));
         expect(parseRemote('https://ghe.example.com:443/acme/app.git')).toEqual(repo('ghe.example.com:443'));
         expect(parseRemote('ssh://git@ghe.example.com:22/acme/app.git')).toEqual(repo('ghe.example.com'));

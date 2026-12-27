@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import {
     folderViews,
     holdingMarks,
-    holdingsLine,
     isWorkspaceSaved,
     newMainMessage,
     remoteLink,
@@ -12,6 +11,15 @@ import {
     workspaceFileLines,
     workspacePatch,
 } from './projectView';
+
+describe('remoteLink of a site with another name for ssh', () => {
+    it.each([
+        ['git@ssh.bitbucket.org:acme/app.git', 'https://bitbucket.org/acme/app'],
+        ['git@ssh.dev.azure.com:v3/acme/site/app', 'https://dev.azure.com/acme/site/_git/app'],
+    ])('links %s to its page', (remote, href) => {
+        expect(remoteLink(remote)?.href).toBe(href);
+    });
+});
 
 describe('siteName', () => {
     it('names the sites it knows and gives the host of the others', () => {
@@ -69,15 +77,6 @@ describe('remoteLink', () => {
     it('has nothing to show for an empty remote', () => {
         expect(remoteLink(undefined)).toBeUndefined();
         expect(remoteLink('  ')).toBeUndefined();
-    });
-});
-
-describe('holdingsLine', () => {
-    it('counts chats and tasks, with the right plural', () => {
-        expect(holdingsLine({ chats: 12, tasks: 5 })).toBe('12 chats, 5 tasks');
-        expect(holdingsLine({ chats: 1, tasks: 1 })).toBe('1 chat, 1 task');
-        expect(holdingsLine({ chats: 0, tasks: 0 })).toBe('No chats or tasks yet');
-        expect(holdingsLine(undefined)).toBeUndefined();
     });
 });
 

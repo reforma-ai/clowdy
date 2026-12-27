@@ -124,6 +124,9 @@ import type {
     ServerStartRequest,
     SkillCatalog,
     SleepMode,
+    SshKeyRequest,
+    SshKeySetup,
+    SshKeyType,
     StreamItem,
     SyncedComposerDraft,
     SyncedComposerDraftInput,
@@ -990,6 +993,14 @@ export class HttpTransport implements Transport {
         return this.#rpc('DELETE', route);
     }
 
+    getSshKey(type?: SshKeyType): Promise<SshKeySetup> {
+        return this.#read(type ? `${ROUTES.sshKey}?${new URLSearchParams({ type })}` : ROUTES.sshKey);
+    }
+
+    createSshKey(type?: SshKeyType): Promise<SshKeySetup> {
+        return this.#write(ROUTES.sshKey, { ...(type && { type }) } satisfies SshKeyRequest);
+    }
+
     getGitLabAccount(host: string): Promise<GitLabAccountResult> {
         return this.#read(`${ROUTES.gitLabAccount}?${new URLSearchParams({ host })}`);
     }
@@ -1042,7 +1053,8 @@ export class HttpTransport implements Transport {
                     onProgress?.(progress);
                 }
                 if (event.type === 'result') return event.path;
-                if (event.type === 'error') throw new TransportError(event.message, event.status, event.hint);
+                if (event.type === 'error')
+                    throw new TransportError(event.message, event.status, event.hint, event.details);
             }
         }
 

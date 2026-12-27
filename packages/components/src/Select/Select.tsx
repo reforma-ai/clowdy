@@ -2,9 +2,11 @@ import * as m from '@clowdy/i18n/messages';
 import { useAppLocale } from '@clowdy/i18n/react';
 import { ChevronDown } from '@clowdy/icons/10';
 import { cn } from '@clowdy/lib';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
     Button,
+    Collection,
+    type Key,
     ListLayout,
     Label as RACLabel,
     Select as RACSelect,
@@ -14,7 +16,7 @@ import {
 } from 'react-aria-components';
 
 import { Autocomplete } from '../Autocomplete';
-import { ListBox } from '../List';
+import { ListBox, ListBoxItem, MenuSeparator } from '../List';
 import { Popover } from '../Popover';
 import { Show } from '../Show';
 import { useSlotContextProps } from '../Slot';
@@ -48,6 +50,15 @@ const VIRTUALIZED_LIST_LAYOUT_OPTIONS: Record<ListBoxSize, ListLayoutOptions> = 
     md: { rowSize: 36, gap: 2 },
     lg: { rowSize: 56, gap: 2 },
 };
+
+/** The key of the action's row, which is never a value. */
+const ACTION_KEY = '__select-action__';
+
+export interface SelectAction {
+    text: string;
+    icon?: ReactNode;
+    onAction: () => void;
+}
 
 export interface SelectProps<T extends object = object> {
     slot?: string;
@@ -89,6 +100,8 @@ export interface SelectProps<T extends object = object> {
     iconColor?: 'default' | 'primary';
     items?: Iterable<T>;
     children: (item: T) => ReactNode;
+    /** A last row under a line that does something instead of being chosen, like making a new option. Only for a controlled select (`selectedKey`) of one value, without `showSearch` or `isVirtualized`. */
+    action?: SelectAction;
     [key: string]: unknown;
 }
 
@@ -117,6 +130,8 @@ export function Select<T extends object>(props: SelectProps<T>) {
         items,
         children,
         onOpenChange,
+        onSelectionChange,
+        action,
         maxHeight,
         ...selectProps
     } = merged;
@@ -125,6 +140,7 @@ export function Select<T extends object>(props: SelectProps<T>) {
     const { 'aria-label': passedAriaLabel, ...selectFieldProps } = selectProps;
     const ariaLabel = label == null && typeof passedAriaLabel === 'string' ? passedAriaLabel : undefined;
     const [searchQuery, setSearchQuery] = useState('');
+    const isOpenRef = useRef(false);
     const { contains } = useFilter({ sensitivity: 'base' });
 
     const renderListBox = (autoFocus: boolean, showEmptyState = false) => {
@@ -134,7 +150,7 @@ export function Select<T extends object>(props: SelectProps<T>) {
                 size={listBoxSize}
                 autoFocus={autoFocus}
                 className={cn(styles.listBox, isVirtualized && styles.virtualizedListBox)}
-                items={items}
+                items={action ? undefined : items}
                 renderEmptyState={
                     showEmptyState
                         ? () => <div className={styles.empty}>{m.common_nothing_found({}, { locale })}</div>
@@ -142,7 +158,15 @@ export function Select<T extends object>(props: SelectProps<T>) {
                 }
                 style={isVirtualized ? { maxHeight: SEARCH_LIST_MAX_HEIGHT } : undefined}
             >
-                {children}
+                {action ? (
+                    <>
+                        <Collection items={items}>{children}</Collection>
+                        <MenuSeparator />
+                        <ListBoxItem id={ACTION_KEY} text={action.text} icon={action.icon} />
+                    </>
+                ) : (
+                    children
+                )}
             </ListBox>
         );
 
@@ -165,7 +189,14 @@ export function Select<T extends object>(props: SelectProps<T>) {
             placeholder={placeholder}
             data-size={size}
             data-show-search={showSearch || undefined}
+            onSelectionChange={(key: Key | null) => {
+                if (action && key === ACTION_KEY) {
+                    // The arrows and typing choose on a closed select too: they must not run the action.
+                    if (isOpenRef.current) action.onAction();
+                } else (onSelectionChange as ((key: Key | null) => void) | undefined)?.(key);
+            }}
             onOpenChange={isOpen => {
+                isOpenRef.current = isOpen;
                 if (!isOpen) {
                     setSearchQuery('');
                 }

@@ -83,6 +83,11 @@ export function MissingProviderDialog({ agent, onInstall, onInstallGlobally }: M
                             </pre>
                         </div>
                     )}
+                    {canInstall && agent.node?.canInstall && (
+                        <Text variant="sm" color="secondary">
+                            {m.desktop_provider_node_included({ name: agent.name })}
+                        </Text>
+                    )}
                     {agent.maintenanceNote && (
                         <Text variant="sm" color="secondary">
                             {agent.maintenanceNote}

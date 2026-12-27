@@ -53,6 +53,7 @@ export function ComputerUsePage() {
             <SettingsLayout.Section title={m.desktop_computer_use_app_access()}>
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
+                        searchId="computer-use.enable"
                         title={m.desktop_computer_use_enable()}
                         description={
                             bridge
@@ -83,7 +84,10 @@ export function ComputerUsePage() {
             )}
             {bridge && (
                 <>
-                    <SettingsLayout.Section title={m.desktop_computer_use_always_allowed()}>
+                    <SettingsLayout.Section
+                        title={m.desktop_computer_use_always_allowed()}
+                        searchId="computer-use.always-allowed"
+                    >
                         <SettingsLayout.Card>
                             {settings?.alwaysAllowed.length ? (
                                 settings.alwaysAllowed.map(app => (
@@ -105,6 +109,7 @@ export function ComputerUsePage() {
                         </SettingsLayout.Card>
                     </SettingsLayout.Section>
                     <SettingsLayout.Section
+                        searchId="computer-use.protected"
                         title={m.desktop_computer_use_protected()}
                         description={m.desktop_computer_use_protected_desc()}
                     >

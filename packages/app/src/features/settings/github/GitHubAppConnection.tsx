@@ -2,7 +2,6 @@ import { Avatar } from '@clowdy/components/Avatar';
 import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
-import { CopyButton, copyWithFeedback } from '@clowdy/components/CopyButton';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
@@ -12,6 +11,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { watchGitHubChanges } from '../../../shared/watchGitHubChanges';
 import { gitAvatarsOf } from '../../changes/gitAvatars';
+import { SignInPlate, SignInStatus } from '../providers/Account';
 import providerStyles from '../providers/ProviderCard.module.css';
 import styles from './GitHubAppConnection.module.css';
 
@@ -98,6 +98,22 @@ export const GitHubAppConnection = observer(function GitHubAppConnection({
     };
 
     const connecting = pending || status?.authorizing;
+    const signInSession = status?.authorization && {
+        step: 'waiting' as const,
+        url: status.authorization.verificationUri,
+        code: status.authorization.userCode,
+    };
+    const cancel = (
+        <Button
+            size="sm"
+            variant="bordered"
+            aria-label={m.desktop_settings_github_app_cancel_auth()}
+            isPending={pending}
+            onPress={() => void send(() => transport.cancelGitHubAppAuthorization())}
+        >
+            {m.common_cancel()}
+        </Button>
+    );
     const actions = status && !status.authorization && (
         <Box direction="row" gap="sm" wrap>
             {!status.connected && (
@@ -186,49 +202,12 @@ export const GitHubAppConnection = observer(function GitHubAppConnection({
                                   : m.desktop_settings_github_app_disconnected()}
                         </Text>
                     )}
-                    {status.authorization ? (
-                        <Box gap="sm">
-                            <Text variant="xs" color="secondary">
-                                {m.desktop_settings_github_app_enter_code()}
-                            </Text>
-                            <Box direction="row" gap="sm" align="center">
-                                <Text variant="code" select="text">
-                                    {status.authorization.userCode}
-                                </Text>
-                                <CopyButton
-                                    value={status.authorization.userCode}
-                                    size="xs"
-                                    variant="filling"
-                                    aria-label={m.desktop_settings_github_app_copy_code()}
-                                />
-                            </Box>
-                            <Box direction="row" gap="sm" wrap>
-                                <Button
-                                    size={settings ? 'sm' : 'xs'}
-                                    color="contrast"
-                                    href={status.authorization.verificationUri}
-                                    onPress={() => {
-                                        if (status.authorization)
-                                            copyWithFeedback(status.authorization.userCode, () => {});
-                                    }}
-                                >
-                                    {compact
-                                        ? m.desktop_settings_github_app_open()
-                                        : m.desktop_settings_github_app_open_auth()}
-                                </Button>
-                                <Button
-                                    size={settings ? 'sm' : 'xs'}
-                                    variant="ghost"
-                                    isPending={pending}
-                                    onPress={() => void send(() => transport.cancelGitHubAppAuthorization())}
-                                >
-                                    {compact ? m.common_cancel() : m.desktop_settings_github_app_cancel_auth()}
-                                </Button>
-                            </Box>
-                        </Box>
-                    ) : (
-                        !settings && actions
-                    )}
+                    {!settings &&
+                        (signInSession ? (
+                            <SignInPlate session={signInSession} site="GitHub" divided={false} action={cancel} />
+                        ) : (
+                            actions
+                        ))}
                 </>
             )}
             {error && (
@@ -260,30 +239,39 @@ export const GitHubAppConnection = observer(function GitHubAppConnection({
                 title={
                     <Box as="span" direction="row" align="center" gap="sm" wrap>
                         Clowdy GitHub App
-                        <Chip
-                            tone={!checking && !error && status?.connected ? 'success' : 'neutral'}
-                            size="xs"
-                            role="status"
-                        >
-                            {checking
-                                ? m.desktop_settings_github_app_checking_short()
-                                : error
-                                  ? m.desktop_settings_github_app_check_failed()
-                                  : status?.connected
-                                    ? m.desktop_settings_github_app_connected_short()
-                                    : status?.authorizing || status?.authorization
-                                      ? m.desktop_settings_github_app_authorizing()
-                                      : m.desktop_settings_github_app_disconnected()}
-                        </Chip>
+                        {/* The row says at its end what an authorization waits for. */}
+                        {!signInSession && (
+                            <Chip
+                                tone={!checking && !error && status?.connected ? 'success' : 'neutral'}
+                                size="xs"
+                                role="status"
+                            >
+                                {checking
+                                    ? m.desktop_settings_github_app_checking_short()
+                                    : error
+                                      ? m.desktop_settings_github_app_check_failed()
+                                      : status?.connected
+                                        ? m.desktop_settings_github_app_connected_short()
+                                        : status?.authorizing
+                                          ? m.desktop_settings_github_app_authorizing()
+                                          : m.desktop_settings_github_app_disconnected()}
+                            </Chip>
+                        )}
                     </Box>
                 }
                 description={m.desktop_settings_github_app_desc()}
+                footer={signInSession && <SignInPlate session={signInSession} site="GitHub" />}
             >
-                {actions}
+                {signInSession ? (
+                    <>
+                        <SignInStatus session={signInSession} />
+                        {cancel}
+                    </>
+                ) : (
+                    actions
+                )}
             </SettingsLayout.Row>
-            {(error || status?.failure || status?.authorization) && (
-                <SettingsLayout.Block>{details}</SettingsLayout.Block>
-            )}
+            {(error || status?.failure) && <SettingsLayout.Block>{details}</SettingsLayout.Block>}
         </>
     );
 });

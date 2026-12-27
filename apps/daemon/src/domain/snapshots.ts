@@ -1,4 +1,5 @@
 import { homedir } from 'node:os';
+import { activeWorkPlanRunIds } from '@clowdy/protocol';
 
 import {
     type ActorContext,
@@ -28,7 +29,14 @@ import { listProjects } from '../db/projects';
 import { listRuns } from '../db/runs';
 import { requireProject } from './projects';
 
-import type { ActivityChat, ActivityRun, ActivitySnapshot, ProjectSnapshot, RootSnapshot } from '@clowdy/protocol';
+import type {
+    ActivityChat,
+    ActivityRun,
+    ActivitySnapshot,
+    ProjectSnapshot,
+    RootSnapshot,
+    WorkPlan,
+} from '@clowdy/protocol';
 import type { WorkerStore } from '../backend/worker/store';
 import type { Store } from '../store';
 
@@ -91,7 +99,8 @@ function activitySnapshot(store: Store, actor: ActorContext): ActivitySnapshot {
         .query(`
         SELECT runs.id, runs.project_id AS projectId, runs.root_run_id AS rootRunId, runs.parent_run_id AS parentRunId,
                runs.chat_id AS chatId, runs.name, runs.summary, runs.engine, runs.status, runs.awaiting_user AS awaitingUser,
-               runs.archived_at AS archivedAt, runs.finished_at AS finishedAt
+               runs.archived_at AS archivedAt, runs.finished_at AS finishedAt,
+               runs.work_plan AS workPlan
         FROM runs
         LEFT JOIN runs root ON root.id = runs.root_run_id
         LEFT JOIN chats c ON c.id = COALESCE(runs.chat_id, root.chat_id)
@@ -102,21 +111,34 @@ function activitySnapshot(store: Store, actor: ActorContext): ActivitySnapshot {
           )
           AND ${runCond}${runProjectFilter}
     `)
-        .all(...runOwner.params, ...visibleProjectParams) as ActivityRun[];
+        .all(...runOwner.params, ...visibleProjectParams) as (Omit<ActivityRun, 'awaitingUser' | 'workPlan'> & {
+        awaitingUser: number;
+        workPlan: string | null;
+    })[];
+
+    const parsedChats = chats.map(chat =>
+        clean({
+            ...chat,
+            sideChat: chat.sideChat ? true : undefined,
+            workPending: chat.workPending ? true : undefined,
+            completion: parseJson<ActivityChat['completion']>(chat.completion),
+            intermediateReply: parseJson<ActivityChat['intermediateReply']>(chat.intermediateReply),
+        })
+    );
+    const readStates = listActorChatReadStates(store.db, actor);
+    const keepWorkPlanIds = activeWorkPlanRunIds(parsedChats, runs, readStates);
 
     return {
         chatCompletions: true,
-        chats: chats.map(chat =>
+        chats: parsedChats,
+        runs: runs.map(run =>
             clean({
-                ...chat,
-                sideChat: chat.sideChat ? true : undefined,
-                workPending: chat.workPending ? true : undefined,
-                completion: parseJson<ActivityChat['completion']>(chat.completion),
-                intermediateReply: parseJson<ActivityChat['intermediateReply']>(chat.intermediateReply),
+                ...run,
+                awaitingUser: run.awaitingUser ? true : undefined,
+                workPlan: keepWorkPlanIds.has(run.id) ? parseJson<WorkPlan>(run.workPlan) : undefined,
             })
         ),
-        runs: runs.map(run => clean({ ...run, awaitingUser: run.awaitingUser ? true : undefined })),
-        readStates: listActorChatReadStates(store.db, actor),
+        readStates,
         drafts: listActorActivityComposerDrafts(store.db, actor),
         newDrafts: listActorActivityNewChatDrafts(store.db, actor),
     };

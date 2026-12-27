@@ -10,9 +10,7 @@ import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Desktop, More, Mug, Plug, Plus, Trash } from '@clowdy/icons/14';
-import { OsLinux, OsWindows } from '@clowdy/icons/assets';
-import { Apple } from '@clowdy/icons/logo';
+import { Desktop, EditPen, More, Mug, Plug, Plus, Trash } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 
@@ -42,15 +40,11 @@ import {
     platformLabel,
 } from './backendsView';
 import { MachineAccess, openClientTrustConfirmation } from './ClientTrustNotice';
+import { systemIcon } from './DeviceIcon';
 import { DeviceName } from './DeviceName';
 import { deviceOrder } from './deviceOrder';
 import { openCloudSignInDialog, openConnectMachineDialog } from './RemoteControlDialogs';
-import {
-    linuxDistroIcon,
-    type PairedMachineRef,
-    type PairedSshMachine,
-    RemoteMachineSshRow,
-} from './RemoteMachineSshRow';
+import { type PairedMachineRef, type PairedSshMachine, RemoteMachineSshRow } from './RemoteMachineSshRow';
 import { openRenameMachineDialog } from './RenameMachineDialog';
 import {
     cloudServerAutoUpdate,
@@ -90,7 +84,6 @@ type RemoteDeviceItem =
           unpairTargets?: PairedMachineRef[];
       };
 
-const PLATFORM_ICONS = { darwin: Apple, linux: OsLinux, windows: OsWindows };
 const POLL_MS = 10_000;
 
 function RemoteDevicesSection({
@@ -393,7 +386,7 @@ export const MachinesPage = observer(function MachinesPage() {
     const computerPhrase = thisComputerInSentence();
     const platform = machine?.platform ?? localPlatform();
     const localDistro = computerInfo?.distro ?? cloudMachine?.capabilities?.distro ?? machine?.capabilities?.distro;
-    const PlatformIcon = platform === 'linux' ? linuxDistroIcon(localDistro) : PLATFORM_ICONS[platform];
+    const PlatformIcon = systemIcon({ platform, distro: localDistro });
     const osSummary = machine?.arch ? `${platformLabel(platform)} (${machine.arch})` : platformLabel(platform);
     const { title: modelTitle, detail: modelDetail } = splitModel(computerInfo?.model);
     const headline = machine?.name ?? modelTitle ?? computerTitle;
@@ -575,7 +568,7 @@ export const MachinesPage = observer(function MachinesPage() {
         <SettingsLayout.Page description={m.desktop_machine_page_description()}>
             <CloudSection />
             {!root?.cloudOnly && (
-                <SettingsLayout.Section title={m.desktop_connections_this_device()}>
+                <SettingsLayout.Section title={m.desktop_connections_this_device()} searchId="machines.this-device">
                     <SettingsLayout.Card as="section" aria-label={headline}>
                         <SettingsLayout.Block className={styles.computerHeader}>
                             <div className={styles.pairedBadge} aria-hidden>
@@ -616,6 +609,7 @@ export const MachinesPage = observer(function MachinesPage() {
                         {backends.bridge && cloud && (
                             <>
                                 <SettingsLayout.Row
+                                    searchId="machines.remote-access"
                                     icon={<Plug size={16} />}
                                     title={m.desktop_connections_remote_access()}
                                     description={m.desktop_connections_remote_access_clients()}
@@ -629,6 +623,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                 </SettingsLayout.Row>
                                 {remoteControlOn && (
                                     <SettingsLayout.Row
+                                        searchId="machines.keep-awake"
                                         icon={<Mug size={16} />}
                                         title={m.desktop_connections_keep_v0_awake({ v0: computerPhrase })}
                                         description={m.desktop_connections_prevent_idle_sleep_while_remote_access_is_enabled()}
@@ -654,6 +649,7 @@ export const MachinesPage = observer(function MachinesPage() {
                         setRemoteDevicesPaused ? (
                             <SettingsLayout.Card>
                                 <SettingsLayout.Row
+                                    searchId="machines.remote-devices"
                                     title={m.desktop_connections_connect_to_remote_devices()}
                                     description={m.desktop_connections_connect_to_remote_devices_description()}
                                 >
@@ -798,10 +794,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                 );
                             }
                             const { connection, machine: item } = entry;
-                            const ItemIcon =
-                                item.platform === 'linux'
-                                    ? linuxDistroIcon(item.capabilities?.distro)
-                                    : PLATFORM_ICONS[item.platform];
+                            const ItemIcon = systemIcon({ platform: item.platform, distro: item.capabilities?.distro });
                             const canControl = item.workspace?.access === 'owner';
                             const isOwner = Boolean(connection.user && item.ownerUserId === connection.user.id);
                             const target = { connection, machine: item };
@@ -871,7 +864,9 @@ export const MachinesPage = observer(function MachinesPage() {
                                                         size="md"
                                                         selectionAppearance="control"
                                                         onAction={key => {
-                                                            if (key === 'remove') {
+                                                            if (key === 'rename') {
+                                                                openRenameMachineDialog(backends, connection, item);
+                                                            } else if (key === 'remove') {
                                                                 confirmRemoveMachine(connection, item);
                                                             }
                                                         }}
@@ -889,6 +884,12 @@ export const MachinesPage = observer(function MachinesPage() {
                                                                 <MenuSeparator />
                                                             </>
                                                         )}
+                                                        <MenuItem
+                                                            id="rename"
+                                                            text={m.common_rename()}
+                                                            icon={<EditPen />}
+                                                        />
+                                                        <MenuSeparator />
                                                         <MenuItem
                                                             id="remove"
                                                             text={m.common_remove()}
@@ -937,11 +938,16 @@ export const MachinesPage = observer(function MachinesPage() {
                                 {hasMachines &&
                                     (remoteEntries.length > 1 ? (
                                         <SortableList
+                                            className={styles.machinesSortableList}
                                             aria-label={m.desktop_connections_remote_machines()}
                                             items={remoteEntries}
                                             getKey={entry => entry.key}
                                             getTextValue={entry => entry.name}
-                                            getDragHandleOptions={() => ({ variant: 'surface', edgeOffset: '10' })}
+                                            getDragHandleOptions={() => ({
+                                                variant: 'surface',
+                                                edgeOffset: '10',
+                                                alignment: 'top',
+                                            })}
                                             onChange={items =>
                                                 deviceOrder.setOrder(
                                                     items.map(entry => ({

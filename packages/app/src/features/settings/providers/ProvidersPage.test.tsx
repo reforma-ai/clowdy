@@ -898,13 +898,18 @@ describe('signing in', () => {
     it('offers Sign in when nobody is, and Sign in again when somebody is', async () => {
         await start(signedOut());
 
+        const signIn = button(card('Codex'), 'Sign in')!;
+        const signInAgain = button(card('Claude Code'), 'Sign in again')!;
+
         expect(card('Codex').textContent).toContain('Not signed in');
-        expect(button(card('Codex'), 'Sign in')).toBeDefined();
-        expect(button(card('Claude Code'), 'Sign in again')).toBeDefined();
+        expect(signIn).toBeDefined();
+        expect(signIn.closest('[data-always-visible]')).not.toBeNull();
+        expect(signInAgain).toBeDefined();
+        expect(signInAgain.closest('[data-always-visible]')).toBeNull();
         expect(button(card('Claude Code'), 'Sign in')).toBeUndefined();
     });
 
-    it("follows the daemon's sign-in on a plate with Open page next to its heading, then shows the account", async () => {
+    it("follows the daemon's sign-in with a button that opens its page, then shows the account", async () => {
         await start(signedOut());
         await press(button(card('Codex'), 'Sign in'));
         await act(async () => {
@@ -916,9 +921,11 @@ describe('signing in', () => {
         await draw();
 
         const codex = card('Codex');
-        const open = button(codex, 'Open page') as HTMLAnchorElement;
+        const open = button(codex, 'Open OpenAI') as HTMLAnchorElement;
 
         expect(codex.textContent).toContain('Continue in your browser');
+        expect(codex.textContent).toContain('Waiting for sign-in');
+        expect(codex.textContent).not.toContain('Not signed in');
         expect(button(codex, 'Copy link')).toBeUndefined();
         expect(open.getAttribute('href')).toContain('https://auth.openai.com/oauth/authorize');
         expect(open.getAttribute('target')).toBe('_blank');
@@ -967,7 +974,7 @@ describe('signing in', () => {
             })
         );
 
-        expect(card('Codex').textContent).toContain('Enter this code on the page');
+        expect(card('Codex').textContent).toContain('Enter this code on OpenAI');
         expect(card('Codex').textContent).toContain('ABCD-1234');
     });
 
@@ -984,7 +991,7 @@ describe('signing in', () => {
         );
 
         expect(button(card('Codex'), 'Copy link')).toBeDefined();
-        expect(button(card('Codex'), 'Open page')).toBeUndefined();
+        expect(button(card('Codex'), 'Open OpenAI')).toBeUndefined();
     });
 
     it("shows the vendor's command when the daemon cannot run the sign-in", async () => {
@@ -1026,10 +1033,10 @@ describe('signing in with a code pasted back', () => {
 
         expect(field()).not.toBeNull();
         expect(card('Claude Code').textContent).toContain('Sign in on the page, then paste what it shows');
-        expect(button(card('Claude Code'), 'Open page')).toBeDefined();
+        expect(button(card('Claude Code'), 'Open Claude')).toBeDefined();
         expect(button(card('Claude Code'), 'Cancel')).toBeUndefined();
         // Nothing to submit until something is pasted.
-        expect((button(card('Claude Code'), 'Submit code') as HTMLButtonElement).disabled).toBe(true);
+        expect(button(card('Claude Code'), 'Submit code')).toBeUndefined();
 
         await start(
             withAgent('codex', agent => {
@@ -1054,7 +1061,9 @@ describe('signing in with a code pasted back', () => {
         await type(field(), `  ${SECRET}  `);
 
         expect(field().value).toBe(`  ${SECRET}  `);
-        expect((button(card('Claude Code'), 'Submit code') as HTMLButtonElement).disabled).toBe(false);
+        // What was pasted is the next step: Submit takes the place of the button that opens the page.
+        expect(button(card('Claude Code'), 'Submit code')).toBeDefined();
+        expect(button(card('Claude Code'), 'Open Claude')).toBeUndefined();
 
         await press(button(card('Claude Code'), 'Submit code'));
 
@@ -1064,6 +1073,7 @@ describe('signing in with a code pasted back', () => {
         expect(sent[0]![0]).toMatchObject({ type: 'agent.submitSignInCode', id: 'claude', code: SECRET });
         expect(field().value).toBe('');
         expect(card('Claude Code').textContent).not.toContain(SECRET);
+        await vi.waitFor(() => expect(button(card('Claude Code'), 'Open Claude')).toBeDefined());
     });
 
     it('says the code was sent while the program goes on, and leaves the box for another one', async () => {
@@ -1136,7 +1146,10 @@ describe('signing in in a terminal', () => {
     it('offers Sign in in terminal in place of the command to run by hand', async () => {
         await start(noLogin());
 
-        expect(button(card('Cursor'), 'Sign in in terminal')).toBeDefined();
+        const terminalSignIn = button(card('Cursor'), 'Sign in in terminal')!;
+
+        expect(terminalSignIn).toBeDefined();
+        expect(terminalSignIn.closest('[data-always-visible]')).not.toBeNull();
         expect(button(card('Cursor'), 'Sign in')).toBeUndefined();
         expect(card('Cursor').textContent).not.toContain('in a terminal');
     });
@@ -1652,6 +1665,9 @@ describe('Node.js for the clients npm installs', () => {
         await press(switchOf(card('Cursor'), 'Use Cursor in Clowdy'));
         expect(button(document.querySelector('[role="dialog"]')!, 'Install')!.hasAttribute('disabled')).toBe(false);
         expect(container.textContent).not.toContain('Needs Node.js');
+        expect(document.querySelector('[role="dialog"]')!.textContent).toContain(
+            'Clowdy will also download its own copy of Node.js, which Cursor needs'
+        );
     });
 
     it('has no notice where no client waits for a Node.js', async () => {

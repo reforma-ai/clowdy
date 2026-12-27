@@ -110,13 +110,20 @@ function outcome(
     return { ok: true, message: said };
 }
 
+/** The program of a CLI that updates itself, with the environment and the neutral folder it runs in (`neutralDir`). */
+export interface UpdaterTarget {
+    program: string;
+    env: Env;
+    cwd: string;
+}
+
 /**
  * Runs the CLI's own updater: the program the registry found, in the environment a probe of the agent gets, from a neutral folder, with standard input closed, to its end or
  * the deadline. Nothing is thrown: the failure is the message, in the CLI's own words when it printed any. `onOutput` hears what it prints as it prints it.
  */
 export async function runUpdater(
     provider: Provider,
-    target: { program: string; env: Env },
+    target: UpdaterTarget,
     signal: AbortSignal,
     onOutput?: (text: string) => void,
     runner: ProgramRunner = runProgram
@@ -129,7 +136,7 @@ export async function runUpdater(
 
     const run = await runner(target.program, [...updater.args], {
         env: target.env,
-        cwd: tmpdir(),
+        cwd: target.cwd,
         timeoutMs: UPDATE_TIMEOUT_MS,
         maxChars: OUTPUT_LIMIT,
         signal,
@@ -367,11 +374,7 @@ export function readCheckJson(output: string): UpdateCheck | undefined {
 }
 
 /** Asks the CLI's own check (`ProviderUpdater.check`); rejects when it could not run or did not answer. */
-export async function runCheck(
-    provider: Provider,
-    target: { program: string; env: Env },
-    signal: AbortSignal
-): Promise<UpdateCheck> {
+export async function runCheck(provider: Provider, target: UpdaterTarget, signal: AbortSignal): Promise<UpdateCheck> {
     const check = provider.updater?.check;
 
     if (!check) {
@@ -380,7 +383,7 @@ export async function runCheck(
 
     const run = await runProgram(target.program, [...check.args], {
         env: target.env,
-        cwd: tmpdir(),
+        cwd: target.cwd,
         timeoutMs: CHECK_TIMEOUT_MS,
         maxChars: OUTPUT_LIMIT,
         signal,

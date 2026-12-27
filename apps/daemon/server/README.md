@@ -180,7 +180,7 @@ With the app connected to this host (Settings > Connections), Settings > Provide
 
 | Button | What it runs | What the host needs |
 | --- | --- | --- |
-| Install, a copy Clowdy makes (Codex, Kimi Code, Copilot, OpenCode, Pi) | `npm install` into `<data>/provider-clients/<id>`, with the install scripts off | Node.js and npm from you (`~/.local/bin` or the system `PATH`; Kimi Code and Pi need 22.19 or newer), or from the **Install Node.js** button of the page, which puts a private copy of the newest LTS from nodejs.org in `<data>/node/<version>`: no root, nothing system-wide, your own Node.js stays first wherever it works. Download over https, SHA-256 checked against nodejs.org's `SHASUMS256.txt` (which is not verified with its GPG signature), at most 100 MB, the archive listing checked before it is unpacked. On arm64 and x64 Linux that Node.js needs `libatomic.so.1`: on Debian and Ubuntu `sudo apt install libatomic1`, which a bare image lacks and the card says so when it fails |
+| Install, a copy Clowdy makes (Codex, Kimi Code, Copilot, OpenCode, Pi) | `npm install` into `<data>/provider-clients/<id>`, with the install scripts off | Node.js and npm from you (`~/.local/bin` or the system `PATH`; Kimi Code and Pi need 22.19 or newer), or nothing: Install then first puts a private copy of the newest LTS from nodejs.org in `<data>/node/<version>`: no root, nothing system-wide, your own Node.js stays first wherever it works. Download over https, SHA-256 checked against nodejs.org's `SHASUMS256.txt` (which is not verified with its GPG signature), at most 100 MB, the archive listing checked before it is unpacked. On arm64 and x64 Linux that Node.js needs `libatomic.so.1`: on Debian and Ubuntu `sudo apt install libatomic1`, which a bare image lacks and the card says so when it fails |
 | Install, the vendor's script (Claude Code, Grok, Antigravity, Hermes) | the script of the vendor, fetched by the daemon over https and run by `bash` | `bash`; Claude Code's script also `curl` or `wget` (its own message says so when neither is there); Hermes needs the `libatomic1` package (Debian and Ubuntu: `sudo apt install libatomic1`, which a bare host lacks and the script cannot add without a password) |
 | Update | the CLI's own updater (`claude update`, `codex update`, `grok update`, `agy update`, `cursor-agent update`), or a newer npm copy for the ones Clowdy made | what the CLI's updater needs, such as npm for a Codex that npm installed |
 | Sign in | the vendor's login on the host; the app shows its link and code, and you finish it in the browser of the Mac | see below |
@@ -421,11 +421,13 @@ Obtain it through a trusted channel. `--allow-unverified-package` accepts the ri
 of an unverified package when no checksum is available; mismatches are always refused.
 Packages are not signed; a replaced checksum and package cannot establish authenticity.
 
-Both units use UMask=0077 and conservative systemd hardening. The backend can write
-its data directory. ProtectHome=no preserves access to binaries and TLS files under
-home. The daemon can also write home for projects and provider state. Projects outside
-the configured CLOWDY_PROJECTS_DIR and CLOWDY_WORKSPACES_DIR roots need an operator
-drop-in extending ReadWritePaths. Those configured roots are included when generating
-the unit. No syscall filters or capability
-drops restrict developer tools. Create custom data directories before service startup;
-rerun installation after changing the data path to regenerate ReadWritePaths.
+Both units use UMask=0077. The backend unit also has conservative systemd hardening and
+can write only its data directory. ProtectHome=no preserves its access to binaries and TLS
+files under home. Create a custom backend data directory before service startup; rerun
+installation after changing its path to regenerate ReadWritePaths.
+
+The daemon unit has no such hardening: terminals, agents and the Install buttons have the
+rights of the account that runs the daemon, so `apt` works for root and `sudo` for an
+account that has it. In a systemd user unit any of these settings takes that away, so remove
+a drop-in with ReadWritePaths that an earlier version needed for projects outside home. Run
+the daemon under an account whose rights you are ready to give to agents.

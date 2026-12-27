@@ -7,6 +7,7 @@ import {
     DEFAULT_GLOBAL_PERMISSION,
     DOC_SOURCES,
     folderNames,
+    gitSiteOf,
     MAX_GIT_REVISION_LENGTH,
     MAX_GIT_VIEWED_PATH_LENGTH,
     PERMISSION_PRESET_NAMES,
@@ -1077,6 +1078,8 @@ export function fixtureGitPullRequest(
     const gitlab = isFixtureGitLabHost(repo.host);
 
     if (script === 'unsupported' || script === 'unknown_host') return { isRepository: true, access: script, repo };
+
+    if (gitSiteOf(repo.host)) return { isRepository: true, access: 'unsupported', repo, siteCreate: true };
 
     const provider = gitlab ? ({ provider: 'gitlab', gitLabCreate: true } as const) : {};
 

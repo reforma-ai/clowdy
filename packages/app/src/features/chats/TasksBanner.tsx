@@ -96,6 +96,7 @@ export function TasksBanner({ progress }: { progress: ChatProgress }) {
                             <TaskPreview
                                 title={task.title}
                                 description={task.description}
+                                status={status}
                                 start={previewStart(task.id, closeSummary)}
                                 row
                                 placement="left"

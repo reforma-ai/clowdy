@@ -266,10 +266,27 @@ export function accountLine(agent: AgentInfo): AccountLine {
 }
 
 /** A sign-in the daemon is still running. */
-export function isSignInRunning(
-    session: AgentSignInSession | undefined
-): session is AgentSignInSession & { step: 'starting' | 'waiting' } {
+export function isSignInRunning<S extends Pick<AgentSignInSession, 'step'>>(
+    session: S | undefined
+): session is S & { step: 'starting' | 'waiting' } {
     return session?.step === 'starting' || session?.step === 'waiting';
+}
+
+/** The site each agent's sign-in opens, by the name a person knows it under. */
+const SIGN_IN_SITES: Readonly<Record<string, string>> = {
+    antigravity: 'Google',
+    claude: 'Claude',
+    codex: 'OpenAI',
+    copilot: 'GitHub',
+    cursor: 'Cursor',
+    grok: 'xAI',
+    hermes: 'Nous Portal',
+    kimi: 'Kimi',
+};
+
+/** The name of the site the agent's sign-in opens; nothing for an agent Clowdy does not know, whose texts say "page". */
+export function signInSite(agentId: string): string | undefined {
+    return Object.hasOwn(SIGN_IN_SITES, agentId) ? SIGN_IN_SITES[agentId] : undefined;
 }
 
 /** The environment as the editor shows it: `KEY=VALUE`, one per line, in key order. */

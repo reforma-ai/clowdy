@@ -1093,50 +1093,6 @@ describe('StreamView', () => {
         expect(marker).toBeDefined();
     });
 
-    it('only renders history from the penultimate completed compaction until expanded', async () => {
-        const compact = (n: number, state: 'done' | 'running') =>
-            item(n, { kind: 'tool', name: 'compact', toolCallId: `compact-${n}`, input: {}, state });
-        const history = [
-            ...items,
-            compact(4, 'done'),
-            item(5, { kind: 'user', text: 'Between compactions' }),
-            compact(6, 'done'),
-            item(7, { kind: 'user', text: 'Latest message' }),
-            compact(8, 'running'),
-        ];
-        await act(async () => root.render(<StreamView items={history.slice(0, 6)} trimCompactedHistory />));
-        expect(container.textContent).toContain('Fix the form');
-
-        await act(async () => root.render(<StreamView items={history} trimCompactedHistory />));
-        expect(container.textContent).not.toContain('Fix the form');
-        expect(container.textContent).toContain('Between compactions');
-        expect(container.textContent).toContain('Latest message');
-        const showOlder = [...container.querySelectorAll('button')].find(
-            button => button.textContent === 'Show older messages'
-        );
-        expect(showOlder).toBeDefined();
-        await act(async () => showOlder!.click());
-        expect(container.textContent).toContain('Fix the form');
-    });
-
-    it('never trims past the latest user message even when multiple compactions happened after it', async () => {
-        const compact = (n: number) =>
-            item(n, { kind: 'tool', name: 'compact', toolCallId: `compact-${n}`, input: {}, state: 'done' });
-        const history = [
-            item(1, { kind: 'user', text: 'Earlier request' }),
-            item(2, { kind: 'assistant', text: 'Earlier answer', done: true }),
-            item(3, { kind: 'user', text: 'Latest user request' }),
-            compact(4),
-            compact(5),
-            item(6, { kind: 'assistant', text: 'Latest answer', done: true }),
-        ];
-
-        await act(async () => root.render(<StreamView items={history} trimCompactedHistory />));
-        expect(container.textContent).not.toContain('Earlier request');
-        expect(container.textContent).toContain('Latest user request');
-        expect(container.textContent).toContain('Latest answer');
-    });
-
     it('ends on the compaction alone while it runs, without the working line under it', async () => {
         const compacting = item(4, {
             kind: 'tool',
@@ -1164,10 +1120,53 @@ describe('StreamView', () => {
         expect(container.textContent).toContain('Working…');
     });
 
-    it('draws the progress loader in the working line', async () => {
-        await act(async () => root.render(<StreamView items={items} active working />));
+    it('draws the progress loader and shimmer text in the working line for tools and idle gaps', async () => {
+        const read = item(1, {
+            kind: 'tool',
+            toolCallId: 'read',
+            name: 'Read',
+            input: { file_path: '/repo/src/app.ts' },
+            state: 'running',
+        });
+        const search = item(2, {
+            kind: 'tool',
+            toolCallId: 'search',
+            name: 'Grep',
+            input: { pattern: 'WorkingLine' },
+            state: 'running',
+        });
+        const status = () => container.querySelector('[role="status"]');
 
-        expect(container.querySelector('[role="status"] #progress-loader-a')).not.toBeNull();
+        await act(async () =>
+            root.render(<StreamView items={[items[0], read, search]} active working links={{ cwd: '/repo' }} />)
+        );
+
+        expect(status()?.querySelector('#progress-loader-a')).not.toBeNull();
+        expect(status()?.getAttribute('aria-label')).toBe('Searching WorkingLine');
+        expect(status()?.querySelector('[style*="shimmer"]')?.textContent).toBe('Searching');
+
+        await act(async () =>
+            root.render(
+                <StreamView
+                    items={[items[0], { ...search, body: { ...search.body, state: 'done' } as StreamItemBody }, read]}
+                    active
+                    working
+                    links={{ cwd: '/repo' }}
+                />
+            )
+        );
+
+        expect(status()?.getAttribute('aria-label')).toBe('Reading file src/app.ts');
+        expect(status()?.querySelector('[style*="shimmer"]')?.textContent).toBe('Reading file');
+
+        await act(async () =>
+            root.render(
+                <StreamView items={[items[0], item(3, { kind: 'assistant', text: '', done: false })]} active working />
+            )
+        );
+
+        expect(status()?.getAttribute('aria-label')).toBe('Working…');
+        expect(status()?.querySelector('[style*="shimmer"]')?.textContent).toBe('Working…');
     });
 
     it("draws a request for permission as a card that sends the person's decision with its id, while the item is open", async () => {

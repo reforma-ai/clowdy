@@ -18,3 +18,13 @@ export {
     formatTime,
 } from './time';
 export { useRunLabel } from './useRunLabel';
+export {
+    WORK_PLAN_STATUS_VIEW,
+    type WorkPlanProgress,
+    WorkProgressCard,
+    WorkProgressPill,
+    type WorkProgressPillProps,
+    WorkProgressTooltip,
+    workPlanProgress,
+    workProgressLabel,
+} from './WorkProgressPill';

@@ -40,7 +40,7 @@ function TaskMentionChip({ mention }: Pick<RichInputMentionRenderProps, 'mention
     const title = task?.title ?? (mention.data as { title?: string } | null)?.title;
 
     return (
-        <TaskPreview title={title ?? mention.label} description={task?.description}>
+        <TaskPreview title={title ?? mention.label} description={task?.description} status={status}>
             {previewId => (
                 <Chip
                     tone={statusTone(status?.category)}

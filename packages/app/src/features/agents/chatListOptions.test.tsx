@@ -75,6 +75,7 @@ const reset = () => {
     chatListPreferences.setShowFinishedThreads(true);
     chatListPreferences.setShowWorkingSummary(true);
     chatListPreferences.setShowUnusedWorktrees(false);
+    chatListPreferences.setShowWorkProgress(true);
 };
 
 beforeEach(async () => {
@@ -99,6 +100,7 @@ describe('the options of the Agents list', () => {
             ['Show working summary', 'Shows working agent counts under collapsed chats'],
             ['Show completed threads', 'Keeps finished delegated work in the chat list'],
             ['Show unused worktrees', 'Shows worktrees without chats in the list'],
+            ['Show work progress', 'Shows step progress on chat rows'],
         ]);
         expect(CHAT_LIST_OPTIONS.some(option => option.description.endsWith('.'))).toBe(false);
     });
@@ -126,7 +128,7 @@ describe('the options of the Agents list', () => {
 
         const menu = inMenu();
 
-        expect(menu.map(({ on }) => on)).toEqual([true, false, true]);
+        expect(menu.map(({ on }) => on)).toEqual([true, false, true, true]);
 
         await act(async () => root.unmount());
         root = createRoot(container);
@@ -144,7 +146,7 @@ describe('the options of the Agents list', () => {
         await act(async () => root.unmount());
         root = createRoot(container);
         await draw('settings');
-        expect(inSettings().map(({ on }) => on)).toEqual([true, true, true]);
+        expect(inSettings().map(({ on }) => on)).toEqual([true, true, true, true]);
 
         const switches = container.querySelectorAll<HTMLInputElement>('input[role="switch"]');
         const unused = [...switches].find(
@@ -155,6 +157,6 @@ describe('the options of the Agents list', () => {
         await act(async () => unused.click());
 
         expect(chatListPreferences.showUnusedWorktrees).toBe(false);
-        expect(inSettings().map(({ on }) => on)).toEqual([true, true, false]);
+        expect(inSettings().map(({ on }) => on)).toEqual([true, true, false, true]);
     });
 });

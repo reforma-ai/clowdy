@@ -29,6 +29,11 @@ export function addressOf({ host, user, port }: Pick<RemoteEnvironment, 'host' |
     return `${user ? `${user}@` : ''}${name}:${port ?? 22}`;
 }
 
+/** The Linux distribution of an SSH device: what it says while it is connected, else what it said last. */
+export function sshDistroOf(environment: RemoteEnvironment, status: RemoteStatus): string | undefined {
+    return (status.state === 'connected' ? status.distro : undefined) ?? environment.distro;
+}
+
 /**
  * What the person runs on the server to see that it runs. The full path, since the install puts the script in `~/.local/bin`, which a shell that was open before may not have on its
  * `PATH` yet (a new login has it).
@@ -143,22 +148,4 @@ export function failureAdvice(failure: RemoteFailure, environment: RemoteEnviron
                 body: m.desktop_connections_connect_again_if_it_keeps_failing_check_the_details_below(),
             };
     }
-}
-
-/** The file of the server's public host key for a key type SSH reports, which the person compares the fingerprint with (`ssh-keygen -lf <file>` on the server). */
-export function hostKeyFile(keyType: string): string {
-    const kind = /^ssh-ed25519\b/.test(keyType)
-        ? 'ed25519'
-        : /^ssh-rsa\b/.test(keyType)
-          ? 'rsa'
-          : /^ecdsa-/.test(keyType)
-            ? 'ecdsa'
-            : 'ed25519';
-
-    return `/etc/ssh/ssh_host_${kind}_key.pub`;
-}
-
-/** The command the server's owner runs to see the fingerprint of the host key the app was shown. */
-export function fingerprintCommand(keyType: string): string {
-    return `ssh-keygen -lf ${hostKeyFile(keyType)}`;
 }

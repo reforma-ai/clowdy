@@ -30,8 +30,8 @@ export interface WorkerMembership {
 }
 
 export interface SpaceFolderLink extends FolderLink {
-    /** How the path came about, until the user chooses one: a checkout found on the disk, or an empty folder made for it. */
-    origin: 'found' | 'placed' | null;
+    /** How the path came about, until the user chooses one: a checkout found on the disk, or an empty folder made for it. `own` is a folder this machine gave the Space, linked to be known once it is gone. */
+    origin: 'found' | 'placed' | 'own' | null;
     /** The repository that belongs in the folder; none for a folder without one, and for a link older than the column. */
     gitUrl: string | null;
 }

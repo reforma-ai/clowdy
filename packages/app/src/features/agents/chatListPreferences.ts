@@ -6,6 +6,7 @@ import { browserStorage, type KeyValueStorage, readStored, writeStored } from '.
 const FINISHED_KEY = 'clowdy:show-finished-threads';
 const WORKING_SUMMARY_KEY = 'clowdy:show-working-summary';
 const SHOW_UNUSED_WORKTREES_KEY = 'clowdy:show-unused-worktrees';
+const WORK_PROGRESS_KEY = 'clowdy:show-chat-work-progress';
 
 /**
  * Finished threads stay out of the list until the person turns them on in the Display menu of the Agents list or in Settings > Chat, and folded chats show a
@@ -16,6 +17,7 @@ export class ChatListPreferences {
     showFinishedThreads: boolean;
     showWorkingSummary: boolean;
     showUnusedWorktrees: boolean;
+    showWorkProgress: boolean;
     readonly #storage: KeyValueStorage | undefined;
 
     constructor(storage: KeyValueStorage | undefined) {
@@ -23,6 +25,7 @@ export class ChatListPreferences {
         this.showFinishedThreads = readStored(storage, FINISHED_KEY) === true;
         this.showWorkingSummary = readStored(storage, WORKING_SUMMARY_KEY) !== false;
         this.showUnusedWorktrees = readStored(storage, SHOW_UNUSED_WORKTREES_KEY) === true;
+        this.showWorkProgress = readStored(storage, WORK_PROGRESS_KEY) !== false;
         makeAutoObservable(this);
     }
 
@@ -40,13 +43,18 @@ export class ChatListPreferences {
         this.showUnusedWorktrees = show;
         writeStored(this.#storage, SHOW_UNUSED_WORKTREES_KEY, show);
     }
+
+    setShowWorkProgress(show: boolean): void {
+        this.showWorkProgress = show;
+        writeStored(this.#storage, WORK_PROGRESS_KEY, show);
+    }
 }
 
 export const chatListPreferences = new ChatListPreferences(browserStorage());
 
 /** One option of the Agents list: the Display menu and Settings > Chat both draw it from here, so each has one name and one description. */
 export interface ChatListOption {
-    id: 'completed' | 'active' | 'unused';
+    id: 'completed' | 'active' | 'unused' | 'progress';
     title: string;
     description: string;
     isOn: () => boolean;
@@ -87,5 +95,16 @@ export const CHAT_LIST_OPTIONS: readonly ChatListOption[] = [
         },
         isOn: () => chatListPreferences.showUnusedWorktrees,
         set: on => chatListPreferences.setShowUnusedWorktrees(on),
+    },
+    {
+        id: 'progress',
+        get title() {
+            return m.desktop_show_work_progress();
+        },
+        get description() {
+            return m.desktop_shows_step_progress_on_chat_rows();
+        },
+        isOn: () => chatListPreferences.showWorkProgress,
+        set: on => chatListPreferences.setShowWorkProgress(on),
     },
 ];

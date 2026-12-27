@@ -1,18 +1,27 @@
 import * as m from '@clowdy/i18n/messages';
 import { cn } from '@clowdy/lib';
 import { observer } from 'mobx-react-lite';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { createContext, use, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, useIsPresent, usePresenceData, useReducedMotion } from 'motion/react';
+import { createContext, type RefObject, use, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { Box } from '../Box';
 import { Breadcrumb } from '../Breadcrumb';
 import { For } from '../For';
+import { SearchInput } from '../Input';
 import { ListBox, ListBoxHeader, ListBoxItem, ListBoxSection } from '../List';
 import { Scrollable } from '../Scrollable';
 import { Show } from '../Show';
 import { Text } from '../Text';
-import { layerRest, paneTransition, SLIDE_IN } from './motion';
+import {
+    layerRest,
+    type PaneExitInput,
+    paneTransition,
+    paneVariants,
+    type SectionExitInput,
+    sectionEnterTransition,
+    sectionVariants,
+} from './motion';
 import { Block, Card, EmptyCard, ListActions, Row, RowActions, Section } from './SettingsKit';
 import kitStyles from './SettingsKit.module.css';
 import styles from './SettingsLayout.module.css';
@@ -35,16 +44,41 @@ export interface SettingsStackItem {
     label: string;
 }
 
+export interface SettingsSearchResult {
+    id: string;
+    label: string;
+    subtitle: string;
+    pageId: string;
+    icon?: ReactNode;
+    /** Optional `searchId` of a `SettingsLayout.Section` or `SettingsLayout.Row` to scroll to and highlight. */
+    targetId?: string;
+    /** Optional sub-pane stack to open along with `pageId`. */
+    stack?: readonly SettingsStackItem[];
+}
+
+interface SettingsJumpTarget {
+    pageId: string;
+    targetId: string;
+    paneId?: string;
+    label?: string;
+    token: number;
+}
+
 interface SettingsLayoutContextValue {
     items: readonly SettingsNavItem[];
     edgeFade: ScrollableProps['edgeFade'];
     selectedId: string;
     select: (id: string) => void;
     stack: readonly SettingsStackItem[];
+    isControlledStack: boolean;
     push: (item: SettingsStackItem) => void;
     rename: (id: string, label: string) => void;
     pop: () => void;
     reset: () => void;
+    jumpTarget: SettingsJumpTarget | null;
+    jumpTo: (target: { pageId: string; targetId?: string; paneId?: string; label?: string }) => void;
+    isJumpConsumed: (token: number) => boolean;
+    markJumpConsumed: (token: number) => void;
 }
 
 const SettingsLayoutContext = createContext<SettingsLayoutContextValue | null>(null);
@@ -53,6 +87,11 @@ const SettingsOverlayContext = createContext<HTMLElement | null>(null);
 const SettingsDescriptionContext = createContext<HTMLElement | null>(null);
 /** The key of the pane whose content is being drawn, so an `Intro` in it knows it belongs to that pane and not to the page under it. */
 const SettingsPaneContext = createContext<string | undefined>(undefined);
+/** Tracks whether the enclosing section is still present and which direction it moves on exit. */
+const SettingsSectionContext = createContext<{ isPresent: boolean; direction: number }>({
+    isPresent: true,
+    direction: 1,
+});
 export function useSettingsLayout(): SettingsLayoutContextValue {
     const ctx = use(SettingsLayoutContext);
 
@@ -99,6 +138,9 @@ function SettingsLayoutRoot({
     const stack = stackProp ?? ownStack;
     // The stack as the last change left it, so two changes in one turn (a push, then a rename of what was pushed) build on each other whoever holds the stack.
     const latestStack = useRef(stack);
+    const [jumpTarget, setJumpTarget] = useState<SettingsJumpTarget | null>(null);
+    const jumpTokenRef = useRef(0);
+    const consumedJumpTokenRef = useRef(0);
 
     useEffect(() => {
         latestStack.current = stack;
@@ -157,6 +199,33 @@ function SettingsLayoutRoot({
         changeStack(() => []);
     };
 
+    const jumpTo = ({
+        pageId,
+        targetId,
+        paneId,
+        label,
+    }: {
+        pageId: string;
+        targetId?: string;
+        paneId?: string;
+        label?: string;
+    }) => {
+        if (!targetId) {
+            setJumpTarget(null);
+            return;
+        }
+
+        jumpTokenRef.current += 1;
+        setJumpTarget({ pageId, targetId, paneId, label, token: jumpTokenRef.current });
+    };
+
+    const isJumpConsumed = useCallback((token: number) => token <= consumedJumpTokenRef.current, []);
+    const markJumpConsumed = useCallback((token: number) => {
+        if (token > consumedJumpTokenRef.current) {
+            consumedJumpTokenRef.current = token;
+        }
+    }, []);
+
     return (
         <SettingsLayoutContext
             value={{
@@ -165,6 +234,7 @@ function SettingsLayoutRoot({
                 selectedId,
                 select,
                 stack,
+                isControlledStack: stackProp !== undefined,
                 push: item => changeStack(current => [...current, item]),
                 rename: (id, label) => {
                     if (latestStack.current.some(item => item.id === id && item.label !== label)) {
@@ -175,6 +245,10 @@ function SettingsLayoutRoot({
                 },
                 pop,
                 reset,
+                jumpTarget,
+                jumpTo,
+                isJumpConsumed,
+                markJumpConsumed,
             }}
         >
             <div className={cn(styles.root, className)}>{children}</div>
@@ -182,11 +256,22 @@ function SettingsLayoutRoot({
     );
 }
 
+export interface SettingsLayoutSidebarSearch {
+    query: string;
+    onQueryChange: (query: string) => void;
+    results: readonly SettingsSearchResult[];
+    placeholder?: string;
+    emptyLabel?: string;
+    /** Overrides default section/stack selection when a result is chosen (for host-controlled routers like `UiStore`). */
+    onSelectResult?: (result: SettingsSearchResult) => void;
+}
+
 export interface SettingsLayoutSidebarProps {
     title?: string;
     className?: string;
     'aria-label'?: string;
     footer?: ReactNode;
+    search?: SettingsLayoutSidebarSearch;
 }
 
 /** The items in runs that share a group, in order. A run with no group is a flat part of the list. */
@@ -211,48 +296,204 @@ const Sidebar = observer(function Sidebar({
     className,
     'aria-label': ariaLabel = m.common_settings_sections(),
     footer,
+    search,
 }: SettingsLayoutSidebarProps) {
-    const { items, selectedId, select } = useSettingsLayout();
+    const { items, selectedId, select, isControlledStack, push, reset, jumpTo } = useSettingsLayout();
+    const sidebarRef = useRef<HTMLDivElement>(null);
+    const searchInputRef = useRef<HTMLInputElement>(null);
+    const searchListRef = useRef<HTMLDivElement>(null);
+    const sidebarBodyRef = useRef<HTMLDivElement>(null);
+    const trimmedQuery = search?.query.trim() ?? '';
+    const isSearching = Boolean(search && trimmedQuery.length > 0);
+
+    useEffect(() => {
+        if (sidebarBodyRef.current) {
+            sidebarBodyRef.current.scrollTop = 0;
+        }
+    }, [trimmedQuery]);
+
+    // Handle Escape natively on the sidebar element so it stops propagation before Modal's native overlay listener closes the dialog.
+    useEffect(() => {
+        const sidebar = sidebarRef.current;
+
+        if (!sidebar || !search) {
+            return;
+        }
+
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key !== 'Escape') {
+                return;
+            }
+
+            if (event.isComposing) {
+                // Keep IME cancellation inside the sidebar without letting Modal's overlay listener close the dialog.
+                event.stopPropagation();
+                return;
+            }
+
+            if (!search.query) {
+                return;
+            }
+
+            const target = event.target as Node | null;
+            const inSearchInput = target === searchInputRef.current;
+            const inSearchList = Boolean(target && searchListRef.current?.contains(target));
+
+            if (!inSearchInput && !inSearchList) {
+                return;
+            }
+
+            event.preventDefault();
+            event.stopPropagation();
+            search.onQueryChange('');
+
+            if (inSearchList) {
+                searchInputRef.current?.focus();
+            }
+        };
+
+        sidebar.addEventListener('keydown', onKeyDown);
+        return () => sidebar.removeEventListener('keydown', onKeyDown);
+    }, [search]);
+
+    const activateResult = (result: SettingsSearchResult) => {
+        jumpTo({
+            pageId: result.pageId,
+            targetId: result.targetId,
+            paneId: result.stack?.at(-1)?.id,
+            label: result.label,
+        });
+
+        if (search?.onSelectResult) {
+            if (!result.stack?.length && !isControlledStack) {
+                reset();
+            }
+            search.onSelectResult(result);
+            return;
+        }
+
+        select(result.pageId);
+
+        if (result.stack && result.stack.length > 0) {
+            reset();
+            for (const item of result.stack) {
+                push(item);
+            }
+        }
+    };
 
     return (
-        <div className={cn(styles.sidebar, className)}>
-            <Show when={title}>
-                <Text variant="sm" color="secondary" className={styles.sidebarTitle}>
-                    {title}
-                </Text>
-            </Show>
-            <ListBox
-                aria-label={ariaLabel}
-                size="md"
-                selectionMode="single"
-                selectedKeys={[selectedId]}
-                disallowEmptySelection
-            >
-                <For each={navRuns(items)}>
-                    {(run, index) => {
-                        const rows = run.items.map(item => (
-                            <ListBoxItem
-                                key={item.id}
-                                id={item.id}
-                                icon={item.icon}
-                                textValue={item.label}
-                                onPress={() => select(item.id)}
-                            >
-                                {item.label}
-                            </ListBoxItem>
-                        ));
+        <div ref={sidebarRef} className={cn(styles.sidebar, className)}>
+            <Show when={title || search}>
+                <div className={styles.sidebarHeader}>
+                    <Show when={title}>
+                        <Text variant="sm" color="secondary" className={styles.sidebarTitle}>
+                            {title}
+                        </Text>
+                    </Show>
+                    {search && (
+                        <SearchInput
+                            inputRef={searchInputRef}
+                            className={styles.sidebarSearch}
+                            size="sm"
+                            aria-label={search.placeholder ?? m.desktop_settings_copy_search()}
+                            placeholder={search.placeholder ?? m.desktop_settings_copy_search()}
+                            value={search.query}
+                            onChange={search.onQueryChange}
+                            onKeyDown={event => {
+                                if (event.nativeEvent.isComposing) {
+                                    return;
+                                }
 
-                        return run.group === undefined ? (
-                            rows
-                        ) : (
-                            <ListBoxSection key={`${index}:${run.group}`}>
-                                <ListBoxHeader>{run.group}</ListBoxHeader>
-                                {rows}
-                            </ListBoxSection>
-                        );
-                    }}
-                </For>
-            </ListBox>
+                                if (event.key === 'ArrowDown' && isSearching && search.results.length > 0) {
+                                    event.preventDefault();
+                                    searchListRef.current?.querySelector<HTMLElement>('[role="option"]')?.focus();
+                                    return;
+                                }
+
+                                if (event.key === 'Enter' && isSearching && search.results.length > 0) {
+                                    event.preventDefault();
+                                    activateResult(search.results[0]!);
+                                }
+                            }}
+                        />
+                    )}
+                </div>
+            </Show>
+            <div ref={sidebarBodyRef} className={styles.sidebarBody}>
+                {isSearching && search ? (
+                    search.results.length > 0 ? (
+                        <ListBox
+                            ref={searchListRef}
+                            aria-label={m.desktop_settings_copy_search()}
+                            size="md"
+                            selectionMode="none"
+                        >
+                            <For each={search.results}>
+                                {result => (
+                                    <ListBoxItem
+                                        key={result.id}
+                                        id={result.id}
+                                        icon={result.icon}
+                                        description={result.subtitle}
+                                        stacked
+                                        data-align="center"
+                                        className={styles.searchResultItem}
+                                        textValue={`${result.label} ${result.subtitle}`}
+                                        onAction={() => activateResult(result)}
+                                    >
+                                        <Text slot="label" className={styles.searchResultLabel}>
+                                            {result.label}
+                                        </Text>
+                                    </ListBoxItem>
+                                )}
+                            </For>
+                        </ListBox>
+                    ) : (
+                        <div className={styles.sidebarEmpty} role="status" aria-live="polite">
+                            <Text variant="sm" color="secondary">
+                                {search.emptyLabel ?? m.common_no_matches()}
+                            </Text>
+                        </div>
+                    )
+                ) : (
+                    <ListBox
+                        aria-label={ariaLabel}
+                        size="md"
+                        selectionMode="single"
+                        selectedKeys={[selectedId]}
+                        disallowEmptySelection
+                    >
+                        <For each={navRuns(items)}>
+                            {(run, index) => {
+                                const rows = run.items.map(item => (
+                                    <ListBoxItem
+                                        key={item.id}
+                                        id={item.id}
+                                        icon={item.icon}
+                                        textValue={item.label}
+                                        onPress={() => {
+                                            jumpTo({ pageId: item.id });
+                                            select(item.id);
+                                        }}
+                                    >
+                                        {item.label}
+                                    </ListBoxItem>
+                                ));
+
+                                return run.group === undefined ? (
+                                    rows
+                                ) : (
+                                    <ListBoxSection key={`${index}:${run.group}`}>
+                                        <ListBoxHeader>{run.group}</ListBoxHeader>
+                                        {rows}
+                                    </ListBoxSection>
+                                );
+                            }}
+                        </For>
+                    </ListBox>
+                )}
+            </div>
             <Show when={footer}>
                 <div className={styles.sidebarFooter}>{footer}</div>
             </Show>
@@ -284,37 +525,251 @@ export interface SettingsLayoutPaneProps {
     children: ReactNode;
 }
 
+const SEARCH_HIGHLIGHT_DURATION_MS = 1600;
+const SEARCH_OBSERVER_TIMEOUT_MS = 5000;
+
+function escapeAttrValue(value: string): string {
+    return typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(value)
+        : value.replace(/["\\]/g, '\\$&');
+}
+
+function useSettingsJumpScroll(
+    containerRef: RefObject<HTMLDivElement | null>,
+    active: boolean,
+    targetId: string | undefined,
+    token: number | undefined,
+    reducedMotion: boolean | null
+) {
+    const { isJumpConsumed, markJumpConsumed } = useSettingsLayout();
+
+    useEffect(() => {
+        const container = containerRef.current;
+
+        if (!active || !targetId || !token || !container || isJumpConsumed(token)) {
+            return;
+        }
+
+        let highlightTimer: number | undefined;
+        let fallbackTimer: number | undefined;
+        let highlighted: HTMLElement | null = null;
+        let cancelled = false;
+        const selector = `[data-settings-search-id="${escapeAttrValue(targetId)}"]`;
+
+        const apply = (target: HTMLElement) => {
+            if (cancelled) {
+                return;
+            }
+
+            markJumpConsumed(token);
+
+            const containerRect = container.getBoundingClientRect();
+            const targetRect = target.getBoundingClientRect();
+
+            if (typeof container.scrollTo === 'function' && containerRect.height > 0) {
+                const top = Math.max(
+                    0,
+                    container.scrollTop +
+                        (targetRect.top - containerRect.top) -
+                        (containerRect.height - targetRect.height) / 2
+                );
+
+                container.scrollTo({ top, behavior: reducedMotion ? 'auto' : 'smooth' });
+            } else if (typeof target.scrollIntoView === 'function') {
+                target.scrollIntoView({ block: 'center', behavior: reducedMotion ? 'auto' : 'smooth' });
+            }
+
+            highlighted = target;
+            target.removeAttribute('data-settings-search-highlight');
+            void target.offsetWidth;
+            target.setAttribute('data-settings-search-highlight', '');
+            highlightTimer = window.setTimeout(() => {
+                target.removeAttribute('data-settings-search-highlight');
+            }, SEARCH_HIGHLIGHT_DURATION_MS);
+        };
+
+        const immediate = container.querySelector<HTMLElement>(selector);
+
+        if (immediate) {
+            const frame = requestAnimationFrame(() => apply(immediate));
+
+            return () => {
+                cancelled = true;
+                cancelAnimationFrame(frame);
+                if (highlightTimer !== undefined) {
+                    window.clearTimeout(highlightTimer);
+                }
+                highlighted?.removeAttribute('data-settings-search-highlight');
+            };
+        }
+
+        // Async sections (such as daemon-loaded Providers, Skills, MCPs) may mount shortly after switching pages.
+        const observer = new MutationObserver(() => {
+            const found = container.querySelector<HTMLElement>(selector);
+
+            if (found) {
+                observer.disconnect();
+                apply(found);
+            }
+        });
+
+        observer.observe(container, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['data-settings-search-id'],
+        });
+        fallbackTimer = window.setTimeout(() => observer.disconnect(), SEARCH_OBSERVER_TIMEOUT_MS);
+
+        return () => {
+            cancelled = true;
+            observer.disconnect();
+            if (fallbackTimer !== undefined) {
+                window.clearTimeout(fallbackTimer);
+            }
+            if (highlightTimer !== undefined) {
+                window.clearTimeout(highlightTimer);
+            }
+            highlighted?.removeAttribute('data-settings-search-highlight');
+        };
+    }, [active, containerRef, isJumpConsumed, markJumpConsumed, reducedMotion, targetId, token]);
+}
+
+function PaneLayer({
+    paneKey,
+    className,
+    covered,
+    edgeFade,
+    reducedMotion,
+    initialCustom,
+    children,
+}: {
+    paneKey: string;
+    className?: string;
+    covered: boolean;
+    edgeFade: ScrollableProps['edgeFade'];
+    reducedMotion: boolean | null;
+    initialCustom: PaneExitInput;
+    children: ReactNode;
+}) {
+    const isPresent = useIsPresent();
+    const presence = usePresenceData() as PaneExitInput | undefined;
+    const custom = presence ?? initialCustom;
+    const { selectedId, jumpTarget } = useSettingsLayout();
+    const containerRef = useRef<HTMLDivElement>(null);
+    const isJumpTarget = isPresent && !covered && jumpTarget?.pageId === selectedId && jumpTarget.paneId === paneKey;
+
+    useSettingsJumpScroll(containerRef, Boolean(isJumpTarget), jumpTarget?.targetId, jumpTarget?.token, reducedMotion);
+
+    return (
+        <MotionScrollable
+            containerRef={containerRef}
+            className={cn(styles.overlay, className)}
+            contentClass={cn(styles.scrollContent, styles.paneContent)}
+            edgeFade={edgeFade}
+            custom={custom}
+            variants={paneVariants}
+            initial={reducedMotion ? false : 'enter'}
+            animate={layerRest(covered, reducedMotion)}
+            exit={reducedMotion ? undefined : 'exit'}
+            transition={paneTransition(reducedMotion)}
+            data-exiting={!isPresent || undefined}
+            inert={covered || !isPresent}
+        >
+            <SettingsPaneContext value={paneKey}>{children}</SettingsPaneContext>
+        </MotionScrollable>
+    );
+}
+
 /** Nested view over the content viewport. Previous layer stays mounted (scroll kept). */
 function Pane({ paneKey, className, children }: SettingsLayoutPaneProps) {
     const { stack, edgeFade } = useSettingsLayout();
     const overlay = use(SettingsOverlayContext);
+    const { isPresent: sectionPresent, direction } = use(SettingsSectionContext);
     const reducedMotion = useReducedMotion();
     const index = paneKey ? stack.findIndex(item => item.id === paneKey) : -1;
     const covered = index >= 0 && index < stack.length - 1;
+    // When the enclosing section starts exiting, drop the pane key so it cross-fades out vertically with the section instead of sliding sideways over the incoming page.
+    const activeKey = sectionPresent ? paneKey : undefined;
+    const paneCustom: PaneExitInput = {
+        direction,
+        reducedMotion,
+        sectionExiting: !sectionPresent,
+    };
 
     if (!overlay) {
         return null;
     }
 
     return createPortal(
-        <AnimatePresence initial={false}>
-            {paneKey ? (
-                <MotionScrollable
-                    key={paneKey}
-                    className={cn(styles.overlay, className)}
-                    contentClass={cn(styles.scrollContent, styles.paneContent)}
+        <AnimatePresence initial={false} custom={paneCustom}>
+            {activeKey ? (
+                <PaneLayer
+                    key={activeKey}
+                    paneKey={activeKey}
+                    className={className}
+                    covered={covered}
                     edgeFade={edgeFade}
-                    initial={reducedMotion ? false : { opacity: 0, x: SLIDE_IN }}
-                    animate={layerRest(covered, reducedMotion)}
-                    exit={reducedMotion ? undefined : { opacity: 0, x: SLIDE_IN, pointerEvents: 'none' }}
-                    transition={paneTransition(reducedMotion)}
-                    inert={covered}
+                    reducedMotion={reducedMotion}
+                    initialCustom={paneCustom}
                 >
-                    <SettingsPaneContext value={paneKey}>{children}</SettingsPaneContext>
-                </MotionScrollable>
+                    {children}
+                </PaneLayer>
             ) : null}
         </AnimatePresence>,
         overlay
+    );
+}
+
+function SectionLayer({
+    sectionId,
+    edgeFade,
+    covered,
+    reducedMotion,
+    initialDirection,
+    children,
+}: {
+    sectionId: string;
+    edgeFade: ScrollableProps['edgeFade'];
+    covered: boolean;
+    reducedMotion: boolean | null;
+    initialDirection: number;
+    children: ReactNode;
+}) {
+    const isPresent = useIsPresent();
+    const presence = usePresenceData() as SectionExitInput | undefined;
+    const exitInput = presence ?? { direction: initialDirection, reducedMotion };
+    const wasCovered = useRef(covered);
+    const usePaneTiming = covered || wasCovered.current;
+    const { jumpTarget } = useSettingsLayout();
+    const containerRef = useRef<HTMLDivElement>(null);
+    const isJumpTarget = isPresent && !covered && jumpTarget?.pageId === sectionId && !jumpTarget.paneId;
+
+    useSettingsJumpScroll(containerRef, Boolean(isJumpTarget), jumpTarget?.targetId, jumpTarget?.token, reducedMotion);
+
+    useEffect(() => {
+        wasCovered.current = covered;
+    }, [covered]);
+
+    return (
+        <SettingsSectionContext value={{ isPresent, direction: exitInput.direction }}>
+            <MotionScrollable
+                containerRef={containerRef}
+                className={styles.scroll}
+                contentClass={styles.scrollContent}
+                edgeFade={edgeFade}
+                custom={exitInput}
+                variants={sectionVariants}
+                initial={reducedMotion ? false : 'enter'}
+                animate={layerRest(covered, reducedMotion)}
+                exit={reducedMotion ? undefined : 'exit'}
+                transition={usePaneTiming ? paneTransition(reducedMotion) : sectionEnterTransition(reducedMotion)}
+                data-exiting={!isPresent || undefined}
+                inert={covered || !isPresent}
+            >
+                {children}
+            </MotionScrollable>
+        </SettingsSectionContext>
     );
 }
 
@@ -329,17 +784,33 @@ function Shell({
     footer?: ReactNode;
     children: ReactNode;
 }) {
-    const { selectedId, stack, edgeFade } = useSettingsLayout();
+    const { items, selectedId, stack, edgeFade, jumpTarget } = useSettingsLayout();
     const [overlay, setOverlay] = useState<HTMLDivElement | null>(null);
     const [description, setDescription] = useState<HTMLDivElement | null>(null);
     const reducedMotion = useReducedMotion();
     const covered = stack.length > 0;
-    const animate = useMemo(() => layerRest(covered, reducedMotion), [covered, reducedMotion]);
+    const [selectionTrack, setSelectionTrack] = useState({ id: selectedId, direction: 1 });
+
+    if (selectionTrack.id !== selectedId) {
+        const prevIndex = items.findIndex(item => item.id === selectionTrack.id);
+        const nextIndex = items.findIndex(item => item.id === selectedId);
+        const direction = prevIndex >= 0 && nextIndex >= 0 && nextIndex < prevIndex ? -1 : 1;
+
+        setSelectionTrack({ id: selectedId, direction });
+    }
+
+    const sectionExitInput: SectionExitInput = {
+        direction: selectionTrack.direction,
+        reducedMotion,
+    };
 
     return (
         <SettingsOverlayContext value={overlay}>
             <SettingsDescriptionContext value={description}>
                 <div className={cn(styles.content, className)}>
+                    <div className={styles.visuallyHidden} role="status" aria-live="polite">
+                        {jumpTarget?.label ?? ''}
+                    </div>
                     {/* The title, what the section is for, and its action are one block that stays put: only what is below it moves. */}
                     <div className={styles.header}>
                         <div className={styles.headerRow}>
@@ -349,17 +820,18 @@ function Shell({
                         <div ref={setDescription} className={styles.description} />
                     </div>
                     <div ref={setOverlay} className={styles.viewport}>
-                        <MotionScrollable
-                            key={selectedId}
-                            className={styles.scroll}
-                            contentClass={styles.scrollContent}
-                            edgeFade={edgeFade}
-                            animate={animate}
-                            transition={paneTransition(reducedMotion)}
-                            inert={covered}
-                        >
-                            {children}
-                        </MotionScrollable>
+                        <AnimatePresence initial={false} custom={sectionExitInput}>
+                            <SectionLayer
+                                key={selectedId}
+                                sectionId={selectedId}
+                                edgeFade={edgeFade}
+                                covered={covered}
+                                reducedMotion={reducedMotion}
+                                initialDirection={selectionTrack.direction}
+                            >
+                                {children}
+                            </SectionLayer>
+                        </AnimatePresence>
                     </div>
                     {footer}
                 </div>
@@ -377,6 +849,7 @@ function Intro({ className, children }: { className?: string; children: ReactNod
     const layout = use(SettingsLayoutContext);
     const slot = use(SettingsDescriptionContext);
     const pane = use(SettingsPaneContext);
+    const { isPresent: sectionPresent } = use(SettingsSectionContext);
     const text = (
         <Text color="secondary" className={cn(styles.descriptionText, className)}>
             {children}
@@ -388,7 +861,7 @@ function Intro({ className, children }: { className?: string; children: ReactNod
     }
 
     const top = layout.stack.at(-1)?.id;
-    const active = pane === undefined ? layout.stack.length === 0 : pane === top;
+    const active = sectionPresent && (pane === undefined ? layout.stack.length === 0 : pane === top);
 
     return slot && active ? createPortal(text, slot) : null;
 }

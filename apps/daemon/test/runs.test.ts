@@ -8,11 +8,13 @@ import {
     shownRunStatus,
 } from '@clowdy/protocol';
 
+import { getChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
 import { getProject } from '../src/db/projects';
 import { listRuns, runningCounts, upsertRun } from '../src/db/runs';
 import { createChat } from '../src/domain/chats';
 import { appendItem } from '../src/domain/items';
+import { rootSnapshot } from '../src/domain/snapshots';
 import { EngineFailure } from '../src/errors';
 import { openWorkPlanMessage, PULL_REQUEST_ATTRIBUTION_TURN, stripOpenWorkPlanMessage } from '../src/runs/prompts';
 import { QUEUE_REASON } from '../src/runs/scheduler';
@@ -77,6 +79,10 @@ test('the agent checklist updates the live run without becoming a message and st
     const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Check the change' });
 
     await waitFor(() => h.run(runId).workPlan?.steps[0]?.status === 'in_progress', 'the checklist to arrive');
+    expect(rootSnapshot(h.store).activity?.runs.find(run => run.id === runId)?.workPlan).toEqual({
+        id: 'main',
+        steps: [{ title: 'Review the change', status: 'in_progress' }],
+    });
     verify.release();
     await waitFor(() => h.run(runId).workPlan?.steps[0]?.status === 'completed', 'the checklist to update');
 
@@ -92,12 +98,75 @@ test('the agent checklist updates the live run without becoming a message and st
     finish.release();
     await waitFor(() => h.run(runId).status === 'succeeded', 'the run to end');
     expect(h.run(runId).workPlan).toEqual(reviewed);
+    expect(rootSnapshot(h.store).activity?.runs.find(run => run.id === runId)?.workPlan).toBeUndefined();
 
     h.ok('chat.send', { chatId: chat.id, text: 'Follow up' });
     expect(h.run(runId).workPlan).toBeUndefined();
     followUp.release();
     await waitFor(() => h.run(runId).status === 'succeeded', 'the follow-up turn to end');
     expect(h.run(runId).workPlan).toBeUndefined();
+});
+
+test('activity snapshot keeps workPlan on an idle parent chat while a child thread is active', async () => {
+    const childGate = latch();
+    const reportGate = latch();
+    let count = 0;
+    const engine = new ScriptEngine(async function* ({ signal }) {
+        count += 1;
+        if (count === 1) {
+            yield { type: 'work_plan', plan: { steps: [{ title: 'Delegate', status: 'in_progress' }] } };
+            yield { type: 'done', result: 'Delegated' };
+            return;
+        }
+        if (count === 2) {
+            await childGate.wait(signal);
+            yield { type: 'done', result: 'Child done' };
+            return;
+        }
+        await reportGate.wait(signal);
+        yield { type: 'done', result: 'Wrapped up' };
+    });
+    const h = await startHarness({ timings: SHORT_TIMINGS }, { engines: scriptEngines(engine) });
+    harnesses.push(h);
+    const { id: projectId } = h.openRepo();
+    const { chat: parent } = h.ok('chat.create', { projectId, mode: 'default' });
+    const { runId: parentRunId } = h.ok('chat.send', { chatId: parent.id, text: 'Orchestrate' });
+
+    await waitFor(() => h.run(parentRunId).status === 'succeeded', 'parent turn to finish');
+    const { chat: child } = h.ok('chat.create', { projectId, parentChatId: parent.id, mode: 'default' });
+    const { runId: childRunId } = h.ok('chat.send', { chatId: child.id, text: 'Work' });
+
+    await waitFor(() => h.run(childRunId).status === 'running', 'child thread to run');
+    expect(rootSnapshot(h.store).activity?.runs.find(run => run.id === parentRunId)?.workPlan).toEqual({
+        steps: [{ title: 'Delegate', status: 'in_progress' }],
+    });
+
+    childGate.release();
+    await waitFor(() => h.run(childRunId).status === 'succeeded', 'child thread to finish');
+    reportGate.release();
+    await waitFor(
+        () => !getChat(h.store.db, parent.id)?.workPending && h.run(parentRunId).status === 'succeeded' && count >= 3,
+        'parent to handle notice and settle'
+    );
+    expect(rootSnapshot(h.store).activity?.runs.find(run => run.id === parentRunId)?.workPlan).toBeUndefined();
+
+    // When a client tracks read state and has not yet seen the completion, workPlan stays for the unread yellow pill.
+    const completion = getChat(h.store.db, parent.id)?.completion;
+    expect(completion).toBeDefined();
+    await h.fetch(`/v1/projects/${projectId}/chat-read`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ since: completion!.at - 1 }),
+    });
+    expect(rootSnapshot(h.store).activity?.runs.find(run => run.id === parentRunId)?.workPlan).toEqual({
+        steps: [{ title: 'Delegate', status: 'in_progress' }],
+    });
+    await h.fetch(`/v1/projects/${projectId}/chat-read`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ seen: { [parent.id]: completion!.id } }),
+    });
+    expect(rootSnapshot(h.store).activity?.runs.find(run => run.id === parentRunId)?.workPlan).toBeUndefined();
 });
 
 test('the checklist survives non-succeeded terminals and promptless resume, and clears on rewind or handoff', async () => {

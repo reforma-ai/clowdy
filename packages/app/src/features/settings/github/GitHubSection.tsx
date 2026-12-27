@@ -11,11 +11,7 @@ import { GitHubCard } from './GitHubCard';
 import { GitHubToolLoadingCard } from './ToolCard';
 import { useGitHubCommands } from './useGitHubCommands';
 
-/**
- * Settings > Source control > GitHub: one CLI card handles Git and GitHub CLI setup. Under it, the optional Clowdy GitHub App, which only repositories switched to it in their folder's settings
- * or the Changes tab use. The page reads the setup when it opens, when the window gets the focus back (a program installed in a terminal shows up) and when the daemon says it changed.
- */
-export const GitHubSection = observer(function GitHubSection() {
+export const GitHubCards = observer(function GitHubCards() {
     const root = useRootStore();
     const transport = useTargetTransport();
     const github = daemonGitHub(root, transport);
@@ -32,7 +28,7 @@ export const GitHubSection = observer(function GitHubSection() {
     }, [github]);
 
     return (
-        <SettingsLayout.Section title="GitHub">
+        <>
             {status === 'failed' && (
                 <ReadFailed
                     message={m.desktop_github_could_not_be_checked_error({ error })}
@@ -42,8 +38,20 @@ export const GitHubSection = observer(function GitHubSection() {
             {!setup && status !== 'failed' && <GitHubToolLoadingCard />}
             {setup && <GitHubCard setup={setup} commands={commands} />}
             <SettingsLayout.Card aria-label="Clowdy GitHub App">
-                <GitHubAppConnection transport={transport} settings />
+                <GitHubAppConnection transport={transport} settings onChanged={() => void github.refresh()} />
             </SettingsLayout.Card>
-        </SettingsLayout.Section>
+        </>
     );
 });
+
+/**
+ * Settings > Source control > GitHub: one CLI card handles Git and GitHub CLI setup. Under it, the optional Clowdy GitHub App, which only repositories switched to it in their folder's settings
+ * or the Changes tab use. The page reads the setup when it opens, when the window gets the focus back (a program installed in a terminal shows up) and when the daemon says it changed.
+ */
+export function GitHubSection() {
+    return (
+        <SettingsLayout.Section title="GitHub" searchId="source-control.github">
+            <GitHubCards />
+        </SettingsLayout.Section>
+    );
+}

@@ -39,6 +39,18 @@ Source snapshot: Orca main at `ca1d259f3eed164b35690ec631a79cc3f8426871`, access
 
 ## Session and transport boundaries
 
+### Orca native route follow-up
+
+Source snapshot `2f2fd436bb3991a0df2024861df746e3a473b337`, using Electron 45.8.2. The own-computer route prepares a fixed SOCKS proxy in the tab's partition, removes Chromium's loopback bypass, closes existing connections, and checks the resolved proxy for both loopback and a public-style URL before admitting the guest. A teammate route deliberately sends only loopback through the remote machine. Clowdy needs the own-computer routing contract for the selected device. [Session preparation](https://github.com/stablyai/orca/blob/2f2fd436bb3991a0df2024861df746e3a473b337/src/main/browser/routing/sessions/browser-route-session-policy.ts#L42-L76).
+
+The SSH route retires on carrier exit. Orca's browser-facing SOCKS listener checks the local client's operating-system account because Chromium does not offer SOCKS authentication. Clowdy's fixture uses authenticated HTTP proxying to a private SSH SOCKS socket. The lifecycle and readiness checks transfer without adopting another process's account-based authorization. [SSH route](https://github.com/stablyai/orca/blob/2f2fd436bb3991a0df2024861df746e3a473b337/src/main/browser/network/execution-routes/ssh-browser-network-execution-route.ts#L190-L244), [SOCKS client admission](https://github.com/stablyai/orca/blob/2f2fd436bb3991a0df2024861df746e3a473b337/src/main/browser/network/tunnels/remote-browser-socks-client-owner.ts#L30-L80).
+
+Orca applies the same renderer-local DNS prefetch setting verified in the Clowdy fixture to isolated plugins and document previews. Its ordinary route guests use `disable_non_proxied_udp`. Source review found no separate guarantee for TCP TURN DNS in those guests. [Isolated frame design](https://github.com/stablyai/orca/blob/2f2fd436bb3991a0df2024861df746e3a473b337/docs/reference/plugin-isolated-frames.md#L24-L43), [Guest setup](https://github.com/stablyai/orca/blob/2f2fd436bb3991a0df2024861df746e3a473b337/src/main/window/security/browser-webview-host-policy.ts#L218-L273), [WebRTC policy](https://github.com/stablyai/orca/blob/2f2fd436bb3991a0df2024861df746e3a473b337/src/main/browser/network/egress/browser-route-webrtc-policy.ts#L7-L20).
+
+The Clowdy SSH fixture also ran with the checksum-verified official Electron 45.8.2 macOS arm64 binary that matches Orca's pin (Chromium 156.0.8078.159). With fixed SOCKS, `<-loopback>`, and `disable_non_proxied_udp`, TCP TURN still attempted Desktop DNS and the check exited 1. The direct controls fired and the proxied STUN check was quiet. The renderer-local setting still suppressed the tested speculative DNS hints. The newer build also terminated the renderer in the `Connection-Allowlist` experiment with a service-worker-generated frame. These are measurements of Electron with matching route settings in the Clowdy fixture. Orca itself was not run. [Electron release](https://releases.electronjs.org/release/v45.8.2).
+
+### Clowdy session and transport
+
 - The workspace daemon owns the tab, profile, emulation viewport and lifecycle. Reuse the existing browser action contract, site approval, run and chat attribution and screenshot artifacts where applicable. The broker currently connects one controller and tears down old leases on replacement, so select the native or managed controller deliberately instead of registering two competing sockets. Report actual runtime capabilities. Closing a client, changing Space or losing the viewer connection should stop delivery of live frames while the run and tab continue. Requests that need site approval can wait for a user. Idle expiry and daemon restart recovery are separate from viewer reconnect.
 - Scale the tab to the panel and map input against the actual displayed frame and viewport generation. A viewer opening, resizing or taking over should preserve the active emulation viewport. Keep navigation metadata and actions separate from frames. Takeover needs a server-side control decision that fences queued agent input and acknowledges which tab the user controls.
 - Evaluate Chromium's CDP `Page.startScreencast` and `Input` commands inside the host runtime. A bounded binary frame stream over authenticated WebSocket can test interactive viewing. Send frames only for subscribed tabs, keep the latest frame for slow viewers and separate the frame budget from terminal and chat traffic. Check keyboard input, IME, scrolling and aspect ratio across reconnect. Evaluate WebRTC if measurements of frame rate, bandwidth or latency justify an additional transport.
@@ -61,6 +73,30 @@ Source snapshot: Orca main at `ca1d259f3eed164b35690ec631a79cc3f8426871`, access
 3. Take over and verify new and queued agent input is fenced. Revoke access or switch to another machine or chat and verify frames and input stop under the old authorization, including in-flight work. Verify separate profiles, no client credential import, no public debug endpoint, and cleanup after tab, workspace and worker shutdown. Test real SSH and real enrolled routes before claiming both work.
 
 Open decisions: the first supported hosts and dependencies, the default lifetime and owner of authenticated browser profiles, expected behavior for local runs viewed from the web, and which collaboration actions to support in the first viewer. CDP alone versus Playwright for launch and automated actions is a spike decision. Pick from measured compatibility and operational cost, including which runtime can be shipped with the daemon.
+
+## Headless Linux fixture
+
+CLO-980 ran Chromium Headless Shell `156.0.8078.159-1~deb12u1` with CDP 1.3 in disposable Debian 12 on arm64. The container had no display or external network. Chromium ran as an unprivileged user with its namespace sandbox. Linux reported zero effective capabilities, `NoNewPrivs=1`, and an extra seccomp filter on the renderer relative to the test process.
+
+The browser loaded Linux `localhost`. The client acknowledged an 800×600 PNG, sent a trusted coordinate click, and disconnected. A fresh CDP connection attached to the same target with its updated state and acknowledged the updated frame. The local server observed one navigation. One passing run received a stale frame on reattach before the fresh frame, so frame acknowledgement and reattachment do not by themselves guarantee that the first image represents current state.
+
+To reproduce from the repository root, use the [fixture sources](headless-web-fixture/). The Debian package must still be available at the version in the Dockerfile. The test-only seccomp profile is the official Playwright `v1.58.2` profile. The test enables Chromium's namespace sandbox in the container and only binds CDP to its isolated loopback. [Playwright seccomp profile](https://github.com/microsoft/playwright/blob/v1.58.2/utils/docker/seccomp_profile.json).
+
+```sh
+set -e
+fixture="$PWD/.briefback/clo-281-browser-automation/research/headless-web-fixture"
+scratch="$(mktemp -d)"
+curl --fail --location --output "$scratch/playwright-seccomp.json" \
+  https://raw.githubusercontent.com/microsoft/playwright/v1.58.2/utils/docker/seccomp_profile.json
+(cd "$scratch" && printf '%s  %s\n' cc3e61cabda6bbc1e53e54d27ba4d55a9d3be829b6dd1a596f4a7b31b1cc7849 playwright-seccomp.json | shasum -a 256 -c)
+docker build --tag clowdy-headless-browser-probe "$fixture"
+docker run --pull never --rm --init --network none --cap-drop ALL --cap-add SYS_CHROOT \
+  --security-opt no-new-privileges --security-opt "seccomp=$scratch/playwright-seccomp.json" \
+  --shm-size 128m --mount "type=bind,src=$fixture/probe.mjs,dst=/probe.mjs,readonly" \
+  clowdy-headless-browser-probe node /probe.mjs --user-namespace-sandbox
+```
+
+The fixture speaks CDP on loopback and has no Clowdy server or viewer. It checks one page, frame, click, and reattachment. Authorization, packaging on supported devices, keyboard and IME, accessibility, multi-client input ownership, audio, frame flow control, latency, and the web panel remain unverified.
 
 ## Primary sources
 

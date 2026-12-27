@@ -30,6 +30,7 @@ import { listWorkflowRuns } from '../db/workflowRuns';
 import { listWorkspaceUses } from '../db/workspaces';
 import { conflict, invalid, notFound, unavailable } from '../errors';
 import { isBelow } from '../fs/paths';
+import { parseRemote } from '../git/githubRemote';
 import { initRepository } from '../git/init';
 import { folderHead, parseWorktrees } from '../git/state';
 import { newId } from '../ids';
@@ -759,6 +760,16 @@ async function workspaceInfo(
  * few seconds, so nothing here may stop the daemon: the folders are read asynchronously, one project after another, and a project's worktrees a few at a time, so a long list never
  * starts a crowd of processes. With a `projectId` only that project is read (`notFound` when there is none), for a screen that wants one folder's git facts.
  */
+/**
+ * The address of `origin` as the repository has it, which is what a Space knows the repository by, and not what the person's rewrites (`insteadOf`) make of it. A short form that only those
+ * rewrites explain is spelled out by git.
+ */
+async function originAddress(cwd: string): Promise<string | undefined> {
+    const address = await gitLine(cwd, ['config', '--get-all', 'remote.origin.url']);
+
+    return address && !parseRemote(address) ? gitLine(cwd, ['remote', 'get-url', 'origin']) : address;
+}
+
 export async function projectsInfo(
     store: Store,
     projectId?: string,
@@ -799,7 +810,7 @@ export async function projectsInfo(
 
         for (const folder of project.folders) {
             const exists = await isFolder(folder.path);
-            const remoteUrl = exists ? await gitLine(folder.path, ['remote', 'get-url', 'origin']) : undefined;
+            const remoteUrl = exists ? await originAddress(folder.path) : undefined;
             const head = exists ? await folderHead(folder.path) : undefined;
             const setup = setupAt?.(folder.path, Boolean(remoteUrl || head) || existsSync(join(folder.path, '.git')));
 

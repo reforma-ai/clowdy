@@ -4,13 +4,13 @@ import { PanelLoadingState } from '@clowdy/components/Panel';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import * as m from '@clowdy/i18n/messages';
-import { Desktop, Laptop } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { type ReactNode, useEffect, useState } from 'react';
 
 import { LOCAL_DAEMON_ID, parseEnrolledDaemonId } from '../../bridge/daemons';
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import { type SettingsPage, useRootStore } from '../../stores';
+import { DeviceIcon } from '../backends/DeviceIcon';
 import { ReadFailed } from './ReadFailed';
 
 /** Global settings pages whose state belongs to the selected daemon (this device or an owned remote machine). */
@@ -57,13 +57,11 @@ export const MachineHeaderSelect = observer(function MachineHeaderSelect() {
     const { choices, selected } = machineSelection(root);
     if (choices.length <= 1 || !selected) return null;
 
-    const Icon = selected.isLocal ? Laptop : Desktop;
-
     return (
         <Select
             aria-label={m.desktop_settings_target_device()}
             size="sm"
-            icon={<Icon aria-hidden="true" />}
+            icon={<DeviceIcon daemonId={selected.daemonId} />}
             items={choices.map(choice => ({ ...choice, label: choiceLabel(choice) }))}
             selectedKey={selected.daemonId}
             onSelectionChange={(key: unknown) => {
@@ -72,13 +70,26 @@ export const MachineHeaderSelect = observer(function MachineHeaderSelect() {
                 }
             }}
         >
-            {item => {
-                const ItemIcon = item.isLocal ? Laptop : Desktop;
-                return <ListBoxItem id={item.daemonId} text={item.label} icon={<ItemIcon aria-hidden="true" />} />;
-            }}
+            {item => (
+                <ListBoxItem id={item.daemonId} text={item.label} icon={<DeviceIcon daemonId={item.daemonId} />} />
+            )}
         </Select>
     );
 });
+
+/** Returns the transport for the machine currently selected in Settings, or `undefined` while a remote machine is still connecting. */
+export function selectedSettingsTransport(root: ReturnType<typeof useRootStore>) {
+    const { selected } = machineSelection(root);
+    const targetId = selected?.daemonId ?? LOCAL_DAEMON_ID;
+    const isRemote = targetId !== LOCAL_DAEMON_ID && selected?.connectionId && selected.machineId;
+
+    if (!isRemote) {
+        return root.cloudOnly ? undefined : root.transport;
+    }
+
+    const peer = root.enrolled.get(targetId);
+    return peer?.phase === 'ready' ? peer.gatedTransport : undefined;
+}
 
 /**
  * Binds `PlaceTransportProvider` to the Settings page's selected device (local or enrolled remote daemon), opening

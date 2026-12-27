@@ -28,6 +28,7 @@ import { FilesService } from './files/service';
 import { FsService } from './fs/service';
 import { GitBranchMerge } from './git/branchMerge';
 import { GitClone } from './git/clone';
+import { isPublicGitHubRepository } from './git/cloneEngine';
 import { GitWrites } from './git/commit';
 import { CreatePullRequests } from './git/createPullRequest';
 import { GitDiscard } from './git/discard';
@@ -40,16 +41,19 @@ import { PullRequests as NativePullRequests } from './git/nativePullRequest';
 import { setPrivateIndexDir } from './git/privateIndex';
 import { PullRequests } from './git/pullRequest';
 import { GitRemote } from './git/remote';
+import { SshKeyService } from './git/sshKey';
 import { treeReadsAfterRest } from './git/state';
 import { GitSwitch } from './git/switch';
 import { WriteEnvironment } from './git/writeEnv';
 import { announceGitHubChanged, announceGitLabChanged } from './github/announce';
+import { GitHubApi } from './github/api';
 import { GitHubAppAuth } from './github/appAuth';
 import { createAppTokenStore } from './github/appWindowsStore';
 import { GitHubConnection } from './github/connection';
 import { GitHubGitTransport } from './github/gitTransport';
 import { GitHubRepositoryModes } from './github/repositoryModes';
 import { GitHubSetupService } from './github/setup';
+import { gitLabCloneAccess } from './gitlab/cloneAccess';
 import { Glab } from './gitlab/glab';
 import { GitLabHosts } from './gitlab/hosts';
 import { GitLabMergeRequests } from './gitlab/mergeRequests';
@@ -64,6 +68,7 @@ import { inheritedEnv } from './process/env';
 import { announceAgentsChanged, announceModelsChanged } from './providers/announce';
 import { TextGeneration } from './providers/generate';
 import { ModelCatalog } from './providers/models';
+import { neutralDir } from './providers/neutralDir';
 import { PullRequestDescriptions } from './providers/prDescription';
 import { ProvidersService } from './providers/service';
 import { type ArchiveRetentionOptions, ArchiveRetentionService } from './retention';
@@ -130,6 +135,7 @@ export interface DaemonOptions {
     github?: GitHubSetupService;
     /** Replaces the user's `glab`; tests use it to put a `glab` of their own in its place. */
     glab?: Glab;
+    sshKey?: SshKeyService;
     /** Replaces the GitHub App connection; tests use it to put a mocked GitHub and a store of their own in the place of the real ones. */
     githubApp?: GitHubAppAuth;
     /** Replaces the environment of the git writes and its search for the signing agent; tests use it to put an `ssh` and a shell of their own in the place of the person's. */
@@ -220,10 +226,16 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // The one GitHub App connection: the only holder of the user's GitHub token, which reaches built-in source control operations through a callback and nothing else.
         const githubApp =
             options.githubApp ?? new GitHubAppAuth({ store: createAppTokenStore(join(config.dataDir, 'github-app')) });
+        const githubApi = new GitHubApi({ tokens: githubApp, timeoutMs: 5_000 });
         // Native Git is the default; App transport requires an explicit repository preference.
         const githubModes = new GitHubRepositoryModes(store.db);
         const gitNetwork = new GitHubGitTransport({
             modes: githubModes,
+            tokens: githubApp,
+            directory: join(config.dataDir, 'github-git'),
+        });
+        const gitAppNetwork = new GitHubGitTransport({
+            modes: { read: () => 'app', write: () => {} },
             tokens: githubApp,
             directory: join(config.dataDir, 'github-git'),
         });
@@ -304,6 +316,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 registry: agents,
                 providers: agents.providerDeclarations(),
                 db: store.db,
+                cwd: neutralDir(config.dataDir),
                 onChanged: id => announceModelsChanged(store, id),
             });
         const providers =
@@ -452,6 +465,15 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 projectsDir: config.projectsDir,
                 environment: gitEnvironment,
                 network: gitNetwork,
+                fallbacks: {
+                    githubApp,
+                    appNetwork: gitAppNetwork,
+                    modes: githubModes,
+                    onModeChanged: () => announceGitHubChanged(store),
+                    findGh: () => nativePullRequests.findGh(),
+                    isPublicGitHubRepository: repo => isPublicGitHubRepository(githubApi, repo),
+                    gitlab: gitLabCloneAccess(glab, gitLabHosts),
+                },
                 reserve: (path, options) => reserveClone(store, path, options),
             }),
             gitBranchMerge: new GitBranchMerge({
@@ -466,6 +488,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             gitPublish,
             github,
             gitlab,
+            sshKey: options.sshKey ?? new SshKeyService(),
             glab,
             gitLabHosts,
             commitMessages: new CommitMessages({ store, agents, providers, generation: textGeneration }),

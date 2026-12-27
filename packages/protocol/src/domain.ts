@@ -1365,6 +1365,96 @@ export function shownRunReason(run: Pick<Run, 'status' | 'awaitingUser' | 'statu
     return shownRunStatus(run) === run.status ? run.statusReason : 'Waiting for you';
 }
 
+/**
+ * Run IDs whose `workPlan` should be included in `ActivitySnapshot`: active runs (`!isTerminalRunStatus`),
+ * orchestrator runs whose chat still has pending coordination or active descendant threads/subagents,
+ * and orchestrator runs with an unread completion or intermediate reply for the actor.
+ */
+export function activeWorkPlanRunIds(
+    chats: readonly {
+        id: string;
+        projectId?: string;
+        orchestratorRunId?: string | null;
+        parentChatId?: string | null;
+        archivedAt?: number | null;
+        workPending?: boolean | number | null;
+        completion?: { id: string; at: number; legacyFinishedAt?: number } | null;
+        intermediateReply?: { id: string; at: number } | null;
+    }[],
+    runs: readonly {
+        id: string;
+        rootRunId: string;
+        parentRunId?: string | null;
+        status: RunStatus;
+        archivedAt?: number | null;
+    }[],
+    readStates?: Readonly<Record<string, { since?: number; seen: Readonly<Record<string, string>> }>>
+): Set<string> {
+    const activeRunIds = new Set<string>();
+    const chatById = new Map<string, (typeof chats)[number]>();
+    const chatByOrchestrator = new Map<string, (typeof chats)[number]>();
+    for (const chat of chats) {
+        chatById.set(chat.id, chat);
+        if (chat.orchestratorRunId) chatByOrchestrator.set(chat.orchestratorRunId, chat);
+    }
+
+    const markWithAncestors = (startChatId: string | undefined, includeSelf: boolean) => {
+        let currentId = includeSelf
+            ? startChatId
+            : startChatId
+              ? (chatById.get(startChatId)?.parentChatId ?? undefined)
+              : undefined;
+        const visited = new Set<string>();
+        while (currentId && !visited.has(currentId)) {
+            visited.add(currentId);
+            const chat = chatById.get(currentId);
+            if (!chat) break;
+            if (chat.archivedAt == null && chat.orchestratorRunId) activeRunIds.add(chat.orchestratorRunId);
+            currentId = chat.parentChatId ?? undefined;
+        }
+    };
+
+    const isUnreadNotice = (
+        projectId: string | undefined,
+        targetKey: string,
+        notice: { id: string; at: number; legacyFinishedAt?: number } | null | undefined
+    ) => {
+        if (!notice || !projectId || !readStates) return false;
+        const state = readStates[projectId];
+        if (!state) return false;
+        const seen = state.seen[targetKey];
+        if (seen === notice.id) return false;
+        if (seen !== undefined) return true;
+        return state.since !== undefined && (notice.legacyFinishedAt ?? notice.at) > state.since;
+    };
+
+    for (const chat of chats) {
+        if (chat.archivedAt != null) continue;
+        if (chat.workPending) markWithAncestors(chat.id, true);
+        if (
+            chat.orchestratorRunId &&
+            (isUnreadNotice(chat.projectId, chat.id, chat.completion) ||
+                isUnreadNotice(chat.projectId, `reply:${chat.id}`, chat.intermediateReply))
+        ) {
+            activeRunIds.add(chat.orchestratorRunId);
+        }
+    }
+
+    for (const run of runs) {
+        if (run.archivedAt != null) continue;
+        if (!isTerminalRunStatus(run.status)) {
+            activeRunIds.add(run.id);
+            if (run.parentRunId != null) {
+                markWithAncestors(chatByOrchestrator.get(run.rootRunId)?.id, true);
+            } else {
+                markWithAncestors(chatByOrchestrator.get(run.id)?.id, false);
+            }
+        }
+    }
+
+    return activeRunIds;
+}
+
 export interface WorkPlanStep {
     /** Optional stable step identifier when a provider or tool supplies one. */
     id?: string;

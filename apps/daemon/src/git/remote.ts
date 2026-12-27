@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 
-import { gitAnswer, gitRead } from '../domain/git';
+import { gitAnswer, gitLine, gitRead } from '../domain/git';
 import { exclusive } from '../domain/workspaces';
 import { CommandError, conflict, invalid, unavailable } from '../errors';
 import { disconnectedTransport, isStandIn } from '../github/gitTransport';
 import { LEFTOVER_GRACE_MS, runProgram } from '../process/run';
+import { prepareSshEnv } from './cloneEngine';
 import { isHookProblem, isHookProgress, printedLines, shownLine, writeLine } from './commit';
 import { isGitHubComRemote, parseRemote, sameGitRepository } from './githubRemote';
 import { rememberFetch } from './lastFetch';
@@ -157,7 +158,8 @@ export function checkGitWrite(
     if (run.code === 0) return;
 
     // A filename in an overwrite error may contain words that look like a signing failure.
-    const overwrite = action === 'merge' ? mergeOverwriteFailure(run.stderr) : undefined;
+    // Pull and update also run `git merge`, so parse overwrite paths regardless of the caller's action label.
+    const overwrite = mergeOverwriteFailure(run.stderr);
     if (overwrite)
         throw conflict(overwrite.message, { hint, overwrittenFiles: overwrite.files } satisfies GitErrorDetails);
 
@@ -938,7 +940,10 @@ export class GitRemote {
         args: string[],
         expectedRepository?: GitHubRepo
     ): Promise<RunResult> {
-        const env = await this.environment.of(place.path);
+        const baseEnv = await this.environment.of(place.path);
+        const env = (await gitLine(place.path, ['config', '--get', 'core.sshCommand']))
+            ? baseEnv
+            : await prepareSshEnv(baseEnv);
         if (expectedRepository) await this.#checkPushRepository(place, env, expectedRepository);
         let upstream: string | undefined;
 

@@ -9,9 +9,10 @@ export function BrowserDataSettings() {
     if (!canClearBrowsingData()) return null;
 
     return (
-        <SettingsLayout.Section title={m.desktop_connections_browsing_data()}>
+        <SettingsLayout.Section title={m.desktop_connections_browsing_data()} searchId="browser.data">
             <SettingsLayout.Card>
                 <SettingsLayout.Row
+                    searchId="browser.clear-data"
                     title={m.desktop_connections_clear_browsing_data()}
                     description={m.desktop_connections_delete_the_cookies_site_data_and_cached_files_of_the_browser()}
                 >

@@ -71,7 +71,7 @@
 }
 
 .actionControls {
-    gap: var(--spacing-xs);
+    gap: var(--spacing-xxs);
 }
 
 .rowAction {
@@ -119,11 +119,12 @@
     pointer-events: auto;
 }
 
-.archiveStatus > [data-tone] {
+.archiveStatus > [data-tone]:not([data-work-progress]) {
     width: var(--spacing-6);
     height: var(--spacing-6);
 }
 
+.archiveStatus:has([data-work-progress]),
 .pullRequests[data-comparison-ahead] {
     width: auto;
     min-width: var(--spacing-24);
@@ -147,7 +148,7 @@
     }
 
     & .chatActions:has(.archiveStatus, .pullRequests) .rowAction:not(.archiveAction) {
-        inset-inline-end: calc(100% + var(--spacing-24) + 2 * var(--spacing-xs));
+        inset-inline-end: calc(100% + var(--spacing-24) + var(--spacing-xs) + var(--spacing-xxs));
     }
 }
 
@@ -238,6 +239,11 @@
 
 .chatRow:has(.archiveStatus) {
     padding-inline-end: calc((var(--clowdy-listbox-item-height) - var(--spacing-24)) / 2);
+}
+
+.chatRow:has(.archiveStatus [data-work-progress]) {
+    --clowdy-listbox-item-end-inset: calc((var(--clowdy-listbox-item-height) - var(--spacing-18)) / 2);
+    padding-inline-end: var(--clowdy-listbox-item-end-inset);
 }
 
 /*

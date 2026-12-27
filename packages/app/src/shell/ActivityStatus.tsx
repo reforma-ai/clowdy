@@ -19,8 +19,9 @@ import { use, useState } from 'react';
 import { AgentMark } from '../features/agents/AgentMark';
 import { ActivityIndicator } from '../shared/ActivityIndicator';
 import { ProjectIcon } from '../shared/ProjectIcon';
-import { RUN_STATUS_VIEW } from '../shared/runStatus';
+import { RUN_STATUS_VIEW, type StatusTone } from '../shared/runStatus';
 import { StatusDot } from '../shared/StatusDot';
+import { WorkProgressPill, WorkProgressTooltip, workPlanProgress, workProgressLabel } from '../shared/WorkProgressPill';
 import { useRootStore } from '../stores';
 import styles from './ActivityStatus.module.css';
 import { activitySummary } from './activitySummary';
@@ -30,23 +31,35 @@ import type { ActivityEntry, ActivityStore } from '../stores/ActivityStore';
 function rowStatus(entry: ActivityEntry, activity: ActivityStore) {
     const run = activity.runs.get(entry.id);
     const status = run && shownRunStatus(run);
-    if (status === 'failed' || status === 'blocked' || status === 'queued')
-        return { label: RUN_STATUS_VIEW[status].label, tone: RUN_STATUS_VIEW[status].tone, ring: false };
-    if (entry.attention || (entry.kind === 'chat' && entry.askingInside))
-        return { label: m.desktop_settings_activity_waiting(), tone: 'accent' as const, ring: false };
-    if (entry.unread && entry.intermediateReply)
-        return { label: m.desktop_settings_activity_unread_reply(), tone: 'warning' as const, ring: false };
-    if (entry.context || (entry.kind === 'chat' && entry.workingInside && status !== 'running'))
-        return { label: m.desktop_settings_activity_agents_inside(), tone: 'success' as const, ring: true };
-    if (entry.unread)
+    const plan = entry.kind === 'chat' ? run?.workPlan : undefined;
+    const progress = workPlanProgress(plan);
+    const finish = (baseLabel: string, tone: StatusTone, options: { ring?: boolean; live?: boolean } = {}) => {
+        const preferCurrentStep = tone === 'success' && !options.ring;
         return {
-            label: entry.intermediateReply
+            label: progress ? workProgressLabel(baseLabel, progress, preferCurrentStep) : baseLabel,
+            tone,
+            ring: options.ring ?? false,
+            live: options.live ?? false,
+            progress,
+            plan: progress ? plan : undefined,
+        };
+    };
+
+    if (status === 'failed' || status === 'blocked' || status === 'queued')
+        return finish(RUN_STATUS_VIEW[status].label, RUN_STATUS_VIEW[status].tone);
+    if (entry.attention || status === 'waiting_user' || (entry.kind === 'chat' && entry.askingInside))
+        return finish(m.desktop_settings_activity_waiting(), 'accent');
+    if (entry.unread && entry.intermediateReply) return finish(m.desktop_settings_activity_unread_reply(), 'warning');
+    if (entry.context || (entry.kind === 'chat' && entry.workingInside && status !== 'running'))
+        return finish(m.desktop_settings_activity_agents_inside(), 'success', { ring: true });
+    if (entry.unread)
+        return finish(
+            entry.intermediateReply
                 ? m.desktop_settings_activity_unread_reply()
                 : m.desktop_settings_activity_unread_completion(),
-            tone: 'warning' as const,
-            ring: false,
-        };
-    return { label: m.desktop_settings_activity_working(), tone: 'success' as const, ring: false };
+            'warning'
+        );
+    return finish(m.desktop_settings_activity_working(), 'success', { live: status === 'running' });
 }
 
 /** Shared activity menu sections and rows used by both the header badge popover and the native tray/notch popover. */
@@ -160,14 +173,31 @@ export function ActivityMenuBody({ onSelect }: { onSelect: () => void }) {
                                                         />
                                                     </RowControls>
                                                 )}
-                                                {!entry.draftOnly && (
-                                                    <span role="img" aria-label={status.label}>
-                                                        <StatusDot
-                                                            tone={status.tone}
-                                                            className={status.ring ? styles.ring : styles.rowDot}
-                                                        />
-                                                    </span>
-                                                )}
+                                                {!entry.draftOnly &&
+                                                    (status.progress ? (
+                                                        <WorkProgressTooltip
+                                                            label={status.label}
+                                                            plan={status.plan}
+                                                            placement="left"
+                                                        >
+                                                            <span role="img" aria-label={status.label} tabIndex={-1}>
+                                                                <WorkProgressPill
+                                                                    completed={status.progress.completed}
+                                                                    total={status.progress.total}
+                                                                    tone={status.tone}
+                                                                    live={status.live}
+                                                                    ring={status.ring}
+                                                                />
+                                                            </span>
+                                                        </WorkProgressTooltip>
+                                                    ) : (
+                                                        <span role="img" aria-label={status.label}>
+                                                            <StatusDot
+                                                                tone={status.tone}
+                                                                className={status.ring ? styles.ring : styles.rowDot}
+                                                            />
+                                                        </span>
+                                                    ))}
                                             </span>
                                         }
                                         onAction={() => {

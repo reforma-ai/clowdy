@@ -7,13 +7,14 @@ import { conflict, invalid, unavailable } from '../errors';
 import { isJunk } from '../fs/junk';
 import { isBelow } from '../fs/paths';
 import { disconnectedTransport } from '../github/gitTransport';
+import { type CloneFallbackOptions, CloneOutput, type CloneStep, cloneWithFallbacks } from './cloneEngine';
 import { cloneThrough } from './cloneThrough';
-import { printedLines } from './commit';
-import { checkGitWrite, runGitWrite } from './remote';
 import { WriteEnvironment } from './writeEnv';
 
 import type { GitCloneRequest, GitCloneTarget } from '@clowdy/protocol';
 import type { GitNetwork } from '../github/gitTransport';
+
+export { CloneOutput, type CloneStep };
 
 /** A clone of a large repository over a slow line takes a while; past this a clone that is still going is a hung one, and it is stopped and cleaned up. */
 export const CLONE_TIMEOUT_MS = 30 * 60_000;
@@ -36,18 +37,6 @@ const SCHEME_URL = /^[a-z][a-z0-9+.-]*:\/\//i;
 
 /** `[user@]host:path`: the short form of ssh. A single letter before the colon is a drive of Windows, and `x::y` is a remote helper (`ext::` runs a command), which is never taken. */
 const SHORT_SSH = /^(?:[^@/\s]+@)?[^/:\s@]{2,}:(?!:)/;
-
-/** What `git clone` prints that is not progress: the line it opens with, which names the folder. */
-const CLONING_INTO = /^Cloning into /;
-
-/** `Receiving objects:  45% (45/100), 1.2 MiB | 2.0 MiB/s`, and the same after `remote: `: a phase with its percent. */
-const PERCENT_STEP = /^(?:remote:\s*)?(\p{L}[\p{L} ]*?):\s+(\d{1,3})%/u;
-
-/** `Enumerating objects: 1234, done.`: a phase that counts and has no percent. */
-const COUNT_STEP = /^(?:remote:\s*)?(\p{L}[\p{L} ]*?):\s+\d+(?:,\s.*)?$/u;
-
-/** The words git starts a line of its own with, which a number after them does not make a phase. */
-const NOT_A_PHASE = /^(?:fatal|error|warning|hint|remote)$/i;
 
 /** What is wrong with an address that cannot be cloned from, in words for the person; nothing when it can. The address itself is never part of the words. */
 function addressProblem(address: string): string | undefined {
@@ -116,83 +105,6 @@ function refusal(path: string, found: Look): string | undefined {
             return `Can't read ${path}`;
         default:
             return undefined;
-    }
-}
-
-/** A step of git's progress: the phase in its own words, and how far it is when it says. */
-export interface CloneStep {
-    label: string;
-    percent?: number;
-    /** Where the files that were in the folder went (`moveAside`). */
-    movedTo?: string;
-}
-
-/**
- * What `git clone --progress` prints on its error stream, read as it arrives. Progress is a line ended by a carriage return (git rewrites it in place), so the stream is cut at `\r`
- * and `\n`; a line that is a phase (`Receiving objects:  45% (...)`, with or without the `remote: ` before it) becomes a step, and every other line is kept for the failure's words.
- * Steps are few: one is dropped when it repeats the last, and a phase that is not finished is not sent again within `STEP_INTERVAL_MS`.
- */
-export class CloneOutput {
-    readonly #now: () => number;
-    readonly #kept: string[] = [];
-    #pending = '';
-    #last: (CloneStep & { at: number }) | undefined;
-
-    constructor(now: () => number = Date.now) {
-        this.#now = now;
-    }
-
-    /** The steps in a piece of the stream, in order. */
-    feed(text: string): CloneStep[] {
-        const parts = (this.#pending + text).split(/[\r\n]/);
-
-        this.#pending = parts.pop() ?? '';
-
-        return parts.flatMap(line => this.#read(line));
-    }
-
-    /** What git printed besides its progress, one line to each, once the stream has ended. */
-    finish(): string[] {
-        const rest = this.#pending;
-
-        this.#pending = '';
-        this.#read(rest);
-
-        return this.#kept;
-    }
-
-    #read(raw: string): CloneStep[] {
-        const lines = printedLines(raw);
-        const line = lines[0];
-
-        if (line === undefined) return [];
-
-        const found = PERCENT_STEP.exec(line);
-
-        if (found) return this.#step({ label: found[1] as string, percent: Math.min(Number(found[2]), 100) });
-
-        const counted = COUNT_STEP.exec(line);
-
-        if (counted && !NOT_A_PHASE.test(counted[1] as string)) return this.#step({ label: counted[1] as string });
-
-        if (!CLONING_INTO.test(line) && this.#kept.length < MAX_KEPT_LINES) this.#kept.push(line);
-
-        return [];
-    }
-
-    #step(step: CloneStep): CloneStep[] {
-        const at = this.#now();
-        const last = this.#last;
-        const sameLabel = last?.label === step.label;
-
-        // A phase with no percent is told once; one with a percent is told when it moves, not faster than the window can use, and always at its end.
-        if (sameLabel && (last.percent === step.percent || step.percent === undefined)) return [];
-
-        if (sameLabel && step.percent !== 100 && at - last.at < STEP_INTERVAL_MS) return [];
-
-        this.#last = { ...step, at };
-
-        return [step];
     }
 }
 
@@ -277,41 +189,6 @@ function putBack(aside: string, path: string): void {
     throw conflict(`The clone didn't finish, and the files of ${path} are in ${aside}`);
 }
 
-/**
- * What an address carries that must not be shown: the credential of `scheme://user:token@host/...`, as written and as it is percent-decoded, which ssh and git print in their own forms (`user:token@host: Permission
- * denied`). Nothing for the short ssh form and a path, which carry none.
- */
-function credentialsOf(address: string): string[] {
-    const authority = SCHEME_URL.test(address) ? address.replace(SCHEME_URL, '').split('/')[0] : undefined;
-    const at = authority?.lastIndexOf('@') ?? -1;
-
-    if (authority === undefined || at < 0) return [];
-
-    const userinfo = authority.slice(0, at);
-    const decode = (text: string) => {
-        try {
-            return decodeURIComponent(text);
-        } catch {
-            return text;
-        }
-    };
-    const password = userinfo.includes(':') ? userinfo.slice(userinfo.indexOf(':') + 1) : '';
-
-    return [...new Set([userinfo, decode(userinfo), password, decode(password)])].filter(text => text !== '');
-}
-
-/** A line of git's without the credential of the address it was run with, wherever it is and in whatever form. */
-function withoutCredentials(line: string, credentials: string[]): string {
-    let shown = line;
-
-    // The whole `user:token@` first, then what is left of a part of it that is on its own: short ones (a one-letter password) would take letters out of the words around them, so they are left.
-    for (const secret of credentials) shown = shown.split(`${secret}@`).join('');
-
-    for (const secret of credentials) if (secret.length >= 4) shown = shown.split(secret).join('…');
-
-    return shown;
-}
-
 export interface GitCloneOptions {
     /** Where a clone goes when the person chose no folder: the folder of a project that has none. */
     projectsDir: string;
@@ -321,6 +198,8 @@ export interface GitCloneOptions {
     reserve?: (path: string, options: { movesAside: boolean }) => () => void;
     /** The transport of the clone: a GitHub.com address clones with the GitHub App's access to that repository only. */
     network?: GitNetwork;
+    /** Optional fallback chain (connected GitHub App, signed-in gh or glab CLI, public HTTPS). */
+    fallbacks?: CloneFallbackOptions;
 }
 
 /**
@@ -336,6 +215,7 @@ export interface GitCloneOptions {
  */
 export class GitClone {
     readonly environment: WriteEnvironment;
+    readonly fallbacks: CloneFallbackOptions | undefined;
     readonly #projectsDir: string;
     readonly #timeoutMs: number;
     readonly #network: GitNetwork;
@@ -350,12 +230,14 @@ export class GitClone {
         environment = new WriteEnvironment(),
         timeoutMs = CLONE_TIMEOUT_MS,
         network = disconnectedTransport(),
+        fallbacks,
         reserve = () => () => undefined,
     }: GitCloneOptions) {
         this.#projectsDir = projectsDir;
         this.environment = environment;
         this.#timeoutMs = timeoutMs;
         this.#network = network;
+        this.fallbacks = fallbacks;
         this.#reserve = reserve;
     }
 
@@ -472,72 +354,22 @@ export class GitClone {
             made = makeFolders(path);
 
             await cloneThrough(path, async temporary => {
-                const output = new CloneOutput();
                 const stopped = AbortSignal.any([signal, this.#stopper.signal]);
-                const environment = await this.environment.of(tmpdir(), address);
-                let cloned = address;
-                const run = await this.#network.run(
-                    { cwd: tmpdir(), address },
-                    'read',
-                    environment,
-                    (config, env, remote) => {
-                        // A GitHub.com address is cloned from the verified HTTPS address the transport gives; `origin` is set back to the person's after.
-                        cloned = remote;
-                        return runGitWrite(
-                            tmpdir(),
-                            [
-                                '-c',
-                                'protocol.ext.allow=never',
-                                ...config,
-                                'clone',
-                                '--progress',
-                                '--no-recurse-submodules',
-                                '--',
-                                remote,
-                                temporary,
-                            ],
-                            env,
-                            stopped,
-                            this.#timeoutMs,
-                            {
-                                untilGone: true,
-                                onStderr: text => {
-                                    for (const step of output.feed(text)) progress(step);
-                                },
-                            }
-                        );
-                    }
-                );
-                const lines = output.finish();
+                await cloneWithFallbacks({
+                    address,
+                    cwd: tmpdir(),
+                    destination: temporary,
+                    environment: this.environment,
+                    network: this.#network,
+                    timeoutMs: this.#timeoutMs,
+                    signal: stopped,
+                    onProgress: progress,
+                    visiblePath: path,
+                    fallbacks: this.fallbacks,
+                });
 
                 if (this.#stopper.signal.aborted) throw unavailable('The daemon is stopping');
-
                 if (signal.aborted) throw unavailable('The clone was cancelled');
-
-                if (run.code !== 0 || run.error !== undefined) {
-                    const credentials = credentialsOf(address);
-                    const shown = lines.map(line => withoutCredentials(line, credentials).split(temporary).join(path));
-
-                    checkGitWrite(
-                        { ...run, stderr: shown.join('\n'), stdout: '' },
-                        this.environment,
-                        'clone',
-                        'clone the repository'
-                    );
-
-                    throw conflict('git could not clone the repository');
-                }
-
-                if (cloned !== address) {
-                    const restored = await runGitWrite(
-                        temporary,
-                        ['config', '--local', '--replace-all', '--', 'remote.origin.url', address],
-                        environment,
-                        stopped,
-                        this.#timeoutMs
-                    );
-                    checkGitWrite(restored, this.environment, 'clone', 'set the address of origin');
-                }
             });
 
             const real = realpathSync(path);

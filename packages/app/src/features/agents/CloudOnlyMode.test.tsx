@@ -415,6 +415,7 @@ describe('cloudOnly workspace UI', () => {
             btn.textContent?.includes(m.web_try_again())
         );
         expect(retryBtn).toBeDefined();
+        expect(buttonNamed(container, m.desktop_settings_edit_space_folders_action())).toBeDefined();
         await act(async () => {
             retryBtn!.click();
             await Promise.resolve();
@@ -1544,7 +1545,7 @@ describe('cloudOnly workspace UI', () => {
         });
 
         const onlineHeader = container.querySelector('[data-device-header="enrolled:cloud:mach_online"]');
-        expect(onlineHeader?.getAttribute('data-device-platform')).toBe('linux');
+        expect(onlineHeader?.querySelector('svg')?.getAttribute('viewBox')).toBe('80 32 352 416');
         expect(onlineHeader?.querySelector('[data-status]')).toBeNull();
         expect(container.querySelector('[data-device-header="enrolled:cloud:mach_offline_mac"]')).toBeNull();
     });

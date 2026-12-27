@@ -132,6 +132,7 @@ const BrowserOptions = observer(function BrowserOptions() {
             <BrowserDownloadsSettings />
             <BrowserDataSettings />
             <SettingsLayout.Section
+                searchId="browser.import-data"
                 title={m.desktop_connections_import_browser_data()}
                 description={m.desktop_connections_browser_import_notice()}
             >

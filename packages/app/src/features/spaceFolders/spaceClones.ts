@@ -4,13 +4,15 @@ import { makeAutoObservable, observable, runInAction } from 'mobx';
 
 import { type CloneFailure, CloneJob } from '../../shell/cloneJob';
 import { showGitFailure } from '../changes/GitFailureDialog';
-import { gitHubAccessDetails } from '../changes/GitHubAccessActions';
+import { openGitSetupModal } from '../changes/GitSetupModal';
 import { gitFactsOf } from '../changes/gitFacts';
 import { projectsInfoOf } from '../openWith/projectsInfoStore';
 import { refreshFolderGit } from '../openWith/useFolderGit';
+import { presentCloneError } from './cloneErrorCopy';
 
 import type { FolderId, ProjectId } from '@clowdy/protocol';
 import type { Transport } from '../../daemon/transport';
+import type { RootStore } from '../../stores/RootStore';
 
 /** A folder of a Space with its place on a device, whose repository is not in it yet. */
 export interface FolderClone {
@@ -22,6 +24,9 @@ export interface FolderClone {
     path: string;
     /** Other files are in the folder: they go to a folder beside it first. */
     moveAside?: boolean;
+    /** Owning store and device label, used to open the in-flow Git setup modal when cloning needs credentials. */
+    root?: RootStore | null;
+    deviceName?: string;
 }
 
 /** A clone that waits for its turn has no job yet. */
@@ -195,14 +200,25 @@ export class SpaceClones {
                           : undefined,
                 });
             for (const { item, failure } of failed) {
-                if (items.length === 1 && gitHubAccessDetails(failure.details))
+                const presented = presentCloneError(failure);
+                if (items.length === 1 && presented.setupProblem) {
+                    openGitSetupModal({
+                        root: item.root,
+                        transport: item.transport,
+                        deviceName: item.deviceName,
+                        failure,
+                        url: item.url,
+                        onRetry: () => void this.clone(item),
+                    });
+                } else if (items.length === 1 && presented.githubAccess) {
                     showGitFailure(m.desktop_settings_clone_failed(), failure, undefined, item.transport);
-                else
+                } else {
                     toast.error({
                         title: m.desktop_space_folders_clone_failed({ name: item.name }),
-                        message: [failure.message, failure.hint].filter(Boolean).join('. '),
+                        message: presented.message,
                         timeout: 10_000,
                     });
+                }
             }
         });
     }

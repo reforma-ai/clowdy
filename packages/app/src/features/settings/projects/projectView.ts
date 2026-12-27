@@ -1,5 +1,5 @@
 import * as m from '@clowdy/i18n/messages';
-import { folderNames } from '@clowdy/protocol';
+import { AZURE_DEVOPS, BITBUCKET_ORG, CODEBERG_ORG, folderNames, siteWebAddress } from '@clowdy/protocol';
 
 import type {
     FolderSettings,
@@ -18,7 +18,8 @@ export interface RemoteLink {
 }
 
 /** `host/owner/repo` on the web, for a host that has a dot in its name (a bare host name is more likely to be a machine than a site). */
-function webAddress(host: string, path: string): RemoteLink | undefined {
+function webAddress(givenHost: string, givenPath: string): RemoteLink | undefined {
+    const { host, path } = siteWebAddress(givenHost, givenPath.replace(/\.git$/, ''));
     const repository = path.replace(/^\/+|\/+$/g, '').replace(/\.git$/, '');
 
     if (!host.includes('.') || !repository || /\s/.test(repository)) return undefined;
@@ -29,8 +30,9 @@ function webAddress(host: string, path: string): RemoteLink | undefined {
 const SITES: Record<string, string> = {
     'github.com': 'GitHub',
     'gitlab.com': 'GitLab',
-    'bitbucket.org': 'Bitbucket',
-    'codeberg.org': 'Codeberg',
+    [BITBUCKET_ORG]: 'Bitbucket',
+    [CODEBERG_ORG]: 'Codeberg',
+    [AZURE_DEVOPS]: 'Azure DevOps',
 };
 
 /** The site a repository link opens, for its button: `GitHub` for github.com, the host itself for a site Clowdy has no name for. */
@@ -134,25 +136,6 @@ export function holdingMarks(info: Pick<ProjectInfo, 'chats' | 'tasks'> | undefi
         ...(info.chats > 0 ? [m.desktop_settings_project_chat_count({ count: info.chats })] : []),
         ...(info.tasks > 0 ? [m.desktop_settings_project_task_count({ count: info.tasks })] : []),
     ];
-}
-
-/** What a project holds, for the line under the title of its page. */
-export function holdingsLine(info: Pick<ProjectInfo, 'chats' | 'tasks'> | undefined): string | undefined {
-    if (!info) return undefined;
-    if (info.chats === 0 && info.tasks === 0) return m.desktop_settings_project_no_items();
-
-    return m.desktop_settings_project_holdings({
-        chats: m.desktop_settings_project_chat_count({ count: info.chats }),
-        tasks: m.desktop_settings_project_task_count({ count: info.tasks }),
-    });
-}
-
-/** The line under the title of a project's page: what the personal space is, or what any other project holds. */
-export function projectNote(
-    project: Pick<Project, 'personal'>,
-    info: Pick<ProjectInfo, 'chats' | 'tasks'> | undefined
-): string | undefined {
-    return project.personal ? m.desktop_settings_project_personal_note() : holdingsLine(info);
 }
 
 /** What the Workspace dialog of a folder edits, as the text of its three fields. */

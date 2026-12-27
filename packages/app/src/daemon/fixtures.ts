@@ -12,6 +12,7 @@ import { FIXTURE_FORGE_SCRIPTS, FIXTURE_GITLAB_SCRIPTS, FIXTURE_GITLAB_SELF_HOST
 import { FIXTURE_GITHUB_SCRIPTS, FIXTURE_PUBLISH_SCRIPTS } from './fixtureGitPublish';
 import { FIXTURE_REMOTE_SCRIPTS } from './fixtureGitRemote';
 import { fixtureServersOptions } from './fixtureServers';
+import { FIXTURE_SSH_KEY_SCRIPTS } from './fixtureSshKey';
 import { FixtureTransport } from './fixtureTransport';
 
 import type { FixturePullRequestScript } from './fixtureData';
@@ -28,6 +29,7 @@ import type {
     FixtureMessageScript,
 } from './fixtureGitWrites';
 import type { FixtureServersOptions } from './fixtureServers';
+import type { FixtureSshKeyScript } from './fixtureSshKey';
 
 /*
  * The fixture daemon as the page's address asks for it. Only the dev server and the tests load this module (`createTransport` imports it on demand in
@@ -49,6 +51,7 @@ export interface FixtureOptions {
     github?: Exclude<FixtureGitHubScript, 'ready'>;
     gitlab?: Exclude<FixtureGitLabScript, 'ready'>;
     forge?: FixtureForgeScript;
+    sshKey?: FixtureSshKeyScript;
     install?: FixtureGitHubInstallScript;
     signin?: FixtureGitHubSignInScript;
     remote?: FixtureRemoteScript;
@@ -78,7 +81,7 @@ const oneOf = <T extends string>(value: string | null, words: readonly T[]): T |
 /**
  * The fixtures the page's address asks for with `?fixtures` (`?fixtures=static` leaves out the timed events, `&worktree` adds the chat that works in a dirty worktree, `?chat=c-9`, whose changes
  * the side panel's Changes tab shows; `&browser` adds `?chat=c-13`, whose finished turn drove the browser (the cards of the sites it opened and the rows of its calls); `&commit=signing|hook|slow` and `&message=failed|slow` say how a commit and a request for its message end there, which the screenshots of the commit
- * box use; `&discard=slow|refused|hook` says how a discard of a file's changes ends (it takes a while, git refuses the file, a post-checkout hook fails after the file is back); `&init=slow|failed` says how Create repository ends in a folder that is none (it takes a while, or the first commit fails); `&publish=slow|failed|taken` says how Publish Repository ends for a repository with no `origin` (`&remote=no_origin`): it takes a while, it makes the repository and then fails to push the branch (so `origin` is set and the sync button offers Publish branch), or the folder's own name is already a repository of the account; `&github=slow|no_gh|not_signed_in|failed|no_git|none|no_installer` says what the machine has, which the dialog's read of the GitHub account and Settings > Source control > GitHub both show: the read takes a while, `gh` is not installed, it has no login for github.com, the read cannot be asked, `git` is not installed, neither is, or `gh` is not installed and the machine has no installer for it (the guide); `&gitlab=slow|no_glab|not_signed_in|failed|no_installer` says the same of the GitLab CLI, which Settings > Source control > GitLab, the Changes tab's GitLab card and the Publish dialog's GitLab destinations show (without it `glab` is signed in on GitLab.com and on the self-managed `gitlab.acme.dev`); `&forge=gitlab|gitlab_self` puts every fixture repository's `origin` on GitLab.com or on `gitlab.acme.dev`, so what `&pr=` scripts is a merge request (`!128`, Generate MR, Create MR on GitLab); `&install=running|failed` and `&signin=running|failed` say how an install of `git`, `gh` or `glab` from those blocks and its sign-in end (they never end, or they fail; they go through without it); `&remote=slow|behind|ahead|level|never|diverged|rejected|signing|offline|renamed|no_origin|detached|unborn` says how a fetch, a pull and a push end and where the branch stands against its upstream
+ * box use; `&discard=slow|refused|hook` says how a discard of a file's changes ends (it takes a while, git refuses the file, a post-checkout hook fails after the file is back); `&init=slow|failed` says how Create repository ends in a folder that is none (it takes a while, or the first commit fails); `&publish=slow|failed|taken` says how Publish Repository ends for a repository with no `origin` (`&remote=no_origin`): it takes a while, it makes the repository and then fails to push the branch (so `origin` is set and the sync button offers Publish branch), or the folder's own name is already a repository of the account; `&github=slow|no_gh|not_signed_in|failed|no_git|none|no_installer` says what the machine has, which the dialog's read of the GitHub account and Settings > Source control > GitHub both show: the read takes a while, `gh` is not installed, it has no login for github.com, the read cannot be asked, `git` is not installed, neither is, or `gh` is not installed and the machine has no installer for it (the guide); `&gitlab=slow|no_glab|not_signed_in|failed|no_installer` says the same of the GitLab CLI, which Settings > Source control > GitLab, the Changes tab's GitLab card and the Publish dialog's GitLab destinations show (without it `glab` is signed in on GitLab.com and on the self-managed `gitlab.acme.dev`); `&forge=gitlab|gitlab_self` puts every fixture repository's `origin` on GitLab.com or on `gitlab.acme.dev`, so what `&pr=` scripts is a merge request (`!128`, Generate MR, Create MR on GitLab); `&forge=bitbucket` puts them on Bitbucket, whose pull requests start in the browser, and `&sshkey=ready|locked|no_ssh|old` says what the machine's SSH key is (none without it); `&install=running|failed` and `&signin=running|failed` say how an install of `git`, `gh` or `glab` from those blocks and its sign-in end (they never end, or they fail; they go through without it); `&remote=slow|behind|ahead|level|never|diverged|rejected|signing|offline|renamed|no_origin|detached|unborn` says how a fetch, a pull and a push end and where the branch stands against its upstream
  * and when the repository last fetched (the sync button's states), `&pr=none|open|draft|merged|closed|no_gh|not_signed_in|no_remote|unavailable` what GitHub says of the worktree's branch (`open` by default,
  * `none` is the one that offers Create PR), `&clean` leaves the worktree with nothing uncommitted (hiding the commit form), and `&base` puts the worktree on `main`, the branch the work is compared with; `&branches=remote,held,dirty,refused,slow,warned,merged,idle`, any of the
  * words joined by commas, says what the folder's branches and a switch from the Changes sidebar's branch button, or from the new chat's pill, are like: branches only origin has, branches that worktrees hold, a checkout with
@@ -96,6 +99,7 @@ export function fixtureOptions(search: string): FixtureOptions {
     const publish = oneOf(params.get('publish'), FIXTURE_PUBLISH_SCRIPTS);
     const github = oneOf(params.get('github'), FIXTURE_GITHUB_SCRIPTS);
     const gitlab = oneOf(params.get('gitlab'), FIXTURE_GITLAB_SCRIPTS);
+    const sshKey = oneOf(params.get('sshkey'), FIXTURE_SSH_KEY_SCRIPTS);
     const forge = oneOf(params.get('forge'), FIXTURE_FORGE_SCRIPTS);
     const install = oneOf(params.get('install'), FIXTURE_GITHUB_INSTALL_SCRIPTS);
     const signin = oneOf(params.get('signin'), FIXTURE_GITHUB_SIGNIN_SCRIPTS);
@@ -121,6 +125,7 @@ export function fixtureOptions(search: string): FixtureOptions {
         ...(github && { github }),
         ...(gitlab && { gitlab }),
         ...(forge && { forge }),
+        ...(sshKey && { sshKey }),
         ...(install && { install }),
         ...(signin && { signin }),
         ...(remote && { remote }),
@@ -143,6 +148,7 @@ export function createFixtureTransport(options: FixtureOptions): FixtureTranspor
         github,
         gitlab,
         forge,
+        sshKey,
         install,
         signin,
         remote,
@@ -163,9 +169,9 @@ export function createFixtureTransport(options: FixtureOptions): FixtureTranspor
     // The worktree's branch is the branch the work is compared with, which is where a commit goes straight to the base.
     if (base) for (const chat of data.chats) if (chat.workspace) chat.workspace.branch = 'main';
 
-    // Every repository on GitLab instead of GitHub, for the merge request states to be looked at.
+    // Every repository on another site instead of GitHub, for the merge request states to be looked at.
     if (forge) {
-        const host = forge === 'gitlab' ? 'gitlab.com' : FIXTURE_GITLAB_SELF_HOST;
+        const host = { gitlab: 'gitlab.com', gitlab_self: FIXTURE_GITLAB_SELF_HOST, bitbucket: 'bitbucket.org' }[forge];
 
         for (const git of Object.values(data.git))
             if (git.remoteUrl) git.remoteUrl = git.remoteUrl.replace('github.com', host);
@@ -182,6 +188,7 @@ export function createFixtureTransport(options: FixtureOptions): FixtureTranspor
         clone,
         gitHub: { install, signin },
         ...(gitlab && { gitLab: gitlab }),
+        ...(sshKey && { sshKey }),
         servers,
     });
 }

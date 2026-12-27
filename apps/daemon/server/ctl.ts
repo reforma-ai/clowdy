@@ -368,13 +368,11 @@ export async function main(argv: string[]): Promise<number> {
             return 0;
         }
         case 'unit': {
-            const [home, serverDir, envFile, dataDir, ...writablePaths] = args;
+            const [home, serverDir, envFile] = args;
 
             if (!home || !serverDir || !envFile) break;
 
-            process.stdout.write(
-                renderUnit({ home, serverDir, envFile, dataDir, writablePaths: writablePaths.filter(Boolean) })
-            );
+            process.stdout.write(renderUnit({ home, serverDir, envFile }));
 
             return 0;
         }

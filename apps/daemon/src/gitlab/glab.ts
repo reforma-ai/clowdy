@@ -27,8 +27,21 @@ const API_MAX_CHARS = 2 * 1024 * 1024;
  * What `glab` never inherits. A token in the environment takes precedence over every stored login, so `glab` would send it to whatever host it is asked about; the host variables
  * redirect it; CI variables change where it keeps a login; `GLAB_DEBUG_HTTP` prints requests with their headers. Without them `glab` uses only the login it stored for the host.
  */
-export const GLAB_NEVER_INHERITED =
-    /^(?:GITLAB_TOKEN|GITLAB_ACCESS_TOKEN|OAUTH_TOKEN|CI_JOB_TOKEN|GITLAB_HOST|GITLAB_URI|GITLAB_URL|GL_HOST|GLAB_ENABLE_CI_AUTOLOGIN|GLAB_DEBUG_HTTP|CI|GITLAB_CI)$/i;
+export const GLAB_NEVER_INHERITED_NAMES = [
+    'GITLAB_TOKEN',
+    'GITLAB_ACCESS_TOKEN',
+    'OAUTH_TOKEN',
+    'CI_JOB_TOKEN',
+    'GITLAB_HOST',
+    'GITLAB_URI',
+    'GITLAB_URL',
+    'GL_HOST',
+    'GLAB_ENABLE_CI_AUTOLOGIN',
+    'GLAB_DEBUG_HTTP',
+    'CI',
+    'GITLAB_CI',
+] as const;
+export const GLAB_NEVER_INHERITED = new RegExp(`^(?:${GLAB_NEVER_INHERITED_NAMES.join('|')})$`, 'i');
 
 /**
  * The environment every `glab` run gets: the user's programs' own, without `GLAB_NEVER_INHERITED`, with no colour, no update check, no question asked, and no usage event (`glab`

@@ -42,8 +42,10 @@
     white-space: nowrap;
 }
 
-/* Keep a heading action's focus ring visible. */
-.summary:has(button, [tabindex]) {
+/* Keep a heading action's focus ring or progress pill border visible. */
+.summary:has(button, [tabindex], [data-work-progress]) {
+    display: inline-flex;
+    flex-shrink: 0;
     overflow: visible;
 }
 

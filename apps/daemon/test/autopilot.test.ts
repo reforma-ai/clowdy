@@ -773,7 +773,10 @@ describe('granular Autopilot policies', () => {
         expect(offPrompt).toContain('one-time action');
         expect(offPrompt).toContain('Code review disabled');
         expect(offPrompt).toContain('Visual review disabled');
-        expect(offPrompt).toContain('if the user explicitly asks you to inspect the UI, app, or a URL, do so');
+        expect(offPrompt).toContain('recommended to skip autonomous browser or live-app UI review');
+        expect(offPrompt).toContain(
+            'still allowed if genuinely needed or when the user asks you to inspect a UI, app, or URL'
+        );
         expect(offPrompt).not.toContain('asks you to open a URL');
 
         const offWithCustomLocalDelivery = systemPrompt(
@@ -853,7 +856,7 @@ describe('granular Autopilot policies', () => {
             defaultAutopilotPolicy('safe')
         );
         expect(childVisualDisabledPrompt).toContain(
-            'Parent visual review is disabled: do not autonomously open the browser, external sites, or the live app for UI review unless your brief explicitly asks you to inspect the UI, app, or a URL.'
+            'Parent visual review is disabled: recommended to skip autonomous browser or live-app UI review unless needed for your brief or explicitly requested.'
         );
 
         const fullPrompt = systemPrompt(
@@ -964,7 +967,9 @@ describe('granular Autopilot policies', () => {
         });
         expect(noCommitPrompt).toContain('Delivery policy — Do not commit:');
         expect(noCommitPrompt).toContain('do not commit');
-        expect(noCommitPrompt).toContain('Testing policy — Run tests enabled:');
+        expect(noCommitPrompt).toContain(
+            'Testing policy — Run tests enabled: allowed and recommended — verify meaningful changes with focused tests and direct checks before finishing (skip heavy suites for trivial edits unless needed or requested).'
+        );
 
         const skipTestsPrompt = systemPrompt('autopilot', project, '/tmp/demo', undefined, undefined, undefined, {
             ...defaultAutopilotPolicy('safe'),
@@ -972,8 +977,21 @@ describe('granular Autopilot policies', () => {
             review: { code: false, visual: false },
         });
         expect(skipTestsPrompt).toContain('Testing policy — Run tests disabled:');
-        expect(skipTestsPrompt).toContain('Review policy — Code review disabled: skip separate review rounds');
-        expect(skipTestsPrompt).not.toContain('verify with tests');
+        expect(skipTestsPrompt).toContain('targeted tests are still allowed');
+        expect(skipTestsPrompt).toContain(
+            'Review policy — Code review disabled: recommended to skip separate review rounds'
+        );
+        expect(skipTestsPrompt).not.toContain('rely on tests and direct checks');
+
+        expect(fullPrompt).toContain(
+            'Review policy — Code review enabled: allowed and recommended — run an independent review (`review` role) for meaningful or risky changes and fix valid findings (skip for trivial edits unless needed or requested).'
+        );
+        expect(fullPrompt).toContain(
+            'Review policy — Visual review enabled: allowed and recommended — when UI layout, styling, or interactive behavior meaningfully changes'
+        );
+        expect(fullPrompt).toContain(
+            'skip booting the app or browser for trivial copy or one-value edits unless needed or requested.'
+        );
 
         expect(safePrompt).toContain('push to or bypass protection on protected remote branches');
         expect(safePrompt).not.toContain('merge into protected release branches');

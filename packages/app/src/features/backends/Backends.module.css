@@ -220,8 +220,20 @@
     flex-shrink: 0;
 }
 
-:is(.computerHeader, .pairedRow):is(:hover, :focus-within) .renameDeviceButton {
+:is(.computerHeader, .pairedRow, .sshItem):is(:hover, :focus-within) .renameDeviceButton {
     --clowdy-button-opacity: 1;
+}
+
+@media (hover: hover) {
+    .renameDeviceButton {
+        --clowdy-button-opacity: 0;
+        pointer-events: none;
+    }
+
+    :is(.computerHeader, .pairedRow, .sshItem):is(:hover, :focus-within) .renameDeviceButton {
+        --clowdy-button-opacity: 1;
+        pointer-events: auto;
+    }
 }
 
 .pairEmptyCard {
@@ -299,6 +311,10 @@
     margin: 0;
     padding: 0;
     list-style: none;
+}
+
+.machinesSortableList {
+    --clowdy-sortable-list-handle-top: calc(1px + var(--spacing-lg) + var(--spacing-40) / 2);
 }
 
 .sshItem {

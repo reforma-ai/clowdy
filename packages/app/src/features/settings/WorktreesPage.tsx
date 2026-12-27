@@ -50,6 +50,7 @@ export const WorktreesPage = observer(function WorktreesPage({
             <Separator spacing={0} />
 
             <SettingsLayout.Section
+                searchId="worktrees.spaces"
                 title={m.desktop_settings_extra_spaces_and_folders()}
                 description={m.desktop_settings_extra_choose_a_space_to_manage_its_worktrees_and_set_up_individual_folders()}
                 gap="xxl"

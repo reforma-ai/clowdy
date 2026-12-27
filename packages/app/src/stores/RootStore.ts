@@ -18,6 +18,7 @@ import {
     when,
 } from 'mobx';
 
+import { CLOUD_BACKEND_CONNECTION_ID } from '../bridge/backends';
 import { enrolledDaemonId, isValidDaemonId, LOCAL_DAEMON_ID, parseEnrolledDaemonId } from '../bridge/daemons';
 import { createUnavailableTransport } from '../daemon/config';
 import { DaemonRegistry } from '../daemon/registry';
@@ -48,7 +49,7 @@ import {
     type SharedSpacesResult,
     sharedConnectionGone,
 } from '../features/backends/sharedSpaceDirectory';
-import { portableGitUrl, syncLocalSpaceFolders } from '../features/backends/spaceSync';
+import { goneFolderIds, portableGitUrl, syncLocalSpaceFolders } from '../features/backends/spaceSync';
 import { BackendTaskSource, isTaskCommand } from '../features/backends/taskSource';
 import { keepEqual } from '../features/changes/keepEqual';
 import { currentPullRequestAttribution, syncGitAutoSync } from '../features/changes/sourceControlPreferences';
@@ -58,7 +59,7 @@ import { composerDraftSync } from '../features/chats/draftSync';
 import { MemorySettingsStore } from '../features/memory/memoryDelivery';
 import { reasonOf } from '../features/remote/remoteActions';
 import { remoteEnvironments } from '../features/remote/remoteStore';
-import { thisComputerName } from '../features/remote/remoteView';
+import { sshDistroOf, thisComputerName } from '../features/remote/remoteView';
 import { blobToBinary, dataUrlToBinary } from '../features/settings/projects/spaceIconCodec';
 import { isSideChat, sideChatsOf } from '../features/sideChats/sideChatsStore';
 import { panelPlace, placeKey } from '../features/sidePanel/currentPlace';
@@ -70,6 +71,7 @@ import { BrowserSettingsStore } from './BrowserSettingsStore';
 import { DaemonSession } from './DaemonSession';
 import { GitHubStore } from './GitHubStore';
 import { GitLabStore } from './GitLabStore';
+import { HiddenFoldersStore, toKeyList } from './hiddenFolders';
 import { ModelsStore } from './ModelsStore';
 import { NavHistory } from './NavHistory';
 import { ProjectIconsStore } from './ProjectIconsStore';
@@ -95,6 +97,7 @@ import type {
     AutopilotLevel,
     AutopilotLevelProfiles,
     AutopilotPreferences,
+    BackendBrowserDirectory,
     BackendBrowserOrganization,
     BackendInvitation,
     BackendMachinePlatform,
@@ -273,6 +276,12 @@ type EnsuredSpace = {
     folders: BackendSpaceEnsureResult['folders'];
 };
 
+/** What a device runs. Absent parts are not known. */
+export interface DeviceSystem {
+    platform?: BackendMachinePlatform;
+    distro?: string;
+}
+
 export interface DaemonMachineChoice {
     daemonId: string;
     isLocal: boolean;
@@ -435,6 +444,7 @@ export class RootStore {
     #sharedReads = new Map<string, SharedConnectionRead>();
     /** The Spaces hidden on this device (`#spaceKeysOf`). */
     readonly #hiddenSpaces = observable.set<string>();
+    readonly #hiddenFolders: HiddenFoldersStore;
     readonly #spaceOrder: DeviceOrder;
     #spaceOrderWrite = 0;
     /** By backend, the order an account is asked to keep, until it answers: it shows over what the account says meanwhile. The next save waits for `sent`. */
@@ -458,6 +468,20 @@ export class RootStore {
 
     set sharedSpaces(choices: SharedSpace[]) {
         this.allSharedSpaces = choices;
+    }
+
+    /** What the window read last of the signed-in user's account on `backendId`, for a page to show at once while it reads the account again. */
+    lastAccountRead(
+        backendId: string,
+        userId: string
+    ): Pick<BackendBrowserDirectory, 'organizations' | 'spaces'> | undefined {
+        // The reads are not observable, what is made of them is: a screen that shows this follows the next read by it.
+        void [this.organizations, this.allBackendSpaces.size];
+        for (const { connection, organizations, rawSpaces } of this.#sharedReads.values()) {
+            if (connection.backendId === backendId && connection.user?.id === userId)
+                return { organizations, spaces: rawSpaces };
+        }
+        return undefined;
     }
 
     get navigationProjects(): Project[] {
@@ -664,6 +688,39 @@ export class RootStore {
     #spaceKeysOf(projectId: ProjectId): string[] {
         const space = this.spaceForUiProject(projectId);
         return [projectId, ...(space ? [JSON.stringify([space.backendId, space.spaceId])] : [])];
+    }
+
+    #deviceHiddenKeys(daemonId: string): string[] {
+        if (!daemonId || daemonId === this.daemons.primaryId) {
+            return toKeyList([LOCAL_DAEMON_ID, this.daemons.primaryId]);
+        }
+        return toKeyList(this.deviceOrderKeys({ daemonId }));
+    }
+
+    isFolderHidden(
+        projectId: ProjectId,
+        daemonId: string,
+        folderKeys: string | readonly (string | undefined)[]
+    ): boolean {
+        return this.#hiddenFolders.isHidden(
+            this.#spaceKeysOf(projectId),
+            this.#deviceHiddenKeys(daemonId),
+            toKeyList(folderKeys)
+        );
+    }
+
+    setFolderHidden(
+        projectId: ProjectId,
+        daemonId: string,
+        folderKeys: string | readonly (string | undefined)[],
+        hidden: boolean
+    ): void {
+        this.#hiddenFolders.setHidden(
+            this.#spaceKeysOf(projectId),
+            this.#deviceHiddenKeys(daemonId),
+            toKeyList(folderKeys),
+            hidden
+        );
     }
 
     setWorktreeStart(value: WorktreeStart, expectedRevision?: number): void {
@@ -1411,6 +1468,7 @@ export class RootStore {
         this.#hasEnrolledFactory = Boolean(createEnrolledTransport);
         this.#storage = storage;
         this.#readHiddenSpaces();
+        this.#hiddenFolders = new HiddenFoldersStore(storage);
         this.#spaceOrder = new DeviceOrder(storage, SPACE_ORDER_KEY);
         this.#notify = notify;
         this.#activityEvent = activityEvent;
@@ -2702,19 +2760,20 @@ export class RootStore {
         );
     }
 
-    /** Operating system platform of a daemon when known (`darwin`, `linux`, `windows`). */
-    daemonPlatform(daemonId: string): BackendMachinePlatform | undefined {
-        if (daemonId === this.daemons.primaryId) {
-            return localPlatform();
-        }
+    /** The operating system of a daemon's device, and its Linux distribution, as far as they are known. */
+    daemonSystem(daemonId: string): DeviceSystem {
+        if (daemonId === this.daemons.primaryId) return { platform: localPlatform() };
         const parsed = parseEnrolledDaemonId(daemonId);
-        if (parsed) {
-            const machine = this.#backends?.directories
-                .get(parsed.connectionId)
-                ?.machines.find(m => m.id === parsed.machineId);
-            if (machine) return machine.platform;
-        }
-        return undefined;
+        if (!parsed) return {};
+
+        const machine = this.#backends?.directories
+            .get(parsed.connectionId)
+            ?.machines.find(m => m.id === parsed.machineId);
+        const backendId = this.#backends?.connectionOf(parsed.connectionId)?.backendId;
+        const ssh = this.#pairedSshEnvironment(backendId, parsed.machineId);
+        const distro = (ssh && sshDistroOf(ssh, remoteEnvironments.statusOf(ssh.id))) ?? machine?.capabilities?.distro;
+
+        return { ...(machine && { platform: machine.platform }), ...(distro && { distro }) };
     }
 
     /** The Space `(backendId, spaceId)` for a sidebar project ID, when linked on local or a connected backend. */
@@ -2810,15 +2869,51 @@ export class RootStore {
             : undefined;
     }
 
+    #pairedSshIndexByKey(backendId?: string | null, machineId?: string): number {
+        if (this.cloudOnly || !machineId) return -1;
+        const environments = remoteEnvironments.environments;
+        if (backendId) {
+            return environments.findIndex(env => env.remoteMachineIds?.[backendId] === machineId);
+        }
+        return environments.findIndex(env => Object.values(env.remoteMachineIds ?? {}).includes(machineId));
+    }
+
     /** Paired SSH environment matching `(backendId, machineId)`, when this window manages SSH hosts. */
     #pairedSshEnvironment(backendId?: string | null, machineId?: string) {
-        if (this.cloudOnly || !machineId) return undefined;
-        if (backendId) {
-            return remoteEnvironments.environments.find(env => env.remoteMachineIds?.[backendId] === machineId);
-        }
-        return remoteEnvironments.environments.find(env =>
-            Object.values(env.remoteMachineIds ?? {}).includes(machineId)
-        );
+        const index = this.#pairedSshIndexByKey(backendId, machineId);
+        return index >= 0 ? remoteEnvironments.environments[index] : undefined;
+    }
+
+    #remoteConnections() {
+        const connected = this.#backends?.connected ?? [];
+        const cloud = connected.find(conn => conn.id === CLOUD_BACKEND_CONNECTION_ID);
+        return [...(cloud ? [cloud] : []), ...connected.filter(conn => conn.id !== CLOUD_BACKEND_CONNECTION_ID)];
+    }
+
+    /** Orders unordered remote choices like Settings > Cloud & Devices (Cloud first, then paired SSH), then applies saved `deviceOrder`. */
+    #sortRemoteChoices<T extends { daemonId: string; machineId?: string; backendId?: string }>(
+        choices: readonly T[]
+    ): T[] {
+        const defaultOrdered = choices
+            .map((choice, index) => {
+                const parsed = parseEnrolledDaemonId(choice.daemonId);
+                const machineId = choice.machineId ?? parsed?.machineId;
+                const connBackendId = parsed ? this.#backends?.connectionOf(parsed.connectionId)?.backendId : undefined;
+                return {
+                    choice,
+                    index,
+                    sshIndex: this.#pairedSshIndexByKey(connBackendId ?? choice.backendId, machineId),
+                };
+            })
+            .sort((a, b) => {
+                const aSsh = a.sshIndex >= 0;
+                const bSsh = b.sshIndex >= 0;
+                if (aSsh !== bSsh) return aSsh ? 1 : -1;
+                if (aSsh && bSsh && a.sshIndex !== b.sshIndex) return a.sshIndex - b.sshIndex;
+                return a.index - b.index;
+            })
+            .map(entry => entry.choice);
+        return deviceOrder.sort(defaultOrdered, choice => this.deviceOrderKeys(choice));
     }
 
     /** Canonical identity key merging paired SSH and Cloud routes for the same physical machine. */
@@ -2865,7 +2960,7 @@ export class RootStore {
             : [{ daemonId: LOCAL_DAEMON_ID, name: thisComputerName(), isLocal: true }];
         if (!this.#backends || this.remoteDevicesPaused) return localChoices;
         const byKey = new Map<string, CreateMachineChoice>();
-        for (const conn of this.#backends.connected) {
+        for (const conn of this.#remoteConnections()) {
             const ownId = this.#backends.worker.memberships.find(m => m.backendId === conn.backendId)?.machineId;
             const machines = this.#backends.directories.get(conn.id)?.machines ?? [];
             for (const machine of machines) {
@@ -2886,7 +2981,7 @@ export class RootStore {
                 });
             }
         }
-        const remoteChoices = deviceOrder.sort([...byKey.values()], choice => this.deviceOrderKeys(choice));
+        const remoteChoices = this.#sortRemoteChoices([...byKey.values()]);
         return [...localChoices, ...remoteChoices];
     }
 
@@ -2914,7 +3009,7 @@ export class RootStore {
         }
         if (this.remoteDevicesPaused) return localChoices;
         const spaceConn = space && this.#backends?.connectionOfBackend(space.backendId);
-        const machineConnections = space ? (spaceConn ? [spaceConn] : []) : (this.#backends?.connected ?? []);
+        const machineConnections = space ? (spaceConn ? [spaceConn] : []) : this.#remoteConnections();
         const seenDeviceKeys = new Set<string>(
             localChoices.flatMap(choice => {
                 const key = this.deviceIdentityKey(choice.backendId, choice.machineId);
@@ -2995,7 +3090,7 @@ export class RootStore {
             seen.add(binding.daemonId);
             byDeviceKey.set(deviceKey, candidate);
         }
-        const remoteChoices = deviceOrder.sort([...byDeviceKey.values()], choice => this.deviceOrderKeys(choice));
+        const remoteChoices = this.#sortRemoteChoices([...byDeviceKey.values()]);
         return [...localChoices, ...remoteChoices];
     }
 
@@ -3956,6 +4051,7 @@ export class RootStore {
             backends: this.#backends,
             project,
             folderRemoteUrls,
+            goneFolderIds: goneFolderIds(info),
             removedFolderNames: options?.removedFolderNames,
             refreshSource: () => {
                 const source = this.#states.get(project.id)?.source;

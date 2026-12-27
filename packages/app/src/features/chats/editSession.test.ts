@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
+import { docMentions } from '@clowdy/components/RichInput';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { draftOf, editDraftKey, messageOf, saveDraft } from './composerDrafts';
+import { docOfMessage, draftOf, editDraftKey, messageOf, saveDraft } from './composerDrafts';
 import { filesOf, setFiles } from './composerFiles';
 import { beginEditSession, endEditSession } from './editSession';
 
@@ -48,6 +49,26 @@ describe('beginEditSession', () => {
         ).toEqual([
             { name: 'form.png', status: 'ready', id: 'a-form', sent: true },
             { name: 'notes.txt', status: 'ready', id: 'a-notes', sent: true },
+        ]);
+    });
+
+    it('restores known chat references from both plain text and a matching handoff document', () => {
+        const chats = new Map([['cht_1', { id: 'cht_1', title: 'Onboarding', archivedAt: 100 }]]);
+
+        beginEditSession(key, { text: '`cht_1` - follow up' }, undefined, undefined, id => chats.get(id));
+        expect(docMentions(draftOf(key))).toMatchObject([
+            { id: 'chat:cht_1', kind: 'chat', label: 'Onboarding', data: { chatId: 'cht_1', title: 'Onboarding' } },
+        ]);
+
+        beginEditSession(
+            key,
+            { text: '`cht_1` - follow up', handoffDoc: docOfMessage('`cht_1` - follow up') },
+            undefined,
+            undefined,
+            id => chats.get(id)
+        );
+        expect(docMentions(draftOf(key))).toMatchObject([
+            { id: 'chat:cht_1', kind: 'chat', label: 'Onboarding', data: { chatId: 'cht_1', title: 'Onboarding' } },
         ]);
     });
 

@@ -1,9 +1,10 @@
 import * as m from '@clowdy/i18n/messages';
-import { useEffect, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useProjectUi } from '../../stores';
 import styles from './ChatSummary.module.css';
+import { type InfoPanelBlock, infoPanelPreferences } from './infoPanelPreferences';
 import { restingItems } from './LastRunBanner';
 import { SummaryLastRun, useLastRunPlate } from './LastRunPlate';
 import { chatProgress } from './progress';
@@ -15,6 +16,7 @@ import { SummaryGroup } from './SummaryRow';
 import { SummaryServers } from './SummaryServers';
 import { TasksBanner } from './TasksBanner';
 import { type SummaryGit, summaryGitState } from './useSummaryGit';
+import { WorkProgressBanner } from './WorkProgressBanner';
 
 import type { Chat, GitChanges, Run } from '@clowdy/protocol';
 import type { RunStream } from '../../stores';
@@ -42,39 +44,46 @@ export function SummaryContent({
     const project = useProjectState();
     const ui = useProjectUi();
     const progress = chat ? chatProgress(project.tasksOfChat(chat.id), project.statuses) : undefined;
+    const workPlan = run?.workPlan?.steps.length ? run.workPlan : undefined;
     const lastRun = useLastRunPlate(chat, run, restingItems(run, stream));
-    const changes = useSummaryChanges(git);
+    const showChangedFiles = infoPanelPreferences.isShown('changedFiles');
+    const changes = useSummaryChanges(git, showChangedFiles);
     const { folder, workspace } = git.place;
     const checkout = JSON.stringify([folder.id, workspace?.id]);
 
+    const blocks: Record<InfoPanelBlock, ReactNode> = {
+        workspace: !ui.groupByWorktree && (
+            <SummaryGroup
+                title={m.desktop_conversation_workspace()}
+                summary={
+                    <WorkspaceMenuButton key={pickerKey} git={git} pending={summaryGitState(git).kind === 'pending'} />
+                }
+                children={null}
+            />
+        ),
+        changes: <SummaryChanges git={git} chatId={chat?.id} pickerKey={pickerKey} />,
+        workProgress: chat && run && workPlan && (
+            <WorkProgressBanner key={`work-progress:${run.id}`} run={run} plan={workPlan} />
+        ),
+        tasks: progress && chat && <TasksBanner key={`tasks:${chat.id}`} progress={progress} />,
+        agents: chat && <RunningAgents key={`agents:${chat.id}`} chat={chat} />,
+        lastRun: chat && lastRun && (
+            <SummaryLastRun key={JSON.stringify([chat.id, lastRun.scope])} chat={chat} lastRun={lastRun} />
+        ),
+        changedFiles: <SummaryBranchLists key={`branch:${checkout}`} git={git} changes={changes} />,
+        commands: <SummaryServers place={git.place} />,
+    };
+
     return (
         <div className={styles.blocks} data-summary-content tabIndex={-1}>
-            {!ui.groupByWorktree && (
-                <SummaryGroup
-                    title={m.desktop_conversation_workspace()}
-                    summary={
-                        <WorkspaceMenuButton
-                            key={pickerKey}
-                            git={git}
-                            pending={summaryGitState(git).kind === 'pending'}
-                        />
-                    }
-                    children={null}
-                />
+            {infoPanelPreferences.order.map(block =>
+                infoPanelPreferences.isShown(block) ? <Fragment key={block}>{blocks[block]}</Fragment> : null
             )}
-            <SummaryChanges git={git} chatId={chat?.id} pickerKey={pickerKey} />
-            {progress && chat && <TasksBanner key={`tasks:${chat.id}`} progress={progress} />}
-            {chat && <RunningAgents key={`agents:${chat.id}`} chat={chat} />}
-            {chat && lastRun && (
-                <SummaryLastRun key={JSON.stringify([chat.id, lastRun.scope])} chat={chat} lastRun={lastRun} />
-            )}
-            <SummaryBranchLists key={`branch:${checkout}`} git={git} changes={changes} />
-            <SummaryServers place={git.place} />
         </div>
     );
 }
 
-function useSummaryChanges(git: SummaryGit) {
+function useSummaryChanges(git: SummaryGit, enabled: boolean) {
     const transport = usePlaceTransport();
     const project = useProjectState();
     const state = summaryGitState(git);
@@ -87,7 +96,7 @@ function useSummaryChanges(git: SummaryGit) {
     const key = JSON.stringify([project.id, folder.id, workspace?.id, head?.kind, headKey, base?.state, mergeBase]);
     const [read, setRead] = useState<{ transport: typeof transport; key: string; changes: GitChanges | null }>();
     useEffect(() => {
-        if (!base) return;
+        if (!enabled || !base) return;
         let active = true;
         const place = { folderId: folder.id, ...(workspace && { workspaceId: workspace.id }) };
         transport
@@ -106,7 +115,7 @@ function useSummaryChanges(git: SummaryGit) {
         return () => {
             active = false;
         };
-    }, [transport, project.id, folder.id, workspace?.id, key, generation]);
+    }, [enabled, transport, project.id, folder.id, workspace?.id, key, generation]);
     const answer = read?.transport === transport && read.key === key ? read.changes : undefined;
     return answer &&
         answer.isRepository &&

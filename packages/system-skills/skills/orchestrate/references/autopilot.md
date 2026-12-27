@@ -6,10 +6,10 @@ Autopilot modes (**Off**, **Safe**, **Full**) set execution autonomy and the cei
 - **Safe:** Autonomous execution through verification, **Open PR**, and PR triage without `auto-reply` or `merge when ready`. Never force-push, rewrite shared history, or bypass protected branch rules. With **Grill**, check facts and run `ask_user` rounds first, then implement and deliver without extra confirmation; without **Grill**, decide within the request, report choices and assumptions, and stop only for what only the user can provide.
 - **Full:** Same flow (`with Grill` or `without Grill`) with full tool, `auto-reply`, and `merge-when-ready` authority when configured.
 
-Honor the chat's **Review** gates:
+Follow the chat's **Review** preferences:
 
-- **Code review:** Run an independent `review` role sub-agent or thread on completed changes and fix valid issues before delivery.
-- **Visual review:** Verify affected UI in the live app or browser using `design` or `qa` roles. Follow the [visual review guide](visual-review.md). When disabled, skip autonomous visual inspection of the app or browser and note unchecked UI surfaces in your report; if the user explicitly asks you to inspect the UI, app, or a URL, do so.
+- **Code review:** Allowed and recommended for meaningful or risky changes—run an independent `review` role sub-agent or thread and fix valid issues before delivery (skip for trivial edits unless needed or requested). When disabled, prefer skipping separate review rounds unless genuinely needed.
+- **Visual review:** Allowed and recommended when UI layout, styling, or interactive behavior meaningfully changes—inspect affected views in the live app or browser using `design` or `qa` roles and follow the [visual review guide](visual-review.md), while skipping app/browser launches for trivial copy or one-value edits unless needed or requested. When disabled, prefer skipping autonomous browser or live-app inspection and note unchecked UI surfaces in your report, running a check only if genuinely needed or explicitly requested.
 
 Honor the chat's **Delivery** mode (`Keep here`, `Merge into target branch`, or `Open PR` with optional `Triage PR` and `Merge when ready`).
 

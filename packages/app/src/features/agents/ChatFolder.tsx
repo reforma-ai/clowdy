@@ -5,8 +5,10 @@ import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
 import { Folder, Version, WorktreeFolder } from '@clowdy/icons/14';
 
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { canOpenPaths, type OpenTarget, OpenWithMenu, useFolderGit, useFolderRepair } from '../openWith';
+import { useIsFolderGone } from '../spaceFolders/useFolderSetupState';
 import { worktreeMenuExtras } from '../worktrees/worktreeMenuExtras';
 import styles from './ChatFolder.module.css';
 import { ChipTrigger } from './ChipTrigger';
@@ -35,7 +37,9 @@ export function ChatFolder({ name, folder, missing, workspace, chat, showFolder 
     const ui = useProjectUi();
     const secondaryReady = typeof root.secondaryDataReady === 'boolean' ? root.secondaryDataReady : true;
     const git = useFolderGit(project.id, folder.id, workspace, secondaryReady);
-    const gone = missing || git?.gone === true;
+    const transport = usePlaceTransport();
+    const isFolderGone = useIsFolderGone(transport, project.id, folder.id) && workspace === undefined;
+    const gone = missing || isFolderGone || git?.gone === true;
     const path = workspace?.path ?? folder.path;
     const repair = useFolderRepair(folder, gone && workspace === undefined);
     const branch = git?.branch;
@@ -47,7 +51,9 @@ export function ChatFolder({ name, folder, missing, workspace, chat, showFolder 
     const note = gone
         ? workspace
             ? m.desktop_conversation_this_worktree_no_longer_exists()
-            : m.desktop_conversation_this_folder_no_longer_exists()
+            : repair?.clone
+              ? m.desktop_space_folders_not_cloned()
+              : m.desktop_conversation_this_folder_no_longer_exists()
         : undefined;
     const tooltip = <PlaceTooltip path={path} worktree={!!workspace} note={note} detached={git?.detached} />;
     const icon = workspace ? (

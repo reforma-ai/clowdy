@@ -14,8 +14,8 @@
 .iconSlot {
     position: relative;
     align-self: stretch;
-    width: var(--spacing-36);
-    margin-inline-start: calc(var(--spacing-10) * -1);
+    width: var(--clowdy-input-height);
+    margin-inline-start: calc(var(--clowdy-input-padding-inline) * -1);
     border-inline-end: 1px solid var(--color-secondary-muted-border);
 }
 
@@ -84,7 +84,7 @@
     --clowdy-select-width: fit-content;
 
     min-inline-size: 0;
-    max-inline-size: min(45%, 11rem);
+    max-inline-size: 11rem;
 }
 
 .folderDevicePopover {
@@ -92,17 +92,11 @@
 }
 
 .sharedName,
-.spaceId,
-.orgControls {
+.spaceId {
     display: flex;
     align-items: center;
     gap: var(--spacing-sm);
     min-width: 0;
-}
-
-.orgControls {
-    flex-wrap: wrap;
-    justify-content: flex-end;
 }
 
 .spaceId {

@@ -72,7 +72,7 @@ export function openFolderSettings(props: FolderWorkspaceDialogProps): void {
     });
 
     openFormDialog({
-        width: 540,
+        width: props.section === 'name' ? 420 : 540,
         component: (
             <RootStoreProvider value={props.root}>
                 <FolderWorkspaceForm {...props} draft={draft} />

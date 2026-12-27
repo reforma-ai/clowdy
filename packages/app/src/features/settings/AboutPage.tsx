@@ -22,9 +22,10 @@ import type { Transport } from '../../daemon/transport';
 export function AboutPage() {
     return (
         <SettingsLayout.Page description={m.desktop_settings_extra_links_versions_maintenance_and_credits_of_clowdy()}>
-            <SettingsLayout.Section title="Clowdy">
+            <SettingsLayout.Section title="Clowdy" searchId="about.clowdy">
                 <SettingsLayout.Card divided>
                     <SettingsLayout.Row
+                        searchId="about.repository"
                         title={m.desktop_settings_copy_repository()}
                         description={m.desktop_settings_extra_source_code_issues_and_stars()}
                     >
@@ -33,12 +34,14 @@ export function AboutPage() {
                         </LinkButton>
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
+                        searchId="about.download"
                         title={m.desktop_settings_copy_download()}
                         description={m.desktop_settings_extra_the_installers_of_the_latest_release()}
                     >
                         <LinkButton href={RELEASES_URL}>{m.desktop_settings_extra_open_releases()}</LinkButton>
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
+                        searchId="about.license"
                         title={m.desktop_settings_copy_license()}
                         description={m.desktop_settings_extra_clowdy_is_open_source_under_the_apache_license_2_0()}
                     >
@@ -50,6 +53,7 @@ export function AboutPage() {
             <UpdatesSection />
 
             <SettingsLayout.Section
+                searchId="about.maintenance"
                 title={m.desktop_settings_copy_maintenance()}
                 description={m.desktop_settings_extra_keeping_what_clowdy_stores_on_this_computer_small()}
             >
@@ -58,9 +62,10 @@ export function AboutPage() {
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
 
-            <SettingsLayout.Section title={m.desktop_settings_copy_credits()}>
+            <SettingsLayout.Section title={m.desktop_settings_copy_credits()} searchId="about.credits">
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
+                        searchId="about.licenses"
                         title={m.desktop_settings_copy_open_source_licenses()}
                         description={m.desktop_settings_extra_the_libraries_fonts_and_icons_clowdy_is_built_with()}
                     >
@@ -114,6 +119,7 @@ function UpdatesSection() {
 
     return (
         <SettingsLayout.Section
+            searchId="about.updates"
             title={m.desktop_settings_copy_updates()}
             action={
                 checkForUpdates && (
@@ -136,6 +142,7 @@ function UpdatesSection() {
             <SettingsLayout.Card divided>
                 {update?.channel && window.desktop?.setReleaseChannel && (
                     <SettingsLayout.Row
+                        searchId="about.release-channel"
                         title={m.desktop_settings_release_channel()}
                         description={m.desktop_settings_release_channel_description()}
                     >

@@ -1,3 +1,5 @@
+@reference '@clowdy/styles/rulesets';
+
 @layer components {
     .list,
     .previewList {
@@ -84,12 +86,20 @@
     }
 
     .dragHandle[data-alignment='top'] {
-        top: var(--spacing-20);
+        top: var(--clowdy-sortable-list-handle-top, var(--spacing-20));
     }
 
     .item:hover:not(:has(.item:hover)) > .dragHandle,
-    .item[data-dragging] > .dragHandle {
+    .item[data-dragging] > .dragHandle,
+    .dragHandle:focus-visible {
         opacity: 1;
+    }
+
+    .dragHandle:focus-visible {
+        border-radius: calc(var(--radius-xs) * var(--squircle-radius-factor));
+        corner-shape: superellipse(var(--squircle-value));
+        color: var(--color-text);
+        @ruleset focus-ring;
     }
 
     .dragHandle:hover {

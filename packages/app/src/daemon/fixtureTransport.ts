@@ -1,6 +1,7 @@
 import { MemoryFileSystem } from '@clowdy/file-manager/memory';
 import {
     ACTIVE_RUN_STATUSES,
+    activeWorkPlanRunIds,
     branchNameProblem,
     branchPrefixOf,
     branchPrefixProblem,
@@ -74,6 +75,7 @@ import { FixtureGitWrites, type FixtureGitWritesOptions } from './fixtureGitWrit
 import { fail, type Outcome, ok } from './fixtureOutcome';
 import { FIXTURE_SHOT_PREFIX, fixtureScreenshot } from './fixtureScreenshot';
 import { FixtureServers, type FixtureServersOptions } from './fixtureServers';
+import { FixtureSshKey } from './fixtureSshKey';
 import { FixtureTasks } from './fixtureTasks';
 import { FixtureTerminals } from './fixtureTerminals';
 import {
@@ -191,6 +193,8 @@ import type {
     ServerList,
     SkillCatalog,
     SleepMode,
+    SshKeySetup,
+    SshKeyType,
     StreamItem,
     StreamItemBody,
     SyncedComposerDraft,
@@ -225,6 +229,7 @@ import type {
 } from '@clowdy/protocol';
 import type { FixtureGitHubSetupOptions } from './fixtureGitHubSetup';
 import type { FixtureGitLabScript } from './fixtureGitLabSetup';
+import type { FixtureSshKeyScript } from './fixtureSshKey';
 import type { TerminalStream, TerminalStreamHandlers } from './terminalStream';
 
 export interface FixtureTransportOptions {
@@ -242,6 +247,8 @@ export interface FixtureTransportOptions {
     gitHub?: Pick<FixtureGitHubSetupOptions, 'install' | 'signin'>;
     /** What the GitLab machine starts as (`fixtureGitLabSetup.ts`): `glab` installed and signed in on GitLab.com and the fixture's self-managed host unless a script says otherwise. Its install and sign-in end as `gitHub` says. */
     gitLab?: FixtureGitLabScript;
+    /** What `~/.ssh` of the machine has (`fixtureSshKey.ts`): nothing yet unless a script says otherwise. */
+    sshKey?: FixtureSshKeyScript;
     /** The preview servers the fixture project lists and what state each starts in (`fixtureServers.ts`): the two examples, stopped, unless a script says otherwise. */
     servers?: FixtureServersOptions;
     /** Advertises durable chat completion generations on `ActivitySnapshot`. */
@@ -439,6 +446,7 @@ export class FixtureTransport implements Transport {
     readonly #gitHub: FixtureGitHubSetup;
     /** The GitLab CLI, its hosts and logins, and what publishing a project to GitLab does (`fixtureGitLabSetup.ts`). */
     readonly #gitLab: FixtureGitLab;
+    readonly #sshKey: FixtureSshKey;
     readonly #branches: FixtureGitBranches;
     /** Where a clone goes and how it ends, over a few folders of a fake disk. */
     readonly #gitClone: FixtureGitClone;
@@ -462,6 +470,7 @@ export class FixtureTransport implements Transport {
         clone,
         gitHub,
         gitLab,
+        sshKey,
         servers,
         chatCompletions = false,
         readStates,
@@ -526,6 +535,7 @@ export class FixtureTransport implements Transport {
         this.#gitLab = new FixtureGitLab({ gitlab: gitLab, ...gitHub, publish: gitWrites?.publish }, () =>
             this.#data.projects.forEach(project => this.#emit(project.id, { type: 'gitlab.changed' }))
         );
+        this.#sshKey = new FixtureSshKey(sshKey);
         this.#branches = new FixtureGitBranches(branches);
         this.#gitClone = new FixtureGitClone(clone);
 
@@ -569,79 +579,78 @@ export class FixtureTransport implements Transport {
             const parent = byId.get(id)?.parentChatId;
             if (parent && byId.has(parent)) visible.add(parent);
         }
+        const activityChats = this.#data.chats.filter(chat => visible.has(chat.id));
+        const activityRuns = this.#data.runs.filter(
+            run =>
+                run.archivedAt === undefined &&
+                (this.#data.chats.some(chat => chat.archivedAt === undefined && chat.orchestratorRunId === run.id) ||
+                    (run.parentRunId !== undefined &&
+                        ['running', 'waiting_background', 'waiting_user', 'queued', 'blocked'].includes(run.status)))
+        );
+        const readStates =
+            this.#readSyncEnabled || this.#readStates.size > 0 ? Object.fromEntries(this.#readStates) : undefined;
+        const keepWorkPlanIds = activeWorkPlanRunIds(activityChats, activityRuns, readStates);
         return structuredClone({
             cursor: this.#cursor,
             projects: this.#listed(),
             activity: {
                 ...(this.#chatCompletions && { chatCompletions: true }),
-                chats: this.#data.chats
-                    .filter(chat => visible.has(chat.id))
-                    .map(
-                        ({
-                            id,
-                            projectId,
-                            title,
-                            engine,
-                            orchestratorRunId,
-                            parentChatId,
-                            sideChat,
-                            archivedAt,
-                            completion,
-                            intermediateReply,
-                            workPending,
-                        }) => ({
-                            id,
-                            projectId,
-                            title,
-                            engine,
-                            orchestratorRunId,
-                            parentChatId,
-                            sideChat,
-                            archivedAt,
-                            ...(completion && { completion }),
-                            ...(intermediateReply && { intermediateReply }),
-                            ...(workPending && { workPending }),
-                        })
-                    ),
-                runs: this.#data.runs
-                    .filter(
-                        run =>
-                            run.archivedAt === undefined &&
-                            (this.#data.chats.some(
-                                chat => chat.archivedAt === undefined && chat.orchestratorRunId === run.id
-                            ) ||
-                                (run.parentRunId !== undefined &&
-                                    ['running', 'waiting_background', 'waiting_user', 'queued', 'blocked'].includes(
-                                        run.status
-                                    )))
-                    )
-                    .map(
-                        ({
-                            id,
-                            projectId,
-                            rootRunId,
-                            parentRunId,
-                            chatId,
-                            name,
-                            summary,
-                            engine,
-                            status,
-                            awaitingUser,
-                            finishedAt,
-                        }) => ({
-                            id,
-                            projectId,
-                            rootRunId,
-                            parentRunId,
-                            chatId,
-                            name,
-                            summary,
-                            engine,
-                            status,
-                            awaitingUser,
-                            finishedAt,
-                        })
-                    ),
+                chats: activityChats.map(
+                    ({
+                        id,
+                        projectId,
+                        title,
+                        engine,
+                        orchestratorRunId,
+                        parentChatId,
+                        sideChat,
+                        archivedAt,
+                        completion,
+                        intermediateReply,
+                        workPending,
+                    }) => ({
+                        id,
+                        projectId,
+                        title,
+                        engine,
+                        orchestratorRunId,
+                        parentChatId,
+                        sideChat,
+                        archivedAt,
+                        ...(completion && { completion }),
+                        ...(intermediateReply && { intermediateReply }),
+                        ...(workPending && { workPending }),
+                    })
+                ),
+                runs: activityRuns.map(
+                    ({
+                        id,
+                        projectId,
+                        rootRunId,
+                        parentRunId,
+                        chatId,
+                        name,
+                        summary,
+                        engine,
+                        status,
+                        awaitingUser,
+                        finishedAt,
+                        workPlan,
+                    }) => ({
+                        id,
+                        projectId,
+                        rootRunId,
+                        parentRunId,
+                        chatId,
+                        name,
+                        summary,
+                        engine,
+                        status,
+                        awaitingUser,
+                        finishedAt,
+                        ...(keepWorkPlanIds.has(id) && workPlan && { workPlan }),
+                    })
+                ),
                 ...((this.#readSyncEnabled || this.#readStates.size > 0) && {
                     readStates: Object.fromEntries(this.#readStates),
                 }),
@@ -1768,6 +1777,14 @@ export class FixtureTransport implements Transport {
 
     removeGitLabHost(host: string): Promise<GitLabSetup> {
         return this.#gitLab.removeHost(host);
+    }
+
+    async getSshKey(type?: SshKeyType): Promise<SshKeySetup> {
+        return structuredClone(this.#sshKey.read(type));
+    }
+
+    async createSshKey(type?: SshKeyType): Promise<SshKeySetup> {
+        return structuredClone(this.#sshKey.create(type));
     }
 
     async getGitLabAccount(host: string): Promise<GitLabAccountResult> {
