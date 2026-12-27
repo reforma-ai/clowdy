@@ -34,8 +34,14 @@
     color: var(--color-text);
 }
 
+.waitingIcon {
+    flex: none;
+    color: var(--color-accent);
+}
+
 .end {
     display: inline-flex;
+    flex: none;
     align-items: center;
     gap: var(--spacing-sm);
 }

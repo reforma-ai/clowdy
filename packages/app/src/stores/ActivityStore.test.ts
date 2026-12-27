@@ -363,7 +363,7 @@ describe('Activity across spaces', () => {
         root.dispose();
     });
 
-    it('marks a parent chat when a thread asks for the user', async () => {
+    it('counts a thread that asks for the user apart from its working parent', async () => {
         const parent = run('thread-parent', 'running');
         const child = run('thread-question', 'running', { awaitingUser: true });
         const root = rootWith(
@@ -372,9 +372,9 @@ describe('Activity across spaces', () => {
         );
         await root.load();
 
-        expect(activityOf(root).entries.map(entry => [entry.id, entry.attention, entry.askingInside])).toEqual([
-            ['thread-parent', false, true],
-            ['thread-question', true, false],
+        expect(activityOf(root).entries.map(entry => [entry.id, entry.attention])).toEqual([
+            ['thread-parent', false],
+            ['thread-question', true],
         ]);
         expect([root.activity.total, root.activity.attentionTotal]).toEqual([1, 1]);
         root.dispose();

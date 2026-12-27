@@ -109,49 +109,72 @@ describe('agent activity in the title band', () => {
             entries.splice(0, entries.length, ...original);
         }
     });
-    it('shows a question and marks its parent as waiting', async () => {
-        state.store.activity.total = 0;
+    const menuSections = () =>
+        [...document.body.querySelectorAll<HTMLElement>('section')].map(section => [
+            section.getAttribute('aria-label'),
+            [...section.querySelectorAll<HTMLElement>('[role="menuitem"]')].map(row => [
+                row.textContent,
+                row.querySelector('[role="img"]')?.getAttribute('aria-label'),
+            ]),
+        ]);
+
+    it('lifts a question above the spaces with the name of its space and drops its idle parent', async () => {
+        state.store.activity.total = 1;
         state.store.activity.attentionTotal = 1;
         const entries = state.store.activity.spaces[0].entries as ActivityEntry[];
         const original = entries.splice(
             0,
             entries.length,
-            { id: 'parent', chatId: 'parent', title: 'Parent', kind: 'chat', context: true, askingInside: true },
-            { id: 'child', chatId: 'child-chat', title: 'Question', kind: 'chat', attention: true }
+            { id: 'parent', chatId: 'parent', title: 'Parent', kind: 'chat', context: true, depth: 0 },
+            { id: 'child', chatId: 'child-chat', title: 'Question', kind: 'chat', attention: true, depth: 1 }
         );
         try {
             await act(async () => root.render(<ActivityStatus />));
             await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
-            const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-            expect(rows.map(row => row.querySelector('[role="img"]')?.getAttribute('aria-label'))).toEqual([
-                'Waiting for you',
-                'Waiting for you',
-                'Working',
+            expect(menuSections()).toEqual([
+                ['Need your attention', [['QuestionClowdy', 'Waiting for you']]],
+                ['Reforma', [['Layout', 'Working']]],
             ]);
+
+            const question = document.querySelector<HTMLElement>('section [role="menuitem"]')!;
+            await act(async () => question.click());
+            expect(state.store.activity.open).toHaveBeenCalledWith('one', 'child-chat', undefined);
         } finally {
             entries.splice(0, entries.length, ...original);
         }
     });
 
-    it('keeps a parent failure visible when its thread asks', async () => {
-        state.store.activity.total = 0;
-        state.store.activity.attentionTotal = 1;
-        state.store.activity.runs.set('parent', { status: 'failed' });
+    it('keeps the own status of a working or failed parent when its thread asks', async () => {
+        state.store.activity.total = 1;
+        state.store.activity.attentionTotal = 2;
+        state.store.activity.runs.set('failed', { status: 'failed' });
         const entries = state.store.activity.spaces[0].entries as ActivityEntry[];
         const original = entries.splice(
             0,
             entries.length,
-            { id: 'parent', chatId: 'parent', title: 'Parent', kind: 'chat', context: true, askingInside: true },
-            { id: 'child', chatId: 'child-chat', title: 'Question', kind: 'chat', attention: true }
+            { id: 'working', chatId: 'working', title: 'Busy', kind: 'chat', depth: 0 },
+            { id: 'ask-one', chatId: 'ask-one', title: 'First', kind: 'chat', attention: true, depth: 1 },
+            { id: 'failed', chatId: 'failed', title: 'Broken', kind: 'chat', unread: true, depth: 0 },
+            { id: 'ask-two', chatId: 'ask-two', title: 'Second', kind: 'chat', attention: true, depth: 1 }
         );
         try {
             await act(async () => root.render(<ActivityStatus />));
             await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
-            const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-            expect(rows.map(row => row.querySelector('[role="img"]')?.getAttribute('aria-label'))).toEqual([
-                'Failed',
-                'Waiting for you',
-                'Working',
+            expect(menuSections().slice(0, 2)).toEqual([
+                [
+                    'Need your attention',
+                    [
+                        ['FirstClowdy', 'Waiting for you'],
+                        ['SecondClowdy', 'Waiting for you'],
+                    ],
+                ],
+                [
+                    'Clowdy',
+                    [
+                        ['Busy', 'Working'],
+                        ['Broken', 'Failed'],
+                    ],
+                ],
             ]);
         } finally {
             entries.splice(0, entries.length, ...original);
@@ -385,7 +408,7 @@ describe('agent activity in the title band', () => {
             0,
             entries.length,
             { id: 'parent', chatId: 'parent', title: 'Parent', kind: 'chat', context: true, workingInside: true },
-            { id: 'child', chatId: 'child-chat', title: 'Child', kind: 'chat' }
+            { id: 'child', chatId: 'child-chat', title: 'Child', kind: 'chat', depth: 1 }
         );
         state.store.activity.runs.set('parent', {
             status: 'succeeded',

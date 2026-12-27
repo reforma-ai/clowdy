@@ -1916,6 +1916,7 @@
     "desktop_settings_space_unseen": "Непросмотренные завершённые чаты",
     "desktop_settings_activity_waiting": "Ждёт вашего ответа",
     "desktop_settings_activity_need_attention": "Нужно ваше внимание",
+    "desktop_settings_activity_need_attention": "Нужно ваше внимание",
     "desktop_settings_space_named_settings": "Настройки Space «{name}»",
     "desktop_settings_activity_unread_reply": "Непрочитанный ответ",
     "desktop_settings_activity_agents_inside": "Внутри работают агенты",
