@@ -19,7 +19,7 @@ export function BrowserLinks() {
         const stop = reaction(
             // With the built-in browser off, or no active place open, there is no panel to show a link in: main then sends every link to the system browser.
             () => {
-                if (!root.selectedProjectId || !root.hasActivePlace || !root.browserSettings.enabled)
+                if (!root.selectedProjectId || !root.hasActivePlace || !root.ui.hasPanelTab('browser'))
                     return SYSTEM_LINK_DESTINATIONS;
                 // localhost of another device is not one the system browser of this computer can reach.
                 return otherDeviceOf(root.panelPlaceBinding(root.selectedProjectId))
@@ -34,7 +34,7 @@ export function BrowserLinks() {
         const stopHosted = reaction(
             () => {
                 const uiProjectId = root.selectedProjectId;
-                if (!uiProjectId || !root.browserSettings.enabled) return undefined;
+                if (!uiProjectId || !root.ui.hasPanelTab('browser')) return undefined;
                 const binding = root.panelPlaceBinding(uiProjectId);
                 return binding && otherDeviceOf(binding) && binding.status === 'connected'
                     ? { uiProjectId, daemonId: binding.daemonId, nativeProjectId: binding.project.id }
@@ -72,7 +72,7 @@ export function BrowserLinks() {
         const off = browser.onOpenLink(url => {
             // A link that was on its way when the browser was turned off goes to the system browser, as main now sends the rest.
             const projectId = root.selectedProjectId;
-            if (!root.browserSettings.enabled || !projectId) {
+            if (!root.ui.hasPanelTab('browser') || !projectId) {
                 window.open(url, '_blank', 'noopener');
                 return;
             }
@@ -102,7 +102,7 @@ export function BrowserLinks() {
             const available = () =>
                 uiProjectId === root.selectedProjectId &&
                 request.space === tabSpaceOf(root.panelPlaceBinding(uiProjectId), uiProjectId) &&
-                root.browserSettings.enabled &&
+                root.ui.hasPanelTab('browser') &&
                 root.showsProjectScreen &&
                 root.hasActivePlace &&
                 root.panelPlaceBinding(uiProjectId) !== undefined &&
@@ -134,7 +134,7 @@ export function BrowserLinks() {
         });
         const offControl = browser.onControlRequested?.(chatId => {
             const projectId = root.selectedProjectId;
-            if (!browser.compactPreview && root.browserSettings.enabled && root.hasActivePlace && projectId) {
+            if (!browser.compactPreview && root.ui.hasPanelTab('browser') && root.hasActivePlace && projectId) {
                 const projectUi = root.ui.forProject(projectId);
                 if (!projectUi.draft && projectUi.chatId === chatId) projectUi.openSidePanelTab('browser');
             }

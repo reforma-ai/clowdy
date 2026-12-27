@@ -1,3 +1,4 @@
+import { isCompactScreen } from '@clowdy/lib/compactScreen';
 import { MAX_UI_ORDER_ITEMS } from '@clowdy/protocol';
 import {
     type IObservableValue,
@@ -435,6 +436,27 @@ export function initialUiFromSearch(search: string): InitialProjectUi {
     return initial;
 }
 
+/** The tools a phone has. The others need a keyboard (Terminal), a wide page (Browser) or a place beside the chat (Ask). */
+const COMPACT_PANEL_TABS: readonly SidePanelTab[] = ['info', 'changes', 'tasks', 'files', 'docs'];
+
+/** What a project's screen asks the window it is in (`UiStore`). */
+export interface ProjectWindow {
+    readonly windowFitsHalf: boolean;
+    readonly compact: boolean;
+    /** The tool on show on a phone, one for the window. It is not kept, so a phone starts on the chat and leaves the panels remembered for a wide window alone. */
+    readonly compactPanel: SidePanelState;
+    hasPanelTab: (tab: SidePanelTab) => boolean;
+    setChatListOpen: (open: boolean) => void;
+}
+
+const WIDE_WINDOW: ProjectWindow = {
+    windowFitsHalf: true,
+    compact: false,
+    compactPanel: { open: false, tab: 'info', expandedTabs: {} },
+    hasPanelTab: () => true,
+    setChatListOpen: () => {},
+};
+
 /** What a project's window shows, remembered per project. The `open*` actions are how one place links to another. */
 export class ProjectUi {
     readonly newChatDrafts: NewChatDrafts;
@@ -507,11 +529,11 @@ export class ProjectUi {
 
     /**
      * The tab the side panel shows, kept for the active scope (`global`, `space`, `place`, or `chat`).
-     * The Browser tab is not there while the built-in browser is turned off, so reading it falls back to Info while preserving the stored choice.
+     * A tab the window does not have (`UiStore.hasPanelTab`) reads as Info, and the stored choice is kept.
      */
     get sidePanelTab(): SidePanelTab {
         const chosen = this.#activePanel().tab;
-        return chosen === 'browser' && !this.#browserEnabled() ? 'info' : chosen;
+        return this.#window.hasPanelTab(chosen) ? chosen : 'info';
     }
 
     set sidePanelTab(tab: SidePanelTab) {
@@ -573,10 +595,8 @@ export class ProjectUi {
 
     /** The tasks the project holds, for `openTask` to reveal a task in. Read when a task is opened, not kept. */
     readonly #tasks: (() => RevealTasks | undefined) | undefined;
-    /** The window is wide enough for a panel with a tree beside the chat (`UiStore.windowFitsHalf`), read when the panel's size is asked for. */
-    readonly #windowFitsHalf: () => boolean;
-    /** The built-in browser is on (Settings > Browser). While it is off the Browser tab does not exist. */
-    readonly #browserEnabled: () => boolean;
+    /** What the project's screen asks its window: how much room it has and which tools. Read when asked for, not kept. */
+    readonly #window: ProjectWindow;
     readonly #globalPanel: SidePanelState;
     readonly #spacePanel: SidePanelState;
     readonly #placePanels: ObservableMap<string, SidePanelState>;
@@ -612,8 +632,7 @@ export class ProjectUi {
         storage?: KeyValueStorage,
         initial: InitialProjectUi = {},
         tasks?: () => RevealTasks | undefined,
-        windowFitsHalf: () => boolean = () => true,
-        browserEnabled: () => boolean = () => true,
+        projectWindow: ProjectWindow = WIDE_WINDOW,
         globalPanel: SidePanelState = observable({ open: false, tab: 'files', expandedTabs: {} }),
         panelScope: PanelScopeResolvers = {},
         onMarkChatRead?: OnMarkChatRead,
@@ -639,8 +658,7 @@ export class ProjectUi {
         } = initial;
         this.#agentsFoldedByDefault = agentsFolded !== false;
         this.#tasks = tasks;
-        this.#windowFitsHalf = windowFitsHalf;
-        this.#browserEnabled = browserEnabled;
+        this.#window = projectWindow;
         this.#globalPanel = globalPanel;
         this.#panelMemoryMode = panelScope.mode ?? (() => panelMemory.mode);
         this.#placeKey = panelScope.placeKey ? () => panelScope.placeKey!(projectId, this) : () => null;
@@ -1667,6 +1685,8 @@ export class ProjectUi {
     }
 
     #activePanel(): SidePanelState {
+        if (this.#window.compact) return this.#window.compactPanel;
+
         switch (this.#panelMemoryMode()) {
             case 'global':
                 return this.#globalPanel;
@@ -1684,6 +1704,11 @@ export class ProjectUi {
     }
 
     #updateActivePanel(update: (panel: SidePanelState) => void): void {
+        if (this.#window.compact) {
+            update(this.#window.compactPanel);
+            return;
+        }
+
         switch (this.#panelMemoryMode()) {
             case 'global':
                 update(this.#globalPanel);
@@ -1780,7 +1805,7 @@ export class ProjectUi {
     get sidePanelNoHalf(): NoHalfReason | null {
         if (FULL_TABS.includes(this.sidePanelTab)) return 'tab';
 
-        return TREE_TABS.includes(this.sidePanelTab) && !this.#windowFitsHalf() ? 'window' : null;
+        return TREE_TABS.includes(this.sidePanelTab) && !this.#window.windowFitsHalf ? 'window' : null;
     }
 
     /** The tab the panel shows is a list beside a view (Files, Docs, Changes), which needs more room than the other tabs do while it is beside the chat. */
@@ -1788,8 +1813,10 @@ export class ProjectUi {
         return TREE_TABS.includes(this.sidePanelTab);
     }
 
-    /** The panel is, or comes back, in the place of the chat: the project has it expanded, or the tab is a full one. */
+    /** The panel is, or comes back, in the place of the chat: on a phone always, else when the project has it expanded or the tab is a full one. */
     get sidePanelIsFull(): boolean {
+        if (this.#window.compact) return true;
+
         return this.sidePanelTab !== 'info' && (this.sidePanelExpanded || this.sidePanelTabIsFull);
     }
 
@@ -1804,6 +1831,7 @@ export class ProjectUi {
      * does not report as a selection.
      */
     showChat(): void {
+        this.#window.setChatListOpen(false);
         if (this.sidePanelCoversChat) this.sidePanelOpen = false;
     }
 
@@ -1826,29 +1854,25 @@ export class ProjectUi {
         this.sidePanelPlace = place && daemonId ? { ...place, daemonId } : place;
     }
 
-    /** The tab can be shown: every one can, but the Browser tab while the built-in browser is turned off, which has nothing behind it. */
-    #hasTab(tab: SidePanelTab): boolean {
-        return tab !== 'browser' || this.#browserEnabled();
-    }
-
     /** Shows a tab of the side panel. A tab that was remembered and is not there any more (Browser, while the built-in browser is off) gives Info. */
     showSidePanelTab(tab: SidePanelTab): void {
         this.beginSidePanelNavigation();
-        this.sidePanelTab = this.#hasTab(tab) ? tab : 'info';
+        this.sidePanelTab = this.#window.hasPanelTab(tab) ? tab : 'info';
     }
 
     /** Opens the side panel on a tab, whether it is shut or shows another tab: what a click on the tab's item in the rail does, and the key of the tab. It never shuts the panel. */
     openSidePanelTab(tab: SidePanelTab): void {
-        if (!this.#hasTab(tab)) return;
+        if (!this.#window.hasPanelTab(tab)) return;
 
         this.beginSidePanelNavigation();
+        this.#window.setChatListOpen(false);
         this.sidePanelOpen = true;
         this.sidePanelTab = tab;
     }
 
     /** Opens the side panel on a tab, or shuts the panel when it already shows that tab: one key to get a tool and to get rid of it (the terminal's). */
     toggleSidePanelTab(tab: SidePanelTab): void {
-        if (!this.#hasTab(tab)) return;
+        if (!this.#window.hasPanelTab(tab)) return;
 
         this.beginSidePanelNavigation();
         if (this.sidePanelOpen && this.sidePanelTab === tab) {
@@ -1992,6 +2016,11 @@ export class UiStore {
     readonly #globalPanel: SidePanelState;
     /** The window is wide enough for the side panel with a tree (Files, Docs, Changes) beside the chat, which the shell reads from the window's width. Wide enough until it says it is not. */
     windowFitsHalf = true;
+    /** The window is a phone's: the list of chats, the chat and the tools are three views, one on show at a time, and some tools are not there. It follows the screen (`shell/AppShell.tsx`). */
+    compact = isCompactScreen();
+    readonly compactPanel: SidePanelState;
+    /** On a phone: the list of chats is on show, over whatever of the project was. */
+    chatListOpen = false;
 
     /** `tasksOf` gives the tasks a project holds, which `ProjectUi.openTask` needs to reveal a task: the root store hands them over, a test of the window state alone has none. */
     constructor(
@@ -2015,6 +2044,11 @@ export class UiStore {
         );
         if (initial?.sidePanelOpen !== undefined) this.#globalPanel.open = initial.sidePanelOpen;
         if (initial?.sidePanelTab !== undefined) this.#globalPanel.tab = initial.sidePanelTab;
+        this.compactPanel = {
+            open: initial?.sidePanelOpen ?? false,
+            tab: initial?.sidePanelTab ?? 'info',
+            expandedTabs: {},
+        };
         makeAutoObservable<
             UiStore,
             | 'storage'
@@ -2055,8 +2089,7 @@ export class UiStore {
                 this.storage,
                 this.initial,
                 () => this.tasksOf?.(projectId),
-                () => this.windowFitsHalf,
-                this.browserEnabled,
+                this,
                 this.#globalPanel,
                 this.panelScope,
                 this.onMarkChatRead,
@@ -2082,6 +2115,22 @@ export class UiStore {
     /** Tells whether the window is wide enough for the side panel with a tree beside the chat; the panels of Files, Docs and Changes are in the chat's place while it is not. */
     setWindowFitsHalf(fits: boolean): void {
         this.windowFitsHalf = fits;
+    }
+
+    setCompact(compact: boolean): void {
+        this.compact = compact;
+        if (!compact) this.chatListOpen = false;
+    }
+
+    setChatListOpen(open: boolean): void {
+        this.chatListOpen = open;
+    }
+
+    /** Whether the window has a tool at all: Browser needs the built-in browser turned on, and a phone has only some of them. Whatever offers a tool asks this first. */
+    hasPanelTab(tab: SidePanelTab): boolean {
+        if (this.compact && !COMPACT_PANEL_TABS.includes(tab)) return false;
+
+        return tab !== 'browser' || this.browserEnabled();
     }
 
     /** Shuts the Settings window, which shows the page that is under it again. */

@@ -1,5 +1,5 @@
 import { type NoHalfReason, type SidePanelSize, type SidePanelTab, useRootStore } from '../../stores';
-import { alwaysShowInfo } from './alwaysShowInfo';
+import { isInfoPinned } from './alwaysShowInfo';
 import { hasInfoTarget, panelPlaceTarget } from './infoSelection';
 
 export interface SidePanelControl {
@@ -32,9 +32,10 @@ export function useSidePanel(): SidePanelControl {
             ? root.ui.forProject(root.selectedProjectId)
             : undefined;
     const { activeProject } = ui ? panelPlaceTarget(root, root.selectedProject, ui) : { activeProject: undefined };
-    const hasInfo = !!(alwaysShowInfo.enabled && ui && hasInfoTarget(activeProject, ui));
-    const hiddenInfo = !!(alwaysShowInfo.enabled && ui?.sidePanelTab === 'info' && !hasInfo);
-    const fallback = !!(alwaysShowInfo.enabled && ui && !ui.sidePanelOpen && hasInfo);
+    const pinned = isInfoPinned(root.ui);
+    const hasInfo = !!(pinned && ui && hasInfoTarget(activeProject, ui));
+    const hiddenInfo = !!(pinned && ui?.sidePanelTab === 'info' && !hasInfo);
+    const fallback = !!(pinned && ui && !ui.sidePanelOpen && hasInfo);
 
     return {
         available: ui !== undefined,

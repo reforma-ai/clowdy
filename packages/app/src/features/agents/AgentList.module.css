@@ -413,18 +413,21 @@
     height: var(--spacing-24);
 }
 
-/* Keep the shortcut's tooltip anchor measurable while it is hidden. */
-.worktreeHeader:not(:is(:hover, [data-focus-visible], :has(:focus-visible), [data-open])) .worktreeNewChat {
-    position: absolute;
-    inset-inline-end: calc(100% + var(--spacing-xs));
-    top: 50%;
-    translate: 0 -50%;
-    visibility: hidden;
-    pointer-events: none;
-}
+/* A finger does not hover: on a touch screen the shortcut is always there. */
+@media (hover: hover) {
+    /* Keep the shortcut's tooltip anchor measurable while it is hidden. */
+    .worktreeHeader:not(:is(:hover, [data-focus-visible], :has(:focus-visible), [data-open])) .worktreeNewChat {
+        position: absolute;
+        inset-inline-end: calc(100% + var(--spacing-xs));
+        top: 50%;
+        translate: 0 -50%;
+        visibility: hidden;
+        pointer-events: none;
+    }
 
-.worktreeHeader:is(:hover, [data-focus-visible], :has(:focus-visible), [data-open]) .worktreeStatus {
-    display: none;
+    .worktreeHeader:is(:hover, [data-focus-visible], :has(:focus-visible), [data-open]) .worktreeStatus {
+        display: none;
+    }
 }
 
 .worktreeActions .worktreeStatusDot {

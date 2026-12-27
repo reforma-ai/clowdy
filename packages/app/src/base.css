@@ -39,6 +39,18 @@ body:has([data-side-rail-shown]) {
     --clowdy-toast-max-width: max(0px, calc(100vw - var(--clowdy-toast-right) - var(--spacing-12)));
 }
 
+/* On a phone a toast stands over the message box or the bar of tools, so what the hand is on stays free. */
+body:has([data-mobile-shell]) {
+    --clowdy-toast-bottom: calc(7rem + env(safe-area-inset-bottom));
+}
+
+/* Safari on a phone zooms the page into a field whose text is smaller than 16px, and does not zoom back. */
+@media (max-width: 767px) and (pointer: coarse), (pointer: coarse) and (max-height: 500px) {
+    html:root body :is(input, textarea, [contenteditable='true']) {
+        font-size: 1rem;
+    }
+}
+
 /* Keep the same DOM toast region inside the browser chrome, never over the native page.
  * The stack scrolls when multiple or unusually tall notifications exceed the available height. */
 body:has([data-browser-toast-anchor]) [data-toast-region] {

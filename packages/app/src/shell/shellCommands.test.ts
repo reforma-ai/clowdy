@@ -17,6 +17,7 @@ import { NEW_CHAT_COMMAND, type ShellCommandsRoot, shellCommands } from './shell
 let registry: HotkeyRegistry;
 let uninstall: () => void;
 let ui: UiStore;
+let browserOn = true;
 /** Whether the window shows a project: what the real root works out from its phase, Settings and the selected project. */
 let screen: { shown: boolean };
 /** How far the window has loaded, as the real root's `phase` says. */
@@ -36,7 +37,8 @@ const press = (init: KeyboardEventInit & { key: string }, target: EventTarget = 
 beforeEach(() => {
     registry = createRegistry('darwin');
     selected = [];
-    ui = new UiStore();
+    browserOn = true;
+    ui = new UiStore(undefined, undefined, undefined, () => browserOn);
     // A stand-in for the real history, which has its own tests: only what the commands read and call.
     history = observable(
         {
@@ -57,7 +59,6 @@ beforeEach(() => {
             get phase() {
                 return loading.phase;
             },
-            browserSettings: { enabled: true } as ShellCommandsRoot['browserSettings'],
             projects: [
                 { id: 'prj_personal', personal: true },
                 { id: 'prj_a', personal: false },
@@ -937,7 +938,7 @@ it('reopens browser tabs from the panel, and from outside it only when a tab was
     await vi.waitFor(() => expect(command.mock.calls).toContainEqual([{ type: 'reopen', space: 'p' }]));
     expect(ui.forProject('p').sidePanelOpen).toBe(true);
     command.mockClear();
-    Object.defineProperty(root.browserSettings, 'enabled', { value: false });
+    browserOn = false;
     press({ key: 't', metaKey: true, shiftKey: true });
     expect(command.mock.calls).toHaveLength(0);
     chrome.remove();

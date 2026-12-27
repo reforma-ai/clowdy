@@ -189,11 +189,13 @@ export function OpenWithMenu({
                     )
               : undefined,
         inBrowser: openInBrowser && (() => openInBrowser(target.path)),
-        inTerminal: onOpenPlace
-            ? () => onOpenPlace('terminal')
-            : isHere
-              ? () => void openInTerminal(root, target.projectId, place, target.relative)
-              : undefined,
+        inTerminal: !root.ui.hasPanelTab('terminal')
+            ? undefined
+            : onOpenPlace
+              ? () => onOpenPlace('terminal')
+              : isHere
+                ? () => void openInTerminal(root, target.projectId, place, target.relative)
+                : undefined,
     });
     const here = actions.filter(action => action.group !== 'outside');
     const outside = actions.filter(action => action.group === 'outside');

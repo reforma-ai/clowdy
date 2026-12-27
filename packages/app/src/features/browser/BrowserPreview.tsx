@@ -66,7 +66,7 @@ export function BrowserPreview() {
     const browserOpen = panel.open && panel.tab === 'browser';
     const watching =
         !!bridge?.compactPreview &&
-        root.browserSettings.enabled &&
+        root.ui.hasPanelTab('browser') &&
         root.showsProjectScreen &&
         !!projectId &&
         (!browserOpen || !!bridge.independentPreview);
