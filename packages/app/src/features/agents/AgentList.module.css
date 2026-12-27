@@ -356,7 +356,7 @@
     visibility: hidden;
 }
 
-/* The note of a group with no chat: a chat's own row, drawn in the muted colour, and nothing to press. */
+/* The archive or new-chat action row of an empty group: drawn in the muted colour, hoverable like a row. */
 .empty {
     color: var(--color-secondary-muted-text);
 }

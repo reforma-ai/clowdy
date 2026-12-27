@@ -1021,7 +1021,9 @@ describe('grouped by folder', () => {
             head(API.id),
             `@empty:${API.id}`,
         ]);
-        expect(rowOf(`@empty:${API.id}`).textContent).toBe('No chats');
+        expect(rowOf(`@empty:${API.id}`).textContent).toBe(m.desktop_conversation_new_chat());
+        await press(rowOf(`@empty:${API.id}`));
+        expect([ui().draft, ui().draftFolderId, ui().draftWorkspace]).toEqual([true, API.id, null]);
     });
 
     it('opens a draft in the folder chosen from its actions without folding the group', async () => {
