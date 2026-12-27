@@ -392,7 +392,7 @@ export class NewChatDrafts {
                 : draft
         );
         if (!deviceIdsMigrated && sync?.localDaemonId) {
-            this.persist();
+            if (this.drafts.length > 0) this.persist();
             writeStored(storage, `${this.#key}:device-ids`, true);
         }
         if (Array.isArray(raw) && raw.some(item => isObject(item) && item.boundChatId !== undefined)) {
