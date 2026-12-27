@@ -5,6 +5,8 @@
 }
 
 .pill {
+    --work-progress-color: var(--color-success);
+
     position: relative;
     display: inline-flex;
     flex: none;
@@ -21,6 +23,22 @@
     transition: --work-progress var(--transition-duration-fast) ease-out;
 }
 
+.pill[data-tone='accent'] {
+    --work-progress-color: var(--color-accent);
+}
+
+.pill[data-tone='warning'] {
+    --work-progress-color: var(--color-warning);
+}
+
+.pill[data-tone='danger'] {
+    --work-progress-color: var(--color-danger);
+}
+
+.pill[data-tone='neutral'] {
+    --work-progress-color: var(--color-secondary-muted-text);
+}
+
 .pill::before {
     content: '';
     position: absolute;
@@ -30,7 +48,7 @@
     pointer-events: none;
     background-image: conic-gradient(
         from 0deg,
-        var(--color-success) var(--work-progress),
+        var(--work-progress-color) var(--work-progress),
         var(--color-secondary-muted-border) 0
     );
     -webkit-mask:
@@ -55,8 +73,87 @@
     text-box-edge: cap alphabetic;
 }
 
-.ring[data-tone='success'] {
+.ring[data-tone] {
     box-sizing: border-box;
-    border: 1px solid var(--color-success);
+    border: 1px solid var(--work-progress-color);
     background: transparent;
+}
+
+.cardTooltip {
+    display: flex;
+    flex-direction: column;
+    width: min(21rem, calc(100vw - var(--spacing-24)));
+    max-width: min(21rem, calc(100vw - var(--spacing-24)));
+    max-height: min(24rem, calc(100vh - var(--spacing-24)));
+    padding: var(--spacing-10) var(--spacing-12);
+    background: var(--color-surface-float);
+    color: var(--color-text);
+    border: var(--spacing-1) solid var(--color-surface-border);
+    box-shadow: var(--shadow-xl);
+    text-box-trim: normal;
+    text-box-edge: auto;
+}
+
+.card {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    gap: var(--spacing-8);
+}
+
+.cardHeader {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+    padding-bottom: var(--spacing-6);
+    border-bottom: 1px solid var(--color-surface-border);
+}
+
+.cardMeta {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-6);
+    flex-shrink: 0;
+}
+
+.cardExplanation {
+    flex-shrink: 0;
+    line-height: var(--leading-xs);
+}
+
+.cardSteps {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    gap: var(--spacing-6);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.cardStep {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+    min-width: 0;
+}
+
+.cardStepTitle {
+    flex: 1;
+    min-width: 0;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    line-height: var(--leading-xs);
+}
+
+.cardChip {
+    flex-shrink: 0;
 }

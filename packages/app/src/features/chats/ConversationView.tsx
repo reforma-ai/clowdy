@@ -76,6 +76,8 @@ export interface ConversationViewProps
      */
     backgroundLine?: string;
     compactComposer?: boolean;
+    /** Whether the step checklist banner renders above the composer (`true` unless Settings > Chat hides it). */
+    showWorkProgress?: boolean;
     ref?: Ref<StreamViewHandle>;
 }
 
@@ -97,6 +99,7 @@ export function ConversationView({
     bottom,
     backgroundLine,
     compactComposer = false,
+    showWorkProgress = true,
     ref,
     ...streamProps
 }: ConversationViewProps) {
@@ -157,7 +160,8 @@ export function ConversationView({
     const hasItems = streamItems.length > 0;
     const items = useMemo(() => (leading ? [leading, ...streamItems] : streamItems), [leading, streamItems]);
     const shown = run && shownRunStatus(run);
-    const workPlan = ownAnswer === undefined && run?.workPlan?.steps.length ? run.workPlan : undefined;
+    const workPlan =
+        showWorkProgress && ownAnswer === undefined && run?.workPlan?.steps.length ? run.workPlan : undefined;
     // The daemon's usage-limit reason carries the reset time; other queue and retry reasons remain ordinary live lines.
     const usageLimit =
         (shown === 'queued' || shown === 'blocked') &&

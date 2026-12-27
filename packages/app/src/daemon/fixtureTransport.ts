@@ -578,7 +578,9 @@ export class FixtureTransport implements Transport {
                     (run.parentRunId !== undefined &&
                         ['running', 'waiting_background', 'waiting_user', 'queued', 'blocked'].includes(run.status)))
         );
-        const keepWorkPlanIds = activeWorkPlanRunIds(activityChats, activityRuns);
+        const readStates =
+            this.#readSyncEnabled || this.#readStates.size > 0 ? Object.fromEntries(this.#readStates) : undefined;
+        const keepWorkPlanIds = activeWorkPlanRunIds(activityChats, activityRuns, readStates);
         return structuredClone({
             cursor: this.#cursor,
             projects: this.#listed(),

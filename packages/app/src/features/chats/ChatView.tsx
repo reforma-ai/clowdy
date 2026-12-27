@@ -233,6 +233,7 @@ export function ChatView({
                     trimCompactedHistory
                     ref={streamView}
                     compactComposer={sideChat}
+                    showWorkProgress={composerBannerPreferences.isShownAbove('workProgress', summaryColumn)}
                     run={run}
                     stream={stream}
                     links={links}

@@ -10,11 +10,18 @@ function memory(initial: Record<string, string> = {}): KeyValueStorage {
 }
 
 describe('composer banner preferences', () => {
-    it('defaults agents and tasks to showing when Info is closed, and hides changes', () => {
+    it('defaults agents, tasks and work progress to showing when Info is closed, and hides changes', () => {
         const preferences = new ComposerBannerPreferences(memory());
-        expect(preferences.above).toEqual({ agents: 'when-info-closed', changes: 'hidden', tasks: 'when-info-closed' });
+        expect(preferences.above).toEqual({
+            agents: 'when-info-closed',
+            changes: 'hidden',
+            tasks: 'when-info-closed',
+            workProgress: 'when-info-closed',
+        });
         expect(preferences.isShownAbove('agents', false)).toBe(true);
         expect(preferences.isShownAbove('agents', true)).toBe(false);
+        expect(preferences.isShownAbove('workProgress', false)).toBe(true);
+        expect(preferences.isShownAbove('workProgress', true)).toBe(false);
     });
 
     it('keeps old enabled and disabled choices while avoiding duplication with Info', () => {
@@ -31,12 +38,19 @@ describe('composer banner preferences', () => {
         preferences.setVisibility('agents', 'always');
         preferences.setVisibility('changes', 'when-info-closed');
         preferences.setVisibility('tasks', 'hidden');
+        preferences.setVisibility('workProgress', 'always');
         const restored = new ComposerBannerPreferences(storage);
-        expect(restored.above).toEqual({ agents: 'always', changes: 'when-info-closed', tasks: 'hidden' });
+        expect(restored.above).toEqual({
+            agents: 'always',
+            changes: 'when-info-closed',
+            tasks: 'hidden',
+            workProgress: 'always',
+        });
         expect(restored.isShownAbove('agents', true)).toBe(true);
         expect(restored.isShownAbove('changes', false)).toBe(true);
         expect(restored.isShownAbove('changes', true)).toBe(false);
         expect(restored.isShownAbove('tasks', false)).toBe(false);
+        expect(restored.isShownAbove('workProgress', true)).toBe(true);
     });
 
     it('uses defaults for invalid values and still works if storage throws', () => {

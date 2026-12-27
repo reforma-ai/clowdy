@@ -119,7 +119,7 @@
     pointer-events: auto;
 }
 
-.archiveStatus > [data-tone] {
+.archiveStatus > [data-tone]:not([data-work-progress]) {
     width: var(--spacing-6);
     height: var(--spacing-6);
 }

@@ -327,8 +327,65 @@ describe('agent activity in the title band', () => {
         expect(spaces.querySelector('[data-live="true"]')).not.toBeNull();
         expect(spaces.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Editing component, 1 of 3 done');
 
-        // A run waiting on user input keeps its non-progress dot rather than showing the pill.
-        expect(layout.querySelector('[data-work-progress]')).toBeNull();
+        // A run waiting on user input keeps its purple tone and status text inside the work-progress pill and hover card.
+        const layoutPill = layout.querySelector('[data-work-progress]')!;
+        expect(layoutPill.textContent).toBe('0/1');
+        expect(layoutPill.getAttribute('data-tone')).toBe('accent');
+        expect(layoutPill.querySelector('[data-live="true"]')).toBeNull();
+        expect(layout.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Waiting for you, 0 of 1 done');
+
+        // Focusing the pill opens the full step-list card with status chips.
+        const trigger = spaces.querySelector<HTMLElement>('[role="img"]')!;
+        await act(async () => trigger.focus());
+        const tooltip = document.body.querySelector<HTMLElement>('[role="tooltip"]')!;
+        expect(tooltip.textContent).toContain('Work progress');
+        expect(tooltip.textContent).toContain('1 of 3 done');
+        expect(tooltip.textContent).toContain('Read code');
+        expect(tooltip.textContent).toContain('Done');
+        expect(tooltip.textContent).toContain('Edit component');
+        expect(tooltip.textContent).toContain('In progress');
+        expect(tooltip.textContent).toContain('Run tests');
+        expect(tooltip.textContent).toContain('Pending');
+
+        // Focusing the waiting_user pill shows its Waiting for you status chip inside the card.
+        const layoutTrigger = layout.querySelector<HTMLElement>('[role="img"]')!;
+        await act(async () => layoutTrigger.focus());
+        const layoutTooltip = document.body.querySelector<HTMLElement>('[role="tooltip"]')!;
+        expect(layoutTooltip.textContent).toContain('Waiting for you');
+        expect(layoutTooltip.textContent).toContain('Confirm');
+    });
+
+    it('shows the yellow work-progress pill for an unread completed chat with a workPlan', async () => {
+        const entries = state.store.activity.spaces[0].entries as ActivityEntry[];
+        entries.push({
+            id: 'done-plan',
+            chatId: 'chat-done-plan',
+            title: 'Finished plan',
+            kind: 'chat',
+            unread: true,
+            finishedAt: 10,
+        });
+        state.store.activity.runs.set('done-plan', {
+            status: 'succeeded',
+            workPlan: {
+                steps: [
+                    { title: 'Step 1', status: 'completed' },
+                    { title: 'Step 2', status: 'completed' },
+                ],
+            },
+        });
+        try {
+            await act(async () => root.render(<ActivityStatus />));
+            await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
+
+            const rows = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+            const doneRow = rows.find(row => row.textContent?.includes('Finished plan'))!;
+            const pill = doneRow.querySelector('[data-work-progress]')!;
+            expect(pill.textContent).toBe('2/2');
+            expect(pill.getAttribute('data-tone')).toBe('warning');
+        } finally {
+            entries.pop();
+        }
     });
 
     it('keeps the work-progress pill with a hollow green ring when agents work inside an idle parent chat', async () => {
@@ -359,7 +416,7 @@ describe('agent activity in the title band', () => {
             expect(pill.getAttribute('data-ring')).toBe('true');
             expect(pill.querySelector('[data-live="true"]')).toBeNull();
             expect(parentRow.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe(
-                'Waiting for threads, 1 of 2 done'
+                'Agents work inside, 1 of 2 done'
             );
         } finally {
             entries.splice(0, entries.length, ...original);

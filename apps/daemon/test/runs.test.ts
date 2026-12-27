@@ -149,6 +149,24 @@ test('activity snapshot keeps workPlan on an idle parent chat while a child thre
         'parent to handle notice and settle'
     );
     expect(rootSnapshot(h.store).activity?.runs.find(run => run.id === parentRunId)?.workPlan).toBeUndefined();
+
+    // When a client tracks read state and has not yet seen the completion, workPlan stays for the unread yellow pill.
+    const completion = getChat(h.store.db, parent.id)?.completion;
+    expect(completion).toBeDefined();
+    await h.fetch(`/v1/projects/${projectId}/chat-read`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ since: completion!.at - 1 }),
+    });
+    expect(rootSnapshot(h.store).activity?.runs.find(run => run.id === parentRunId)?.workPlan).toEqual({
+        steps: [{ title: 'Delegate', status: 'in_progress' }],
+    });
+    await h.fetch(`/v1/projects/${projectId}/chat-read`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ seen: { [parent.id]: completion!.id } }),
+    });
+    expect(rootSnapshot(h.store).activity?.runs.find(run => run.id === parentRunId)?.workPlan).toBeUndefined();
 });
 
 test('the checklist survives non-succeeded terminals and promptless resume, and clears on rewind or handoff', async () => {

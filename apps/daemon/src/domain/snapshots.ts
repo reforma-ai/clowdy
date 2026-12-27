@@ -116,19 +116,21 @@ function activitySnapshot(store: Store, actor: ActorContext): ActivitySnapshot {
         workPlan: string | null;
     })[];
 
-    const keepWorkPlanIds = activeWorkPlanRunIds(chats, runs);
+    const parsedChats = chats.map(chat =>
+        clean({
+            ...chat,
+            sideChat: chat.sideChat ? true : undefined,
+            workPending: chat.workPending ? true : undefined,
+            completion: parseJson<ActivityChat['completion']>(chat.completion),
+            intermediateReply: parseJson<ActivityChat['intermediateReply']>(chat.intermediateReply),
+        })
+    );
+    const readStates = listActorChatReadStates(store.db, actor);
+    const keepWorkPlanIds = activeWorkPlanRunIds(parsedChats, runs, readStates);
 
     return {
         chatCompletions: true,
-        chats: chats.map(chat =>
-            clean({
-                ...chat,
-                sideChat: chat.sideChat ? true : undefined,
-                workPending: chat.workPending ? true : undefined,
-                completion: parseJson<ActivityChat['completion']>(chat.completion),
-                intermediateReply: parseJson<ActivityChat['intermediateReply']>(chat.intermediateReply),
-            })
-        ),
+        chats: parsedChats,
         runs: runs.map(run =>
             clean({
                 ...run,
@@ -136,7 +138,7 @@ function activitySnapshot(store: Store, actor: ActorContext): ActivitySnapshot {
                 workPlan: keepWorkPlanIds.has(run.id) ? parseJson<WorkPlan>(run.workPlan) : undefined,
             })
         ),
-        readStates: listActorChatReadStates(store.db, actor),
+        readStates,
         drafts: listActorActivityComposerDrafts(store.db, actor),
         newDrafts: listActorActivityNewChatDrafts(store.db, actor),
     };

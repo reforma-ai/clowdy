@@ -67,6 +67,10 @@
     cursor: pointer;
 }
 
+.segments[data-static] {
+    cursor: default;
+}
+
 .segmentHit {
     display: inline-flex;
     flex: 0 1 var(--spacing-12);

@@ -11,7 +11,6 @@ import {
 } from '@clowdy/components/List';
 import { OverlayTriggerStateContext, Popover, PopoverScroll } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
-import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
 import { Broom, EditPen, Robot2 } from '@clowdy/icons/14';
 import { shownRunStatus } from '@clowdy/protocol';
@@ -20,9 +19,9 @@ import { use, useState } from 'react';
 import { AgentMark } from '../features/agents/AgentMark';
 import { ActivityIndicator } from '../shared/ActivityIndicator';
 import { ProjectIcon } from '../shared/ProjectIcon';
-import { RUN_STATUS_VIEW } from '../shared/runStatus';
+import { RUN_STATUS_VIEW, type StatusTone } from '../shared/runStatus';
 import { StatusDot } from '../shared/StatusDot';
-import { WorkProgressPill, workPlanProgress, workProgressLabel } from '../shared/WorkProgressPill';
+import { WorkProgressPill, WorkProgressTooltip, workPlanProgress, workProgressLabel } from '../shared/WorkProgressPill';
 import { useRootStore } from '../stores';
 import styles from './ActivityStatus.module.css';
 import { activitySummary } from './activitySummary';
@@ -32,40 +31,36 @@ import type { ActivityEntry, ActivityStore } from '../stores/ActivityStore';
 function rowStatus(entry: ActivityEntry, activity: ActivityStore) {
     const run = activity.runs.get(entry.id);
     const status = run && shownRunStatus(run);
-    if (status === 'failed' || status === 'blocked' || status === 'queued')
-        return { label: RUN_STATUS_VIEW[status].label, tone: RUN_STATUS_VIEW[status].tone, ring: false };
-    if (entry.attention || status === 'waiting_user' || (entry.kind === 'chat' && entry.askingInside))
-        return { label: m.desktop_settings_activity_waiting(), tone: 'accent' as const, ring: false };
-    if (entry.unread && entry.intermediateReply)
-        return { label: m.desktop_settings_activity_unread_reply(), tone: 'warning' as const, ring: false };
-    if (entry.context || (entry.kind === 'chat' && entry.workingInside && status !== 'running')) {
-        const progress = entry.kind === 'chat' ? workPlanProgress(run?.workPlan) : undefined;
-        const baseLabel = m.desktop_settings_activity_agents_inside();
+    const plan = entry.kind === 'chat' ? run?.workPlan : undefined;
+    const progress = workPlanProgress(plan);
+    const finish = (baseLabel: string, tone: StatusTone, options: { ring?: boolean; live?: boolean } = {}) => {
+        const preferCurrentStep = tone === 'success' && !options.ring;
         return {
-            label: progress ? workProgressLabel(baseLabel, progress) : baseLabel,
-            tone: 'success' as const,
-            ring: true,
+            label: progress ? workProgressLabel(baseLabel, progress, preferCurrentStep) : baseLabel,
+            tone,
+            ring: options.ring ?? false,
+            live: options.live ?? false,
             progress,
-            live: false,
+            plan: progress ? plan : undefined,
+            cardStatus: progress && !preferCurrentStep ? { label: baseLabel, tone } : undefined,
         };
-    }
+    };
+
+    if (status === 'failed' || status === 'blocked' || status === 'queued')
+        return finish(RUN_STATUS_VIEW[status].label, RUN_STATUS_VIEW[status].tone);
+    if (entry.attention || status === 'waiting_user' || (entry.kind === 'chat' && entry.askingInside))
+        return finish(m.desktop_settings_activity_waiting(), 'accent');
+    if (entry.unread && entry.intermediateReply) return finish(m.desktop_settings_activity_unread_reply(), 'warning');
+    if (entry.context || (entry.kind === 'chat' && entry.workingInside && status !== 'running'))
+        return finish(m.desktop_settings_activity_agents_inside(), 'success', { ring: true });
     if (entry.unread)
-        return {
-            label: entry.intermediateReply
+        return finish(
+            entry.intermediateReply
                 ? m.desktop_settings_activity_unread_reply()
                 : m.desktop_settings_activity_unread_completion(),
-            tone: 'warning' as const,
-            ring: false,
-        };
-    const progress = entry.kind === 'chat' ? workPlanProgress(run?.workPlan) : undefined;
-    const baseLabel = m.desktop_settings_activity_working();
-    return {
-        label: progress ? workProgressLabel(baseLabel, progress) : baseLabel,
-        tone: 'success' as const,
-        ring: false,
-        progress,
-        live: status === 'running',
-    };
+            'warning'
+        );
+    return finish(m.desktop_settings_activity_working(), 'success', { live: status === 'running' });
 }
 
 /** Shared activity menu sections and rows used by both the header badge popover and the native tray/notch popover. */
@@ -181,16 +176,22 @@ export function ActivityMenuBody({ onSelect }: { onSelect: () => void }) {
                                                 )}
                                                 {!entry.draftOnly &&
                                                     (status.progress ? (
-                                                        <Tooltip content={status.label} placement="left">
+                                                        <WorkProgressTooltip
+                                                            label={status.label}
+                                                            plan={status.plan}
+                                                            status={status.cardStatus}
+                                                            placement="left"
+                                                        >
                                                             <span role="img" aria-label={status.label} tabIndex={-1}>
                                                                 <WorkProgressPill
                                                                     completed={status.progress.completed}
                                                                     total={status.progress.total}
+                                                                    tone={status.tone}
                                                                     live={status.live}
                                                                     ring={status.ring}
                                                                 />
                                                             </span>
-                                                        </Tooltip>
+                                                        </WorkProgressTooltip>
                                                     ) : (
                                                         <span role="img" aria-label={status.label}>
                                                             <StatusDot

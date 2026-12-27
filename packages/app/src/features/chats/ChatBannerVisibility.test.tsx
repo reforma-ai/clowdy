@@ -63,12 +63,14 @@ const BLOCKS: Record<SummaryBlock, string> = {
     agents: '[aria-label="Work in progress"]',
     changes: '[data-testid="changes-banner"]',
     tasks: '[aria-label="Chat tasks"]',
+    workProgress: '[aria-label="Work progress"]',
 };
 /** What each block is in the popover: each block has its own group. */
 const IN_POPOVER: Record<SummaryBlock, string> = {
     agents: '[aria-label="Agents and background work"]',
     changes: '[role="group"][aria-label="Last run"]',
     tasks: '[aria-label="Chat tasks"]',
+    workProgress: '[role="group"][aria-label="Work progress"]',
 };
 
 let container: HTMLDivElement;
@@ -128,6 +130,10 @@ const empty = (...blocks: SummaryBlock[]) =>
             if (blocks.includes('tasks')) {
                 for (const task of project.tasksOfChat('c-1')) project.tasks.delete(task.id);
             }
+            if (blocks.includes('workProgress')) {
+                const run = project.runs.get('r-orch-1');
+                if (run) project.runs.set('r-orch-1', { ...run, workPlan: undefined });
+            }
         })
     );
 
@@ -139,6 +145,12 @@ beforeEach(async () => {
     const data = createFixtureData();
 
     data.runs.find(run => run.id === 'r-orch-1')!.status = 'succeeded';
+    data.runs.find(run => run.id === 'r-orch-1')!.workPlan = {
+        steps: [
+            { title: 'Inspect', status: 'completed' },
+            { title: 'Update', status: 'in_progress' },
+        ],
+    };
     store = new RootStore(new FixtureTransport({ data }));
     await store.load();
     await store.refreshAgents();
@@ -163,21 +175,22 @@ describe('the status blocks of a chat', () => {
             composerBannerPreferences.setVisibility('agents', 'when-info-closed');
             composerBannerPreferences.setVisibility('changes', 'always');
             composerBannerPreferences.setVisibility('tasks', 'hidden');
+            composerBannerPreferences.setVisibility('workProgress', 'when-info-closed');
         });
         await draw('c-1');
-        expect(SUMMARY_BLOCKS.map(above)).toEqual([true, true, false]);
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([true, true, false, true]);
 
         await press(button()!);
-        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, true, false]);
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, true, false, false]);
 
         await press(button()!);
-        expect(SUMMARY_BLOCKS.map(above)).toEqual([true, true, false]);
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([true, true, false, true]);
     });
     it('shows agents and tasks above the message box with the default selection', async () => {
         show('changes', false);
         await draw('c-1');
 
-        expect(SUMMARY_BLOCKS.map(above)).toEqual([true, false, true]);
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([true, false, true, true]);
         expect(button()).not.toBeNull();
     });
 
@@ -185,29 +198,32 @@ describe('the status blocks of a chat', () => {
         await draw('c-1');
 
         show('tasks', false);
-        expect(SUMMARY_BLOCKS.map(above)).toEqual([true, true, false]);
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([true, true, false, true]);
 
         show('changes', false);
-        expect(SUMMARY_BLOCKS.map(above)).toEqual([true, false, false]);
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([true, false, false, true]);
 
         show('agents', false);
-        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, false, false]);
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, false, false, true]);
+
+        show('workProgress', false);
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, false, false, false]);
 
         show('tasks', true);
-        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, false, true]);
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, false, true, false]);
     });
 
     it('stay in the popover when switched off above the box', async () => {
         await draw('c-1');
         for (const block of SUMMARY_BLOCKS) show(block, false);
 
-        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, false, false]);
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, false, false, false]);
         expect(button()).not.toBeNull();
 
         await press(button()!);
 
-        expect(SUMMARY_BLOCKS.map(inPopover)).toEqual([true, true, true]);
-        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, false, false]);
+        expect(SUMMARY_BLOCKS.map(inPopover)).toEqual([true, true, true, true]);
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, false, false, false]);
     });
 
     it('are in both places while the popover is open and the block is switched on', async () => {
@@ -215,8 +231,8 @@ describe('the status blocks of a chat', () => {
         show('tasks', false);
         await press(button()!);
 
-        expect(SUMMARY_BLOCKS.map(above)).toEqual([true, true, false]);
-        expect(SUMMARY_BLOCKS.map(inPopover)).toEqual([true, true, true]);
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([true, true, false, true]);
+        expect(SUMMARY_BLOCKS.map(inPopover)).toEqual([true, true, true, true]);
         expect(container.querySelectorAll(BLOCKS.agents)).toHaveLength(1);
         expect(popover()!.querySelectorAll(IN_POPOVER.agents)).toHaveLength(1);
         // Shut, the popover holds nothing, so a block above the box is not drawn twice.
@@ -225,13 +241,14 @@ describe('the status blocks of a chat', () => {
         expect(document.body.querySelectorAll(BLOCKS.agents)).toHaveLength(1);
     });
 
-    it('puts the last run in its own group after the work and tasks', async () => {
+    it('puts the work progress above tasks and agents, and the last run after them', async () => {
         await draw('c-1');
         await press(button()!);
 
         const found = [...popover()!.querySelectorAll(Object.values(IN_POPOVER).join(','))];
 
         expect(found.map(element => SUMMARY_BLOCKS.find(block => element.matches(IN_POPOVER[block])))).toEqual([
+            'workProgress',
             'tasks',
             'agents',
             'changes',
@@ -245,25 +262,29 @@ describe('the status blocks of a chat', () => {
 
         const work = popover()!.querySelector(IN_POPOVER.agents)!;
         const tasks = popover()!.querySelector(IN_POPOVER.tasks)!;
+        const workProgress = popover()!.querySelector(IN_POPOVER.workProgress)!;
 
         expect(work.getAttribute('data-variant')).toBeNull();
         expect(tasks.getAttribute('data-variant')).toBeNull();
+        expect(workProgress.getAttribute('data-variant')).toBeNull();
         expect(
             [...work.querySelectorAll('[role="group"][aria-label]')].map(group => group.getAttribute('aria-label'))
         ).toEqual(['Agents']);
         expect(tasks.textContent).toContain('Tasks');
+        expect(workProgress.textContent).toContain('Work progress');
         expect(container.querySelector(BLOCKS.agents)!.getAttribute('data-variant')).toBe('composer');
         expect(container.querySelector(BLOCKS.tasks)!.getAttribute('data-variant')).toBe('composer');
+        expect(container.querySelector(BLOCKS.workProgress)!.getAttribute('data-variant')).toBe('composer');
     });
 
     it('are put in the popover only when they have something to show, whatever stands above the box', async () => {
-        await empty('agents', 'tasks');
+        await empty('agents', 'tasks', 'workProgress');
         await draw('c-1');
         show('changes', false);
         await press(button()!);
 
-        expect(SUMMARY_BLOCKS.map(inPopover)).toEqual([false, true, false]);
-        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, false, false]);
+        expect(SUMMARY_BLOCKS.map(inPopover)).toEqual([false, true, false, false]);
+        expect(SUMMARY_BLOCKS.map(above)).toEqual([false, false, false, false]);
     });
 });
 
