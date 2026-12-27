@@ -486,7 +486,7 @@
 }
 
 .deviceSection:not(:first-child) {
-    margin-top: var(--spacing-xs);
+    margin-top: var(--spacing-8);
 }
 
 .deviceSection[data-collapsed] + .deviceSection {
@@ -499,14 +499,13 @@
     min-width: 0;
     min-height: var(--spacing-40);
     padding: 0 var(--spacing-6);
-    border-block-end: 1px solid var(--color-surface-border);
     cursor: pointer;
     user-select: none;
     transition: color var(--transition-duration-fast);
 }
 
-.deviceHeader:not([data-collapsed]) {
-    margin-block-end: var(--spacing-8);
+.deviceSection:not(:first-child) .deviceHeader {
+    border-block-start: 1px solid var(--color-surface-border);
 }
 
 .deviceHeader:hover,
