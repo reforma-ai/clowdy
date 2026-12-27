@@ -1,5 +1,14 @@
 @reference '@clowdy/styles/rulesets';
 
+.contextGroup {
+    min-width: 0;
+}
+
+.contextGroup > [role='group'] > :first-child {
+    min-height: 0;
+    padding-block: var(--spacing-sm) var(--spacing-md);
+}
+
 .contextRow {
     min-width: 0;
 }

@@ -77,80 +77,84 @@ export function SummaryContext({
 
     if (!fill && !awaitingReading && timing) {
         return (
-            <SummaryGroup
-                title={timing.endedAt === undefined ? m.desktop_run_current() : m.desktop_run_last()}
-                summary={<RunDurationBadge timing={timing} />}
-            >
-                {null}
-            </SummaryGroup>
+            <div className={styles.contextGroup}>
+                <SummaryGroup
+                    title={timing.endedAt === undefined ? m.desktop_run_current() : m.desktop_run_last()}
+                    summary={<RunDurationBadge timing={timing} />}
+                >
+                    {null}
+                </SummaryGroup>
+            </div>
         );
     }
 
     const tokens = fill && `${fill.used} / ${fill.size}`;
 
     return (
-        <SummaryGroup
-            title={m.desktop_conversation_context_usage()}
-            summary={timing ? <RunDurationBadge timing={timing} /> : undefined}
-        >
-            <div className={styles.contextRow}>
-                <SummaryRow
-                    inlineAction={
-                        compacts.available ? (
-                            <span className={styles.compact}>
-                                <Button
-                                    size="xs"
-                                    variant="filling"
-                                    color="secondary"
-                                    iconOnly
-                                    aria-label={m.desktop_conversation_compact_context()}
-                                    tooltip={m.desktop_conversation_summarize()}
-                                    disabledReason={compacts.disabledReason}
-                                    isDisabled={!fill || compacts.queued}
-                                    isPending={isPending}
-                                    onPress={() => void compact()}
+        <div className={styles.contextGroup}>
+            <SummaryGroup
+                title={m.desktop_conversation_context_usage()}
+                summary={timing ? <RunDurationBadge timing={timing} /> : undefined}
+            >
+                <div className={styles.contextRow}>
+                    <SummaryRow
+                        inlineAction={
+                            compacts.available ? (
+                                <span className={styles.compact}>
+                                    <Button
+                                        size="xs"
+                                        variant="filling"
+                                        color="secondary"
+                                        iconOnly
+                                        aria-label={m.desktop_conversation_compact_context()}
+                                        tooltip={m.desktop_conversation_summarize()}
+                                        disabledReason={compacts.disabledReason}
+                                        isDisabled={!fill || compacts.queued}
+                                        isPending={isPending}
+                                        onPress={() => void compact()}
+                                    >
+                                        <Collapse />
+                                    </Button>
+                                </span>
+                            ) : undefined
+                        }
+                        detail={
+                            tokens && cache ? (
+                                <Tooltip
+                                    content={`${m.desktop_conversation_cache_hit_rate()}: ${cache.label}`}
+                                    nonInteractiveTrigger
                                 >
-                                    <Collapse />
-                                </Button>
-                            </span>
-                        ) : undefined
-                    }
-                    detail={
-                        tokens && cache ? (
-                            <Tooltip
-                                content={`${m.desktop_conversation_cache_hit_rate()}: ${cache.label}`}
-                                nonInteractiveTrigger
-                            >
-                                {/* biome-ignore lint/a11y/noNoninteractiveTabindex: The count has a keyboard-accessible tooltip. */}
-                                <span tabIndex={0}>{tokens}</span>
-                            </Tooltip>
-                        ) : (
-                            tokens
-                        )
-                    }
-                    footer={
-                        <div className={styles.context}>
-                            {fill ? (
-                                <Meter
-                                    className={styles.meter}
-                                    aria-label={m.desktop_conversation_context_used()}
-                                    value={fill.percent}
-                                    valueLabel={fill.label}
-                                    tone={fill.tone === 'normal' ? 'primary' : fill.tone}
-                                />
+                                    {/* biome-ignore lint/a11y/noNoninteractiveTabindex: The count has a keyboard-accessible tooltip. */}
+                                    <span tabIndex={0}>{tokens}</span>
+                                </Tooltip>
                             ) : (
-                                <ProgressBar
-                                    className={styles.meter}
-                                    aria-label={m.desktop_updating()}
-                                    isIndeterminate
-                                />
-                            )}
-                        </div>
-                    }
-                >
-                    {fill?.label ?? m.desktop_updating()}
-                </SummaryRow>
-            </div>
-        </SummaryGroup>
+                                tokens
+                            )
+                        }
+                        footer={
+                            <div className={styles.context}>
+                                {fill ? (
+                                    <Meter
+                                        className={styles.meter}
+                                        aria-label={m.desktop_conversation_context_used()}
+                                        value={fill.percent}
+                                        valueLabel={fill.label}
+                                        tone={fill.tone === 'normal' ? 'primary' : fill.tone}
+                                    />
+                                ) : (
+                                    <ProgressBar
+                                        className={styles.meter}
+                                        aria-label={m.desktop_updating()}
+                                        isIndeterminate
+                                    />
+                                )}
+                            </div>
+                        }
+                    >
+                        {fill?.label ?? m.desktop_updating()}
+                    </SummaryRow>
+                </div>
+            </SummaryGroup>
+        </div>
     );
 }
