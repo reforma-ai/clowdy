@@ -133,6 +133,8 @@ export interface StreamViewProps {
     onDecide?: (approvalId: string, decision: ApprovalDecision) => void | Promise<void>;
     /** Shown while there are no items. */
     emptyState?: ReactNode;
+    /** Rendered right after the stream blocks (before any idle or waiting notice). */
+    afterBlocks?: ReactNode;
     /** Rendered right after an item, in the stream's own flow. */
     /** What the text may point at in the app: a task key becomes a chip that opens the task. */
     links?: StreamLinks;
@@ -202,6 +204,7 @@ export const StreamView = observer(function StreamView({
     emptyState,
     links = NO_LINKS,
     errorAction,
+    afterBlocks,
     messageActions,
     editing,
     forkedFrom,
@@ -754,6 +757,7 @@ export const StreamView = observer(function StreamView({
                                                 );
                                         }
                                     })}
+                                    {afterBlocks}
                                     {showWorking && (
                                         <WorkingLine
                                             text={typeof working === 'string' ? working : undefined}

@@ -64,14 +64,6 @@ const BLOCKS: Record<SummaryBlock, { title: string; description: string }> = {
             return m.desktop_settings_chat_show_running_desc();
         },
     },
-    changes: {
-        get title() {
-            return m.desktop_settings_chat_show_last_run();
-        },
-        get description() {
-            return m.desktop_settings_chat_show_last_run_desc();
-        },
-    },
     tasks: {
         get title() {
             return m.desktop_settings_chat_show_tasks();

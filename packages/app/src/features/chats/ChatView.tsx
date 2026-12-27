@@ -254,6 +254,7 @@ export function ChatView({
                     forkedFrom={origin}
                     emptyState={<ChatGreeting className={styles.empty} />}
                     errorAction={errorAction}
+                    afterBlocks={<LastRunBanner chat={chat} run={run} stream={stream} />}
                     ownAnswer={
                         asked && {
                             questionId: asked.questionId,
@@ -288,11 +289,6 @@ export function ChatView({
                                 'agents',
                                 summaryColumn && infoPanelPreferences.isShown('agents')
                             ) && <RunningAgents chat={chat} />}
-                            {/* What the chat's latest run changed, once it is at rest and the person has not written since; for a read only chat too. */}
-                            {composerBannerPreferences.isShownAbove(
-                                'changes',
-                                summaryColumn && infoPanelPreferences.isShown('lastRun')
-                            ) && <LastRunBanner chat={chat} run={run} stream={stream} />}
                             {composerBannerPreferences.isShownAbove(
                                 'tasks',
                                 summaryColumn && infoPanelPreferences.isShown('tasks')

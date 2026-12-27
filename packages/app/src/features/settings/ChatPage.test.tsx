@@ -47,7 +47,6 @@ const checked = (group: string) =>
     named(container, '[aria-labelledby]', group)?.querySelector('[role="radio"][aria-checked="true"]')?.textContent;
 const BLOCK_TITLES: Record<SummaryBlock, string> = {
     agents: 'Show running agents',
-    changes: 'Show last run changes',
     tasks: 'Show tasks',
     workProgress: 'Show work progress',
 };
@@ -181,18 +180,12 @@ describe('ChatPage', () => {
 
     it('offers a visibility selector for each block', () => {
         expect(container.textContent).toContain('Above the composer');
-        expect(SUMMARY_BLOCKS.map(block => blockSelect(block)?.textContent)).toEqual([
-            'Always',
-            'Always',
-            'Always',
-            'Always',
-        ]);
+        expect(SUMMARY_BLOCKS.map(block => blockSelect(block)?.textContent)).toEqual(['Always', 'Always', 'Always']);
     });
 
     it('says what each switch does in a line with no period after it', () => {
         for (const line of [
             'Show the agents and background commands at work above the message box',
-            'Show changed files above the message box after the agent finishes',
             "Show the chat's tasks and their progress above the message box",
             'Show the step checklist above the message box',
         ]) {
@@ -202,17 +195,10 @@ describe('ChatPage', () => {
     });
 
     it('shows independent visibility choices in the settings', () => {
-        act(() => composerBannerPreferences.setVisibility('changes', 'when-info-closed'));
         act(() => composerBannerPreferences.setVisibility('tasks', 'hidden'));
-        expect(SUMMARY_BLOCKS.map(block => blockSelect(block)?.textContent)).toEqual([
-            'Always',
-            'When Info is closed',
-            'Hide',
-            'Always',
-        ]);
+        expect(SUMMARY_BLOCKS.map(block => blockSelect(block)?.textContent)).toEqual(['Always', 'Hide', 'Always']);
         expect(new ComposerBannerPreferences(window.localStorage).above).toEqual({
             agents: 'always',
-            changes: 'when-info-closed',
             tasks: 'hidden',
             workProgress: 'always',
         });
