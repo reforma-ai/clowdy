@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { projectsInfoOf } from '../openWith/projectsInfoStore';
 import { onFolderGitRefresh } from '../openWith/useFolderGit';
+import { isFolderMissing } from '../settings/projects/projectView';
 import { onTidyFinished } from '../worktrees/confirmTidyWorktrees';
 import { worktreeCache } from '../worktrees/worktreeCache';
 import {
@@ -10,28 +11,39 @@ import {
     retainSettledTokens,
     sameReadyTokens,
     unsettledWorkspaceIds,
-} from './useSidebarWorktrees';
+} from './workspaceReadiness';
 
 import type { FolderWorktrees, ProjectInfo } from '@clowdy/protocol';
 import type { DaemonProjectBinding, RootStore } from '../../stores/RootStore';
 
-export interface EnrolledBindingsData {
+export interface SpaceBindingData {
+    worktrees?: readonly FolderWorktrees[];
+    unsettledWorkspaces?: ReadonlySet<string>;
+    info?: ProjectInfo;
+    missing: ReadonlySet<string>;
+}
+
+export const EMPTY_BINDING_DATA: SpaceBindingData = { missing: new Set() };
+
+export interface SpaceBindingsData {
     worktreesByDaemon: ReadonlyMap<string, readonly FolderWorktrees[]>;
     unsettledByDaemon: ReadonlyMap<string, ReadonlySet<string>>;
     infoByDaemon: ReadonlyMap<string, ProjectInfo>;
+    missingByDaemon: ReadonlyMap<string, ReadonlySet<string>>;
+    dataOf: (daemonId: string) => SpaceBindingData;
 }
 
 /**
- * Reads sidebar worktrees and folder info (`ProjectInfo`) for every connected enrolled peer binding in a Space.
- * Keeps a constant hook signature regardless of how many enrolled machines are online.
+ * Reads sidebar worktrees and folder info (`ProjectInfo`) for every daemon binding in a Space.
+ * Keeps a constant hook signature regardless of how many devices are online.
  */
-export function useEnrolledBindingsData(
+export function useSpaceBindingsData(
     root: RootStore,
     bindings: readonly DaemonProjectBinding[],
     worktreesEnabled: boolean,
     infoEnabled = true
-): EnrolledBindingsData {
-    const enrolled = bindings.filter(binding => !binding.isLocal && binding.state);
+): SpaceBindingsData {
+    const enrolled = bindings.filter(binding => binding.state && !binding.state.backendOnly);
     const key = enrolled
         .map(binding => {
             const chats = [...(binding.state?.chats.values() ?? [])]
@@ -42,7 +54,7 @@ export function useEnrolledBindingsData(
                 )
                 .join(',');
             const folders = binding.project.folders.map(f => `${f.id}:${f.path}`).join(',');
-            return `${binding.daemonId}:${binding.project.id}:${binding.status}:${folders}:${chats}`;
+            return `${binding.daemonId}:${binding.project.id}:${binding.status}:${binding.state?.status}:${folders}:${chats}`;
         })
         .join('|');
 
@@ -95,7 +107,7 @@ export function useEnrolledBindingsData(
             return changed ? next : current;
         });
         const settleDaemon = (binding: (typeof enrolled)[number]) => {
-            if (binding.status === 'offline' || binding.status === 'revoked') return;
+            if (binding.status !== 'connected' || binding.state?.status !== 'ready') return;
             const ready = readyByDaemon.get(binding.daemonId)!;
             void worktreeCache(binding.transport)
                 .project(binding.project.id)
@@ -175,7 +187,7 @@ export function useEnrolledBindingsData(
             });
         };
         const refreshBinding = (binding: (typeof enrolled)[number]) => {
-            if (binding.status === 'offline' || binding.status === 'revoked') return;
+            if (binding.status !== 'connected' || binding.state?.status !== 'ready') return;
             void projectsInfoOf(binding.transport).refreshProject(binding.project.id);
         };
         const refreshAll = () => {
@@ -186,7 +198,16 @@ export function useEnrolledBindingsData(
             refreshBinding(binding);
         }
         sync();
-        window.addEventListener('focus', refreshAll);
+        const onFocus = () => {
+            for (const binding of enrolled) {
+                if (binding.status === 'connected' && binding.state?.status === 'ready')
+                    void projectsInfoOf(binding.transport).refreshAll();
+            }
+        };
+        window.addEventListener('focus', onFocus);
+        const timer = setInterval(() => {
+            if (!document.hidden) refreshAll();
+        }, 60_000);
         const stopGit = onFolderGitRefresh(id => {
             for (const binding of enrolled) {
                 if (binding.project.id === id) refreshBinding(binding);
@@ -196,10 +217,26 @@ export function useEnrolledBindingsData(
             disposed = true;
             for (const stop of cleanups) stop();
             stopGit();
-            window.removeEventListener('focus', refreshAll);
+            window.removeEventListener('focus', onFocus);
+            clearInterval(timer);
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [infoEnabled, key]);
 
-    return { worktreesByDaemon, unsettledByDaemon, infoByDaemon };
+    const unsettledKey = JSON.stringify([...unsettledByDaemon].map(([id, values]) => [id, [...values]]));
+    return useMemo(() => {
+        const missingByDaemon = new Map(
+            [...infoByDaemon].map(([daemonId, info]) => [
+                daemonId,
+                new Set(info.folders.filter(isFolderMissing).map(folder => folder.folderId)),
+            ])
+        );
+        const dataOf = (daemonId: string): SpaceBindingData => ({
+            worktrees: worktreesByDaemon.get(daemonId),
+            unsettledWorkspaces: unsettledByDaemon.get(daemonId),
+            info: infoByDaemon.get(daemonId),
+            missing: missingByDaemon.get(daemonId) ?? EMPTY_BINDING_DATA.missing,
+        });
+        return { worktreesByDaemon, unsettledByDaemon, infoByDaemon, missingByDaemon, dataOf };
+    }, [worktreesByDaemon, infoByDaemon, unsettledKey]);
 }

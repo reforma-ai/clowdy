@@ -24,9 +24,7 @@ import { newChatDraftKey } from '../chats/composerDrafts';
 import { transferDraftFiles } from '../chats/useComposerFiles';
 import { refreshFolderGit } from '../openWith/useFolderGit';
 import { thisComputerName } from '../remote/remoteView';
-import { isFolderMissing } from '../settings/projects/projectView';
 import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog';
-import { useProjectsInfo } from '../settings/projects/useProjectsInfo';
 import { useSidePanel } from '../sidePanel';
 import { spaceFolderSetupAccount } from '../spaceFolders/SpaceFolderSetup';
 import { spaceFolderConnection, spaceFolderSetupConnection } from '../spaceFolders/SpaceFolders';
@@ -41,10 +39,9 @@ import { ProjectSidebar } from './ProjectSidebar';
 import { RunDetail } from './RunDetail';
 import styles from './Screen.module.css';
 import { spaceSwitcher } from './spaceSwitcherPreference';
-import { useSidebarWorktrees } from './useSidebarWorktrees';
-import { useEnrolledBindingsData } from './useSpaceBindingsData';
+import { useSpaceBindingsData } from './useSpaceBindingsData';
 
-import type { FolderId, FolderWorktrees, ProjectFolder, ProjectInfo } from '@clowdy/protocol';
+import type { FolderId, ProjectFolder } from '@clowdy/protocol';
 import type { DaemonMachineChoice, DaemonProjectBinding } from '../../stores/RootStore';
 
 /**
@@ -60,8 +57,7 @@ export function Screen() {
     const machineChoices = root.spaceMachineChoices(spaceProject.id);
     const hasLocal = !spaceProject.backendOnly;
     const secondaryReady = typeof root.secondaryDataReady === 'boolean' ? root.secondaryDataReady : true;
-    const localSidebarWorktrees = useSidebarWorktrees(ui.groupByWorktree && hasLocal && secondaryReady);
-    const enrolledData = useEnrolledBindingsData(root, bindings, ui.groupByWorktree && secondaryReady, secondaryReady);
+    const bindingsData = useSpaceBindingsData(root, bindings, ui.groupByWorktree && secondaryReady, secondaryReady);
     const [ensuringState, setEnsuringState] = useState<{
         daemonId: string;
         folderId?: FolderId;
@@ -167,14 +163,7 @@ export function Screen() {
         };
     }, [expanded, settingsOpen, run, chat, chatRun, ui, activeChatCompletions]);
 
-    // The list and the new-chat page share the read that detects folders gone from disk.
-    const { info } = useProjectsInfo({
-        enabled: hasLocal && secondaryReady,
-        poll: false,
-        refreshOnFocus: hasLocal,
-        ...(hasLocal && { refreshProjectId: spaceProject.id }),
-    });
-    const localProjectInfo = hasLocal ? info.get(spaceProject.id) : undefined;
+    const localProjectInfo = bindingsData.infoByDaemon.get(root.daemons.primaryId);
     const sourceFolders = [...(spaceProject.source?.folders.values() ?? [])];
     const folderGitUrls = new Map<string, string | null>();
     for (const folder of localProjectInfo?.folders ?? []) {
@@ -211,29 +200,9 @@ export function Screen() {
               : hasLocal && localProjectInfo !== undefined && !hasAnyGit
                 ? m.desktop_conversation_remote_requires_git_folder()
                 : undefined;
-    const worktreesByDaemon = new Map<string, readonly FolderWorktrees[]>(enrolledData.worktreesByDaemon);
-    const unsettledByDaemon = new Map<string, ReadonlySet<string>>(enrolledData.unsettledByDaemon);
-    const infoByDaemon = new Map<string, ProjectInfo>(enrolledData.infoByDaemon);
-    const missingByDaemon = new Map<string, ReadonlySet<FolderId>>();
-    if (hasLocal && localSidebarWorktrees.worktrees) {
-        worktreesByDaemon.set(root.daemons.primaryId, localSidebarWorktrees.worktrees);
-    }
-    if (hasLocal && localSidebarWorktrees.unsettledWorkspaces.size > 0) {
-        unsettledByDaemon.set(root.daemons.primaryId, localSidebarWorktrees.unsettledWorkspaces);
-    }
-    if (hasLocal && localProjectInfo) infoByDaemon.set(root.daemons.primaryId, localProjectInfo);
-    for (const binding of bindings) {
-        const bInfo = binding.isLocal ? localProjectInfo : enrolledData.infoByDaemon.get(binding.daemonId);
-        missingByDaemon.set(
-            binding.daemonId,
-            new Set(bInfo?.folders.filter(isFolderMissing).map(folder => folder.folderId))
-        );
-    }
-    const localMissing = missingByDaemon.get(root.daemons.primaryId) ?? new Set<FolderId>();
+    const { worktreesByDaemon, infoByDaemon, missingByDaemon } = bindingsData;
     const activeMissing = (activeBinding && missingByDaemon.get(activeBinding.daemonId)) ?? new Set<FolderId>();
-    const activeSidebarWorktrees = activeBinding
-        ? worktreesByDaemon.get(activeBinding.daemonId)
-        : localSidebarWorktrees.worktrees;
+    const activeSidebarWorktrees = activeBinding ? worktreesByDaemon.get(activeBinding.daemonId) : undefined;
 
     // The sidebar names the folder when its chats are grouped by folder.
     const where =
@@ -936,21 +905,14 @@ export function Screen() {
             defaultWidth={270}
             maxWidth={320}
             sidebar={
-                <ProjectSidebar info={info} covered={expanded}>
+                <ProjectSidebar covered={expanded}>
                     <AgentList
                         selection={selection}
                         chats={chats}
-                        missing={localMissing}
                         isCovered={expanded}
-                        projectInfo={localProjectInfo}
-                        sidebarWorktrees={localSidebarWorktrees.worktrees}
-                        unsettledWorkspaces={localSidebarWorktrees.unsettledWorkspaces}
-                        bindings={bindings.length > 0 ? bindings : undefined}
+                        bindings={bindings}
                         machineChoices={machineChoices}
-                        worktreesByDaemon={worktreesByDaemon}
-                        unsettledByDaemon={unsettledByDaemon}
-                        infoByDaemon={infoByDaemon}
-                        missingByDaemon={missingByDaemon}
+                        dataOf={bindingsData.dataOf}
                         activeBinding={activeBinding}
                         ensuringMachine={ensuringMachine}
                         devicesLoading={devicesLoading || autoEnsurePending}

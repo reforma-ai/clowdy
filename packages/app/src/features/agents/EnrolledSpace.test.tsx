@@ -34,7 +34,7 @@ import { DraftChat } from './DraftChat';
 import { DraftFolderSelect } from './DraftFolderSelect';
 import { DraftMachineSelect } from './DraftMachineSelect';
 import { Screen } from './Screen';
-import { type EnrolledBindingsData, useEnrolledBindingsData } from './useSpaceBindingsData';
+import { type SpaceBindingsData, useSpaceBindingsData } from './useSpaceBindingsData';
 import { WorktreeCardHeader } from './WorktreeCardHeader';
 import { worktreeKey } from './worktreeCards';
 
@@ -688,10 +688,9 @@ describe('Enrolled machines in one Space', () => {
                             <AgentList
                                 selection={{ draft: false, chat: undefined, run: undefined }}
                                 chats={[]}
-                                missing={new Set()}
                                 isCovered={false}
                                 bindings={root.projectBindings(FIXTURE_PROJECT_ID)}
-                                infoByDaemon={new Map([[daemonId, info]])}
+                                dataOf={id => ({ info: id === daemonId ? info : undefined, missing: new Set() })}
                             />
                         </RootStoreProvider>
                     )
@@ -745,7 +744,6 @@ describe('Enrolled machines in one Space', () => {
                                     <AgentList
                                         selection={{ chat: undefined, run: undefined, draft: false }}
                                         chats={[...spaceProject.chats.values()]}
-                                        missing={new Set()}
                                         isCovered={false}
                                         bindings={bindings}
                                     />
@@ -879,7 +877,6 @@ describe('Enrolled machines in one Space', () => {
                                     <AgentList
                                         selection={{ chat: undefined, run: undefined, draft: false }}
                                         chats={[...spaceProject.chats.values()]}
-                                        missing={new Set()}
                                         isCovered={false}
                                         bindings={localOnlyBindings}
                                     />
@@ -962,7 +959,6 @@ describe('Enrolled machines in one Space', () => {
                                     <AgentList
                                         selection={{ chat: undefined, run: undefined, draft: false }}
                                         chats={[...webBinding.state!.chats.values()]}
-                                        missing={new Set()}
                                         isCovered={false}
                                         bindings={bindings}
                                     />
@@ -1167,7 +1163,7 @@ describe('Enrolled machines in one Space', () => {
         root.dispose();
     });
 
-    it('useEnrolledBindingsData shares ProjectsInfoStore with useFolderGit and refreshes infoByDaemon on onFolderGitRefresh', async () => {
+    it('useSpaceBindingsData shares ProjectsInfoStore with useFolderGit and refreshes infoByDaemon on onFolderGitRefresh', async () => {
         const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
         try {
             await backends.start(bridge).loaded;
@@ -1195,10 +1191,10 @@ describe('Enrolled machines in one Space', () => {
                 },
             ]);
 
-            let latestData: EnrolledBindingsData | undefined;
+            let latestData: SpaceBindingsData | undefined;
             function Probe() {
                 const bindings = root.projectBindings(FIXTURE_PROJECT_ID);
-                latestData = useEnrolledBindingsData(root, bindings, false, true);
+                latestData = useSpaceBindingsData(root, bindings, false, true);
                 const git = useFolderGit('prj_remote', 'fld_remote');
                 return (
                     <div>
@@ -1238,11 +1234,31 @@ describe('Enrolled machines in one Space', () => {
                 projectsInfoOf(remoteWrapped).get('prj_remote')
             );
 
+            vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+            // Re-mount with the timer controlled, without a Git event or window focus.
+            await act(async () => reactRoot.render(null));
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <PlaceTransportProvider value={remoteWrapped}>
+                            <Probe />
+                        </PlaceTransportProvider>
+                    </RootStoreProvider>
+                )
+            );
+            remoteBranch = 'feat/polled-branch';
+            await act(async () => {
+                vi.advanceTimersByTime(60_000);
+            });
+            expect(container.querySelector('[data-daemon-branch]')?.textContent).toBe('feat/polled-branch');
+            vi.useRealTimers();
+
             // Identical answer on focus preserves infoByDaemon Map identity.
             const infoMapBeforeFocus = latestData?.infoByDaemon;
             await act(async () => void window.dispatchEvent(new Event('focus')));
             expect(latestData?.infoByDaemon).toBe(infoMapBeforeFocus);
         } finally {
+            vi.useRealTimers();
             root.dispose();
         }
     });
@@ -1648,7 +1664,6 @@ describe('Enrolled machines in one Space', () => {
                                 <AgentList
                                     selection={{ chat: undefined, run: undefined, draft: false }}
                                     chats={[...spaceProject.chats.values()]}
-                                    missing={new Set()}
                                     isCovered={false}
                                     bindings={bindings}
                                     machineChoices={machineChoices}
@@ -3050,7 +3065,6 @@ describe('Enrolled machines in one Space', () => {
                                         <AgentList
                                             selection={{ chat: undefined, run: undefined, draft: false }}
                                             chats={[...spaceProject.chats.values()]}
-                                            missing={new Set()}
                                             isCovered={false}
                                             bindings={root.projectBindings(FIXTURE_PROJECT_ID)}
                                         />

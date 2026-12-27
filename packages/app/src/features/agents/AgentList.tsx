@@ -127,17 +127,17 @@ import { RowFold } from './RowFold';
 import { SubagentMenu } from './SubagentMenu';
 import { spaceSwitcher } from './spaceSwitcherPreference';
 import { useChatListOrder } from './useChatListOrder';
+import { EMPTY_BINDING_DATA, type SpaceBindingData } from './useSpaceBindingsData';
 import { WorktreeCardHeader } from './WorktreeCardHeader';
 import { samePath, worktreeLabel } from './workspaceChoice';
 import { chatWorktreeKey, type WorktreeCard, worktreeCards, worktreeKey, worktreeRank } from './worktreeCards';
 
-import type { Chat, ChatId, FolderId, FolderWorktrees, ProjectInfo, Run } from '@clowdy/protocol';
+import type { Chat, ChatId, FolderId, ProjectInfo, Run } from '@clowdy/protocol';
 import type { Transport } from '../../daemon/transport';
 import type { ProjectState } from '../../stores';
 import type { DaemonMachineChoice, DaemonProjectBinding } from '../../stores/RootStore';
 
 const NO_RUNS: readonly Run[] = [];
-const NO_MISSING: ReadonlySet<FolderId> = new Set();
 
 /** The ids of the rows a grouped list adds: the heading of a folder's group, and the row of a group with no chat. Chat ids never look like them. */
 const GROUP_PREFIX = '@folder:';
@@ -250,17 +250,10 @@ interface ChatActions {
 export function AgentList({
     selection,
     chats,
-    missing,
     isCovered,
-    projectInfo,
-    sidebarWorktrees,
-    unsettledWorkspaces,
     bindings,
     machineChoices,
-    worktreesByDaemon,
-    unsettledByDaemon,
-    infoByDaemon,
-    missingByDaemon,
+    dataOf = () => EMPTY_BINDING_DATA,
     activeBinding,
     ensuringMachine,
     devicesLoading = false,
@@ -268,18 +261,11 @@ export function AgentList({
 }: {
     selection: AgentSelection;
     chats: readonly Chat[];
-    missing: ReadonlySet<FolderId>;
     /** The side panel is in the place of the chat, so the list is a plate of its own. */
     isCovered: boolean;
-    projectInfo?: ProjectInfo;
-    sidebarWorktrees?: readonly FolderWorktrees[];
-    unsettledWorkspaces?: ReadonlySet<string>;
     bindings?: readonly DaemonProjectBinding[];
     machineChoices?: readonly DaemonMachineChoice[];
-    worktreesByDaemon?: ReadonlyMap<string, readonly FolderWorktrees[]>;
-    unsettledByDaemon?: ReadonlyMap<string, ReadonlySet<string>>;
-    infoByDaemon?: ReadonlyMap<string, ProjectInfo>;
-    missingByDaemon?: ReadonlyMap<string, ReadonlySet<FolderId>>;
+    dataOf?: (daemonId: string) => SpaceBindingData;
     activeBinding?: DaemonProjectBinding;
     ensuringMachine?: string | null;
     devicesLoading?: boolean;
@@ -307,26 +293,16 @@ export function AgentList({
     const list = useRef<HTMLDivElement>(null);
     const contextMenu = useContextMenu();
     const transport = usePlaceTransport({ projectId: project.id });
-    const fallbackBinding: DaemonProjectBinding = {
-        daemonId: root.daemons.primaryId,
-        isLocal: !root.cloudOnly && root.transport.isLocal !== false,
-        status: 'connected',
-        transport,
-        project: project.project,
-        state: project,
-    };
     const isTerminalStatus = (status: DaemonMachineChoice['status']) =>
         status === 'offline' || status === 'revoked' || status === 'failed' || status === 'unavailable';
     const isDaemonConnecting = (daemonId: string) =>
         typeof root.isEnrolledDaemonConnecting === 'function' && root.isEnrolledDaemonConnecting(daemonId);
-    const loadedBindings = loadedProjectBindings(root, bindings ?? [fallbackBinding], machineChoices);
-    const defaultBinding = loadedBindings[0] ?? fallbackBinding;
+    const loadedBindings = loadedProjectBindings(root, bindings ?? root.projectBindings(project.id), machineChoices);
+    const defaultBinding = loadedBindings[0];
     const chatBinding = new Map<ChatId, DaemonProjectBinding & { state: ProjectState }>();
     const allChats = new Map<ChatId, Chat>();
     for (const binding of loadedBindings) {
-        const info = binding.isLocal
-            ? (infoByDaemon?.get(binding.daemonId) ?? projectInfo)
-            : infoByDaemon?.get(binding.daemonId);
+        const info = dataOf(binding.daemonId).info;
         if (info) {
             const histories = branchPullRequestsOf(binding.transport);
             for (const workspace of info.workspaces ?? []) {
@@ -475,7 +451,7 @@ export function AgentList({
     const draftAddress = (draft: NewChatDraft) => {
         if (draft.daemonId && root.isRemovedDevice?.(draft.daemonId)) return undefined;
         const binding = draft.daemonId
-            ? (bindings ?? [fallbackBinding]).find(item => item.daemonId === draft.daemonId)
+            ? (bindings ?? root.projectBindings(project.id)).find(item => item.daemonId === draft.daemonId)
             : (loadedBindings.find(item => item.isLocal) ?? defaultBinding);
         if (!binding) return undefined;
         const projectId = binding.project.id;
@@ -564,22 +540,13 @@ export function AgentList({
             }
         }
         hiddenByDaemon.set(binding.daemonId, hiddenIds);
-        const bChats =
-            bindings === undefined && binding === loadedBindings[0]
-                ? chats
-                : visibleChats([...bState.chats.values()], ui.chatOrder);
-        const bWorktrees = binding.isLocal
-            ? (worktreesByDaemon?.get(binding.daemonId) ?? sidebarWorktrees)
-            : worktreesByDaemon?.get(binding.daemonId);
-        const bUnsettled = binding.isLocal
-            ? (unsettledByDaemon?.get(binding.daemonId) ?? unsettledWorkspaces)
-            : unsettledByDaemon?.get(binding.daemonId);
-        const bInfo = binding.isLocal
-            ? (infoByDaemon?.get(binding.daemonId) ?? projectInfo)
-            : infoByDaemon?.get(binding.daemonId);
-        const bMissing = binding.isLocal
-            ? (missingByDaemon?.get(binding.daemonId) ?? missing)
-            : (missingByDaemon?.get(binding.daemonId) ?? NO_MISSING);
+        const bChats = visibleChats([...bState.chats.values()], ui.chatOrder);
+        const {
+            worktrees: bWorktrees,
+            unsettledWorkspaces: bUnsettled,
+            info: bInfo,
+            missing: bMissing,
+        } = dataOf(binding.daemonId);
         const machineName = root.daemonLabel(binding.daemonId);
         const stamp = (card: WorktreeCard): WorktreeCard => ({
             ...card,
@@ -749,7 +716,7 @@ export function AgentList({
     );
     if (grouped && !groupedByWorktree) {
         for (const { group, binding } of groups) {
-            const missingFolders = missingByDaemon?.get(binding.daemonId) ?? (binding.isLocal ? missing : NO_MISSING);
+            const missingFolders = dataOf(binding.daemonId).missing;
             if (binding.status !== 'connected' || missingFolders.has(group.folder.id)) continue;
             moveTargets.set(groupKey(group.folder.id, scopeDaemon(binding.daemonId)), {
                 folderId: group.folder.id,
@@ -842,7 +809,7 @@ export function AgentList({
     for (const list of archivedByCard.values()) list.sort((a, b) => b.archivedAt - a.archivedAt);
     const showDeviceHeader = (binding: DaemonProjectBinding) => Boolean(root.cloudOnly) || !binding.isLocal;
     const needsSetup = (binding: DaemonProjectBinding, folderId: FolderId) => {
-        const info = infoByDaemon?.get(binding.daemonId) ?? projectInfo;
+        const info = dataOf(binding.daemonId).info;
         const read = info?.folders.find(folder => folder.folderId === folderId);
         const setup = read?.setup;
         const isCloning = spaceClones.isRunning(binding.project.id, folderId) || Boolean(setup?.cloning);
@@ -858,10 +825,7 @@ export function AgentList({
         const bState = binding.state;
         const bFolders = bState.project.folders;
         const hiddenIds = hiddenByDaemon.get(binding.daemonId) ?? new Set<FolderId>();
-        const bChats =
-            bindings === undefined && binding === loadedBindings[0]
-                ? chats
-                : visibleChats([...bState.chats.values()], ui.chatOrder);
+        const bChats = visibleChats([...bState.chats.values()], ui.chatOrder);
         const visibleBChats =
             hiddenIds.size > 0
                 ? bChats.filter(chat => {
@@ -1481,9 +1445,7 @@ export function AgentList({
         ownerBinding: DaemonProjectBinding & { state: ProjectState },
         archived: (Chat & { archivedAt: number })[]
     ) => {
-        const bMissing = ownerBinding.isLocal
-            ? (missingByDaemon?.get(ownerBinding.daemonId) ?? missing)
-            : (missingByDaemon?.get(ownerBinding.daemonId) ?? NO_MISSING);
+        const bMissing = dataOf(ownerBinding.daemonId).missing;
         const isMissing = bMissing.has(group.folder.id);
         const startChat = () =>
             openNewChat(ownerBinding.state, ui, group.folder.id, ownerBinding.isLocal ? null : ownerBinding.daemonId);
@@ -1762,9 +1724,7 @@ export function AgentList({
                             isChatMoveTarget={order.placeDrop === entry.domKey}
                             archivedChats={archived}
                             branchKey={cardBranchKey(
-                                entry.card.isLocal === false
-                                    ? infoByDaemon?.get(entry.card.daemonId ?? '')
-                                    : (infoByDaemon?.get(entry.card.daemonId ?? '') ?? projectInfo),
+                                dataOf(entry.card.daemonId ?? '').info,
                                 entry.card,
                                 branchPullRequestsOf(entry.card.transport ?? transport)
                             )}
@@ -1870,9 +1830,7 @@ export function AgentList({
         const ownerBinding = chatBinding.get(chat.id) ?? defaultBinding;
         const ownerState = ownerBinding.state;
         const ownerFolders = ownerState.project.folders;
-        const ownerInfo = ownerBinding.isLocal
-            ? (infoByDaemon?.get(ownerBinding.daemonId) ?? projectInfo)
-            : infoByDaemon?.get(ownerBinding.daemonId);
+        const ownerInfo = dataOf(ownerBinding.daemonId).info;
         const ownerHistories = branchPullRequestsOf(ownerBinding.transport);
         const ownerAgentsByRoot = nativeAgentsByRoot(ownerState.runs.values());
         const ownerAgentsOf = (target: Chat): readonly Run[] =>
