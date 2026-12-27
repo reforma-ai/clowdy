@@ -17,6 +17,7 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
+import { ChevronDown, ChevronRight } from '@clowdy/icons/8';
 import {
     Archive,
     AttentionCircle,
@@ -1028,7 +1029,12 @@ export function AgentList({
         }
     }
 
-    const devices = loadedDevices.filter(device => device.entries.length > 0);
+    const devices = loadedDevices
+        .filter(device => device.entries.length > 0)
+        .map(device => ({
+            ...device,
+            isCollapsed: device.showHeader && ui.collapsedDevices.includes(device.daemonId),
+        }));
     const syncItems: SyncDeviceItem[] = [];
     const seenSyncIds = new Set<string>();
     const bindingById = new Map(bindings.map(binding => [binding.daemonId, binding]));
@@ -1095,7 +1101,7 @@ export function AgentList({
     const orphanDrafts = draftItems.filter(draft => !deviceDrafts.has(draft));
     const entries: ListEntry[] = [
         ...orphanDrafts.map(draft => ({ kind: 'draft' as const, draft })),
-        ...devices.flatMap(device => device.entries),
+        ...devices.flatMap(device => (device.isCollapsed ? [] : device.entries)),
     ];
     const canSetUpHere =
         project.backendOnly && Boolean(spaceFolderSetupConnection(root, root.spaceForUiProject(project.id)));
@@ -1199,12 +1205,26 @@ export function AgentList({
     useEffect(() => {
         if (preview) return;
         if (!selection.draft) return;
+        if (activeDraft?.daemonId) ui.expandDevice(activeDraft.daemonId);
         if (grouped && activeDraftFolder) ui.expandFolder(activeDraftFolder);
         if (groupedByWorktree && activeDraftCard) ui.expandWorktree(activeDraftCard);
-    }, [preview, selection.draft, ui.draftId, activeDraftFolder, activeDraftCard, grouped, groupedByWorktree, ui]);
+    }, [
+        preview,
+        selection.draft,
+        ui.draftId,
+        activeDraft?.daemonId,
+        activeDraftFolder,
+        activeDraftCard,
+        grouped,
+        groupedByWorktree,
+        ui,
+    ]);
     useEffect(() => {
         if (preview) return;
         if (openChatId === undefined) return;
+
+        const openedDaemonId = loadedBindings.find(binding => binding.state === openedState)?.daemonId;
+        if (openedDaemonId) ui.expandDevice(openedDaemonId);
 
         ui.expandChats(ancestorChats(openedState.chats, openChatId).map(chat => chat.id));
 
@@ -2036,17 +2056,36 @@ export function AgentList({
                                     className={styles.deviceSection}
                                     data-device-section={device.daemonId}
                                     data-device-status={device.status}
+                                    data-collapsed={device.isCollapsed || undefined}
                                 >
                                     <GridListHeader
                                         className={styles.deviceHeader}
                                         data-device-header={device.daemonId}
+                                        data-collapsed={device.isCollapsed || undefined}
+                                        onClick={event => {
+                                            if ((event.target as Element).closest('button')) return;
+                                            ui.toggleDeviceCollapsed(device.daemonId);
+                                        }}
                                     >
                                         <span className={styles.deviceLabel}>
-                                            <DeviceIcon
-                                                daemonId={device.daemonId}
-                                                size={12}
-                                                className={styles.deviceIcon}
-                                            />
+                                            <span className={styles.deviceFold}>
+                                                <span className={styles.deviceIcon}>
+                                                    <DeviceIcon daemonId={device.daemonId} size={12} />
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    className={styles.deviceToggle}
+                                                    aria-label={`${device.isCollapsed ? m.desktop_conversation_expand() : m.desktop_conversation_collapse()} ${device.machineName}`}
+                                                    aria-expanded={!device.isCollapsed}
+                                                    onClick={() => ui.toggleDeviceCollapsed(device.daemonId)}
+                                                >
+                                                    {device.isCollapsed ? (
+                                                        <ChevronRight aria-hidden="true" />
+                                                    ) : (
+                                                        <ChevronDown aria-hidden="true" />
+                                                    )}
+                                                </button>
+                                            </span>
                                             <span className={styles.deviceName}>{device.machineName}</span>
                                             {statusLabel &&
                                                 (device.error && device.error !== statusLabel ? (
@@ -2067,7 +2106,7 @@ export function AgentList({
                                                 ))}
                                         </span>
                                     </GridListHeader>
-                                    {device.entries.map(renderEntry)}
+                                    {device.isCollapsed ? null : device.entries.map(renderEntry)}
                                 </GridListSection>,
                             ];
                         })}

@@ -1362,12 +1362,20 @@ describe('UiStore', () => {
         ui.setGroupByWorktree(false);
         ui.setWorktreeOrder(['tree-b', 'tree-a']);
         ui.toggleWorktreeCollapsed('tree-a');
-        expect(store.forProject('p2')).toMatchObject({ groupByWorktree: true, worktreeOrder: [] });
+        ui.toggleDeviceCollapsed('enrolled:team:machine_build');
+        expect(store.forProject('p2')).toMatchObject({
+            groupByWorktree: true,
+            worktreeOrder: [],
+            collapsedDevices: [],
+        });
         expect(new UiStore(storage).forProject('p1')).toMatchObject({
             groupByWorktree: false,
             worktreeOrder: ['tree-b', 'tree-a'],
             collapsedWorktrees: ['tree-a'],
+            collapsedDevices: ['enrolled:team:machine_build'],
         });
+        ui.expandDevice('enrolled:team:machine_build');
+        expect(ui.collapsedDevices).toEqual([]);
     });
 
     it('keeps later concurrent creations first when their responses arrive out of order', () => {
