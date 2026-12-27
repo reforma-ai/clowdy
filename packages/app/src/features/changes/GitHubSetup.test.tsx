@@ -12,6 +12,7 @@ import type { PlaceFacts } from './gitFacts';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const mocks = vi.hoisted(() => ({
     openSettings: vi.fn(),
+    setSettingsDaemonId: vi.fn(),
     refresh: vi.fn(),
     github: { setup: undefined } as { setup: unknown },
     command: vi.fn(),
@@ -20,8 +21,9 @@ vi.mock('../../stores', () => ({
     useRootStore: () => ({
         command: mocks.command,
         transport: {},
+        daemonIdForTransport: () => 'local',
         github: mocks.github,
-        ui: { openSettings: mocks.openSettings },
+        ui: { openSettings: mocks.openSettings, setSettingsDaemonId: mocks.setSettingsDaemonId },
     }),
 }));
 vi.mock('./gitFacts', () => ({ gitFactsOf: () => ({ refresh: mocks.refresh }) }));
@@ -52,6 +54,7 @@ const setupOf = (installed: boolean, signedIn?: boolean) =>
 beforeEach(() => {
     mocks.github = observable({ setup: undefined as unknown });
     mocks.openSettings.mockReset();
+    mocks.setSettingsDaemonId.mockReset();
     mocks.refresh.mockReset();
     mocks.command.mockReset();
     container = document.createElement('div');
@@ -130,9 +133,10 @@ describe('GitHub setup in the Changes sidebar', () => {
         vi.spyOn(rootStore, 'useRootStore').mockReturnValue({
             command: mocks.command,
             transport: {},
+            daemonIdForTransport: () => 'local',
             github: mocks.github,
             githubFor: () => peerGithub,
-            ui: { openSettings: mocks.openSettings },
+            ui: { openSettings: mocks.openSettings, setSettingsDaemonId: mocks.setSettingsDaemonId },
         } as unknown as ReturnType<typeof rootStore.useRootStore>);
 
         await render();

@@ -12,6 +12,7 @@ import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useNow } from '../../shared/useNow';
 import { useProjectState, useRootStore } from '../../stores';
 import { openEffects } from '../openWith';
+import { openDeviceSettings } from '../settings/openDeviceSettings';
 import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog';
 import { spaceClones } from '../spaceFolders/spaceClones';
 import { useFolderClone } from '../spaceFolders/useFolderSetupState';
@@ -405,7 +406,7 @@ export function RemoteMenu({
                             transport,
                             facts,
                             folderPath,
-                            openSettings: () => root.ui.openSettings('source-control'),
+                            openSettings: () => openDeviceSettings(root, 'source-control', transport),
                         });
                     else if (view.kind === 'generate') generation?.run();
                     else if (view.kind === 'merge' && recommendation) {
