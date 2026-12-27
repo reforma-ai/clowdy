@@ -573,3 +573,69 @@ it('keeps the latest page address after expiry and reopens it only on explicit r
         expect.objectContaining({ url: 'http://localhost:5173/redirected' }),
     ]);
 });
+
+const deviceFavicon =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAO0lEQVR4AezXwQkAMAgDwOJ03afTdhodwacgF8g/3C/x383JxhmOAQQIECBAgAABAgQIECBAYL9Ad74LAAD//9KeXXIAAAAGSURBVAMA91NSoep1eTEAAAAASUVORK5CYII=';
+
+function streamedIconDevice() {
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:icon-page');
+    const connections: import('../../daemon/hostedBrowserStream').HostedBrowserStreamHandlers[] = [];
+    const base: Transport = new FixtureTransport();
+    const transport = overrideTransport(base, {
+        capabilities: {
+            ...(base.capabilities ?? resolveChannelConfig({ isLocal: false }).capabilities),
+            hostedBrowserStream: true,
+        },
+        hostedBrowserGeneration: 0,
+        hostedBrowser: vi.fn(async () => ({})),
+        openHostedBrowserStream: (_project, _session, handlers) => {
+            connections.push(handlers);
+            return { acknowledge: () => true, control: () => true, close() {} };
+        },
+    });
+    return {
+        transport,
+        connections,
+        frame: (sequence: number, favicon?: string) => ({
+            sequence,
+            revision: 0,
+            format: 'jpeg' as const,
+            data: new Uint8Array([255, 216]),
+            url: 'http://localhost:5173/',
+            favicon,
+            controls: { canGoBack: false, canGoForward: false, viewport: null },
+            crop: { x: 0, y: 0, width: 800, height: 600 },
+        }),
+    };
+}
+
+it('uses the device PNG directly and clears it when the next frame omits the icon', async () => {
+    const device = streamedIconDevice();
+    draw(device.transport, 'icon-device');
+    await enter('http://localhost:5173/');
+    act(() => device.connections[0]!.onFrame(device.frame(1, deviceFavicon)));
+    expect(container.querySelector('img[alt=""]')?.getAttribute('src')).toBe(deviceFavicon);
+    act(() => device.connections[0]!.onFrame(device.frame(2)));
+    expect(container.querySelector('img[alt=""]')).toBeNull();
+    expect(container.querySelector('[data-placeholder]')).not.toBeNull();
+});
+
+it('does not retain an icon across reattach or accept an old stream icon after switching devices', async () => {
+    const first = streamedIconDevice();
+    draw(first.transport, 'icon-first');
+    await enter('http://localhost:5173/');
+    act(() => first.connections[0]!.onFrame(first.frame(1, deviceFavicon)));
+    expect(container.querySelector('img[alt=""]')?.getAttribute('src')).toBe(deviceFavicon);
+    const second = streamedIconDevice();
+    draw(second.transport, 'icon-second');
+    act(() => first.connections[0]!.onFrame(first.frame(2, deviceFavicon)));
+    expect(container.querySelector('img[alt=""]')).toBeNull();
+    draw(first.transport, 'icon-first-return');
+    expect(first.connections).toHaveLength(2);
+    expect(container.querySelector('img[alt=""]')).toBeNull();
+    act(() => first.connections[0]!.onFrame(first.frame(3, deviceFavicon)));
+    expect(container.querySelector('img[alt=""]')).toBeNull();
+    act(() => first.connections[1]!.onFrame(first.frame(4, deviceFavicon)));
+    expect(container.querySelector('img[alt=""]')?.getAttribute('src')).toBe(deviceFavicon);
+});

@@ -22,6 +22,19 @@ describe('hosted browser stream wire', () => {
         expect(Array.from(encoded.slice(0, 4))).toEqual([72, 66, 83, 1]);
         expect(decodeHostedBrowserStreamFrame(encoded)).toEqual(frame);
     });
+    test('keeps a device-rendered PNG with the same frame', () => {
+        const favicon =
+            'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==';
+        const withIcon = { ...frame, favicon };
+        expect(decodeHostedBrowserStreamFrame(encodeHostedBrowserStreamFrame(withIcon))).toEqual(withIcon);
+    });
+    test.each([
+        'http://fixture/favicon.png',
+        'data:image/svg+xml;base64,PHN2Zz4=',
+        `data:image/png;base64,iVBORw0KGgo${'A'.repeat(8 * 1024)}`,
+    ])('refuses an invalid favicon payload %#', favicon => {
+        expect(() => encodeHostedBrowserStreamFrame({ ...frame, favicon })).toThrow(RangeError);
+    });
     test('rejects a truncated packet and an unnegotiated version', () => {
         const encoded = encodeHostedBrowserStreamFrame(frame);
         expect(decodeHostedBrowserStreamFrame(encoded.slice(0, 8))).toBeNull();

@@ -25,7 +25,7 @@ import type { HostedBrowserReply, HostedBrowserRequest, ProjectId } from '@clowd
 import type { Transport } from '../../daemon/transport';
 import type { Place } from '../sidePanel/currentPlace';
 
-type Frame = NonNullable<HostedBrowserReply['frame']> & { src?: string };
+type Frame = NonNullable<HostedBrowserReply['frame']> & { src?: string; favicon?: string };
 type PreviewRequest = NonNullable<Transport['hostedBrowser']>;
 type PageAction = Exclude<HostedBrowserRequest['action'], 'close'>;
 type Action = { [K in PageAction]: Omit<Extract<HostedBrowserRequest, { action: K }>, 'sessionId'> }[PageAction];
@@ -345,7 +345,7 @@ function HostedBrowserViewer({
                         active
                         label={tabLabel}
                         tooltip={pageUrl}
-                        icon={<BrowserFavicon />}
+                        icon={<BrowserFavicon src={loading ? undefined : frame?.favicon} />}
                         closeLabel={m.desktop_connections_close_v0({ v0: tabLabel })}
                         onSelect={() => addressInput.current?.focus()}
                         onClose={() => {

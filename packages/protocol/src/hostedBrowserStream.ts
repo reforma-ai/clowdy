@@ -23,11 +23,18 @@ const revision = z.int().min(0).max(Number.MAX_SAFE_INTEGER);
 const cropPosition = z.number().min(0).max(1_000_000_000);
 const cropSide = z.number().positive().max(1_000_000);
 
+/** Receives only the small normalized PNG produced on the device, never an origin URL. */
+export const hostedBrowserFaviconSchema = z
+    .string()
+    .max(8 * 1024)
+    .regex(/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/);
+
 export const hostedBrowserStreamFrameMetadataSchema = z.strictObject({
     sequence,
     revision,
     format: z.literal('jpeg'),
     url: z.string().max(2048),
+    favicon: hostedBrowserFaviconSchema.optional(),
     controls: z.strictObject({
         canGoBack: z.boolean(),
         canGoForward: z.boolean(),

@@ -844,3 +844,102 @@ test.skipIf(!hasChromium)(
     },
     20_000
 );
+
+test.skipIf(!isLinux)('optional favicon timeout leaves frames and trusted controls usable', async () => {
+    const f = await shown();
+    try {
+        f.fake.held.add('Page.createIsolatedWorld');
+        const count = f.fake.count('Page.createIsolatedWorld');
+        const viewer = await f.subscribe();
+        await f.fake.received('Page.createIsolatedWorld', count + 1);
+        await new Promise(resolve => setTimeout(resolve, 1700));
+        f.fake.frame('after icon timeout');
+        const frame = await frameOf(viewer);
+        expect(frame.favicon).toBeUndefined();
+        expect(frame.data.toString()).toBe('after icon timeout');
+        await f.click(viewer, frame.revision);
+        expect(f.fake.exited()).toBe(false);
+        // A late response belongs only to the canceled optional command.
+        f.fake.release('Page.createIsolatedWorld');
+        await f.click(viewer, frame.revision);
+        expect(f.fake.count(CLICK)).toBeGreaterThan(0);
+    } finally {
+        await f.stop();
+    }
+});
+
+test.skipIf(!isLinux)('favicon metadata belongs to the current document and attached viewer', async () => {
+    const f = await shown();
+    try {
+        f.fake.results['Page.createIsolatedWorld'] = { executionContextId: 3 };
+        const icon =
+            'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAO0lEQVR4AezXwQkAMAgDwOJ03afTdhodwacgF8g/3C/x383JxhmOAQQIECBAgAABAgQIECBAYL9Ad74LAAD//9KeXXIAAAAGSURBVAMA91NSoep1eTEAAAAASUVORK5CYII=';
+        f.fake.results['Runtime.evaluate'] = { result: { value: { src: icon } } };
+        const evaluations = f.fake.count('Runtime.evaluate');
+        const viewer = await f.subscribe();
+        await f.fake.received('Runtime.evaluate', evaluations + 1);
+        await new Promise(resolve => setTimeout(resolve, 30));
+        f.fake.frame('icon');
+        expect((await frameOf(viewer)).favicon).toBe(icon);
+        f.fake.held.add('Runtime.evaluate');
+        const nextEvaluations = f.fake.count('Runtime.evaluate');
+        const replacement = await f.subscribe();
+        await f.fake.received('Runtime.evaluate', nextEvaluations + 1);
+        f.fake.navigated('http://localhost/other');
+        f.fake.results[HISTORY] = { currentIndex: 0, entries: [{ id: 1, url: 'http://localhost/other' }] };
+        f.fake.release('Runtime.evaluate');
+        await new Promise(resolve => setTimeout(resolve, 80));
+        f.fake.frame('new document');
+        const next = await frameOf(replacement);
+        expect(next.url).toBe('http://localhost/other');
+        expect(next.favicon).toBeUndefined();
+        expect(viewer.closed).toBe(true);
+    } finally {
+        await f.stop();
+    }
+});
+
+test.skipIf(!hasChromium)(
+    'a device icon arrives asynchronously and an icon timeout leaves pointer navigation usable',
+    async () => {
+        const png = Buffer.from(
+            'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAO0lEQVR4AezXwQkAMAgDwOJ03afTdhodwacgF8g/3C/x383JxhmOAQQIECBAgAABAgQIECBAYL9Ad74LAAD//9KeXXIAAAAGSURBVAMA91NSoep1eTEAAAAASUVORK5CYII=',
+            'base64'
+        );
+        let slowRequested = false;
+        const site = Bun.serve({
+            hostname: '127.0.0.1',
+            port: 0,
+            async fetch(request) {
+                const path = new URL(request.url).pathname;
+                if (path === '/icon.png') return new Response(png, { headers: { 'content-type': 'image/png' } });
+                if (path === '/slow.png') {
+                    slowRequested = true;
+                    await new Promise(resolve => setTimeout(resolve, 2000));
+                    return new Response(png, { headers: { 'content-type': 'image/png' } });
+                }
+                return new Response(
+                    `<link rel="icon" href="${path === '/slow' ? '/slow.png' : path === '/missing' ? '/none' : '/icon.png'}"><a style="position:fixed;inset:0" href="/missing">next</a>`,
+                    { headers: { 'content-type': 'text/html; charset=utf-8' } }
+                );
+            },
+        });
+        const f = session();
+        try {
+            await f.request({ action: 'open', sessionId: f.sessionId, url: site.url.href });
+            const viewer = await f.subscribe();
+            expect((await frameOf(viewer, frame => !!frame.favicon)).favicon).toMatch(/^data:image\/png;base64,/);
+            await viewer.control({ action: 'open', sessionId: f.sessionId, url: `${site.url.origin}/slow` });
+            const slow = await frameOf(viewer, frame => frame.url.endsWith('/slow'));
+            await waitFor(() => slowRequested, 'slow icon request');
+            await new Promise(resolve => setTimeout(resolve, 700));
+            expect(viewer.closed).toBe(false);
+            await viewer.control({ action: 'click', sessionId: f.sessionId, x: 0.5, y: 0.5 }, slow.revision);
+            expect((await frameOf(viewer, frame => frame.url.endsWith('/missing'))).favicon).toBeUndefined();
+        } finally {
+            await f.browser.stop();
+            site.stop(true);
+        }
+    },
+    20000
+);

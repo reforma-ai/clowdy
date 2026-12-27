@@ -22,6 +22,7 @@ export interface HostedBrowserFrame {
     format: 'jpeg';
     data: Buffer;
     url: string;
+    favicon?: string;
     controls: NonNullable<NonNullable<HostedBrowserReply['frame']>['controls']>;
     crop: HostedBrowserCrop;
 }

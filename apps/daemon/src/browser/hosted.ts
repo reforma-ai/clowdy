@@ -12,6 +12,7 @@ import {
 import { CLEAR_EMULATION, emulationCommands } from '@clowdy/protocol/browserEmulation';
 
 import { CommandError, conflict, unavailable } from '../errors';
+import { loadHostedBrowserFavicon } from './hosted-favicon';
 import { HostedBrowserStream } from './hosted-stream';
 import { prepareBrowserLaunch } from './launch-profile';
 
@@ -162,6 +163,41 @@ class DebugPipe {
             const timer = setTimeout(this.#abort, COMMAND_MS).unref();
             this.#pending.set(id, { resolve, reject, timer });
             this.#input.write(`${JSON.stringify({ id, method, params, sessionId })}\0`);
+        });
+    }
+
+    /** Optional metadata may fail without retiring the tab or other commands on its pipe. */
+    optional(method: string, params: object, sessionId: string, signal: AbortSignal): Promise<Record<string, unknown>> {
+        if (this.#closed || signal.aborted) return Promise.reject(unavailable('The optional browser request ended'));
+        const id = ++this.#sequence;
+        return new Promise((resolve, reject) => {
+            const finish = () => {
+                clearTimeout(timer);
+                signal.removeEventListener('abort', abort);
+                this.#pending.delete(id);
+            };
+            const abort = () => {
+                finish();
+                reject(unavailable('The optional browser request ended'));
+            };
+            const timer = setTimeout(abort, 1500).unref();
+            this.#pending.set(id, {
+                timer,
+                resolve: value => {
+                    finish();
+                    resolve(value);
+                },
+                reject: error => {
+                    finish();
+                    reject(error);
+                },
+            });
+            signal.addEventListener('abort', abort, { once: true });
+            try {
+                this.#input.write(`${JSON.stringify({ id, method, params, sessionId })}\0`);
+            } catch {
+                abort();
+            }
         });
     }
 
@@ -348,6 +384,9 @@ export class HostedTab {
     #autoSize = { ...HOSTED_BROWSER_AUTO_SIZE };
     #visible?: VisualViewport;
     #stream?: HostedBrowserStream;
+    #favicon?: string;
+    #faviconRequest?: AbortController;
+    #faviconFrameId?: string;
     #capture: HostedBrowserCapture = {};
     #sequence = 0;
     #revision = 0;
@@ -378,6 +417,37 @@ export class HostedTab {
         };
     }
 
+    #clearFavicon(): void {
+        this.#faviconRequest?.abort();
+        this.#faviconRequest = undefined;
+        this.#favicon = undefined;
+    }
+
+    /** Best-effort metadata stays outside the frame and action lines. */
+    #loadFavicon(): void {
+        const viewer = this.#stream;
+        if (!viewer || viewer.closed || this.#navigating) return;
+        this.#clearFavicon();
+        const request = new AbortController();
+        this.#faviconRequest = request;
+        const current = () =>
+            this.#faviconRequest === request &&
+            this.#stream === viewer &&
+            !viewer.closed &&
+            !request.signal.aborted &&
+            !this.pipe.stopped.aborted;
+        void loadHostedBrowserFavicon(
+            (method, params, signal) => this.pipe.optional(method, params, this.sessionId, signal),
+            this.#faviconFrameId ?? this.targetId,
+            AbortSignal.any([request.signal, this.pipe.stopped]),
+            current
+        ).then(favicon => {
+            if (!current()) return;
+            this.#favicon = favicon;
+            if (favicon) this.#recaptureIn(0);
+        });
+    }
+
     /** Follows the navigation of the page itself. The main frame has the target's ID, and child frames change nothing. */
     #observe(method: string, params: Record<string, unknown>): void {
         if (
@@ -397,6 +467,8 @@ export class HostedTab {
         if (method === 'Page.frameNavigated') {
             const frame = params.frame as PageFrame;
             if (frame.parentId) return;
+            this.#clearFavicon();
+            this.#faviconFrameId = (frame as PageFrame & { id?: string }).id;
             this.#agentSnapshot.navigation();
             this.#url = frame.unreachableUrl ?? frame.url + (frame.urlFragment ?? '');
             this.#navigating = false;
@@ -405,11 +477,17 @@ export class HostedTab {
             this.#since = Date.now() + REPLACED_MS;
             this.#recaptureIn(REPLACED_MS);
         }
+        if (method === 'Page.domContentEventFired') this.#loadFavicon();
         if (params.frameId !== this.targetId) return;
-        if (method === 'Page.frameStoppedLoading') this.#navigating = false;
+        if (method === 'Page.frameStartedLoading') this.#clearFavicon();
+        if (method === 'Page.frameStoppedLoading') {
+            this.#navigating = false;
+            this.#loadFavicon();
+        }
         if (method === 'Page.navigatedWithinDocument') {
             this.#navigating = false;
             this.#url = params.url as string;
+            this.#loadFavicon();
             // A script can change the address without painting. Input still reaches the same page.
             this.#stream?.discard();
             void this.#recapture();
@@ -460,6 +538,7 @@ export class HostedTab {
                 closed: closing => {
                     if (this.#stream !== closing) return;
                     this.#stream = undefined;
+                    this.#clearFavicon();
                     this.#verified();
                     void this.#stopCast();
                 },
@@ -472,6 +551,7 @@ export class HostedTab {
         // Input is for what this viewer has seen, not the one before.
         this.#invalidate();
         this.#capture = capture;
+        this.#loadFavicon();
         try {
             await this.#startCast();
         } catch (error) {
@@ -584,6 +664,7 @@ export class HostedTab {
             format: 'jpeg',
             data: Buffer.from(data, 'base64'),
             url,
+            ...(this.#favicon && { favicon: this.#favicon }),
             controls: {
                 canGoBack: back !== undefined,
                 canGoForward: forward !== undefined,
@@ -610,10 +691,12 @@ export class HostedTab {
     }
 
     close(): Promise<void> {
+        this.#clearFavicon();
         return this.pipe.close();
     }
 
     async navigate(url: string): Promise<void> {
+        this.#clearFavicon();
         this.#navigating = true;
         const result = await this.pipe.send('Page.navigate', { url }, this.sessionId);
         if (result.errorText || result.isDownload) throw unavailable('The device browser couldn’t open this page');
@@ -651,11 +734,13 @@ export class HostedTab {
     async traverse(action: 'back' | 'forward'): Promise<void> {
         const entryId = (await this.history())[action];
         if (entryId === undefined) return;
+        this.#clearFavicon();
         this.#navigating = true;
         await this.#page('Page.navigateToHistoryEntry', { entryId });
     }
 
     async reload(): Promise<void> {
+        this.#clearFavicon();
         this.#navigating = true;
         await this.#page('Page.reload');
     }
