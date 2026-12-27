@@ -737,3 +737,139 @@ it('refuses an agent click if held-pointer cleanup changes viewport', async () =
     );
     expect(f.events).toEqual([]);
 });
+
+function navigationTab() {
+    const calls: string[] = [];
+    let destination = 'https://redirect.test/final';
+    let url = 'https://example.test/';
+    let loader = 'old';
+    let navigate: (() => Promise<unknown>) | undefined;
+    let retired = false;
+    const pipe = {
+        stopped: new AbortController().signal,
+        onEvent: undefined as ((method: string, params: object, session: string) => void) | undefined,
+        send: async (method: string) => {
+            calls.push(method);
+            if (method === 'Page.getFrameTree')
+                return { frameTree: { frame: { id: 'target', loaderId: loader, url } } };
+            if (method === 'Page.navigate') {
+                url = destination;
+                loader = 'new';
+                pipe.onEvent?.('Page.lifecycleEvent', { name: 'load', frameId: 'target', loaderId: loader }, 'root');
+                return navigate ? await navigate() : { frameId: 'target', loaderId: loader };
+            }
+            if (method === 'Target.getTargetInfo') return { targetInfo: { url, title: 'Redirect title' } };
+            return {};
+        },
+    };
+    const tab = new HostedTab(pipe as unknown as ConstructorParameters<typeof HostedTab>[0], 'target', 'root', '156');
+    tab.onUnsafeInput = async () => {
+        retired = true;
+    };
+    return {
+        tab,
+        calls,
+        retired: () => retired,
+        destination: (value: string) => {
+            destination = value;
+        },
+        navigate: (callback: typeof navigate) => {
+            navigate = callback;
+        },
+    };
+}
+
+it('returns only committed redirect metadata for the same granted target', async () => {
+    const f = navigationTab();
+    const result = await f.tab.agentNavigate('https://example.test/approved', () => {});
+    expect(result).toEqual({
+        url: 'https://redirect.test/final',
+        title: 'Redirect title',
+        generation: 0,
+        tabId: 'target',
+    });
+    expect(f.calls).not.toContain('Page.captureScreenshot');
+    expect(f.calls).not.toContain('Accessibility.getFullAXTree');
+    expect(f.retired()).toBe(false);
+});
+
+it.each(['file:///private', 'javascript:alert(1)', 'https://user:pass@example.test/'])(
+    'refuses unsupported navigation before dispatch: %s',
+    async url => {
+        const f = navigationTab();
+        await expect(f.tab.agentNavigate(url, () => {})).rejects.toThrow();
+        expect(f.calls).toEqual([]);
+        expect(f.retired()).toBe(false);
+    }
+);
+
+it('drops a revoked navigation acknowledgement and retires its original target', async () => {
+    const f = navigationTab();
+    let active = true;
+    let release!: (result: unknown) => void;
+    let started!: () => void;
+    const reached = new Promise<void>(resolve => {
+        started = resolve;
+    });
+    f.navigate(() => {
+        started();
+        return new Promise(resolve => {
+            release = resolve;
+        });
+    });
+    const pending = f.tab.agentNavigate('https://example.test/approved', () => {
+        if (!active) throw new Error('revoked');
+    });
+    const outcome = pending.then(
+        () => undefined,
+        error => error as Error
+    );
+    await reached;
+    active = false;
+    release({ frameId: 'target', loaderId: 'new' });
+    expect((await outcome)?.message).toBe('revoked');
+    expect(f.retired()).toBe(true);
+    expect(f.calls).not.toContain('Target.getTargetInfo');
+});
+
+it('refuses failed download navigation without returning destination content', async () => {
+    const f = navigationTab();
+    f.navigate(async () => ({ frameId: 'target', loaderId: 'new', isDownload: true }));
+    await expect(f.tab.agentNavigate('https://example.test/approved', () => {})).rejects.toThrow('open this page');
+    expect(f.retired()).toBe(true);
+    expect(f.calls).not.toContain('Target.getTargetInfo');
+});
+
+it('refuses an opaque committed redirect and retires its original target', async () => {
+    const f = navigationTab();
+    f.destination('data:text/html,unapproved');
+    await expect(f.tab.agentNavigate('https://example.test/approved', () => {})).rejects.toThrow('destination');
+    expect(f.retired()).toBe(true);
+    expect(f.calls).not.toContain('Target.getTargetInfo');
+});
+
+it('suppresses a superseded navigation reply and retires its original target', async () => {
+    const f = navigationTab();
+    let release!: (result: unknown) => void;
+    let started!: () => void;
+    const reached = new Promise<void>(resolve => {
+        started = resolve;
+    });
+    f.navigate(() => {
+        started();
+        return new Promise(resolve => {
+            release = resolve;
+        });
+    });
+    const pending = f.tab.agentNavigate('https://example.test/first', () => {});
+    const outcome = pending.then(
+        () => undefined,
+        error => error as Error
+    );
+    await reached;
+    f.navigate(undefined);
+    await f.tab.agentNavigate('https://example.test/second', () => {});
+    release({ frameId: 'target', loaderId: 'new' });
+    expect((await outcome)?.message).toContain('superseded');
+    expect(f.retired()).toBe(true);
+});

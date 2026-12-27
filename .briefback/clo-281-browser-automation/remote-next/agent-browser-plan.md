@@ -47,6 +47,8 @@ The [first admission slice](clo-1027-first-slice.md) exercises both intents at t
 
 The [execution capture slice](clo-1027-capture-report.md) records an authenticated owner binding for each committed first or resumed turn before launch. The disposable worker fixture covers re-pairing, Space relinking, queueing and rollback. This enables the next hosted runtime adapter to validate a real execution without reconstructing authority from the chat record.
 
+The [runtime slice](clo-1027-runtime-report.md) exercises both actions through the existing computer tool, authenticated worker and sandboxed Chromium. The production provider remains off while CLO-1028 adds and verifies authorized selection and same-session display.
+
 ### CLO-1028 — Surface the same hosted tab in Browser
 
 Depends on CLO-1027. Pass a server-authorized selection and session reference through the existing Browser panel and device transport. Represent requested new tabs separately from manual tabs in the same place. Preserve the actual attached page through viewer detach and revoke its grant on explicit tab close. Show an agent-controlled hosted tab even in Desktop without granting access to the separate device-routed native browser. Verify both paths on a disposable enrolled relay in the actual panel, including ordinary site approval, worktree switching and manual takeover. Coordinate shared viewer edits once CLO-1026 releases the input stage.

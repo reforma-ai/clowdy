@@ -303,6 +303,106 @@ export class HostedTab {
     onUnsafeInput?: () => Promise<void>;
     #inputUnsafe = false;
 
+    #agentNavigation = 0;
+    readonly #agentLoaded = new Set<string>();
+
+    /** Only committed destination metadata crosses the approval boundary after navigation. */
+    async agentNavigate(url: string, check: () => void): Promise<BrowserResult> {
+        const parsed = browserActionSchema.parse({ type: 'navigate', url });
+        if (parsed.type !== 'navigate' || !isWebPage(url)) throw new Error('unsupported');
+        const navigation = ++this.#agentNavigation;
+        this.#agentLoaded.clear();
+        let dispatched = false;
+        try {
+            const guard = () => {
+                check();
+                if (navigation !== this.#agentNavigation || this.#inputUnsafe || this.pipe.stopped.aborted)
+                    throw unavailable('Browser navigation was superseded');
+            };
+            guard();
+            await this.pipe.send('Page.setLifecycleEventsEnabled', { enabled: true }, this.sessionId);
+            guard();
+            const before = await this.pipe.send('Page.getFrameTree', {}, this.sessionId);
+            guard();
+            const originalFrame = (before.frameTree as { frame?: { id?: string } })?.frame?.id;
+            if (!originalFrame) throw unavailable('Browser navigation target is unavailable');
+            guard();
+            dispatched = true;
+            const response = await this.pipe.send('Page.navigate', { url }, this.sessionId);
+            guard();
+            if (response.errorText || response.isDownload || response.frameId !== originalFrame)
+                throw unavailable('The device browser couldn’t open this page');
+            const deadline = Date.now() + 10_000;
+            const readTree = async () => {
+                for (;;) {
+                    guard();
+                    try {
+                        return await this.pipe.send('Page.getFrameTree', {}, this.sessionId);
+                    } catch (error) {
+                        guard();
+                        if (
+                            !(error instanceof BrowserProtocolError) ||
+                            error.protocolMessage !== 'Not attached to an active page' ||
+                            Date.now() >= deadline
+                        )
+                            throw error;
+                        await new Promise(resolve => setTimeout(resolve, 25));
+                    }
+                }
+            };
+            for (;;) {
+                guard();
+                const { frameTree } = await readTree();
+                guard();
+                const frame = (
+                    frameTree as {
+                        frame?: {
+                            id: string;
+                            loaderId?: string;
+                            url: string;
+                            urlFragment?: string;
+                            unreachableUrl?: string;
+                        };
+                    }
+                )?.frame;
+                const destination = frame && frame.url + (frame.urlFragment ?? '');
+                const committed =
+                    frame?.id === originalFrame &&
+                    !frame.unreachableUrl &&
+                    (response.loaderId
+                        ? frame.loaderId === response.loaderId && this.#agentLoaded.has(`${frame.id}:${frame.loaderId}`)
+                        : destination === new URL(url).href);
+                if (committed && (!destination || !isWebPage(destination)))
+                    throw unavailable('Browser destination is unavailable');
+                if (committed && destination && isWebPage(destination)) {
+                    const generation = this.#contextGeneration;
+                    const { targetInfo } = await this.pipe.send('Target.getTargetInfo', { targetId: this.targetId });
+                    guard();
+                    const final = await readTree();
+                    guard();
+                    if (
+                        generation !== this.#contextGeneration ||
+                        JSON.stringify(frameTree) !== JSON.stringify(final.frameTree)
+                    )
+                        throw unavailable('Browser page changed during navigation');
+                    const info = targetInfo as { url?: string; title?: string };
+                    if (info.url !== destination) throw unavailable('Browser destination changed');
+                    return {
+                        url: destination,
+                        title: typeof info.title === 'string' ? info.title : '',
+                        generation: this.#agentSnapshot.generation,
+                        tabId: this.targetId,
+                    };
+                }
+                if (Date.now() >= deadline) throw unavailable('Browser navigation timed out');
+                await new Promise(resolve => setTimeout(resolve, 25));
+            }
+        } catch (error) {
+            if (dispatched) await this.#unsafeAgentInput();
+            throw error;
+        }
+    }
+
     async agentInput(
         action: Extract<BrowserAction, { type: 'type' | 'key' }>,
         check: () => void,
@@ -687,6 +787,10 @@ export class HostedTab {
 
     /** Follows the navigation of the page itself. The main frame has the target's ID, and child frames change nothing. */
     #observe(method: string, params: Record<string, unknown>): void {
+        if (method === 'Page.lifecycleEvent' && params.name === 'load') {
+            if (this.#agentLoaded.size >= 128) this.#agentLoaded.clear();
+            this.#agentLoaded.add(`${params.frameId}:${params.loaderId}`);
+        }
         if (
             [
                 'Page.frameNavigated',
@@ -1242,6 +1346,110 @@ export class HostedBrowser {
         private readonly options: { useSystemUser?: boolean; idleMs?: number } = {}
     ) {}
 
+    #reserve(key: string, signal: AbortSignal): Preview {
+        signal.throwIfAborted();
+        if (this.#stopped || process.platform !== 'linux')
+            throw unavailable('Browser preview is unavailable on this device');
+        if (this.#sessions.size + this.#retiring.size >= MAX_SESSIONS)
+            throw unavailable('Too many browser previews are open');
+        const lifetime = new AbortController();
+        // Reserve the session before discovery yields: close and competing opens see the same lifetime.
+        const fresh: Preview = {
+            attaching: 0,
+            busy: false,
+            lifetime,
+            tab: Promise.resolve().then(async () => {
+                const executable =
+                    typeof this.executable === 'function' ? await this.executable(lifetime.signal) : this.executable;
+                lifetime.signal.throwIfAborted();
+                signal.throwIfAborted();
+                if (this.#stopped) throw unavailable('Browser preview is unavailable on this device');
+                if (!executable || !isAbsolute(executable)) {
+                    throw unavailable('Chrome or Chromium is not installed on this device', {
+                        reason: HOSTED_BROWSER_NOT_INSTALLED,
+                    });
+                }
+                const tab = await launch(executable, this.options.useSystemUser === true, lifetime.signal, () => {
+                    if (this.#sessions.get(key) !== fresh) return;
+                    this.#sessions.delete(key);
+                    clearTimeout(fresh.idle);
+                    fresh.lifetime.abort();
+                });
+                tab.onUnsafeInput = () => this.#retire(key, fresh);
+                return tab;
+            }),
+        };
+        this.#sessions.set(key, fresh);
+        return fresh;
+    }
+
+    async inspectAgentTarget(
+        actor: ActorContext,
+        projectId: string,
+        sessionId: string,
+        signal: AbortSignal
+    ): Promise<{ sessionId: string; tabId: string; url: string }> {
+        signal.throwIfAborted();
+        const key = this.#key(actor, projectId, sessionId);
+        const preview = this.#sessions.get(key);
+        if (!preview) throw unavailable('The browser preview has closed');
+        const tab = await preview.tab;
+        signal.throwIfAborted();
+        if (this.#sessions.get(key) !== preview || preview.lifetime.signal.aborted)
+            throw unavailable('The browser preview has closed');
+        const result = tab.agentOpened();
+        return { sessionId, tabId: result.tabId!, url: result.url };
+    }
+
+    async createAgent(
+        actor: ActorContext,
+        projectId: string,
+        url: string,
+        broker: BrowserBroker,
+        owner: BrowserOwner,
+        lifetime: AbortSignal,
+        operationSignal: AbortSignal,
+        assertCurrent: () => void
+    ): Promise<{
+        leaseId: string;
+        actionId: string;
+        result: BrowserResult;
+        release: () => void;
+        sessionId: string;
+        dispose: () => Promise<void>;
+    }> {
+        assertCurrent();
+        lifetime.throwIfAborted();
+        operationSignal.throwIfAborted();
+        if (!isWebPage(url)) throw new Error('unsupported');
+        const sessionId = randomUUID();
+        const key = this.#key(actor, projectId, sessionId);
+        const preview = this.#reserve(key, operationSignal);
+        const dispose = async () => {
+            lifetime.removeEventListener('abort', abort);
+            operationSignal.removeEventListener('abort', abort);
+            await this.#retire(key, preview);
+        };
+        const abort = () => {
+            void dispose();
+        };
+        lifetime.addEventListener('abort', abort, { once: true });
+        operationSignal.addEventListener('abort', abort, { once: true });
+        try {
+            const opened = await this.attachAgent(actor, projectId, sessionId, broker, owner, lifetime, {
+                operationSignal,
+                initialUrl: url,
+                allowNavigation: true,
+                assertCurrent,
+            });
+            operationSignal.removeEventListener('abort', abort);
+            return { ...opened, sessionId, dispose };
+        } catch (error) {
+            await dispose();
+            throw error;
+        }
+    }
+
     /** Explicit admission to the actor's existing tab, independent of a viewer's stream. */
     async attachAgent(
         actor: ActorContext,
@@ -1249,9 +1457,16 @@ export class HostedBrowser {
         sessionId: string,
         broker: BrowserBroker,
         owner: BrowserOwner,
-        signal: AbortSignal
+        signal: AbortSignal,
+        options: {
+            operationSignal?: AbortSignal;
+            initialUrl?: string;
+            allowNavigation?: boolean;
+            assertCurrent?: () => void;
+        } = {}
     ): Promise<{ leaseId: string; actionId: string; result: BrowserResult; release: () => void }> {
         owner = { ...owner };
+        options = { ...options };
         signal.throwIfAborted();
         const key = this.#key(actor, projectId, sessionId);
         const preview = this.#sessions.get(key);
@@ -1260,9 +1475,13 @@ export class HostedBrowser {
         preview.agent = true;
         clearTimeout(preview.idle);
         let active = true;
+        let initializing = true;
+        let opening = true;
         let attachedTab: HostedTab | undefined;
         let probe: { leaseId: string; context: BrowserContext } | undefined;
         const check = () => {
+            options.assertCurrent?.();
+            if (initializing) options.operationSignal?.throwIfAborted();
             if (!active || signal.aborted || preview.lifetime.signal.aborted || this.#sessions.get(key) !== preview)
                 throw unavailable('Browser attachment ended');
         };
@@ -1270,6 +1489,7 @@ export class HostedBrowser {
             if (!active) return;
             active = false;
             signal.removeEventListener('abort', release);
+            options.operationSignal?.removeEventListener('abort', release);
             preview.lifetime.signal.removeEventListener('abort', release);
             preview.agent = false;
             if (attachedTab?.onManualInput === release) attachedTab.onManualInput = undefined;
@@ -1289,10 +1509,27 @@ export class HostedBrowser {
                     const tab = await preview.tab;
                     check();
                     const action = message.action;
-                    // Attachment only acknowledges this existing page; navigation is not admitted in this slice.
                     if (action.type === 'open') {
-                        const result = tab.agentOpened();
-                        if (action.url !== result.url) throw new Error('unsupported');
+                        let result = tab.agentOpened();
+                        if (opening && options.initialUrl && action.url === options.initialUrl) {
+                            probe = undefined;
+                            result = await tab.agentNavigate(action.url, () => {
+                                check();
+                                if (!broker.canAct(owner, message.leaseId))
+                                    throw unavailable('Browser attachment ended');
+                            });
+                        } else if (action.url !== result.url) throw new Error('unsupported');
+                        opening = false;
+                        check();
+                        broker.reply(connection, message.leaseId, message.actionId, result);
+                    } else if (action.type === 'navigate') {
+                        if (!options.allowNavigation || !action.url || action.history) throw new Error('unsupported');
+                        probe = undefined;
+                        const result = await tab.agentNavigate(action.url, () => {
+                            check();
+                            if (!broker.canAct(owner, message.leaseId)) throw unavailable('Browser attachment ended');
+                        });
+                        check();
                         broker.reply(connection, message.leaseId, message.actionId, result);
                     } else if (action.type === 'context') {
                         const result = await tab.agentContext(() => {
@@ -1363,17 +1600,36 @@ export class HostedBrowser {
             },
         };
         signal.addEventListener('abort', release, { once: true });
+        options.operationSignal?.addEventListener('abort', release, { once: true });
         preview.lifetime.signal.addEventListener('abort', release, { once: true });
         try {
             const tab = await preview.tab;
             check();
             attachedTab = tab;
             tab.onManualInput = release;
-            const opened = await broker.openAttached(owner, projectId, tab.agentOpened().url, signal, connection, {
-                type: 'hello',
-                version: BROWSER_CONTRACT_VERSION,
-                actions: ['open', 'observe', 'context', 'type', 'key', 'screenshot', 'click'],
-            });
+            const opened = await broker.openAttached(
+                owner,
+                projectId,
+                options.initialUrl ?? tab.agentOpened().url,
+                options.operationSignal ?? signal,
+                connection,
+                {
+                    type: 'hello',
+                    version: BROWSER_CONTRACT_VERSION,
+                    actions: [
+                        'open',
+                        'observe',
+                        'context',
+                        'type',
+                        'key',
+                        'screenshot',
+                        'click',
+                        ...(options.allowNavigation ? ['navigate'] : []),
+                    ],
+                }
+            );
+            initializing = false;
+            options.operationSignal?.removeEventListener('abort', release);
             return { ...opened, release };
         } catch (error) {
             release();
@@ -1399,39 +1655,7 @@ export class HostedBrowser {
         }
         if (!preview) {
             if (request.action !== 'open') throw unavailable('The browser preview has closed');
-            if (this.#sessions.size + this.#retiring.size >= MAX_SESSIONS)
-                throw unavailable('Too many browser previews are open');
-            const lifetime = new AbortController();
-            // Reserve the session before discovery yields: close and competing opens see the same lifetime.
-            const fresh: Preview = {
-                attaching: 0,
-                busy: false,
-                lifetime,
-                tab: Promise.resolve().then(async () => {
-                    const executable =
-                        typeof this.executable === 'function'
-                            ? await this.executable(lifetime.signal)
-                            : this.executable;
-                    lifetime.signal.throwIfAborted();
-                    signal.throwIfAborted();
-                    if (this.#stopped) throw unavailable('Browser preview is unavailable on this device');
-                    if (!executable || !isAbsolute(executable)) {
-                        throw unavailable('Chrome or Chromium is not installed on this device', {
-                            reason: HOSTED_BROWSER_NOT_INSTALLED,
-                        });
-                    }
-                    const tab = await launch(executable, this.options.useSystemUser === true, lifetime.signal, () => {
-                        if (this.#sessions.get(key) !== fresh) return;
-                        this.#sessions.delete(key);
-                        clearTimeout(fresh.idle);
-                        fresh.lifetime.abort();
-                    });
-                    tab.onUnsafeInput = () => this.#retire(key, fresh);
-                    return tab;
-                }),
-            };
-            this.#sessions.set(key, fresh);
-            preview = fresh;
+            preview = this.#reserve(key, signal);
         }
         if (preview.busy) throw conflict('The browser preview is handling another action');
         preview.busy = true;
