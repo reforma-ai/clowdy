@@ -49,13 +49,26 @@
 
 .stepTitle {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: var(--spacing-xs);
     min-width: 0;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: unset;
+}
+
+.stepTitle > :not(.stepTitleText) {
+    min-height: var(--spacing-20);
 }
 
 .stepTitleText {
     min-width: 0;
+    padding-block: calc((var(--spacing-20) - var(--leading-xs)) / 2);
+    white-space: normal;
+    overflow: visible;
+    text-overflow: unset;
+    line-height: var(--leading-xs);
+    overflow-wrap: anywhere;
 }
 
 .segments {
