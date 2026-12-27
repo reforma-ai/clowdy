@@ -60,3 +60,8 @@
     width: fit-content;
     max-width: min(18rem, calc(100vw - 16px));
 }
+
+/* The paginator card omits folders and often has only this row, so drop the extra top offset to keep its icon and capsule centred. */
+.compactCard[data-placement='top'] .head {
+    margin-top: 0;
+}
