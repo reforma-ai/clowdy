@@ -70,6 +70,10 @@
     font-variant-numeric: tabular-nums;
 }
 
+.addressText {
+    display: var(--server-row-address-display, inline);
+}
+
 .controls {
     gap: var(--spacing-4);
     justify-content: flex-end;

@@ -86,9 +86,10 @@ export function BrowserRecentPages({ pages, open }: { pages: readonly RecentPage
                             key={page.url}
                             id={page.url}
                             textValue={page.title}
-                            className={styles.recentRow}
                             icon={<BrowserFavicon src={page.favicon} />}
                             description={address === page.title ? undefined : address}
+                            stacked
+                            data-align="center"
                             onAction={() => open(page.url)}
                         >
                             {page.title}
@@ -191,29 +192,26 @@ export function BrowserServersCard({
             shown.map(row => recentPageUrl(row.server.url ?? '')?.href).filter(url => url !== undefined)
         );
 
-        const addShortcut = (empty: boolean) =>
-            actions.canEdit !== false &&
-            place && (
-                <CommandsEditTrigger
-                    place={place}
-                    servers={servers}
-                    actions={actions}
-                    isEmpty={servers.isEmpty}
-                    placement={empty ? 'bottom start' : 'bottom end'}
+        add = actions.canEdit !== false && place && (
+            <CommandsEditTrigger
+                place={place}
+                servers={servers}
+                actions={actions}
+                isEmpty={servers.isEmpty}
+                placement="bottom end"
+            >
+                <Button
+                    variant="filled"
+                    color="secondary"
+                    size="sm"
+                    aria-label={m.desktop_connections_add_shortcut()}
+                    className={styles.add}
                 >
-                    <Button
-                        variant={empty ? 'bordered' : 'filling'}
-                        color="secondary"
-                        size="sm"
-                        aria-label={m.desktop_connections_add_shortcut()}
-                        className={styles.add}
-                    >
-                        <Plus aria-hidden="true" />
-                        {empty ? m.desktop_connections_add_shortcut() : m.desktop_connections_add_shortcut_short()}
-                    </Button>
-                </CommandsEditTrigger>
-            );
-        if (!bare) add = addShortcut(false);
+                    <Plus aria-hidden="true" />
+                    {m.desktop_connections_add_shortcut()}
+                </Button>
+            </CommandsEditTrigger>
+        );
 
         body = (
             <>
@@ -256,10 +254,9 @@ export function BrowserServersCard({
                     </GridList>
                 )}
                 {bare && (
-                    <div className={styles.empty}>
-                        <Text color="secondary">{m.desktop_connections_shortcuts_empty_hint()}</Text>
-                        {addShortcut(true)}
-                    </div>
+                    <Text variant="sm" color="secondary" className={styles.hint}>
+                        {m.desktop_connections_shortcuts_empty_hint()}
+                    </Text>
                 )}
                 {servers.stale && (
                     <Text variant="xs" color="secondary">
@@ -275,31 +272,30 @@ export function BrowserServersCard({
         );
     }
 
+    const recentPages = recent?.pages.filter(page => !shortcutUrls?.has(page.url)) ?? [];
+
     return (
         <section
             className={styles.overlay}
             data-browser-page-overlay={coversPage || undefined}
             aria-label={m.desktop_connections_new_tab()}
         >
-            <div className={styles.body}>
-                {body && (
-                    <div className={styles.section}>
-                        <div className={styles.header}>
-                            <Text as="h2" variant="heading-5" className={styles.heading}>
-                                {m.desktop_connections_browser_shortcuts()}
-                            </Text>
-                            {add}
+            {(body || recentPages.length > 0) && (
+                <div className={styles.card}>
+                    {body && (
+                        <div className={styles.section}>
+                            <div className={styles.header}>
+                                <Text as="h2" variant="heading-5" className={styles.heading}>
+                                    {m.desktop_connections_browser_shortcuts()}
+                                </Text>
+                                {add}
+                            </div>
+                            {body}
                         </div>
-                        {body}
-                    </div>
-                )}
-                {recent && (
-                    <BrowserRecentPages
-                        pages={recent.pages.filter(page => !shortcutUrls?.has(page.url))}
-                        open={recent.open}
-                    />
-                )}
-            </div>
+                    )}
+                    {recent && <BrowserRecentPages pages={recentPages} open={recent.open} />}
+                </div>
+            )}
         </section>
     );
 }
