@@ -1,7 +1,8 @@
 import * as m from '@clowdy/i18n/messages';
+import { formatFileSize } from '@clowdy/lib';
 
 import type { TextColor } from '@clowdy/components/Text';
-import type { GitChangeKind, GitPullRequestState } from '@clowdy/protocol';
+import type { GitChangedFile, GitChangeKind, GitPullRequestState } from '@clowdy/protocol';
 import type { BranchSummary } from './gitFacts';
 
 /** How a pull request's state is worded. */
@@ -90,3 +91,7 @@ export const deletionsWords = (summary: BranchSummary) => (summary.deletions ? `
 
 /** `13 files`, `1 file`. */
 export const filesWords = (count: number) => m.common_file_count({ count });
+
+/** Formatted byte size for a binary file (`18 KB`, `1.4 MB`), or `Binary` when size is unavailable. */
+export const binarySizeLabel = (file: Pick<GitChangedFile, 'size'>): string =>
+    file.size !== undefined ? formatFileSize(file.size) : m.desktop_conversation_binary();

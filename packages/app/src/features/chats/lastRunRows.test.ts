@@ -134,6 +134,9 @@ describe('the rows', () => {
         expect(rowLabel({ path: 'logo.png', kind: 'added', binary: true, revision: 'r' })).toBe(
             'Added, logo.png, binary'
         );
+        expect(rowLabel({ path: 'logo.png', kind: 'added', binary: true, size: 24_576, revision: 'r' })).toBe(
+            'Added, logo.png, 24 KB'
+        );
         expect(rowLabel({ path: 'big.json', kind: 'modified', revision: 'r' })).toBe(
             'Modified, big.json, line counts unavailable'
         );

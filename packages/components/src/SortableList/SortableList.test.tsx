@@ -107,4 +107,29 @@ describe('SortableList keyboard reordering', () => {
         });
         expect(order()).toEqual(['Pinned', 'One', 'Two']);
     });
+
+    it('renders zero-gap divided lists with matching data attributes', () => {
+        act(() =>
+            root.render(
+                <SortableList
+                    aria-label="Divided items"
+                    gap="none"
+                    divided
+                    items={[
+                        { id: 'a', label: 'Alpha' },
+                        { id: 'b', label: 'Beta' },
+                    ]}
+                    getKey={item => item.id}
+                    getTextValue={item => item.label}
+                    onChange={() => {}}
+                >
+                    {item => <div>{item.label}</div>}
+                </SortableList>
+            )
+        );
+
+        const list = container.querySelector('[role="list"][aria-label="Divided items"]')!;
+        expect(list.getAttribute('data-gap')).toBe('none');
+        expect(list.hasAttribute('data-divided')).toBe(true);
+    });
 });

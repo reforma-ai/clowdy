@@ -1208,7 +1208,7 @@ const FIXTURE_COMMIT_FILES: Record<string, GitChangedFile[]> = {
         changedFile('src/booking/weekend.ts', 'added', [42, 0], ['0', '8']),
     ],
     [FIXTURE_GIT_COMMITS[1]!.sha]: [
-        changedFile('assets/logo.png', 'added', 'binary', ['0', '9']),
+        changedFile('assets/logo.png', 'added', 'binary', ['0', '9'], { size: 18_432 }),
         changedFile('src/booking/price.test.ts', 'added', [37, 0], ['0', 'a']),
         changedFile('src/booking/price.ts', 'modified', [18, 4], ['1', '6']),
     ],
@@ -1217,7 +1217,7 @@ const FIXTURE_COMMIT_FILES: Record<string, GitChangedFile[]> = {
 };
 
 const FIXTURE_BRANCH_FILES: GitChangedFile[] = [
-    changedFile('assets/logo.png', 'added', 'binary', ['0', '9']),
+    changedFile('assets/logo.png', 'added', 'binary', ['0', '9'], { size: 18_432 }),
     changedFile('src/booking/price.test.ts', 'added', [37, 0], ['0', 'a']),
     changedFile('src/booking/price.ts', 'modified', [23, 5], ['1', '7']),
     changedFile('src/booking/weekend.ts', 'added', [42, 0], ['0', '8']),

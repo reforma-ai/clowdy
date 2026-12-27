@@ -123,7 +123,7 @@ export function SummaryServers({ place }: { place: Place }) {
 
     if (explanation !== undefined)
         return (
-            <SummaryGroup title={m.desktop_conversation_commands_and_links()}>
+            <SummaryGroup title={m.desktop_conversation_commands_and_links()} collapseId="commands">
                 <Text variant="xs" color="secondary" className={styles.explanation}>
                     {explanation}
                 </Text>
@@ -137,6 +137,7 @@ export function SummaryServers({ place }: { place: Place }) {
     return (
         <SummaryGroup
             title={m.desktop_conversation_commands_and_links()}
+            collapseId="commands"
             summary={
                 canEdit && (
                     <CommandsEditTrigger place={place} servers={servers} actions={actions} isEmpty={servers.isEmpty}>

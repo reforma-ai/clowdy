@@ -124,6 +124,7 @@ export function TasksBanner({ progress }: { progress: ChatProgress }) {
                 title={m.desktop_conversation_tasks()}
                 summary={summary}
                 label={m.desktop_conversation_chat_tasks()}
+                collapseId="tasks"
             >
                 <Collapsible as="Fragment" defaultOpen>
                     {list}

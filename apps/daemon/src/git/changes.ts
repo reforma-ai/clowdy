@@ -640,6 +640,7 @@ export async function placeChanges(place: Place, scope: GitScope, options: BaseO
 
     const files = listed.map((settled): GitChangedFile => {
         const { entry } = settled;
+        const size = entry.binary ? (settled.newSize ?? settled.oldSize) : undefined;
 
         return {
             path: entry.path,
@@ -649,6 +650,7 @@ export async function placeChanges(place: Place, scope: GitScope, options: BaseO
             ...(entry.additions !== undefined && { additions: entry.additions }),
             ...(entry.deletions !== undefined && { deletions: entry.deletions }),
             ...(entry.binary && { binary: true as const }),
+            ...(size !== undefined && { size }),
             ...(isTooLarge(settled) && { tooLarge: true as const }),
             revision: settled.revision,
         };

@@ -385,7 +385,11 @@ export function RunningAgents({ chat }: { chat: Chat }) {
         return (
             <SummaryStack label={m.desktop_conversation_agents_and_background_work()}>
                 {summaryMotion.rows.length > 0 && (
-                    <SummaryGroup title={m.desktop_conversation_agents()} summary={agentsSummary(summary.rows)}>
+                    <SummaryGroup
+                        title={m.desktop_conversation_agents()}
+                        summary={agentsSummary(summary.rows)}
+                        collapseId="agents"
+                    >
                         <Collapsible as="Fragment" defaultOpen>
                             <ComposerBannerList
                                 label={m.desktop_conversation_agents()}
@@ -439,6 +443,7 @@ export function RunningAgents({ chat }: { chat: Chat }) {
                     <SummaryGroup
                         title={m.desktop_conversation_background_work()}
                         summary={`${summary.background.length} running`}
+                        collapseId="backgroundWork"
                     >
                         <BackgroundItems runId={summary.orchestrator.id} items={summary.background} />
                     </SummaryGroup>

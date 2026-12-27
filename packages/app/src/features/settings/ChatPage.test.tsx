@@ -455,6 +455,12 @@ describe('ChatPage', () => {
         const items = [...sortable.querySelectorAll<HTMLInputElement>('input[type="checkbox"][role="switch"]')];
         expect(items).toHaveLength(INFO_PANEL_BLOCKS.length);
 
+        const lastRunSwitch = named<HTMLInputElement>(sortable, 'input', 'Last run')!;
+        expect(lastRunSwitch.checked).toBe(false);
+        act(() => lastRunSwitch.click());
+        expect(infoPanelPreferences.isShown('lastRun')).toBe(true);
+        expect(lastRunSwitch.checked).toBe(true);
+
         const commandsSwitch = named<HTMLInputElement>(sortable, 'input', 'Commands and links')!;
         expect(commandsSwitch.checked).toBe(true);
         act(() => commandsSwitch.click());
@@ -468,7 +474,7 @@ describe('ChatPage', () => {
                 new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })
             );
         });
-        expect(infoPanelPreferences.order.slice(0, 2)).toEqual(['workProgress', 'changes']);
+        expect(infoPanelPreferences.order.slice(0, 2)).toEqual(['commands', 'changes']);
         expect(document.activeElement).toBe(
             sortable.querySelector<HTMLButtonElement>('button[aria-label="Reorder Source control"]')
         );
@@ -478,6 +484,6 @@ describe('ChatPage', () => {
                 new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })
             );
         });
-        expect(infoPanelPreferences.order.slice(0, 2)).toEqual(['changes', 'workProgress']);
+        expect(infoPanelPreferences.order.slice(0, 2)).toEqual(['changes', 'commands']);
     });
 });

@@ -91,24 +91,22 @@ const InfoPanelBlockRow = observer(function InfoPanelBlockRow({ block }: { block
     const meta = INFO_BLOCK_META[block];
     const Icon = meta.icon;
     return (
-        <SettingsLayout.Card>
-            <SettingsLayout.Row
-                icon={
-                    <Box as="span" align="center" justify="center" style={{ width: 16 }}>
-                        <Icon width={meta.size} height={meta.size} aria-hidden />
-                    </Box>
-                }
-                title={meta.title}
-                description={meta.description}
-            >
-                <Switch
-                    aria-label={meta.title}
-                    size="sm"
-                    isSelected={infoPanelPreferences.isShown(block)}
-                    onChange={shown => infoPanelPreferences.setShown(block, shown)}
-                />
-            </SettingsLayout.Row>
-        </SettingsLayout.Card>
+        <SettingsLayout.Row
+            icon={
+                <Box as="span" align="center" justify="center" style={{ width: 16 }}>
+                    <Icon width={meta.size} height={meta.size} aria-hidden />
+                </Box>
+            }
+            title={meta.title}
+            description={meta.description}
+        >
+            <Switch
+                aria-label={meta.title}
+                size="sm"
+                isSelected={infoPanelPreferences.isShown(block)}
+                onChange={shown => infoPanelPreferences.setShown(block, shown)}
+            />
+        </SettingsLayout.Row>
     );
 });
 
@@ -145,16 +143,20 @@ export const InfoPanelSettings = observer(function InfoPanelSettings() {
             <Text variant="sm" color="secondary">
                 {m.desktop_settings_info_panel_hint()}
             </Text>
-            <SortableList
-                aria-label={m.desktop_settings_info_panel_order()}
-                items={infoPanelPreferences.order}
-                getKey={block => block}
-                getTextValue={block => INFO_BLOCK_META[block].title}
-                getDragHandleOptions={() => ({ variant: 'surface', edgeOffset: '10' })}
-                onChange={order => infoPanelPreferences.setOrder(order)}
-            >
-                {block => <InfoPanelBlockRow block={block} />}
-            </SortableList>
+            <SettingsLayout.Card divided={false}>
+                <SortableList
+                    aria-label={m.desktop_settings_info_panel_order()}
+                    gap="none"
+                    divided
+                    items={infoPanelPreferences.order}
+                    getKey={block => block}
+                    getTextValue={block => INFO_BLOCK_META[block].title}
+                    getDragHandleOptions={() => ({ variant: 'surface', edgeOffset: '10' })}
+                    onChange={order => infoPanelPreferences.setOrder(order)}
+                >
+                    {block => <InfoPanelBlockRow block={block} />}
+                </SortableList>
+            </SettingsLayout.Card>
         </SettingsLayout.Section>
     );
 });

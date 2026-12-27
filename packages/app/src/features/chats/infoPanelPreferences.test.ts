@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { INFO_PANEL_BLOCKS, INFO_PANEL_SECTIONS, InfoPanelPreferences } from './infoPanelPreferences';
+import {
+    INFO_PANEL_BLOCKS,
+    INFO_PANEL_GROUPS,
+    INFO_PANEL_SECTIONS,
+    InfoPanelPreferences,
+} from './infoPanelPreferences';
 
 import type { KeyValueStorage } from '../../stores/storage';
 
@@ -10,10 +15,14 @@ function memory(initial: Record<string, string> = {}): KeyValueStorage {
 }
 
 describe('info panel preferences', () => {
-    it('shows every section in the default order when storage is empty', () => {
+    it('shows default sections and hides Last run in the default order when storage is empty', () => {
         const preferences = new InfoPanelPreferences(memory());
         expect(preferences.order).toEqual([...INFO_PANEL_BLOCKS]);
-        expect(INFO_PANEL_SECTIONS.every(section => preferences.isShown(section))).toBe(true);
+        expect(preferences.isShown('lastRun')).toBe(false);
+        expect(
+            INFO_PANEL_SECTIONS.filter(section => section !== 'lastRun').every(section => preferences.isShown(section))
+        ).toBe(true);
+        expect(INFO_PANEL_GROUPS.every(group => !preferences.isCollapsed(group))).toBe(true);
     });
 
     it('normalizes partial or damaged order and visibility records', () => {
@@ -25,6 +34,11 @@ describe('info panel preferences', () => {
                     context: 'nope',
                     commands: false,
                 }),
+                'clowdy:info-panel-collapsed': JSON.stringify({
+                    changes: true,
+                    commits: 'nope',
+                    unknown: true,
+                }),
             })
         );
 
@@ -32,14 +46,17 @@ describe('info panel preferences', () => {
             'agents',
             'tasks',
             'changes',
-            'workProgress',
-            'lastRun',
-            'changedFiles',
             'commands',
+            'workProgress',
+            'changedFiles',
+            'lastRun',
         ]);
         expect(preferences.isShown('commands')).toBe(false);
+        expect(preferences.isShown('lastRun')).toBe(false);
         expect(preferences.isShown('context')).toBe(true);
         expect(preferences.isShown('tasks')).toBe(true);
+        expect(preferences.isCollapsed('changes')).toBe(true);
+        expect(preferences.isCollapsed('commits')).toBe(false);
     });
 
     it('persists reordering, visibility toggles, and reset across reloads', () => {
@@ -48,16 +65,22 @@ describe('info panel preferences', () => {
         preferences.setOrder(['tasks', 'workProgress', 'agents']);
         preferences.setShown('commands', false);
         preferences.setShown('context', false);
+        preferences.toggleCollapsed('changedFiles');
 
         const restored = new InfoPanelPreferences(storage);
         expect(restored.order.slice(0, 3)).toEqual(['tasks', 'workProgress', 'agents']);
         expect(restored.isShown('commands')).toBe(false);
         expect(restored.isShown('context')).toBe(false);
         expect(restored.isShown('tasks')).toBe(true);
+        expect(restored.isCollapsed('changedFiles')).toBe(true);
 
         restored.reset();
         expect(restored.order).toEqual([...INFO_PANEL_BLOCKS]);
-        expect(INFO_PANEL_SECTIONS.every(section => restored.isShown(section))).toBe(true);
+        expect(restored.isShown('lastRun')).toBe(false);
+        expect(
+            INFO_PANEL_SECTIONS.filter(section => section !== 'lastRun').every(section => restored.isShown(section))
+        ).toBe(true);
+        expect(INFO_PANEL_GROUPS.every(group => !restored.isCollapsed(group))).toBe(true);
     });
 
     it('continues updating in memory if storage throws', () => {

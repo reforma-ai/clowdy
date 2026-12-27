@@ -38,6 +38,7 @@ import { panelMemory } from '../sidePanel/panelMemoryPreference';
 import { SidePanel } from '../sidePanel/SidePanel';
 import { SidePanelRail } from '../sidePanel/SidePanelRail';
 import { useChangesSummary } from '../sidePanel/useChangesSummary';
+import { infoPanelPreferences } from './infoPanelPreferences';
 
 import type { GitBase, GitHead } from '@clowdy/protocol';
 import type { KeyValueStorage } from '../../stores/storage';
@@ -284,6 +285,7 @@ afterEach(() => {
     container.remove();
     store.dispose();
     alwaysShowInfo.setEnabled(true);
+    infoPanelPreferences.reset();
     panelMemory.setMode('place');
     vi.restoreAllMocks();
 });
@@ -302,6 +304,29 @@ describe('the environment block', () => {
         expect(text('Source control')).toContain('2 ahead, 1 behind');
         expect(rowIn('Source control', 'More source control actions')).not.toBeNull();
         expect(text('Source control')).not.toContain(FIXTURE_WORKTREE_PATH);
+    });
+
+    it('collapses and expands a group from its heading chevron and persists across reopening', async () => {
+        await start();
+        await open();
+
+        const toggle = block('Changed files').querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+        expect(toggle.getAttribute('aria-expanded')).toBe('true');
+        expect(block('Changed files').querySelector('[role="row"]')).not.toBeNull();
+
+        await press(toggle);
+        await vi.waitFor(() => {
+            expect(toggle.getAttribute('aria-expanded')).toBe('false');
+            expect(block('Changed files').querySelector('[role="row"]')).toBeNull();
+        });
+        expect(infoPanelPreferences.isCollapsed('changedFiles')).toBe(true);
+
+        await press(toggle);
+        await vi.waitFor(() => {
+            expect(toggle.getAttribute('aria-expanded')).toBe('true');
+            expect(block('Changed files').querySelector('[role="row"]')).not.toBeNull();
+        });
+        expect(infoPanelPreferences.isCollapsed('changedFiles')).toBe(false);
     });
 
     it('opens branch merge from the Sync menu in Info', async () => {
@@ -1350,7 +1375,7 @@ describe('the rows of the changes group', () => {
         });
         await open();
         expect(text('Changed files')).not.toContain('7.txt');
-        expect(text('Changed files')).toContain('Binary');
+        expect(text('Changed files')).toContain('18 KB');
         const show = [...block('Changed files').querySelectorAll<HTMLElement>('[role="row"]')].find(button =>
             button.textContent?.includes('Show all')
         )!;
@@ -1544,10 +1569,18 @@ describe('the rows of the changes group', () => {
 describe('the last run in the changes group', () => {
     const withLastRun = (data: FixtureData) => void withFixtureLastRun(data);
     const openLastRun = async () => {
+        infoPanelPreferences.setShown('lastRun', true);
         await start({ chat: FIXTURE_LAST_RUN_CHAT_ID, tweak: withLastRun });
         await open();
         await vi.waitFor(() => expect(block('Last run')).not.toBeNull());
     };
+
+    it('is hidden in Info by default until enabled', async () => {
+        await start({ chat: FIXTURE_LAST_RUN_CHAT_ID, tweak: withLastRun });
+        await open();
+
+        expect(block('Last run')).toBeNull();
+    });
 
     it('opens the last run in Changes', async () => {
         await openLastRun();

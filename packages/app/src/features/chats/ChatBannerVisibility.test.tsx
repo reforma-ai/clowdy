@@ -157,6 +157,7 @@ beforeEach(async () => {
     await store.refreshAgents();
     // With the side panel open, the summary button opens its popover at any window width.
     store.ui.forProject(store.selectedProject!.id).openSidePanelTab('files');
+    infoPanelPreferences.setShown('lastRun', true);
     container = document.createElement('div');
     document.body.append(container);
     reactRoot = createRoot(container);
@@ -244,7 +245,7 @@ describe('the status blocks of a chat', () => {
         expect(document.body.querySelectorAll(BLOCKS.agents)).toHaveLength(1);
     });
 
-    it('puts the work progress above tasks and agents, and the last run after them', async () => {
+    it('puts work progress above agents and tasks, and the last run after them', async () => {
         await draw('c-1');
         await press(button()!);
 
@@ -253,8 +254,8 @@ describe('the status blocks of a chat', () => {
 
         expect(found.map(element => keys.find(block => element.matches(IN_POPOVER[block])))).toEqual([
             'workProgress',
-            'tasks',
             'agents',
+            'tasks',
             'lastRun',
         ]);
         expect(popover()!.querySelector(IN_POPOVER.lastRun)!.closest('[aria-label="Source control"]')).toBeNull();
@@ -276,11 +277,13 @@ describe('the status blocks of a chat', () => {
         ).toEqual(['Agents']);
         expect(tasks.textContent).toContain('Tasks');
         expect(workProgress.textContent).toContain('Work progress');
-        expect(workProgress.querySelector('[data-work-progress]')).not.toBeNull();
+        expect(workProgress.querySelectorAll('[role="img"][data-status]')).toHaveLength(2);
         expect(container.querySelector(BLOCKS.agents)!.getAttribute('data-variant')).toBe('composer');
         expect(container.querySelector(BLOCKS.tasks)!.getAttribute('data-variant')).toBe('composer');
         expect(container.querySelector(BLOCKS.workProgress)!.getAttribute('data-variant')).toBe('composer');
-        expect(container.querySelector(BLOCKS.workProgress)!.querySelector('[data-work-progress]')).not.toBeNull();
+        expect(
+            container.querySelector(BLOCKS.workProgress)!.querySelectorAll('[role="img"][data-status]')
+        ).toHaveLength(2);
     });
 
     it('are put in the popover only when they have something to show, whatever stands above the box', async () => {
