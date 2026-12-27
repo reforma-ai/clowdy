@@ -22,6 +22,7 @@ import {
 } from '../changes/sourceControlPreferences';
 import { GitHubSection } from './github/GitHubSection';
 import { GitLabSection } from './gitlab/GitLabSection';
+import { openDeviceSettings } from './openDeviceSettings';
 import { isUsableProvider } from './providers/providerView';
 import { SettingsDaemonScope } from './SettingsDaemonScope';
 import { settingReadError } from './settingReadError';
@@ -149,7 +150,7 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
                                             variant="inline"
                                             color="secondary"
                                             size="sm"
-                                            onPress={() => root.ui.openSettings('providers')}
+                                            onPress={() => openDeviceSettings(root, 'providers', transport)}
                                         >
                                             {m.desktop_settings_provider_setup_selected({ provider: selected.name })}
                                         </Button>

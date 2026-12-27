@@ -11,6 +11,7 @@ import { use, useEffect, useRef, useState } from 'react';
 
 import { useBoundPlaceTransport } from '../daemon/usePlaceTransport';
 import { connectedTransport, deviceChoices } from '../features/backends/useDevice';
+import { openDeviceSettings } from '../features/settings/openDeviceSettings';
 import { ProviderIcon } from '../features/settings/providers/ProviderIcon';
 import {
     accountLine,
@@ -352,14 +353,7 @@ function UsagePopover({ agent, now, isRefreshing, onRefresh, transport }: UsageP
                         onRefresh={onRefresh}
                         onOpenProviders={() => {
                             overlay?.close();
-                            const daemonId =
-                                typeof root.daemons?.daemonIdOf === 'function'
-                                    ? root.daemons.daemonIdOf(transport)
-                                    : undefined;
-                            if (daemonId && typeof root.ui.setSettingsDaemonId === 'function') {
-                                root.ui.setSettingsDaemonId(daemonId);
-                            }
-                            root.ui.openSettings('providers');
+                            openDeviceSettings(root, 'providers', transport);
                         }}
                     />
                 </div>
