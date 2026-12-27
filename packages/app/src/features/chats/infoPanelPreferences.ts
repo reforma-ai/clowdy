@@ -5,12 +5,12 @@ import { browserStorage, type KeyValueStorage, readStored, writeStored } from '.
 /** Reorderable sections inside the Info panel scroll area, in default top-to-bottom order. */
 export const INFO_PANEL_BLOCKS = [
     'changes',
-    'workProgress',
-    'tasks',
-    'agents',
-    'lastRun',
-    'changedFiles',
     'commands',
+    'workProgress',
+    'agents',
+    'tasks',
+    'changedFiles',
+    'lastRun',
 ] as const;
 
 export type InfoPanelBlock = (typeof INFO_PANEL_BLOCKS)[number];
@@ -39,12 +39,12 @@ function normalizedOrder(value: unknown): InfoPanelBlock[] {
 function defaultVisibility(): Record<InfoPanelSection, boolean> {
     return {
         changes: true,
-        workProgress: true,
-        tasks: true,
-        agents: true,
-        lastRun: true,
-        changedFiles: true,
         commands: true,
+        workProgress: true,
+        agents: true,
+        tasks: true,
+        changedFiles: true,
+        lastRun: false,
         context: true,
     };
 }

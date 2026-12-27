@@ -38,6 +38,7 @@ import { panelMemory } from '../sidePanel/panelMemoryPreference';
 import { SidePanel } from '../sidePanel/SidePanel';
 import { SidePanelRail } from '../sidePanel/SidePanelRail';
 import { useChangesSummary } from '../sidePanel/useChangesSummary';
+import { infoPanelPreferences } from './infoPanelPreferences';
 
 import type { GitBase, GitHead } from '@clowdy/protocol';
 import type { KeyValueStorage } from '../../stores/storage';
@@ -284,6 +285,7 @@ afterEach(() => {
     container.remove();
     store.dispose();
     alwaysShowInfo.setEnabled(true);
+    infoPanelPreferences.reset();
     panelMemory.setMode('place');
     vi.restoreAllMocks();
 });
@@ -1544,10 +1546,18 @@ describe('the rows of the changes group', () => {
 describe('the last run in the changes group', () => {
     const withLastRun = (data: FixtureData) => void withFixtureLastRun(data);
     const openLastRun = async () => {
+        infoPanelPreferences.setShown('lastRun', true);
         await start({ chat: FIXTURE_LAST_RUN_CHAT_ID, tweak: withLastRun });
         await open();
         await vi.waitFor(() => expect(block('Last run')).not.toBeNull());
     };
+
+    it('is hidden in Info by default until enabled', async () => {
+        await start({ chat: FIXTURE_LAST_RUN_CHAT_ID, tweak: withLastRun });
+        await open();
+
+        expect(block('Last run')).toBeNull();
+    });
 
     it('opens the last run in Changes', async () => {
         await openLastRun();

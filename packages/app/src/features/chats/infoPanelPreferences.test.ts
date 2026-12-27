@@ -10,10 +10,13 @@ function memory(initial: Record<string, string> = {}): KeyValueStorage {
 }
 
 describe('info panel preferences', () => {
-    it('shows every section in the default order when storage is empty', () => {
+    it('shows default sections and hides Last run in the default order when storage is empty', () => {
         const preferences = new InfoPanelPreferences(memory());
         expect(preferences.order).toEqual([...INFO_PANEL_BLOCKS]);
-        expect(INFO_PANEL_SECTIONS.every(section => preferences.isShown(section))).toBe(true);
+        expect(preferences.isShown('lastRun')).toBe(false);
+        expect(
+            INFO_PANEL_SECTIONS.filter(section => section !== 'lastRun').every(section => preferences.isShown(section))
+        ).toBe(true);
     });
 
     it('normalizes partial or damaged order and visibility records', () => {
@@ -32,12 +35,13 @@ describe('info panel preferences', () => {
             'agents',
             'tasks',
             'changes',
-            'workProgress',
-            'lastRun',
-            'changedFiles',
             'commands',
+            'workProgress',
+            'changedFiles',
+            'lastRun',
         ]);
         expect(preferences.isShown('commands')).toBe(false);
+        expect(preferences.isShown('lastRun')).toBe(false);
         expect(preferences.isShown('context')).toBe(true);
         expect(preferences.isShown('tasks')).toBe(true);
     });
@@ -57,7 +61,10 @@ describe('info panel preferences', () => {
 
         restored.reset();
         expect(restored.order).toEqual([...INFO_PANEL_BLOCKS]);
-        expect(INFO_PANEL_SECTIONS.every(section => restored.isShown(section))).toBe(true);
+        expect(restored.isShown('lastRun')).toBe(false);
+        expect(
+            INFO_PANEL_SECTIONS.filter(section => section !== 'lastRun').every(section => restored.isShown(section))
+        ).toBe(true);
     });
 
     it('continues updating in memory if storage throws', () => {

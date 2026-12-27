@@ -41,7 +41,12 @@ export function SummaryContent({
     const project = useProjectState();
     const progress = chat ? chatProgress(project.tasksOfChat(chat.id), project.statuses) : undefined;
     const workPlan = run?.workPlan?.steps.length ? run.workPlan : undefined;
-    const lastRun = useLastRunPlate(chat, run, restingItems(run, stream));
+    const showLastRun = infoPanelPreferences.isShown('lastRun');
+    const lastRun = useLastRunPlate(
+        showLastRun ? chat : undefined,
+        run,
+        showLastRun ? restingItems(run, stream) : undefined
+    );
     const showChangedFiles = infoPanelPreferences.isShown('changedFiles');
     const changes = useSummaryChanges(git, showChangedFiles);
     const { folder, workspace } = git.place;
