@@ -1,0 +1,9 @@
+# Each new ban of the same address is four hours longer than the last.
+name: clowdy_bans
+filters:
+  - Alert.Remediation == true && Alert.GetScope() == "Ip"
+decisions:
+  - type: ban
+    duration: 4h
+duration_expr: Sprintf('%dh', (GetDecisionsCount(Alert.GetValue()) + 1) * 4)
+on_success: break

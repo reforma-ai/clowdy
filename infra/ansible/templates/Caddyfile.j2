@@ -1,6 +1,123 @@
+{# Queries and these headers can hold credentials and one-time codes. #}
+{% macro safe_format() %}
+format filter {
+			wrap json
+			fields {
+				request>uri regexp \?.* ""
+{% for name in ['Authorization', 'Cookie', 'Proxy-Authorization', 'Referer', 'Sec-Websocket-Protocol', 'X-Clowdy-Csrf', 'X-Clowdy-Proof'] %}
+				request>headers>{{ name }} delete
+{% endfor %}
+{% for name in ['Location', 'Sec-Websocket-Protocol', 'Set-Cookie'] %}
+				resp_headers>{{ name }} delete
+{% endfor %}
+			}
+		}
+{%- endmacro %}
+{
+	# Failed requests go to the system journal with their headers.
+	log {
+		{{ safe_format() }}
+	}
+	servers {
+		timeouts {
+			# Slow senders of headers and idle connections. Bodies and responses have no limit: uploads and streams are long.
+			read_header 10s
+			idle 2m
+		}
+	}
+}
+
+(access_log) {
+	log {
+		output file {{ clowdy_access_log }} {
+			roll_size 50MiB
+			roll_keep 5
+			roll_keep_for 336h
+		}
+		{{ safe_format() }}
+	}
+}
+
+# Paths only scanners ask for. The answers are invented and lead nowhere, and one request bans the address (tasks/protect.yml).
+# Never put a working route here, and do not open these from your own address.
+(decoys) {
+	@decoy {
+		not path /v1/* /auth/* /assets/*
+		path_regexp (?i)(/\.env([._-][\w.-]*)?|/\.git/(config|head|index|logs/.*)|/\.(aws/(credentials|config)|ssh/[\w.-]+|docker/config\.json|npmrc|htpasswd)|/wp-config\.php[\w.~-]*|/(wp-login|xmlrpc|phpinfo|adminer)\.php|^/(wp-admin|phpmyadmin)(/.*)?|/(backup|dump|database)\.(sql|zip|tar)(\.gz)?)$
+	}
+	handle @decoy {
+		# A page elsewhere can embed these addresses to get its visitors banned: those requests get a plain 404.
+		@embedded header Sec-Fetch-Site cross-site
+		handle @embedded {
+			respond 404
+		}
+		# Over plain HTTP browsers leave that header out, but they always name a language.
+		@browser {
+			protocol http
+			header Accept-Language *
+		}
+		handle @browser {
+			respond 404
+		}
+		handle {
+			header Server "{{ clowdy_decoy_server }}"
+			header Content-Type "text/plain; charset=utf-8"
+			header Cache-Control no-store
+			@git path_regexp (?i)/\.git/
+			handle @git {
+				respond `[core]
+	repositoryformatversion = 0
+	filemode = true
+	bare = false
+[remote "origin"]
+	url = https://deploy:decoy-7d1f0c52b9e8@git.example.com/platform/backend.git
+	fetch = +refs/heads/*:refs/remotes/origin/*
+[branch "main"]
+	remote = origin
+	merge = refs/heads/main
+` 200
+			}
+			handle {
+				respond `APP_ENV=production
+APP_DEBUG=false
+APP_URL=https://app.example.com
+DB_HOST=db-primary.example.com
+DB_PORT=5432
+DB_NAME=platform
+DB_USER=platform_rw
+DB_PASSWORD=decoy-Kq82mzT4vXw1
+REDIS_URL=redis://:decoy-p0Zr71Lc@cache.example.com:6379/0
+AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE
+AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+AWS_BUCKET=platform-backups-example
+MAIL_HOST=smtp.example.com
+MAIL_PASSWORD=decoy-Yh3nB9sQ
+JWT_SECRET=decoy-5b1e9c7740aa4d1f
+` 200
+			}
+		}
+	}
+}
+
 {{ clowdy_public_host }} {
 {% if clowdy_tls_cert is defined %}
 	tls "{{ clowdy_tls_cert }}" "{{ clowdy_tls_key }}"
 {% endif %}
-	reverse_proxy 127.0.0.1:{{ clowdy_backend_port }}
+	import access_log
+	import decoys
+	handle {
+		header Strict-Transport-Security "max-age=31536000"
+		reverse_proxy 127.0.0.1:{{ clowdy_backend_port }}
+	}
+}
+
+# Scanners mostly walk plain addresses over HTTP.
+http:// {
+	import access_log
+	import decoys
+	handle {
+		@public host {{ clowdy_public_host }}
+		redir @public https://{{ clowdy_public_host }}{uri} 308
+		respond 404
+	}
 }

@@ -34,6 +34,34 @@ ansible-playbook -i /path/to/inventory.yml provision.yml -e @/path/to/private-va
 
 The first run leaves the backend and proxy stopped. Reapplying the playbook with the same inputs preserves the installed release and data. GitHub Actions continues to handle version upgrades through `clowdy-server upgrade`. After an upgrade, use the new release in the deployment variables before reapplying Ansible. On an already activated host, pass `-e clowdy_activate=true` when reapplying the configuration.
 
+## Host protection
+
+`tasks/protect.yml` runs before the proxy goes public. It turns off SSH passwords, so connect with a key. It closes every incoming port except SSH, 80 and 443, turns on automatic security updates, and installs [CrowdSec](https://docs.crowdsec.net) with its nftables component. CrowdSec bans an address for 4 hours, and 4 hours longer each next time, for:
+
+- one request to a decoy
+- more than 2000 requests at once, or more than 100 a second for long
+- guessing SSH logins
+
+The decoys are in `templates/Caddyfile.j2`: `/.env`, `/.git/config`, `/wp-login.php` and similar paths that only scanners ask for. They answer with invented data that leads nowhere. Requests a browser makes for a page elsewhere get a 404 and no ban, so that page cannot get its visitors banned. Never put a working route on these paths, and do not open them from your own address.
+
+A ban closes every port, SSH included. Put the addresses you manage the host from in the private variables, and they are never banned:
+
+```yaml
+clowdy_trusted_ips: ["198.51.100.7"]
+```
+
+Commands on the host:
+
+```sh
+sudo cscli decisions list               # who is banned and why
+sudo cscli decisions delete --ip 1.2.3.4 # unban
+sudo cscli allowlists inspect clowdy-trusted
+```
+
+CrowdSec stays local: it sends nothing out and does not use the shared blocklist, which also lists VPN exits and cloud ranges and could cut off real users and the GitHub runners that deploy over SSH. The proxy log leaves out queries, cookies and credentials.
+
+These rules stop scanners and floods from single addresses. A distributed attack that fills the network link has to be filtered before the host, by the hosting provider or a proxy service.
+
 ## Rehearse the restore
 
 Use a fresh destination for each rehearsal and final restore. Pause source writes while taking a PostgreSQL custom-format dump (`pg_dump -Fc`) and copying the files from the same point in time. For the final backup, keep the source backend stopped. Copy these items to a root-owned, mode 0700 directory on the destination over an authenticated channel:
