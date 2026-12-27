@@ -628,6 +628,7 @@ export class FixtureTransport implements Transport {
                             status,
                             awaitingUser,
                             finishedAt,
+                            workPlan,
                         }) => ({
                             id,
                             projectId,
@@ -640,6 +641,7 @@ export class FixtureTransport implements Transport {
                             status,
                             awaitingUser,
                             finishedAt,
+                            ...((status === 'running' || status === 'waiting_background') && workPlan && { workPlan }),
                         })
                     ),
                 ...((this.#readSyncEnabled || this.#readStates.size > 0) && {

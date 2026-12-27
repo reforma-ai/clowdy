@@ -13,6 +13,7 @@ import { getProject } from '../src/db/projects';
 import { listRuns, runningCounts, upsertRun } from '../src/db/runs';
 import { createChat } from '../src/domain/chats';
 import { appendItem } from '../src/domain/items';
+import { rootSnapshot } from '../src/domain/snapshots';
 import { EngineFailure } from '../src/errors';
 import { openWorkPlanMessage, PULL_REQUEST_ATTRIBUTION_TURN, stripOpenWorkPlanMessage } from '../src/runs/prompts';
 import { QUEUE_REASON } from '../src/runs/scheduler';
@@ -77,6 +78,10 @@ test('the agent checklist updates the live run without becoming a message and st
     const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Check the change' });
 
     await waitFor(() => h.run(runId).workPlan?.steps[0]?.status === 'in_progress', 'the checklist to arrive');
+    expect(rootSnapshot(h.store).activity?.runs.find(run => run.id === runId)?.workPlan).toEqual({
+        id: 'main',
+        steps: [{ title: 'Review the change', status: 'in_progress' }],
+    });
     verify.release();
     await waitFor(() => h.run(runId).workPlan?.steps[0]?.status === 'completed', 'the checklist to update');
 
@@ -92,6 +97,7 @@ test('the agent checklist updates the live run without becoming a message and st
     finish.release();
     await waitFor(() => h.run(runId).status === 'succeeded', 'the run to end');
     expect(h.run(runId).workPlan).toEqual(reviewed);
+    expect(rootSnapshot(h.store).activity?.runs.find(run => run.id === runId)?.workPlan).toBeUndefined();
 
     h.ok('chat.send', { chatId: chat.id, text: 'Follow up' });
     expect(h.run(runId).workPlan).toBeUndefined();

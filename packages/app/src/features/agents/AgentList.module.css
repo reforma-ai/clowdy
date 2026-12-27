@@ -124,6 +124,7 @@
     height: var(--spacing-6);
 }
 
+.archiveStatus:has([data-work-progress]),
 .pullRequests[data-comparison-ahead] {
     width: auto;
     min-width: var(--spacing-24);

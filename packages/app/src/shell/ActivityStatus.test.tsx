@@ -293,4 +293,38 @@ describe('agent activity in the title band', () => {
             state.store.navigationProjects = undefined;
         }
     });
+
+    it('shows the compact work-progress pill in active chat rows with a workPlan', async () => {
+        state.store.activity.runs.set('a', {
+            status: 'running',
+            workPlan: {
+                steps: [
+                    { title: 'Read code', status: 'completed' },
+                    { title: 'Edit component', activeTitle: 'Editing component', status: 'in_progress' },
+                    { title: 'Run tests', status: 'pending' },
+                ],
+            },
+        });
+        state.store.activity.runs.set('c', {
+            status: 'running',
+            awaitingUser: true,
+            workPlan: {
+                steps: [{ title: 'Confirm', status: 'in_progress' }],
+            },
+        });
+
+        await act(async () => root.render(<ActivityStatus />));
+        await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
+
+        const rows = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+        const spaces = rows.find(row => row.textContent?.includes('Spaces'))!;
+        const layout = rows.find(row => row.textContent?.includes('Layout'))!;
+
+        expect(spaces.querySelector('[data-work-progress]')?.textContent).toBe('1/3');
+        expect(spaces.querySelector('[data-live="true"]')).not.toBeNull();
+        expect(spaces.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Editing component, 1 of 3 done');
+
+        // A run waiting on user input keeps its non-progress dot rather than showing the pill.
+        expect(layout.querySelector('[data-work-progress]')).toBeNull();
+    });
 });

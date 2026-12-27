@@ -11,6 +11,7 @@ import {
 } from '@clowdy/components/List';
 import { OverlayTriggerStateContext, Popover, PopoverScroll } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
+import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
 import { Broom, EditPen, Robot2 } from '@clowdy/icons/14';
 import { shownRunStatus } from '@clowdy/protocol';
@@ -21,6 +22,7 @@ import { ActivityIndicator } from '../shared/ActivityIndicator';
 import { ProjectIcon } from '../shared/ProjectIcon';
 import { RUN_STATUS_VIEW } from '../shared/runStatus';
 import { StatusDot } from '../shared/StatusDot';
+import { WorkProgressPill, workPlanProgress, workProgressLabel } from '../shared/WorkProgressPill';
 import { useRootStore } from '../stores';
 import styles from './ActivityStatus.module.css';
 import { activitySummary } from './activitySummary';
@@ -46,7 +48,18 @@ function rowStatus(entry: ActivityEntry, activity: ActivityStore) {
             tone: 'warning' as const,
             ring: false,
         };
-    return { label: m.desktop_settings_activity_working(), tone: 'success' as const, ring: false };
+    const progress =
+        entry.kind === 'chat' && (status === 'running' || status === 'waiting_background')
+            ? workPlanProgress(run?.workPlan)
+            : undefined;
+    const baseLabel = m.desktop_settings_activity_working();
+    return {
+        label: progress ? workProgressLabel(baseLabel, progress) : baseLabel,
+        tone: 'success' as const,
+        ring: false,
+        progress,
+        live: status === 'running',
+    };
 }
 
 /** Shared activity menu sections and rows used by both the header badge popover and the native tray/notch popover. */
@@ -160,14 +173,25 @@ export function ActivityMenuBody({ onSelect }: { onSelect: () => void }) {
                                                         />
                                                     </RowControls>
                                                 )}
-                                                {!entry.draftOnly && (
-                                                    <span role="img" aria-label={status.label}>
-                                                        <StatusDot
-                                                            tone={status.tone}
-                                                            className={status.ring ? styles.ring : styles.rowDot}
-                                                        />
-                                                    </span>
-                                                )}
+                                                {!entry.draftOnly &&
+                                                    (status.progress ? (
+                                                        <Tooltip content={status.label} placement="left">
+                                                            <span role="img" aria-label={status.label} tabIndex={-1}>
+                                                                <WorkProgressPill
+                                                                    completed={status.progress.completed}
+                                                                    total={status.progress.total}
+                                                                    live={status.live}
+                                                                />
+                                                            </span>
+                                                        </Tooltip>
+                                                    ) : (
+                                                        <span role="img" aria-label={status.label}>
+                                                            <StatusDot
+                                                                tone={status.tone}
+                                                                className={status.ring ? styles.ring : styles.rowDot}
+                                                            />
+                                                        </span>
+                                                    ))}
                                             </span>
                                         }
                                         onAction={() => {
