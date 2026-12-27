@@ -1137,6 +1137,26 @@ export type TaskReference =
 
 export type TaskOutput = TaskReference;
 
+/** How many outputs one chat holds, those of its threads included. */
+export const MAX_CHAT_OUTPUTS = 100;
+
+/**
+ * A file, folder or link that the work of a chat produced, added by its agent. It is kept on the top-level chat, also when a thread below it added it.
+ * A pull request is not one: it is a `ChatPullRequestLink`.
+ */
+export interface ChatOutput {
+    id: string;
+    projectId: ProjectId;
+    /** The top-level chat that holds it. */
+    chatId: ChatId;
+    output: TaskOutput;
+    /** The thread that added it; absent when the chat did itself. */
+    sourceChatId?: ChatId;
+    /** The thread's title when the list was read; absent when the thread is gone. */
+    sourceTitle?: string;
+    createdAt: number;
+}
+
 /**
  * The name of the label that says a task is not finished and waits for a decision or input only the person can give. Every project has it: the daemon makes it
  * with the project (a migration gave it to the projects that were there) and the person can recolor it but not rename or delete it, so code finds it by this

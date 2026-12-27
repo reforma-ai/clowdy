@@ -203,6 +203,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
             m.desktop_workspace_source_control(),
             m.desktop_conversation_work_progress(),
             m.desktop_conversation_tasks(),
+            m.desktop_workspace_outputs(),
             m.desktop_conversation_agents(),
             m.desktop_run_last(),
             m.desktop_conversation_changed_files(),

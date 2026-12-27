@@ -1,0 +1,71 @@
+@reference '@clowdy/styles/rulesets';
+
+/* The remove button is nearly as tall as the row, so the row adds no space around it and stays as tall as the rows of the other groups. */
+.row {
+    padding-block: 0;
+}
+
+/* A file's icon is drawn at the size of the links' icons, so the names start on one line. */
+.row img {
+    width: var(--spacing-14);
+    height: var(--spacing-14);
+}
+
+.name,
+.origin {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.name[data-muted] {
+    color: var(--color-secondary-muted-text);
+}
+
+/* The remove button takes the place of the origin while the row is hovered or focused, so both stand in one cell at the row's end. */
+.end {
+    display: grid;
+    align-items: center;
+    justify-items: end;
+}
+
+.end > * {
+    grid-area: 1 / 1;
+}
+
+.row:focus-within .origin[data-show] {
+    opacity: 0;
+}
+
+/* A row with a button has a smaller inset at its end. The words keep the inset of the other rows. */
+.origin[data-show] {
+    margin-inline-end: calc(
+        var(--clowdy-listbox-item-padding-inline) -
+        (var(--clowdy-listbox-item-height) - var(--spacing-24)) /
+        2
+    );
+}
+
+/* Where an output came from gives way to its name. */
+.origin {
+    max-width: calc(var(--spacing-20) * 7);
+}
+
+/* Touch has no hover, so the button stays in view, after the origin. */
+@media (hover: none) {
+    .end {
+        display: flex;
+        gap: var(--spacing-xs);
+    }
+
+    .row .end [data-show],
+    .row:focus-within .origin[data-show] {
+        opacity: 1;
+        pointer-events: auto;
+    }
+
+    .row .end .origin[data-show] {
+        margin-inline-end: 0;
+    }
+}

@@ -27,6 +27,7 @@ import type {
     Artifact,
     Attachment,
     Chat,
+    ChatOutput,
     ChatTaskLink,
     ChatWorkspace,
     ChatWorktreeChoice,
@@ -3823,4 +3824,25 @@ export function createFixtureData(now = Date.now()): FixtureData {
         agents: fixtureAgents(now),
         agentModels: fixtureAgentModels(now),
     };
+}
+
+/** What agents added to the Outputs of the fixture's chats: a file and a link of the chat itself, and a document of one of its threads. */
+export function fixtureChatOutputs(): ChatOutput[] {
+    const at = { projectId: FIXTURE_PROJECT_ID, chatId: 'c-6', createdAt: 0 };
+
+    return [
+        { ...at, id: 'cho_1', output: { folderId: 'fld_car_rental', path: 'README.md' } },
+        {
+            ...at,
+            id: 'cho_2',
+            output: { kind: 'url', url: 'https://preview.example.com/checkout', title: 'Checkout preview' },
+        },
+        {
+            ...at,
+            id: 'cho_3',
+            output: { folderId: 'fld_car_rental', path: 'docs/refund-tests.md' },
+            sourceChatId: 'c-6b',
+            sourceTitle: 'Write the refund tests',
+        },
+    ];
 }

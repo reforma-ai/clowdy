@@ -6,6 +6,7 @@ import { BackendTaskClient, backendLinkOf, workerStoreFor } from '../backend/cli
 import { getChat, searchChats } from '../db/chats';
 import { getItem, itemSeqOf, listMessagesBefore } from '../db/items';
 import { getRun } from '../db/runs';
+import { addChatOutput, chatOutputs, removeChatOutput, spellChatOutput } from '../domain/chatOutputs';
 import { linkChatPullRequest, unlinkChatPullRequest } from '../domain/chatPullRequests';
 import { conflict, invalid, notFound } from '../errors';
 import { threadState } from './threads';
@@ -451,6 +452,56 @@ export function chatPullRequestTools({ store }: ToolDeps, run: Run): ToolDefinit
                 return { removed: unlinkChatPullRequest(store, run.chatId, url) };
             },
             { cli: { positional: ['url'] } }
+        ),
+    ];
+}
+
+export function chatOutputTools({ store }: ToolDeps, run: Run): ToolDefinition[] {
+    const ownChat = () => {
+        if (!run.chatId) throw invalid('This run is not associated with a chat');
+        return run.chatId;
+    };
+
+    return [
+        defineTool(
+            'chat_output_add',
+            'Add a file, folder or link that this chat produced for the user to the Outputs of its Info panel. From a thread it goes to the top-level chat, under the name of the thread. A pull or merge request is linked to the chat instead, as chat_pr_link does. Outputs of tasks linked to the chat already show there: do not add them again.',
+            z.object({
+                output: z
+                    .string()
+                    .min(1)
+                    .max(4096)
+                    .describe(
+                        'A path inside a folder of the space, full or relative to the folder this chat works in, from the shell to the current folder (end a folder with /), or an HTTP(S) URL, bare or as [Title](https://...)'
+                    ),
+            }),
+            ({ output }) => addChatOutput(store, ownChat(), output),
+            { cli: { positional: ['output'] } }
+        ),
+        defineTool(
+            'chat_output_remove',
+            'Remove an output from this chat. The file itself stays.',
+            z.object({
+                output: z.string().min(1).max(4096).describe('The output as it was added, or its ID'),
+            }),
+            ({ output }) => ({ removed: removeChatOutput(store, ownChat(), output) }),
+            { cli: { positional: ['output'] } }
+        ),
+        defineTool(
+            'chat_output_list',
+            'List the outputs of this chat, those of its threads included, in the order they were added.',
+            z.object({}),
+            () => {
+                const chatId = ownChat();
+                return {
+                    outputs: chatOutputs(store, chatId).map(({ id, output, sourceTitle }) => ({
+                        id,
+                        output: spellChatOutput(store, chatId, output),
+                        ...(sourceTitle && { thread: sourceTitle }),
+                    })),
+                };
+            },
+            { cli: {} }
         ),
     ];
 }

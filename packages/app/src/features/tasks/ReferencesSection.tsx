@@ -1,20 +1,11 @@
-import { FileIcon } from '@clowdy/components/FileIcon';
 import { GridList, GridListItem, RowActionButton, RowControls } from '@clowdy/components/List';
 import * as m from '@clowdy/i18n/messages';
-import { ArrowUpRight, Close, MergeInto } from '@clowdy/icons/14';
-import { folderNames } from '@clowdy/protocol';
+import { Close } from '@clowdy/icons/14';
 
 import { InlineRetry, RESULT_ICONS, Section } from './DetailSections';
 import styles from './ReferencesSection.module.css';
-import {
-    isFolderReference,
-    isUrlReference,
-    linkView,
-    referenceDirectory,
-    referenceKey,
-    referenceName,
-    relativeOf,
-} from './taskReferences';
+import { referenceView } from './referenceView';
+import { isUrlReference, referenceKey } from './taskReferences';
 import { outputRows } from './taskView';
 
 import type { Artifact, ProjectFolder, TaskReference } from '@clowdy/protocol';
@@ -65,36 +56,14 @@ export function ReferencesSection({
     onRemove,
     canOpenFiles = true,
 }: ReferencesSectionProps) {
-    const names = folderNames(folders);
-
     const referenceRow = (reference: TaskReference): OutputRow => {
-        const base = { id: referenceKey(reference), onRemove: onRemove && (() => onRemove(reference)) };
-
-        if (isUrlReference(reference)) {
-            const { href, isPullRequest, name, description } = linkView(reference);
-
-            return {
-                ...base,
-                name,
-                description,
-                icon: isPullRequest ? <MergeInto aria-hidden="true" /> : <ArrowUpRight aria-hidden="true" />,
-                hint: href ?? m.desktop_output_link_unavailable(),
-                onOpen: href ? () => onOpen(reference) : undefined,
-            };
-        }
-
-        const index = folders.findIndex(folder => folder.id === reference.folderId);
-        // A space with one folder has nothing to tell apart; with several, the path starts with the folder's name.
-        const place = folders.length > 1 && index !== -1 ? `${names[index]}/` : '';
-        const relative = relativeOf(reference);
+        const { opens, ...view } = referenceView(reference, folders);
 
         return {
-            ...base,
-            name: referenceName(reference),
-            description: `${place}${referenceDirectory(reference)}`,
-            icon: <FileIcon path={relative} kind={isFolderReference(reference) ? 'directory' : 'file'} />,
-            hint: index === -1 ? m.desktop_reference_folder_gone() : `${place}${relative}`,
-            onOpen: index !== -1 && canOpenFiles ? () => onOpen(reference) : undefined,
+            ...view,
+            id: referenceKey(reference),
+            onOpen: opens && (canOpenFiles || isUrlReference(reference)) ? () => onOpen(reference) : undefined,
+            onRemove: onRemove && (() => onRemove(reference)),
         };
     };
 

@@ -319,6 +319,8 @@ describe('standard project operations', () => {
             '/v1/projects/prj_1/chats/cht_1/pull-requests?url=https%3A%2F%2Fgithub.com%2Facme%2Fapp%2Fpull%2F1',
             'chat-pull-requests-unlink',
         ],
+        ['GET', '/v1/projects/prj_1/chats/cht_1/outputs', 'chat-outputs-list'],
+        ['DELETE', '/v1/projects/prj_1/chats/cht_1/outputs?id=cho_1', 'chat-outputs-remove'],
         ['GET', '/v1/projects/prj_1/git/viewed?folderId=fld_1&scope=uncommitted', 'git-viewed'],
     ])('classifies %s %s', (method, target, operation) => {
         expect(classifyBackendWorkspaceRoute(method, target, 'http')).toEqual({

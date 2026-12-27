@@ -225,7 +225,18 @@ export const DELEGATION_TOOL_CATEGORIES = [
     {
         id: 'chats',
         label: 'Other chats',
-        tools: ['chat_read', 'chat_find', 'chat_field', 'chat_search', 'chat_tell', 'chat_pr_link', 'chat_pr_unlink'],
+        tools: [
+            'chat_read',
+            'chat_find',
+            'chat_field',
+            'chat_search',
+            'chat_tell',
+            'chat_pr_link',
+            'chat_pr_unlink',
+            'chat_output_add',
+            'chat_output_remove',
+            'chat_output_list',
+        ],
     },
     {
         id: 'coordination',

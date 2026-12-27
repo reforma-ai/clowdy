@@ -43,6 +43,7 @@ import type {
     BrowserSettings,
     BrowserSiteAccess,
     ChatId,
+    ChatOutput,
     ChatPullRequestItem,
     ChatPullRequestLink,
     ChatReadState,
@@ -1386,6 +1387,17 @@ export class HttpTransport implements Transport {
     async unlinkChatPullRequest(projectId: ProjectId, chatId: ChatId, url: string): Promise<{ removed: boolean }> {
         const route = `${ROUTES.projectChatPullRequests(projectId, chatId)}?url=${encodeURIComponent(url)}`;
         return this.#rpc('DELETE', route);
+    }
+
+    getChatOutputs(projectId: ProjectId, chatId: ChatId): Promise<{ outputs: ChatOutput[] }> {
+        return this.#get(ROUTES.projectChatOutputs(projectId, chatId));
+    }
+
+    removeChatOutput(projectId: ProjectId, chatId: ChatId, outputId: string): Promise<{ removed: boolean }> {
+        return this.#rpc(
+            'DELETE',
+            `${ROUTES.projectChatOutputs(projectId, chatId)}?id=${encodeURIComponent(outputId)}`
+        );
     }
 
     getChatWorkspaceRemoval(chatId: ChatId): Promise<ChatWorkspaceRemoval> {

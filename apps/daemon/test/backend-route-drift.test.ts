@@ -92,6 +92,7 @@ const REQUIRED_QUERY_BY_PATH = new Map<string, string>([
     ['/v1/projects/prj_1/git/pull-request', 'folderId=fld_1'],
     ['/v1/projects/prj_1/git/pull-requests', 'folderId=fld_1&branch=main'],
     ['/v1/projects/prj_1/chats/cht_1/pull-requests', 'url=https%3A%2F%2Fgithub.com%2Facme%2Fapp%2Fpull%2F1'],
+    ['/v1/projects/prj_1/chats/cht_1/outputs', 'id=cho_1'],
     ['/v1/projects/prj_1/git/github-access', 'folderId=fld_1'],
     ['/v1/git/gitlab/account', 'host=gitlab.com'],
     ['/v1/gitlab/hosts', 'host=gitlab.example.com'],
@@ -110,6 +111,7 @@ function queryFor(method: BackendWorkspaceMethod, path: string): string {
     }
     if (method === 'GET' && path === '/v1/projects/prj_1/git/viewed') return 'folderId=fld_1';
     if (method === 'GET' && path === '/v1/projects/prj_1/chats/cht_1/pull-requests') return '';
+    if (method === 'GET' && path === '/v1/projects/prj_1/chats/cht_1/outputs') return '';
     return REQUIRED_QUERY_BY_PATH.get(path) ?? '';
 }
 

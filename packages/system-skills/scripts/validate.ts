@@ -42,7 +42,18 @@ const TASK_COMMANDS = new Set([
 /** The commands of `clowdy thread`, the daemon's thread tools marked as shell commands; checked against the daemon like `TASK_COMMANDS`. */
 const THREAD_COMMANDS = new Set(['spawn', 'tell', 'stop', 'archive', 'wait', 'output', 'log', 'list']);
 /** The read-only and message commands of `clowdy chat`, checked against the daemon like `TASK_COMMANDS`. */
-const CHAT_COMMANDS = new Set(['read', 'find', 'field', 'search', 'tell', 'pr-link', 'pr-unlink']);
+const CHAT_COMMANDS = new Set([
+    'read',
+    'find',
+    'field',
+    'search',
+    'tell',
+    'pr-link',
+    'pr-unlink',
+    'output-add',
+    'output-remove',
+    'output-list',
+]);
 /** The commands of `clowdy workflow`, the daemon's workflow tools marked as shell commands; checked against the daemon like `TASK_COMMANDS`. */
 const WORKFLOW_COMMANDS = new Set(['validate', 'run', 'status', 'history', 'list', 'stop']);
 /** The commands of `clowdy git`, the daemon's git tools marked as shell commands; checked against the daemon like `TASK_COMMANDS`. */
