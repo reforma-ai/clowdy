@@ -21,6 +21,7 @@ export interface DaemonEntry {
     transport: Transport;
     status: DaemonEntryStatus;
     error?: string;
+    retryAt?: number;
 }
 
 export interface DaemonRegistryOptions {

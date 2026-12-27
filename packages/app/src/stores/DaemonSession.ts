@@ -84,6 +84,9 @@ export class DaemonSession {
     unsubscribe?: () => void;
     resyncTimer?: ReturnType<typeof setTimeout>;
     offlineStaleTimer?: ReturnType<typeof setTimeout>;
+    resumeCursor?: number;
+    resuming?: { done: Promise<void>; finish: () => void };
+    retryAt = 0;
     reloadPromise?: Promise<RootSnapshot | undefined>;
     reloadStartedAt?: number;
     reloadFailing = false;
@@ -128,6 +131,9 @@ export class DaemonSession {
             unsubscribe: false,
             resyncTimer: false,
             offlineStaleTimer: false,
+            resumeCursor: false,
+            resuming: false,
+            retryAt: false,
             reloadPromise: false,
             reloadStartedAt: false,
             reloadRevision: false,
@@ -295,6 +301,11 @@ export class DaemonSession {
         return work;
     }
 
+    finishResume(): void {
+        this.resuming?.finish();
+        this.resuming = undefined;
+    }
+
     cancelReload(): void {
         this.reloadRevision++;
         this.reloadPromise = undefined;
@@ -410,6 +421,7 @@ export class DaemonSession {
         if (this.#disposed) return;
         this.#disposed = true;
         this.cancelReload();
+        this.finishResume();
         clearTimeout(this.#bannerTimer);
         clearTimeout(this.#feedRecoveryTimer);
         this.#agentsSeq++;
