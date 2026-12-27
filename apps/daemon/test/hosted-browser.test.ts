@@ -177,3 +177,36 @@ test.skipIf(!hasChromium)(
     },
     20_000
 );
+
+// Break: asynchronous discovery without a reserved lifetime resurrects a preview that was closed.
+test.skipIf(process.platform !== 'linux')('closing during engine discovery retires that preview', async () => {
+    const discovery = Promise.withResolvers<string | undefined>();
+    const discovering = Promise.withResolvers<void>();
+    const browser = new HostedBrowser(() => {
+        discovering.resolve();
+        return discovery.promise;
+    });
+    const sessionId = randomUUID();
+    const signal = new AbortController().signal;
+    try {
+        const opening = browser
+            .request(LOCAL_OWNER_ACTOR, 'fixture', { action: 'open', sessionId, url: 'http://localhost/' }, signal)
+            .catch(error => error);
+        await discovering.promise;
+        const closing = browser.request(LOCAL_OWNER_ACTOR, 'fixture', { action: 'close', sessionId }, signal);
+        discovery.resolve(undefined);
+        const [failure] = await Promise.all([opening, closing]);
+        expect(failure).toMatchObject({ code: 'unavailable', message: 'The browser preview has closed' });
+        await expect(
+            browser.request(
+                LOCAL_OWNER_ACTOR,
+                'fixture',
+                { action: 'open', sessionId, url: 'http://localhost/' },
+                signal
+            )
+        ).rejects.toMatchObject({ code: 'unavailable', details: { reason: 'browser_not_installed' } });
+    } finally {
+        discovery.resolve(undefined);
+        await browser.stop();
+    }
+});

@@ -5,6 +5,7 @@ import { AddTab, Tab, TabStrip } from '@clowdy/components/TabStrip';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { Refresh } from '@clowdy/icons/14';
+import { HOSTED_BROWSER_NOT_INSTALLED } from '@clowdy/protocol';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { browserAddress } from '../../bridge/browser';
@@ -14,6 +15,7 @@ import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import { BrowserFavicon } from './BrowserFavicon';
 import { BrowserServersCard } from './BrowserServers';
 import styles from './BrowserTab.module.css';
+import { canSetUpHostedBrowser, HostedBrowserSetup } from './HostedBrowserSetup';
 import { onHostedBrowserLink } from './hostedBrowserLinks';
 
 import type { HostedBrowserReply, HostedBrowserRequest, ProjectId } from '@clowdy/protocol';
@@ -26,6 +28,11 @@ type PageAction = Exclude<HostedBrowserRequest['action'], 'close'>;
 type Action = { [K in PageAction]: Omit<Extract<HostedBrowserRequest, { action: K }>, 'sessionId'> }[PageAction];
 
 const FRAME_INTERVAL_MS = 350;
+
+function isBrowserMissing(error: unknown): boolean {
+    if (!(error instanceof TransportError) || !error.details || typeof error.details !== 'object') return false;
+    return 'reason' in error.details && error.details.reason === HOSTED_BROWSER_NOT_INSTALLED;
+}
 
 function boundedScroll(delta: number): number {
     return Math.max(-1000, Math.min(1000, delta));
@@ -128,6 +135,9 @@ function HostedBrowserViewer({
     const [frame, setFrame] = useState<Frame | null>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [browserMissing, setBrowserMissing] = useState(false);
+    /** The page was opened again without the user asking, which happens once for each address they open. */
+    const [reopened, setReopened] = useState(false);
     const address = draft ?? frame?.url ?? requested;
     const pageUrl = frame?.url ?? requested;
     const tabLabel = URL.parse(pageUrl)?.host || pageUrl;
@@ -135,21 +145,30 @@ function HostedBrowserViewer({
     const uiProjectId = binding?.uiProjectId;
     const daemonId = binding?.isLocal === false && binding.nativeProjectId === projectId ? binding.daemonId : undefined;
 
-    const open = useCallback((value: string) => {
-        if (!viewer.current) return;
-        const address = browserAddress(value);
-        if (!address || !/^https?:\/\//.test(address) || address.length > 2048) {
-            if (value.trim()) toast.error({ message: m.desktop_connections_enter_a_valid_address() });
-            return;
-        }
+    const load = useCallback((address: string) => {
         setError(null);
-        setDraft(null);
+        setBrowserMissing(false);
         setRequested(address);
         setFrame(null);
         setLoading(true);
-        viewer.current.send({ action: 'open', url: address });
-        addressInput.current?.blur();
+        viewer.current?.send({ action: 'open', url: address });
     }, []);
+
+    const open = useCallback(
+        (value: string) => {
+            if (!viewer.current) return;
+            const address = browserAddress(value);
+            if (!address || !/^https?:\/\//.test(address) || address.length > 2048) {
+                if (value.trim()) toast.error({ message: m.desktop_connections_enter_a_valid_address() });
+                return;
+            }
+            setDraft(null);
+            setReopened(false);
+            load(address);
+            addressInput.current?.blur();
+        },
+        [load]
+    );
 
     useEffect(() => {
         if (!request) return;
@@ -162,6 +181,7 @@ function HostedBrowserViewer({
             error => {
                 setFrame(null);
                 setLoading(false);
+                setBrowserMissing(isBrowserMissing(error) && canSetUpHostedBrowser(transport));
                 setError(
                     error instanceof TransportError ? error.message : m.desktop_connections_couldn_t_load_this_page()
                 );
@@ -246,7 +266,18 @@ function HostedBrowserViewer({
                     ) : (
                         <PanelEmptyState label={m.desktop_connections_enter_a_url_to_preview_your_app()} />
                     ))}
-                {(!request || error) && (
+                {browserMissing && canSetUpHostedBrowser(transport) && (
+                    <HostedBrowserSetup
+                        transport={transport}
+                        opensByItself={!reopened}
+                        onInstalled={() => {
+                            setReopened(true);
+                            load(requested);
+                        }}
+                        onRetry={() => open(requested)}
+                    />
+                )}
+                {(!request || (error && !browserMissing)) && (
                     <div className={styles.message} role="status">
                         {error ?? m.desktop_connections_couldn_t_open_a_browser_tab()}
                     </div>

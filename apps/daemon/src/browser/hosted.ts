@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
-import { MAX_HOSTED_BROWSER_JPEG_LENGTH } from '@clowdy/protocol';
+import { HOSTED_BROWSER_NOT_INSTALLED, MAX_HOSTED_BROWSER_JPEG_LENGTH } from '@clowdy/protocol';
 
 import { CommandError, conflict, unavailable } from '../errors';
 
@@ -257,7 +257,7 @@ export class HostedBrowser {
     readonly #retiring = new Set<Promise<void>>();
     #stopped = false;
 
-    constructor(private readonly executable?: string) {}
+    constructor(private readonly executable?: string | ((signal: AbortSignal) => Promise<string | undefined>)) {}
 
     async request(
         actor: ActorContext,
@@ -280,7 +280,7 @@ export class HostedBrowser {
             return {};
         }
         signal.throwIfAborted();
-        if (this.#stopped || process.platform !== 'linux' || !this.executable || !isAbsolute(this.executable)) {
+        if (this.#stopped || process.platform !== 'linux') {
             throw unavailable('Browser preview is unavailable on this device');
         }
         if (!preview) {
@@ -288,13 +288,28 @@ export class HostedBrowser {
             if (this.#sessions.size + this.#retiring.size >= MAX_SESSIONS)
                 throw unavailable('Too many browser previews are open');
             const lifetime = new AbortController();
+            // Reserve the session before discovery yields: close and competing opens see the same lifetime.
             const fresh: Preview = {
                 busy: false,
                 lifetime,
-                tab: launch(this.executable, lifetime.signal, () => {
-                    if (this.#sessions.get(key) !== fresh) return;
-                    this.#sessions.delete(key);
-                    clearTimeout(fresh.idle);
+                tab: Promise.resolve().then(async () => {
+                    const executable =
+                        typeof this.executable === 'function'
+                            ? await this.executable(lifetime.signal)
+                            : this.executable;
+                    lifetime.signal.throwIfAborted();
+                    signal.throwIfAborted();
+                    if (this.#stopped) throw unavailable('Browser preview is unavailable on this device');
+                    if (!executable || !isAbsolute(executable)) {
+                        throw unavailable('Chrome or Chromium is not installed on this device', {
+                            reason: HOSTED_BROWSER_NOT_INSTALLED,
+                        });
+                    }
+                    return launch(executable, lifetime.signal, () => {
+                        if (this.#sessions.get(key) !== fresh) return;
+                        this.#sessions.delete(key);
+                        clearTimeout(fresh.idle);
+                    });
                 }),
             };
             this.#sessions.set(key, fresh);
@@ -313,7 +328,9 @@ export class HostedBrowser {
             if (request.action === 'click' || request.action === 'scroll') await tab.input(request);
             return await tab.frame();
         } catch (error) {
+            const interrupted = active.lifetime.signal.aborted;
             await this.#retire(key, active);
+            if (interrupted) throw unavailable('The browser preview has closed');
             throw error;
         } finally {
             signal.removeEventListener('abort', abort);

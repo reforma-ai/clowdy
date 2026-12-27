@@ -1632,6 +1632,14 @@ export class HttpTransport implements Transport {
         const reply = await this.#write(ROUTES.hostedBrowser(projectId), request, signal);
         return hostedBrowserReplySchema.parse(reply);
     }
+    getHostedBrowserSetup(signal?: AbortSignal): Promise<import('@clowdy/protocol').HostedBrowserSetup> {
+        return this.#get(ROUTES.hostedBrowserSetup, undefined, signal);
+    }
+
+    installHostedBrowser(signal?: AbortSignal): Promise<import('@clowdy/protocol').HostedBrowserSetup> {
+        return this.#rpc('POST', ROUTES.hostedBrowserSetup, { signal });
+    }
+
     async setBrowserSiteAccess(siteAccess: BrowserSiteAccess, revision: string): Promise<BrowserSettings> {
         return browserSettings(await this.#write(ROUTES.browserSettings, { siteAccess, revision }));
     }

@@ -1,0 +1,10 @@
+.root {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    overflow: auto;
+}
+
+.alert {
+    max-width: 28rem;
+}
