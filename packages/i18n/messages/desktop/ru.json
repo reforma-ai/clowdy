@@ -1881,6 +1881,10 @@
     "desktop_settings_space_car_rental_example": "Прокат автомобилей",
     "desktop_settings_space_remote_unavailable": "Удалённый компьютер недоступен",
     "desktop_settings_device_unavailable": "Это устройство недоступно",
+    "desktop_settings_device_owner_only": "Менять настройки этого устройства может только его владелец",
+    "desktop_settings_no_device": "Подключите устройство, чтобы менять его настройки",
+    "desktop_add_space_no_device": "Подключите устройство, чтобы добавить папки",
+    "desktop_add_space_admins_only": "Создавать Space могут только администраторы организации",
     "desktop_settings_space_same_folders": "В Space «{name}» уже есть те же папки",
     "desktop_settings_space_added": "Space «{name}» добавлен",
     "desktop_settings_space_opened_same_folders": "Открыт Space «{name}» с теми же папками",
@@ -4717,5 +4721,6 @@
     "desktop_space_hidden_folders": "Скрытые папки",
     "desktop_space_folder_hidden_notice": "Папка «{name}» скрыта на {device}. Вернуть её можно через кнопку скрытых папок внизу.",
     "desktop_space_all_folders_hidden": "Все папки скрыты",
-    "desktop_space_open_archived_chats": "Открыть архив чатов"
+    "desktop_space_open_archived_chats": "Открыть архив чатов",
+    "desktop_daemon_update_device_required": "Обнови Clowdy на этом устройстве, чтобы использовать эту функцию"
 }

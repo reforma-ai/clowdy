@@ -17,25 +17,8 @@ export interface SpaceFolderSetupScope extends BackendScope {
 
 type SetupRoot = Pick<RootStore, 'backends' | 'cloudOnly' | 'transport'>;
 
-/** The account connection of a Space whose folders this computer can hold. */
-export function spaceFolderSetupConnection(root: SetupRoot, space: BackendScope | undefined, account?: string) {
-    const connection = space && root.backends?.connectionOfBackend(space.backendId);
-    if (
-        !window.desktop ||
-        root.cloudOnly ||
-        !root.transport.isLocal ||
-        !connection?.user ||
-        (account !== undefined && account !== spaceFolderSetupAccount(connection)) ||
-        !isConnected(connection) ||
-        connection.ssh
-    )
-        return undefined;
-    return connection;
-}
-
-/** The account connection of a Space whose folders can be edited from here: on this computer or another device, and from the web version on the devices of the account. */
-export function spaceFolderEditConnection(root: SetupRoot, space: BackendScope | undefined, account?: string) {
-    if (!root.cloudOnly) return spaceFolderSetupConnection(root, space, account);
+/** The account connection the folders of a Space are read and changed through, whichever device they are on. */
+export function spaceFolderConnection(root: SetupRoot, space: BackendScope | undefined, account?: string) {
     const connection = space && root.backends?.connectionOfBackend(space.backendId);
     if (
         !connection?.user ||
@@ -46,9 +29,16 @@ export function spaceFolderEditConnection(root: SetupRoot, space: BackendScope |
     return connection;
 }
 
+/** The same for this computer, which has to be a machine of the account to hold the folders: over an SSH tunnel it cannot be one. */
+export function spaceFolderSetupConnection(root: SetupRoot, space: BackendScope | undefined) {
+    if (root.cloudOnly || !root.transport.isLocal) return undefined;
+    const connection = spaceFolderConnection(root, space);
+    return connection?.ssh ? undefined : connection;
+}
+
 export function spaceFolderSetupScope(root: RootStore, projectId: string): SpaceFolderSetupScope | undefined {
     const space = root.spaceForUiProject(projectId);
-    const connection = spaceFolderEditConnection(root, space);
+    const connection = spaceFolderConnection(root, space);
     return space && connection ? { ...space, account: spaceFolderSetupAccount(connection) } : undefined;
 }
 

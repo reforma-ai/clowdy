@@ -239,11 +239,48 @@ describe.each([
         await vi.waitFor(() => expect(container.querySelectorAll('[data-folder-path]')).toHaveLength(own));
     });
 
-    it('offers nothing to add to a member, who cannot change the folders of the Space', async () => {
-        await open({ web, folders: [FIRST], role: 'member' });
+    it('lets a member add a folder on the device alone, as on this computer, and nothing before the Space is there', async () => {
+        const { attach, paths } = await open({ web, folders: [FIRST], role: 'member' });
         await vi.waitFor(() => expect(container.querySelectorAll('[data-folder-path]')).toHaveLength(1));
+        attach.mockClear();
+
+        await pick();
+
+        await vi.waitFor(() => expect(paths(SERVER)).toContain(PICKED));
+        expect(attach).not.toHaveBeenCalled();
+    });
+
+    it('offers nothing to add to a member while the device has no project of the Space', async () => {
+        await open({ web, folders: [], role: 'member' });
+        if (web) {
+            await press(container.querySelector(`button[aria-label*="${m.desktop_settings_target_device()}"]`));
+            await press([...document.querySelectorAll('[role="option"]')].find(el => el.textContent === 'Server'));
+        }
+        await vi.waitFor(() => expect(container.textContent).toContain(m.desktop_space_folders_empty_member()));
         expect(addFolders()).toBeUndefined();
-        expect(addFromGit()).toBeUndefined();
+    });
+
+    it('removes a folder on that device', async () => {
+        const { device, localPicker, paths } = await open({ web, folders: [FIRST] });
+        await vi.waitFor(() => expect(container.querySelectorAll('[data-folder-path]')).toHaveLength(1));
+        await pick();
+        await vi.waitFor(() => expect(paths(SERVER)).toHaveLength(2));
+        const command = vi.spyOn(device, 'command');
+
+        await press(
+            container.querySelectorAll('[data-folder-path]')[1]!.querySelector<HTMLElement>('[data-folder-menu]')
+        );
+        await press(
+            [...document.querySelectorAll('[role="menuitem"]')].find(
+                el => el.textContent === m.desktop_workspace_remove()
+            )
+        );
+        await vi.waitFor(() => expect(Modal.opened).toHaveLength(1));
+        await press(buttonNamed(Modal.opened[0]!.windowEl!, m.desktop_remove_folder()));
+
+        await vi.waitFor(() => expect(paths(SERVER)).toHaveLength(1));
+        expect(command).toHaveBeenCalledWith(expect.objectContaining({ type: 'project.update' }));
+        expect(localPicker).not.toHaveBeenCalled();
     });
 });
 

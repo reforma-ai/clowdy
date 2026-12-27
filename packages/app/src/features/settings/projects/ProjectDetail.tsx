@@ -21,7 +21,7 @@ import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { useProjectIcon, useRootStore } from '../../../stores';
 import { backends, SpaceSyncRow, spaceSyncStatus } from '../../backends';
 import { SpaceTaskStorage, TaskStorageSettings } from '../../backends/SpaceTaskStorage';
-import { spaceFolderEditConnection } from '../../spaceFolders/SpaceFolders';
+import { spaceFolderConnection } from '../../spaceFolders/SpaceFolders';
 import { useDraftField } from '../useDraftField';
 import { deleteSpace } from './deleteSpace';
 import styles from './ProjectDetail.module.css';
@@ -63,7 +63,7 @@ export const ProjectDetail = observer(function ProjectDetail({
     const showOrganization = Boolean(admin && choice && !project.personal);
     const canEditFolders =
         !root.cloudOnly ||
-        (!project.personal && Boolean(spaceFolderEditConnection(root, root.spaceForUiProject(project.id))));
+        (!project.personal && Boolean(spaceFolderConnection(root, root.spaceForUiProject(project.id))));
 
     return (
         <>

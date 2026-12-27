@@ -1,19 +1,17 @@
 import { Button } from '@clowdy/components/Button';
-import { ListBoxItem } from '@clowdy/components/List';
 import { PanelLoadingState } from '@clowdy/components/Panel';
-import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect } from 'react';
 
-import { LOCAL_DAEMON_ID, parseEnrolledDaemonId } from '../../bridge/daemons';
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
-import { type SettingsPage, useRootStore } from '../../stores';
-import { DeviceIcon } from '../backends/DeviceIcon';
+import { type RootStore, type SettingsPage, useRootStore } from '../../stores';
+import { DevicePicker } from '../backends/DevicePicker';
+import { connectedTransport, deviceChoices, useDevice } from '../backends/useDevice';
 import { ReadFailed } from './ReadFailed';
 
-/** Global settings pages whose state belongs to the selected daemon (this device or an owned remote machine). */
+/** Global settings pages whose state belongs to the daemon of the device chosen in the header. */
 export const MACHINE_SCOPED_SETTINGS_PAGES: ReadonlySet<SettingsPage> = new Set([
     'source-control',
     'providers',
@@ -21,157 +19,62 @@ export const MACHINE_SCOPED_SETTINGS_PAGES: ReadonlySet<SettingsPage> = new Set(
     'mcp',
 ]);
 
-function machineSelection(root: ReturnType<typeof useRootStore>) {
-    const selectedId = root.ui.settingsDaemonId;
-    const choices = root.availableCreateMachines?.({ ownerOnly: true, preferredDaemonId: selectedId }) ?? [];
-    const keyOf = (daemonId: string, backendId?: string | null, machineId?: string) =>
-        root.deviceIdentityKey?.(backendId, machineId) ?? machineId ?? daemonId;
-    const devices = new Map<string, (typeof choices)[number]>();
-    for (const choice of choices) {
-        const key = keyOf(choice.daemonId, choice.backendId, choice.machineId);
-        // Keep a selected route while it is available, including when Settings was opened from a chat.
-        if (!devices.has(key) || choice.daemonId === selectedId) devices.set(key, choice);
-    }
-    const selectedRoute = choices.find(choice => choice.daemonId === selectedId);
-    const savedRoute = parseEnrolledDaemonId(selectedId);
-    const savedBackendId = savedRoute?.connectionId
-        ? root.backends?.connectionOf(savedRoute.connectionId)?.backendId
-        : undefined;
-    const available = [...devices.values()];
-    return {
-        choices: available,
-        selected:
-            selectedRoute ??
-            (savedRoute && devices.get(keyOf(selectedId, savedBackendId, savedRoute.machineId))) ??
-            available[0],
-    };
+function settingsDevice(root: RootStore) {
+    const { devices, chosenId } = deviceChoices(root, root.ui.settingsDaemonId);
+    return { devices, chosenId: chosenId ?? devices[0]?.daemonId, isDefault: chosenId === undefined };
 }
 
-function choiceLabel(choice: { isLocal: boolean; name: string }): string {
-    return choice.isLocal ? m.desktop_connections_this_device() : choice.name;
-}
-
-/** Header device selector shared across Providers, Source Control, Skills, and MCPs when remote machines exist. */
+/** The device the pages of Settings act on, in the header of each of them, when the user has several. */
 export const MachineHeaderSelect = observer(function MachineHeaderSelect() {
     const root = useRootStore();
-    const { choices, selected } = machineSelection(root);
-    if (choices.length <= 1 || !selected) return null;
-
-    return (
-        <Select
-            aria-label={m.desktop_settings_target_device()}
-            size="sm"
-            icon={<DeviceIcon daemonId={selected.daemonId} />}
-            items={choices.map(choice => ({ ...choice, label: choiceLabel(choice) }))}
-            selectedKey={selected.daemonId}
-            onSelectionChange={(key: unknown) => {
-                if (typeof key === 'string' && choices.some(choice => choice.daemonId === key)) {
-                    root.ui.setSettingsDaemonId(key);
-                }
-            }}
-        >
-            {item => (
-                <ListBoxItem id={item.daemonId} text={item.label} icon={<DeviceIcon daemonId={item.daemonId} />} />
-            )}
-        </Select>
-    );
+    const { devices, chosenId } = settingsDevice(root);
+    return <DevicePicker devices={devices} chosenId={chosenId} onChoose={id => root.ui.setSettingsDaemonId(id)} />;
 });
 
-/** Returns the transport for the machine currently selected in Settings, or `undefined` while a remote machine is still connecting. */
-export function selectedSettingsTransport(root: ReturnType<typeof useRootStore>) {
-    const { selected } = machineSelection(root);
-    const targetId = selected?.daemonId ?? LOCAL_DAEMON_ID;
-    const isRemote = targetId !== LOCAL_DAEMON_ID && selected?.connectionId && selected.machineId;
-
-    if (!isRemote) {
-        return root.cloudOnly ? undefined : root.transport;
-    }
-
-    const peer = root.enrolled.get(targetId);
-    return peer?.phase === 'ready' ? peer.gatedTransport : undefined;
+/** The transport of the device chosen in Settings, or `undefined` while it is not connected. */
+export function selectedSettingsTransport(root: RootStore) {
+    return connectedTransport(root, settingsDevice(root).chosenId);
 }
 
-/**
- * Binds `PlaceTransportProvider` to the Settings page's selected device (local or enrolled remote daemon), opening
- * the remote daemon session on demand and showing a clear loading or error view until it answers.
- */
+/** Binds a page of Settings to the chosen device, and shows how far its connection is until it answers. */
 export const SettingsDaemonScope = observer(function SettingsDaemonScope({ children }: { children: ReactNode }) {
     const root = useRootStore();
-    const { selected } = machineSelection(root);
-    const [openError, setOpenError] = useState<string>('');
-    const [retryTick, setRetryTick] = useState(0);
+    const { devices, chosenId, isDefault } = settingsDevice(root);
+    const device = useDevice(root, chosenId);
 
-    const targetId = selected?.daemonId ?? LOCAL_DAEMON_ID;
-    const isRemote = targetId !== LOCAL_DAEMON_ID && selected?.connectionId && selected.machineId;
-    const peer = isRemote ? root.enrolled.get(targetId) : undefined;
-    const entry = isRemote ? root.daemons.entryOf(targetId) : undefined;
-
+    // The default is a choice from then on: a device that goes offline must not hand the page over to another one.
     useEffect(() => {
-        setOpenError('');
-        if (!selected || selected.isLocal || !selected.connectionId || !selected.machineId) return;
-        let active = true;
-        void root
-            .openEnrolledDaemon({
-                connectionId: selected.connectionId,
-                machineId: selected.machineId,
-                ...(selected.backendId && { backendId: selected.backendId }),
-            })
-            .catch(error => {
-                if (active) setOpenError(error instanceof Error ? error.message : String(error));
-            });
-        return () => {
-            active = false;
-        };
-    }, [root, selected?.daemonId, selected?.connectionId, selected?.machineId, selected?.backendId, retryTick]);
+        if (isDefault && chosenId) root.ui.setSettingsDaemonId(chosenId);
+    }, [root, isDefault, chosenId]);
 
-    if (root.cloudOnly && !selected) {
+    if (device.status === 'ready') {
         return (
-            <SettingsLayout.Page>
+            <PlaceTransportProvider key={chosenId} value={device.transport}>
+                {children}
+            </PlaceTransportProvider>
+        );
+    }
+
+    return (
+        <SettingsLayout.Page>
+            {device.status === 'none' ? (
                 <SettingsLayout.EmptyCard
-                    label="Add a machine to configure providers, skills, and tools"
+                    label={m.desktop_settings_no_device()}
                     action={
                         <Button color="contrast" size="sm" onPress={() => root.ui.showSettingsPage('machines')}>
                             {m.desktop_connections_connect_machine()}
                         </Button>
                     }
                 />
-            </SettingsLayout.Page>
-        );
-    }
-
-    if (!isRemote) {
-        return <PlaceTransportProvider value={root.transport}>{children}</PlaceTransportProvider>;
-    }
-
-    const entryFailed =
-        entry?.status === 'offline' ||
-        entry?.status === 'failed' ||
-        entry?.status === 'revoked' ||
-        entry?.status === 'unavailable';
-    const failure =
-        openError || (peer?.phase === 'unreachable' ? peer.loadError : '') || (entryFailed ? entry?.error : '');
-
-    if (failure) {
-        return (
-            <SettingsLayout.Page>
-                <ReadFailed
-                    message={failure}
-                    onRetry={() => {
-                        setOpenError('');
-                        setRetryTick(count => count + 1);
-                    }}
+            ) : device.status === 'failed' ? (
+                <ReadFailed message={device.error} onRetry={device.retry} />
+            ) : (
+                <PanelLoadingState
+                    label={m.desktop_connections_connecting_to_v0({
+                        v0: devices.find(({ daemonId }) => daemonId === chosenId)?.name ?? '',
+                    })}
                 />
-            </SettingsLayout.Page>
-        );
-    }
-
-    if (!peer || peer.phase !== 'ready') {
-        return (
-            <SettingsLayout.Page>
-                <PanelLoadingState label={m.desktop_connections_connecting_to_v0({ v0: selected.name })} />
-            </SettingsLayout.Page>
-        );
-    }
-
-    return <PlaceTransportProvider value={peer.gatedTransport}>{children}</PlaceTransportProvider>;
+            )}
+        </SettingsLayout.Page>
+    );
 });

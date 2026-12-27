@@ -10,151 +10,22 @@ import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 
-import { LOCAL_DAEMON_ID } from '../bridge/daemons';
-import { backends } from '../features/backends';
-import { adminTeamsForConnection } from '../features/backends/backendActions';
+import { adminTeamsForConnection, prepareSpaceForMachine } from '../features/backends/backendActions';
 import { isConnected } from '../features/backends/backendsView';
-import { DeviceIcon } from '../features/backends/DeviceIcon';
+import { DevicePicker } from '../features/backends/DevicePicker';
 import { keyOf } from '../features/backends/sharedSpaceDirectory';
-import { useOrganizationDirectory } from '../features/settings/organization/useDirectory';
+import { deviceChoices, useDevice } from '../features/backends/useDevice';
 import { addFolders } from '../features/settings/projects/projectActions';
 import { displayError } from '../shared/i18nDaemon';
 import styles from './AddProjectForm.module.css';
 import { CloneProgress } from './CloneProgress';
 import { FolderList } from './FolderList';
+import { FolderListError, FolderListLoading } from './FolderListState';
 import { useDraftFolders } from './useDraftFolders';
 
-import type { BackendSpace, BackendTeam, Project } from '@clowdy/protocol';
-import type { Transport } from '../daemon/transport';
+import type { BackendTeam, Project } from '@clowdy/protocol';
+import type { BackendConnection } from '../bridge/backends';
 import type { RootStore } from '../stores';
-
-const CloudSpaceCreateForm = observer(function CloudSpaceCreateForm({ root }: { root: RootStore }) {
-    const { modal } = useModalContext();
-    const { data, organization, error: directoryError } = useOrganizationDirectory(root.webAuth);
-    const adminOrgs = (data?.organizations ?? []).filter(org => org.role === 'admin');
-    const [selectedOrgId, setSelectedOrgId] = useState<string | null>(null);
-    const [name, setName] = useState('');
-    const [pending, setPending] = useState(false);
-    const [error, setError] = useState('');
-    const alive = useRef(true);
-
-    useEffect(() => {
-        alive.current = true;
-        return () => {
-            alive.current = false;
-        };
-    }, []);
-
-    const activeOrg = root.activeOrganizationId
-        ? adminOrgs.find(org => org.id === root.activeOrganizationId)
-        : undefined;
-    const targetOrg =
-        adminOrgs.find(org => org.id === selectedOrgId) ??
-        activeOrg ??
-        (organization?.role === 'admin' ? organization : adminOrgs[0]);
-
-    const submit = async (event: FormEvent) => {
-        event.preventDefault();
-        const webAuth = root.webAuth;
-        if (!webAuth || !targetOrg || !name.trim() || pending) return;
-        setPending(true);
-        setError('');
-        try {
-            const created = await webAuth.request<BackendSpace>('spaces', {
-                teamId: targetOrg.id,
-                name: name.trim(),
-            });
-            await (root.backends ?? backends).refresh();
-            await root.refreshSharedSpaces(true);
-            if (!alive.current) return;
-            const added = root.allSharedSpaces.find(choice => choice.space.id === created.id);
-            if (added) root.selectProject(keyOf(added));
-            modal.cancel();
-        } catch (cause) {
-            if (webAuth.statusOfError?.(cause) === 401) webAuth.onAccountChange();
-            if (!alive.current) return;
-            setError(
-                cause instanceof Error ? cause.message : m.web_couldn_t_create_the_space_refresh_to_check_your_access()
-            );
-        } finally {
-            if (alive.current) setPending(false);
-        }
-    };
-
-    return (
-        <form className={styles.form} onSubmit={event => void submit(event)}>
-            <Text variant="heading-3">{m.desktop_settings_copy_add_space()}</Text>
-            {!data ? (
-                directoryError ? (
-                    <Text color="danger" role="alert">
-                        {directoryError}
-                    </Text>
-                ) : (
-                    <Text color="secondary" role="status">
-                        {m.web_loading_your_organizations()}
-                    </Text>
-                )
-            ) : adminOrgs.length === 0 ? (
-                <>
-                    <Text color="secondary">Only Organization administrators can create Spaces</Text>
-                    <Button
-                        color="contrast"
-                        fullWidth
-                        onPress={() => {
-                            modal.cancel();
-                            root.ui.openSettings('machines');
-                        }}
-                    >
-                        {m.desktop_connections_connect_machine()}
-                    </Button>
-                </>
-            ) : (
-                <>
-                    {adminOrgs.length > 1 && targetOrg && (
-                        <FormField layout="vertical">
-                            <FormField.Label>{m.web_organization_label({ name: targetOrg.name })}</FormField.Label>
-                            <Select
-                                aria-label={m.web_organization_label({ name: targetOrg.name })}
-                                selectedKey={targetOrg.id}
-                                items={adminOrgs}
-                                onSelectionChange={(key: unknown) => {
-                                    if (typeof key === 'string') setSelectedOrgId(key);
-                                }}
-                            >
-                                {org => (
-                                    <ListBoxItem id={org.id} textValue={org.name}>
-                                        {org.name}
-                                    </ListBoxItem>
-                                )}
-                            </Select>
-                        </FormField>
-                    )}
-                    <FormField layout="vertical">
-                        <FormField.Label>{m.desktop_settings_copy_name()}</FormField.Label>
-                        <Input
-                            type="text"
-                            aria-label={m.desktop_settings_copy_name()}
-                            value={name}
-                            onChange={setName}
-                            placeholder={m.desktop_settings_space_car_rental_example()}
-                            maxLength={200}
-                            isDisabled={pending}
-                            autoFocus
-                        />
-                    </FormField>
-                    {(error || directoryError) && (
-                        <Text color="danger" role="alert">
-                            {error || directoryError}
-                        </Text>
-                    )}
-                    <Button type="submit" color="contrast" fullWidth isDisabled={!name.trim()} isPending={pending}>
-                        {m.desktop_add_space_action()}
-                    </Button>
-                </>
-            )}
-        </form>
-    );
-});
 
 /**
  * "Add project": a name and the folders, the first of which is the main one, where the agents work. The name follows the main folder
@@ -164,6 +35,8 @@ const CloudSpaceCreateForm = observer(function CloudSpaceCreateForm({ root }: { 
  * A folder that is being cloned is in the list at once, with how far the clone has got. Adding the space does not wait for it: the folders that are there make the space now, and a clone joins
  * it when it is made. A space with nothing but clones is made when the first of them ends, so the daemon does not make it a folder of its own meanwhile. A clone that ends after the form was
  * closed does the same, so closing the form never loses it.
+ *
+ * With no device in the account the Space is made in the account alone, and gets its folders once there is one.
  */
 export const AddProjectForm = observer(function AddProjectForm({
     root,
@@ -171,23 +44,6 @@ export const AddProjectForm = observer(function AddProjectForm({
 }: {
     root: RootStore;
     initialDaemonId?: string;
-}) {
-    const machines =
-        root.availableCreateMachines?.({ ...(initialDaemonId && { preferredDaemonId: initialDaemonId }) }) ?? [];
-    if (root.cloudOnly && machines.length === 0 && root.webAuth) {
-        return <CloudSpaceCreateForm root={root} />;
-    }
-    return <MachineAddProjectForm root={root} initialDaemonId={initialDaemonId} machines={machines} />;
-});
-
-const MachineAddProjectForm = observer(function MachineAddProjectForm({
-    root,
-    initialDaemonId,
-    machines,
-}: {
-    root: RootStore;
-    initialDaemonId?: string;
-    machines: ReturnType<RootStore['availableCreateMachines']>;
 }) {
     const { modal } = useModalContext();
     const foldersId = useId();
@@ -204,40 +60,39 @@ const MachineAddProjectForm = observer(function MachineAddProjectForm({
     const [loadingTeams, setLoadingTeams] = useState(false);
     const [error, setError] = useState<{ error: unknown }>();
     const [isPending, setIsPending] = useState(false);
-    const initialMachine =
-        initialDaemonId && machines.some(machine => machine.daemonId === initialDaemonId)
-            ? initialDaemonId
-            : (machines[0]?.daemonId ?? LOCAL_DAEMON_ID);
-    const [selectedDaemonId, setSelectedDaemonId] = useState<string>(initialMachine);
-    const [targetTransport, setTargetTransport] = useState<Transport>(root.transport);
-    const [loadingMachine, setLoadingMachine] = useState(initialMachine !== LOCAL_DAEMON_ID);
-    const selectedDaemonRef = useRef(initialMachine);
-    const selectedMachine = machines.find(machine => machine.daemonId === selectedDaemonId) ?? machines[0];
-    const targetConnection =
-        selectedMachine?.isLocal === false && selectedMachine.connectionId
-            ? root.backends?.connectionOf(selectedMachine.connectionId)
-            : root.backends?.available
-              ? root.backends.activeRemote
-              : undefined;
+    const [picked, setPicked] = useState(initialDaemonId);
+    const { devices, chosenId } = deviceChoices(root, picked);
+    const daemonId = chosenId ?? devices[0]?.daemonId;
+    // The default is a choice from then on: a device that goes offline must not hand the form over to another one.
+    if (picked === undefined && daemonId) setPicked(daemonId);
+    const device = useDevice(root, daemonId);
+    const latestDaemonId = useRef(daemonId);
+    latestDaemonId.current = daemonId;
+    const accountId = devices.find(choice => choice.daemonId === daemonId)?.connectionId;
+    const targetConnection = accountId
+        ? root.backends?.connectionOf(accountId)
+        : root.backends?.available
+          ? root.backends.activeRemote
+          : undefined;
     const connectedTarget = targetConnection && isConnected(targetConnection) ? targetConnection : undefined;
     const fetchedTeams =
         connectedTarget && loadedTeams?.connectionId === connectedTarget.id ? loadedTeams.teams : undefined;
-    const dirTeams = connectedTarget
-        ? (fetchedTeams ??
-          root.backends?.directories.get(connectedTarget.id)?.teams.filter(team => team.role !== 'member') ??
-          [])
-        : [];
-    const adminTeams =
-        dirTeams.length > 0
-            ? dirTeams
-            : connectedTarget && root.webAuth && connectedTarget.backendId === root.webAuth.session.backendId
-              ? root.organizations.filter(org => org.role === 'admin')
-              : [];
+    // Until the account has answered, what the window already knows of it stands in.
+    const directoryTeams =
+        connectedTarget &&
+        root.backends?.directories.get(connectedTarget.id)?.teams.filter(team => team.role !== 'member');
+    const knownTeams = directoryTeams?.length
+        ? directoryTeams
+        : connectedTarget && connectedTarget.backendId === root.webAuth?.session.backendId
+          ? root.organizations.filter(org => org.role === 'admin')
+          : [];
+    const adminTeams = fetchedTeams ?? knownTeams;
     const targetTeam =
         adminTeams.find(team => team.id === selectedTeamId) ??
         (root.activeOrganizationId ? adminTeams.find(team => team.id === root.activeOrganizationId) : undefined) ??
         adminTeams.find(team => team.name === 'Personal') ??
         adminTeams[0];
+    const isMemberOnly = fetchedTeams?.length === 0;
     const targetTeamRef = useRef<string | undefined>(undefined);
     targetTeamRef.current = targetTeam?.id;
 
@@ -290,7 +145,7 @@ const MachineAddProjectForm = observer(function MachineAddProjectForm({
                     folders: [folder],
                     ...(targetTeamRef.current && { teamId: targetTeamRef.current }),
                 },
-                { select: false, daemonId: selectedDaemonRef.current }
+                { select: false, daemonId: latestDaemonId.current }
             );
 
             if (!result.ok) {
@@ -317,7 +172,8 @@ const MachineAddProjectForm = observer(function MachineAddProjectForm({
     // The name follows the first folder that is there; one that is still being cloned is the main one only when nothing else is.
     const mainName = (entries.find(entry => !entry.job) ?? entries[0])?.name ?? '';
     const name = (typedName ?? mainName).trim();
-    const canSubmit = folders.length > 0 || name !== '';
+    const canSubmit = (folders.length > 0 || name !== '') && !isMemberOnly && device.status !== 'failed';
+    const isWaiting = loadingTeams || device.status === 'connecting';
     const waitsForClones = ready.length === 0 && jobs.length > 0;
 
     useEffect(() => {
@@ -327,7 +183,7 @@ const MachineAddProjectForm = observer(function MachineAddProjectForm({
     const submit = async (event: FormEvent) => {
         event.preventDefault();
 
-        if (!canSubmit || isPending) return;
+        if (!canSubmit || isPending || isWaiting) return;
 
         active.current = false;
 
@@ -341,10 +197,23 @@ const MachineAddProjectForm = observer(function MachineAddProjectForm({
         setIsPending(true);
         setError(undefined);
 
+        if (device.status === 'none') {
+            try {
+                await createAccountSpace(root, connectedTarget, name, targetTeam?.id);
+                modal.cancel();
+            } catch (cause) {
+                active.current = true;
+                setIsPending(false);
+                setError({ error: cause });
+            }
+
+            return;
+        }
+
         const result = await inOrder(async () => {
             const added = await root.addProject(
                 { ...(name && { name }), folders: ready, ...(targetTeam?.id && { teamId: targetTeam.id }) },
-                { daemonId: selectedDaemonRef.current }
+                { daemonId: latestDaemonId.current }
             );
 
             if (added.ok) space.current.project = added.data.project;
@@ -367,60 +236,11 @@ const MachineAddProjectForm = observer(function MachineAddProjectForm({
             toast.info({ message: m.desktop_settings_space_opened_same_folders({ name: result.data.project.name }) });
     };
 
-    const switchMachine = async (nextId: string) => {
-        if (nextId === selectedDaemonId) return;
-        setSelectedDaemonId(nextId);
-        selectedDaemonRef.current = nextId;
+    const choose = (next: string) => {
+        setPicked(next);
         draft.reset();
         setError(undefined);
-        const chosen = machines.find(m => m.daemonId === nextId);
-        if (!chosen || chosen.isLocal || !chosen.connectionId || !chosen.machineId) {
-            setTargetTransport(root.transport);
-            return;
-        }
-        setLoadingMachine(true);
-        try {
-            const peer = await root.openEnrolledDaemon({
-                connectionId: chosen.connectionId,
-                machineId: chosen.machineId,
-                backendId: chosen.backendId,
-            });
-            if (selectedDaemonRef.current === nextId) setTargetTransport(peer.gatedTransport);
-        } catch (err) {
-            if (selectedDaemonRef.current === nextId) {
-                setError({ error: err });
-            }
-        } finally {
-            if (selectedDaemonRef.current === nextId) setLoadingMachine(false);
-        }
     };
-
-    useEffect(() => {
-        if (initialMachine === LOCAL_DAEMON_ID) return;
-        const chosen = machines.find(m => m.daemonId === initialMachine);
-        if (!chosen || chosen.isLocal || !chosen.connectionId || !chosen.machineId) return;
-        void root
-            .openEnrolledDaemon({
-                connectionId: chosen.connectionId,
-                machineId: chosen.machineId,
-                backendId: chosen.backendId,
-            })
-            .then(peer => {
-                if (active.current && selectedDaemonRef.current === initialMachine) {
-                    setTargetTransport(peer.gatedTransport);
-                }
-            })
-            .catch(err => {
-                if (active.current && selectedDaemonRef.current === initialMachine) {
-                    setError({ error: err });
-                }
-            })
-            .finally(() => {
-                if (active.current && selectedDaemonRef.current === initialMachine) {
-                    setLoadingMachine(false);
-                }
-            });
-    }, []);
 
     return (
         <form className={styles.form} onSubmit={event => void submit(event)}>
@@ -463,29 +283,7 @@ const MachineAddProjectForm = observer(function MachineAddProjectForm({
                     <Text id={foldersId} variant="heading-5">
                         {m.desktop_settings_copy_folders()}
                     </Text>
-                    {machines.length > 1 && (
-                        <Select
-                            aria-label={m.desktop_settings_copy_machine()}
-                            size="xs"
-                            variant="filling"
-                            placement="bottom end"
-                            className={styles.deviceSelect}
-                            icon={<DeviceIcon daemonId={selectedDaemonId} />}
-                            items={machines}
-                            selectedKey={selectedDaemonId}
-                            onSelectionChange={(key: unknown) => {
-                                if (key !== null) void switchMachine(String(key));
-                            }}
-                        >
-                            {machine => (
-                                <ListBoxItem
-                                    id={machine.daemonId}
-                                    text={machine.name}
-                                    icon={<DeviceIcon daemonId={machine.daemonId} />}
-                                />
-                            )}
-                        </Select>
-                    )}
+                    <DevicePicker devices={devices} chosenId={daemonId} onChoose={choose} size="xs" variant="filling" />
                 </div>
                 <FolderList
                     items={entries}
@@ -496,18 +294,30 @@ const MachineAddProjectForm = observer(function MachineAddProjectForm({
                     // The focus moves on from a removed row by itself, so it stays in the dialog, where Escape closes it.
                     onRemove={draft.remove}
                     onReorder={next => draft.reorder(next.map(entry => entry.path))}
-                    onAdd={draft.add}
+                    onAdd={device.transport && draft.add}
                     onClone={draft.startClone}
-                    transport={targetTransport}
-                    empty={m.desktop_settings_space_folder_auto()}
+                    transport={device.transport}
+                    deviceName={daemonId && root.daemonLabel(daemonId)}
+                    empty={
+                        device.status === 'ready' ? (
+                            m.desktop_settings_space_folder_auto()
+                        ) : device.status === 'failed' ? (
+                            <FolderListError text={device.error} onRetry={device.retry} />
+                        ) : device.status === 'connecting' ? (
+                            <FolderListLoading
+                                text={m.desktop_connections_connecting_to_v0({ v0: root.daemonLabel(daemonId ?? '') })}
+                            />
+                        ) : (
+                            m.desktop_add_space_no_device()
+                        )
+                    }
                 />
             </div>
 
+            {isMemberOnly && <Text color="secondary">{m.desktop_add_space_admins_only()}</Text>}
             {error && (
                 <Text color="danger" role="alert">
-                    {typeof error.error === 'object' && error.error !== null && 'message' in error.error
-                        ? displayError(error.error)
-                        : m.desktop_settings_space_remote_unavailable()}
+                    {displayError(error.error)}
                 </Text>
             )}
 
@@ -516,11 +326,26 @@ const MachineAddProjectForm = observer(function MachineAddProjectForm({
                 type="submit"
                 color="contrast"
                 fullWidth
-                isDisabled={!canSubmit || loadingMachine || loadingTeams}
-                isPending={isPending || loadingMachine || loadingTeams}
+                isDisabled={!canSubmit || isWaiting}
+                isPending={isPending || isWaiting}
             >
                 {m.desktop_settings_copy_add_space()}
             </Button>
         </form>
     );
 });
+
+/** A Space in the account that is on no device yet. */
+async function createAccountSpace(
+    root: RootStore,
+    connection: BackendConnection | undefined,
+    name: string,
+    teamId: string | undefined
+): Promise<void> {
+    if (!root.backends || !connection) throw new Error(m.desktop_connections_backend_unavailable());
+    const { spaceId } = await prepareSpaceForMachine(root.backends, connection.id, name, teamId);
+    await root.backends.refresh();
+    await root.refreshSharedSpaces(true);
+    const added = root.allSharedSpaces.find(choice => choice.space.id === spaceId);
+    if (added) root.selectProject(keyOf(added));
+}

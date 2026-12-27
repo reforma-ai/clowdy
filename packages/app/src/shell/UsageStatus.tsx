@@ -10,6 +10,7 @@ import { observer } from 'mobx-react-lite';
 import { use, useEffect, useRef, useState } from 'react';
 
 import { useBoundPlaceTransport } from '../daemon/usePlaceTransport';
+import { connectedTransport, deviceChoices } from '../features/backends/useDevice';
 import { ProviderIcon } from '../features/settings/providers/ProviderIcon';
 import {
     accountLine,
@@ -83,16 +84,10 @@ function useUsageTransport(root: RootStore): Transport {
         }
     }
 
-    if (root.cloudOnly && root.enrolled) {
-        const selectedPeer =
-            (root.ui.settingsDaemonId ? root.enrolled.get(root.ui.settingsDaemonId) : undefined) ??
-            [...root.enrolled.values()].find(candidate => candidate.phase === 'ready') ??
-            root.enrolled.values().next().value;
-        if (selectedPeer) {
-            return typeof root.daemons?.transportOf === 'function'
-                ? root.daemons.transportOf(selectedPeer.daemonId)
-                : selectedPeer.transport;
-        }
+    if (root.cloudOnly) {
+        const { devices, chosenId } = deviceChoices(root, root.ui.settingsDaemonId);
+        const daemonId = chosenId ?? devices.find(device => connectedTransport(root, device.daemonId))?.daemonId;
+        return connectedTransport(root, daemonId) ?? root.transport;
     }
 
     return root.transport;

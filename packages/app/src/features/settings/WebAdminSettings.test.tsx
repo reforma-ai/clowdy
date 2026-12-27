@@ -227,7 +227,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
               }
             : undefined;
 
-        const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+        const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
             const url = new URL(String(input));
             if (url.pathname === '/v1/identity') {
                 return Response.json({
@@ -240,8 +240,20 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
             if (url.pathname === '/v1/machines') return Response.json([]);
             if (url.pathname === '/v1/teams') {
                 return Response.json(
-                    orgsState.map(org => ({ id: org.id, name: org.name, role: org.role, createdAt: 1 }))
+                    orgsState.map((org, idx) => ({
+                        id: org.id,
+                        name: org.name,
+                        role: idx === 0 ? orgRole : org.role,
+                        createdAt: 1,
+                    }))
                 );
+            }
+            if (url.pathname === '/v1/spaces' && init?.method === 'POST') {
+                const body = JSON.parse(String(init.body)) as { teamId: string; name: string };
+                const created = { ...body, id: `spc_${spacesState.length + 1}`, createdAt: Date.now() };
+                requests.push({ path: '/v1/spaces', body });
+                spacesState = [...spacesState, created];
+                return Response.json(created);
             }
             if (url.pathname === '/v1/spaces') return Response.json(spacesState.filter(s => s.archivedAt == null));
             if (url.pathname.includes('/tasks')) {
@@ -456,9 +468,9 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
             await flush();
         });
 
-        expect(requests.some(r => r.path === 'spaces' && (r.body as { name?: string })?.name === 'Mobile Launch')).toBe(
-            true
-        );
+        expect(
+            requests.some(r => r.path === '/v1/spaces' && (r.body as { name?: string })?.name === 'Mobile Launch')
+        ).toBe(true);
         expect(root.sharedSpaces.some(choice => choice.space.name === 'Mobile Launch')).toBe(true);
     });
 

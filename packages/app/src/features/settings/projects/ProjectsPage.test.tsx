@@ -567,7 +567,15 @@ describe('ProjectsPage project', () => {
 
     /** Settings on the page of a cloud Space that has a folder here, with the read of the account that the page makes left to the test. */
     async function openCloudSpace({ isKnown }: { isKnown: boolean }) {
-        const base = new FixtureTransport({ data: createFixtureData() });
+        const worker = {
+            memberships: [
+                { backendId: 'backend_team', url: 'https://backend.example:8443', machineId: 'm_mac', pinnedCa: false },
+            ],
+            links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+        };
+        const base = overrideTransport(new FixtureTransport({ data: createFixtureData() }), {
+            getBackendWorker: async () => worker,
+        });
         const bridge = fixtureBackends();
         const request = bridge.request.bind(bridge);
         const team = { id: 'team_design', name: 'Design team', role: 'admin' };
@@ -598,17 +606,7 @@ describe('ProjectsPage project', () => {
         await store.load();
         if (isKnown) await store.refreshSharedSpaces(true);
         runInAction(() => {
-            backends.worker = {
-                memberships: [
-                    {
-                        backendId: 'backend_team',
-                        url: 'https://backend.example:8443',
-                        machineId: 'm_mac',
-                        pinnedCa: false,
-                    },
-                ],
-                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
-            };
+            backends.worker = worker;
             backends.workerStatus = 'ready';
         });
         store.ui.openProjectSettings(FIXTURE_PROJECT_ID);

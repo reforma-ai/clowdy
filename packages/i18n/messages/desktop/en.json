@@ -1855,6 +1855,10 @@
     "desktop_settings_space_car_rental_example": "Car Rental",
     "desktop_settings_space_remote_unavailable": "Remote machine unavailable",
     "desktop_settings_device_unavailable": "This device is unavailable",
+    "desktop_settings_device_owner_only": "Only the owner of this device can change its settings",
+    "desktop_settings_no_device": "Connect a device to change its settings",
+    "desktop_add_space_no_device": "Connect a device to add folders",
+    "desktop_add_space_admins_only": "Only Organization administrators can create Spaces",
     "desktop_settings_space_same_folders": "{name} has the same folders",
     "desktop_settings_space_added": "Added {name}",
     "desktop_settings_space_opened_same_folders": "Opened {name}, it has the same folders",
@@ -4572,5 +4576,6 @@
     "desktop_space_hidden_folders": "Hidden folders",
     "desktop_space_folder_hidden_notice": "{name} is hidden on {device}. You can show it again from Hidden folders below.",
     "desktop_space_all_folders_hidden": "All folders are hidden",
-    "desktop_space_open_archived_chats": "Open archived chats"
+    "desktop_space_open_archived_chats": "Open archived chats",
+    "desktop_daemon_update_device_required": "Update Clowdy on this device to use this feature"
 }

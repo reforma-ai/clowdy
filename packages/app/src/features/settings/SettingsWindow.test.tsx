@@ -147,7 +147,7 @@ describe('Settings', () => {
                     ),
                 ].filter(item => !item.closest('[aria-hidden="true"]'));
             const names = () => options().map(item => item.textContent);
-            expect(names()).toEqual(['This device', other.name, ssh.name]);
+            expect(names()).toEqual(['This Mac', other.name, ssh.name]);
 
             // Each device has the logo of its system: from the machine itself (Debian), and from the SSH connection for one that does not say (Ubuntu).
             const [, debian, ubuntu] = options();
