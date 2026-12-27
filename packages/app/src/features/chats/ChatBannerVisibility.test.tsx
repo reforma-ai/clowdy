@@ -276,11 +276,13 @@ describe('the status blocks of a chat', () => {
         ).toEqual(['Agents']);
         expect(tasks.textContent).toContain('Tasks');
         expect(workProgress.textContent).toContain('Work progress');
-        expect(workProgress.querySelector('[data-work-progress]')).not.toBeNull();
+        expect(workProgress.querySelectorAll('[role="img"][data-status]')).toHaveLength(2);
         expect(container.querySelector(BLOCKS.agents)!.getAttribute('data-variant')).toBe('composer');
         expect(container.querySelector(BLOCKS.tasks)!.getAttribute('data-variant')).toBe('composer');
         expect(container.querySelector(BLOCKS.workProgress)!.getAttribute('data-variant')).toBe('composer');
-        expect(container.querySelector(BLOCKS.workProgress)!.querySelector('[data-work-progress]')).not.toBeNull();
+        expect(
+            container.querySelector(BLOCKS.workProgress)!.querySelectorAll('[role="img"][data-status]')
+        ).toHaveLength(2);
     });
 
     it('are put in the popover only when they have something to show, whatever stands above the box', async () => {

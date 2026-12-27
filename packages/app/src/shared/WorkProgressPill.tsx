@@ -131,13 +131,11 @@ export function WorkProgressTooltip({
     label,
     plan,
     placement,
-    nonInteractiveTrigger,
     children,
 }: {
     label: string;
     plan?: WorkPlan;
     placement?: TooltipProps['placement'];
-    nonInteractiveTrigger?: boolean;
     children: ReactNode;
 }) {
     const hasPlan = Boolean(plan?.steps.length);
@@ -146,7 +144,6 @@ export function WorkProgressTooltip({
         <Tooltip
             content={hasPlan ? <WorkProgressCard plan={plan!} /> : label}
             placement={placement}
-            nonInteractiveTrigger={nonInteractiveTrigger}
             className={hasPlan ? styles.cardTooltip : undefined}
         >
             {children}
