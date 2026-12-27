@@ -11,6 +11,8 @@ export const HOSTED_BROWSER_STREAM_REST = /^projects\/([^/]+)\/browser-preview\/
 export const HOSTED_BROWSER_STREAM_MAX_METADATA_BYTES = 16 * 1024;
 export const HOSTED_BROWSER_STREAM_MAX_DATA_BYTES = 1024 * 1024;
 export const HOSTED_BROWSER_STREAM_MAX_MESSAGE_BYTES = 8 * 1024;
+/** Inputs a viewer may have waiting for a result. */
+export const HOSTED_BROWSER_STREAM_MAX_CONTROLS = 16;
 export const HOSTED_BROWSER_STREAM_HEADER_BYTES = 8;
 export const HOSTED_BROWSER_STREAM_MAX_PACKET_BYTES =
     HOSTED_BROWSER_STREAM_HEADER_BYTES +
@@ -35,7 +37,8 @@ export const hostedBrowserStreamFrameMetadataSchema = z.strictObject({
     revision,
     format: z.literal('jpeg'),
     url: z.string().max(2048),
-    favicon: hostedBrowserFaviconSchema.optional(),
+    /** Sent when it changes: absent keeps the last one of this stream, and null removes it. */
+    favicon: hostedBrowserFaviconSchema.nullable().optional(),
     controls: z.strictObject({
         canGoBack: z.boolean(),
         canGoForward: z.boolean(),
@@ -124,7 +127,7 @@ export type HostedBrowserStreamControl =
     | HostedBrowserPointer
     | HostedBrowserWheel;
 
-/** Version 1 adds bounded focused input; the legacy HTTP contract stays unchanged. */
+/** Page actions of the HTTP contract, and the input that only a stream takes. */
 export const hostedBrowserStreamControlSchema = z.custom<HostedBrowserStreamControl>(value => {
     const result = hostedBrowserRequestSchema.safeParse(value);
     return (
@@ -136,12 +139,14 @@ export const hostedBrowserStreamControlSchema = z.custom<HostedBrowserStreamCont
 });
 
 export const hostedBrowserStreamClientMessageSchema = z.discriminatedUnion('type', [
+    /** The viewer painted this frame, which also settles every earlier one it skipped. */
     z.strictObject({ type: z.literal('ack'), version: z.literal(HOSTED_BROWSER_STREAM_VERSION), sequence }),
     z.strictObject({
         type: z.literal('control'),
         version: z.literal(HOSTED_BROWSER_STREAM_VERSION),
         id: sequence,
-        inputEpoch: revision.optional(),
+        /** The epoch of the last result. A refusal or a cancel starts the next one, which refuses input already sent. */
+        inputEpoch: revision,
         revision,
         action: hostedBrowserStreamControlSchema,
     }),
@@ -152,8 +157,8 @@ export const hostedBrowserStreamServerMessageSchema = z.discriminatedUnion('type
         type: z.literal('control-result'),
         version: z.literal(HOSTED_BROWSER_STREAM_VERSION),
         id: sequence,
-        status: z.enum(['ok', 'conflict', 'invalid', 'unavailable']),
-        inputEpoch: revision.optional(),
+        status: z.enum(['ok', 'conflict', 'invalid']),
+        inputEpoch: revision,
     }),
     z.strictObject({
         type: z.literal('end'),

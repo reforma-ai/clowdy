@@ -10,6 +10,7 @@ import {
     isOpaqueClientId,
     negotiateBackendWorkspaceOperations,
     negotiateExecutionGrantVersion,
+    REMOTE_BROWSER_CONTROL_OPERATION,
     validateBackendWorkspaceJsonBody,
     WORKSPACE_CONTRACT_REVISION,
 } from '@clowdy/protocol';
@@ -28,6 +29,7 @@ import {
     REQUEST_HEADERS,
     RESPONSE_HEADERS,
     readCapped,
+    requestWindow,
 } from '../workspace/wire';
 import { type WorkerExecutionGrantChannel, WorkerExecutionGrantClient } from './executionGrants';
 import { startSocketHeartbeat } from './heartbeat';
@@ -94,6 +96,8 @@ export interface ConnectWorkspaceOptions {
     maxBackoffMs?: number;
     /** Advertises and admits `hosted-browser-target` only when `true` and `executionGrantVersion >= 1` is negotiated. */
     hostedBrowserTargets?: boolean;
+    /** Advertises and admits `remote-browser-control` only when `true` and `executionGrantVersion >= 1` is negotiated. */
+    remoteBrowserControl?: boolean;
 }
 
 export function connectWorkspace(
@@ -286,10 +290,13 @@ export function connectWorkspace(
                 delay = baseDelay;
                 executionGrantVersion = negotiateExecutionGrantVersion(msg.executionGrantVersion);
                 const negotiated = negotiateBackendWorkspaceOperations(msg.operations);
-                operations =
-                    options?.hostedBrowserTargets === true && executionGrantVersion >= 1
-                        ? negotiated
-                        : negotiated.filter(op => op !== 'hosted-browser-target');
+                const allowHostedTargets = options?.hostedBrowserTargets === true && executionGrantVersion >= 1;
+                const allowRemoteControl = options?.remoteBrowserControl === true && executionGrantVersion >= 1;
+                operations = negotiated.filter(
+                    op =>
+                        (allowHostedTargets || op !== 'hosted-browser-target') &&
+                        (allowRemoteControl || op !== REMOTE_BROWSER_CONTROL_OPERATION)
+                );
                 grantClient = new WorkerExecutionGrantClient(
                     m.backendId,
                     m.machineId,
@@ -345,7 +352,8 @@ export function connectWorkspace(
             )
                 throw new Error();
             const id = msg.id;
-            const next: Active = { abort: new AbortController(), credit: new Credit() };
+            const window = requestWindow(route.operation);
+            const next: Active = { abort: new AbortController(), credit: new Credit(window) };
             if (msg.body === true) {
                 const limit =
                     route.transport === 'websocket' ? Infinity : backendWorkspaceMaxBodyBytes(route.operation);
@@ -361,7 +369,8 @@ export function connectWorkspace(
                                 machineId: m.machineId,
                             })
                         ),
-                    () => next.abort.abort()
+                    () => next.abort.abort(),
+                    window
                 );
                 const push = next.upload.push.bind(next.upload);
                 next.upload.push = chunk => {

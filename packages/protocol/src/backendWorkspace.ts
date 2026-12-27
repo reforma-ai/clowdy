@@ -28,6 +28,7 @@ import {
 import { HOSTED_BROWSER_STREAM_VERSION } from './hostedBrowserStream';
 import { isSafeRelativePath } from './paths';
 import { SLEEP_MODES } from './power';
+import { REMOTE_BROWSER_CONTROL_OPERATION, REMOTE_BROWSER_CONTROL_PATH } from './remoteBrowserControl';
 import { serverInputSubmissionSchema } from './servers';
 import { SSH_KEY_TYPES } from './sshKey';
 import { isTerminalSize } from './terminals';
@@ -999,6 +1000,15 @@ const OPERATION_SPECS = [
         method: 'GET',
         transport: 'websocket',
         path: BROWSER_TUNNEL_PATH,
+        ownerOnly: true,
+        desktopOnly: true,
+        body: 'bytes',
+    }),
+    defineOp({
+        operation: REMOTE_BROWSER_CONTROL_OPERATION,
+        method: 'GET',
+        transport: 'websocket',
+        path: REMOTE_BROWSER_CONTROL_PATH,
         ownerOnly: true,
         desktopOnly: true,
         body: 'bytes',

@@ -21,6 +21,8 @@ export interface HostedRuntimeOptions {
         Partial<Pick<HostedExecutions, 'hostedRequired' | 'verify'>>;
     hosted: Pick<HostedBrowser, 'inspectAgentTarget' | 'createAgent' | 'attachAgent'>;
     broker: BrowserBroker;
+    /** Selects the captured routed controller in the browser broker before native open. */
+    activateRoutedController?: (execution: HostedExecution, signal: AbortSignal) => void | Promise<void>;
     /** Optional scoped presentation integration; authority remains injected and disabled by default. */
     targets?: Pick<HostedBrowserTargets, 'presentation' | 'resolveSelected' | 'recordRun'>;
     /** Trusted resolver must verify principal, enrollment, device, project, place and execution.
@@ -50,9 +52,18 @@ export function createHostedAdmissionRuntime(options: HostedRuntimeOptions): Hos
             signal.throwIfAborted();
             const execution = executionFor(owner);
             if (!execution) return { kind: 'native' };
-            executions.assertCurrent(execution, signal);
-            await executions.verify?.(execution, signal);
-            executions.assertCurrent(execution, signal);
+            const checkExecution = async (currentSignal: AbortSignal) => {
+                executions.assertCurrent(execution, currentSignal);
+                await executions.verify?.(execution, currentSignal);
+                executions.assertCurrent(execution, currentSignal);
+            };
+            await checkExecution(signal);
+            if (execution.routedController) {
+                if (!options.activateRoutedController) throw new Error('Browser controller is unavailable');
+                await options.activateRoutedController(execution, signal);
+                executions.assertCurrent(execution, signal);
+                return { kind: 'routed', check: checkExecution };
+            }
             let selected: HostedSelectedTarget | undefined;
             if (intent.kind === 'attach-selected') {
                 const value = await resolveSelected?.(execution, signal);

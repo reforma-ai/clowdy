@@ -3,6 +3,8 @@ import {
     BROWSER_TUNNEL_SUBPROTOCOL,
     INTERACTIVE_SUBPROTOCOL,
     MAX_BACKEND_WORKSPACE_JSON_BYTES,
+    REMOTE_BROWSER_CONTROL_REST,
+    REMOTE_BROWSER_CONTROL_SUBPROTOCOL,
     TERMINAL_SUBPROTOCOL,
 } from '@clowdy/protocol';
 import { HOSTED_BROWSER_STREAM_REST, HOSTED_BROWSER_STREAM_SUBPROTOCOL } from '@clowdy/protocol/hostedBrowserStream';
@@ -299,6 +301,10 @@ export async function handleDaemonTunnelRequest(
             if (!offeredProtocols.includes(BROWSER_TUNNEL_SUBPROTOCOL)) throw new BackendError('invalid');
             mode = 'browser-tunnel';
             subprotocol = BROWSER_TUNNEL_SUBPROTOCOL;
+        } else if (rest === REMOTE_BROWSER_CONTROL_REST) {
+            if (!offeredProtocols.includes(REMOTE_BROWSER_CONTROL_SUBPROTOCOL)) throw new BackendError('invalid');
+            mode = 'remote-browser-control';
+            subprotocol = REMOTE_BROWSER_CONTROL_SUBPROTOCOL;
         } else if (HOSTED_BROWSER_STREAM_REST.test(rest)) {
             if (!offeredProtocols.includes(HOSTED_BROWSER_STREAM_SUBPROTOCOL)) throw new BackendError('invalid');
             mode = 'hosted-browser-stream';

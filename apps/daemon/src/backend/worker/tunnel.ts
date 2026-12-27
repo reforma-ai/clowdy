@@ -7,6 +7,7 @@ import {
     INTERACTIVE_HIGH_WATER_BYTES,
     isBackendWorkspaceSpaceFolderOperation,
     MAX_INTERACTIVE_BUFFERED_BYTES,
+    REMOTE_BROWSER_CONTROL_OPERATION,
     validateBackendWorkspaceJsonBody,
 } from '@clowdy/protocol';
 import { HOSTED_BROWSER_STREAM_REST } from '@clowdy/protocol/hostedBrowserStream';
@@ -27,6 +28,7 @@ import { handleTerminalClientMessage, SocketClient } from '../../http/terminals'
 import { tunnelFrame, tunnelFrames } from '../workspace/socket';
 import { type BrowserTunnelPolicyOptions, openBrowserTunnel } from './browserTunnel';
 import { openHostedBrowserStream } from './hostedBrowserStream';
+import { openRemoteBrowserControl, type RemoteBrowserControlBinder } from './remoteBrowserControl';
 
 import type { Services } from '../../commands';
 import type { WorkerExecutionGrantChannel } from './executionGrants';
@@ -638,7 +640,8 @@ export function createWorkerTunnelHandler(
     workerStore: WorkerStore,
     httpDispatch: InProcessDispatch,
     heartbeatMs?: number,
-    browserTunnelOptions?: BrowserTunnelPolicyOptions
+    browserTunnelOptions?: BrowserTunnelPolicyOptions,
+    remoteBrowserControl?: RemoteBrowserControlBinder
 ) {
     return async (
         route: BackendWorkspaceRoute,
@@ -710,6 +713,22 @@ export function createWorkerTunnelHandler(
                 return failure('invalid', 'Browser tunnel stream input required');
             }
             return openBrowserTunnel(workerStore, body, init.signal, browserTunnelOptions);
+        }
+
+        if (route.operation === REMOTE_BROWSER_CONTROL_OPERATION) {
+            if (!(body instanceof ReadableStream)) {
+                return failure('invalid', 'Remote browser controller stream input required');
+            }
+            if (init.operations && !init.operations.includes(REMOTE_BROWSER_CONTROL_OPERATION)) {
+                return failure(
+                    'unavailable',
+                    'Remote browser controller is not enabled on this device',
+                    undefined,
+                    undefined,
+                    501
+                );
+            }
+            return openRemoteBrowserControl(workerStore, actorContext, body, init.signal, remoteBrowserControl);
         }
 
         if (route.operation === 'hosted-browser-stream') {

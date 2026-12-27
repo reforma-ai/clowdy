@@ -1734,9 +1734,7 @@ export class HttpTransport implements Transport {
         request: import('@clowdy/protocol').HostedBrowserRequest,
         signal?: AbortSignal
     ): Promise<import('@clowdy/protocol').HostedBrowserReply> {
-        const path = `${ROUTES.hostedBrowser(projectId)}${this.capabilities.hostedBrowserStream ? '?stream=1' : ''}`;
-        const reply = await this.#write(path, request, signal);
-        return hostedBrowserReplySchema.parse(reply);
+        return hostedBrowserReplySchema.parse(await this.#write(ROUTES.hostedBrowser(projectId), request, signal));
     }
     getHostedBrowserSetup(signal?: AbortSignal): Promise<import('@clowdy/protocol').HostedBrowserSetup> {
         return this.#get(ROUTES.hostedBrowserSetup, undefined, signal);

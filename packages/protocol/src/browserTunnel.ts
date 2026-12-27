@@ -6,25 +6,22 @@ export const BROWSER_TUNNEL_REST = 'browser/tunnel';
 
 export const BROWSER_TUNNEL_HEADER_BYTES = 6;
 export const BROWSER_TUNNEL_MAX_HOST_BYTES = 253;
-export const BROWSER_TUNNEL_MAX_MESSAGE_BYTES = 256;
 export const BROWSER_TUNNEL_MAX_DATA_BYTES = 32 * 1024;
 /** Largest binary WebSocket frame carried on a browser tunnel (fits well inside the 64 KiB relay chunk). */
 export const BROWSER_TUNNEL_MAX_FRAME_BYTES = BROWSER_TUNNEL_HEADER_BYTES + BROWSER_TUNNEL_MAX_DATA_BYTES;
-export const BROWSER_TUNNEL_FLOW_WINDOW = 256 * 1024;
-export const BROWSER_TUNNEL_CREDIT_BATCH = 32 * 1024;
+/** The most one direction of a flow may have on the way. The sender keeps to less while the link queues. */
+export const BROWSER_TUNNEL_FLOW_WINDOW = 4 * 1024 * 1024;
+/** Uploads of all flows together on the way. The relay cannot slow Desktop down, and closes the socket past 1 MiB. */
 export const BROWSER_TUNNEL_SESSION_UPLOAD_LIMIT = 512 * 1024;
 export const BROWSER_TUNNEL_MAX_FLOWS = 64;
-export const BROWSER_TUNNEL_MAX_PENDING_OPENS = 32;
 export const BROWSER_TUNNEL_CONNECT_TIMEOUT_MS = 10_000;
 
 export const BrowserTunnelFrameType = {
     Open: 1,
-    OpenOk: 2,
-    OpenErr: 3,
-    Data: 4,
-    Credit: 5,
-    Eof: 6,
-    Rst: 7,
+    Data: 2,
+    Credit: 3,
+    Eof: 4,
+    Rst: 5,
 } as const;
 
 export const BrowserTunnelErrorCode = {
@@ -39,10 +36,9 @@ export const BrowserTunnelErrorCode = {
 
 export type BrowserTunnelErrorCodeValue = (typeof BrowserTunnelErrorCode)[keyof typeof BrowserTunnelErrorCode];
 
+/** An opened flow takes data at once: a destination that cannot be reached answers with `rst`. */
 export type BrowserTunnelFrame =
     | { type: 'open'; flowId: number; host: string; port: number }
-    | { type: 'open-ok'; flowId: number; window: number }
-    | { type: 'open-err'; flowId: number; code: BrowserTunnelErrorCodeValue; message: string }
     | { type: 'data'; flowId: number; data: Uint8Array }
     | { type: 'credit'; flowId: number; bytes: number }
     | { type: 'eof'; flowId: number }
@@ -110,28 +106,6 @@ export function encodeBrowserTunnelFrame(frame: BrowserTunnelFrame): Uint8Array<
             out.set(hostBytes, 10);
             return out;
         }
-        case 'open-ok': {
-            if (!Number.isInteger(frame.window) || frame.window < 1 || frame.window > BROWSER_TUNNEL_FLOW_WINDOW) {
-                throw new RangeError('Invalid browser tunnel window');
-            }
-            const out = allocHeader(BrowserTunnelFrameType.OpenOk, frame.flowId, 4);
-            new DataView(out.buffer).setUint32(6, frame.window);
-            return out;
-        }
-        case 'open-err': {
-            if (!VALID_ERROR_CODES.has(frame.code)) throw new RangeError('Invalid browser tunnel error code');
-            const msgBytes = encoder.encode(frame.message.slice(0, BROWSER_TUNNEL_MAX_MESSAGE_BYTES));
-            const trimmed =
-                msgBytes.length > BROWSER_TUNNEL_MAX_MESSAGE_BYTES
-                    ? msgBytes.subarray(0, BROWSER_TUNNEL_MAX_MESSAGE_BYTES)
-                    : msgBytes;
-            const out = allocHeader(BrowserTunnelFrameType.OpenErr, frame.flowId, 3 + trimmed.length);
-            const view = new DataView(out.buffer);
-            out[6] = frame.code;
-            view.setUint16(7, trimmed.length);
-            out.set(trimmed, 9);
-            return out;
-        }
         case 'data': {
             if (frame.data.byteLength < 1 || frame.data.byteLength > BROWSER_TUNNEL_MAX_DATA_BYTES) {
                 throw new RangeError('Invalid browser tunnel data chunk size');
@@ -160,6 +134,7 @@ export function encodeBrowserTunnelFrame(frame: BrowserTunnelFrame): Uint8Array<
     }
 }
 
+/** The data of a frame is a view of `raw`. */
 export function decodeBrowserTunnelFrame(raw: Uint8Array): BrowserTunnelFrame | null {
     if (raw.byteLength < BROWSER_TUNNEL_HEADER_BYTES || raw.byteLength > BROWSER_TUNNEL_MAX_FRAME_BYTES) return null;
     const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
@@ -183,34 +158,10 @@ export function decodeBrowserTunnelFrame(raw: Uint8Array): BrowserTunnelFrame | 
             if (!isValidBrowserTunnelHost(host) || !isValidBrowserTunnelPort(port)) return null;
             return { type: 'open', flowId, host, port };
         }
-        case BrowserTunnelFrameType.OpenOk: {
-            if (raw.byteLength !== 10) return null;
-            const window = view.getUint32(6);
-            if (window < 1 || window > BROWSER_TUNNEL_FLOW_WINDOW) return null;
-            return { type: 'open-ok', flowId, window };
-        }
-        case BrowserTunnelFrameType.OpenErr: {
-            if (raw.byteLength < 9) return null;
-            const code = raw[6]!;
-            const msgLen = view.getUint16(7);
-            if (
-                !VALID_ERROR_CODES.has(code) ||
-                msgLen > BROWSER_TUNNEL_MAX_MESSAGE_BYTES ||
-                raw.byteLength !== 9 + msgLen
-            )
-                return null;
-            let message: string;
-            try {
-                message = decoder.decode(raw.subarray(9, 9 + msgLen));
-            } catch {
-                return null;
-            }
-            return { type: 'open-err', flowId, code: code as BrowserTunnelErrorCodeValue, message };
-        }
         case BrowserTunnelFrameType.Data: {
             const payloadLen = raw.byteLength - BROWSER_TUNNEL_HEADER_BYTES;
             if (payloadLen < 1 || payloadLen > BROWSER_TUNNEL_MAX_DATA_BYTES) return null;
-            return { type: 'data', flowId, data: raw.slice(BROWSER_TUNNEL_HEADER_BYTES) };
+            return { type: 'data', flowId, data: raw.subarray(BROWSER_TUNNEL_HEADER_BYTES) };
         }
         case BrowserTunnelFrameType.Credit: {
             if (raw.byteLength !== 10) return null;

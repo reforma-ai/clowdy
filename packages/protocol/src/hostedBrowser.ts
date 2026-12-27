@@ -53,10 +53,6 @@ export const hostedBrowserRequestSchema = z.discriminatedUnion('action', [
 ]);
 
 export const hostedBrowserReplySchema = z.object({
-    /** Fresh support for this successfully opened streaming session; absent on legacy replies. */
-    keyboard: z.literal(true).optional(),
-    pointer: z.literal(true).optional(),
-    inputWindow: z.literal(4).optional(),
     frame: z
         .object({
             jpeg: z
@@ -92,9 +88,6 @@ export interface HostedBrowserTarget {
     tabId: string;
     url: string;
     title?: string;
-    keyboard?: true;
-    pointer?: true;
-    inputWindow?: 4;
 }
 export interface HostedBrowserRunTargetRequest {
     runId: string;
@@ -110,9 +103,6 @@ export const hostedBrowserTargetSchema = z
         tabId: targetId,
         url: address,
         title: z.string().max(2048).optional(),
-        keyboard: z.literal(true).optional(),
-        pointer: z.literal(true).optional(),
-        inputWindow: z.literal(4).optional(),
     })
     .strict();
 export const hostedBrowserTargetRequestSchema = z.discriminatedUnion('action', [

@@ -183,6 +183,98 @@ async function shown(options: { idleMs?: number } = {}) {
     };
 }
 
+/** A scoped tab, whose live access check would be a round trip to the relay. */
+async function scopedTab() {
+    const fake = await fakeBrowser();
+    Object.assign(fake.results, {
+        'Page.navigate': { frameId: 'tab' },
+        'Page.getFrameTree': { frameTree: { frame: { id: 'tab', url: 'http://localhost/' } } },
+        'Target.getTargetInfo': { targetInfo: { url: 'http://localhost/', title: '' } },
+    });
+    const { browser, sessionId, subscribe } = session({ executable: fake.executable });
+    const access = new AbortController();
+    let checks = 0;
+    await browser.openScoped(
+        LOCAL_OWNER_ACTOR,
+        'fixture',
+        sessionId,
+        'http://localhost/',
+        {
+            lifetime: access.signal,
+            authorize: async () => {
+                checks++;
+            },
+            assertCurrent: () => access.signal.throwIfAborted(),
+        },
+        new AbortController().signal
+    );
+    fake.navigated('http://localhost/');
+    const stream = await subscribe();
+    // As in `shown`, the capture after the navigation must have started.
+    await fake.received(START, 2);
+    return {
+        fake,
+        stream,
+        sessionId,
+        access,
+        checks: () => checks,
+        async stop() {
+            await browser.stop();
+            fake.stop();
+        },
+    };
+}
+
+test.skipIf(!isLinux)('frames and input of an admitted viewer need no live access check', async () => {
+    const tab = await scopedTab();
+    try {
+        const admitted = tab.checks();
+        let revision = 0;
+        for (let i = 0; i < 5; i++) {
+            tab.fake.frame(`frame ${i}`);
+            ({ revision } = await frameOf(tab.stream));
+            await tab.stream.control({ action: 'click', sessionId: tab.sessionId, x: 0.5, y: 0.5 }, revision);
+        }
+        expect(tab.checks()).toBe(admitted);
+        // Revocation is pushed, and ends the stream without another check.
+        const waiting = tab.stream.next();
+        tab.access.abort();
+        expect((await waiting).done).toBe(true);
+        await expect(
+            tab.stream.control({ action: 'click', sessionId: tab.sessionId, x: 0.5, y: 0.5 }, revision)
+        ).rejects.toThrow();
+        expect(tab.checks()).toBe(admitted);
+    } finally {
+        await tab.stop();
+    }
+});
+
+test.skipIf(!isLinux)('typing survives frames in the page and an address that changes with each key', async () => {
+    const tab = await shown();
+    try {
+        tab.fake.results['Page.getFrameTree'] = {
+            frameTree: {
+                frame: { id: 'tab', url: 'http://localhost/' },
+                childFrames: [{ frame: { id: 'ad', url: 'about:srcdoc' } }],
+            },
+        };
+        const { sessionId } = tab;
+        for (const [index, text] of ['a', 'b', 'c'].entries()) {
+            tab.fake.held.add('Input.insertText');
+            const typed = tab.stream.control({ action: 'type', sessionId, text }, tab.first.revision);
+            await tab.fake.received('Input.insertText', index + 1);
+            tab.fake.emit('Page.navigatedWithinDocument', { frameId: 'tab', url: `http://localhost/?q=${text}` });
+            tab.fake.release('Input.insertText');
+            await typed;
+        }
+        await tab.stream.control({ action: 'key', sessionId, key: 'Enter' }, tab.first.revision);
+        expect(tab.fake.count('Input.dispatchKeyEvent')).toBe(2);
+        expect(tab.stream.closed).toBe(false);
+    } finally {
+        await tab.stop();
+    }
+});
+
 // Break: an event matched by its method alone shows another target.
 test.skipIf(!isLinux)('frames share the pipe with replies and come only from the tab of the session', async () => {
     const { fake, stream, stop } = await shown();

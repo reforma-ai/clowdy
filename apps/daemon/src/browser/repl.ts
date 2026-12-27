@@ -728,7 +728,8 @@ ${MANUAL.replace(
                 return '';
             }
             if (raw.type === 'cuaBrowserAvailable' || raw.type === 'cuaListBrowsers') {
-                if (!this.broker.connected && !this.attachedTarget) throw new Error('Browser desktop is unavailable');
+                if (!this.broker.connected && !this.attachedTarget && !this.admissionCheck)
+                    throw new Error('Browser desktop is unavailable');
                 if (raw.type === 'cuaBrowserAvailable' && raw.url !== undefined) {
                     if (typeof raw.url !== 'string') throw new Error('Invalid browser URL');
                     await approve(raw.url, actionSignal);
@@ -1104,6 +1105,7 @@ ${MANUAL.replace(
                     throw error;
                 }
                 this.admissionChosen = true;
+                if (admitted.kind === 'routed') this.admissionCheck = admitted.check;
                 if (admitted.kind === 'hosted') {
                     this.attachedTarget = true;
                     await approve(admitted.url, actionSignal);

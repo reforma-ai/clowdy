@@ -14,6 +14,7 @@ import { SpaceEnsureCoordinator, type SpaceEnsureInput } from './ensure';
 import { BackendExecutionGrantManager, type ExecutionGrantManagerOptions } from './executionGrants';
 import { TunnelRequestProxy } from './requestProxy';
 import {
+    BROWSER_WINDOW,
     CHUNK,
     decodeChunk,
     ID_LENGTH,
@@ -33,6 +34,8 @@ export type { SpaceEnsureInput };
 const MAX_QUEUED_MESSAGES = MAX_MACHINE_REQUESTS * (WINDOW / CHUNK + 4);
 const MAX_QUEUED_BYTES =
     MAX_MACHINE_REQUESTS * (WINDOW + 4 * MAX_CONTROL + (WINDOW / CHUNK) * ID_LENGTH) + MAX_ENSURE_CONTROL;
+/** Packets of a page may be this short on average before the relay is behind. */
+const MIN_BROWSER_CHUNK = 4 * 1024;
 
 interface PeerInbox {
     frames: { raw: string | Buffer; bytes: number }[];
@@ -105,7 +108,10 @@ export class BackendDaemonTunnel {
         if (!inbox) return;
         const bytes = Buffer.byteLength(raw);
         const count = inbox.frames.length + (inbox.running ? 1 : 0);
-        if (count >= MAX_QUEUED_MESSAGES || inbox.bytes + bytes > MAX_QUEUED_BYTES) {
+        if (
+            (count >= MAX_QUEUED_MESSAGES || inbox.bytes + bytes > MAX_QUEUED_BYTES) &&
+            !this.fitsBrowsers(peer, count, inbox.bytes + bytes)
+        ) {
             this.close(peer);
             peer.close(1013, 'Workspace message queue full');
             return;
@@ -113,6 +119,12 @@ export class BackendDaemonTunnel {
         inbox.frames.push({ raw, bytes });
         inbox.bytes += bytes;
         if (!inbox.running) void this.drainMessages(peer, inbox);
+    }
+
+    /** A machine with open browsers may owe their wider windows too. */
+    private fitsBrowsers(peer: TunnelPeer, count: number, bytes: number): boolean {
+        const windows = this.requestProxy.openBrowsers(peer) * BROWSER_WINDOW;
+        return count < MAX_QUEUED_MESSAGES + windows / MIN_BROWSER_CHUNK && bytes <= MAX_QUEUED_BYTES + windows;
     }
 
     private async drainMessages(peer: TunnelPeer, inbox: PeerInbox): Promise<void> {
