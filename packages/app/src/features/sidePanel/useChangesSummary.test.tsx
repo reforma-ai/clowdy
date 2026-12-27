@@ -21,11 +21,19 @@ import type { BackendConnection, BackendsBridge, BackendWorkspaceBinding } from 
 function makeRemoteGitStatus(branch: string): GitStatus {
     return {
         isRepository: true,
-        head: { kind: 'branch', name: branch },
-        upstream: { state: 'tracking', name: `origin/${branch}`, ahead: 0, behind: 0 },
-        base: { state: 'ready', name: 'main', ahead: 1, behind: 0 },
+        head: { kind: 'branch', name: branch, commit: 'a'.repeat(40) },
+        origin: true,
+        upstream: { name: `origin/${branch}`, ahead: 0, behind: 0 },
+        base: {
+            state: 'ready',
+            name: 'main',
+            commit: 'a'.repeat(40),
+            mergeBase: 'a'.repeat(40),
+            ahead: 1,
+            behind: 0,
+            commits: [],
+        },
         entries: [],
-        truncated: false,
     };
 }
 
@@ -76,7 +84,8 @@ describe('useChangesSummary with a second device', () => {
         ];
         const remoteBase = new FixtureTransport({ data: remoteData });
         const remotePrRead = vi.fn(async () => ({
-            provider: 'github' as const,
+            branch: 'feat/device-pr',
+            access: 'ready' as const,
             pullRequests: [
                 {
                     number: 42,
@@ -88,7 +97,6 @@ describe('useChangesSummary with a second device', () => {
                     updatedAt: Date.now(),
                 },
             ],
-            stale: false,
         }));
         const remoteTransport = overrideTransport(remoteBase, {
             isLocal: false,
@@ -99,7 +107,7 @@ describe('useChangesSummary with a second device', () => {
                 cursor: 1,
             }),
             getGitStatus: async () => makeRemoteGitStatus('feat/device-pr'),
-            getGitPullRequest: async () => ({ pullRequest: null, stale: false }),
+            getGitPullRequest: async () => ({ isRepository: true as const, access: 'ready' as const }),
             getGitBranchPullRequests: remotePrRead,
         });
 

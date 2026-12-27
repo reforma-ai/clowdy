@@ -46,9 +46,8 @@ async function setupDeviceSpace({
     const remoteBase = new FixtureTransport({ data: remoteData });
     const remoteRemovalPreview = vi.fn(async () => ({
         archiveToken: 'tok_remove',
-        chatsToArchive: 0,
-        activeRuns: 0,
-        activeWorktrees: 0,
+        chatCount: 0,
+        archiveRetention: 7 as const,
     }));
     const localRemovalPreview = vi.spyOn(localTransport, 'getFolderRemovalPreview');
     const remoteWrapped = overrideTransport(remoteBase, {
@@ -61,7 +60,12 @@ async function setupDeviceSpace({
         }),
         getFolderRemovalPreview: remoteRemovalPreview,
         listDirectories: supportsBrowse
-            ? async (path?: string) => ({ path: path ?? '/home/build', parent: '/home', entries: [] })
+            ? async (path?: string) => ({
+                  home: '/home/build',
+                  path: path ?? '/home/build',
+                  parent: '/home',
+                  entries: [],
+              })
             : undefined,
     });
 

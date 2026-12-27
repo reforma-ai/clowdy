@@ -421,9 +421,10 @@ describe('the blink of the eyes', () => {
 
 describe('mascot CPU load polling across devices', () => {
     it('polls the bound active device transport instead of always polling this computer', async () => {
+        const baseHealth = await store.transport.getHealth();
         const localHealth = vi.spyOn(store.transport, 'getHealth');
         localHealth.mockClear();
-        const remoteHealth = vi.fn(async () => ({ ok: true as const, version: '0.0.0', pid: 1, cpuLoad: 0.95 }));
+        const remoteHealth = vi.fn(async () => ({ ...baseHealth, cpuLoad: 0.95 }));
         const remoteTransport = overrideTransport(new FixtureTransport(), {
             isLocal: false,
             getHealth: remoteHealth,

@@ -56,11 +56,18 @@ async function setupDeviceSpace({ withLocalProject }: { withLocalProject: boolea
     });
     const remoteStatus: GitStatus = {
         isRepository: true,
-        head: { kind: 'branch', name: 'main' },
+        head: { kind: 'branch', name: 'main', commit: 'a'.repeat(40) },
         origin: false,
-        base: { state: 'on_base', name: 'main' },
+        base: {
+            state: 'ready',
+            name: 'main',
+            commit: 'a'.repeat(40),
+            mergeBase: 'a'.repeat(40),
+            ahead: 0,
+            behind: 0,
+            commits: [],
+        },
         entries: [{ path: 'README.md', unstaged: 'modified' }],
-        truncated: false,
     };
     const remoteWrapped = overrideTransport(remoteBase, {
         isLocal: false,
@@ -73,8 +80,12 @@ async function setupDeviceSpace({ withLocalProject }: { withLocalProject: boolea
         getGitStatus: async () => remoteStatus,
         getGitChanges: async () => ({
             isRepository: true as const,
+            scope: 'uncommitted' as const,
             files: [],
-            truncated: false,
+            fileCount: 0,
+            additions: 0,
+            deletions: 0,
+            statsComplete: true,
         }),
         getAgents: async () => [],
     });
@@ -299,7 +310,7 @@ describe('Changes settings buttons route to the active device', () => {
                             <ProjectUiProvider value={ui}>
                                 <ProjectProvider value={binding.state!}>
                                     <PlaceTransportProvider value={binding.transport}>
-                                        <RemoteMenu facts={facts} place={place} folderPath="/home/build/site" />
+                                        <RemoteMenu facts={facts} folderPath="/home/build/site" />
                                     </PlaceTransportProvider>
                                 </ProjectProvider>
                             </ProjectUiProvider>
