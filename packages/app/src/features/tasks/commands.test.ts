@@ -151,7 +151,7 @@ describe('startTask', () => {
             source: { target: { backendId: 'backend_team', spaceId: 'space_site' }, supports: () => true },
         } as unknown as ProjectState;
         const ui = { openTaskDraft: vi.fn() } as unknown as ProjectUi;
-        const ensureEnrolledSpace = vi.fn().mockResolvedValue(undefined);
+        const ensureSpaceMachine = vi.fn().mockResolvedValue(undefined);
         const mockRoot = {
             backends: { connections: [{ backendId: 'backend_team', user: { id: 'u1', name: 'Max' } }] },
             spaceMachineChoices: () => [
@@ -166,7 +166,7 @@ describe('startTask', () => {
                     spaceId: 'space_site',
                 },
             ],
-            ensureEnrolledSpace,
+            ensureSpaceMachine,
         } as unknown as Parameters<typeof startTask>[3];
 
         expect(startTask(remoteOnly, ui, 't-1', mockRoot)).toBe(true);
@@ -176,16 +176,11 @@ describe('startTask', () => {
             { mode: 'new' },
             'enrolled:team:m1'
         );
-        expect(ensureEnrolledSpace).toHaveBeenCalledWith({
-            connectionId: 'team',
-            machineId: 'm1',
-            backendId: 'backend_team',
-            spaceId: 'space_site',
-        });
+        expect(ensureSpaceMachine).toHaveBeenCalledWith('["team","space_site"]', 'enrolled:team:m1', undefined);
     });
 
     it('passes the resolved git folder ID when starting a task on an unprovisioned remote machine', () => {
-        const ensureEnrolledSpace = vi.fn().mockResolvedValue(undefined);
+        const ensureSpaceMachine = vi.fn().mockResolvedValue(undefined);
         const foldersMap = new Map([
             ['bf_docs', { id: 'bf_docs', name: 'docs', git: null }],
             ['bf_api', { id: 'bf_api', name: 'api', git: { url: 'git@github.com:acme/api.git' } }],
@@ -222,17 +217,11 @@ describe('startTask', () => {
                     spaceId: 'space_site',
                 },
             ],
-            ensureEnrolledSpace,
+            ensureSpaceMachine,
         } as unknown as Parameters<typeof startTask>[3];
 
         expect(startTask(multiFolderProject, ui, 't-1', mockRoot)).toBe(true);
-        expect(ensureEnrolledSpace).toHaveBeenCalledWith({
-            connectionId: 'team',
-            machineId: 'm1',
-            backendId: 'backend_team',
-            spaceId: 'space_site',
-            folderIds: ['bf_api'],
-        });
+        expect(ensureSpaceMachine).toHaveBeenCalledWith('p1', 'enrolled:team:m1', ['bf_api']);
     });
 
     it('skips an offline bound proxy machine and picks a connected machine for backend-only Spaces', () => {
@@ -269,7 +258,7 @@ describe('startTask', () => {
                     spaceId: 'space_site',
                 },
             ],
-            ensureEnrolledSpace: vi.fn().mockResolvedValue(undefined),
+            ensureSpaceMachine: vi.fn().mockResolvedValue(undefined),
         } as unknown as Parameters<typeof startTask>[3];
 
         expect(startTask(remoteOnly, ui, 't-1', mockRoot)).toBe(true);

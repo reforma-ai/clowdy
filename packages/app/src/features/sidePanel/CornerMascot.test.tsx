@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { overrideTransport } from '../../daemon/testing';
+import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { CornerMascot } from './CornerMascot';
 
@@ -414,5 +416,53 @@ describe('the blink of the eyes', () => {
         expect(mascot().dataset.expression).toBe('curious');
         await pass(20_000);
         expect(blinks()).toBe(0);
+    });
+});
+
+describe('mascot CPU load polling across devices', () => {
+    it('polls the bound active device transport instead of always polling this computer', async () => {
+        const localHealth = vi.spyOn(store.transport, 'getHealth');
+        localHealth.mockClear();
+        const remoteHealth = vi.fn(async () => ({ ok: true as const, version: '0.0.0', pid: 1, cpuLoad: 0.95 }));
+        const remoteTransport = overrideTransport(new FixtureTransport(), {
+            isLocal: false,
+            getHealth: remoteHealth,
+        });
+
+        await act(async () => {
+            root.render(
+                <RootStoreProvider value={store}>
+                    <PlaceTransportProvider value={remoteTransport}>
+                        <CornerMascot />
+                    </PlaceTransportProvider>
+                </RootStoreProvider>
+            );
+        });
+
+        await pass(10_000);
+        expect(remoteHealth).toHaveBeenCalled();
+        expect(localHealth).not.toHaveBeenCalled();
+        expect(mascot().hasAttribute('data-high-load')).toBe(true);
+    });
+
+    it('does not poll an unavailable primary transport in cloudOnly mode without a bound device', async () => {
+        const unavailableHealth = vi.fn(async () => {
+            throw new Error('unavailable');
+        });
+        const cloudTransport = overrideTransport(new FixtureTransport(), { getHealth: unavailableHealth });
+        const cloudStore = new RootStore(cloudTransport, { cloudOnly: true, storage: memory() });
+        try {
+            await act(async () => {
+                root.render(
+                    <RootStoreProvider value={cloudStore}>
+                        <CornerMascot />
+                    </RootStoreProvider>
+                );
+            });
+            await pass(10_000);
+            expect(unavailableHealth).not.toHaveBeenCalled();
+        } finally {
+            cloudStore.dispose();
+        }
     });
 });

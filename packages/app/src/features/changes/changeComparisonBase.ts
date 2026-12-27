@@ -3,6 +3,7 @@ import { errorMessage } from '@clowdy/lib';
 import { runInAction } from 'mobx';
 
 import { displayError } from '../../shared/i18nDaemon';
+import { daemonCommand } from '../../stores/daemonScope';
 import { refreshFolderGit } from '../openWith';
 import { showGitFailure } from './GitFailureDialog';
 import { gitFactsOf } from './gitFacts';
@@ -39,8 +40,7 @@ export async function changeComparisonBase(
         const input: CommandInput = workspaceId
             ? { type: 'workspace.setComparisonBase', projectId, workspaceId, baseBranch }
             : { type: 'project.updateFolder', projectId, folderId, settings: { baseBranch } };
-        const result =
-            root && transport === root.transport ? await root.command(input) : await transport.command(input);
+        const result = root ? await daemonCommand(root, transport, input) : await transport.command(input);
         if (!result.ok) throw new Error(displayError(result.error));
         refreshFolderGit(projectId, folderId);
         gitFacts.refresh(facts.key);

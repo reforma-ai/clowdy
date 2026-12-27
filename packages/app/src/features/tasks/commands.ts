@@ -74,17 +74,7 @@ export function startTask(
     ui: ProjectUi,
     taskId: TaskId,
     root?: Pick<RootStore, 'spaceMachineChoices' | 'backends'> &
-        Partial<
-            Pick<
-                RootStore,
-                | 'ensureSpaceMachine'
-                | 'ensureEnrolledSpace'
-                | 'openEnrolledDaemon'
-                | 'spaceForUiProject'
-                | 'transport'
-                | 'cloudOnly'
-            >
-        >
+        Partial<Pick<RootStore, 'ensureSpaceMachine' | 'spaceForUiProject' | 'transport' | 'cloudOnly'>>
 ): boolean {
     const task = project.tasks.get(taskId);
 
@@ -138,7 +128,6 @@ export function startTask(
             }
             ui.openTaskDraft(task.id, taskDraftDoc(task), { mode: 'new' }, ready.isLocal ? null : ready.daemonId);
             if (!ready.isLocal && !ready.binding?.state && ready.connectionId && ready.machineId) {
-                const spaceId = ready.spaceId ?? project.source.target?.spaceId;
                 const sourceFolders = [...(project.source.folders?.values() ?? [])];
                 const localFolders = project.project.folders ?? [];
                 const gitFolderIds = new Set(sourceFolders.filter(f => Boolean(f.git?.url)).map(f => f.id));
@@ -150,33 +139,13 @@ export function startTask(
                     matchedFolderIds[0] ??
                     sourceFolders.find(f => Boolean(f.git?.url))?.id ??
                     sourceFolders[0]?.id;
-                if (typeof root?.ensureSpaceMachine === 'function') {
-                    void root
-                        .ensureSpaceMachine(
-                            project.id,
-                            ready.daemonId,
-                            resolvedFolderId ? [resolvedFolderId] : undefined
-                        )
-                        .catch(() => undefined);
-                } else if (spaceId && typeof root?.ensureEnrolledSpace === 'function') {
-                    void root
-                        .ensureEnrolledSpace({
-                            connectionId: ready.connectionId,
-                            machineId: ready.machineId,
-                            backendId: ready.backendId ?? project.source.target?.backendId,
-                            spaceId,
-                            ...(resolvedFolderId && { folderIds: [resolvedFolderId] }),
-                        })
-                        .catch(() => undefined);
-                } else if (typeof root?.openEnrolledDaemon === 'function') {
-                    void root
-                        .openEnrolledDaemon({
-                            connectionId: ready.connectionId,
-                            machineId: ready.machineId,
-                            backendId: ready.backendId ?? project.source.target?.backendId,
-                        })
-                        .catch(() => undefined);
-                }
+                void root
+                    ?.ensureSpaceMachine?.(
+                        project.id,
+                        ready.daemonId,
+                        resolvedFolderId ? [resolvedFolderId] : undefined
+                    )
+                    .catch(() => undefined);
             }
             return true;
         }

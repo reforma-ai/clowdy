@@ -37,8 +37,7 @@ const refused = (message: string): AddServerResult => ({ ok: false, message });
  * Opens a launch file of the place in the Files tab, to be edited: the first of `.clowdy/launch.json` and `.claude/launch.json` that exists there. With neither it makes
  * `.clowdy/launch.json` (and its folder) with one example entry, and opens that. No program writes into a file that is there: the file is made only where the file system says nothing
  * is, and refuses to replace one that appeared since (`expectedVersion: null`), in which case that one is opened. A file that cannot be read is not guessed to be missing.
- * Nothing happens on a remote host, where the explanation stands in the place of the button. `failure` titles the toast of a file that cannot be read, written or opened: the
- * settings button of a list that has servers reuses this to open the file for editing.
+ * `failure` titles the toast of a file that cannot be read, written or opened: the settings button of a list that has servers reuses this to open the file for editing.
  */
 export async function addServer(
     { root, projectId, place, transport: bound }: ServerContext,

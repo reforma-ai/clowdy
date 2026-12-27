@@ -3,6 +3,7 @@ import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
+import { useBoundPlaceTransport } from '../../daemon/usePlaceTransport';
 import { useRootStore } from '../../stores';
 import styles from './CornerMascot.module.css';
 import { colors, shapes, useMascotAppearance } from './mascotAppearance';
@@ -27,6 +28,8 @@ const randomSymbol = () => codingSymbols[Math.floor(Math.random() * codingSymbol
 export const CornerMascot = observer(function CornerMascot({ placement }: { placement?: 'title' }) {
     const appearance = useMascotAppearance();
     const root = useRootStore();
+    const boundTransport = useBoundPlaceTransport();
+    const healthTransport = boundTransport ?? (root.cloudOnly ? undefined : root.transport);
     const spaces = root.activity.spaces;
     const attention = spaces.some(space => space.attention);
     const working = spaces.some(space => space.working);
@@ -133,6 +136,10 @@ export const CornerMascot = observer(function CornerMascot({ placement }: { plac
     );
 
     useEffect(() => {
+        if (!healthTransport) {
+            setHighLoad(false);
+            return;
+        }
         let stopped = false;
         let average: number | undefined;
         let high = false;
@@ -147,7 +154,7 @@ export const CornerMascot = observer(function CornerMascot({ placement }: { plac
             let timeout: number | undefined;
             try {
                 const health = await Promise.race([
-                    root.transport.getHealth(active.signal),
+                    healthTransport.getHealth(active.signal),
                     new Promise<never>((_, reject) => {
                         timeout = window.setTimeout(() => {
                             active.abort();
@@ -185,7 +192,7 @@ export const CornerMascot = observer(function CornerMascot({ placement }: { plac
             controller?.abort();
             window.clearInterval(interval);
         };
-    }, [root.transport]);
+    }, [healthTransport]);
 
     useEffect(() => {
         let faceTransform = '';

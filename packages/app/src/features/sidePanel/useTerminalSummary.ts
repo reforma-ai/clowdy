@@ -18,7 +18,7 @@ export interface RailTerminal {
  */
 export function useTerminalSummary(enabled = true): RailTerminal | undefined {
     const { root, binding, project, place } = useActivePanelPlace(enabled, panelPlace);
-    const daemonConnected = !binding || binding.isLocal || binding.status === 'connected';
+    const daemonConnected = !binding || binding.status === 'connected';
     const ready = Boolean(enabled && daemonConnected && project && place && isPlaceReady(place));
     const transport =
         binding?.transport ??

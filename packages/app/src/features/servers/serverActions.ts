@@ -76,7 +76,7 @@ export function serverFailure(error: unknown, action: 'start' | 'stop'): string 
 /**
  * Collects declared inputs before starting. A toast with a bar shows the wait until the server answers on its port (or, with no port, as soon as it lives), and ends in a note that it
  * runs or in the reason it did not. An entry with no address at all is a command: its terminal is shown, and nothing is waited for. While the toast is up the place is read as if a surface drew it, so the wait sees the server come up even when the surface that pressed Play has gone.
- * Nothing is asked of the daemon on a remote host. Resolves when the toast has ended; a server that is still starting after `START_WAIT_MS` leaves the toast, and its row goes on saying so.
+ * Resolves when the toast has ended; a server that is still starting after `START_WAIT_MS` leaves the toast, and its row goes on saying so.
  */
 export async function startServer(
     context: ServerContext,
@@ -182,7 +182,7 @@ export async function startServer(
     }
 }
 
-/** Ends a server and its process tree. Nothing is asked of the daemon on a remote host. A refusal is a toast and a result; a server that is not running is answered as it is. */
+/** Ends a server and its process tree. A refusal is a toast and a result; a server that is not running is answered as it is. */
 export async function stopServer(context: ServerContext, server: ServerInfo): Promise<ServerResult> {
     const transport =
         context.transport ??
