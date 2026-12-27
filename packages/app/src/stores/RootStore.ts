@@ -4762,7 +4762,12 @@ export class RootStore {
             } else if (data.type === 'run.upserted') {
                 if (peer) this.#runDaemons.set(data.run.id, peer.daemonId);
             } else if (data.type === 'notice') {
-                if (!peer) this.#notify?.({ level: data.level, text: data.text });
+                if (event.cursor > session.cursor) {
+                    this.#notify?.({
+                        level: data.level,
+                        text: peer ? `${this.daemonLabel(session.daemonId)}: ${data.text}` : data.text,
+                    });
+                }
             } else if (data.type === 'skills.changed') {
                 this.skillsRevision++;
             } else if (data.type === 'mcp.changed') {

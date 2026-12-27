@@ -64,6 +64,30 @@ describe('DaemonRegistry', () => {
         expect(registry.transportOf('enrolled:conn_1:mach_1')).toBe(remote);
     });
 
+    it('preserves device transport identity and feature drafts when reopening at a new address', async () => {
+        const setAddress = vi.fn();
+        let port = 4445;
+        const registry = new DaemonRegistry(new FixtureTransport(), {
+            ensureWorkspace: async () => ({
+                daemonId: 'enrolled:conn_1:mach_1',
+                url: `http://127.0.0.1:${port}`,
+                token: 'rotated',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => Object.assign(new FixtureTransport(), { setAddress }),
+        });
+        try {
+            const first = await registry.openEnrolled({ connectionId: 'conn_1', machineId: 'mach_1' });
+            registry.applyWorkspaceStatus({ daemonId: first.daemonId, status: 'offline' });
+            port = 5556;
+            const reopened = await registry.openEnrolled({ connectionId: 'conn_1', machineId: 'mach_1' });
+            expect(reopened.transport).toBe(first.transport);
+            expect(setAddress).toHaveBeenCalledWith({ url: 'http://127.0.0.1:5556', token: 'rotated' });
+        } finally {
+            registry.dispose();
+        }
+    });
+
     it('forwards applyDaemonChange and applyEnrolledToken to wrapped transports without instanceof HttpTransport', async () => {
         const primarySetAddress = vi.fn();
         const enrolledSetToken = vi.fn();
@@ -445,7 +469,7 @@ describe('Multi-daemon RootStore routing & fail-closed persistence', () => {
         expect(root.resolveDaemonId({ workspaceId: 'ws_remote_open_1' })).toBe(UNRESOLVED_DAEMON_ID);
         await expect(
             root.transportFor({ projectId: 'prj_sync_rem' }).command({ type: 'chat.rename', chatId: 'x', title: 'y' })
-        ).rejects.toThrow('This machine is unavailable');
+        ).rejects.toThrow('This device is unavailable');
         expect(localCmd).not.toHaveBeenCalled();
 
         // homeFolder.forTransport never falls back to local home for an unknown remote transport.

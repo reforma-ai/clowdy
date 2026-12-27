@@ -10,6 +10,7 @@ import { keyOf } from '../features/backends/sharedSpaceDirectory';
 import { mockBackends, ok, TEAM_BACKEND } from '../features/backends/testing';
 import { ENROLLED_OFFLINE_STALE_MS, RootStore, WAKE_DEBOUNCE_MS } from './RootStore';
 
+import type { ClowdyEvent } from '@clowdy/protocol';
 import type { BackendResponse } from '../bridge/backends';
 import type { FeedStatus, Transport } from '../daemon/transport';
 import type { KeyValueStorage } from './storage';
@@ -189,6 +190,8 @@ describe('RootStore device recovery', () => {
     async function setup() {
         const remoteBase = new FixtureTransport();
         const feeds: Array<(status: FeedStatus) => void> = [];
+        let onRemoteEvent: ((event: ClowdyEvent) => void) | undefined;
+        const notify = vi.fn();
         let expireFeed = false;
         let holdFeed = false;
         let snapshots = 0;
@@ -216,6 +219,7 @@ describe('RootStore device recovery', () => {
                 };
             },
             subscribe: (cursor, onEvent, onStatus) => {
+                onRemoteEvent = onEvent;
                 feeds.push(onStatus);
                 // A device that has not answered the subscription yet.
                 if (holdFeed) return () => undefined;
@@ -254,6 +258,7 @@ describe('RootStore device recovery', () => {
         const ensures: string[] = [];
         const root = new RootStore(createUnavailableTransport('Local unavailable', false), {
             storage: memoryStorage(),
+            notify,
             backends,
             cloudOnly: true,
             ensureWorkspace: async ({ machineId }) => {
@@ -279,6 +284,8 @@ describe('RootStore device recovery', () => {
         return {
             root,
             peer,
+            notify,
+            emit: (event: ClowdyEvent) => onRemoteEvent?.(event),
             feeds,
             wakes,
             ensures,
@@ -308,6 +315,25 @@ describe('RootStore device recovery', () => {
             },
         };
     }
+
+    it('shows a device notice once and skips notices older than its snapshot', async () => {
+        const { root, peer, notify, emit } = await setup();
+        try {
+            const event = {
+                cursor: peer.cursor + 1,
+                projectId: FIXTURE_PROJECT_ID,
+                data: { type: 'notice' as const, level: 'warn' as const, text: 'Usage limit reached' },
+            };
+            emit({ ...event, cursor: peer.cursor });
+            expect(notify).not.toHaveBeenCalled();
+            emit(event);
+            emit(event);
+            expect(notify).toHaveBeenCalledTimes(1);
+            expect(notify).toHaveBeenCalledWith({ level: 'warn', text: 'Macbook Pro: Usage limit reached' });
+        } finally {
+            root.dispose();
+        }
+    });
 
     it('keeps the selected device settings from its snapshot and subsequent feed updates', async () => {
         const { root, peer, remoteBase } = await setup();
