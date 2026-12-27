@@ -24,6 +24,7 @@ import type { Chat, ChatWorkspace } from '@clowdy/protocol';
 
 // happy-dom has no layout: the view and the tree measure their host, so they are told a size.
 vi.mock('use-resize-observer', () => ({ default: () => ({ ref: () => undefined, width: 600, height: 400 }) }));
+vi.mock('../../../../components/src/SplitView/useBoxWidth', () => ({ useBoxWidth: () => [() => undefined, 600] }));
 
 // The babel plugin that makes the app's components observers does not run under Vitest.
 const Tab = observer(FilesTab);
@@ -424,5 +425,27 @@ describe('Add to chat from the tree', () => {
         await draw();
         await openMenu(rowFor('README.md'));
         expect(menuItem()).toBeUndefined();
+    });
+});
+
+describe('on a phone', () => {
+    it('shows the files without letting them be changed', async () => {
+        vi.stubGlobal('matchMedia', () => ({
+            matches: true,
+            addEventListener: () => undefined,
+            removeEventListener: () => undefined,
+        }));
+
+        try {
+            await draw('files');
+
+            const manager = await filesStoreOf(store).startedManagerOf(FIXTURE_PROJECT_ID, {
+                folder: store.selectedProject!.project.folders[0]!,
+            });
+
+            expect(manager.readonly).toBe(true);
+        } finally {
+            vi.unstubAllGlobals();
+        }
     });
 });

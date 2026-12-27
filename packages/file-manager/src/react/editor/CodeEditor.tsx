@@ -43,10 +43,15 @@ interface CodeEditorProps {
     document: TextDocument | null;
     /** Host extensions added to every document while it is shown. */
     extensions?: Extension;
+    /** The text can be read, selected and copied, and not edited. */
+    readOnly?: boolean;
 }
 
+/** Not a field to type in, so a tap brings up no keyboard on a phone, and still a stop for the focus, so its keys (find, select all) work. */
+const viewOnly: Extension = [EditorView.editable.of(false), EditorView.contentAttributes.of({ tabindex: '0' })];
+
 /** One CodeMirror view that shows each document by swapping in its `EditorState`. */
-export const CodeEditor = observer(function CodeEditor({ document, extensions }: CodeEditorProps) {
+export const CodeEditor = observer(function CodeEditor({ document, extensions, readOnly = false }: CodeEditorProps) {
     const [view, setView] = useState<EditorView | null>(null);
     const shown = useRef<TextDocument | null>(null);
 
@@ -91,6 +96,7 @@ export const CodeEditor = observer(function CodeEditor({ document, extensions }:
                 localizedEditorPhrases(),
                 language,
                 EditorView.contentAttributes.of({ 'aria-label': filename }),
+                readOnly ? viewOnly : [],
                 extensions ?? [],
             ]);
         };
@@ -120,7 +126,7 @@ export const CodeEditor = observer(function CodeEditor({ document, extensions }:
                 shown.current = null;
             }
         };
-    }, [view, document, path, extensions]);
+    }, [view, document, path, extensions, readOnly]);
 
     const getScrollElement = useCallback(() => view?.scrollDOM ?? null, [view]);
     const verticalSource = useMemo(() => elementScrollAxisSource(getScrollElement, 'vertical'), [getScrollElement]);

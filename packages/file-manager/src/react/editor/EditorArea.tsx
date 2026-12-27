@@ -50,7 +50,7 @@ const DocumentTab = observer(function DocumentTab({
     );
 });
 
-const ViewToggle = observer(function ViewToggle({ document }: { document: TextDocument }) {
+const ViewToggle = observer(function ViewToggle({ document, readOnly }: { document: TextDocument; readOnly: boolean }) {
     const rich = document.renderedView === 'rich';
     const label = rich ? m.common_rich_text() : m.common_preview();
 
@@ -72,7 +72,7 @@ const ViewToggle = observer(function ViewToggle({ document }: { document: TextDo
                 <CodeSlash />
             </ToggleButtonGroupItem>
             <ToggleButtonGroupItem value={rich ? 'rich' : 'preview'} iconOnly aria-label={label} tooltip={label}>
-                {rich ? <EditPen /> : <Eye />}
+                {rich && !readOnly ? <EditPen /> : <Eye />}
             </ToggleButtonGroupItem>
         </ToggleButtonGroup>
     );
@@ -96,7 +96,7 @@ const EditorTabs = observer(function EditorTabs({
             end={
                 <>
                     <Show when={active?.status === 'text' && active.renderedView && active}>
-                        {document => <ViewToggle document={document} />}
+                        {document => <ViewToggle document={document} readOnly={manager.readonly} />}
                     </Show>
                     {toolbar}
                 </>
@@ -111,7 +111,13 @@ const EditorTabs = observer(function EditorTabs({
     );
 });
 
-const ConflictBar = observer(function ConflictBar({ document }: { document: TextDocument }) {
+const ConflictBar = observer(function ConflictBar({
+    document,
+    readOnly,
+}: {
+    document: TextDocument;
+    readOnly: boolean;
+}) {
     return (
         <Alert color="warning" className={styles.bar}>
             <AlertTitle>{m.common_changed_on_disk()}</AlertTitle>
@@ -123,9 +129,11 @@ const ConflictBar = observer(function ConflictBar({ document }: { document: Text
                     <Button size="sm" variant="bordered" onPress={() => void document.reload()}>
                         {m.common_reload()}
                     </Button>
-                    <Button size="sm" onPress={() => void document.overwrite()}>
-                        {m.common_overwrite()}
-                    </Button>
+                    <Show when={!readOnly}>
+                        <Button size="sm" onPress={() => void document.overwrite()}>
+                            {m.common_overwrite()}
+                        </Button>
+                    </Show>
                 </Box>
             </AlertAction>
         </Alert>
@@ -254,10 +262,16 @@ export const EditorArea = observer(function EditorArea({
                     />
                 }
             >
-                <Show when={active?.conflict && active}>{document => <ConflictBar document={document} />}</Show>
+                <Show when={active?.conflict && active}>
+                    {document => <ConflictBar document={document} readOnly={manager.readonly} />}
+                </Show>
                 <Show when={active?.richTextBlocked}>{reason => <RichTextBlockedBar reason={reason} />}</Show>
                 <div className={styles.content}>
-                    <CodeEditor document={text?.view === 'source' ? text : null} extensions={editorExtensions} />
+                    <CodeEditor
+                        document={text?.view === 'source' ? text : null}
+                        extensions={editorExtensions}
+                        readOnly={manager.readonly}
+                    />
                     <Show when={text?.view === 'rich' && text}>
                         {document => <MarkdownPane key={document.path} manager={manager} document={document} />}
                     </Show>

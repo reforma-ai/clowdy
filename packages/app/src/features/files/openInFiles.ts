@@ -121,6 +121,7 @@ export async function openInFiles(
         filesStoreOf(root, transport).clearOtherReveals(initial);
         initial.tree.revealPath(relative || null);
         if (!treeLayout.open) treeLayout.toggle();
+        initial.bringToFront('tree');
         if (relative) initial.reveal(relative, true);
         else initial.clearReveal();
         root.projectUi(projectId).setSidePanelPlace(place, daemonId);

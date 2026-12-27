@@ -175,6 +175,8 @@ function createState(
             highlightSpecialChars(),
             drawSelection(),
             EditorState.readOnly.of(true),
+            // It is an editable element for the caret's sake: a tap on it brings up no keyboard on a phone, which would have nothing to type.
+            EditorView.contentAttributes.of({ inputmode: 'none' }),
             EditorState.tabSize.of(2),
             syntaxHighlighting(codeHighlighter),
             // Selecting all and moving the caret; every command that edits stands down in a read-only state.

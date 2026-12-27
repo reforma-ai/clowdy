@@ -44,7 +44,7 @@ vi.mock('../files/openInFiles', async importOriginal => ({
     kindOnDisk: vi.fn(async () => 'file'),
 }));
 // happy-dom has no layout: the view builds its resizable group once its box has a width, which it is told.
-vi.mock('./useBoxWidth', () => ({
+vi.mock('../../../../components/src/SplitView/useBoxWidth', () => ({
     useBoxWidth: () => [() => undefined, 900],
 }));
 // The diff view has specs of its own (`packages/file-manager/specs`); here it only has to be given the right texts.

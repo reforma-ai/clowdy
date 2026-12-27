@@ -8,11 +8,6 @@
     container-type: inline-size;
 }
 
-.floating {
-    background: inherit;
-    border-inline-start: none;
-}
-
 /* The branch facts and commit box sit below the header. */
 .body {
     flex: 1;
