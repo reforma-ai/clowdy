@@ -61,7 +61,7 @@
     },
     "apps/desktop": {
       "name": "@clowdy/desktop",
-      "version": "0.1.12",
+      "version": "0.1.13",
       "dependencies": {
         "@clowdy/app": "workspace:*",
         "@clowdy/components": "workspace:*",
