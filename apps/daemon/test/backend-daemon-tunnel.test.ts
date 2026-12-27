@@ -504,13 +504,56 @@ test('interactive tunnel enforces parseBackendWorkspaceBody, delivers >1 MiB res
         });
         expect(ownerAgent.status).toBe(200);
 
-        const badCmd2 = await sendReq(aliceWs, 'bad-2', 'POST', '/v1/commands', {
+        const deleteWithWorkspace = await sendReq(aliceWs, 'del-ws', 'POST', '/v1/commands', {
             requestId: 'r-del-ws',
             type: 'chat.delete',
-            chatId: 'cht_1',
+            chatId: 'cht_missing_for_ws',
             removeWorkspace: true,
         });
-        expect(badCmd2.status).toBe(400);
+        expect(deleteWithWorkspace.status).toBe(404);
+        expect(deleteWithWorkspace.body).toMatchObject({
+            ok: false,
+            requestId: 'r-del-ws',
+            error: { code: 'not_found' },
+        });
+
+        const updateFolder = await sendReq(aliceWs, 'upd-folder', 'POST', '/v1/commands', {
+            requestId: 'r-upd-folder',
+            type: 'project.updateFolder',
+            projectId: shared.project.id,
+            folderId: shared.folderId,
+            settings: { baseBranch: 'main' },
+        });
+        expect(updateFolder.status).toBe(200);
+        expect(updateFolder.body).toMatchObject({ ok: true, requestId: 'r-upd-folder' });
+
+        const compactMissing = await sendReq(aliceWs, 'compact-1', 'POST', '/v1/commands', {
+            requestId: 'r-compact-1',
+            type: 'chat.compact',
+            chatId: 'cht_missing',
+        });
+        expect(compactMissing.status).toBe(404);
+        expect(compactMissing.body).toMatchObject({
+            ok: false,
+            requestId: 'r-compact-1',
+            error: { code: 'not_found' },
+        });
+
+        const promoteMissing = await sendReq(aliceWs, 'promote-1', 'POST', '/v1/commands', {
+            requestId: 'r-promote-1',
+            type: 'chat.promote',
+            chatId: 'cht_missing',
+        });
+        expect(promoteMissing.status).toBe(404);
+        expect(promoteMissing.body).toMatchObject({
+            ok: false,
+            requestId: 'r-promote-1',
+            error: { code: 'not_found' },
+        });
+
+        const terminalsAll = await sendReq(aliceWs, 'terms-all', 'GET', '/v1/terminals');
+        expect(terminalsAll.status).toBe(200);
+        expect(Array.isArray(terminalsAll.body)).toBe(true);
 
         const badCmd3 = await sendReq(aliceWs, 'bad-3', 'POST', '/v1/commands', {
             requestId: 'r-rem-ws',

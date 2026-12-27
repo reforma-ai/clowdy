@@ -325,7 +325,6 @@ describe('standard project operations', () => {
         ['GET', '/v1/git/gitlab/account?host='],
         ['GET', '/v1/projects/prj_1/folder-removal'],
         ['GET', '/v1/servers'],
-        ['GET', '/v1/terminals'],
         ['GET', '/v1/machines'],
         ['GET', '/v1/spaces'],
     ])('refuses %s %s', (method, target) => {
@@ -427,10 +426,11 @@ describe('capability negotiation', () => {
     });
 });
 
-test('terminal management admits only native project selection and validated terminal creation', () => {
+test('terminal management admits native terminal listing (with or without projectId) and validated terminal creation', () => {
     expect(classifyBackendWorkspaceRoute('GET', '/v1/terminals?projectId=p', 'http')?.operation).toBe('terminal-list');
+    expect(classifyBackendWorkspaceRoute('GET', '/v1/terminals', 'http')?.operation).toBe('terminal-list');
     expect(classifyBackendWorkspaceRoute('DELETE', '/v1/terminals/t', 'http')?.operation).toBe('terminal-close');
-    expect(classifyBackendWorkspaceRoute('GET', '/v1/terminals', 'http')).toBeNull();
+    expect(classifyBackendWorkspaceRoute('GET', '/v1/terminals?extra=1', 'http')).toBeNull();
     expect(classifyBackendWorkspaceRoute('DELETE', '/v1/terminals/t?force=1', 'http')).toBeNull();
     const body = { projectId: 'p', folderId: 'f', cols: 80, rows: 24 };
     expect(JSON.parse(parseBackendWorkspaceBody('terminal-create', JSON.stringify(body))!)).toEqual(body);
@@ -464,12 +464,40 @@ describe('ordinary workspace command admission', () => {
         { type: 'settings.setWorktreeStart', value: 'new' },
         { type: 'project.add', backend: { backendId: 'b', spaceId: 's' }, name: 'Linked' },
         { type: 'task.update', taskId: 'task_1', assigneeUserId: 'another' },
-        { type: 'chat.delete', chatId: 'chat_1', removeWorkspace: true },
         { type: 'settings.setBranchPrefix', prefix: 'other' },
     ])('refuses out of scope $type', command => {
         expect(
             parseBackendWorkspaceBody('workspace-command', JSON.stringify({ ...command, requestId: 'ordinary-123' }))
         ).toBeNull();
+    });
+    test('admits chat.compact, chat.promote, chat.delete with removeWorkspace, and owner-only project.updateFolder', () => {
+        for (const cmd of [
+            { requestId: 'dr2-compact', type: 'chat.compact', chatId: 'cht_1' },
+            { requestId: 'dr4-delete', type: 'chat.delete', chatId: 'cht_1', removeWorkspace: true },
+            { requestId: 'dr6-promote', type: 'chat.promote', chatId: 'cht_1' },
+        ]) {
+            expect(validateBackendWorkspaceJsonBody('workspace-command', JSON.stringify(cmd), false)).toEqual({
+                ok: true,
+                canonical: JSON.stringify(cmd),
+            });
+        }
+        const updateFolder = JSON.stringify({
+            requestId: 'dr5-folder',
+            type: 'project.updateFolder',
+            projectId: 'prj_1',
+            folderId: 'fld_1',
+            settings: { baseBranch: 'main', setup: { files: ['.env'], command: 'bun install' } },
+        });
+        expect(validateBackendWorkspaceJsonBody('workspace-command', updateFolder, true)).toEqual({
+            ok: true,
+            canonical: updateFolder,
+        });
+        expect(validateBackendWorkspaceJsonBody('workspace-command', updateFolder, false)).toEqual({
+            ok: false,
+            reason: 'owner_only',
+            message: 'Only the machine owner can run this command',
+            requestId: 'dr5-folder',
+        });
     });
     test('admits run.decide and extra query flags while blocking arbitrary query keys', () => {
         expect(

@@ -113,7 +113,7 @@ export const BACKEND_WORKSPACE_COMMAND_POLICY = {
     // Projects
     'project.add': OWNER_COMMAND,
     'project.update': OWNER_COMMAND,
-    'project.updateFolder': localOnlyCommand('Folder workspace settings are not yet enabled over the relay'),
+    'project.updateFolder': OWNER_COMMAND,
     'project.delete': localOnlyCommand('Deleting a Space stays on this device; copies on other devices remain local'),
     'project.reorder': OWNER_COMMAND,
 
@@ -125,14 +125,14 @@ export const BACKEND_WORKSPACE_COMMAND_POLICY = {
 
     // Chats
     'chat.create': MEMBER_COMMAND,
-    'chat.promote': localOnlyCommand('Promoting a thread is not yet enabled over the relay'),
+    'chat.promote': MEMBER_COMMAND,
     'chat.move': MEMBER_COMMAND,
     'chat.moveToNewWorktree': MEMBER_COMMAND,
     'chat.rename': MEMBER_COMMAND,
     'chat.setMode': MEMBER_COMMAND,
     'chat.setAutopilot': MEMBER_COMMAND,
     'chat.setModel': MEMBER_COMMAND,
-    'chat.compact': localOnlyCommand('Compacting a chat is not yet enabled over the relay'),
+    'chat.compact': MEMBER_COMMAND,
     'chat.setArchived': MEMBER_COMMAND,
     'chat.delete': MEMBER_COMMAND,
     'chat.send': MEMBER_COMMAND,
@@ -217,7 +217,6 @@ const workspaceCommandSchema = commandSchema.refine(command => {
     const value = command as unknown as Record<string, unknown>;
     return (
         ['backend', 'assigneeUserId'].every(key => value[key] === undefined) &&
-        !(command.type === 'chat.delete' && command.removeWorkspace) &&
         !(command.type === 'workspace.remove' && command.chatDisposition && !command.expectedChatIds)
     );
 });
@@ -903,7 +902,6 @@ const OPERATION_SPECS = [
         method: 'GET',
         path: '/v1/terminals',
         query: { projectId: id },
-        required: ['projectId'],
     }),
     defineOp({
         operation: 'terminal-create',
