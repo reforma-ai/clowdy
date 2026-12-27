@@ -74,7 +74,7 @@ describe('discarding unused Spaces', () => {
         expect(spaces.has('new_space')).toBe(linked);
     });
 
-    it('makes a new Space when the one left behind on another device cannot be checked', async () => {
+    it('does not wait for the device a Space was left on when another device needs one', async () => {
         let made = 0;
         await start({
             'GET /v1/teams': ok([{ id: 'team', name: 'Personal', role: 'owner' }]),
@@ -88,7 +88,10 @@ describe('discarding unused Spaces', () => {
         await discardSpace(store, { backendId: TEAM_BACKEND.backendId!, spaceId: 'left' }, offline, false);
 
         expect(await prepareSpaceForMachine(store, TEAM_BACKEND.id, 'Next')).toMatchObject({ spaceId: 'space_1' });
-        expect(await prepareSpaceForMachine(store, TEAM_BACKEND.id, 'Another')).toMatchObject({ spaceId: 'space_2' });
+        await expect(prepareSpaceForMachine(store, TEAM_BACKEND.id, 'Again', undefined, offline)).rejects.toThrow(
+            'offline'
+        );
+        expect(made).toBe(1);
     });
 });
 

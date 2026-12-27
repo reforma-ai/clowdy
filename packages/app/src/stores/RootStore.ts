@@ -3584,8 +3584,14 @@ export class RootStore {
                     throw new Error(m.desktop_connections_backend_unavailable());
                 backend =
                     session === this.primarySession
-                        ? await prepareRemoteSpace(backends, connection, name, input.teamId)
-                        : await prepareSpaceForMachine(backends, connection.id, name, input.teamId);
+                        ? await prepareRemoteSpace(backends, connection, name, input.teamId, session.gatedTransport)
+                        : await prepareSpaceForMachine(
+                              backends,
+                              connection.id,
+                              name,
+                              input.teamId,
+                              session.gatedTransport
+                          );
                 if (known) {
                     try {
                         await session.gatedTransport.linkProjectToBackend(known.id, backend);
