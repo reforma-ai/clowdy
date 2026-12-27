@@ -391,8 +391,7 @@ async function openFsWatchSocketTunnel(
     );
 
     const onAbort = () => {
-        closed = true;
-        wake();
+        closeAll();
         void reader.cancel().catch(() => undefined);
     };
     signal.addEventListener('abort', onAbort, { once: true });

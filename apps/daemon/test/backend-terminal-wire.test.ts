@@ -341,6 +341,26 @@ test('openFsWatchSocketTunnel cancels the watch if signal aborts while opening t
         const res = await responsePromise;
         expect(res.status).toBe(499);
         expect(watchCanceled).toBe(true);
+
+        // Aborted once it is open, the answer ends too, so nobody waits on it.
+        const abortOpen = new AbortController();
+        const open = await handler(
+            {
+                operation: 'fs-watch-socket',
+                transport: 'websocket',
+                method: 'GET',
+                target: `/v1/projects/${project.id}/fs/watch-socket?folderId=${folderId}`,
+            },
+            {
+                headers: {},
+                signal: abortOpen.signal,
+                membership,
+                actor: { userId: 'u_1', owner: true, spaceIds: [] },
+            }
+        );
+        const pending = open.body!.getReader().read();
+        abortOpen.abort();
+        expect((await pending).done).toBe(true);
     } finally {
         db.close();
         workerStore.close();
