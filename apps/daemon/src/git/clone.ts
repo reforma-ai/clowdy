@@ -198,7 +198,7 @@ export interface GitCloneOptions {
     reserve?: (path: string, options: { movesAside: boolean }) => () => void;
     /** The transport of the clone: a GitHub.com address clones with the GitHub App's access to that repository only. */
     network?: GitNetwork;
-    /** Optional fallback chain (connected GitHub App, signed-in gh CLI, public GitHub HTTPS). */
+    /** Optional fallback chain (connected GitHub App, signed-in gh or glab CLI, public HTTPS). */
     fallbacks?: CloneFallbackOptions;
 }
 
