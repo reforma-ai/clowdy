@@ -2,6 +2,7 @@ import { Alert, AlertDescription, AlertIcon } from '@clowdy/components/Alert';
 import { Button } from '@clowdy/components/Button';
 import { CopyButton, copyWithFeedback, useCopyFeedback } from '@clowdy/components/CopyButton';
 import { Input } from '@clowdy/components/Input';
+import { Spinner } from '@clowdy/components/Spinner';
 import { Badge } from '@clowdy/components/Tag';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
@@ -35,7 +36,7 @@ function CopyLinkButton({ url }: { url: string }) {
     const { copied, markCopied } = useCopyFeedback();
 
     return (
-        <Button variant="inline" color="secondary" onPress={() => copyWithFeedback(url, markCopied)}>
+        <Button variant="bordered" size="sm" onPress={() => copyWithFeedback(url, markCopied)}>
             {copied ? m.common_copied() : m.desktop_settings_account_copy_link()}
         </Button>
     );
@@ -117,8 +118,26 @@ function PasteCodeStatus({
     );
 }
 
+/** The sign-in that runs, at the end of a card's first row in place of its Sign in button. Nothing when none runs. */
+export function SignInStatus({ session }: { session: AgentSignInSession | undefined }) {
+    if (!isSignInRunning(session)) return null;
+
+    return (
+        <span className={styles.status} role="status">
+            <Spinner size="xs" aria-hidden="true" />
+            <Text as="span" variant="sm" color="secondary">
+                {session.step === 'starting'
+                    ? m.desktop_settings_account_starting()
+                    : m.desktop_settings_account_waiting()}
+            </Text>
+        </span>
+    );
+}
+
 export interface SignInPlateProps {
     session: AgentSignInSession & { step: 'starting' | 'waiting' };
+    /** The name of the site the sign-in opens (`GitHub`), for its text and button. Absent: they say "page". */
+    site?: string;
     /** The box for a code the person pastes back, when the sign-in waits for one (`session.pasteCode`). */
     paste?: ReactNode;
     /** Status shown full-width below the main row (for example after a pasted code was sent). */
@@ -127,72 +146,60 @@ export interface SignInPlateProps {
 }
 
 /**
- * A sign-in the daemon runs, as a plate under the card's first row: heading with the browser link inline (`https:` opens the page, another kind copies
- * the link), what happens then, and on the right any one-time code to copy or box for a code to paste back. A provider's card and the GitHub card draw the same one.
+ * What a sign-in the daemon runs waits for, under a line below the card's first row: what to do and what happens then, and at the end the one-time code to copy or the box for a code to
+ * paste back, with the button that opens the page (`https:` only, another kind of link is copied). Nothing before the program has said what to do: `SignInStatus` says that it starts.
+ * A provider's card, the GitHub card and a GitLab host draw the same one.
  */
-export function SignInPlate({ session, paste, footer, className }: SignInPlateProps) {
+export function SignInPlate({ session, site, paste, footer, className }: SignInPlateProps) {
     const { url, code, pasteCode } = session;
-    const starting = session.step === 'starting';
+
+    if (session.step === 'starting') return null;
 
     return (
         <div className={cn(styles.panel, className)}>
             <div className={styles.panelText} role="status">
-                <div className={styles.panelHeading}>
-                    <Text variant="sm" weight="medium">
-                        {starting
-                            ? m.desktop_settings_account_starting()
-                            : m.desktop_settings_account_continue_browser()}
-                    </Text>
-                    {url && (
-                        <Text as="span" variant="sm" color="secondary" className={styles.panelLink}>
-                            (
-                            {url.startsWith('https://') ? (
-                                <Button
-                                    variant="inline"
-                                    color="secondary"
-                                    className={styles.openPage}
-                                    href={url}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                >
-                                    <ArrowUpRight aria-hidden />
-                                    {m.desktop_settings_account_open_page()}
-                                </Button>
-                            ) : (
-                                <CopyLinkButton url={url} />
-                            )}
-                            )
-                        </Text>
-                    )}
-                </div>
-                {!starting && (
-                    <Text variant="sm" color="secondary">
-                        {pasteCode
-                            ? m.desktop_settings_account_sign_in_paste()
-                            : m.desktop_settings_account_sign_in_auto()}
-                    </Text>
-                )}
+                <Text variant="sm" weight="medium">
+                    {!code
+                        ? m.desktop_settings_account_continue_browser()
+                        : site
+                          ? m.desktop_settings_account_enter_code_on({ site })
+                          : m.desktop_settings_account_enter_code()}
+                </Text>
+                <Text variant="sm" color="secondary">
+                    {pasteCode ? m.desktop_settings_account_sign_in_paste() : m.desktop_settings_account_sign_in_auto()}
+                </Text>
             </div>
-            {(code || paste) && (
-                <div className={styles.panelControls}>
-                    {code && (
-                        <div className={styles.code}>
-                            <Text variant="sm" color="secondary">
-                                {m.desktop_settings_account_enter_code()}
-                            </Text>
-                            <CopyButton
-                                value={code}
-                                variant="bordered"
-                                size="sm"
-                                tooltip={m.desktop_settings_account_copy_code()}
-                            >
-                                {code}
-                            </CopyButton>
-                        </div>
-                    )}
-                    {paste}
-                </div>
-            )}
+            <div className={styles.panelControls}>
+                {code && (
+                    <CopyButton
+                        value={code}
+                        variant="bordered"
+                        size="sm"
+                        tooltip={m.desktop_settings_account_copy_code()}
+                        contentClassName={styles.code}
+                    >
+                        <span className={styles.codeText}>{code}</span>
+                    </CopyButton>
+                )}
+                {url &&
+                    (url.startsWith('https://') ? (
+                        <Button
+                            // The box beside it has the main button.
+                            variant={paste ? 'bordered' : 'filled'}
+                            color={paste ? 'secondary' : 'contrast'}
+                            size="sm"
+                            href={url}
+                            target="_blank"
+                            rel="noreferrer"
+                        >
+                            {site ? m.desktop_open_name({ name: site }) : m.desktop_settings_account_open_page()}
+                            <ArrowUpRight aria-hidden />
+                        </Button>
+                    ) : (
+                        <CopyLinkButton url={url} />
+                    ))}
+                {paste}
+            </div>
             {footer && <div className={styles.panelFooter}>{footer}</div>}
         </div>
     );
@@ -217,6 +224,9 @@ export function SignInPanel({ agent, commands, className }: AccountProps & { cla
 /** Who is signed in to the agent and their plan, on one line. */
 export function AccountLine({ agent }: { agent: AgentInfo }) {
     const line = accountLine(agent);
+
+    // A sign-in that runs says more than that nobody is signed in.
+    if (isSignInRunning(agent.signInSession) && agent.signIn?.status !== 'signed-in') return null;
 
     return (
         <div className={styles.who}>

@@ -295,13 +295,17 @@ describe('gh that is installed and not signed in', () => {
         await press(button(gitHub(), 'Sign in'));
         await until(() => expect(gitHub().textContent).toContain(FIXTURE_GITHUB_CODE));
 
-        expect(button(gitHub(), 'Open page')?.getAttribute('href')).toBe(FIXTURE_GITHUB_SIGN_IN_URL);
+        expect(gitHub().textContent).toContain('Enter this code on GitHub');
+        expect(gitHub().textContent).toContain('Waiting for sign-in');
+        expect(gitHub().textContent).not.toContain('Not signed in');
+        expect(button(gitHub(), 'Open GitHub')?.getAttribute('href')).toBe(FIXTURE_GITHUB_SIGN_IN_URL);
         expect(button(gitHub(), 'Cancel')).toBeUndefined();
         expect(button(gitHub(), 'Sign in')).toBeUndefined();
 
         await until(() => expect(gitHub().textContent).toContain(`Signed in as @${FIXTURE_GITHUB_LOGIN}`));
 
         expect(gitHub().textContent).not.toContain(FIXTURE_GITHUB_CODE);
+        expect(gitHub().textContent).not.toContain('Waiting for sign-in');
         const signInAgain = button(gitHub(), 'Sign in again');
         expect(signInAgain).toBeDefined();
         expect(signInAgain?.getAttribute('data-variant')).toBe('bordered');

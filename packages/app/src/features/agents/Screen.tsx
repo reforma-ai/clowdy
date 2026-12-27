@@ -845,6 +845,43 @@ export function Screen() {
                     root.pendingRemoteSelection.status === 'connecting') ||
                 unavailableConnecting)
     );
+    const viewingSpecificPlace = Boolean(ui.checkout || requestedChatOrRun || chat || run);
+    const failedRemoteBinding = Boolean(
+        activeBinding &&
+            !activeBinding.isLocal &&
+            activeBinding.status === 'connected' &&
+            activeBinding.state?.status === 'failed'
+    );
+    const targetUnavailableDaemonId =
+        unavailableBinding && !unavailableConnecting
+            ? unavailableBinding.daemonId
+            : failedRemoteBinding
+              ? activeBinding?.daemonId
+              : undefined;
+    const hasAlternativeMachine = Boolean(
+        targetUnavailableDaemonId &&
+            machineChoices.some(
+                choice => choice.daemonId !== targetUnavailableDaemonId && choice.online && choice.status !== 'revoked'
+            )
+    );
+    const draftHasUnavailableTarget = Boolean(
+        !viewingSpecificPlace && targetUnavailableDaemonId && hasAlternativeMachine
+    );
+    const offlineDraftDaemonId = draftHasUnavailableTarget ? targetUnavailableDaemonId : undefined;
+    const offlineDraftError = draftHasUnavailableTarget
+        ? unavailableBinding?.status === 'revoked'
+            ? m.desktop_conversation_workspace_access_was_revoked()
+            : (unavailableBinding?.error ??
+              (failedRemoteBinding ? activeBinding?.state?.error : undefined) ??
+              m.desktop_conversation_this_remote_machine_is_offline())
+        : undefined;
+    const offlineDraftRetry = draftHasUnavailableTarget
+        ? failedRemoteBinding
+            ? () => void activeBinding?.state?.load()
+            : unavailableBinding && unavailableBinding.status !== 'revoked'
+              ? retryMachine
+              : undefined
+        : undefined;
     const deferOpenDraft = anyDeviceLoading && !ui.draft && !ui.chatId && !ui.runId;
 
     const backendStore = root.backends;
@@ -944,7 +981,7 @@ export function Screen() {
                     />
                 ) : loadingRequestedChat ? (
                     <ScreenLoader label={m.desktop_loading_chat()} />
-                ) : unavailableBinding && !unavailableConnecting ? (
+                ) : unavailableBinding && !unavailableConnecting && !draftHasUnavailableTarget ? (
                     <PanelEmptyState
                         className={styles.empty}
                         title={
@@ -964,16 +1001,13 @@ export function Screen() {
                             </Button>
                         }
                     />
-                ) : activeBinding &&
-                  !activeBinding.isLocal &&
-                  activeBinding.status === 'connected' &&
-                  activeBinding.state?.status === 'failed' ? (
+                ) : failedRemoteBinding && !draftHasUnavailableTarget ? (
                     <PanelEmptyState
                         className={styles.empty}
                         title={m.desktop_conversation_this_remote_machine_is_offline()}
-                        description={activeBinding.state.error}
+                        description={activeBinding?.state?.error}
                         action={
-                            <Button variant="bordered" onPress={() => void activeBinding.state?.load()}>
+                            <Button variant="bordered" onPress={() => void activeBinding?.state?.load()}>
                                 {m.desktop_retry()}
                             </Button>
                         }
@@ -1008,9 +1042,14 @@ export function Screen() {
                             }
                         />
                     )
-                ) : folderScope && folderConnection && !openMachineFolders && !hasPlace && !anyDeviceLoading ? (
+                ) : folderScope &&
+                  folderConnection &&
+                  !openMachineFolders &&
+                  !hasPlace &&
+                  !anyDeviceLoading &&
+                  !draftHasUnavailableTarget ? (
                     <SpacePlacementState space={folderScope} project={spaceProject} />
-                ) : !hasPlace && !anyDeviceLoading ? (
+                ) : !hasPlace && !anyDeviceLoading && !draftHasUnavailableTarget ? (
                     <PanelEmptyState
                         className={styles.empty}
                         title={
@@ -1064,16 +1103,22 @@ export function Screen() {
                             selectedDaemonId={activeDaemonId}
                             deviceReady={
                                 !activeDaemonId ||
-                                (activeBinding?.daemonId === activeDaemonId && Boolean(activeBinding.state))
+                                (activeBinding?.daemonId === activeDaemonId &&
+                                    activeBinding.status === 'connected' &&
+                                    Boolean(activeBinding.state) &&
+                                    activeBinding.state?.status !== 'failed')
                             }
                             ensuringMachine={ensuringMachine}
                             ensuringMachineName={ensuringMachineName}
                             ensuringFolderId={ensuringState?.folderId}
                             ensuringFolderName={ensuringState?.folderName}
-                            machineStatusError={machineError?.message}
-                            machineErrorName={machineErrorName}
+                            machineStatusError={machineError?.message ?? offlineDraftError}
+                            machineErrorName={
+                                machineErrorName ??
+                                (offlineDraftDaemonId ? root.daemonLabel(offlineDraftDaemonId) : undefined)
+                            }
                             machineErrorFolderName={machineError?.folderName}
-                            onRetryMachine={retryMachine}
+                            onRetryMachine={machineError ? retryMachine : offlineDraftRetry}
                             onSetUpMachineFolders={openMachineFolders}
                             onSetUpMachineGit={openMachineGitSettings}
                             onDismissMachineError={() => setMachineError(null)}

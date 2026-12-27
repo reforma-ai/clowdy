@@ -1981,8 +1981,10 @@
     "desktop_settings_account_continue_browser": "Продолжите в браузере",
     "desktop_settings_account_open_page": "Открыть страницу",
     "desktop_settings_account_sign_in_paste": "Войдите на странице и вставьте показанный код",
-    "desktop_settings_account_sign_in_auto": "После входа подключение произойдёт автоматически",
+    "desktop_settings_account_sign_in_auto": "Clowdy подключится автоматически, когда вы подтвердите вход",
     "desktop_settings_account_enter_code": "Введите этот код на странице",
+    "desktop_settings_account_enter_code_on": "Введите этот код на {site}",
+    "desktop_settings_account_waiting": "Ожидание входа",
     "desktop_settings_account_copy_code": "Скопировать код",
     "desktop_settings_account_sign_in_timeout": "Время ожидания проверки входа истекло",
     "desktop_settings_account_terminal_desc": "Открывает терминал на этом компьютере и запускает команду входа",
@@ -4678,5 +4680,6 @@
     "desktop_git_setup_modal_gitlab_description": "Похоже, репозиторий приватный или ему нужен доступ Git. Войди в {host} через GitLab CLI ниже и попробуй снова.",
     "desktop_git_setup_modal_gitlab_host_key_description": "SSH-ключ этого сервера изменился. Войди в {host} через GitLab CLI ниже или обнови known_hosts на сервере и попробуй снова.",
     "desktop_git_setup_modal_site_description": "Clowdy пока не может сам войти в {site}. Настрой доступ Git в терминале и попробуй снова.",
-    "desktop_git_setup_modal_unknown_host_description": "Clowdy не может сам войти в {host}. Если это сервер GitLab, подключи его ниже. Если нет, настрой доступ Git в терминале и попробуй снова."
+    "desktop_git_setup_modal_unknown_host_description": "Clowdy не может сам войти в {host}. Если это сервер GitLab, подключи его ниже. Если нет, настрой доступ Git в терминале и попробуй снова.",
+    "desktop_conversation_keep_draft": "Оставить черновик"
 }

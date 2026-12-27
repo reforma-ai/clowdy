@@ -904,7 +904,7 @@ describe('signing in', () => {
         expect(button(card('Claude Code'), 'Sign in')).toBeUndefined();
     });
 
-    it("follows the daemon's sign-in on a plate with Open page next to its heading, then shows the account", async () => {
+    it("follows the daemon's sign-in with a button that opens its page, then shows the account", async () => {
         await start(signedOut());
         await press(button(card('Codex'), 'Sign in'));
         await act(async () => {
@@ -919,6 +919,8 @@ describe('signing in', () => {
         const open = button(codex, 'Open page') as HTMLAnchorElement;
 
         expect(codex.textContent).toContain('Continue in your browser');
+        expect(codex.textContent).toContain('Waiting for sign-in');
+        expect(codex.textContent).not.toContain('Not signed in');
         expect(button(codex, 'Copy link')).toBeUndefined();
         expect(open.getAttribute('href')).toContain('https://auth.openai.com/oauth/authorize');
         expect(open.getAttribute('target')).toBe('_blank');

@@ -5,7 +5,7 @@ import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { AttentionCircle } from '@clowdy/icons/14';
 
-import { SignInPlate } from '../providers/Account';
+import { SignInPlate, SignInStatus } from '../providers/Account';
 import { isSignInRunning } from '../providers/providerView';
 import { gitHubLine, isGitHubSignedIn } from './gitHubView';
 import { TOOL_NOTICE_CLASS, ToolCard } from './ToolCard';
@@ -53,11 +53,13 @@ export function GitHubCard({ setup, commands }: { setup: GitHubSetup; commands: 
                     <MenuItem text={m.desktop_install_git_only()} onAction={() => void commands.installGitOnly()} />
                 )
             }
-            line={line}
+            // A sign-in that runs says more than that nobody is signed in.
+            line={running && !signedIn ? undefined : line}
             commands={commands}
             actions={
-                gh.installed &&
-                !running && (
+                running ? (
+                    <SignInStatus session={signInSession} />
+                ) : gh.installed ? (
                     <Button
                         variant="bordered"
                         color="secondary"
@@ -68,10 +70,10 @@ export function GitHubCard({ setup, commands }: { setup: GitHubSetup; commands: 
                     >
                         {signedIn ? m.desktop_settings_account_sign_in_again() : m.desktop_settings_account_sign_in()}
                     </Button>
-                )
+                ) : undefined
             }
         >
-            {line.detail && (
+            {line.detail && !running && (
                 <Text variant="xs" color="secondary" className={TOOL_NOTICE_CLASS}>
                     {line.detail}
                 </Text>
@@ -84,7 +86,7 @@ export function GitHubCard({ setup, commands }: { setup: GitHubSetup; commands: 
                     <AlertDescription>{failure}</AlertDescription>
                 </Alert>
             )}
-            {running && <SignInPlate session={signInSession} className={TOOL_NOTICE_CLASS} />}
+            {running && <SignInPlate session={signInSession} site="GitHub" className={TOOL_NOTICE_CLASS} />}
         </ToolCard>
     );
 }

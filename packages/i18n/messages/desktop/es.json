@@ -1944,8 +1944,10 @@
     "desktop_settings_account_continue_browser": "Continúa en el navegador",
     "desktop_settings_account_open_page": "Abrir página",
     "desktop_settings_account_sign_in_paste": "Inicia sesión en la página y pega el código que se muestra",
-    "desktop_settings_account_sign_in_auto": "Cuando inicies sesión, la conexión se establecerá automáticamente",
+    "desktop_settings_account_sign_in_auto": "Clowdy se conectará automáticamente cuando lo autorices",
     "desktop_settings_account_enter_code": "Introduce este código en la página",
+    "desktop_settings_account_enter_code_on": "Introduce este código en {site}",
+    "desktop_settings_account_waiting": "Esperando el inicio de sesión",
     "desktop_settings_account_copy_code": "Copiar el código",
     "desktop_settings_account_sign_in_timeout": "Se agotó el tiempo de espera de la comprobación del inicio de sesión",
     "desktop_settings_account_terminal_desc": "Abre una terminal en este equipo y ejecuta el comando de inicio de sesión",
@@ -4535,5 +4537,6 @@
     "desktop_git_setup_modal_gitlab_description": "Este repositorio parece privado o necesita acceso Git. Inicia sesión en {host} con GitLab CLI abajo y vuelve a intentarlo.",
     "desktop_git_setup_modal_gitlab_host_key_description": "La clave de host SSH de este servidor cambió. Inicia sesión en {host} con GitLab CLI abajo o actualiza known_hosts en el servidor y vuelve a intentarlo.",
     "desktop_git_setup_modal_site_description": "Clowdy todavía no puede iniciar sesión en {site} por ti. Configura el acceso Git en una terminal y vuelve a intentarlo.",
-    "desktop_git_setup_modal_unknown_host_description": "Clowdy no puede iniciar sesión en {host} por ti. Si es un servidor GitLab, conéctalo abajo. Si no, configura el acceso Git en una terminal y vuelve a intentarlo."
+    "desktop_git_setup_modal_unknown_host_description": "Clowdy no puede iniciar sesión en {host} por ti. Si es un servidor GitLab, conéctalo abajo. Si no, configura el acceso Git en una terminal y vuelve a intentarlo.",
+    "desktop_conversation_keep_draft": "Mantener borrador"
 }

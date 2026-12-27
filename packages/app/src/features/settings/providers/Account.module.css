@@ -12,41 +12,29 @@
     flex-shrink: 0;
 }
 
-/* A running sign-in: heading (with its browser link inline) and description on the left, code or paste box on the right, and status below. */
+.status {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-md);
+}
+
+/* A running sign-in, under a line: what to do on the left, the code or the paste box with the page's button on the right, and status below. */
 .panel {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: var(--spacing-md) var(--spacing-xl);
-    padding: var(--spacing-lg) var(--spacing-xl);
-    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
-    corner-shape: superellipse(var(--squircle-value));
-    background-color: var(--color-secondary-muted-light);
+    padding-block-start: var(--spacing-lg);
+    border-block-start: 1px solid var(--color-secondary-muted-border);
 }
 
 .panelText {
     display: flex;
-    flex: 1 1 12rem;
+    flex: 1 1 14rem;
     flex-direction: column;
     gap: var(--spacing-xxs);
     min-width: 0;
-}
-
-.panelHeading {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 0 var(--spacing-xs);
-}
-
-.panelLink {
-    display: inline-flex;
-    align-items: baseline;
-}
-
-.openPage {
-    gap: var(--spacing-xs);
 }
 
 .panelControls {
@@ -72,11 +60,14 @@
     min-width: 0;
 }
 
+/* The code reads first, its copy icon after it. */
 .code {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--spacing-md);
+    flex-direction: row-reverse;
+}
+
+.codeText {
+    font-family: 'Menlo', monospace;
+    user-select: text;
 }
 
 .panelFooter {
