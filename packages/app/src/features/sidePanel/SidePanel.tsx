@@ -3,20 +3,13 @@ import { tooltipWithHotkey } from '@clowdy/components/Hotkey';
 import { PanelEmptyState, PanelLoadingState } from '@clowdy/components/Panel';
 import * as m from '@clowdy/i18n/messages';
 import { ArrowLeft, ArrowRight } from '@clowdy/icons/14';
-import { lazy, type ReactNode, Suspense, useRef } from 'react';
+import { lazy, Suspense, useRef } from 'react';
 
-import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
-import {
-    ProjectProvider,
-    ProjectUiProvider,
-    useOptionalProjectState,
-    useOptionalRootStore,
-    useProjectUi,
-} from '../../stores';
-import { WorkspaceBindingProvider, workspaceBinding } from '../../stores/WorkspaceBinding';
+import { useOptionalProjectState, useOptionalRootStore, useProjectUi } from '../../stores';
 import { InfoTab } from '../chats/InfoTab';
 import { SideChatsView } from '../sideChats/SideChatsView';
 import { sideChatsOf } from '../sideChats/sideChatsStore';
+import { ActivePlaceProvider } from './ActivePlaceProvider';
 import { useCloseTarget } from './closeTarget';
 import { SIDE_PANEL_TAB_LABELS } from './commands';
 import { panelPlace, placeKey } from './currentPlace';
@@ -46,64 +39,9 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
     const root = useOptionalRootStore();
     const spaceProject = useOptionalProjectState();
     const ui = useProjectUi();
-    const { binding, requestedUnavailableDaemonId, activeProject } = root
+    const { binding, activeProject } = root
         ? panelPlaceTarget(root, spaceProject, ui)
-        : { binding: undefined, requestedUnavailableDaemonId: undefined, activeProject: spaceProject };
-    const activeTransport =
-        binding?.transport ??
-        (requestedUnavailableDaemonId && root ? root.daemons.transportOf(requestedUnavailableDaemonId) : undefined);
-    const withPlace = (content: ReactNode) => {
-        if (requestedUnavailableDaemonId) {
-            const entry = root?.daemons.entryOf(requestedUnavailableDaemonId);
-            const connecting = entry?.status === 'connecting';
-            const title = connecting
-                ? m.desktop_side_panel_connecting({
-                      machine: root?.daemonLabel(requestedUnavailableDaemonId) ?? m.desktop_side_panel_this_machine(),
-                  })
-                : entry?.status === 'revoked'
-                  ? m.desktop_conversation_workspace_access_was_revoked()
-                  : m.desktop_conversation_this_remote_machine_is_offline();
-            const description = !connecting && entry?.error && entry.error !== title ? entry.error : undefined;
-            return (
-                <PanelEmptyState
-                    title={title}
-                    description={description}
-                    action={
-                        !connecting ? (
-                            <Button
-                                variant="bordered"
-                                onPress={() => {
-                                    void root?.retryEnrolledDaemon(requestedUnavailableDaemonId, spaceProject?.id);
-                                }}
-                            >
-                                {m.desktop_retry()}
-                            </Button>
-                        ) : undefined
-                    }
-                />
-            );
-        }
-        if (!activeProject) return content;
-        return (
-            <ProjectUiProvider value={ui}>
-                <ProjectProvider value={activeProject}>
-                    {root && spaceProject ? (
-                        <WorkspaceBindingProvider
-                            value={workspaceBinding(root, spaceProject.id, binding, requestedUnavailableDaemonId)}
-                        >
-                            {activeTransport ? (
-                                <PlaceTransportProvider value={activeTransport}>{content}</PlaceTransportProvider>
-                            ) : (
-                                content
-                            )}
-                        </WorkspaceBindingProvider>
-                    ) : (
-                        content
-                    )}
-                </ProjectProvider>
-            </ProjectUiProvider>
-        );
-    };
+        : { binding: undefined, activeProject: spaceProject };
     const { tab: chosen, noHalf, setSize } = useSidePanel();
     const panelRef = useRef<HTMLElement>(null);
 
@@ -153,33 +91,39 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
             )}
             <section className={styles.plate} data-tab={chosen} aria-label={SIDE_PANEL_TAB_LABELS[chosen]}>
                 <div className={styles.content}>
-                    {chosen === 'info' &&
-                        withPlace(<InfoTab key={JSON.stringify([binding?.daemonId, activeProject?.id])} />)}
-                    {(chosen === 'files' || chosen === 'docs') &&
-                        withPlace(
+                    {chosen === 'info' && (
+                        <ActivePlaceProvider showUnavailable>
+                            <InfoTab key={JSON.stringify([binding?.daemonId, activeProject?.id])} />
+                        </ActivePlaceProvider>
+                    )}
+                    {(chosen === 'files' || chosen === 'docs') && (
+                        <ActivePlaceProvider showUnavailable>
                             <Suspense fallback={<PanelLoadingState />}>
                                 <FilesTab variant={chosen} />
                             </Suspense>
-                        )}
-                    {chosen === 'terminal' &&
-                        withPlace(
+                        </ActivePlaceProvider>
+                    )}
+                    {chosen === 'terminal' && (
+                        <ActivePlaceProvider showUnavailable>
                             <Suspense fallback={<PanelLoadingState />}>
                                 <TerminalTab />
                             </Suspense>
-                        )}
+                        </ActivePlaceProvider>
+                    )}
                     {chosen === 'tasks' && (
                         <Suspense fallback={<PanelLoadingState />}>
                             <TasksTab inPanel />
                         </Suspense>
                     )}
-                    {chosen === 'changes' &&
-                        withPlace(
+                    {chosen === 'changes' && (
+                        <ActivePlaceProvider showUnavailable>
                             <Suspense fallback={<PanelLoadingState />}>
                                 <ChangesTab />
                             </Suspense>
-                        )}
-                    {chosen === 'browser' &&
-                        withPlace(
+                        </ActivePlaceProvider>
+                    )}
+                    {chosen === 'browser' && (
+                        <ActivePlaceProvider showUnavailable>
                             <Suspense fallback={<PanelLoadingState />}>
                                 {!binding ? (
                                     <PanelEmptyState label={m.desktop_connections_couldn_t_open_a_browser_tab()} />
@@ -197,9 +141,10 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
                                     />
                                 )}
                             </Suspense>
-                        )}
-                    {chosen === 'sideChats' &&
-                        withPlace(
+                        </ActivePlaceProvider>
+                    )}
+                    {chosen === 'sideChats' && (
+                        <ActivePlaceProvider showUnavailable>
                             <SideChatsView
                                 docked
                                 onDock={() => {
@@ -210,7 +155,8 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
                                 }}
                                 onClose={() => ui.closeSidePanel()}
                             />
-                        )}
+                        </ActivePlaceProvider>
+                    )}
                 </div>
             </section>
         </aside>
