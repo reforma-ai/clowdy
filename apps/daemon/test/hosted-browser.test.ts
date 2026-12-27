@@ -19,6 +19,35 @@ function post(body: HostedBrowserRequest): RequestInit {
     return { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) };
 }
 
+test.skipIf(process.platform !== 'linux')('explains the Chromium refusal to start as root', async () => {
+    const executable = join(tempDir(), 'browser');
+    await writeFile(
+        executable,
+        `#!/bin/sh
+printf '%s' 'Running as root ' >&2
+printf '%s\\n' 'without --no-sandbox is not supported' >&2
+exit 1
+`,
+        { mode: 0o700 }
+    );
+    const browser = new HostedBrowser(executable);
+    try {
+        await expect(
+            browser.request(
+                LOCAL_OWNER_ACTOR,
+                'fixture',
+                { action: 'open', sessionId: randomUUID(), url: 'http://localhost/' },
+                new AbortController().signal
+            )
+        ).rejects.toMatchObject({
+            code: 'unavailable',
+            details: { reason: 'browser_running_as_root' },
+        });
+    } finally {
+        await browser.stop();
+    }
+});
+
 test('the hosted browser rejects a collaborator with access to the project', async () => {
     const h = await startHarness();
     try {

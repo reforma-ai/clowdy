@@ -303,7 +303,7 @@ it('installs a missing browser once the user asks and then opens the same addres
     await enter('localhost:5173/shop');
     expect(device.install).not.toHaveBeenCalled();
 
-    const install = button(m.desktop_connections_hosted_browser_install())!;
+    const install = button(m.desktop_connections_hosted_browser_install_action())!;
     await act(async () => {
         install.click();
         install.click();
@@ -323,7 +323,7 @@ it('keeps the reason of a failed installation and starts another one on request'
     const { device, transport } = deviceWithout({ installed: false, canInstall: true });
     draw(transport, 'device-a');
     await enter('localhost:5173');
-    await press(m.desktop_connections_hosted_browser_install());
+    await press(m.desktop_connections_hosted_browser_install_action());
     device.setup = {
         installed: false,
         canInstall: true,
@@ -346,7 +346,7 @@ it('follows an installation that is already running instead of starting another'
     });
     draw(transport, 'device-a');
     await enter('localhost:5173');
-    expect(button(m.desktop_connections_hosted_browser_install())).toBeUndefined();
+    expect(button(m.desktop_connections_hosted_browser_install_action())).toBeUndefined();
 
     device.setup = { installed: true, canInstall: true };
     await wait(2000);
@@ -371,7 +371,7 @@ it('offers no installation where the device has no installer', async () => {
     const { transport } = deviceWithout({ installed: false, canInstall: false });
     draw(transport, 'device-a');
     await enter('localhost:5173');
-    expect(button(m.desktop_connections_hosted_browser_install())).toBeUndefined();
+    expect(button(m.desktop_connections_hosted_browser_install_action())).toBeUndefined();
     expect(button(m.desktop_try_again())).toBeDefined();
 });
 
@@ -380,7 +380,7 @@ it('reports a refused installation and lets the user ask again', async () => {
     device.install.mockRejectedValueOnce(new TransportError('Only the owner can install', 403));
     draw(transport, 'device-a');
     await enter('localhost:5173');
-    await press(m.desktop_connections_hosted_browser_install());
+    await press(m.desktop_connections_hosted_browser_install_action());
     await wait(1000);
     expect(container.textContent).toContain('Only the owner can install');
     expect(document.querySelector('[role="dialog"]')).toBeNull();
@@ -408,7 +408,7 @@ it('ignores an installation that ends after switching to another device', async 
     const second = deviceWithout({ installed: false, canInstall: true });
     draw(first.transport, 'device-a');
     await enter('localhost:5173');
-    await press(m.desktop_connections_hosted_browser_install());
+    await press(m.desktop_connections_hosted_browser_install_action());
 
     draw(second.transport, 'device-a');
     await act(async () => finishInstall({ installed: true, canInstall: true }));
@@ -423,7 +423,7 @@ it('keeps an address the user is typing when the installed browser opens the pag
     const { device, transport } = deviceWithout({ installed: false, canInstall: true });
     draw(transport, 'device-a');
     await enter('localhost:5173');
-    await press(m.desktop_connections_hosted_browser_install());
+    await press(m.desktop_connections_hosted_browser_install_action());
     const input = container.querySelector('input')!;
     await act(async () => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'localhost:9');
@@ -455,7 +455,7 @@ it('shows the terminal of the installation from the device of the page', async (
     });
     draw(overrideTransport(transport, { openTerminal }), 'device-a');
     await enter('localhost:5173');
-    await press(m.desktop_connections_hosted_browser_install());
+    await press(m.desktop_connections_hosted_browser_install_action());
     await wait(1000);
     expect(openTerminal.mock.calls.map(([id]) => id)).toEqual(['trm_install']);
 });

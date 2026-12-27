@@ -4,6 +4,7 @@ import { Button } from '@clowdy/components/Button';
 import { PanelEmptyState, PanelLoadingState } from '@clowdy/components/Panel';
 import * as m from '@clowdy/i18n/messages';
 import { AttentionCircle } from '@clowdy/icons/14';
+import { BrowserChrome } from '@clowdy/icons/assets';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
@@ -156,7 +157,7 @@ export function HostedBrowserSetup({ transport, opensByItself, onInstalled, onRe
     } else if (setup?.canInstall) {
         description = m.desktop_connections_hosted_browser_missing_description();
         action = {
-            label: problem ? m.desktop_try_again() : m.desktop_connections_hosted_browser_install(),
+            label: problem ? m.desktop_try_again() : m.desktop_connections_hosted_browser_install_action(),
             onPress: () => void start(),
         };
     } else if (setup) {
@@ -166,6 +167,7 @@ export function HostedBrowserSetup({ transport, opensByItself, onInstalled, onRe
     return (
         <div className={styles.root} role="status">
             <PanelEmptyState
+                icon={setup && !running && !setup.installed ? <BrowserChrome size={36} aria-hidden /> : undefined}
                 title={title}
                 description={description}
                 action={
