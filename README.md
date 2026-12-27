@@ -143,7 +143,7 @@ Fetch, pull, push and publish with visible ahead/behind counts and progress. Rev
 
 Sync can recommend a pull or merge request for a protected comparison branch and a local merge preview for an unprotected branch. Merge into also offers request generation against the published branch selected in the dialog (awaiting integration).
 
-Use native Git and the GitHub CLI (`gh`) with your existing account, or opt into GitHub App access for selected repositories. App-scoped access applies to integrated GitHub operations, not existing agent-shell credentials. Use the GitLab CLI (`glab`) to sign in to GitLab.com or self-managed hosts, see merge request status and history, create merge requests and publish repositories. Merge requests can also be opened in the browser. Clowdy discovers existing authenticated `glab` hosts, and you can also register a host manually.
+Use native Git and the GitHub CLI (`gh`) with your existing account, or opt into GitHub App access for selected repositories. App-scoped access applies to integrated GitHub operations, not existing agent-shell credentials. Use the GitLab CLI (`glab`) to sign in to GitLab.com or self-managed hosts, see merge request status and history, create merge requests and publish repositories. Merge requests can also be opened in the browser. Clowdy discovers existing authenticated `glab` hosts, and you can also register a host manually. For Bitbucket, Codeberg, Azure DevOps and other Git servers, Clowdy shows or creates the device's SSH key for you to add to your account; pull requests on those three sites open in the browser.
 
 ![Demo of switching between the main checkout and a feature worktree, reviewing a diff and opening Git actions](./assets/readme-worktrees.gif)
 

@@ -2,6 +2,11 @@
 
 Major product additions by date, newest first. Dates describe implementation milestones rather than desktop shell releases. Features awaiting integration are marked accordingly. Preview features may have platform or deployment limitations; availability in the latest installer can differ. Routine fixes, styling changes and internal refactors are omitted.
 
+## 2026-12-27
+
+- Use private repositories on Bitbucket, Codeberg, Azure DevOps or your own Git server without a terminal: Clowdy shows the SSH key of the computer or device, or creates one, to add to your account there. It appears when a clone needs access and in Settings → Source Control. **Create PR on Bitbucket**, Codeberg or Azure DevOps pushes the branch and opens the site's own form (awaiting integration).
+- Device lists show the logo of each device's system, such as macOS, Windows or Ubuntu, as Cloud & Devices does (awaiting integration).
+
 ## 2026-12-26
 
 - Follow an agent's checklist in the Info panel above Tasks and Agents, or as a progress pill around chat and activity status dots with a step-list card on hover; configure message-box and chat-list visibility in Settings → Chat and the Space Display menu (awaiting integration).
