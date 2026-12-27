@@ -101,3 +101,10 @@ Landed: `6b1f7aea1`, `eabd41e02`, `066fb859c`, `1b8a48fa4`, `464d8e09c`, `8adc17
 ### Stage 7 — Integrated check (`CLO-991`)
 
 **Depends on** all others. Independent review, screenshots of the changed views, full test suite, typecheck and lint, pull request.
+
+- [x] Independent reviews, and a second pass over the fixes of start and reconnect.
+- [x] Screenshots of the changed views on fixtures.
+- [x] Full suites, typecheck, lint and builds. Four browser tests of the daemon fail on `next` as well.
+- [ ] Try it on a real second device and a real older version.
+
+Landed: `6efe4b8a8`, `287ee5bee`, `c5d362a25`.
