@@ -266,9 +266,9 @@ export function accountLine(agent: AgentInfo): AccountLine {
 }
 
 /** A sign-in the daemon is still running. */
-export function isSignInRunning(
-    session: AgentSignInSession | undefined
-): session is AgentSignInSession & { step: 'starting' | 'waiting' } {
+export function isSignInRunning<S extends Pick<AgentSignInSession, 'step'>>(
+    session: S | undefined
+): session is S & { step: 'starting' | 'waiting' } {
     return session?.step === 'starting' || session?.step === 'waiting';
 }
 

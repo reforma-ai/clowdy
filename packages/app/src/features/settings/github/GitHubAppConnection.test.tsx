@@ -48,6 +48,26 @@ it('authorizes without gh, shows the device code and cancels without completing 
     expect((await base.getGitHubAppStatus()).connected).toBe(false);
 });
 
+it('shows the authorization as the sign-in step of its settings row and copies the code with the page', async () => {
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+    const base = new FixtureTransport({ gitWrites: { github: 'not_signed_in' }, gitHub: { signin: 'running' } });
+    await render(base, true);
+    await press('Connect GitHub App');
+    expect(container.children).toHaveLength(1);
+    expect(container.textContent).toContain('Waiting for sign-in');
+    expect(container.textContent).toContain('Enter this code on GitHub');
+    expect(container.textContent).not.toContain('Not connected');
+
+    const open = container.querySelector('a')!;
+    expect(open.textContent).toBe('Open GitHub');
+    open.addEventListener('click', event => event.preventDefault());
+    await act(async () => open.click());
+    expect(writeText).toHaveBeenCalledWith('ABCD-1234');
+
+    await press('Cancel authorization');
+    expect(container.textContent).toContain('Not connected');
+});
+
 it('keeps the settings row while checking rather than adding a loading block', async () => {
     const base = new FixtureTransport();
     const connected = await base.getGitHubAppStatus();

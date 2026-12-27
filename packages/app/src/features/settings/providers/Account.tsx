@@ -119,7 +119,7 @@ function PasteCodeStatus({
 }
 
 /** The sign-in that runs, at the end of a card's first row in place of its Sign in button. Nothing when none runs. */
-export function SignInStatus({ session }: { session: AgentSignInSession | undefined }) {
+export function SignInStatus({ session }: { session: Pick<AgentSignInSession, 'step'> | undefined }) {
     if (!isSignInRunning(session)) return null;
 
     return (
@@ -135,28 +135,32 @@ export function SignInStatus({ session }: { session: AgentSignInSession | undefi
 }
 
 export interface SignInPlateProps {
-    session: AgentSignInSession & { step: 'starting' | 'waiting' };
+    session: Pick<AgentSignInSession, 'url' | 'code' | 'pasteCode'> & { step: 'starting' | 'waiting' };
     /** The name of the site the sign-in opens (`GitHub`), for its text and button. Absent: they say "page". */
     site?: string;
     /** The box for a code the person pastes back, when the sign-in waits for one (`session.pasteCode`). */
     paste?: ReactNode;
     /** Status shown full-width below the main row (for example after a pasted code was sent). */
     footer?: ReactNode;
+    /** The line above, which parts it from the card's first row. Off where it stands on its own. */
+    divided?: boolean;
+    /** A button after the page's one (Cancel), where no row above has a place for it. */
+    action?: ReactNode;
     className?: string;
 }
 
 /**
  * What a sign-in the daemon runs waits for, under a line below the card's first row: what to do and what happens then, and at the end the one-time code to copy or the box for a code to
- * paste back, with the button that opens the page (`https:` only, another kind of link is copied). Nothing before the program has said what to do: `SignInStatus` says that it starts.
- * A provider's card, the GitHub card and a GitLab host draw the same one.
+ * paste back, with the button that copies the code and opens the page (`https:` only, another kind of link is copied). Nothing before the program has said what to do: `SignInStatus` says that it starts.
+ * A provider's card, the GitHub card, the GitHub App and a GitLab host draw the same one.
  */
-export function SignInPlate({ session, site, paste, footer, className }: SignInPlateProps) {
+export function SignInPlate({ session, site, paste, footer, divided = true, action, className }: SignInPlateProps) {
     const { url, code, pasteCode } = session;
 
     if (session.step === 'starting') return null;
 
     return (
-        <div className={cn(styles.panel, className)}>
+        <div className={cn(styles.panel, divided && styles.divided, className)}>
             <div className={styles.panelText} role="status">
                 <Text variant="sm" weight="medium">
                     {!code
@@ -191,6 +195,9 @@ export function SignInPlate({ session, site, paste, footer, className }: SignInP
                             href={url}
                             target="_blank"
                             rel="noreferrer"
+                            onPress={() => {
+                                if (code) copyWithFeedback(code, () => {});
+                            }}
                         >
                             {site ? m.desktop_open_name({ name: site }) : m.desktop_settings_account_open_page()}
                             <ArrowUpRight aria-hidden />
@@ -199,6 +206,7 @@ export function SignInPlate({ session, site, paste, footer, className }: SignInP
                         <CopyLinkButton url={url} />
                     ))}
                 {paste}
+                {action}
             </div>
             {footer && <div className={styles.panelFooter}>{footer}</div>}
         </div>
