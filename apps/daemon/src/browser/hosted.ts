@@ -1,7 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import {
     HOSTED_BROWSER_AUTO_SIZE,
@@ -11,6 +9,7 @@ import {
 import { CLEAR_EMULATION, emulationCommands } from '@clowdy/protocol/browserEmulation';
 
 import { CommandError, conflict, unavailable } from '../errors';
+import { prepareBrowserLaunch } from './launch-profile';
 
 import type { HostedBrowserReply, HostedBrowserRequest } from '@clowdy/protocol';
 import type { BrowserViewport } from '@clowdy/protocol/browserDevices';
@@ -49,7 +48,7 @@ class DebugPipe {
 
     constructor(
         private readonly child: ChildProcess,
-        private readonly profile: string,
+        private readonly disposeProfile: () => Promise<void>,
         private readonly signal: AbortSignal,
         private readonly onClose: () => void
     ) {
@@ -118,7 +117,7 @@ class DebugPipe {
             const stderrDeadline = setTimeout(() => this.child.stderr?.destroy(), STDERR_DRAIN_MS).unref();
             try {
                 await this.#exited;
-                await rm(this.profile, { recursive: true, force: true });
+                await this.disposeProfile();
             } finally {
                 clearTimeout(stderrDeadline);
                 this.onClose();
@@ -324,15 +323,21 @@ class HostedTab {
     }
 }
 
-async function launch(executable: string, signal: AbortSignal, onClose: () => void): Promise<HostedTab> {
-    const profile = await mkdtemp(join(tmpdir(), 'clowdy-browser-'));
+async function launch(
+    executable: string,
+    useSystemUser: boolean,
+    signal: AbortSignal,
+    onClose: () => void
+): Promise<HostedTab> {
+    const { program, prefix, profile, dispose } = await prepareBrowserLaunch(executable, useSystemUser, signal);
     let pipe: DebugPipe | undefined;
     let rootRefused = false;
     try {
         signal.throwIfAborted();
         const child = spawn(
-            executable,
+            program,
             [
+                ...prefix,
                 '--headless',
                 '--remote-debugging-pipe',
                 `--user-data-dir=${profile}`,
@@ -356,7 +361,7 @@ async function launch(executable: string, signal: AbortSignal, onClose: () => vo
             rootRefused = output.includes(CHROMIUM_ROOT_REFUSAL);
             stderrTail = output.slice(1 - CHROMIUM_ROOT_REFUSAL.length);
         });
-        pipe = new DebugPipe(child, profile, signal, onClose);
+        pipe = new DebugPipe(child, dispose, signal, onClose);
         const { targetInfos } = (await pipe.send('Target.getTargets')) as {
             targetInfos?: { targetId: string; type: string; url: string }[];
         };
@@ -372,7 +377,7 @@ async function launch(executable: string, signal: AbortSignal, onClose: () => vo
         return tab;
     } catch {
         if (pipe) await pipe.close();
-        else await rm(profile, { recursive: true, force: true });
+        else await dispose();
         if (rootRefused) {
             throw unavailable('Run the Clowdy daemon as a non-root user to open Chromium', {
                 reason: 'browser_running_as_root',
@@ -394,7 +399,10 @@ export class HostedBrowser {
     readonly #retiring = new Set<Promise<void>>();
     #stopped = false;
 
-    constructor(private readonly executable?: string | ((signal: AbortSignal) => Promise<string | undefined>)) {}
+    constructor(
+        private readonly executable?: string | ((signal: AbortSignal) => Promise<string | undefined>),
+        private readonly options: { useSystemUser?: boolean } = {}
+    ) {}
 
     async request(
         actor: ActorContext,
@@ -442,7 +450,7 @@ export class HostedBrowser {
                             reason: HOSTED_BROWSER_NOT_INSTALLED,
                         });
                     }
-                    return launch(executable, lifetime.signal, () => {
+                    return launch(executable, this.options.useSystemUser === true, lifetime.signal, () => {
                         if (this.#sessions.get(key) !== fresh) return;
                         this.#sessions.delete(key);
                         clearTimeout(fresh.idle);
