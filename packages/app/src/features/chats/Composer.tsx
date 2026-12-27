@@ -9,7 +9,7 @@ import {
 } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Clip, CollapseAll, ExpandAll } from '@clowdy/icons/14';
+import { Clip, CollapseAll, ExpandAll, SignIn } from '@clowdy/icons/14';
 import {
     chatModeForAutopilotLevel,
     rebindNewChatDraftKey,
@@ -661,6 +661,7 @@ export function Composer({
     const boundChatId = closed?.chatId;
     const sendInNewChat = Boolean(closed && !boundChatId);
     const openingBoundChat = Boolean(boundChatId && start?.onOpenBoundChat && !unresolved);
+    const showProviderSetup = setupOnSend && !openingBoundChat && !running;
     const draftIdOnDevice = nativeDraftId(key);
     const annotationOwner =
         !editMode &&
@@ -2011,16 +2012,6 @@ export function Composer({
                                                     <ContextRing chat={chat} run={run} />
                                                 )}
 
-                                                {providerSetupLabel && (
-                                                    <Button
-                                                        variant="bordered"
-                                                        size="sm"
-                                                        truncate
-                                                        onPress={openProviderSettings}
-                                                    >
-                                                        {providerSetupLabel}
-                                                    </Button>
-                                                )}
                                                 {!model.noProvider && (
                                                     <ModelPicker
                                                         allowFast
@@ -2037,50 +2028,63 @@ export function Composer({
 
                                         <DictationButton target={dictationTarget} isDisabled={draftLocked} />
 
-                                        <ComposerSendSlot
-                                            docBox={docBox}
-                                            docKey={key}
-                                            pageDoc={start?.draftDoc}
-                                            hasOther={hasOther}
-                                            showLabel={openingBoundChat || (sendInNewChat && !unresolved)}
-                                            blockedHint={blocked}
-                                            tooltipHint={retryNote}
-                                            inFlight={inFlight}
-                                            label={
-                                                editMode
-                                                    ? m.desktop_conversation_submit_edit()
-                                                    : openingBoundChat
-                                                      ? m.desktop_open_chat()
-                                                      : unresolved
-                                                        ? m.desktop_try_again()
-                                                        : sendInNewChat
-                                                          ? m.desktop_conversation_send_in_new_chat()
-                                                          : undefined
-                                            }
-                                            isPending={editMode?.isPending || inFlight || checking}
-                                            running={running && !editMode}
-                                            waits={busy && !editMode && !model.handoff ? busyEnter.mode : undefined}
-                                            isStopping={isStopping}
-                                            onSend={() => {
-                                                if (boundChatId && openingBoundChat) {
-                                                    if (daemonId) root.rememberChatDaemon?.(boundChatId, daemonId);
-                                                    start?.onOpenBoundChat?.(boundChatId);
-                                                    return;
+                                        {showProviderSetup ? (
+                                            <Button
+                                                variant="filled"
+                                                color="contrast"
+                                                size="sm"
+                                                truncate
+                                                onPress={openProviderSettings}
+                                            >
+                                                {!model.noProvider && <SignIn />}
+                                                <span className="truncate">{providerSetupLabel}</span>
+                                            </Button>
+                                        ) : (
+                                            <ComposerSendSlot
+                                                docBox={docBox}
+                                                docKey={key}
+                                                pageDoc={start?.draftDoc}
+                                                hasOther={hasOther}
+                                                showLabel={openingBoundChat || (sendInNewChat && !unresolved)}
+                                                blockedHint={blocked}
+                                                tooltipHint={retryNote}
+                                                inFlight={inFlight}
+                                                label={
+                                                    editMode
+                                                        ? m.desktop_conversation_submit_edit()
+                                                        : openingBoundChat
+                                                          ? m.desktop_open_chat()
+                                                          : unresolved
+                                                            ? m.desktop_try_again()
+                                                            : sendInNewChat
+                                                              ? m.desktop_conversation_send_in_new_chat()
+                                                              : undefined
                                                 }
-                                                const words = currentDoc();
+                                                isPending={editMode?.isPending || inFlight || checking}
+                                                running={running && !editMode}
+                                                waits={busy && !editMode && !model.handoff ? busyEnter.mode : undefined}
+                                                isStopping={isStopping}
+                                                onSend={() => {
+                                                    if (boundChatId && openingBoundChat) {
+                                                        if (daemonId) root.rememberChatDaemon?.(boundChatId, daemonId);
+                                                        start?.onOpenBoundChat?.(boundChatId);
+                                                        return;
+                                                    }
+                                                    const words = currentDoc();
 
-                                                if (editMode) {
-                                                    submitEdit(words);
+                                                    if (editMode) {
+                                                        submitEdit(words);
 
-                                                    return;
-                                                }
+                                                        return;
+                                                    }
 
-                                                void send(words, false, true);
-                                                // A sent message gives focus back to the field; provider setup takes it into Settings.
-                                                if (!setupOnSend) field.current?.focus();
-                                            }}
-                                            onStop={() => void stop()}
-                                        />
+                                                    void send(words, false, true);
+                                                    // A sent message gives focus back to the field; provider setup takes it into Settings.
+                                                    if (!setupOnSend) field.current?.focus();
+                                                }}
+                                                onStop={() => void stop()}
+                                            />
+                                        )}
                                     </div>
                                 </div>
                             </>
