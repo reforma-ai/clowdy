@@ -1256,6 +1256,134 @@ test('resumes a shared Space transfer after a quota failure without charging a s
     });
 });
 
+// Break: let an import into an own Space write into tasks, labels or comments of a Space the caller cannot open.
+test('an import touches only what it brings, never the tasks of another Space', async () => {
+    const { call, alice, eve, space, evesSpace, machine, raw } = await fixture();
+    const team = `spaces/${space.id}`;
+    const create = async (path: string, body: unknown) => {
+        const made = await call(alice.token, 'POST', `${team}/${path}`, body);
+        expect(made.status).toBe(200);
+        return made.body;
+    };
+    const task = await create('tasks', { title: 'Private task', labels: ['Private label'] });
+    const label = { id: task.labelIds[0] as string };
+    const comment = await create(`tasks/${task.id}/comments`, { body: 'Private note' });
+    const before = (await call(alice.token, 'GET', `${team}/tasks/${task.id}`)).body;
+    const item = {
+        number: 1,
+        description: '',
+        statusId: 'sts_own',
+        createdAt: 1,
+        updatedAt: 1,
+        labelIds: [label.id],
+        dependsOn: [task.id],
+        parentId: task.id,
+    };
+    const payload = (id: string, commentId: string) => ({
+        prefix: 'OWN',
+        nextNumber: 2,
+        statuses: [{ id: 'sts_own', name: 'Todo', category: 'todo', position: 0 }],
+        labels: [{ id: label.id, name: 'Own label', color: '#eb5757' }],
+        tasks: [{ ...item, id, title: 'Own task' }],
+        comments: [
+            { id: `${commentId}_foreign`, taskId: task.id, body: 'Injected', createdAt: 1 },
+            { id: commentId, taskId: id, body: 'Own note', createdAt: 1, editedAt: 2 },
+        ],
+        locations: [{ id: `loc_${id}`, taskId: id, machineId: machine.machine.id, chatId: 'chat', path: '/work' }],
+        localChats: [{ taskId: id, machineId: machine.machine.id, localChatId: 'chat', createdAt: 1, updatedAt: 1 }],
+    });
+    const token = eve.credential.token;
+    const own = `spaces/${evesSpace.id}`;
+    const badStatus = payload('tsk_bad', 'tcm_bad');
+    badStatus.tasks[0]!.statusId = (await call(alice.token, 'GET', `${team}/tasks`)).body.statuses[0].id;
+    expect(await call(token, 'POST', `${own}/import`, badStatus)).toMatchObject({
+        status: 400,
+        body: { message: 'An imported task names an unknown status' },
+    });
+    expect((await call(token, 'POST', `${own}/import`, payload('tsk_own', 'tcm_own'))).body).toEqual({
+        imported: 1,
+        skipped: false,
+    });
+    // The merge names a comment of the other Space as its own.
+    expect(
+        (await call(token, 'POST', `${own}/import`, { ...payload('tsk_merged', comment.id), mode: 'merge' })).body
+    ).toMatchObject({ imported: 1, merged: true });
+    for (const id of ['tsk_own', 'tsk_merged']) {
+        const { body } = await call(token, 'GET', `${own}/tasks/${id}`);
+        expect(body.task.parentId ?? null).toBeNull();
+        expect(body.task.dependsOn).toEqual([]);
+        expect(body.task.labelIds).toHaveLength(1);
+        expect(body.task.labelIds).not.toContain(label.id);
+    }
+    expect((await call(token, 'GET', `${own}/tasks/tsk_own`)).body.comments).toMatchObject([
+        { id: 'tcm_own', body: 'Own note', editedAt: 2 },
+    ]);
+    expect((await call(alice.token, 'GET', `${team}/tasks/${task.id}`)).body).toEqual(before);
+    // The machine is Alice's: Eve's tasks get no place of work on it.
+    for (const table of ['task_locations', 'task_local_chats'])
+        expect(raw.query(`SELECT count(*) AS n FROM ${table}`).get()).toEqual({ n: 0 });
+});
+
+// Break: store parents or dependencies in a cycle, or walk up a stored cycle without an end.
+test('an import keeps the task graph free of cycles and too deep trees, and a stored cycle ends a parent change', async () => {
+    const { call, eve, evesSpace, raw } = await fixture();
+    const own = `spaces/${evesSpace.id}`;
+    const token = eve.credential.token;
+    const item = (id: string, number: number, parentId?: string, dependsOn: string[] = []) => ({
+        id,
+        number,
+        title: id,
+        description: '',
+        statusId: 'sts_own',
+        createdAt: 1,
+        updatedAt: 1,
+        labelIds: [],
+        dependsOn,
+        ...(parentId && { parentId }),
+    });
+    const load = (prefix: string, first: number) => ({
+        mode: 'merge',
+        prefix: 'OWN',
+        nextNumber: first,
+        statuses: [{ id: 'sts_own', name: 'Todo', category: 'todo', position: 0 }],
+        tasks: [
+            item(`${prefix}a`, first, `${prefix}b`, [`${prefix}b`]),
+            item(`${prefix}b`, first + 1, `${prefix}a`, [`${prefix}a`, `${prefix}c`]),
+            item(`${prefix}c`, first + 2, `${prefix}c`, [`${prefix}c`]),
+            ...Array.from({ length: 10 }, (_, i) =>
+                item(`${prefix}deep${i}`, first + 3 + i, i === 0 ? undefined : `${prefix}deep${i - 1}`)
+            ),
+        ],
+    });
+    const parentOf = async (id: string) => (await call(token, 'GET', `${own}/tasks/${id}`)).body.task.parentId ?? null;
+    // The first import finds an empty Space, the second one merges.
+    for (const [prefix, first] of [
+        ['one_', 1],
+        ['two_', 50],
+    ] as const) {
+        expect((await call(token, 'POST', `${own}/import`, load(prefix, first))).body.imported).toBe(13);
+        expect([await parentOf(`${prefix}a`), await parentOf(`${prefix}b`)].filter(Boolean)).toHaveLength(1);
+        expect(await parentOf(`${prefix}c`)).toBeNull();
+        expect(await parentOf(`${prefix}deep7`)).toBe(`${prefix}deep6`);
+        expect(await parentOf(`${prefix}deep8`)).toBeNull();
+        expect(await parentOf(`${prefix}deep9`)).toBe(`${prefix}deep8`);
+        const dependencies = raw
+            .query('SELECT taskId, dependsOnId FROM task_deps WHERE taskId LIKE ? ORDER BY taskId')
+            .all(`${prefix}%`);
+        expect(dependencies).toEqual([
+            { taskId: `${prefix}a`, dependsOnId: `${prefix}b` },
+            { taskId: `${prefix}b`, dependsOnId: `${prefix}c` },
+        ]);
+    }
+    // Rows an older import may have left behind.
+    raw.run("UPDATE tasks SET parentId='one_b' WHERE id='one_a'");
+    raw.run("UPDATE tasks SET parentId='one_a' WHERE id='one_b'");
+    expect((await call(token, 'PATCH', `${own}/tasks/one_c`, { parent: 'one_a' })).status).toBe(400);
+    expect((await call(token, 'PATCH', `${own}/tasks/one_a`, { parent: 'one_c' })).status).toBe(400);
+    expect((await call(token, 'PATCH', `${own}/tasks/one_a`, { parent: null })).status).toBe(200);
+    expect((await call(token, 'PATCH', `${own}/tasks/one_a`, { parent: 'one_c' })).status).toBe(200);
+});
+
 test('importSpace preserves prefix, numbering, custom statuses, comments, archive and stays idempotent', async () => {
     const { call, admin, alice, url } = await fixture();
     const freshSpace = (

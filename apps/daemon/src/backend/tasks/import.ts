@@ -2,6 +2,7 @@ import { queryAll, queryOne } from '../database';
 import { BackendError } from '../errors';
 import { eachAsync, invalid, newId, requireMember, text, withSpaceWrite } from './context';
 import { recordTaskEvents } from './events';
+import { importedDependencies, importedParents } from './importGraph';
 import { insertReference, parseReferences } from './references';
 
 import type { BackendActor, BackendPrincipal, BackendSpaceImport, BackendSpaceImportResult } from '@clowdy/protocol';
@@ -17,6 +18,60 @@ function importedEvents(tasks: BackendSpaceImport['tasks'], actor: BackendActor)
             ? [{ taskId: item.id, actor, kind: 'archived' as const, createdAt: item.archivedAt }]
             : []),
     ]);
+}
+
+/**
+ * Makes the imported labels in the Space and returns the Space's own label for an imported ID. An ID that names a label of
+ * another Space gets a new one here.
+ */
+async function importLabels(
+    tx: BackendTransaction,
+    spaceId: string,
+    labels: NonNullable<BackendSpaceImport['labels']>
+): Promise<(labelId: string) => string | undefined> {
+    const existingLabels = await queryAll<{ id: string; name: string }>(
+        tx,
+        'SELECT id, name FROM task_labels WHERE "spaceId"=$1',
+        [spaceId]
+    );
+    const labelById = new Set(existingLabels.map(l => l.id));
+    const labelByName = new Map(existingLabels.map(l => [l.name.trim().toLowerCase(), l.id] as const));
+    const labelMap = new Map<string, string>();
+    for (const label of labels) {
+        const normalizedName = label.name.trim().toLowerCase();
+        if (labelById.has(label.id)) {
+            labelMap.set(label.id, label.id);
+        } else {
+            const existingByName = labelByName.get(normalizedName);
+            if (existingByName) {
+                labelMap.set(label.id, existingByName);
+            } else {
+                const globalOwner = await queryOne<{ spaceId: string }>(
+                    tx,
+                    'SELECT "spaceId" FROM task_labels WHERE id=$1',
+                    [label.id]
+                );
+                const targetLabelId = globalOwner && globalOwner.spaceId !== spaceId ? newId('lbl') : label.id;
+                await tx.execute('INSERT INTO task_labels (id,"spaceId",name,color) VALUES ($1,$2,$3,$4)', [
+                    targetLabelId,
+                    spaceId,
+                    label.name,
+                    label.color,
+                ]);
+                labelById.add(targetLabelId);
+                labelByName.set(normalizedName, targetLabelId);
+                labelMap.set(label.id, targetLabelId);
+            }
+        }
+    }
+    return labelId => labelMap.get(labelId) ?? (labelById.has(labelId) ? labelId : undefined);
+}
+
+/** Whether a machine is the importer's own: a place of work is never attached to somebody else's machine. */
+function importerMachines(tx: BackendTransaction, principal: BackendPrincipal): (id: string) => Promise<boolean> {
+    const userId = principal.kind === 'client' ? principal.userId : null;
+    return async id =>
+        Boolean(await queryOne(tx, 'SELECT 1 FROM machines WHERE id=$1 AND "ownerUserId"=$2', [id, userId]));
 }
 
 async function mergeIntoExistingSpace(
@@ -44,49 +99,15 @@ async function mergeIntoExistingSpace(
             existingStatuses[0]!;
         statusMap.set(status.id, match.id);
     }
-    const existingLabels = await queryAll<{ id: string; name: string }>(
-        tx,
-        'SELECT id, name FROM task_labels WHERE "spaceId"=$1',
-        [spaceId]
-    );
-    const labelById = new Set(existingLabels.map(l => l.id));
-    const labelByName = new Map(existingLabels.map(l => [l.name.trim().toLowerCase(), l.id] as const));
-    const labelMap = new Map<string, string>();
-    for (const label of payload.labels ?? []) {
-        const normalizedName = label.name.trim().toLowerCase();
-        if (labelById.has(label.id)) {
-            labelMap.set(label.id, label.id);
-        } else {
-            const existingByName = labelByName.get(normalizedName);
-            if (existingByName) {
-                labelMap.set(label.id, existingByName);
-            } else {
-                const globalOwner = await queryOne<{ spaceId: string }>(
-                    tx,
-                    'SELECT "spaceId" FROM task_labels WHERE id=$1',
-                    [label.id]
-                );
-                const targetLabelId = globalOwner && globalOwner.spaceId !== spaceId ? newId('lbl') : label.id;
-                await tx.execute('INSERT INTO task_labels (id,"spaceId",name,color) VALUES ($1,$2,$3,$4)', [
-                    targetLabelId,
-                    spaceId,
-                    label.name,
-                    label.color,
-                ]);
-                labelById.add(targetLabelId);
-                labelByName.set(normalizedName, targetLabelId);
-                labelMap.set(label.id, targetLabelId);
-            }
-        }
-    }
+    const labelOf = await importLabels(tx, spaceId, payload.labels ?? []);
     const spaceRow = await queryOne<{ nextNumber: number }>(
         tx,
         'SELECT "nextNumber" FROM task_spaces WHERE "spaceId"=$1',
         [spaceId]
     );
-    const existingTaskRows = await queryAll<{ id: string; number: number }>(
+    const existingTaskRows = await queryAll<{ id: string; number: number; parentId: string | null }>(
         tx,
-        'SELECT id, number FROM tasks WHERE "spaceId"=$1',
+        'SELECT id, number, "parentId" FROM tasks WHERE "spaceId"=$1',
         [spaceId]
     );
     const existingTaskIds = new Set(existingTaskRows.map(row => row.id));
@@ -104,15 +125,11 @@ async function mergeIntoExistingSpace(
     const addedTaskIds = new Set(newTasks.map(item => item.id));
     const knownTaskIds = new Set([...existingTaskIds, ...addedTaskIds]);
     const actorJson = JSON.stringify(actor);
-    const pendingParents: { id: string; parentId: string }[] = [];
     for (const item of newTasks) {
         const assignedNumber = usedNumbers.has(item.number) ? nextNumber++ : item.number;
         usedNumbers.add(assignedNumber);
         if (assignedNumber >= nextNumber) nextNumber = assignedNumber + 1;
         const mappedStatusId = statusMap.get(item.statusId) ?? existingStatuses[0]!.id;
-        if (item.parentId && knownTaskIds.has(item.parentId)) {
-            pendingParents.push({ id: item.id, parentId: item.parentId });
-        }
         await tx.execute(
             'INSERT INTO tasks (id,"spaceId",number,title,description,"statusId","parentId","assigneeUserId","createdBy","createdAt","updatedAt","closedAt",revision,priority,estimate) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)',
             [
@@ -140,7 +157,7 @@ async function mergeIntoExistingSpace(
             ]);
         }
         await eachAsync(item.labelIds, async (labelId, position) => {
-            const mappedLabelId = labelMap.get(labelId) ?? (labelById.has(labelId) ? labelId : undefined);
+            const mappedLabelId = labelOf(labelId);
             if (!mappedLabelId) return;
             await tx.execute(
                 'INSERT INTO task_label_links ("taskId","labelId",position) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING',
@@ -153,34 +170,33 @@ async function mergeIntoExistingSpace(
     }
     // Imported history belongs to the importer, like the task and comment authors above.
     await recordTaskEvents(tx, importedEvents(newTasks, actor));
-    for (const { id: childId, parentId } of pendingParents) {
+    const existingParents = new Map(existingTaskRows.map(row => [row.id, row.parentId]));
+    for (const [childId, parentId] of importedParents(newTasks, existingParents)) {
         await tx.execute('UPDATE tasks SET "parentId"=$1 WHERE id=$2 AND "spaceId"=$3', [parentId, childId, spaceId]);
     }
-    for (const item of newTasks) {
-        for (const depId of item.dependsOn ?? []) {
-            if (!knownTaskIds.has(depId)) continue;
-            await tx.execute('INSERT INTO task_deps ("taskId","dependsOnId") VALUES ($1,$2) ON CONFLICT DO NOTHING', [
-                item.id,
-                depId,
-            ]);
-        }
+    for (const [taskId, dependsOnId] of importedDependencies(newTasks, knownTaskIds)) {
+        await tx.execute('INSERT INTO task_deps ("taskId","dependsOnId") VALUES ($1,$2) ON CONFLICT DO NOTHING', [
+            taskId,
+            dependsOnId,
+        ]);
     }
     for (const comment of payload.comments ?? []) {
         if (!addedTaskIds.has(comment.taskId)) continue;
-        await tx.execute(
+        const added = await tx.execute(
             'INSERT INTO task_comments (id,"taskId",author,body,"createdAt") VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING',
             [comment.id, comment.taskId, actorJson, comment.body, comment.createdAt]
         );
-        if (comment.editedAt !== undefined) {
+        // An ID that is taken names somebody else's comment: it gets no edit mark from here.
+        if (added && comment.editedAt !== undefined) {
             await tx.execute(
                 'INSERT INTO task_comment_edits ("commentId","editedAt") VALUES ($1,$2) ON CONFLICT DO NOTHING',
                 [comment.id, comment.editedAt]
             );
         }
     }
-    const machineExists = async (id: string) => Boolean(await queryOne(tx, 'SELECT 1 FROM machines WHERE id=$1', [id]));
+    const ownMachine = importerMachines(tx, principal);
     for (const loc of payload.locations ?? []) {
-        if (!knownTaskIds.has(loc.taskId) || !(await machineExists(loc.machineId))) continue;
+        if (!knownTaskIds.has(loc.taskId) || !(await ownMachine(loc.machineId))) continue;
         await tx.execute(
             'INSERT INTO task_locations (id,"taskId","machineId","chatId","runId",path,"prUrl") VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING',
             [loc.id, loc.taskId, loc.machineId, loc.chatId, loc.runId ?? null, loc.path, loc.prUrl ?? null]
@@ -188,7 +204,7 @@ async function mergeIntoExistingSpace(
     }
     if (principal.kind === 'client') {
         for (const lc of payload.localChats ?? []) {
-            if (!knownTaskIds.has(lc.taskId) || !(await machineExists(lc.machineId))) continue;
+            if (!knownTaskIds.has(lc.taskId) || !(await ownMachine(lc.machineId))) continue;
             await tx.execute(
                 'INSERT INTO task_local_chats ("taskId","spaceId","machineId","ownerUserId","localChatId","runStatus","createdAt","updatedAt") VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING',
                 [lc.taskId, spaceId, lc.machineId, principal.userId, lc.localChatId, null, lc.createdAt, lc.updatedAt]
@@ -239,21 +255,14 @@ async function importIntoEmptySpace(
             status.position,
         ]);
     }
-    for (const label of payload.labels ?? []) {
-        await tx.execute(
-            'INSERT INTO task_labels (id,"spaceId",name,color) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING',
-            [label.id, spaceId, label.name, label.color]
-        );
-    }
+    const labelOf = await importLabels(tx, spaceId, payload.labels ?? []);
     const tasks = payload.tasks ?? [];
+    // Everything below may name only what this import brings: an ID from outside could be a task of another Space.
+    const taskIds = new Set(tasks.map(item => item.id));
+    const statusIds = new Set(payload.statuses.map(status => status.id));
+    if (tasks.some(item => !statusIds.has(item.statusId))) throw invalid('An imported task names an unknown status');
     const actorJson = JSON.stringify(actor);
-    // Insert parents before children so foreign key self-reference holds cleanly.
-    const pendingParents: {
-        id: string;
-        parentId: string;
-    }[] = [];
     for (const item of tasks) {
-        if (item.parentId) pendingParents.push({ id: item.id, parentId: item.parentId });
         await tx.execute(
             'INSERT INTO tasks (id,"spaceId",number,title,description,"statusId","parentId","assigneeUserId","createdBy","createdAt","updatedAt","closedAt",revision,priority,estimate) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)',
             [
@@ -281,9 +290,11 @@ async function importIntoEmptySpace(
             ]);
         }
         await eachAsync(item.labelIds, async (labelId, position) => {
+            const mappedLabelId = labelOf(labelId);
+            if (!mappedLabelId) return;
             await tx.execute(
                 'INSERT INTO task_label_links ("taskId","labelId",position) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING',
-                [item.id, labelId, position]
+                [item.id, mappedLabelId, position]
             );
         });
         await eachAsync(parseReferences(item.references ?? []), async (ref, position) => {
@@ -292,18 +303,17 @@ async function importIntoEmptySpace(
     }
     // Imported history belongs to the importer, like the task and comment authors above.
     await recordTaskEvents(tx, importedEvents(tasks, actor));
-    for (const { id: childId, parentId } of pendingParents) {
+    for (const [childId, parentId] of importedParents(tasks)) {
         await tx.execute('UPDATE tasks SET "parentId"=$1 WHERE id=$2 AND "spaceId"=$3', [parentId, childId, spaceId]);
     }
-    for (const item of tasks) {
-        for (const depId of item.dependsOn ?? []) {
-            await tx.execute('INSERT INTO task_deps ("taskId","dependsOnId") VALUES ($1,$2) ON CONFLICT DO NOTHING', [
-                item.id,
-                depId,
-            ]);
-        }
+    for (const [taskId, dependsOnId] of importedDependencies(tasks, taskIds)) {
+        await tx.execute('INSERT INTO task_deps ("taskId","dependsOnId") VALUES ($1,$2) ON CONFLICT DO NOTHING', [
+            taskId,
+            dependsOnId,
+        ]);
     }
     for (const comment of payload.comments ?? []) {
+        if (!taskIds.has(comment.taskId)) continue;
         await tx.execute('INSERT INTO task_comments (id,"taskId",author,body,"createdAt") VALUES ($1,$2,$3,$4,$5)', [
             comment.id,
             comment.taskId,
@@ -318,9 +328,9 @@ async function importIntoEmptySpace(
             );
         }
     }
-    const machineExists = async (id: string) => Boolean(await queryOne(tx, 'SELECT 1 FROM machines WHERE id=$1', [id]));
+    const ownMachine = importerMachines(tx, principal);
     for (const loc of payload.locations ?? []) {
-        if (!(await machineExists(loc.machineId))) continue;
+        if (!taskIds.has(loc.taskId) || !(await ownMachine(loc.machineId))) continue;
         await tx.execute(
             'INSERT INTO task_locations (id,"taskId","machineId","chatId","runId",path,"prUrl") VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING',
             [loc.id, loc.taskId, loc.machineId, loc.chatId, loc.runId ?? null, loc.path, loc.prUrl ?? null]
@@ -328,7 +338,7 @@ async function importIntoEmptySpace(
     }
     if (principal.kind === 'client') {
         for (const lc of payload.localChats ?? []) {
-            if (!(await machineExists(lc.machineId))) continue;
+            if (!taskIds.has(lc.taskId) || !(await ownMachine(lc.machineId))) continue;
             await tx.execute(
                 'INSERT INTO task_local_chats ("taskId","spaceId","machineId","ownerUserId","localChatId","runStatus","createdAt","updatedAt") VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING',
                 [lc.taskId, spaceId, lc.machineId, principal.userId, lc.localChatId, null, lc.createdAt, lc.updatedAt]

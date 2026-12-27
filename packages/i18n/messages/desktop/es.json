@@ -4101,7 +4101,7 @@
     "desktop_autopilot_open_pr_description": "Subir la rama y abrir un pull request",
     "desktop_autopilot_open_pr_safe_description": "Subir rama y abrir PR, cambia a Copilot",
     "desktop_autopilot_open_and_auto_merge_pr": "Pull Request y fusionar",
-    "desktop_autopilot_open_and_auto_merge_pr_description": "Abrir PR y fusionar automáticamente al estar listo",
+    "desktop_autopilot_open_and_auto_merge_pr_description": "Abrir PR, fusionar al estar listo y seguir el despliegue",
     "desktop_autopilot_open_and_auto_merge_pr_full_description": "Abrir PR y fusionar al estar listo, cambia a Autopilot",
     "desktop_autopilot_tag_pr": "PR",
     "desktop_autopilot_tag_merge": "Fusión",

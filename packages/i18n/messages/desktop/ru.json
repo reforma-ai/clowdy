@@ -4227,7 +4227,7 @@
     "desktop_autopilot_open_pr_description": "Отправить ветку и открыть pull request",
     "desktop_autopilot_open_pr_safe_description": "Отправить ветку и открыть PR, включит Copilot",
     "desktop_autopilot_open_and_auto_merge_pr": "Pull Request и мёрж",
-    "desktop_autopilot_open_and_auto_merge_pr_description": "Открыть PR и влить автоматически после проверок",
+    "desktop_autopilot_open_and_auto_merge_pr_description": "Открыть PR, влить после проверок и проследить за деплоем",
     "desktop_autopilot_open_and_auto_merge_pr_full_description": "Открыть PR и влить после проверок, включит Autopilot",
     "desktop_autopilot_tag_pr": "PR",
     "desktop_autopilot_tag_merge": "Мёрж",

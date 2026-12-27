@@ -27,7 +27,6 @@ import { isGitHubComRemote, parseRemote, remoteAccess } from './githubRemote';
 import { readHeadFast } from './privateIndex';
 import { asObject, asString, assemblePullRequest, choosePullRequest, readPullRequest } from './pullRequestRollup';
 import {
-    GITHUB_MERGE_PR_MUTATION,
     GITHUB_TRIAGE_QUERY,
     type PullRequestTriageDetails,
     parseGitHubPullRequestTriageNode,
@@ -717,26 +716,6 @@ export class PullRequests {
             if (!repository) throw noRepository(errors);
             const viewerLogin = asString(asObject(data?.viewer)?.login);
             return parseGitHubPullRequestTriageNode(asObject(repository.pullRequest), viewerLogin);
-        });
-    }
-
-    async mergePullRequest(place: Place | undefined, link: ChatPullRequestLink, nodeId?: string): Promise<void> {
-        const repo = await resolveTriageRepo(place, link);
-        const forceNative = link.provider === 'gitlab' || (repo !== undefined && hostAccess(repo) !== undefined);
-        if (this.options.native && (forceNative || !place || !(await this.options.useApp!(place)))) {
-            return this.options.native.mergePullRequest(place, link);
-        }
-
-        if (!repo || hostAccess(repo)) throw unavailable("Couldn't identify the PR repository");
-
-        const pullRequestId = nodeId ?? (await this.readTriageDetails(place, link))?.nodeId;
-        if (!pullRequestId) throw unavailable("Couldn't resolve the PR node id for merge");
-
-        await this.#api.repository(repo.owner, repo.name, async call => {
-            const { data, errors } = await graphql(call, GITHUB_MERGE_PR_MUTATION, { pullRequestId });
-            if (errors.length > 0) throw noRepository(errors);
-            const merged = Boolean(asObject(asObject(asObject(data?.mergePullRequest)?.pullRequest))?.merged);
-            if (!merged) throw unavailable("Couldn't merge the PR");
         });
     }
 }

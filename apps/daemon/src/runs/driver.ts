@@ -48,6 +48,8 @@ import { memoryExecutionOf, memoryRoleOf } from './memory-tools';
 import { NativeAgents } from './native';
 import { describeProcess, killSurvivor, mayBeSameProcess } from './processes';
 import {
+    autopilotPolicyChanged,
+    autopilotPolicyKey,
     backgroundEndedMessage,
     backgroundNote,
     backgroundStoppedMessage,
@@ -87,7 +89,7 @@ import type {
 } from '@clowdy/protocol';
 import type { AttachmentsService } from '../attachments/service';
 import type { Config } from '../config';
-import type { RunWork } from '../db/runs';
+import type { RunWork, ToldPolicy } from '../db/runs';
 import type { AgentRegistry } from '../engine/acp/registry';
 import type {
     EngineEvent,
@@ -181,6 +183,8 @@ interface LiveRun {
      * which a turn the agent starts by itself says its own words.
      */
     told?: { open: boolean; seq: number };
+    /** The settings this turn's prompt or system prompt tells, until the agent says something: only then they are recorded as told. */
+    toldPolicy?: ToldPolicy;
 }
 
 /** Why a turn has to be repeated after a wait. */
@@ -1101,7 +1105,7 @@ export class RunDriver {
             }),
             composed.prompt,
         ].join('\n\n');
-        const { lost } = composed;
+        const { lost, told: toldPolicy } = composed;
         const promptAttachments = [
             ...(work.nextAttachments ?? []),
             ...pendingAnswers.flatMap(question =>
@@ -1132,6 +1136,7 @@ export class RunDriver {
         live.restart = false;
         live.interrupted = false;
         live.told = undefined;
+        live.toldPolicy = toldPolicy;
         live.promptSuggestion = undefined;
 
         // The message this turn sends is in the stream already; the record leaves it out, as the agent gets it in the prompt.
@@ -1457,10 +1462,46 @@ export class RunDriver {
         const chat = ownChat ?? (run.chatId ? getChat(this.deps.store.db, run.chatId) : undefined);
         const planChannel = this.deps.agents.planChannel(run.engine);
         const openPlan = !chat?.workflowRunId && hasOpenWorkPlanSteps(run.workPlan) ? run.workPlan : undefined;
-        return this.compose(work, run.engine, openPlan, planChannel);
+        // A thread and a workflow worker are not told these settings (`systemPrompt`).
+        const settings = chat && !chat.parentChatId && !chat.workflowRunId ? this.settingsOf(run) : undefined;
+        const changed = run.sessionId && work.toldPolicy !== undefined && settings?.key !== work.toldPolicy.key;
+        const composed = this.compose(
+            work,
+            run.engine,
+            openPlan,
+            planChannel,
+            changed ? settings?.message() : undefined
+        );
+        // A compact turn is the command alone, so a change waits for the turn after it.
+        const told: ToldPolicy | undefined =
+            settings && !(composed.compact && changed)
+                ? {
+                      key: settings.key,
+                      notice: Boolean(changed || (run.sessionId && work.toldPolicy?.notice)),
+                  }
+                : undefined;
+        return { prompt: composed.prompt, lost: composed.lost, told };
     }
 
-    private compose(work: RunWork, engine: EngineId, openPlan?: WorkPlan, planChannel: 'cli' | 'mcp' = 'mcp') {
+    /** The chat's Autopilot settings as the system prompt has them: the key the run remembers, and the message that tells the agent they changed. */
+    private settingsOf(run: Run) {
+        const { runs, agents, store } = this.deps;
+        const mode = runs.modeOf(run);
+        const policy = runs.policyOf(run);
+        const autoSync = readGitAutoSync(store.db);
+        return {
+            key: autopilotPolicyKey(mode, policy, autoSync),
+            message: () => autopilotPolicyChanged(mode, policy, autoSync, agents.nativeSubagentsEnabled(run.engine)),
+        };
+    }
+
+    private compose(
+        work: RunWork,
+        engine: EngineId,
+        openPlan?: WorkPlan,
+        planChannel: 'cli' | 'mcp' = 'mcp',
+        settingsChanged?: string
+    ) {
         // A retry stores the prompt already sent. Strip trailing runtime suffixes so they are not added again.
         const suffix = `\n\n${PULL_REQUEST_ATTRIBUTION_TURN}`;
         const withoutAttribution = work.nextPrompt?.endsWith(suffix)
@@ -1470,8 +1511,9 @@ export class RunDriver {
         // A compact turn is the command alone: work its session lost is told in the turn after it.
         const compact = this.isCompactCommand(engine, source);
         const lostItems = compact || !work.lostBackground?.length ? undefined : work.lostBackground;
-        const body =
+        const message =
             [source, lostItems && lostBackgroundMessage(lostItems)].filter(Boolean).join('\n\n') || CONTINUE_MESSAGE;
+        const body = !compact && settingsChanged ? `${message}\n\n${settingsChanged}` : message;
         const prompt =
             !compact && openPlan && hasOpenWorkPlanSteps(openPlan)
                 ? `${body}\n\n${openWorkPlanMessage(openPlan, planChannel)}`
@@ -1484,6 +1526,7 @@ export class RunDriver {
         return {
             prompt: compact ? delivered : `${delivered}${suffix}`,
             lost: lostItems !== undefined,
+            compact,
         };
     }
 
@@ -1574,7 +1617,7 @@ export class RunDriver {
         }
 
         const work = getRunWork(store.db, runId);
-        const { prompt, lost } = this.composeTurn(runs.require(runId), work);
+        const { prompt, lost, told } = this.composeTurn(runs.require(runId), work);
 
         // The session takes a turn: it counts toward `maxProcesses` again (it is running already, so the cap cannot refuse it).
         this.sessions++;
@@ -1615,6 +1658,7 @@ export class RunDriver {
             setRunWork(store.db, runId, {
                 nextPrompt: null,
                 nextAttachments: null,
+                toldPolicy: told,
                 ...(lost && { lostBackground: null }),
             })
         );
@@ -1685,6 +1729,10 @@ export class RunDriver {
                         live.turn?.abort();
                         return undefined;
                     }
+                }
+                if (advances && live.toldPolicy) {
+                    setRunWork(this.deps.store.db, run.id, { toldPolicy: live.toldPolicy });
+                    live.toldPolicy = undefined;
                 }
                 switch (event.type) {
                     case 'session':

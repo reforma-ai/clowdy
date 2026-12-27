@@ -53,6 +53,26 @@ test('an established socket rechecks credential revocation before the next reque
     });
 });
 
+// Break: let one account hold every socket, or never give a closed one back.
+test('one account holds a bounded number of sockets and others still connect', async () => {
+    const { store, bootstrap, client } = await fixture();
+    const url = client.socket.url.replace(/^ws/, 'http').replace('/v1/interactive', '');
+    const opened = await Promise.all(Array.from({ length: 31 }, () => interactiveClient(url, bootstrap.client.token)));
+    cleanup.push(() => {
+        for (const item of opened) item.socket.close();
+    });
+    await expect(interactiveClient(url, bootstrap.client.token)).rejects.toThrow('Socket upgrade failed');
+    const teammate = await store.db.write(tx => store.createUser(tx, bootstrap.admin.principal, 'Teammate'));
+    const second = await interactiveClient(url, teammate.credential.token);
+    cleanup.push(() => second.socket.close());
+    const closed = new Promise(resolve => opened[0]!.socket.addEventListener('close', resolve));
+    opened[0]!.socket.close();
+    await closed;
+    await Bun.sleep(50);
+    const again = await interactiveClient(url, bootstrap.client.token);
+    cleanup.push(() => again.socket.close());
+});
+
 test('membership removal affects the next request on an already authenticated socket', async () => {
     const { store, bootstrap, client } = await fixture();
     const { space, teammate } = await store.db.write(async tx => {

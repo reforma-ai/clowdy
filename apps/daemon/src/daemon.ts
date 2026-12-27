@@ -145,7 +145,7 @@ export interface DaemonOptions {
     /** Replaces the reader of pull requests; tests use it to put a `gh` of their own in the place of the person's. */
     nativePullRequests?: NativePullRequests;
     pullRequests?: Pick<PullRequests, 'read' | 'readHistory' | 'archiveHistory' | 'baseHint' | 'forget' | 'stop'> &
-        Partial<Pick<PullRequests, 'clearModeCache' | 'readTriageDetails' | 'mergePullRequest'>>;
+        Partial<Pick<PullRequests, 'clearModeCache' | 'readTriageDetails'>>;
     /** Replaces the setup of GitHub in Settings (the install of `git` and `gh`, the sign-in); tests use it to put programs of their own in the place of the person's. */
     github?: GitHubSetupService;
     /** Replaces the user's `glab`; tests use it to put a `glab` of their own in its place. */

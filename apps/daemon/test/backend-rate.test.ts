@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { rateNetwork, ratePeer } from '../src/backend/http/guards';
 import {
     AUTH_RATE_ACCOUNT_LIMIT,
     AUTH_RATE_PEER_LIMIT,
@@ -52,6 +53,57 @@ test('pair redemption is limited by transport peer and returns Retry-After', asy
     } finally {
         clock.mockRestore();
     }
+});
+
+// Break: let one address use up a limit the whole server shares, or count each address of an IPv6 network on its own.
+test('one address cannot close the shared sign-in routes for everyone else', async () => {
+    const { store } = await fixture();
+    const server = startBackend(store, { trustProxy: true, web: { respond: () => undefined } });
+    cleanup.push(() => server.stop(true));
+    const origin = `http://127.0.0.1:${server.port}`;
+    const post = async (path: string, address: string) =>
+        (
+            await fetch(origin + path, {
+                method: 'POST',
+                headers: {
+                    'content-type': 'application/json',
+                    'x-clowdy-backend-protocol': '1',
+                    'x-forwarded-for': address,
+                    ...(path === '/auth/login' && { origin }),
+                },
+                body: JSON.stringify(
+                    path === '/auth/login'
+                        ? { login: crypto.randomUUID(), password: 'an incorrect password' }
+                        : { state: 'b'.repeat(43) }
+                ),
+            })
+        ).status;
+    const starts: number[] = [];
+    for (let i = 0; i < 40; i++) starts.push(await post('/auth/desktop/start', `2001:db8:1:2::${i.toString(16)}`));
+    expect(starts).toEqual([...Array(15).fill(200), ...Array(25).fill(429)]);
+    // The rest of the same /48 has 15 more, and an address elsewhere is not affected.
+    const nearby: number[] = [];
+    for (let i = 0; i < 20; i++) nearby.push(await post('/auth/desktop/start', `2001:db8:1:${i + 10}::1`));
+    expect(nearby).toEqual([...Array(15).fill(200), ...Array(5).fill(429)]);
+    expect(await post('/auth/desktop/start', '203.0.113.9')).toBe(200);
+    const logins = await Promise.all(Array.from({ length: 30 }, () => post('/auth/login', '203.0.113.7')));
+    expect(logins.filter(status => status === 401)).toHaveLength(20);
+    expect(logins.filter(status => status === 429)).toHaveLength(10);
+    expect(await post('/auth/login', '203.0.113.8')).toBe(401);
+});
+
+test('a peer is an IPv4 address or an IPv6 /64', () => {
+    expect(ratePeer('203.0.113.7')).toBe('203.0.113.7');
+    expect(ratePeer('::ffff:203.0.113.7')).toBe('203.0.113.7');
+    expect(ratePeer('2001:DB8:0001:2:3:4:5:6')).toBe('2001:db8:1:2::/64');
+    expect(ratePeer('2001:db8:1:2::9')).toBe('2001:db8:1:2::/64');
+    expect(ratePeer('2001:db8::9')).toBe('2001:db8:0:0::/64');
+    expect(ratePeer('fe80::1%en0')).toBe('fe80:0:0:0::/64');
+    expect(ratePeer('::1')).toBe('0:0:0:0::/64');
+    expect(ratePeer('64:ff9b::192.0.2.1')).toBe('64:ff9b:0:0::/64');
+    expect(ratePeer('unknown')).toBe('unknown');
+    expect(rateNetwork(ratePeer('2001:db8:1:2::9'))).toBe('2001:db8:1::/48');
+    expect(rateNetwork('203.0.113.7')).toBeUndefined();
 });
 
 function certificate(dir: string) {
