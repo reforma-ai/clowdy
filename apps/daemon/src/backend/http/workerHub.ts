@@ -15,6 +15,8 @@ export interface WorkerSocketData {
     tunnelSocket?: { bridge: TunnelSocketBridge; response: Response };
     workspaceToken?: string;
     interactive?: InteractiveSession;
+    /** The account an `interactive` socket counts against. */
+    interactiveUserId?: string;
     workerToken?: string;
     machineId: string;
     ready: boolean;

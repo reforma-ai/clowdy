@@ -41,6 +41,7 @@ import {
     refreshRunMessages,
     saveEnginePause,
     setRunWork,
+    toldPolicyAfterCut,
     upsertRun,
 } from '../db/runs';
 import { countWorkflowRuns } from '../db/workflowRuns';
@@ -1794,6 +1795,7 @@ export class RunService {
                 nextAttachments: null,
                 lostBackground: null,
                 pendingEditItemId: null,
+                toldPolicy: toldPolicyAfterCut(getRunWork(this.store.db, runId).toldPolicy),
             });
         });
     }

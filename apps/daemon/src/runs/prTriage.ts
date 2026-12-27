@@ -45,7 +45,6 @@ export interface PullRequestTriageProvider {
         place: Place | undefined,
         link: ChatPullRequestLink
     ): Promise<PullRequestTriageDetails | undefined>;
-    mergePullRequest?(place: Place | undefined, link: ChatPullRequestLink, nodeId?: string): Promise<void>;
 }
 
 export interface TriageDeps extends MessageDeps {
@@ -76,14 +75,15 @@ export type TriageDecision =
     | { action: 'skip' }
     | { action: 'noop' }
     | { action: 'pause'; reason: string; fingerprint: string }
-    | { action: 'wake'; fingerprint: string; nextCycles: number; prompt: string }
-    | { action: 'merge' };
+    | { action: 'wake'; fingerprint: string; nextCycles: number; prompt: string };
 
 interface ParsedFingerprint {
     headCommit: string;
     conflicts: boolean;
     failingChecks: string[];
     comments: string[];
+    /** The agent was told that this commit is ready to merge. */
+    ready: boolean;
 }
 
 function parseTriageFingerprint(raw: string | undefined): ParsedFingerprint | undefined {
@@ -95,6 +95,7 @@ function parseTriageFingerprint(raw: string | undefined): ParsedFingerprint | un
             conflicts: Boolean(parsed.conflicts),
             failingChecks: Array.isArray(parsed.failingChecks) ? parsed.failingChecks.map(String) : [],
             comments: Array.isArray(parsed.comments) ? parsed.comments.map(String) : [],
+            ready: parsed.ready === true,
         };
     } catch {
         return undefined;
@@ -132,13 +133,15 @@ export function filterTriageComments(
 
 export function triageFingerprintOf(
     details: PullRequestTriageDetails,
-    filteredComments: readonly PullRequestTriageComment[]
+    filteredComments: readonly PullRequestTriageComment[],
+    ready = false
 ): string {
     return JSON.stringify({
         headCommit: details.headCommit ?? '',
         conflicts: details.mergeable === 'conflicting',
         failingChecks: [...details.failingChecks].sort(),
         comments: filteredComments.map(comment => `${comment.id}:${comment.updatedAt}`).sort(),
+        ready,
     } satisfies ParsedFingerprint);
 }
 
@@ -147,6 +150,8 @@ export function buildTriagePrompt(input: {
     details: PullRequestTriageDetails;
     filteredComments: readonly PullRequestTriageComment[];
     policy: AutopilotPolicy;
+    /** The agent knows that this commit is ready to merge, and is not told again (`buildMergePrompt`). */
+    toldReady?: boolean;
 }): string {
     const { link, details, filteredComments, policy } = input;
     const triage = resolveAutopilotTriage(policy.delivery.triage);
@@ -180,11 +185,31 @@ export function buildTriagePrompt(input: {
     );
     if (triage.mergeWhenReady) {
         lines.push(
-            'Merge when ready is enabled: once checks pass, conflicts are resolved, and review rules allow it (never bypassing protected release branch rules), the PR can be merged.'
+            input.toldReady
+                ? 'Merge when ready is on, and Clowdy already told you that this commit is ready. It does not repeat that for the same commit: once the points above are settled, merge it as you were told, unless a comment asks to hold it.'
+                : 'Merge when ready is on: Clowdy tells you when the PR is ready to merge. Settle the points above first.'
         );
     }
 
     return lines.join('\n');
+}
+
+/** Asks the agent to merge a ready PR and to see through what the merge starts. The app never merges: only the agent can judge the result and act on it. */
+export function buildMergePrompt(link: ChatPullRequestLink, details: PullRequestTriageDetails): string {
+    const commit = details.headCommit;
+    const command =
+        link.provider === 'gitlab'
+            ? `glab mr merge ${details.number} --auto-merge=false --yes${commit ? ` --sha ${commit}` : ''}`
+            : `gh pr merge ${link.url} --merge${commit ? ` --match-head-commit ${commit}` : ''}`;
+    return [
+        `${link.url} (PR #${details.number}, branch ${details.head || link.branch || 'unknown'} -> ${details.base || 'base'}) looks ready to merge${commit ? ` at ${commit}` : ''}: no conflicts, no failing or pending checks, and no open review comments that this chat handles.`,
+        'Merge when ready is on for this chat, which is the user’s permission to merge this PR. Clowdy does not merge it: do it yourself, then see it through (orchestrate/references/git.md, Merging a pull request).',
+        '1. Read the PR and its comments as they are now, and hold the merge if one asks for it. Make sure the checks you expect have run, and wait for any that have not started. If it holds commits you do not know, review them and correct the description before you merge.',
+        `2. Merge it the way the project’s rules say, pinned to the commit you checked: \`${command}\` (or \`--squash\`, \`--rebase\`). Never bypass branch protection or a required approval. If the merge is refused, report why and stop.`,
+        '3. Find what the merge started (workflow runs of the merge commit, deployments, releases, published packages) and watch it to the end before you finish your turn. Investigate a failure and fix it with a new PR, or report it.',
+        '4. Do the project’s other steps after a merge. When a release needs another PR, such as the version PR of Changesets, link it with `chat_pr_link` and take it through the same steps. Leave a step that is the user’s to them and say so.',
+        'Finish with what was merged, what ran after it and how it ended.',
+    ].join('\n');
 }
 
 function isPolicyEligible(
@@ -198,7 +223,7 @@ function isPolicyEligible(
         chat.archivedAt === undefined &&
         policy.level !== 'off' &&
         policy.delivery.mode === 'pr' &&
-        triage.enabled;
+        (triage.enabled || triage.mergeWhenReady);
     return { policy, eligible };
 }
 
@@ -212,7 +237,7 @@ export function evaluatePullRequestTriage(input: EvaluateTriageInput): TriageDec
     if (isThread || archived || policy.level === 'off') {
         return { action: 'stop' };
     }
-    if (policy.delivery.mode !== 'pr' || !triage.enabled) {
+    if (policy.delivery.mode !== 'pr' || !(triage.enabled || triage.mergeWhenReady)) {
         return { action: 'stop' };
     }
     if (details.state === 'merged' || details.state === 'closed') {
@@ -235,16 +260,20 @@ export function evaluatePullRequestTriage(input: EvaluateTriageInput): TriageDec
     const hasFailingChecks = sortedFailing.length > 0;
     const commentKeys = filteredComments.map(comment => `${comment.id}:${comment.updatedAt}`).sort();
     const unresolvedComments = filteredComments.filter(comment => comment.unresolved);
+    const headCommit = details.headCommit ?? '';
+    // Told once for a commit: an agent that did not merge it had a reason, and says so in the chat. A check or a conflict that broke it since starts over.
+    const toldReady =
+        prev?.ready === true && prev.headCommit === headCommit && !rawHasConflicts && !rawHasFailingChecks;
     const fingerprint = triageFingerprintOf(
         {
             ...details,
             mergeable: hasConflicts ? 'conflicting' : 'mergeable',
             failingChecks: sortedFailing,
         },
-        filteredComments
+        filteredComments,
+        toldReady
     );
 
-    const headCommit = details.headCommit ?? '';
     const checksOrConflictsChanged =
         (hasFailingChecks || hasConflicts) &&
         (!prev ||
@@ -268,12 +297,13 @@ export function evaluatePullRequestTriage(input: EvaluateTriageInput): TriageDec
             action: 'wake',
             fingerprint,
             nextCycles: cycles + 1,
-            prompt: buildTriagePrompt({ link, details, filteredComments: promptComments, policy }),
+            prompt: buildTriagePrompt({ link, details, filteredComments: promptComments, policy, toldReady }),
         };
     }
 
     if (
         triage.mergeWhenReady &&
+        !toldReady &&
         !link.triagePausedReason &&
         details.state === 'open' &&
         details.mergeable === 'mergeable' &&
@@ -284,15 +314,30 @@ export function evaluatePullRequestTriage(input: EvaluateTriageInput): TriageDec
         details.reviewDecision !== 'changes_requested' &&
         unresolvedComments.length === 0
     ) {
-        return { action: 'merge' };
+        const cycles = link.triageCycles ?? 0;
+        // One more than the fixes get, so a PR that took all of them can still be merged.
+        if (cycles > maxCycles) {
+            return {
+                action: 'pause',
+                reason: `Paused PR triage after ${maxCycles} cycles on PR #${details.number}`,
+                fingerprint,
+            };
+        }
+        return {
+            action: 'wake',
+            fingerprint: triageFingerprintOf({ ...details, mergeable: 'mergeable' }, filteredComments, true),
+            nextCycles: cycles + 1,
+            prompt: buildMergePrompt(link, details),
+        };
     }
 
     return { action: 'noop' };
 }
 
 /**
- * Background PR triage poller for root chats with `delivery.mode === 'pr'` and `triage.enabled === true`.
- * Polls linked PRs periodically, wakes chats under `MAX_TRIAGE_CYCLES`, and merges when clean if configured.
+ * Background PR triage poller for root chats with `delivery.mode === 'pr'` and triage or merge when ready on.
+ * Polls linked PRs periodically and wakes chats under `MAX_TRIAGE_CYCLES`: to fix what the PR needs, and, with merge
+ * when ready, once for a commit that can be merged. It changes nothing on the PR itself.
  */
 export class PrTriageService {
     readonly #intervalMs: number;
@@ -382,9 +427,6 @@ export class PrTriageService {
         const details = await this.#provider.readTriageDetails?.(place, link);
         if (!details || this.#stopped) return;
 
-        let shouldMerge = false;
-        let mergeNodeId: string | undefined;
-
         store.tx(() => {
             const freshLink = getChatPullRequestLink(store.db, link.id);
             const freshChat = getChat(store.db, link.chatId);
@@ -462,38 +504,8 @@ export class PrTriageService {
             if (decision.action === 'stop' && evaluatedLink.triagePausedReason) {
                 updateChatPullRequestTriage(store.db, freshLink.id, { pausedReason: null });
                 store.emit(freshChat.projectId, { type: 'chat.pullRequests.changed', chatId: freshChat.id });
-                return;
-            }
-
-            if (decision.action === 'merge') {
-                shouldMerge = true;
-                mergeNodeId = details.nodeId;
             }
         });
-
-        if (!shouldMerge || !this.#provider.mergePullRequest || this.#stopped) return;
-
-        try {
-            await this.#provider.mergePullRequest(place, link, mergeNodeId);
-            if (this.#stopped) return;
-            store.tx(() => {
-                const freshLink = getChatPullRequestLink(store.db, link.id);
-                const freshChat = getChat(store.db, link.chatId);
-                if (!freshLink || !freshChat) return;
-                updateChatPullRequestTriage(store.db, freshLink.id, { pausedReason: null });
-                store.emit(freshChat.projectId, { type: 'chat.pullRequests.changed', chatId: freshChat.id });
-            });
-        } catch (error) {
-            const reason = errorMessage(error);
-            if (this.#stopped) return;
-            store.tx(() => {
-                const freshLink = getChatPullRequestLink(store.db, link.id);
-                const freshChat = getChat(store.db, link.chatId);
-                if (!freshLink || !freshChat) return;
-                updateChatPullRequestTriage(store.db, freshLink.id, { pausedReason: reason });
-                store.emit(freshChat.projectId, { type: 'chat.pullRequests.changed', chatId: freshChat.id });
-            });
-        }
     }
 
     #placeFor(link: ChatPullRequestLink, rootChat: Chat): Place | undefined {

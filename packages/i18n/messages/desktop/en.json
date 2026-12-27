@@ -4097,7 +4097,7 @@
     "desktop_autopilot_open_pr_description": "Push branch and open a pull request",
     "desktop_autopilot_open_pr_safe_description": "Push branch and open a PR, switches to Copilot",
     "desktop_autopilot_open_and_auto_merge_pr": "Pull Request & Merge",
-    "desktop_autopilot_open_and_auto_merge_pr_description": "Open PR and merge automatically when ready",
+    "desktop_autopilot_open_and_auto_merge_pr_description": "Open PR, merge when ready and follow the deploy",
     "desktop_autopilot_open_and_auto_merge_pr_full_description": "Open PR and merge when ready, switches to Autopilot",
     "desktop_autopilot_tag_pr": "PR",
     "desktop_autopilot_tag_merge": "Merge",

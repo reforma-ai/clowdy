@@ -27,8 +27,10 @@ import {
     LOOPBACK,
     originAllowed,
     peerAddress,
+    rateNetwork,
+    ratePeer,
 } from './http/guards';
-import { AUTH_RATE_ACCOUNT_LIMIT, AUTH_RATE_PEER_LIMIT } from './http/rateLimit';
+import { AUTH_RATE_ACCOUNT_LIMIT, AUTH_RATE_PEER_LIMIT, sharedRouteLimit } from './http/rateLimit';
 import { handleWorkerGitHubDeleteOrigin } from './http/routes/githubExecution';
 import { handleDaemonTunnelRequest, handlePairRequest, handleSpaceEnsure, machineRoutes } from './http/routes/machines';
 import { organizationsAndSpacesRoutes } from './http/routes/organizationsAndSpaces';
@@ -225,12 +227,18 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     )
                         throw new BackendError('too_large');
                     const socketIp = server.requestIP(request)?.address;
-                    const peer = peerAddress(request, socketIp, trustProxy);
+                    const peer = ratePeer(peerAddress(request, socketIp, trustProxy));
                     const credentialRoute = isCredentialRateLimitedRoute(request.method, ratePath);
                     if (credentialRoute) browserAuth.limiter.consume(`peer:${peer}`, AUTH_RATE_PEER_LIMIT);
                     // A start needs no session and keeps a row for ten minutes: far fewer per peer than other routes.
                     if (request.method === 'POST' && ratePath === '/auth/social/start')
                         browserAuth.limiter.consume(`social-start:${peer}`, SOCIAL_START_PEER_LIMIT);
+                    const shared = sharedRouteLimit(request.method, ratePath);
+                    if (shared) {
+                        browserAuth.limiter.consume(`${shared.bucket}:${peer}`, shared.peer);
+                        const network = rateNetwork(peer);
+                        if (network) browserAuth.limiter.consume(`${shared.bucket}:${network}`, shared.network);
+                    }
 
                     const isWsUpgrade =
                         request.method === 'GET' && request.headers.get('upgrade')?.toLowerCase() === 'websocket';

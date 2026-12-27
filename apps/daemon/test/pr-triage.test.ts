@@ -60,7 +60,6 @@ const sampleLink = (overrides?: Partial<ChatPullRequestLink>): ChatPullRequestLi
 });
 
 const cleanDetails = (overrides?: Partial<PullRequestTriageDetails>): PullRequestTriageDetails => ({
-    nodeId: 'PR_node_1',
     url: 'https://github.com/acme/app/pull/10',
     number: 10,
     state: 'open',
@@ -442,7 +441,8 @@ describe('evaluatePullRequestTriage', () => {
             link: sampleLink({ triageCycles: 1, triageFingerprint: fp }),
             details: cleanDetails({ headCommit: 'c2', mergeable: 'mergeable', comments: [oldIssueComment] }),
         });
-        expect(onNewCommit).toEqual({ action: 'merge' });
+        expect(onNewCommit.action).toBe('wake');
+        expect(onNewCommit.action === 'wake' && onNewCommit.prompt).toContain('looks ready to merge at c2');
 
         // Agent's own auto-reply comment posted during the triage run window is ignored under comments:'all'.
         const selfReply = {
@@ -497,10 +497,109 @@ describe('evaluatePullRequestTriage', () => {
         });
         expect(decision.action).toBe('pause');
     });
+
+    describe('merge when ready', () => {
+        const evaluate = (
+            link: Partial<ChatPullRequestLink> = {},
+            details: Partial<PullRequestTriageDetails> = {},
+            triage: Parameters<typeof prPolicy>[0] = {}
+        ) =>
+            evaluatePullRequestTriage({
+                policy: prPolicy({ mergeWhenReady: true, ...triage }),
+                isThread: false,
+                archived: false,
+                chatBusy: false,
+                link: sampleLink(link),
+                details: cleanDetails({ headCommit: 'c1', ...details }),
+            });
+
+        test('tells the agent to merge a ready commit and to follow what the merge starts, once', () => {
+            const ready = evaluate();
+            if (ready.action !== 'wake') throw new Error(`expected a wake, got ${ready.action}`);
+            expect(ready.prompt).toContain('https://github.com/acme/app/pull/10');
+            expect(ready.prompt).toContain(
+                'gh pr merge https://github.com/acme/app/pull/10 --merge --match-head-commit c1'
+            );
+            expect(ready.prompt).toContain('deployments');
+            expect(ready.prompt).toContain('Changesets');
+
+            const link = { triageCycles: ready.nextCycles, triageFingerprint: ready.fingerprint };
+            expect(evaluate(link)).toEqual({ action: 'noop' });
+            expect(evaluate(link, { headCommit: 'c2' }).action).toBe('wake');
+            expect(evaluate(link, { state: 'merged' })).toEqual({ action: 'stop' });
+        });
+
+        test('tells again when the same commit failed and was fixed since', () => {
+            const ready = evaluate();
+            const failed = evaluate(
+                { triageFingerprint: ready.action === 'wake' ? ready.fingerprint : '' },
+                { failingChecks: ['build'] }
+            );
+            if (failed.action !== 'wake') throw new Error(`expected a wake, got ${failed.action}`);
+            expect(failed.prompt).toContain('build');
+            expect(failed.prompt).toContain('Clowdy tells you when the PR is ready to merge');
+            expect(evaluate({ triageFingerprint: failed.fingerprint }).action).toBe('wake');
+        });
+
+        test('does not repeat itself for the same commit when only a comment came', () => {
+            const ready = evaluate();
+            const comment = {
+                id: 'IC_hold',
+                author: 'alice',
+                isBot: false,
+                body: 'Hold this until Monday',
+                updatedAt: 1,
+            };
+            const all = { comments: 'all' as const };
+            const commented = evaluate(
+                { triageFingerprint: ready.action === 'wake' ? ready.fingerprint : '' },
+                { comments: [comment] },
+                all
+            );
+            if (commented.action !== 'wake') throw new Error(`expected a wake, got ${commented.action}`);
+            expect(commented.prompt).toContain('Hold this until Monday');
+            expect(commented.prompt).toContain('already told you that this commit is ready');
+
+            const link = { triageFingerprint: commented.fingerprint };
+            expect(evaluate(link, { comments: [comment] }, all)).toEqual({ action: 'noop' });
+            expect(evaluate(link, { comments: [comment], headCommit: 'c2' }, all).action).toBe('wake');
+        });
+
+        test('names the GitLab command that merges now', () => {
+            const ready = evaluate({ provider: 'gitlab' });
+            expect(ready.action === 'wake' && ready.prompt).toContain(
+                'glab mr merge 10 --auto-merge=false --yes --sha c1'
+            );
+        });
+
+        test('waits while the PR cannot be merged', () => {
+            for (const details of [
+                { pendingChecks: 1 },
+                { mergeable: 'unknown' },
+                { mergeStateStatus: 'BLOCKED' },
+                { reviewDecision: 'changes_requested' },
+                { state: 'draft' },
+            ] as Partial<PullRequestTriageDetails>[]) {
+                expect(evaluate({}, details)).toEqual({ action: 'noop' });
+            }
+        });
+
+        test('works with triage off, without asking for fixes', () => {
+            const off = { enabled: false };
+            expect(evaluate({}, {}, off).action).toBe('wake');
+            expect(evaluate({}, { failingChecks: ['build'] }, off)).toEqual({ action: 'noop' });
+            expect(evaluate({}, {}, { ...off, mergeWhenReady: false })).toEqual({ action: 'stop' });
+        });
+
+        test('still gets its turn after the last fix, then pauses', () => {
+            expect(evaluate({ triageCycles: MAX_TRIAGE_CYCLES }).action).toBe('wake');
+            expect(evaluate({ triageCycles: MAX_TRIAGE_CYCLES + 1 }).action).toBe('pause');
+        });
+    });
 });
 
 describe('PrTriageService daemon integration', () => {
-    test('wakes root chat on CI failures & conflicts, caps at 5 cycles, resets on human message, and merges when ready', async () => {
+    test('wakes root chat on CI failures & conflicts, caps at 5 cycles, resets on human message, and asks for the merge once', async () => {
         const wakes: string[] = [];
         const engine = new ScriptEngine(async function* (turn) {
             wakes.push(turn.options.prompt);
@@ -511,14 +610,9 @@ describe('PrTriageService daemon integration', () => {
             headCommit: 'c1',
             failingChecks: ['ci/test'],
         });
-        let mergeCalls = 0;
 
         const triageProvider: PullRequestTriageProvider = {
             readTriageDetails: async () => currentDetails,
-            mergePullRequest: async () => {
-                mergeCalls++;
-                currentDetails = cleanDetails({ state: 'merged', headCommit: currentDetails.headCommit });
-            },
         };
 
         const h = await startHarness(
@@ -613,71 +707,21 @@ describe('PrTriageService daemon integration', () => {
             expect(listChatPullRequestLinks(h.store.db, root.id)[0]?.triagePausedReason).toBeUndefined();
             expect(listChatPullRequestLinks(h.store.db, root.id)[0]?.triageCycles).toBeUndefined();
 
-            // Clean open PR triggers mergeWhenReady.
+            // A clean open PR asks the agent to merge it, once for the commit.
             currentDetails = cleanDetails({ headCommit: 'c3', mergeable: 'mergeable', failingChecks: [] });
             await triage.pollOnce();
-            expect(mergeCalls).toBe(1);
-
-            // Merged PR never merges again or wakes again.
+            await waitTurnDone(4);
+            expect(wakes[3]).toContain('looks ready to merge at c3');
             await triage.pollOnce();
-            expect(mergeCalls).toBe(1);
+            expect(wakes).toHaveLength(4);
+
+            // The merged PR wakes nobody.
+            currentDetails = cleanDetails({ state: 'merged', headCommit: 'c3' });
+            await triage.pollOnce();
+            expect(wakes).toHaveLength(4);
         } finally {
             triage.stop();
         }
-    });
-
-    test('records paused reason when branch protection refuses mergeWhenReady and resets on human chat.send', async () => {
-        const engine = new ScriptEngine(async function* () {
-            yield { type: 'done', result: 'ok' };
-        });
-        let mergeAttempts = 0;
-        const h = await startHarness(
-            {},
-            {
-                engines: scriptEngines(engine),
-                prTriage: {
-                    triageProvider: {
-                        readTriageDetails: async () => cleanDetails({ headCommit: 'c1', mergeable: 'mergeable' }),
-                        mergePullRequest: async () => {
-                            mergeAttempts++;
-                            throw new Error('Required status check or approval missing');
-                        },
-                    },
-                },
-            }
-        );
-        harnesses.push(h);
-
-        const repo = h.openRepo();
-        const mergePolicy = prPolicy({ mergeWhenReady: true });
-        h.ok('settings.setAutopilotProfiles', {
-            profiles: { full: preferencesFromAutopilotPolicy(mergePolicy) },
-        });
-        const root = createChat(h.store, {
-            projectId: repo.id,
-            title: 'Protected PR',
-            mode: 'autopilot',
-            autopilotPolicy: mergePolicy,
-        });
-        linkChatPullRequest(h.store, {
-            chatId: root.id,
-            url: 'https://github.com/acme/app/pull/10',
-            branch: 'feat/x',
-        });
-
-        await h.daemon.services.prTriage.pollOnce();
-        expect(mergeAttempts).toBe(1);
-        expect(listChatPullRequestLinks(h.store.db, root.id)[0]?.triagePausedReason).toBe(
-            'Required status check or approval missing'
-        );
-
-        // Does not hammer merge while paused.
-        await h.daemon.services.prTriage.pollOnce();
-        expect(mergeAttempts).toBe(1);
-
-        // Human chat.send clears pause via MessageDeps.prTriage.personWrote.
-        h.ok('chat.send', { chatId: root.id, text: 'Please try again now' });
-        expect(listChatPullRequestLinks(h.store.db, root.id)[0]?.triagePausedReason).toBeUndefined();
     });
 
     test('respects concurrent personWrote while readTriageDetails is in flight and clears pausedReason when Autopilot turns off', async () => {
@@ -699,7 +743,6 @@ describe('PrTriageService daemon integration', () => {
                             await readGate;
                             return cleanDetails({ headCommit: 'c1', failingChecks: ['test'] });
                         },
-                        mergePullRequest: async () => {},
                     },
                 },
             }
@@ -752,21 +795,19 @@ describe('PrTriageService daemon integration', () => {
     });
 
     test('honors per-space autopilotProfiles override for PR triage mergeWhenReady without affecting other spaces', async () => {
-        let mergeCalls = 0;
+        const wakes: string[] = [];
         const h = await startHarness(
             {},
             {
                 engines: scriptEngines(
-                    new ScriptEngine(async function* () {
+                    new ScriptEngine(async function* (turn) {
+                        wakes.push(turn.options.prompt);
                         yield { type: 'done', result: 'ok' };
                     })
                 ),
                 prTriage: {
                     triageProvider: {
                         readTriageDetails: async () => cleanDetails({ headCommit: 'c1', mergeable: 'mergeable' }),
-                        mergePullRequest: async () => {
-                            mergeCalls++;
-                        },
                     },
                 },
             }
@@ -805,6 +846,9 @@ describe('PrTriageService daemon integration', () => {
         });
 
         await h.daemon.services.prTriage.pollOnce();
-        expect(mergeCalls).toBe(1);
+        await waitFor(() => wakes.length > 0, 'the chat of space A is told to merge');
+        expect(wakes).toHaveLength(1);
+        expect(wakes[0]).toContain('https://github.com/acme/a/pull/1');
+        expect(listChatPullRequestLinks(h.store.db, chatB.id)[0]?.triageCycles).toBeUndefined();
     });
 });
