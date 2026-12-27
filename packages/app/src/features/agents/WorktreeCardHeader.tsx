@@ -107,8 +107,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
     const ui = useProjectUi();
     const contextTransport = usePlaceTransport({ projectId: project.id });
     const cardTransport = card.transport ?? contextTransport;
-    // A folder of another device is set up in the folders window, and says nothing of what is missing here.
-    const ownFolderId = card.main && cardTransport.isLocal ? card.folder.id : undefined;
+    const ownFolderId = card.main ? card.folder.id : undefined;
     const setupState = useFolderSetupState(cardTransport, project.id, ownFolderId);
     const isCloning =
         ownFolderId !== undefined && (spaceClones.isRunning(project.id, ownFolderId) || Boolean(setupState?.cloning));

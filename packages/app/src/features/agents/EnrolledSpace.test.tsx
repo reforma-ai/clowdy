@@ -595,6 +595,68 @@ describe('Enrolled machines in one Space', () => {
         root.dispose();
     });
 
+    it.each([false, true])('shows folder setup on a device while cloning: %s', async cloning => {
+        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('team')!);
+        runInAction(() => {
+            backends.worker = {
+                memberships: [],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+            };
+        });
+        await root.load();
+        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+        const daemonId = 'enrolled:team:machine_build';
+        await vi.waitFor(() =>
+            expect(root.projectBindings(FIXTURE_PROJECT_ID).find(b => b.daemonId === daemonId)?.state).toBeDefined()
+        );
+        const binding = root.projectBindings(FIXTURE_PROJECT_ID).find(b => b.daemonId === daemonId)!;
+        await binding.state!.load();
+        const info = {
+            projectId: binding.project.id,
+            chats: 1,
+            tasks: 0,
+            activeRuns: 0,
+            folders: [
+                {
+                    folderId: 'fld_remote',
+                    exists: false,
+                    chats: 1,
+                    setup: { cloneUrl: 'https://example.com/site.git', ...(cloning && { cloning: true as const }) },
+                },
+            ],
+        };
+        vi.spyOn(remoteWrapped, 'getProjectsInfo').mockResolvedValue([info]);
+        await projectsInfoOf(remoteWrapped).refreshProject(binding.project.id);
+        const ui = root.projectUi(FIXTURE_PROJECT_ID);
+        try {
+            for (const layout of ['worktree', 'folder', 'simple'] as const) {
+                act(() => ui.setChatListLayout(layout));
+                await act(async () =>
+                    reactRoot.render(
+                        <RootStoreProvider value={root}>
+                            <AgentList
+                                selection={{ draft: false, chat: undefined, run: undefined }}
+                                chats={[]}
+                                missing={new Set()}
+                                isCovered={false}
+                                bindings={root.projectBindings(FIXTURE_PROJECT_ID)}
+                                infoByDaemon={new Map([[daemonId, info]])}
+                            />
+                        </RootStoreProvider>
+                    )
+                );
+                const device = container.querySelector(`[data-device-section="${daemonId}"]`)!;
+                expect(
+                    device.querySelector(layout === 'simple' ? '[data-key^="@setup:"]' : '[data-setup]')
+                ).not.toBeNull();
+            }
+        } finally {
+            root.dispose();
+        }
+    });
+
     it('groups sidebar devices under muted headers in desktop multi-machine and single-device web modes without card badges', async () => {
         const { root, backends, bridge } = createMultiMachineSetup();
         await backends.start(bridge).loaded;

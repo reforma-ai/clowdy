@@ -166,7 +166,7 @@ type ListEntry =
       }
     | { kind: 'empty'; key: string; folderId: FolderId }
     /** In a list without folder headings: a folder of the Space that is not ready on this computer. */
-    | { kind: 'setup'; key: string; name: string; isCloning: boolean }
+    | { kind: 'setup'; key: string; name: string; isCloning: boolean; binding: DaemonProjectBinding }
     | {
           kind: 'archive';
           key: string;
@@ -842,8 +842,6 @@ export function AgentList({
     for (const list of archivedByCard.values()) list.sort((a, b) => b.archivedAt - a.archivedAt);
     const showDeviceHeader = (binding: DaemonProjectBinding) => Boolean(root.cloudOnly) || !binding.isLocal;
     const needsSetup = (binding: DaemonProjectBinding, folderId: FolderId) => {
-        // Another device is set up in the folders window, and says nothing of what is missing here.
-        if (!binding.isLocal) return undefined;
         const info = infoByDaemon?.get(binding.daemonId) ?? projectInfo;
         const read = info?.folders.find(folder => folder.folderId === folderId);
         const setup = read?.setup;
@@ -1015,7 +1013,8 @@ export function AgentList({
                         ? [
                               {
                                   kind: 'setup' as const,
-                                  key: `${SETUP_PREFIX}${folder.id}`,
+                                  key: `${SETUP_PREFIX}${folder.id}@${encodeURIComponent(binding.daemonId)}`,
+                                  binding,
                                   name: names[index] ?? folder.path,
                                   isCloning: setup.isCloning,
                               },
@@ -1438,7 +1437,11 @@ export function AgentList({
                     }
                   : undefined;
         if (entry?.kind === 'setup' || (place?.binding && needsSetup(place.binding, place.folderId))) {
-            openSpaceFoldersDialog({ root, project: project.project });
+            openSpaceFoldersDialog({
+                root,
+                project: project.project,
+                initialDaemonId: entry?.kind === 'setup' ? entry.binding.daemonId : place?.binding?.daemonId,
+            });
             return;
         }
         if (entry?.kind === 'group' || entry?.kind === 'worktree') {
