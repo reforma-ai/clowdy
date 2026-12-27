@@ -41,12 +41,12 @@ export function useCompactScreen(): boolean;
 
 ## Stages
 
-- [ ] **1. Shell** (CLO-1042): compact screen helper, window state, `MobileShell` with three views, gesture, tools view, hidden tools, web page
+- [x] **1. Shell** (CLO-1042; `fcbc2ad3a` helper and window state, `fbb4101d6` shell): compact screen helper, window state, `MobileShell` with three views, gesture, tools view, hidden tools, web page
   head (safe areas, keyboard, no zoom on focus), hover-only actions on touch.
   Owns `packages/lib`, `packages/app/src/{App.tsx,base.css,shell,shared,gestures,stores}`, `packages/app/src/features/{sidePanel,agents,chats,sideChats,terminal,openWith,browser}`, `apps/web`, `packages/i18n`.
-- [ ] **2. Dialogs and Settings** (CLO-1043): bottom drawer in Modal, Settings as list then page.
+- [x] **2. Dialogs and Settings** (CLO-1043; `360b1df29`): bottom drawer in Modal, Settings as list then page.
   Owns `packages/components/src/{Modal,modals,SettingsLayout}`, `packages/app/src/features/{settings,quickSearch}`. Needs the helper from 1.
-- [ ] **3. Split views** (CLO-1044): one shared split view for Changes and the file manager; one column on a phone; files view only.
+- [x] **3. Split views** (CLO-1044; `03aea86da`): one shared split view for Changes and the file manager; one column on a phone; files view only.
   Owns `packages/components/src/Resizable`, `packages/file-manager`, `packages/app/src/features/{changes,files}`. Needs the helper from 1.
 - [ ] **4. Integration** (CLO-1045): review, checks at phone and desktop sizes, `DESIGN.md`, `CHANGELOG.md`, README, delivery. Needs 1 to 3.
 

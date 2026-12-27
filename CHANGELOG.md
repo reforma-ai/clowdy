@@ -4,6 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-27
 
+- Use Clowdy in a phone's browser: the chat fills the screen, the chat list slides in from the left and Info, Changes, Tasks, Files and Docs from the right, with buttons or a two-finger swipe. Review and commit changes, read files, and open every setting. Dialogs open as drawers from the bottom. Terminal, Browser and Ask stay on larger screens (awaiting integration).
 - Open project shortcuts and recently visited pages from the Browser’s new tab. Type a name or address to find either in address bar suggestions. Recent pages belong to the current Space and browsing session (awaiting integration).
 
 - Every device works like this computer: add, rename and remove a Space's folders on it, choose its memory, worktree start, Autopilot, agents and storage settings from **Settings**, open files and images from its chats, and get its notifications. A device you choose stays chosen while it is offline, and Clowdy opens where you left it even when that was a Space on another device. Settings of a device can be changed only by its owner; a device with an older Clowdy asks to be updated (awaiting integration).
