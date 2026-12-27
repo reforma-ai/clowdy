@@ -85,3 +85,58 @@ export interface HostedBrowserSetup {
     canInstall: boolean;
     maintenance?: AgentMaintenance;
 }
+
+/** Authorized presentation reference; a session selector alone never grants scope. */
+export interface HostedBrowserTarget {
+    sessionId: string;
+    tabId: string;
+    url: string;
+    title?: string;
+    keyboard?: true;
+    pointer?: true;
+    inputWindow?: 4;
+}
+export interface HostedBrowserRunTargetRequest {
+    runId: string;
+    tabId: string;
+    place: { folderId: string; workspaceId?: string };
+}
+
+const targetId = z.string().min(1).max(200);
+const targetPlace = z.object({ folderId: targetId, workspaceId: targetId.optional() }).strict();
+export const hostedBrowserTargetSchema = z
+    .object({
+        sessionId: hostedBrowserSessionIdSchema,
+        tabId: targetId,
+        url: address,
+        title: z.string().max(2048).optional(),
+        keyboard: z.literal(true).optional(),
+        pointer: z.literal(true).optional(),
+        inputWindow: z.literal(4).optional(),
+    })
+    .strict();
+export const hostedBrowserTargetRequestSchema = z.discriminatedUnion('action', [
+    z.object({ action: z.literal('resolve-run'), runId: targetId, tabId: targetId, place: targetPlace }).strict(),
+    z
+        .object({
+            action: z.literal('open-manual'),
+            sessionId: hostedBrowserSessionIdSchema,
+            url: address,
+            place: targetPlace,
+        })
+        .strict(),
+    z
+        .object({
+            action: z.literal('select'),
+            sessionId: hostedBrowserSessionIdSchema,
+            tabId: targetId,
+            place: targetPlace,
+        })
+        .strict(),
+]);
+export const hostedBrowserTargetReplySchema = z.union([
+    z.object({ target: hostedBrowserTargetSchema }).strict(),
+    z.object({ generation: z.string().min(1).max(200) }).strict(),
+]);
+export type HostedBrowserTargetRequest = z.infer<typeof hostedBrowserTargetRequestSchema>;
+export type HostedBrowserTargetReply = z.infer<typeof hostedBrowserTargetReplySchema>;

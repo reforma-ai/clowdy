@@ -12,6 +12,7 @@ export type TunnelPeer = ServerWebSocket<{
     machineId: string;
     operations?: BackendWorkspaceLiveOperation[];
     workspaceRevision?: number;
+    executionGrantVersion?: number;
     ready: boolean;
 }>;
 
@@ -20,6 +21,8 @@ export interface TunnelHost {
     isStopped(): boolean;
     getPeer(machineId: string): TunnelPeer | undefined;
     send(peer: TunnelPeer, message: Record<string, unknown>): boolean;
+    /** Derives a private per-tunnel opaque client ID (`cli_<32-hex>`) without exposing credentials or session IDs. */
+    opaqueClientId(machineId: string, userId: string, identity: string): string;
 }
 
 /** Maximum interval before active tunnel chunks/control frames re-check authorization; `sweep()` always re-validates immediately. */
@@ -51,7 +54,13 @@ export async function authorizeTunnelWorkspace(
     policy: BackendMachines,
     token: string,
     machineId: string
-): Promise<{ access: BackendWorkspaceAuthorization; epochs: string; desktopClient: boolean }> {
+): Promise<{
+    access: BackendWorkspaceAuthorization;
+    epochs: string;
+    desktopClient: boolean;
+    clientIdentity: string;
+    credentialId: string | null;
+}> {
     return await store.db.write(async tx => {
         const actor = await store.authenticate(tx, token);
         const credentialId = await store.credentialId(tx, token);
@@ -61,8 +70,14 @@ export async function authorizeTunnelWorkspace(
             access,
             epochs: await computeWorkspaceEpochs(tx, store, machineId, access.userId, access.ownerUserId, credentialId),
             desktopClient: identity.startsWith('desktop:'),
+            clientIdentity: identity,
+            credentialId,
         };
     });
+}
+
+function escapeLike(value: string): string {
+    return value.replace(/[!%_]/g, '!$&');
 }
 
 export async function validateTunnelContext(
@@ -92,6 +107,107 @@ export async function validateTunnelContext(
         host.isStopped()
     )
         throw new BackendError('conflict');
+}
+
+/**
+ * Validates an execution grant inside an existing read/write transaction, reusing `authorizeWorkspace`,
+ * `clientIdentity`, `computeWorkspaceEpochs`, and exact worker peer checks. For web clients whose initial
+ * short-lived `bs:<sessionId>:*` API token was pruned after >10 `/auth/session` rotations while the same
+ * browser session and client trust remain live, revalidates against the active browser session's current
+ * credential and still checks the original `controller_epochs` key.
+ */
+export async function validateExecutionGrantContext(
+    tx: BackendTransaction,
+    host: TunnelHost,
+    grant: {
+        token: string;
+        credentialId: string | null;
+        userId: string;
+        ownerUserId: string;
+        clientIdentity: string;
+        machineId: string;
+        epochs: string;
+        peer: TunnelPeer;
+        policy: BackendMachines;
+    }
+): Promise<void> {
+    try {
+        await validateTunnelContext(
+            tx,
+            host,
+            grant.token,
+            grant.machineId,
+            grant.ownerUserId,
+            grant.epochs,
+            grant.peer,
+            grant.policy
+        );
+        const credentialId = await host.store.credentialId(tx, grant.token);
+        const currentIdentity = await clientIdentity(tx, grant.userId, credentialId);
+        if (currentIdentity !== grant.clientIdentity) throw new BackendError('forbidden');
+        return;
+    } catch (error) {
+        if (!grant.clientIdentity.startsWith('browser:')) throw error;
+    }
+
+    // Browser session token may have been rotated out by the 10-token cap while the session itself is still valid.
+    const sessionId = grant.clientIdentity.slice('browser:'.length);
+    const now = Date.now();
+    const sessionRow = await tx.one(
+        `SELECT 1 FROM browser_sessions bs JOIN users u ON u.id=bs."userId" WHERE bs.id=$1 AND bs."userId"=$2 AND bs."expiresAt">$3 AND u."disabledAt" IS NULL`,
+        [sessionId, grant.userId, now]
+    );
+    if (!sessionRow) throw new BackendError('unauthorized');
+
+    const latestCred = (await tx.one(
+        `SELECT cl.id, c.principal FROM credential_lifecycle cl JOIN credentials c ON c.hash=cl.hash WHERE cl."userId"=$1 AND cl.id LIKE $2 ESCAPE '!' AND (cl."expiresAt" IS NULL OR cl."expiresAt">$3) ORDER BY cl.id DESC LIMIT 1`,
+        [grant.userId, `bs:${escapeLike(sessionId)}:%`, now]
+    )) as { id: string; principal: string } | null;
+    if (!latestCred) throw new BackendError('unauthorized');
+
+    const actor = JSON.parse(latestCred.principal) as { backendId?: string; kind?: string; userId?: string };
+    if (actor.kind !== 'client' || actor.backendId !== host.store.backendId || actor.userId !== grant.userId) {
+        throw new BackendError('unauthorized');
+    }
+    const access = await grant.policy.authorizeWorkspace(
+        tx,
+        actor as Parameters<BackendMachines['authorizeWorkspace']>[1],
+        grant.machineId,
+        latestCred.id
+    );
+    if (access.ownerUserId !== grant.ownerUserId || access.userId !== grant.userId) {
+        throw new BackendError('forbidden');
+    }
+    const currentIdentity = await clientIdentity(tx, access.userId, latestCred.id);
+    if (currentIdentity !== grant.clientIdentity) throw new BackendError('forbidden');
+
+    const currentEpochs = await computeWorkspaceEpochs(
+        tx,
+        host.store,
+        grant.machineId,
+        access.userId,
+        grant.ownerUserId,
+        latestCred.id
+    );
+    if (currentEpochs !== grant.epochs) throw new BackendError('forbidden');
+    if (grant.credentialId && grant.credentialId !== latestCred.id) {
+        const origController = await tx.one(
+            'SELECT epoch FROM controller_epochs WHERE "machineId"=$1 AND "credentialId"=$2',
+            [grant.machineId, grant.credentialId]
+        );
+        if (origController) throw new BackendError('forbidden');
+    }
+
+    const worker = await host.store.authenticate(tx, grant.peer.data.workspaceToken!);
+    if (
+        worker.kind !== 'worker' ||
+        worker.machineId !== grant.machineId ||
+        host.getPeer(grant.machineId) !== grant.peer ||
+        !grant.peer.data.ready ||
+        host.isStopped()
+    ) {
+        throw new BackendError('conflict');
+    }
 }
 
 export async function verifyWorkerPeer(store: BackendStore, peer: TunnelPeer): Promise<void> {

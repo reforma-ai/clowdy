@@ -73,6 +73,8 @@ export interface BackendWorkerOptions {
     /** First reconnect delay; it doubles up to `maxBackoffMs`. */
     backoffMs?: number;
     maxBackoffMs?: number;
+    /** Advertises and admits `hosted-browser-target` only when `true` and `executionGrantVersion >= 1` is negotiated (default `false`). */
+    hostedBrowserTargets?: boolean;
 }
 
 /** One outgoing connection to one backend, opened again after every loss. */
@@ -100,6 +102,7 @@ class BackendConnection {
             this.stopWorkspace = connectWorkspace(this.membership, worker.workspaceFetch, worker.spaceEnsure, {
                 backoffMs: worker.options.backoffMs,
                 maxBackoffMs: worker.options.maxBackoffMs,
+                hostedBrowserTargets: worker.options.hostedBrowserTargets,
             });
     }
 
@@ -328,6 +331,7 @@ export class BackendWorker {
             rescanMs: options.rescanMs ?? 2000,
             backoffMs: options.backoffMs ?? 500,
             maxBackoffMs: options.maxBackoffMs ?? 30_000,
+            hostedBrowserTargets: options.hostedBrowserTargets === true,
         };
     }
 

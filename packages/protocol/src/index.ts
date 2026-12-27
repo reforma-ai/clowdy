@@ -33,4 +33,5 @@ export * from './skills';
 export * from './spaceOrder';
 export * from './sshKey';
 export * from './terminals';
+export * from './workspaceAuthority';
 export * from './workspaceCapabilities';

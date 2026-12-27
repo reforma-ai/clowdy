@@ -20,7 +20,11 @@ import { type CommandType, commandSchema } from './commands';
 import { MAX_FS_QUERY_LENGTH } from './fs';
 import { MAX_GIT_COMMIT_PATHS, MAX_GIT_DISCARD_PATHS, MAX_GIT_MESSAGE_CHARS, parseGitScope } from './git';
 import { GITHUB_TOOL_IDS } from './github';
-import { hostedBrowserRequestSchema, hostedBrowserSessionIdSchema } from './hostedBrowser';
+import {
+    hostedBrowserRequestSchema,
+    hostedBrowserSessionIdSchema,
+    hostedBrowserTargetRequestSchema,
+} from './hostedBrowser';
 import { HOSTED_BROWSER_STREAM_VERSION } from './hostedBrowserStream';
 import { isSafeRelativePath } from './paths';
 import { SLEEP_MODES } from './power';
@@ -522,6 +526,14 @@ const OPERATION_SPECS = [
         required: ['folderId', 'path'],
     }),
 
+    defineOp({
+        operation: 'hosted-browser-target',
+        method: 'POST',
+        path: `${P}/browser-target`,
+        ownerOnly: true,
+        bodySchema: hostedBrowserTargetRequestSchema,
+        maxBodyBytes: 4096,
+    }),
     defineOp({
         operation: 'hosted-browser',
         method: 'POST',

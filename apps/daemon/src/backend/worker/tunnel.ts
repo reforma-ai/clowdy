@@ -11,7 +11,13 @@ import {
 } from '@clowdy/protocol';
 import { HOSTED_BROWSER_STREAM_REST } from '@clowdy/protocol/hostedBrowserStream';
 
-import { type ActorContext, LOCAL_OWNER_ACTOR, memberActor, registerAuthenticatedWorkerAuthority } from '../../actor';
+import {
+    type ActorContext,
+    type CloudExecutionGrant,
+    LOCAL_OWNER_ACTOR,
+    memberActor,
+    registerAuthenticatedWorkerAuthority,
+} from '../../actor';
 import { CommandError } from '../../errors';
 import { followFsWatch, openProjectFsWatch } from '../../http/fs-watch-socket';
 import { InteractiveSession } from '../../http/interactive-session';
@@ -23,6 +29,7 @@ import { type BrowserTunnelPolicyOptions, openBrowserTunnel } from './browserTun
 import { openHostedBrowserStream } from './hostedBrowserStream';
 
 import type { Services } from '../../commands';
+import type { WorkerExecutionGrantChannel } from './executionGrants';
 import type { WorkerMembership, WorkerStore } from './store';
 import type { TunnelActor } from './workspace';
 
@@ -32,7 +39,14 @@ const STREAM_HIGH_WATER = 1024 * 1024;
 const INTERACTIVE_STREAM_HIGH_WATER = INTERACTIVE_HIGH_WATER_BYTES;
 const WATCH_HIGH_WATER = 1024 * 1024;
 
-function actorContextOf(workerStore: WorkerStore, membership: WorkerMembership, actor: TunnelActor): ActorContext {
+function actorContextOf(
+    workerStore: WorkerStore,
+    membership: WorkerMembership,
+    actor: TunnelActor,
+    requestId?: string,
+    executionGrants?: WorkerExecutionGrantChannel,
+    requestSignal?: AbortSignal
+): ActorContext {
     const current = workerStore.membership(membership.backendId);
     if (
         !current ||
@@ -49,6 +63,7 @@ function actorContextOf(workerStore: WorkerStore, membership: WorkerMembership, 
         const backendId = membership.backendId;
         const machineId = membership.machineId;
         const userId = actor.userId;
+        const clientId = actor.clientId;
         const spaces = new Set(actor.spaceIds);
         const projects = new Map<string, string>();
         const context: ActorContext = {
@@ -73,6 +88,139 @@ function actorContextOf(workerStore: WorkerStore, membership: WorkerMembership, 
                 throw new Error('Worker project scope changed');
             projects.set(projectId, link.spaceId);
         };
+        const acquireExecutionGrant =
+            requestId && clientId && executionGrants?.negotiated
+                ? async (
+                      projectId: string,
+                      options?: { ttlMs?: number; signal?: AbortSignal }
+                  ): Promise<CloudExecutionGrant> => {
+                      assertCurrent(projectId);
+                      const link = workerStore.linkOf(projectId);
+                      if (
+                          !link ||
+                          link.membership.backendId !== backendId ||
+                          link.membership.machineId !== machineId ||
+                          !spaces.has(link.spaceId)
+                      ) {
+                          throw new Error('Worker project scope changed');
+                      }
+                      const spaceId = link.spaceId;
+                      const acquireSignal =
+                          requestSignal && options?.signal
+                              ? AbortSignal.any([requestSignal, options.signal])
+                              : (options?.signal ?? requestSignal);
+                      const lease = await executionGrants.acquire(requestId, spaceId, {
+                          ...(options?.ttlMs !== undefined && { ttlMs: options.ttlMs }),
+                          ...(acquireSignal && { signal: acquireSignal }),
+                      });
+                      if (acquireSignal?.aborted || lease.clientId !== clientId) {
+                          lease.release();
+                          throw new Error(
+                              acquireSignal?.aborted
+                                  ? 'Execution grant acquisition aborted'
+                                  : 'Execution grant client identity mismatch'
+                          );
+                      }
+                      const grantAbort = new AbortController();
+                      const assertLocal = () => {
+                          if (grantAbort.signal.aborted) throw new Error('Execution grant is no longer active');
+                          lease.assertCurrent();
+                          if (workerStore.isClosed || workerStore.membershipGeneration(backendId) !== enrollmentId) {
+                              throw new Error('Worker enrollment changed');
+                          }
+                          const currentLink = workerStore.linkOf(projectId);
+                          if (
+                              !currentLink ||
+                              currentLink.membership.backendId !== backendId ||
+                              currentLink.membership.machineId !== machineId ||
+                              currentLink.spaceId !== spaceId
+                          ) {
+                              throw new Error('Worker project scope changed');
+                          }
+                      };
+                      let cleaned = false;
+                      let offMembership = () => {};
+                      let offLink = () => {};
+                      let offLease = () => {};
+                      const teardown = (releaseRemote: boolean) => {
+                          if (cleaned) return;
+                          cleaned = true;
+                          offMembership();
+                          offLink();
+                          offLease();
+                          if (!grantAbort.signal.aborted) grantAbort.abort();
+                          if (releaseRemote) lease.release();
+                      };
+                      const onLocalChange = () => {
+                          try {
+                              assertLocal();
+                          } catch {
+                              teardown(true);
+                          }
+                      };
+                      offMembership = workerStore.subscribeMemberships(id => {
+                          if (id === backendId) onLocalChange();
+                      });
+                      offLink = workerStore.subscribeLinks(id => {
+                          if (id === projectId) onLocalChange();
+                      });
+                      offLease = lease.subscribe(() => teardown(false));
+                      // Re-validate after awaiting the remote acquire in case enrollment or Space link changed mid-flight.
+                      onLocalChange();
+                      if (grantAbort.signal.aborted) {
+                          throw new Error('Execution grant invalidated during acquisition');
+                      }
+
+                      return Object.freeze({
+                          grantId: lease.grantId,
+                          backendId,
+                          machineId,
+                          userId,
+                          clientId: lease.clientId,
+                          enrollmentId,
+                          projectId,
+                          spaceId,
+                          get expiresAt() {
+                              return lease.expiresAt;
+                          },
+                          signal: grantAbort.signal,
+                          assertCurrent: () => {
+                              try {
+                                  assertLocal();
+                              } catch (error) {
+                                  teardown(true);
+                                  throw error;
+                              }
+                          },
+                          verify: async (signal?: AbortSignal) => {
+                              signal?.throwIfAborted();
+                              try {
+                                  assertLocal();
+                              } catch (error) {
+                                  teardown(true);
+                                  throw error;
+                              }
+                              await lease.verify(signal);
+                              try {
+                                  assertLocal();
+                              } catch (error) {
+                                  teardown(true);
+                                  throw error;
+                              }
+                          },
+                          subscribe: (onLoss: () => void) => {
+                              if (grantAbort.signal.aborted) {
+                                  onLoss();
+                                  return () => undefined;
+                              }
+                              grantAbort.signal.addEventListener('abort', onLoss, { once: true });
+                              return () => grantAbort.signal.removeEventListener('abort', onLoss);
+                          },
+                          release: () => teardown(true),
+                      });
+                  }
+                : undefined;
+
         registerAuthenticatedWorkerAuthority(
             context,
             Object.freeze({
@@ -80,6 +228,7 @@ function actorContextOf(workerStore: WorkerStore, membership: WorkerMembership, 
                 machineId,
                 userId,
                 enrollmentId,
+                ...(clientId && { clientId }),
                 assertCurrent,
                 subscribe(projectId: string, onLoss: () => void) {
                     const changed = () => {
@@ -101,6 +250,7 @@ function actorContextOf(workerStore: WorkerStore, membership: WorkerMembership, 
                         offLink();
                     };
                 },
+                ...(acquireExecutionGrant && { acquireExecutionGrant }),
             })
         );
         return context;
@@ -154,7 +304,8 @@ function openInteractiveTunnel(
     dispatch: InProcessDispatch,
     actor: ActorContext,
     input: ReadableStream<Uint8Array>,
-    signal: AbortSignal
+    signal: AbortSignal,
+    allowedOperations?: ReadonlySet<string>
 ): Response {
     let controller!: ReadableStreamDefaultController<Uint8Array>;
     let closed = false;
@@ -215,7 +366,11 @@ function openInteractiveTunnel(
                 const url = new URL(request.url);
                 const route = classifyBackendWorkspaceRoute(request.method, `${url.pathname}${url.search}`, 'http');
                 // Folder setup uses a fresh authorization for each request, including its current Space grants.
-                if (!route || isBackendWorkspaceSpaceFolderOperation(route.operation)) {
+                if (
+                    !route ||
+                    isBackendWorkspaceSpaceFolderOperation(route.operation) ||
+                    (allowedOperations && !allowedOperations.has(route.operation))
+                ) {
                     return failure('unauthorized', 'This daemon request is not supported', undefined, undefined, 403);
                 }
                 const spec = getBackendWorkspaceOperation(route.operation);
@@ -493,13 +648,23 @@ export function createWorkerTunnelHandler(
             signal: AbortSignal;
             membership?: WorkerMembership;
             actor?: TunnelActor;
+            requestId?: string;
+            executionGrants?: WorkerExecutionGrantChannel;
+            operations?: readonly string[];
         }
     ): Promise<Response> => {
         if (!init.membership || !init.actor) {
             return failure('unauthorized', 'Tunnel actor identity is required', undefined, undefined, 403);
         }
 
-        const actorContext = actorContextOf(workerStore, init.membership, init.actor);
+        const actorContext = actorContextOf(
+            workerStore,
+            init.membership,
+            init.actor,
+            init.requestId,
+            init.executionGrants,
+            init.signal
+        );
         const spec = getBackendWorkspaceOperation(route.operation);
 
         if (spec.ownerOnly && !actorContext.owner) {
@@ -525,7 +690,8 @@ export function createWorkerTunnelHandler(
             if (!(body instanceof ReadableStream)) {
                 return failure('invalid', 'Interactive stream input required');
             }
-            return openInteractiveTunnel(services, httpDispatch, actorContext, body, init.signal);
+            const allowedOps = init.operations ? new Set(init.operations) : undefined;
+            return openInteractiveTunnel(services, httpDispatch, actorContext, body, init.signal, allowedOps);
         }
 
         if (route.operation === 'terminal-stream') {
