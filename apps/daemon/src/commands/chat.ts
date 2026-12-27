@@ -394,7 +394,7 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
     'chat.moveQueued': ({ queue }, command) => ({ chat: queue.move(command.chatId, command.itemId, command.index) }),
 
     /** A message that goes out at once is refused like `chat.send` for an agent that is switched off; a steer of a running turn needs nothing new of it. */
-    'chat.sendQueued': ({ store, runs, agents, queue }, command) => {
+    'chat.sendQueued': ({ store, runs, agents, queue, hostedExecutions, actor }, command) => {
         const chat = requireChat(store, command.chatId);
         const run = chat.orchestratorRunId ? runs.require(chat.orchestratorRunId) : undefined;
 
@@ -402,7 +402,7 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
             requireEnabled(agents, run.engine);
         }
 
-        return queue.sendNow(command.chatId, command.itemId);
+        return queue.sendNow(command.chatId, command.itemId, runId => hostedExecutions?.stage(runId, actor));
     },
 };
 

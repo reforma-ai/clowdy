@@ -61,6 +61,29 @@ test('authenticated worker first and resumed turns capture fresh execution while
     expect(binding.lifetime.aborted).toBe(true);
 });
 
+test('Send now from a held queue captures the client that launches the next turn', async () => {
+    const { f, act, chat, registry } = await setup();
+    const { runId } = await act('chat.send', { chatId: chat.id, text: 'first' });
+    const owner = { runId, chatId: chat.id };
+    const first = registry.read(owner)!;
+    const staged = spyOn(registry, 'stage');
+    await act('chat.send', { chatId: chat.id, text: 'queued', mode: 'queue' });
+    const item = getChat(f.h.store.db, chat.id)?.queue?.[0];
+    expect(item).toBeDefined();
+    expect(staged).not.toHaveBeenCalled();
+    await act('run.cancel', { runId });
+    await waitFor(() => f.h.run(runId).status === 'cancelled', 'first turn stopped and queue held');
+    expect(registry.read(owner)).toBeUndefined();
+
+    await act('chat.sendQueued', { chatId: chat.id, itemId: item!.id });
+    expect(staged).toHaveBeenCalledTimes(1);
+    const resumed = registry.read(owner);
+    expect(resumed?.executionId).toBeDefined();
+    expect(resumed?.executionId).not.toBe(first.executionId);
+    expect(resumed?.actor.userId).toBe(f.user.id);
+    expect(resumed?.actor.backendId).toBe(f.backendId);
+});
+
 test('same-ID enrollment replacement aborts execution and a direct resume cannot inherit worker authority', async () => {
     const { f, worker, act, chat, registry } = await setup();
     const first = await act('chat.send', { chatId: chat.id, text: 'first' });
