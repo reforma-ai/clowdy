@@ -57,11 +57,11 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--spacing-8);
-    padding: var(--spacing-8);
+    padding-block-end: var(--spacing-4);
 }
 
 .header[data-empty] {
-    padding-block-end: var(--spacing-4);
+    padding: var(--spacing-8) var(--spacing-8) var(--spacing-4);
 }
 
 .recentHeading {
