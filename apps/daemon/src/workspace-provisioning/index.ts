@@ -3,16 +3,17 @@ import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:f
 import { isAbsolute, join, resolve } from 'node:path';
 
 import { hasOnlyJunk } from '../fs/junk';
+import { CloneExecutionError, cloneWithFallbacks, prepareSshEnv } from '../git/cloneEngine';
 import { cloneThrough } from '../git/cloneThrough';
-import { isGitHubComRemote, parseRemote } from '../git/githubRemote';
+import { WriteEnvironment } from '../git/writeEnv';
+import { disconnectedTransport } from '../github/gitTransport';
 import { inheritedEnv } from '../process/env';
 import { runProgram } from '../process/run';
 import { isRemoteGitUrl } from './gitRemote';
 
-import type { BackendScope, GitHubRepo } from '@clowdy/protocol';
+import type { BackendScope, GitErrorDetails, GitHubRepo } from '@clowdy/protocol';
 
 const GIT_TIMEOUT_MS = 120_000;
-const SSH_FALLBACK_BUDGET_MS = 30_000;
 
 export interface PortableFolder {
     id: string;
@@ -43,6 +44,43 @@ export class ProvisionError extends Error {
         super(message);
         this.name = 'ProvisionError';
     }
+}
+
+/** Maps shared clone failures (`CommandError` / classified reasons) into `ProvisionError`. */
+export function toProvisionError(
+    error: unknown,
+    fallback = 'Git could not clone this repository on this machine'
+): ProvisionError {
+    if (error instanceof ProvisionError) return error;
+    const details =
+        error && typeof error === 'object' && 'details' in error
+            ? ((error as { details?: GitErrorDetails }).details ?? undefined)
+            : undefined;
+    if (details?.reason === 'git_not_installed') {
+        return new ProvisionError('git_failed', 'Install Git on this machine and try again');
+    }
+    if (details?.reason === 'ssh_host_key_failed') {
+        return new ProvisionError(
+            'git_failed',
+            'SSH could not verify the Git server on this machine. Verify its host key for the account running Clowdy and try again.'
+        );
+    }
+    if (details?.reason === 'git_auth_failed') {
+        return new ProvisionError(
+            'git_failed',
+            'Git authentication failed on this machine. Configure Git credentials for the account running Clowdy and try again.'
+        );
+    }
+    if (
+        !(error instanceof CloneExecutionError) &&
+        error &&
+        typeof error === 'object' &&
+        'code' in error &&
+        error.code === 'conflict'
+    ) {
+        return new ProvisionError('conflict', error instanceof Error ? error.message : fallback);
+    }
+    return new ProvisionError('git_failed', fallback);
 }
 const key = (...ids: string[]) => createHash('sha256').update(JSON.stringify(ids)).digest('hex');
 async function exists(path: string): Promise<boolean> {
@@ -113,21 +151,16 @@ export class WorkspaceProvisioner {
             deadline,
         }: { allowNoMatch?: boolean; config?: string[]; deadline?: number } = {}
     ): Promise<string> {
-        const env = inheritedEnv();
-        const useAcceptNew = (args[0] === 'clone' || args[0] === 'fetch') && !env.GIT_SSH_COMMAND;
-        if (useAcceptNew && env.HOME) {
-            await mkdir(join(env.HOME, '.ssh'), { recursive: true, mode: 0o700 }).catch(() => undefined);
-        }
+        const base = inheritedEnv();
+        const useAcceptNew = (args[0] === 'clone' || args[0] === 'fetch') && !base.GIT_SSH_COMMAND;
+        const env = useAcceptNew
+            ? await prepareSshEnv(base)
+            : { ...base, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', LC_ALL: 'C' };
         const result = await runProgram('git', ['-c', 'core.hooksPath=', ...config, ...args], {
             cwd,
             env: {
                 ...env,
-                ...(useAcceptNew && {
-                    GIT_SSH_COMMAND: 'ssh -o StrictHostKeyChecking=accept-new -o BatchMode=yes',
-                }),
                 GIT_ALLOW_PROTOCOL: 'https:ssh',
-                GIT_TERMINAL_PROMPT: '0',
-                GCM_INTERACTIVE: 'never',
                 LC_ALL: 'C',
             },
             timeoutMs: deadline === undefined ? GIT_TIMEOUT_MS : Math.max(1, deadline - Date.now()),
@@ -163,55 +196,22 @@ export class WorkspaceProvisioner {
     private async cloneFolder(cwd: string, url: string, destination: string): Promise<void> {
         if (this.clone) return this.clone(cwd, url, destination);
 
-        const failure = 'Git could not clone this repository on this machine';
-        const repo = !url.startsWith('https://') && isGitHubComRemote(url) ? parseRemote(url) : undefined;
-        const deadline = Date.now() + GIT_TIMEOUT_MS;
-        if (repo && this.isPublicGitHubRepository) {
-            const https = `https://github.com/${repo.owner}/${repo.name}.git`;
-            const effectiveUrl = (address: string) =>
-                this.git(cwd, ['ls-remote', '--get-url', '--', address], undefined, { deadline });
-            const remoteRules = await this.git(
+        try {
+            await cloneWithFallbacks({
+                address: url,
                 cwd,
-                [
-                    'config',
-                    '--get-regexp',
-                    '--null',
-                    '^url\\..*\\.pushinsteadof$|^remote\\.origin\\.(url|pushurl)$|^clone\\.defaultremotename$|^includeif\\.',
-                ],
-                undefined,
-                { allowNoMatch: true, deadline }
-            );
-            // Keep native Git in charge when configuration may choose a different fetch or push route for the new clone.
-            const hasRemoteOverride = remoteRules.split('\0').some(entry => {
-                if (!entry.startsWith('url.')) return entry !== '';
-                const separator = entry.indexOf('\n');
-                return separator !== -1 && url.startsWith(entry.slice(separator + 1));
+                destination,
+                environment: new WriteEnvironment(),
+                network: disconnectedTransport(),
+                timeoutMs: GIT_TIMEOUT_MS,
+                signal: new AbortController().signal,
+                fallbacks: this.isPublicGitHubRepository
+                    ? { isPublicGitHubRepository: this.isPublicGitHubRepository }
+                    : undefined,
             });
-            if (
-                !hasRemoteOverride &&
-                (await effectiveUrl(url)) === url &&
-                (await effectiveUrl(https)) === https &&
-                (await this.isPublicGitHubRepository(repo))
-            ) {
-                try {
-                    // Public reads use HTTPS. Pushes still use the SSH address configured for this Space.
-                    await this.git(
-                        cwd,
-                        ['clone', '--config', `remote.origin.pushurl=${url}`, '--', https, destination],
-                        failure,
-                        {
-                            config: ['-c', 'http.lowSpeedLimit=1', '-c', 'http.lowSpeedTime=10'],
-                            deadline: deadline - SSH_FALLBACK_BUDGET_MS,
-                        }
-                    );
-                    return;
-                } catch (error) {
-                    if (Date.now() >= deadline) throw error;
-                    await rm(destination, { recursive: true, force: true });
-                }
-            }
+        } catch (error) {
+            throw toProvisionError(error, 'Git could not clone this repository on this machine');
         }
-        await this.git(cwd, ['clone', '--', url, destination], failure, { deadline });
     }
 
     private async locked<T>(id: string, action: () => Promise<T>): Promise<T> {

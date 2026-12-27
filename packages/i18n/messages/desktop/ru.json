@@ -4545,7 +4545,7 @@
     "desktop_first_space_description": "Пространство может объединять один продукт с одной папкой или несколькими связанными репозиториями, либо коллекцию, например пет-проекты. Делитесь всем пространством с командой и ведите общие задачи. Личное пространство всегда доступно для вашей работы.",
     "desktop_first_space_create": "Создать пространство",
     "desktop_first_space_dismiss": "Продолжить в личном",
-    "desktop_space_folders_loading": "Загрузка папок Space",
+    "desktop_space_folders_loading": "Загружаем папки…",
     "desktop_space_folders_read_failed": "Не удалось прочитать папки Space",
     "desktop_space_folders_empty": "В этом Space нет папок",
     "desktop_space_folders_empty_hint": "Добавьте папку или клонируйте репозиторий, чтобы начать здесь чат",
@@ -4661,5 +4661,17 @@
     "desktop_space_create_organization_and_move": "Создать организацию и перенести",
     "desktop_space_create_organization_and_move_title": "Создать организацию и перенести «{name}»",
     "desktop_space_connect_choose_organization": "Выберите организацию, в которой будет размещён этот Space",
-    "desktop_space_organization_label": "Организация"
+    "desktop_space_organization_label": "Организация",
+    "desktop_space_folders_clone_needs_auth": "Репозиторий может быть приватным или требует доступ к Git",
+    "desktop_space_folders_clone_ssh_host_key": "Не удалось проверить SSH-ключ сервера Git",
+    "desktop_space_folders_clone_grant_required": "Выдай доступ GitHub App к {repo}",
+    "desktop_space_folders_retry_clone": "Повторить клонирование",
+    "desktop_git_setup_modal_title": "Настройка доступа к Git",
+    "desktop_git_setup_modal_title_device": "Настройка Git на {device}",
+    "desktop_git_setup_modal_auth_description": "Похоже, репозиторий приватный или на устройстве не настроен доступ к Git. Подключи GitHub CLI или Clowdy GitHub App ниже и попробуй снова.",
+    "desktop_git_setup_modal_missing_git_description": "Git ещё не установлен на этом устройстве. Установи его ниже и попробуй снова.",
+    "desktop_git_setup_modal_host_key_description": "SSH-ключ этого сервера изменился. Подключи GitHub ниже или обнови known_hosts на сервере и попробуй снова.",
+    "desktop_git_setup_modal_grant_description": "Выдай Clowdy доступ к {repo} на GitHub или войди через GitHub CLI ниже и попробуй снова",
+    "desktop_git_setup_modal_ssh_hint": "Или добавь SSH-ключ на {device}, если предпочитаешь SSH",
+    "desktop_git_setup_modal_ssh_hint_here": "Или добавь SSH-ключ на этом устройстве, если предпочитаешь SSH"
 }

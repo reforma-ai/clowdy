@@ -8,6 +8,7 @@ import { Plus, Version } from '@clowdy/icons/14';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { nativeFolderDialog, useRemoteMode } from '../features/remote/useRemoteMode';
+import { useOptionalRootStore } from '../stores';
 import { openBrowseFolderDialog } from './BrowseFolderDialog';
 import { openCloneRepository } from './CloneRepositoryForm';
 import styles from './FolderList.module.css';
@@ -197,6 +198,7 @@ function FolderAdder({
     transport?: Transport;
 }) {
     const [path, setPath] = useState('');
+    const root = useOptionalRootStore();
     // The system's dialog picks a folder of this computer, so for a daemon on a server the path is typed, or the repository is cloned there.
     const { remote } = useRemoteMode(transport);
     const choose = nativeFolderDialog(transport);
@@ -212,6 +214,7 @@ function FolderAdder({
             onClick={() =>
                 openCloneRepository({
                     transport,
+                    root,
                     onClone: onClone ?? (job => void job.result.then(made => made !== undefined && onAdd([made]))),
                 })
             }

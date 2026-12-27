@@ -11,6 +11,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { isRemoteDaemon, nativeFolderDialog } from '../features/remote/useRemoteMode';
 import { tildePath } from '../shared/displayPath';
 import { homeFolder } from '../shared/homeFolder';
+import { type RootStore, RootStoreProvider, useOptionalRootStore } from '../stores';
 import { openBrowseFolderDialog } from './BrowseFolderDialog';
 import styles from './CloneRepositoryForm.module.css';
 import { type CloneFailure, CloneJob, reasonOf } from './cloneJob';
@@ -20,6 +21,8 @@ import type { Transport } from '../daemon/transport';
 
 export interface CloneRepositoryProps {
     transport: Transport;
+    root?: RootStore | null;
+    deviceName?: string;
     /**
      * Called with the clone as soon as it has started, and the window is gone: it runs on its own (`CloneJob`) and the list the window was opened from shows it, and adds its folder
      * once it is made, whatever has become of the list meanwhile.
@@ -31,6 +34,7 @@ export interface CloneRepositoryProps {
 
 /** Opens the clone form over the folder list that requested it. */
 export function openCloneRepository(props: CloneRepositoryProps): void {
+    const content = <CloneRepositoryForm {...props} />;
     Modal.create({
         width: 460,
         shadow: true,
@@ -38,7 +42,7 @@ export function openCloneRepository(props: CloneRepositoryProps): void {
         closeOnEscape: true,
         closeButton: false,
         handle: false,
-        component: <CloneRepositoryForm {...props} />,
+        component: props.root ? <RootStoreProvider value={props.root}>{content}</RootStoreProvider> : content,
     });
 }
 
@@ -85,8 +89,15 @@ function targetParts(
 /**
  * The destination follows the daemon's answer for the repository URL and folder. Clone closes the dialog and runs with a cancellable progress notification.
  */
-export function CloneRepositoryForm({ transport, onClone, destination }: CloneRepositoryProps) {
+export function CloneRepositoryForm({
+    transport,
+    root: givenRoot,
+    deviceName,
+    onClone,
+    destination,
+}: CloneRepositoryProps) {
     const home = homeFolder.forTransport(transport);
+    const root = useOptionalRootStore() ?? givenRoot;
     const { modal } = useModalContext();
     const [url, setUrl] = useState('');
     const [folder, setFolder] = useState(destination ?? '');
@@ -142,7 +153,9 @@ export function CloneRepositoryForm({ transport, onClone, destination }: CloneRe
 
         starting.current = true;
         // The window goes at once: the clone is a job of its own, with its notification, and the list that asked for it shows it.
-        onClone(new CloneJob(transport, { url: address, path }));
+        const startJob = () =>
+            onClone(new CloneJob(transport, { url: address, path }, { root, deviceName, onRetry: startJob }));
+        startJob();
         modal.cancel();
     };
 

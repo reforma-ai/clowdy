@@ -28,6 +28,7 @@ import { FilesService } from './files/service';
 import { FsService } from './fs/service';
 import { GitBranchMerge } from './git/branchMerge';
 import { GitClone } from './git/clone';
+import { isPublicGitHubRepository } from './git/cloneEngine';
 import { GitWrites } from './git/commit';
 import { CreatePullRequests } from './git/createPullRequest';
 import { GitDiscard } from './git/discard';
@@ -44,6 +45,7 @@ import { treeReadsAfterRest } from './git/state';
 import { GitSwitch } from './git/switch';
 import { WriteEnvironment } from './git/writeEnv';
 import { announceGitHubChanged, announceGitLabChanged } from './github/announce';
+import { GitHubApi } from './github/api';
 import { GitHubAppAuth } from './github/appAuth';
 import { createAppTokenStore } from './github/appWindowsStore';
 import { GitHubConnection } from './github/connection';
@@ -220,10 +222,16 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // The one GitHub App connection: the only holder of the user's GitHub token, which reaches built-in source control operations through a callback and nothing else.
         const githubApp =
             options.githubApp ?? new GitHubAppAuth({ store: createAppTokenStore(join(config.dataDir, 'github-app')) });
+        const githubApi = new GitHubApi({ tokens: githubApp, timeoutMs: 5_000 });
         // Native Git is the default; App transport requires an explicit repository preference.
         const githubModes = new GitHubRepositoryModes(store.db);
         const gitNetwork = new GitHubGitTransport({
             modes: githubModes,
+            tokens: githubApp,
+            directory: join(config.dataDir, 'github-git'),
+        });
+        const gitAppNetwork = new GitHubGitTransport({
+            modes: { read: () => 'app', write: () => {} },
             tokens: githubApp,
             directory: join(config.dataDir, 'github-git'),
         });
@@ -452,6 +460,14 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 projectsDir: config.projectsDir,
                 environment: gitEnvironment,
                 network: gitNetwork,
+                fallbacks: {
+                    githubApp,
+                    appNetwork: gitAppNetwork,
+                    modes: githubModes,
+                    onModeChanged: () => announceGitHubChanged(store),
+                    findGh: () => nativePullRequests.findGh(),
+                    isPublicGitHubRepository: repo => isPublicGitHubRepository(githubApi, repo),
+                },
                 reserve: (path, options) => reserveClone(store, path, options),
             }),
             gitBranchMerge: new GitBranchMerge({

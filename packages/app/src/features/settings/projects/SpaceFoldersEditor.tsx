@@ -2,6 +2,8 @@ import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
 import { ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
+import { Shimmer } from '@clowdy/components/Shimmer';
+import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
@@ -45,20 +47,27 @@ import type { RootStore } from '../../../stores';
 
 const EMPTY_KEYS = () => '';
 
-function FolderCardState({ text, isError, action }: { text: string; isError?: boolean; action?: ReactNode }) {
+/** In place of the folders when they could not be had. */
+function FolderCardError({ text, action }: { text: string; action?: ReactNode }) {
     return (
         <>
-            <Text
-                role={isError ? 'alert' : 'status'}
-                variant="sm"
-                color={isError ? 'danger' : 'secondary'}
-                align="center"
-                wrap="anywhere"
-            >
+            <Text role="alert" variant="sm" color="danger" align="center" wrap="anywhere">
                 {text}
             </Text>
             {action}
         </>
+    );
+}
+
+/** In place of the folders while they are on their way. */
+function FolderCardLoading({ text }: { text: string }) {
+    return (
+        <Box direction="row" align="center" gap="sm">
+            <Spinner size="xxs" aria-hidden="true" />
+            <Text role="status" variant="sm" color="secondary" wrap="anywhere">
+                <Shimmer>{text}</Shimmer>
+            </Text>
+        </Box>
     );
 }
 
@@ -195,23 +204,25 @@ export const SpaceFoldersEditor = observer(function SpaceFoldersEditor({
                     getPath={EMPTY_KEYS}
                     getName={EMPTY_KEYS}
                     empty={
-                        <FolderCardState
-                            text={
-                                opening
-                                    ? m.desktop_preparing_space_on_name({ name: targetName })
-                                    : connectionError || m.desktop_settings_space_remote_unavailable()
-                            }
-                            isError={!opening}
-                            action={
-                                connection &&
-                                machine &&
-                                !opening && (
-                                    <Button size="sm" variant="bordered" onPress={() => setRetry(value => value + 1)}>
-                                        {m.common_retry()}
-                                    </Button>
-                                )
-                            }
-                        />
+                        opening ? (
+                            <FolderCardLoading text={m.desktop_preparing_space_on_name({ name: targetName })} />
+                        ) : (
+                            <FolderCardError
+                                text={connectionError || m.desktop_settings_space_remote_unavailable()}
+                                action={
+                                    connection &&
+                                    machine && (
+                                        <Button
+                                            size="sm"
+                                            variant="bordered"
+                                            onPress={() => setRetry(value => value + 1)}
+                                        >
+                                            {m.common_retry()}
+                                        </Button>
+                                    )
+                                }
+                            />
+                        )
                     }
                 />
             ) : (
@@ -282,7 +293,16 @@ const FolderEditorSession = observer(function FolderEditorSession({
         const url = view?.setup?.cloneUrl;
         const clone: FolderClone | undefined =
             project && row && view && url
-                ? { transport, projectId: project.id, folderId: view.folder.id, name: row.folder.name, url, path }
+                ? {
+                      transport,
+                      projectId: project.id,
+                      folderId: view.folder.id,
+                      name: row.folder.name,
+                      url,
+                      path,
+                      root,
+                      ...(setup && { deviceName: root.daemonLabel(setup.daemonId) }),
+                  }
                 : undefined;
         return { path, view, row, clone, job: jobByPath.get(path) };
     });
@@ -401,9 +421,8 @@ const FolderEditorSession = observer(function FolderEditorSession({
     const isGitMissing = root.githubFor(transport).setup?.git?.installed === false;
     const emptyError =
         entries.length === 0 && setup?.error ? (
-            <FolderCardState
+            <FolderCardError
                 text={setup.error}
-                isError
                 action={
                     <Button size="sm" variant="bordered" isDisabled={setup.busy} onPress={() => void setup.load()}>
                         {m.common_retry()}
@@ -438,6 +457,8 @@ const FolderEditorSession = observer(function FolderEditorSession({
                             ? () =>
                                   openCloneRepository({
                                       transport,
+                                      root,
+                                      ...(setup && { deviceName: root.daemonLabel(setup.daemonId) }),
                                       destination: view.folder.path,
                                       onClone: started => startClone(started, view.folder),
                                   })
@@ -513,13 +534,15 @@ const FolderEditorSession = observer(function FolderEditorSession({
                 transport={transport}
                 empty={
                     emptyError ??
-                    (setup?.status === 'loading'
-                        ? m.desktop_space_folders_loading()
-                        : setup?.status === 'ready'
-                          ? memberOnly
-                              ? m.desktop_space_folders_empty_member()
-                              : m.desktop_space_folders_empty()
-                          : undefined)
+                    (setup?.status === 'loading' ? (
+                        <FolderCardLoading text={m.desktop_space_folders_loading()} />
+                    ) : setup?.status === 'ready' ? (
+                        memberOnly ? (
+                            m.desktop_space_folders_empty_member()
+                        ) : (
+                            m.desktop_space_folders_empty()
+                        )
+                    ) : undefined)
                 }
             />
             {setup?.error && !emptyError ? (
