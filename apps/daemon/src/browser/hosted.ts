@@ -21,6 +21,8 @@ const MAX_SESSIONS = 3;
 const IDLE_MS = 60_000;
 const COMMAND_MS = 4_000;
 const MAX_PIPE_MESSAGE = 2 * 1024 * 1024;
+const STDERR_DRAIN_MS = 100;
+const CHROMIUM_ROOT_REFUSAL = 'Running as root without --no-sandbox is not supported';
 
 interface Pending {
     resolve: (result: Record<string, unknown>) => void;
@@ -112,10 +114,13 @@ class DebugPipe {
             this.#pending.clear();
             this.#input?.destroy();
             this.#output?.destroy();
+            // Preserve the startup refusal, even if a helper inherited stderr and outlives the browser.
+            const stderrDeadline = setTimeout(() => this.child.stderr?.destroy(), STDERR_DRAIN_MS).unref();
             try {
                 await this.#exited;
                 await rm(this.profile, { recursive: true, force: true });
             } finally {
+                clearTimeout(stderrDeadline);
                 this.onClose();
             }
         }));
@@ -322,6 +327,7 @@ class HostedTab {
 async function launch(executable: string, signal: AbortSignal, onClose: () => void): Promise<HostedTab> {
     const profile = await mkdtemp(join(tmpdir(), 'clowdy-browser-'));
     let pipe: DebugPipe | undefined;
+    let rootRefused = false;
     try {
         signal.throwIfAborted();
         const child = spawn(
@@ -339,9 +345,17 @@ async function launch(executable: string, signal: AbortSignal, onClose: () => vo
                 cwd: profile,
                 detached: true,
                 env: { HOME: profile, LANG: 'C.UTF-8', PATH: '/usr/bin:/bin' },
-                stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'],
+                stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'],
             }
         );
+        // Recognize Chrome’s refusal without retaining or forwarding its stderr. An explicit launcher can drop privileges.
+        let stderrTail = '';
+        child.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
+            if (rootRefused) return;
+            const output = stderrTail + chunk;
+            rootRefused = output.includes(CHROMIUM_ROOT_REFUSAL);
+            stderrTail = output.slice(1 - CHROMIUM_ROOT_REFUSAL.length);
+        });
         pipe = new DebugPipe(child, profile, signal, onClose);
         const { targetInfos } = (await pipe.send('Target.getTargets')) as {
             targetInfos?: { targetId: string; type: string; url: string }[];
@@ -359,6 +373,11 @@ async function launch(executable: string, signal: AbortSignal, onClose: () => vo
     } catch {
         if (pipe) await pipe.close();
         else await rm(profile, { recursive: true, force: true });
+        if (rootRefused) {
+            throw unavailable('Run the Clowdy daemon as a non-root user to open Chromium', {
+                reason: 'browser_running_as_root',
+            });
+        }
         throw unavailable('Couldn’t start Chromium with its sandbox on this device');
     }
 }
