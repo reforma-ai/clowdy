@@ -31,7 +31,7 @@
 }
 
 .group[data-collapsible] > .heading {
-    min-height: var(--spacing-36);
+    min-height: var(--spacing-40);
     margin: 0;
     padding: var(--spacing-sm) var(--spacing-12);
 }
