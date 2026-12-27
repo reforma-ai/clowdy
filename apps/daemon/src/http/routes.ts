@@ -73,6 +73,7 @@ import { clearViewed, listViewed, setViewed } from '../db/viewed';
 import { readWorkflowConcurrency } from '../db/workflowSettings';
 import { chatsOfWorkspace } from '../db/workspaces';
 import { readDocsTree } from '../docs/tree';
+import { chatOutputs, removeChatOutput } from '../domain/chatOutputs';
 import {
     linkChatPullRequest,
     listHydratedChatPullRequests,
@@ -1278,6 +1279,28 @@ export function createRoutes(context: RouteContext): Route[] {
                 const targetUrl =
                     queryUrl ?? (await readJson(request, z.object({ url: z.string().min(1) }).strict())).url;
                 return json({ removed: unlinkChatPullRequest(store, chatId, targetUrl) });
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/chats\/([^/]+)\/outputs$/,
+            handle: (request, _url, [id, chatId]) => {
+                const actor = actorOf(request);
+                assertProjectAccess(actor, id);
+                const chat = requireChat(store, chatId, actor);
+                if (chat.projectId !== id) throw notFound('Chat', chatId);
+                return json({ outputs: chatOutputs(store, chatId) });
+            },
+        },
+        {
+            method: 'DELETE',
+            pattern: /^\/v1\/projects\/([^/]+)\/chats\/([^/]+)\/outputs$/,
+            handle: (request, url, [id, chatId]) => {
+                const actor = actorOf(request);
+                assertProjectAccess(actor, id);
+                const chat = requireChat(store, chatId, actor);
+                if (chat.projectId !== id) throw notFound('Chat', chatId);
+                return json({ removed: removeChatOutput(store, chatId, url.searchParams.get('id') ?? '') });
             },
         },
         {

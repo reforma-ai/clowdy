@@ -856,6 +856,18 @@ const OPERATION_SPECS = [
         query: { url: value => value.length >= 1 && text(2048)(value) },
         required: ['url'],
     }),
+    defineOp({
+        operation: 'chat-outputs-list',
+        method: 'GET',
+        path: `${P}/chats/${ID_TEXT}/outputs`,
+    }),
+    defineOp({
+        operation: 'chat-outputs-remove',
+        method: 'DELETE',
+        path: `${P}/chats/${ID_TEXT}/outputs`,
+        query: { id },
+        required: ['id'],
+    }),
 
     // --- Owner-only GitHub/remote Git operations (blocked for granted members at both tunnel endpoints) ---
     defineOp({

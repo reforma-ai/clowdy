@@ -2,6 +2,12 @@ import { resolve } from 'node:path';
 
 import { formatSize } from '../attachments/message';
 
+/** The commands whose `output` is a file, a folder or a link. */
+const OUTPUT_TOOLS: ReadonlySet<string> = new Set(['chat_output_add', 'chat_output_remove']);
+
+/** What an output may be other than a path: a URL, a Markdown link to one, or the ID of an output. */
+const NOT_A_PATH = /^(?:[a-z][a-z0-9+.-]+:\/\/|\[.*\]\([a-z][a-z0-9+.-]+:\/\/|cho_\w+$)/is;
+
 /** The arguments of the task commands that name files on the machine: the CLI resolves them from its working folder, as a shell user expects. */
 const PATH_ARGUMENTS: Readonly<Record<string, string>> = {
     task_attach: 'paths',
@@ -9,8 +15,18 @@ const PATH_ARGUMENTS: Readonly<Record<string, string>> = {
     task_update: 'attach',
 };
 
-/** Makes the file paths of a task command absolute, from `cwd`; the daemon reads only absolute ones. */
+/** Makes the file paths of a task or output command absolute, from `cwd`. The slash that ends a folder stays. */
 export function resolveTaskFilePaths(toolName: string, input: Record<string, unknown>, cwd: string): void {
+    if (OUTPUT_TOOLS.has(toolName) && typeof input.output === 'string') {
+        const output = input.output.trim();
+
+        if (output && !NOT_A_PATH.test(output)) {
+            input.output = `${resolve(cwd, output)}${/[\\/]$/.test(output) ? '/' : ''}`;
+        }
+
+        return;
+    }
+
     const name = PATH_ARGUMENTS[toolName];
     const value = name === undefined ? undefined : input[name];
 

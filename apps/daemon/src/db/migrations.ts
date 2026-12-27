@@ -1341,4 +1341,22 @@ export const MIGRATIONS: Migration[] = [
             `);
         },
     },
+    {
+        version: 78,
+        up(db) {
+            // What the work of a chat produced (`domain/chatOutputs.ts`). `target` says what a row names, so one file or address is one row whatever its title.
+            db.run(`
+                CREATE TABLE chat_outputs (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                    chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+                    source_chat_id TEXT,
+                    target TEXT NOT NULL,
+                    output TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    UNIQUE(chat_id, target)
+                );
+            `);
+        },
+    },
 ];

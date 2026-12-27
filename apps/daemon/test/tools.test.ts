@@ -225,6 +225,9 @@ describe('the tool vocabulary', () => {
             'chat_tell',
             'chat_pr_link',
             'chat_pr_unlink',
+            'chat_output_add',
+            'chat_output_remove',
+            'chat_output_list',
             'worktree_move',
         ]);
 
@@ -265,6 +268,9 @@ describe('the tool vocabulary', () => {
             'chat_tell',
             'chat_pr_link',
             'chat_pr_unlink',
+            'chat_output_add',
+            'chat_output_remove',
+            'chat_output_list',
             'worktree_move',
             'ask_user',
         ]);
@@ -357,6 +363,9 @@ describe('the tool vocabulary', () => {
             'chat_tell',
             'chat_pr_link',
             'chat_pr_unlink',
+            'chat_output_add',
+            'chat_output_remove',
+            'chat_output_list',
             'worktree_move',
         ];
 
