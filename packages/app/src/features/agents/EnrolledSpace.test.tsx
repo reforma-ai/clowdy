@@ -17,6 +17,7 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
 import { TransportError } from '../../daemon/transport';
 import { PlaceTransportProvider, useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
+import { Shell } from '../../shell/Shell';
 import { ProjectProvider, ProjectUiProvider, RootStore, RootStoreProvider } from '../../stores';
 import { Backends } from '../backends/backendsStore';
 import { fixtureBackends } from '../backends/fixtureBackends';
@@ -593,6 +594,49 @@ describe('Enrolled machines in one Space', () => {
         expect(list).toHaveBeenCalledWith(FIXTURE_PROJECT_ID);
 
         root.dispose();
+    });
+
+    it.each(['loading', 'failed'] as const)('keeps another device usable while this computer is %s', async status => {
+        const { root, backends, bridge } = createMultiMachineSetup();
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('team')!);
+        runInAction(() => {
+            backends.worker = {
+                memberships: [],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+            };
+        });
+        await root.load();
+        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+        await vi.waitFor(() => expect(root.enrolled.has('enrolled:team:machine_build')).toBe(true));
+        const local = root.selectedProject!;
+        await local.load();
+        const remote = root.projectBindings(FIXTURE_PROJECT_ID).find(binding => !binding.isLocal)!;
+        await remote.state!.load();
+        act(() => {
+            root.projectUi(FIXTURE_PROJECT_ID).openChat('cht_remote_1');
+            runInAction(() => {
+                local.status = status;
+                local.error = 'Local snapshot failed';
+            });
+        });
+        try {
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <Shell />
+                    </RootStoreProvider>
+                )
+            );
+            await vi.waitFor(() =>
+                expect(container.querySelector('[data-device-section="enrolled:team:machine_build"]')).not.toBeNull()
+            );
+            expect(container.textContent).toContain('Remote deploy check');
+            expect(container.querySelector('[data-device-section="local"]')).toBeNull();
+            expect(root.projectUi(FIXTURE_PROJECT_ID).chatId).toBe('cht_remote_1');
+        } finally {
+            root.dispose();
+        }
     });
 
     it.each(['footer', 'menu'] as const)('shows archives of all loaded devices from the %s', async entry => {

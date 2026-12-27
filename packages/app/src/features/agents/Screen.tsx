@@ -77,7 +77,7 @@ export function Screen() {
 
     const activeBinding = root.activePlaceBinding(spaceProject.id);
     const requestedUnavailableDaemonId = (() => {
-        if (activeBinding && !activeBinding.isLocal && activeBinding.status !== 'connected') {
+        if (activeBinding && activeBinding.status !== 'connected') {
             return activeBinding.daemonId;
         }
         if (!activeBinding) {
@@ -555,7 +555,7 @@ export function Screen() {
         ? root.daemons.entryOf(requestedUnavailableDaemonId)
         : undefined;
     const unavailableBinding =
-        activeBinding && !activeBinding.isLocal && activeBinding.status !== 'connected'
+        activeBinding && activeBinding.status !== 'connected'
             ? activeBinding
             : requestedUnavailableDaemonId
               ? ({
@@ -569,15 +569,13 @@ export function Screen() {
     const hasReadyBinding = bindings.some(binding => binding.state?.status === 'ready');
     const devicesKnown = machineChoices.length > 0 || bindings.length > 0;
     const isBindingLoading = (binding: DaemonProjectBinding) =>
-        !binding.isLocal &&
-        (binding.status === 'connecting' ||
-            (binding.status === 'connected' && (!binding.state || binding.state.status === 'loading')));
+        binding.status === 'connecting' ||
+        (binding.status === 'connected' && (!binding.state || binding.state.status === 'loading'));
     const isChoiceLoading = (choice: DaemonMachineChoice) =>
-        !choice.isLocal &&
-        (choice.status === 'connecting' ||
-            (choice.online &&
-                typeof root.isEnrolledDaemonConnecting === 'function' &&
-                root.isEnrolledDaemonConnecting(choice.daemonId)));
+        choice.status === 'connecting' ||
+        (choice.online &&
+            typeof root.isEnrolledDaemonConnecting === 'function' &&
+            root.isEnrolledDaemonConnecting(choice.daemonId));
     const autoEnsurePending =
         !machineError && autoEnsureTarget !== undefined && autoEnsureAttemptRef.current !== autoEnsureAttemptKey;
     const anyDeviceLoading =
@@ -589,15 +587,8 @@ export function Screen() {
 
     const hasPlace = Boolean(activeProject && !activeProject.backendOnly && activeProject.project.folders.length > 0);
 
-    if (!machineError) {
-        if (
-            !spaceProject.backendOnly &&
-            (!activeBinding || activeBinding.isLocal) &&
-            activeProject?.status === 'loading'
-        ) {
-            return <ScreenLoader label={m.desktop_loading_chats()} />;
-        }
-    }
+    if (!machineError && !hasReadyBinding && activeProject?.status === 'loading')
+        return <ScreenLoader label={m.desktop_loading_chats()} />;
 
     const unavailableConnecting = Boolean(
         unavailableBinding &&
@@ -620,16 +611,13 @@ export function Screen() {
                 unavailableConnecting)
     );
     const viewingSpecificPlace = Boolean(ui.checkout || requestedChatOrRun || chat || run);
-    const failedRemoteBinding = Boolean(
-        activeBinding &&
-            !activeBinding.isLocal &&
-            activeBinding.status === 'connected' &&
-            activeBinding.state?.status === 'failed'
+    const failedBinding = Boolean(
+        activeBinding && activeBinding.status === 'connected' && activeBinding.state?.status === 'failed'
     );
     const targetUnavailableDaemonId =
         unavailableBinding && !unavailableConnecting
             ? unavailableBinding.daemonId
-            : failedRemoteBinding
+            : failedBinding
               ? activeBinding?.daemonId
               : undefined;
     const hasAlternativeMachine = Boolean(
@@ -646,11 +634,11 @@ export function Screen() {
         ? unavailableBinding?.status === 'revoked'
             ? m.desktop_conversation_workspace_access_was_revoked()
             : (unavailableBinding?.error ??
-              (failedRemoteBinding ? activeBinding?.state?.error : undefined) ??
+              (failedBinding ? activeBinding?.state?.error : undefined) ??
               m.desktop_conversation_device_offline({ name: root.daemonLabel(targetUnavailableDaemonId!) }))
         : undefined;
     const offlineDraftRetry = draftHasUnavailableTarget
-        ? failedRemoteBinding
+        ? failedBinding
             ? () => void activeBinding?.state?.load()
             : unavailableBinding && unavailableBinding.status !== 'revoked'
               ? retryMachine
@@ -769,7 +757,7 @@ export function Screen() {
                             </Button>
                         }
                     />
-                ) : failedRemoteBinding && !draftHasUnavailableTarget ? (
+                ) : failedBinding && !draftHasUnavailableTarget ? (
                     <PanelEmptyState
                         className={styles.empty}
                         title={m.desktop_conversation_space_load_failed_on_device({

@@ -111,7 +111,7 @@ export function loadedProjectBindings(
         Boolean(
             binding.state &&
                 !binding.state.backendOnly &&
-                (binding.isLocal || binding.state.status === 'ready') &&
+                binding.state.status === 'ready' &&
                 !root.isRemovedDevice?.(binding.daemonId)
         )
     );
