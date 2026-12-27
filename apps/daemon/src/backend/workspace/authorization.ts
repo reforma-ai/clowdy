@@ -1,4 +1,4 @@
-import { clientTrustEpoch } from '../clientTrust';
+import { clientIdentity, clientTrustEpoch } from '../clientTrust';
 import { type BackendTransaction } from '../database';
 import { BackendError } from '../errors';
 
@@ -51,14 +51,16 @@ export async function authorizeTunnelWorkspace(
     policy: BackendMachines,
     token: string,
     machineId: string
-): Promise<{ access: BackendWorkspaceAuthorization; epochs: string }> {
+): Promise<{ access: BackendWorkspaceAuthorization; epochs: string; desktopClient: boolean }> {
     return await store.db.write(async tx => {
         const actor = await store.authenticate(tx, token);
         const credentialId = await store.credentialId(tx, token);
         const access = await policy.authorizeWorkspace(tx, actor, machineId, credentialId);
+        const identity = await clientIdentity(tx, access.userId, credentialId);
         return {
             access,
             epochs: await computeWorkspaceEpochs(tx, store, machineId, access.userId, access.ownerUserId, credentialId),
+            desktopClient: identity.startsWith('desktop:'),
         };
     });
 }

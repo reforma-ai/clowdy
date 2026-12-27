@@ -9,6 +9,7 @@ import {
     MAX_INTERACTIVE_BUFFERED_BYTES,
     validateBackendWorkspaceJsonBody,
 } from '@clowdy/protocol';
+import { HOSTED_BROWSER_STREAM_REST } from '@clowdy/protocol/hostedBrowserStream';
 
 import { type ActorContext, LOCAL_OWNER_ACTOR, memberActor } from '../../actor';
 import { CommandError } from '../../errors';
@@ -18,6 +19,8 @@ import { daemonInteractiveHost } from '../../http/interactive-socket';
 import { failure } from '../../http/responses';
 import { handleTerminalClientMessage, SocketClient } from '../../http/terminals';
 import { tunnelFrame, tunnelFrames } from '../workspace/socket';
+import { type BrowserTunnelPolicyOptions, openBrowserTunnel } from './browserTunnel';
+import { openHostedBrowserStream } from './hostedBrowserStream';
 
 import type { Services } from '../../commands';
 import type { WorkerMembership, WorkerStore } from './store';
@@ -416,12 +419,13 @@ async function openFsWatchSocketTunnel(
     return new Response(output);
 }
 
-/** In-process worker tunnel handler invoking daemon routes, interactive sockets, terminals, and file watches directly. */
+/** In-process worker tunnel handler invoking daemon routes, interactive sockets, terminals, file watches, and browser tunnels directly. */
 export function createWorkerTunnelHandler(
     services: Services,
     workerStore: WorkerStore,
     httpDispatch: InProcessDispatch,
-    heartbeatMs?: number
+    heartbeatMs?: number,
+    browserTunnelOptions?: BrowserTunnelPolicyOptions
 ) {
     return async (
         route: BackendWorkspaceRoute,
@@ -475,6 +479,28 @@ export function createWorkerTunnelHandler(
 
         if (route.operation === 'fs-watch-socket') {
             return openFsWatchSocketTunnel(services, actorContext, route.target, init.signal, heartbeatMs);
+        }
+
+        if (route.operation === 'browser-tunnel') {
+            if (!(body instanceof ReadableStream)) {
+                return failure('invalid', 'Browser tunnel stream input required');
+            }
+            return openBrowserTunnel(workerStore, body, init.signal, browserTunnelOptions);
+        }
+
+        if (route.operation === 'hosted-browser-stream') {
+            const url = new URL(route.target, 'http://127.0.0.1');
+            const projectId = HOSTED_BROWSER_STREAM_REST.exec(url.pathname.slice(4))?.[1];
+            const sessionId = url.searchParams.get('sessionId');
+            if (!(body instanceof ReadableStream) || !projectId || !sessionId) {
+                return failure('invalid', 'Browser stream requires a project, session and input');
+            }
+            try {
+                return await openHostedBrowserStream(services, actorContext, projectId, sessionId, body, init.signal);
+            } catch (error) {
+                if (error instanceof CommandError) return failure(error.code, error.message, error.details);
+                throw error;
+            }
         }
 
         const request = new Request(`http://127.0.0.1${route.target}`, {

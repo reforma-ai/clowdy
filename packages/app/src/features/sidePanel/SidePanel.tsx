@@ -26,6 +26,7 @@ const TasksTab = lazy(() => import('../tasks').then(({ Screen }) => ({ default: 
 // And for the changes: the diff view and the editor's languages come with it.
 const ChangesTab = lazy(() => import('../changes/ChangesTab'));
 const BrowserTab = lazy(() => import('../browser/BrowserTab'));
+const DeviceBrowserPage = lazy(() => import('../browser/DeviceBrowserPage'));
 const HostedBrowserPage = lazy(() => import('../browser/HostedBrowserPage'));
 
 /**
@@ -133,15 +134,24 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
                                 ) : binding.isLocal ? (
                                     <BrowserTab key={activeProject?.id ?? ui.projectId} />
                                 ) : (
-                                    <HostedBrowserPage
-                                        key={JSON.stringify([
-                                            binding.daemonId,
-                                            binding.project.id,
-                                            browserPlace && placeKey(browserPlace),
-                                        ])}
-                                        transport={binding.transport}
+                                    <DeviceBrowserPage
+                                        key={JSON.stringify([binding.daemonId, spaceProject?.id, binding.project.id])}
+                                        daemonId={binding.daemonId}
+                                        uiProjectId={spaceProject?.id ?? ui.projectId}
                                         projectId={binding.project.id}
                                         place={browserPlace}
+                                        hosted={
+                                            <HostedBrowserPage
+                                                key={JSON.stringify([
+                                                    binding.daemonId,
+                                                    binding.project.id,
+                                                    browserPlace && placeKey(browserPlace),
+                                                ])}
+                                                transport={binding.transport}
+                                                projectId={binding.project.id}
+                                                place={browserPlace}
+                                            />
+                                        }
                                     />
                                 )}
                             </Suspense>

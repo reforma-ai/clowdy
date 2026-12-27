@@ -1,0 +1,2 @@
+import { createServer } from 'vite';
+const server=await createServer({configFile:process.cwd()+'/apps/desktop/vite.config.ts', server:{port:5389,proxy:{'/v1':{target:'http://127.0.0.1:5391',ws:true,changeOrigin:true,configure(proxy){proxy.on('proxyReq',req=>{req.setHeader('origin','http://127.0.0.1:5391');});proxy.on('proxyReqWs',req=>{req.setHeader('origin','http://127.0.0.1:5391');});}}}}});await server.listen();console.log('fixture vite ready');

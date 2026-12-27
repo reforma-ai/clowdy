@@ -207,6 +207,12 @@ export interface ProjectSnapshotQuery {
 /** The only way the UI talks to a daemon. */
 export interface Transport {
     readonly capabilities?: TransportCapabilities;
+    readonly hostedBrowserGeneration?: number;
+    openHostedBrowserStream?: (
+        projectId: ProjectId,
+        sessionId: string,
+        handlers: import('./hostedBrowserStream').HostedBrowserStreamHandlers
+    ) => import('./hostedBrowserStream').HostedBrowserViewerStream;
     /** Whether this transport talks to the daemon running on this computer (false for SSH and enrolled remote daemons). Defaults to true when omitted. */
     readonly isLocal?: boolean;
     /** The transport keeps tasks of its own for a Space that is in no account. Only the sample data does: real tasks live on a backend. */
@@ -218,7 +224,13 @@ export interface Transport {
     /** Updates the in-memory bearer token without dropping open sockets. */
     setToken?: (token: string) => void;
     /** Updates the target daemon address and bearer token after a move or restart. */
-    setAddress?: (address: { url: string; token: string; isLocal?: boolean; backendTunnel?: boolean }) => void;
+    setAddress?: (address: {
+        url: string;
+        token: string;
+        isLocal?: boolean;
+        backendTunnel?: boolean;
+        workspaceOperations?: readonly string[];
+    }) => void;
     /** Closes underlying sockets and releases global wake listeners. */
     close?: () => void;
     getRootSnapshot: () => Promise<RootSnapshot>;

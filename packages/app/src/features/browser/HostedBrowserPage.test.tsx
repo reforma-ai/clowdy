@@ -5,6 +5,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { resolveChannelConfig } from '../../daemon/channelConfig';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
 import { TransportError } from '../../daemon/transport';
@@ -51,17 +52,27 @@ function draw(transport: Transport, device: string) {
     act(() => root.render(<HostedBrowserPage key={device} transport={transport} projectId="prj_site" />));
 }
 
-async function enter(address: string) {
+async function typeAddress(address: string) {
     const input = container.querySelector('input')!;
     await act(async () => {
         input.focus();
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, address);
         input.dispatchEvent(new Event('input', { bubbles: true }));
     });
+}
+
+async function addressKey(key: string) {
     await act(async () => {
-        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        container
+            .querySelector('input')!
+            .dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
         await vi.runOnlyPendingTimersAsync();
     });
+}
+
+async function enter(address: string) {
+    await typeAddress(address);
+    await addressKey('Enter');
 }
 
 function toolbarButton(label: string) {
@@ -96,6 +107,41 @@ it('focuses the new tab address and returns to the start page when the remote ta
     );
     expect(newTab()).not.toBeNull();
     expect(container.querySelector('input')?.value).toBe('');
+
+    const recent = container.querySelector<HTMLElement>(
+        `[role="grid"][aria-label="${m.desktop_connections_recently_opened()}"] [role="row"]`
+    );
+    await act(async () => recent!.click());
+    expect(request).toHaveBeenLastCalledWith(
+        'prj_site',
+        expect.objectContaining({ action: 'open', url: 'http://localhost:5173/' }),
+        expect.any(AbortSignal)
+    );
+});
+
+it('offers a recent page under the address field and opens the arrow-key choice', async () => {
+    const request = vi.fn(
+        async (_project: string, action: HostedBrowserRequest): Promise<HostedBrowserReply> =>
+            action.action === 'open' ? { frame: { jpeg: 'YWJj', url: action.url } } : {}
+    );
+    draw(overrideTransport(new FixtureTransport(), { hostedBrowser: request }), 'device-a');
+    await enter('localhost:5173/guide');
+    await act(async () => toolbarButton('Close localhost:5173').click());
+
+    await typeAddress('guide');
+    expect(container.querySelector('[role="option"]')?.getAttribute('data-key')).toBe('http://localhost:5173/guide');
+    await addressKey('Escape');
+    expect(container.querySelector('[role="listbox"]')).toBeNull();
+    expect(request.mock.calls.map(([, action]) => action.action)).toEqual(['open', 'close']);
+
+    await typeAddress('guid');
+    await addressKey('ArrowDown');
+    await addressKey('Enter');
+    expect(request).toHaveBeenLastCalledWith(
+        'prj_site',
+        expect.objectContaining({ action: 'open', url: 'http://localhost:5173/guide' }),
+        expect.any(AbortSignal)
+    );
 });
 
 it('uses the device tab history and reloads its current page', async () => {
@@ -458,4 +504,138 @@ it('shows the terminal of the installation from the device of the page', async (
     await press(m.desktop_connections_hosted_browser_install_action());
     await wait(1000);
     expect(openTerminal.mock.calls.map(([id]) => id)).toEqual(['trm_install']);
+});
+
+it('uses advertised stream frames and acknowledges only image load while keeping HTTP for tab close', async () => {
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:hosted-frame');
+    let handlers!: import('../../daemon/hostedBrowserStream').HostedBrowserStreamHandlers;
+    const connection = { acknowledge: vi.fn(() => true), control: vi.fn(() => true), close: vi.fn() };
+    const browser = vi.fn(async (_project: string, _action: HostedBrowserRequest) => ({}));
+    const attach = vi.fn((_project: string, _session: string, current: typeof handlers) => {
+        handlers = current;
+        return connection;
+    });
+    const fixture: Transport = new FixtureTransport();
+    draw(
+        overrideTransport(fixture, {
+            capabilities: {
+                ...(fixture.capabilities ?? resolveChannelConfig({ isLocal: false }).capabilities),
+                hostedBrowserStream: true,
+            },
+            hostedBrowserGeneration: 0,
+            hostedBrowser: browser,
+            openHostedBrowserStream: attach,
+        }),
+        'stream-device'
+    );
+    await enter('http://localhost:5173/');
+    expect(attach).toHaveBeenCalledTimes(1);
+    act(() =>
+        handlers.onFrame({
+            sequence: 1,
+            revision: 0,
+            format: 'jpeg',
+            data: new Uint8Array([255, 216]),
+            url: 'http://localhost:5173/',
+            controls: { canGoBack: false, canGoForward: false, viewport: null },
+            crop: { x: 0, y: 0, width: 800, height: 600 },
+        })
+    );
+    expect(connection.acknowledge).not.toHaveBeenCalled();
+    const image = container.querySelector('img')!;
+    vi.spyOn(image, 'currentSrc', 'get').mockReturnValue('blob:hosted-frame');
+    act(() => image.dispatchEvent(new Event('load')));
+    expect(connection.acknowledge).toHaveBeenCalledWith(1);
+    await act(async () => vi.advanceTimersByTimeAsync(1500));
+    expect(browser.mock.calls.map(([, action]) => action.action)).toEqual(['open']);
+    await act(async () =>
+        container.querySelector<HTMLButtonElement>('button[aria-label="Close localhost:5173"]')!.click()
+    );
+    expect(browser.mock.calls.map(([, action]) => action.action)).toEqual(['open', 'close']);
+    expect(revoke).toHaveBeenCalledWith('blob:hosted-frame');
+});
+
+it('keeps the latest page address after expiry and reopens it only on explicit reload', async () => {
+    const browser = vi.fn(async (_project: string, action: HostedBrowserRequest) => {
+        if (action.action === 'open') return { frame: { jpeg: 'YWJj', url: 'http://localhost:5173/redirected' } };
+        if (action.action === 'frame') throw new TransportError('Expired', 503);
+        return {};
+    });
+    draw(overrideTransport(new FixtureTransport(), { hostedBrowser: browser }), 'expired-device');
+    await enter('http://localhost:5173/');
+    await wait(350);
+    expect(container.querySelector('input')!.value).toBe('http://localhost:5173/redirected');
+    expect(browser.mock.calls.filter(([, action]) => action.action === 'open')).toHaveLength(1);
+    await act(async () => toolbarButton('Reload').click());
+    expect(browser.mock.calls.filter(([, action]) => action.action === 'open').map(([, action]) => action)).toEqual([
+        expect.objectContaining({ url: 'http://localhost:5173/' }),
+        expect.objectContaining({ url: 'http://localhost:5173/redirected' }),
+    ]);
+});
+
+const deviceFavicon =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAO0lEQVR4AezXwQkAMAgDwOJ03afTdhodwacgF8g/3C/x383JxhmOAQQIECBAgAABAgQIECBAYL9Ad74LAAD//9KeXXIAAAAGSURBVAMA91NSoep1eTEAAAAASUVORK5CYII=';
+
+function streamedIconDevice() {
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:icon-page');
+    const connections: import('../../daemon/hostedBrowserStream').HostedBrowserStreamHandlers[] = [];
+    const base: Transport = new FixtureTransport();
+    const transport = overrideTransport(base, {
+        capabilities: {
+            ...(base.capabilities ?? resolveChannelConfig({ isLocal: false }).capabilities),
+            hostedBrowserStream: true,
+        },
+        hostedBrowserGeneration: 0,
+        hostedBrowser: vi.fn(async () => ({})),
+        openHostedBrowserStream: (_project, _session, handlers) => {
+            connections.push(handlers);
+            return { acknowledge: () => true, control: () => true, close() {} };
+        },
+    });
+    return {
+        transport,
+        connections,
+        frame: (sequence: number, favicon?: string) => ({
+            sequence,
+            revision: 0,
+            format: 'jpeg' as const,
+            data: new Uint8Array([255, 216]),
+            url: 'http://localhost:5173/',
+            favicon,
+            controls: { canGoBack: false, canGoForward: false, viewport: null },
+            crop: { x: 0, y: 0, width: 800, height: 600 },
+        }),
+    };
+}
+
+it('uses the device PNG directly and clears it when the next frame omits the icon', async () => {
+    const device = streamedIconDevice();
+    draw(device.transport, 'icon-device');
+    await enter('http://localhost:5173/');
+    act(() => device.connections[0]!.onFrame(device.frame(1, deviceFavicon)));
+    expect(container.querySelector('img[alt=""]')?.getAttribute('src')).toBe(deviceFavicon);
+    act(() => device.connections[0]!.onFrame(device.frame(2)));
+    expect(container.querySelector('img[alt=""]')).toBeNull();
+    expect(container.querySelector('[data-placeholder]')).not.toBeNull();
+});
+
+it('does not retain an icon across reattach or accept an old stream icon after switching devices', async () => {
+    const first = streamedIconDevice();
+    draw(first.transport, 'icon-first');
+    await enter('http://localhost:5173/');
+    act(() => first.connections[0]!.onFrame(first.frame(1, deviceFavicon)));
+    expect(container.querySelector('img[alt=""]')?.getAttribute('src')).toBe(deviceFavicon);
+    const second = streamedIconDevice();
+    draw(second.transport, 'icon-second');
+    act(() => first.connections[0]!.onFrame(first.frame(2, deviceFavicon)));
+    expect(container.querySelector('img[alt=""]')).toBeNull();
+    draw(first.transport, 'icon-first-return');
+    expect(first.connections).toHaveLength(2);
+    expect(container.querySelector('img[alt=""]')).toBeNull();
+    act(() => first.connections[0]!.onFrame(first.frame(3, deviceFavicon)));
+    expect(container.querySelector('img[alt=""]')).toBeNull();
+    act(() => first.connections[1]!.onFrame(first.frame(4, deviceFavicon)));
+    expect(container.querySelector('img[alt=""]')?.getAttribute('src')).toBe(deviceFavicon);
 });

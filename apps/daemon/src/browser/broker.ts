@@ -25,6 +25,16 @@ export interface BrowserConnection {
     close(): void;
 }
 
+type BrowserOpenOptions = {
+    attachSelected?: boolean;
+    resume?: boolean;
+    newTab?: boolean;
+    blank?: boolean;
+    navigateSelected?: boolean;
+    tabId?: string;
+    callTitle?: string;
+};
+
 interface Lease extends BrowserOwner {
     connection: BrowserConnection;
     spaceId: string;
@@ -65,6 +75,7 @@ function immutableContext(context: BrowserContext): BrowserContext {
  */
 export class BrowserBroker {
     #connection?: BrowserConnection;
+    #attachedRuns = new Map<string, string>();
     #hellos = new WeakMap<BrowserConnection, BrowserHello>();
     #leases = new Map<string, Lease>();
     #watchers = new Set<{ owner: BrowserOwner; notify: (reason: string) => void }>();
@@ -201,6 +212,10 @@ export class BrowserBroker {
         return !!lease && lease.runId === owner.runId && lease.chatId === owner.chatId && this.#active(owner);
     }
 
+    canAct(owner: BrowserOwner, leaseId: string): boolean {
+        return this.valid(owner, leaseId) && this.#leases.get(leaseId)?.state === 'active';
+    }
+
     /** Release one owned control lease while leaving the page open. */
     release(owner: BrowserOwner, leaseId: string): void {
         const lease = this.#leases.get(leaseId);
@@ -280,13 +295,14 @@ export class BrowserBroker {
     }
 
     stop(): void {
+        this.#attachedRuns.clear();
         for (const listener of this.#stopListeners) listener();
         this.#stopListeners.clear();
+        for (const id of this.#leases.keys()) this.#end(id, 'Browser daemon stopped');
         if (this.#connection) {
             const connection = this.#connection;
             for (const pending of this.#native.values())
                 if (pending.connection === connection) pending.reject(new Error('Computer daemon stopped'));
-            for (const id of this.#leases.keys()) this.#end(id, 'Browser daemon stopped');
             this.#connection = undefined;
             connection.close();
         }
@@ -325,21 +341,73 @@ export class BrowserBroker {
         owner: BrowserOwner,
         url: string,
         signal: AbortSignal,
-        options?: {
-            attachSelected?: boolean;
-            resume?: boolean;
-            newTab?: boolean;
-            blank?: boolean;
-            navigateSelected?: boolean;
-            tabId?: string;
-            callTitle?: string;
-        }
+        options?: BrowserOpenOptions
+    ): Promise<{ leaseId: string; actionId: string; result: BrowserResult }> {
+        if (this.#attachedRuns.get(owner.runId) === owner.chatId)
+            throw new Error('Browser run already has an attachment');
+        return this.#open(owner, url, signal, options, this.#connection);
+    }
+
+    /** Grants an explicit hosted attachment without changing Desktop registration or existing runs. */
+    async openAttached(
+        owner: BrowserOwner,
+        spaceId: string,
+        url: string,
+        signal: AbortSignal,
+        connection: BrowserConnection,
+        hello: BrowserHello
     ): Promise<{ leaseId: string; actionId: string; result: BrowserResult }> {
         owner = { ...owner };
-        const connection = this.#connection;
+        if ([...this.#leases.values()].some(lease => lease.runId === owner.runId && lease.chatId === owner.chatId))
+            throw new Error('Browser run already has an attachment');
+        const actualSpace = this.store ? getRun(this.store.db, owner.runId)?.projectId : owner.chatId;
+        if (spaceId !== actualSpace) throw new Error('Browser run is no longer active');
+        this.#hellos.set(connection, hello);
+        const opening = await this.#open(owner, url, signal, undefined, connection);
+        if (!this.valid(owner, opening.leaseId)) throw new Error('Browser attachment is unavailable');
+        this.#attachedRuns.set(owner.runId, owner.chatId);
+        return opening;
+    }
+
+    /** Only trusted explicit attachment admission can make an opening available to the tool. */
+    selectedAttachedOpening(
+        owner: BrowserOwner
+    ): { leaseId: string; actionId: string; result: BrowserResult } | undefined {
+        if (this.#attachedRuns.get(owner.runId) !== owner.chatId) return;
+        const matches = [...this.#leases.entries()].filter(
+            ([, lease]) => lease.runId === owner.runId && lease.chatId === owner.chatId
+        );
+        if (matches.length !== 1) throw new Error('Browser attachment is unavailable');
+        const [leaseId, lease] = matches[0]!;
+        if (!this.canAct(owner, leaseId) || lease.staged?.action.type !== 'open')
+            throw new Error('Browser attachment is unavailable');
+        return { leaseId, actionId: lease.staged.actionId, result: structuredClone(lease.staged.result) };
+    }
+
+    releaseAttachment(connection: BrowserConnection): void {
+        for (const [id, lease] of this.#leases) {
+            if (lease.connection === connection) this.#end(id, 'Browser attachment ended');
+        }
+        this.#hellos.delete(connection);
+    }
+
+    async #open(
+        owner: BrowserOwner,
+        url: string,
+        signal: AbortSignal,
+        options: BrowserOpenOptions | undefined,
+        connection: BrowserConnection | undefined
+    ): Promise<{ leaseId: string; actionId: string; result: BrowserResult }> {
+        owner = { ...owner };
         if (!connection) throw new Error('Browser desktop is unavailable');
         if (!this.#speaks(connection, { type: 'open', url })) throw new Error(BROWSER_ERROR.updateRequired);
         if (!this.#active(owner)) throw new Error('Browser run is no longer active');
+        if (
+            [...this.#leases.values()].some(
+                lease => lease.runId === owner.runId && lease.chatId === owner.chatId && lease.connection !== connection
+            )
+        )
+            throw new Error('Browser run already has an attachment');
         const existing = [...this.#leases.entries()].find(
             ([, lease]) =>
                 lease.connection === connection && lease.runId === owner.runId && lease.chatId === owner.chatId
@@ -630,6 +698,7 @@ export class BrowserBroker {
     }
 
     closeRun(runId: string): void {
+        this.#attachedRuns.delete(runId);
         for (const pending of this.#native.values()) if (pending.owner.runId === runId) pending.cancel();
         for (const [id, lease] of this.#leases) {
             if (lease.runId === runId) this.#end(id, 'Browser run ended');

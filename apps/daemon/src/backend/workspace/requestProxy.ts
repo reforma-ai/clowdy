@@ -83,7 +83,12 @@ export class TunnelRequestProxy {
         websocket: boolean,
         policy: BackendMachines
     ): Promise<Response> {
-        const { access, epochs } = await authorizeTunnelWorkspace(this.host.store, policy, token, machineId);
+        const { access, epochs, desktopClient } = await authorizeTunnelWorkspace(
+            this.host.store,
+            policy,
+            token,
+            machineId
+        );
         const peer = this.host.getPeer(machineId);
         if (!peer?.data.ready) throw new BackendError('conflict', 'The machine is offline');
 
@@ -108,6 +113,8 @@ export class TunnelRequestProxy {
         const spec = getBackendWorkspaceOperation(route.operation);
         if (spec.ownerOnly && access.access !== 'owner')
             throw new BackendError('forbidden', 'Only the machine owner can access this endpoint');
+        if (spec.desktopOnly && !desktopClient)
+            throw new BackendError('forbidden', 'Only an approved desktop client can access this endpoint');
 
         const kind = spec.body;
         const hasBody = kind !== 'none';

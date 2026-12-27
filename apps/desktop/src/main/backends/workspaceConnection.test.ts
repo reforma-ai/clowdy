@@ -5,10 +5,11 @@ import {
     PROTOCOL_VERSION,
     WORKSPACE_CONTRACT_REVISION,
 } from '@clowdy/protocol';
+import { HOSTED_BROWSER_STREAM_SUBPROTOCOL } from '@clowdy/protocol/hostedBrowserStream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
 
-import { WorkspaceConnection } from './workspaceConnection';
+import { WorkspaceConnection, type WorkspaceConnectionOptions } from './workspaceConnection';
 
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -21,6 +22,7 @@ async function fixture(
         requiredOperations?: readonly string[];
         workspace?: unknown;
         incompatibleHealth?: boolean;
+        resolveDirect?: WorkspaceConnectionOptions['resolveDirect'];
     } = {}
 ) {
     let file = 'original';
@@ -115,6 +117,7 @@ async function fixture(
         requiredOperations: options.requiredOperations,
         selection: { connectionId: 'connection', backendId: 'backend', userId: 'user', machineId: 'machine' },
         resolve: async () => ({ url: `http://127.0.0.1:${address.port}`, token: 'backend-only' }),
+        resolveDirect: options.resolveDirect,
     });
     cleanup.push(() => connection.stop());
     await connection.start();
@@ -127,6 +130,7 @@ async function fixture(
     return {
         connection,
         request,
+        server,
         searchStarted: () => searchStarted,
         searchClosed: () => searchClosed,
         offline: (value: boolean) => {
@@ -146,6 +150,96 @@ async function fixture(
         },
     };
 }
+
+it('keeps streamed browser HTTP and WebSocket traffic on the relay when an SSH route is available', async () => {
+    const direct = createServer((req, res) => {
+        res.setHeader('content-type', 'application/json');
+        res.end(req.url === '/v1/health' ? '{"ok":true}' : '{"via":"ssh"}');
+    });
+    await new Promise<void>(resolve => direct.listen(0, '127.0.0.1', resolve));
+    cleanup.push(async () => {
+        direct.closeAllConnections();
+        await new Promise<void>(resolve => direct.close(() => resolve()));
+    });
+    const { port } = direct.address() as { port: number };
+    const f = await fixture({
+        workspace: {
+            revision: WORKSPACE_CONTRACT_REVISION,
+            operations: [
+                'health',
+                'snapshot',
+                'interactive',
+                'workspace-command',
+                'hosted-browser',
+                'hosted-browser-stream',
+            ],
+        },
+        resolveDirect: () => ({ url: `http://127.0.0.1:${port}`, token: 'direct-only' }),
+    });
+    const relay = new WebSocketServer({ noServer: true });
+    cleanup.push(async () => {
+        for (const client of relay.clients) client.terminate();
+        relay.close();
+    });
+    const sessionId = 'a8db1f5c-94a2-49c7-a2c0-b2b6d29cc9a5';
+    const path = '/v1/projects/project/browser-preview';
+    const streamPath = `${path}/stream?sessionId=${sessionId}&version=1`;
+    const upgrades: string[] = [];
+    f.server.on('upgrade', (req, socket, head) => {
+        upgrades.push(req.url ?? '');
+        relay.handleUpgrade(req, socket, head, client => client.send(Buffer.from([1, 2, 3])));
+    });
+    const open = (query = '') =>
+        f.request(`${path}${query}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ action: 'open', sessionId, url: 'http://localhost/' }),
+        });
+    expect(await (await open()).json()).toEqual({ via: 'ssh' });
+    expect(await (await open('?stream=1')).json()).toMatchObject({ body: { action: 'open', sessionId } });
+
+    const address = f.connection.address!;
+    const connect = () => {
+        const client = new WebSocket(
+            address.url.replace(/^http/, 'ws') + streamPath,
+            HOSTED_BROWSER_STREAM_SUBPROTOCOL,
+            {
+                origin: 'app://clowdy',
+                headers: { authorization: `Bearer ${address.token}` },
+            }
+        );
+        cleanup.push(async () => {
+            client.terminate();
+        });
+        return client;
+    };
+    const client = connect();
+    const firstFrame = await new Promise<{ data: unknown; binary: boolean }>((resolve, reject) => {
+        client.once('message', (data, binary) => resolve({ data, binary }));
+        client.on('error', reject);
+    });
+    expect(firstFrame).toEqual({ data: Buffer.from([1, 2, 3]), binary: true });
+    expect(client.protocol).toBe(HOSTED_BROWSER_STREAM_SUBPROTOCOL);
+    expect(upgrades).toEqual([`/v1/machines/machine/daemon${streamPath}`]);
+
+    f.offline(true);
+    f.connection.refreshDirect();
+    await vi.waitFor(() => {
+        expect(f.connection.capabilities).toBeUndefined();
+        expect(client.readyState).toBe(WebSocket.CLOSED);
+    });
+    expect((await open('?stream=1')).status).toBe(503);
+    expect(await (await open()).json()).toEqual({ via: 'ssh' });
+
+    f.setWorkspace(undefined);
+    f.offline(false);
+    f.connection.refreshDirect();
+    await vi.waitFor(async () => expect((await open('?stream=1')).status).toBe(501));
+    const legacy = connect();
+    legacy.on('error', () => undefined);
+    await vi.waitFor(() => expect(legacy.readyState).toBe(WebSocket.CLOSED));
+    expect(upgrades).toHaveLength(1);
+});
 
 describe('enrolled workspace connection', () => {
     it('reads and writes bytes with native conflict status and body preserved', async () => {

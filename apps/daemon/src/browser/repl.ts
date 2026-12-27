@@ -455,6 +455,7 @@ export async function approveBrowserContext(
 /** Per-run state: the broker remains the authority for lease ownership. */
 export class BrowserRepl {
     private leaseId?: string;
+    private attachedTarget = false;
     private manual = false;
     private computerManual = false;
     private busy = false;
@@ -662,6 +663,43 @@ ${MANUAL.replace(
             if (!BROWSER_FREE_ACTIONS.has(raw.type as string)) {
                 if (!this.browserEnabled()) throw new Error(BROWSER_DISABLED_MESSAGE);
                 usedBrowser = true;
+                if (this.leaseId && !this.broker.valid(this.owner, this.leaseId)) this.leaseId = undefined;
+                if (!this.leaseId) {
+                    if (this.attachedTarget) throw new Error('Browser attachment is unavailable');
+                    const opening = this.broker.selectedAttachedOpening(this.owner);
+                    if (opening) {
+                        this.attachedTarget = true;
+                        try {
+                            await approve(opening.result.url, actionSignal, opening.result.generation);
+                            if (!this.broker.publishApproved(this.owner, opening.leaseId, opening.actionId))
+                                throw new Error('Browser attachment is unavailable');
+                            this.leaseId = opening.leaseId;
+                            this.currentUrl = opening.result.url;
+                            this.currentTabId = opening.result.tabId;
+                            this.currentGeneration = opening.result.generation;
+                        } catch (error) {
+                            this.broker.discardResult(this.owner, opening.leaseId, opening.actionId);
+                            if (this.broker.canAct(this.owner, opening.leaseId))
+                                this.broker.release(this.owner, opening.leaseId);
+                            throw error;
+                        }
+                    }
+                }
+                if (
+                    this.attachedTarget &&
+                    [
+                        'cuaListTabs',
+                        'cuaBindTab',
+                        'cuaCloseTab',
+                        'cuaSwitchTab',
+                        'cuaCreateTab',
+                        'cuaCreateOpen',
+                        'cuaSelectOpen',
+                        'attachSelected',
+                        'resume',
+                    ].includes(raw.type as string)
+                )
+                    throw new Error('unsupported');
             }
             if (raw.type === 'cuaEmitImage') {
                 if (
@@ -681,7 +719,7 @@ ${MANUAL.replace(
                 return '';
             }
             if (raw.type === 'cuaBrowserAvailable' || raw.type === 'cuaListBrowsers') {
-                if (!this.broker.connected) throw new Error('Browser desktop is unavailable');
+                if (!this.broker.connected && !this.attachedTarget) throw new Error('Browser desktop is unavailable');
                 if (raw.type === 'cuaBrowserAvailable' && raw.url !== undefined) {
                     if (typeof raw.url !== 'string') throw new Error('Invalid browser URL');
                     await approve(raw.url, actionSignal);
@@ -964,7 +1002,6 @@ ${MANUAL.replace(
                 });
                 return '';
             }
-            if (this.leaseId && !this.broker.valid(this.owner, this.leaseId)) this.leaseId = undefined;
             const attach = raw.type === 'attachSelected';
             const create = raw.type === 'cuaCreateOpen';
             const blank = create && raw.blank === true;

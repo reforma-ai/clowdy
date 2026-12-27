@@ -49,9 +49,30 @@ export interface BrowserTabState {
 export interface BrowserState {
     tabs: BrowserTabState[];
     selectedId: string | null;
+    /** Identifies the Space whose tabs were read, including during a Space switch. */
+    space?: string | null;
     sessionRestoreAvailable?: boolean;
     /** The space on show has a tab the person closed a moment ago that Reopen can bring back. */
     reopenable?: boolean;
+}
+
+/** A device's tabs of one space. Every call names both, so a late one never reaches another device. */
+export interface DeviceBrowserTarget {
+    daemonId: string;
+    space: string;
+}
+
+/** Whether the panel shows this computer's views on the device's own network. `unsupported` is final for the device as it is connected now. */
+export type DeviceBrowserStatus = 'native' | 'unavailable' | 'unsupported';
+
+export interface DeviceBrowserBridge {
+    /** Opens the device's route, once, for a panel that is on show. */
+    open: (target: DeviceBrowserTarget) => Promise<DeviceBrowserStatus>;
+    command: (target: DeviceBrowserTarget, command: BrowserCommand) => Promise<BrowserState>;
+    freeze: (target: DeviceBrowserTarget) => Promise<string | null>;
+    onState: (listener: (target: DeviceBrowserTarget, state: BrowserState) => void) => () => void;
+    /** A device that `open` found unavailable is worth another try. */
+    onRouteChanged: (listener: (target: DeviceBrowserTarget) => void) => () => void;
 }
 
 export interface BrowserBounds {

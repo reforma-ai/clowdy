@@ -8,6 +8,7 @@ import {
 
 import { daemonCaller } from '../localProcess';
 import {
+    type BrowserCarrier,
     type ConnectionDeps,
     type ConnectionTimings,
     type DaemonAddress,
@@ -64,6 +65,12 @@ export interface RemoteServiceDeps extends Omit<ConnectionDeps, 'timings'> {
     ) => RemoteConnection;
 }
 
+/** Whether a device's saved SSH connection can carry a browser: `unavailable` may recover, `unsupported` has no such route. */
+export type RemoteBrowserRoute =
+    | { state: 'available'; environmentId: string; carrier: BrowserCarrier }
+    | { state: 'unavailable' }
+    | { state: 'unsupported' };
+
 /**
  * Saved SSH remote hosts and their concurrent tunnels (`RemoteConnection`).
  * Each saved host connects, trusts its host key, installs/updates the Linux server, and disconnects independently
@@ -118,6 +125,24 @@ export class RemoteService implements RemoteActions {
     /** The tunnel address of a connected SSH environment, if any. */
     address(id: string): DaemonAddress | undefined {
         return this.#connections.get(id)?.address;
+    }
+
+    /**
+     * The SSH connection saved for an enrolled machine, for main only. The saved binding just finds it: the caller must
+     * verify the machine through the returned carrier.
+     */
+    browserRoute({ backendId, machineId }: { backendId: string; machineId: string }): RemoteBrowserRoute {
+        if (!this.#deps.browserEgress || this.#disposed) return { state: 'unsupported' };
+        let recoverable = false;
+        for (const { id, transport, remoteMachineIds } of this.#deps.store.list()) {
+            if (transport === 'direct' || remoteMachineIds?.[backendId] !== machineId) continue;
+            const connection = this.#connections.get(id);
+            const carrier = connection?.browserCarrier;
+            if (carrier) return { state: 'available', environmentId: id, carrier };
+            // Connected without a carrier: this host only takes the ordinary tunnel.
+            if (connection?.status.state !== 'connected') recoverable = true;
+        }
+        return { state: recoverable ? 'unavailable' : 'unsupported' };
     }
 
     /** Nudges any reconnecting SSH environments to try again at once after wake. */
@@ -725,8 +750,20 @@ export class RemoteService implements RemoteActions {
     }
 
     async #create(environment: RemoteEnvironment): Promise<RemoteConnection> {
-        const { runner, paths, known, get, freePort, hold, now, log, timings, daemonChanged, createConnection } =
-            this.#deps;
+        const {
+            runner,
+            paths,
+            known,
+            get,
+            browserEgress,
+            freePort,
+            hold,
+            now,
+            log,
+            timings,
+            daemonChanged,
+            createConnection,
+        } = this.#deps;
         let connection: RemoteConnection | undefined;
         const listener = {
             status: (status: RemoteStatus) => {
@@ -753,7 +790,7 @@ export class RemoteService implements RemoteActions {
                 if (connection.status.state === 'connected') this.#onConnected(environment, connection);
             },
         };
-        const deps: ConnectionDeps = { runner, paths, known, get, freePort, hold, now, log, timings };
+        const deps: ConnectionDeps = { runner, paths, known, get, browserEgress, freePort, hold, now, log, timings };
 
         if (environment.transport === 'direct')
             throw new RemoteInputError('Direct connections have been retired. Enroll the machine through a backend');

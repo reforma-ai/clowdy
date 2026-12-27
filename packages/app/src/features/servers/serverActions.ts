@@ -6,6 +6,7 @@ import { isLocalAddress } from '../../bridge/linkDestinations';
 import { TransportError } from '../../daemon/transport';
 import { displayError } from '../../shared/i18nDaemon';
 import { browserPreference } from '../browser/browserPreference';
+import { openOnBoundDevice } from '../browser/deviceBrowser';
 import { isPlaceReady, type Place } from '../sidePanel/currentPlace';
 import { terminalsStoreOf } from '../terminal/useTerminalsStore';
 import { askServerInputs } from './ServerInputDialog';
@@ -254,6 +255,35 @@ export function whyNotOpenRemoteServer(
 }
 
 /**
+ * The Space and device a server belongs to. A project ID can also be that of an unrelated project on another device, so the transport names the device; without one, the place the window
+ * shows does. Nothing when the device cannot be told.
+ */
+function serverBinding(root: RootStore, projectId: ProjectId, transport: Transport | undefined) {
+    if (transport) {
+        const session = root.sessionForTransport(transport);
+        if (!session) return undefined;
+        const uiProjectId = root.uiProjectIdFor(projectId, [session]);
+        const binding = root.projectBindings(uiProjectId).find(({ daemonId }) => daemonId === session.daemonId);
+        return binding && { uiProjectId, binding };
+    }
+    const shown = root.panelPlaceBinding();
+    if (shown && root.selectedProjectId && [shown.project.id, root.selectedProjectId].includes(projectId))
+        return { uiProjectId: root.selectedProjectId, binding: shown };
+    const uiProjectId = root.uiProjectIdFor(projectId);
+    const binding = root.panelPlaceBinding(uiProjectId);
+    return binding && { uiProjectId, binding };
+}
+
+function couldNotOpenLink(): ServerResult {
+    toast.error({
+        get message() {
+            return m.desktop_conversation_couldn_t_open_the_link();
+        },
+    });
+    return refused('Couldn’t open the link');
+}
+
+/**
  * Opens the server's own address, as the daemon gives it in `url`, in the Browser panel: the selected tab loads it (`navigate`, from inside the panel on an empty tab), or a new tab does after
  * the panel is shown (`browser-new-tab` from a draft, or `new-tab` from outside the browser, respecting preferences). The window never builds a `localhost:port` address of its own. A no-op with the reason when `whyNotOpen` says so.
  * With the built-in browser turned off in Settings the address opens in the system browser, the way the window opens any link (main sends it there while the browser is off).
@@ -263,11 +293,14 @@ export async function openServer(
     projectId: ProjectId | undefined,
     server: ServerInfo,
     mode: OpenMode,
-    transport?: Pick<Transport, 'isLocal'>
+    transport?: Transport
 ): Promise<ServerResult> {
     const enabled = root.browserSettings.enabled;
-    const bound = transport ?? (projectId !== undefined ? root.transportFor({ projectId }) : undefined);
-    const why = whyNotOpen(projectId, server, enabled, bound);
+    const target = projectId !== undefined ? serverBinding(root, projectId, transport) : undefined;
+    // `localhost` is this computer's only for a server known to run here. This is settled before any preference can send the address to the system browser.
+    const why = whyNotOpen(projectId, server, enabled, {
+        isLocal: target?.binding.isLocal === true && transport?.isLocal !== false,
+    });
     const browser = window.desktop?.browser;
 
     if (why !== undefined || projectId === undefined || server.url === null)
@@ -282,7 +315,13 @@ export async function openServer(
 
     if (!browser) return refused('The browser is available in the desktop app');
 
-    if (mode !== 'navigate') root.projectUi(projectId).openSidePanelTab('browser');
+    // The panel shows the tabs of one device. An address of any other would open out of sight, or on the wrong network.
+    if (!target || root.panelPlaceBinding(target.uiProjectId)?.daemonId !== target.binding.daemonId)
+        return couldNotOpenLink();
+
+    if (openOnBoundDevice(root, target.uiProjectId, server.url)) return done;
+
+    if (mode !== 'navigate') root.ui.forProject(target.uiProjectId).openSidePanelTab('browser');
 
     try {
         await browser.command(
@@ -291,13 +330,7 @@ export async function openServer(
 
         return done;
     } catch {
-        toast.error({
-            get message() {
-                return m.desktop_conversation_couldn_t_open_the_link();
-            },
-        });
-
-        return refused('Couldn’t open the link');
+        return couldNotOpenLink();
     }
 }
 

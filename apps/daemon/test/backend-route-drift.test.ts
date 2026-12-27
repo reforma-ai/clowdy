@@ -51,6 +51,12 @@ const LOCAL_ONLY_ROUTES = new Set<string>([
     'GET ^\\/v1\\/git\\/avatar$',
 ]);
 
+/**
+ * Worker-tunnel-only operations that intentionally do NOT exist on the local loopback daemon HTTP server.
+ * Native Desktop browsing uses its own view and hosted browsing attaches through the worker.
+ */
+const TUNNEL_ONLY_OPERATIONS = new Set<string>(['browser-tunnel', 'hosted-browser-stream']);
+
 /** Routes whose native response is SSE (`text/event-stream`). */
 const SSE_ROUTE_KEYS = new Set<string>([
     'GET ^\\/v1\\/events$',
@@ -250,6 +256,20 @@ describe('daemon route <-> protocol Operation Registry 1:1 drift check', () => {
         const phantom: string[] = [];
 
         for (const spec of BACKEND_WORKSPACE_OPERATIONS) {
+            if (TUNNEL_ONLY_OPERATIONS.has(spec.operation)) {
+                for (const pathRegex of spec.paths) {
+                    for (const samplePath of expandPatternSamples(pathRegex)) {
+                        const matched = endpoints.some(
+                            endpoint =>
+                                endpoint.method === spec.method &&
+                                endpoint.transport === spec.transport &&
+                                endpoint.pattern.test(samplePath)
+                        );
+                        expect(matched).toBe(false);
+                    }
+                }
+                continue;
+            }
             for (const pathRegex of spec.paths) {
                 const samples = expandPatternSamples(pathRegex);
                 expect(samples.length).toBeGreaterThan(0);

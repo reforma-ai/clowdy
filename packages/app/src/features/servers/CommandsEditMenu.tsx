@@ -24,6 +24,7 @@ import { EDIT_LAUNCH_FILE_FAILURE } from './addServer';
 import { discoverPackageScripts, type PackageScript, savePackageScript, suggestedScripts } from './packageScripts';
 import { type PlaceServers, serversOf } from './serversStore';
 
+import type { PopoverProps } from '@clowdy/components/Popover';
 import type { ReactNode } from 'react';
 import type { ServerActions } from './useServers';
 
@@ -248,12 +249,14 @@ export function CommandsEditTrigger({
     servers,
     actions,
     isEmpty,
+    placement = 'bottom end',
     children,
 }: {
     place: Place;
     servers: PlaceServers | undefined;
     actions: ServerActions;
     isEmpty?: boolean;
+    placement?: PopoverProps['placement'];
     children: ReactNode | ((isOpen: boolean) => ReactNode);
 }) {
     const [isOpen, setIsOpen] = useState(false);
@@ -261,7 +264,7 @@ export function CommandsEditTrigger({
     return (
         <MenuTrigger isOpen={isOpen} onOpenChange={setIsOpen}>
             {typeof children === 'function' ? children(isOpen) : children}
-            <Popover placement="bottom end" spacing="xs" width={260}>
+            <Popover placement={placement} spacing="xs" width={260}>
                 <CommandsEditMenu
                     place={place}
                     servers={servers}

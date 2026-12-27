@@ -1,4 +1,3 @@
-import { Input } from '@clowdy/components/Input';
 import { PanelEmptyState, PanelHeader, PanelLoadingState } from '@clowdy/components/Panel';
 import { AddTab, Tab, TabStrip } from '@clowdy/components/TabStrip';
 import { toast } from '@clowdy/components/Toast';
@@ -10,19 +9,23 @@ import { browserAddress } from '../../bridge/browser';
 import { isUnknownRequest, TransportError } from '../../daemon/transport';
 import { useWorkspaceBinding } from '../../stores/WorkspaceBinding';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
+import { BrowserAddress } from './BrowserAddress';
 import { BrowserFavicon } from './BrowserFavicon';
 import { BrowserNavigationButtons } from './BrowserNavigationButtons';
-import { BrowserServersCard } from './BrowserServers';
+import { BrowserRecentPages, BrowserServersCard } from './BrowserServers';
+import startStyles from './BrowserServers.module.css';
 import styles from './BrowserTab.module.css';
 import { ViewportButton } from './BrowserViewport';
+import { browserHistory, useRecentPages } from './browserHistory';
 import { canSetUpHostedBrowser, HostedBrowserSetup } from './HostedBrowserSetup';
 import { onHostedBrowserLink } from './hostedBrowserLinks';
+import { createHostedStreamViewer, retainedHostedSession } from './hostedStreamViewer';
 
 import type { HostedBrowserReply, HostedBrowserRequest, ProjectId } from '@clowdy/protocol';
 import type { Transport } from '../../daemon/transport';
 import type { Place } from '../sidePanel/currentPlace';
 
-type Frame = NonNullable<HostedBrowserReply['frame']>;
+type Frame = NonNullable<HostedBrowserReply['frame']> & { src?: string; favicon?: string };
 type PreviewRequest = NonNullable<Transport['hostedBrowser']>;
 type PageAction = Exclude<HostedBrowserRequest['action'], 'close'>;
 type Action = { [K in PageAction]: Omit<Extract<HostedBrowserRequest, { action: K }>, 'sessionId'> }[PageAction];
@@ -98,6 +101,7 @@ function createViewer(
             }
         },
         close() {
+            if (controller.signal.aborted) return;
             controller.abort();
             clearTimeout(timer);
             if (started) void request({ action: 'close', sessionId }).catch(() => undefined);
@@ -109,9 +113,20 @@ function positionInFrame(image: HTMLImageElement, x: number, y: number) {
     // The remote viewport may have changed before the client decodes the replacement frame.
     if (image.currentSrc !== image.src) return;
     const bounds = image.getBoundingClientRect();
+    let { left, top, width, height } = bounds;
+    if (image.style.objectFit === 'contain' && image.naturalWidth && image.naturalHeight) {
+        const scale = Math.min(width / image.naturalWidth, height / image.naturalHeight);
+        const fittedWidth = image.naturalWidth * scale;
+        const fittedHeight = image.naturalHeight * scale;
+        left += (width - fittedWidth) / 2;
+        top += (height - fittedHeight) / 2;
+        width = fittedWidth;
+        height = fittedHeight;
+    }
     if (!bounds.width || !bounds.height || x < bounds.left || y < bounds.top || x > bounds.right || y > bounds.bottom)
         return;
-    return { x: (x - bounds.left) / bounds.width, y: (y - bounds.top) / bounds.height };
+    if (!width || !height || x < left || y < top || x > left + width || y > top + height) return;
+    return { x: (x - left) / width, y: (y - top) / height };
 }
 
 type PageProps = { transport: Transport; projectId: ProjectId; place?: Place };
@@ -120,15 +135,22 @@ type PageProps = { transport: Transport; projectId: ProjectId; place?: Place };
 export default function HostedBrowserPage(props: PageProps) {
     const request = props.transport.hostedBrowser;
     const { transport, projectId } = props;
-    const [source, setSource] = useState({ transport, projectId, request, generation: 0 });
-    if (source.transport !== props.transport || source.projectId !== props.projectId || source.request !== request) {
-        setSource({ transport, projectId, request, generation: source.generation + 1 });
+    const scope = `${transport.hostedBrowserGeneration ?? 0}|${projectId}|${props.place?.folder.id ?? ''}|${props.place?.workspace?.id ?? ''}`;
+    const [source, setSource] = useState({ transport, projectId, request, scope, generation: 0 });
+    if (
+        source.transport !== props.transport ||
+        source.projectId !== props.projectId ||
+        source.request !== request ||
+        source.scope !== scope
+    ) {
+        setSource({ transport, projectId, request, scope, generation: source.generation + 1 });
     }
     return (
         <HostedBrowserViewer
             key={source.generation}
             {...props}
             request={request}
+            scope={scope}
             closePage={() => setSource(current => ({ ...current, generation: current.generation + 1 }))}
         />
     );
@@ -140,12 +162,52 @@ function HostedBrowserViewer({
     place,
     request,
     closePage,
-}: PageProps & { request?: PreviewRequest; closePage: () => void }) {
-    const viewer = useRef<ReturnType<typeof createViewer> | null>(null);
+    scope,
+}: PageProps & { request?: PreviewRequest; closePage: () => void; scope: string }) {
+    const viewer = useRef<{
+        send: (action: Action) => void;
+        close: () => void;
+        detach?: () => void;
+        resize?: (size: { width: number; height: number }) => void;
+        rendered?: (src: string) => void;
+        failed?: (error: unknown) => void;
+    } | null>(null);
+    const streaming = transport.capabilities?.hostedBrowserStream === true && !!transport.openHostedBrowserStream;
     const addressInput = useRef<HTMLInputElement>(null);
-    const [requested, setRequested] = useState('');
+    const pageArea = useRef<HTMLDivElement>(null);
+    const areaRef = useRef(HOSTED_BROWSER_AUTO_SIZE);
+    const [area, setArea] = useState(HOSTED_BROWSER_AUTO_SIZE);
+    useEffect(() => {
+        const element = pageArea.current;
+        if (!streaming || !element || typeof ResizeObserver === 'undefined') return;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const observer = new ResizeObserver(() => {
+            clearTimeout(timer);
+            timer = setTimeout(() => {
+                const rect = element.getBoundingClientRect();
+                if (rect.width <= 0 || rect.height <= 0) return;
+                const size = {
+                    width: Math.max(200, Math.min(3840, Math.round(rect.width))),
+                    height: Math.max(200, Math.min(3840, Math.round(rect.height))),
+                };
+                areaRef.current = size;
+                setArea(size);
+                viewer.current?.resize?.(size);
+            }, 80);
+        });
+        observer.observe(element);
+        return () => {
+            clearTimeout(timer);
+            observer.disconnect();
+        };
+    }, [streaming]);
+    const [requested, setRequested] = useState(() =>
+        streaming ? (retainedHostedSession(transport, scope)?.url ?? '') : ''
+    );
     const [draft, setDraft] = useState<string | null>(null);
     const [frame, setFrame] = useState<Frame | null>(null);
+    const history = browserHistory(transport, `hosted:${transport.hostedBrowserGeneration ?? 0}:${projectId}`);
+    const recent = useRecentPages(history);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [browserMissing, setBrowserMissing] = useState(false);
@@ -202,9 +264,31 @@ function HostedBrowserViewer({
 
     useEffect(() => {
         if (!request) return;
-        const current = createViewer(
+        let visitedUrl: string | undefined;
+        const make = streaming
+            ? (
+                  request: Parameters<typeof createViewer>[0],
+                  show: (frame: Frame) => void,
+                  fail: (error: unknown) => void
+              ) => {
+                  void request;
+                  return createHostedStreamViewer(
+                      transport,
+                      projectId,
+                      scope,
+                      frame => show({ ...frame, jpeg: '' }),
+                      fail,
+                      () => setLoading(false)
+                  );
+              }
+            : createViewer;
+        const current = make(
             (action, signal) => request.call(transport, projectId, action, signal),
             frame => {
+                const favicon = 'favicon' in frame && typeof frame.favicon === 'string' ? frame.favicon : undefined;
+                history.record({ url: frame.url, title: '', favicon }, visitedUrl !== frame.url);
+                visitedUrl = frame.url;
+                setRequested(frame.url);
                 setFrame(frame);
                 setLoading(false);
             },
@@ -223,6 +307,7 @@ function HostedBrowserViewer({
             }
         );
         viewer.current = current;
+        if ('resize' in current && typeof current.resize === 'function') current.resize(areaRef.current);
         const offLink =
             uiProjectId && daemonId
                 ? onHostedBrowserLink({ uiProjectId, daemonId, nativeProjectId: projectId }, open)
@@ -230,9 +315,10 @@ function HostedBrowserViewer({
         return () => {
             offLink?.();
             viewer.current = null;
-            current.close();
+            if ('detach' in current && typeof current.detach === 'function') current.detach();
+            else current.close();
         };
-    }, [projectId, request, transport, uiProjectId, daemonId, open]);
+    }, [projectId, request, transport, uiProjectId, daemonId, open, scope, streaming, history]);
 
     return (
         <div className={styles.root} data-browser-toast-anchor="">
@@ -259,10 +345,13 @@ function HostedBrowserViewer({
                         active
                         label={tabLabel}
                         tooltip={pageUrl}
-                        icon={<BrowserFavicon />}
+                        icon={<BrowserFavicon src={loading ? undefined : frame?.favicon} />}
                         closeLabel={m.desktop_connections_close_v0({ v0: tabLabel })}
                         onSelect={() => addressInput.current?.focus()}
-                        onClose={closePage}
+                        onClose={() => {
+                            viewer.current?.close();
+                            closePage();
+                        }}
                     />
                 )}
             </TabStrip>
@@ -277,33 +366,42 @@ function HostedBrowserViewer({
                     }
                 />
                 <div className={styles.addressContainer}>
-                    <Input
-                        type="text"
+                    <BrowserAddress
                         variant="bordered"
                         size="sm"
+                        recent={recent}
+                        target={place ? { projectId, place } : false}
                         aria-label={m.desktop_connections_address_or_search()}
                         inputRef={addressInput}
                         placeholder={m.desktop_connections_search_or_enter_address()}
                         isDisabled={!request}
                         value={address}
                         onChange={setDraft}
-                        onSubmit={() => open(address)}
+                        onSubmit={open}
                     />
                 </div>
                 <PanelHeader.Actions>
                     <ViewportButton
                         hasPage={!!controls && !loading}
                         viewport={frame?.controls?.viewport ?? undefined}
-                        area={HOSTED_BROWSER_AUTO_SIZE}
+                        area={streaming ? area : HOSTED_BROWSER_AUTO_SIZE}
                         send={({ viewport }) => changePage({ action: 'viewport', viewport })}
                     />
                 </PanelHeader.Actions>
             </div>
-            <div className={`${styles.page} ${styles.hostedPage}`}>
+            <div ref={pageArea} className={`${styles.page} ${styles.hostedPage}`}>
                 {request &&
                     !requested &&
                     (place ? (
-                        <BrowserServersCard coversPage={false} preview={{ projectId, place, open }} />
+                        <BrowserServersCard
+                            coversPage={false}
+                            preview={{ projectId, place, open }}
+                            recent={{ pages: recent, open }}
+                        />
+                    ) : recent.length ? (
+                        <section className={startStyles.overlay} aria-label={m.desktop_connections_new_tab()}>
+                            <BrowserRecentPages pages={recent} open={open} />
+                        </section>
                     ) : (
                         <PanelEmptyState label={m.desktop_connections_enter_a_url_to_preview_your_app()} />
                     ))}
@@ -328,7 +426,16 @@ function HostedBrowserViewer({
                     <div className={styles.hostedViewport}>
                         <img
                             className={styles.hostedFrame}
-                            src={`data:image/jpeg;base64,${frame.jpeg}`}
+                            style={
+                                streaming && !frame.controls?.viewport
+                                    ? { width: '100%', height: '100%', objectFit: 'contain' }
+                                    : undefined
+                            }
+                            src={frame.src ?? `data:image/jpeg;base64,${frame.jpeg}`}
+                            onLoad={event => {
+                                if (event.currentTarget.currentSrc === frame.src) viewer.current?.rendered?.(frame.src);
+                            }}
+                            onError={() => viewer.current?.failed?.(new Error('Browser frame could not be decoded'))}
                             alt={m.desktop_connections_browser_preview()}
                             draggable={false}
                             onClick={event => {

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { BrowserSnapshot, observeBrowserPage } from '@clowdy/lib/browserObservation';
 import { BROWSER_ERROR, browserCallTitleSchema } from '@clowdy/protocol';
 import { ClipboardItem, clipboard } from 'electron';
 
@@ -11,7 +12,6 @@ import { INPUT_ACK_TIMEOUT_MS, inputAcknowledgement, keyEvent } from './browserI
 import { navigateBrowser } from './browserNavigation';
 import { captureBrowserScreenshot } from './browserScreenshot';
 import { SELECT_TEXT_FUNCTION } from './browserSelectText';
-import { BrowserSnapshot } from './browserSnapshot';
 
 import type { BrowserActionRequest, BrowserContext, BrowserResult } from '@clowdy/protocol';
 import type { WebContents } from 'electron';
@@ -1104,21 +1104,17 @@ export class BrowserAgent {
                     break;
                 }
                 case 'observe': {
-                    const text = await lease.snapshot.observe(
-                        (method, params, session) => contents.debugger.sendCommand(method, params, session),
-                        contents.getTitle(),
-                        contents.getURL(),
-                        action.mode,
-                        action.full
+                    return await observeBrowserPage(
+                        lease.snapshot,
+                        {
+                            send: (method, params, session) => contents.debugger.sendCommand(method, params, session),
+                            getTitle: () => contents.getTitle(),
+                            getURL: () => contents.getURL(),
+                            getUserAt: () => lease.userAt,
+                        },
+                        action,
+                        () => this.#check(lease, epoch)
                     );
-                    this.#check(lease, epoch);
-                    return {
-                        url: contents.getURL(),
-                        title: contents.getTitle(),
-                        generation: lease.snapshot.generation,
-                        text,
-                        ...(lease.userAt && { userActiveMs: Date.now() - lease.userAt }),
-                    };
                 }
                 case 'find': {
                     const text = lease.snapshot.find(action);

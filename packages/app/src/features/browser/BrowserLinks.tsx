@@ -8,7 +8,8 @@ import { SYSTEM_LINK_DESTINATIONS } from '../../bridge/linkDestinations';
 import { newChatFromShell } from '../../shell/shellCommands';
 import { useRootStore } from '../../stores';
 import { browserPreference } from './browserPreference';
-import { keepHostedBrowserLinkFor, openHostedBrowserLink } from './hostedBrowserLinks';
+import { browserOf, openOnBoundDevice, otherDeviceOf, tabSpaceOf } from './deviceBrowser';
+import { keepHostedBrowserLinkFor } from './hostedBrowserLinks';
 
 export function BrowserLinks() {
     const root = useRootStore();
@@ -17,10 +18,14 @@ export function BrowserLinks() {
         if (!browser) return;
         const stop = reaction(
             // With the built-in browser off, or no active place open, there is no panel to show a link in: main then sends every link to the system browser.
-            () =>
-                root.selectedProjectId && root.hasActivePlace && root.browserSettings.enabled
-                    ? browserPreference.destinations
-                    : SYSTEM_LINK_DESTINATIONS,
+            () => {
+                if (!root.selectedProjectId || !root.hasActivePlace || !root.browserSettings.enabled)
+                    return SYSTEM_LINK_DESTINATIONS;
+                // localhost of another device is not one the system browser of this computer can reach.
+                return otherDeviceOf(root.panelPlaceBinding(root.selectedProjectId))
+                    ? { ...browserPreference.destinations, local: 'clowdy' as const }
+                    : browserPreference.destinations;
+            },
             destinations => void browser.setLinkDestinations(destinations),
             { fireImmediately: true, equals: compareStructural }
         );
@@ -31,7 +36,7 @@ export function BrowserLinks() {
                 const uiProjectId = root.selectedProjectId;
                 if (!uiProjectId || !root.browserSettings.enabled) return undefined;
                 const binding = root.panelPlaceBinding(uiProjectId);
-                return binding && !binding.isLocal && binding.status === 'connected'
+                return binding && otherDeviceOf(binding) && binding.status === 'connected'
                     ? { uiProjectId, daemonId: binding.daemonId, nativeProjectId: binding.project.id }
                     : undefined;
             },
@@ -76,17 +81,13 @@ export function BrowserLinks() {
                 toast.error({ message: m.desktop_conversation_couldn_t_open_the_link() });
                 return;
             }
-            if (!binding.isLocal) {
+            if (otherDeviceOf(binding)) {
                 const address = externalBrowserUrl(url);
                 if (!address) {
                     toast.error({ message: m.desktop_conversation_couldn_t_open_the_link() });
                     return;
                 }
-                openHostedBrowserLink(
-                    { uiProjectId: projectId, daemonId: binding.daemonId, nativeProjectId: binding.project.id },
-                    address
-                );
-                root.ui.forProject(projectId).openSidePanelTab('browser');
+                openOnBoundDevice(root, projectId, address);
                 return;
             }
             root.ui.forProject(projectId).openSidePanelTab('browser');
@@ -95,12 +96,18 @@ export function BrowserLinks() {
                 .catch(() => toast.error({ message: m.desktop_conversation_couldn_t_open_the_link() }));
         });
         const offPageShortcut = browser.onPageShortcut?.(request => {
+            const uiProjectId = root.selectedProjectId;
+            if (!uiProjectId) return;
+            const tabs = browserOf(root.panelPlaceBinding(uiProjectId), uiProjectId);
             const available = () =>
-                request.space === root.selectedProjectId &&
+                uiProjectId === root.selectedProjectId &&
+                request.space === tabSpaceOf(root.panelPlaceBinding(uiProjectId), uiProjectId) &&
                 root.browserSettings.enabled &&
                 root.showsProjectScreen &&
                 root.hasActivePlace &&
-                root.panelPlaceBinding(request.space)?.isLocal === true &&
+                root.panelPlaceBinding(uiProjectId) !== undefined &&
+                // The page belongs to the device the panel shows: this computer's tabs name none.
+                otherDeviceOf(root.panelPlaceBinding(uiProjectId)) === request.daemonId &&
                 (request.action === 'newChat' ||
                     (root.selectedProjectUi?.sidePanelOpen === true &&
                         root.selectedProjectUi.sidePanelTab === 'browser')) &&
@@ -108,9 +115,9 @@ export function BrowserLinks() {
                 request.time >= interactedAt &&
                 Date.now() - request.time >= 0 &&
                 Date.now() - request.time < 500;
-            if (!available()) return;
+            if (!tabs || !available()) return;
             const focused = document.activeElement;
-            void browser
+            void tabs
                 .command({ type: 'state' })
                 .then(state => {
                     if (!available() || document.activeElement !== focused || state.selectedId !== request.tabId)
@@ -120,7 +127,7 @@ export function BrowserLinks() {
                         document
                             .querySelector<HTMLElement>('[data-browser-toast-anchor] input')
                             ?.focus({ preventScroll: true });
-                        void browser.command({ type: 'reopen', space: request.space }).catch(() => undefined);
+                        void tabs.command({ type: 'reopen', space: request.space }).catch(() => undefined);
                     } else newChatFromShell(root);
                 })
                 .catch(() => undefined);

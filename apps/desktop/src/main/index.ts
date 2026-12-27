@@ -61,7 +61,6 @@ import { BrowserSessionGate } from './browser/browser-import/session-gate';
 import { browserUrl, browserUserAgent, browserUserUrl, openTabExternally } from './browser/browserAddressPolicy';
 import { BrowserAgent } from './browser/browserAgent';
 import { parseAnnotationCommand } from './browser/browserAnnotationController';
-import { parseBrowserCommand } from './browser/browserCommands';
 import { BrowserControl } from './browser/browserControl';
 import { clearBrowsingData } from './browser/browserData';
 import { BrowserDownloads } from './browser/browserDownloads';
@@ -69,6 +68,9 @@ import { installBrowserPermissions } from './browser/browserPermissions';
 import { popupAction, refreshBrowserPopupLocales } from './browser/browserPopup';
 import { attachBrowserRendererLifecycle } from './browser/browserRendererLifecycle';
 import { BrowserSessionStore } from './browser/browserSessionStore';
+import { parseWindowBrowserCommand, registerDeviceBrowserIpc } from './browser/deviceBrowserIpc';
+import { isDeviceBrowserSession, openDeviceBrowserProfile } from './browser/deviceBrowserProfile';
+import { DeviceBrowsers } from './browser/deviceBrowsers';
 import { pruneBunCopies, updatesDir } from './bundle';
 import { createClipboardFiles, systemClipboardFilesDeps } from './clipboardFiles';
 import { NativeComputer } from './computer/nativeComputer';
@@ -107,7 +109,6 @@ import {
     windowsBuild,
 } from './security';
 import { createSpeechService, microphoneAccess } from './speech';
-import { zoomBounds } from './zoomBounds';
 
 disableSpeculativeDns(app.commandLine);
 
@@ -180,6 +181,8 @@ let quitRequested = false;
 let restartRequested = false;
 const closingBrowserWindows = new Set<number>();
 const browsers = new Map<number, BrowserViews>();
+/** Tabs that browse through other devices. Kept apart from `browsers`, which is what the agent, the previews and the saved session read. */
+let deviceBrowsers: DeviceBrowsers | undefined;
 const browserActiveChats = new Map<number, string>();
 const browserInitializations = new Map<number, Promise<BrowserViews>>();
 let browserSessionStore: BrowserSessionStore | undefined;
@@ -349,6 +352,8 @@ function start(): void {
             browserSessionGate?.observe(contents);
             return;
         }
+        // Its views hold these pages to their own rules.
+        if (isDeviceBrowserSession(contents.session)) return;
         lockNavigation(
             contents,
             trustedOrigin,
@@ -556,6 +561,7 @@ function start(): void {
             if (browserImportService?.busy || browserSessionGate?.busy) throw new Error('Browser is busy');
             await clearBrowsingData(browserSession, parsed);
             for (const browser of browsers.values()) browser.forgetClosedTabs();
+            await deviceBrowsers?.clear(parsed);
         });
         ipcMain.handle(IPC_CHANNELS.browserShowDownload, (event, id: unknown) => {
             if (
@@ -628,11 +634,8 @@ function start(): void {
                 throw new Error('Untrusted sender');
             const window = BrowserWindow.fromWebContents(event.sender);
             if (!window || !browserSession) throw new Error('Browser window unavailable');
-            const [width, height] = window.getContentSize();
-            const zoom = window.webContents.getZoomFactor();
-            const command = parseBrowserCommand(input, Math.ceil(width / zoom), Math.ceil(height / zoom));
+            const command = parseWindowBrowserCommand(window, input);
             const isBounds = command.type === 'bounds' || command.type === 'previewBounds';
-            if (isBounds && command.bounds) command.bounds = zoomBounds(command.bounds, zoom, width, height);
             if (storageGate.busy && command.type !== 'state' && !isBounds)
                 throw new Error('Browser site data import is in progress');
             let initialization = browserInitializations.get(window.id);
@@ -713,6 +716,8 @@ function start(): void {
             dir: path.join(app.getPath('userData'), 'remote'),
             known: knownHosts,
             overrides: {
+                // The Windows carrier still needs the checks the macOS one passed.
+                browserEgress: process.platform === 'darwin',
                 daemonChanged: (environmentId, address) => {
                     backendsRef?.updateSshDaemonAddress(environmentId, address);
                 },
@@ -741,6 +746,7 @@ function start(): void {
 
         remote.onChange(state => {
             BrowserWindow.getAllWindows().forEach(window => window.webContents.send(REMOTE_CHANNELS.changed, state));
+            deviceBrowsers?.routesChanged();
         });
         // A canceled window close must keep its SSH tunnel; dispose only when the quit will complete.
         app.on('will-quit', () => remote.dispose());
@@ -788,7 +794,7 @@ function start(): void {
                 if (
                     !browserImport.busy &&
                     !storageGate.busy &&
-                    ![...browsers.values()].some(browser => browser.hasPages())
+                    ![...browsers.values(), ...(deviceBrowsers?.allViews() ?? [])].some(browser => browser.hasPages())
                 ) {
                     restart();
                     return;
@@ -879,9 +885,29 @@ function start(): void {
             openBrowser: url => shell.openExternal(url),
             known: knownHosts,
             onSshRemoteMachineIds: (environmentId, ids) => remote.setRemoteMachineIds(environmentId, ids),
+            sshBrowserRoute: device => remote.browserRoute(device),
             log: message => console.info(`[backends] ${message}`),
         });
         backendsRef = backends;
+
+        const routedBrowsers = new DeviceBrowsers({
+            routes: {
+                state: daemonId => backends.browserRouteState(daemonId),
+                deviceKey: daemonId => backends.browserDeviceKey(daemonId),
+                open: (daemonId, signal) => backends.openBrowserRoute(daemonId, signal),
+            },
+            openProfile: openDeviceBrowserProfile,
+            createViews: (window, partition, daemonId, notify) =>
+                new BrowserViews(window, partition, notify, { routed: { daemonId } }),
+            publish: (window, target, state) => window.webContents.send(IPC_CHANNELS.deviceBrowserState, target, state),
+            routeChanged: (window, target) => {
+                if (!window.isDestroyed()) window.webContents.send(IPC_CHANNELS.deviceBrowserRouteChanged, target);
+            },
+        });
+        deviceBrowsers = routedBrowsers;
+        registerDeviceBrowserIpc(ipcMain, trustedOrigin, routedBrowsers, window =>
+            closingBrowserWindows.has(window.id)
+        );
 
         // Only the app's own page hears the backends, and of a sign-in only its code: no poll secret, state or credential.
         const toAppWindows = (channel: string, value: unknown) =>
@@ -889,7 +915,10 @@ function start(): void {
                 .filter(window => !window.isDestroyed() && isTrustedUrl(window.webContents.getURL(), trustedOrigin))
                 .forEach(window => window.webContents.send(channel, value));
 
-        backends.onWorkspaceStatus(event => toAppWindows(BACKEND_CHANNELS.workspaceStatus, event));
+        backends.onWorkspaceStatus(event => {
+            toAppWindows(BACKEND_CHANNELS.workspaceStatus, event);
+            routedBrowsers.routesChanged();
+        });
         app.on('will-quit', () => backends.dispose());
         backends.onChange(connections => {
             toAppWindows(BACKEND_CHANNELS.changed, connections);
@@ -1233,27 +1262,34 @@ async function flushBrowserState(window: BrowserWindow | undefined, hasPages: bo
 
 /** Ask each browser page before a restart; a canceled page keeps the app open. */
 async function closeAllBrowsers(): Promise<boolean> {
-    const completed: BrowserViews[] = [];
+    for (const browser of browsers.values()) saveBrowserState(browser);
+    if (
+        !(await flushBrowserState(
+            BrowserWindow.getAllWindows().find(candidate => !activityPopover.isChild(candidate)),
+            [...browsers.values()].some(browser => browser.hasPages())
+        ))
+    )
+        return false;
+    if (await closeViews([...browsers.values(), ...(deviceBrowsers?.allViews() ?? [])])) return true;
+    for (const current of browsers.values()) saveBrowserState(current);
+    return false;
+}
+
+/** Closes the pages of every set of views, or resumes those already closed when one page stays. */
+async function closeViews(views: Pick<BrowserViews, 'closeAll' | 'resumeAfterClose'>[]): Promise<boolean> {
+    const completed: typeof views = [];
+    const resume = () => completed.forEach(previous => previous.resumeAfterClose());
     try {
-        for (const browser of browsers.values()) saveBrowserState(browser);
-        if (
-            !(await flushBrowserState(
-                BrowserWindow.getAllWindows().find(candidate => !activityPopover.isChild(candidate)),
-                [...browsers.values()].some(browser => browser.hasPages())
-            ))
-        )
-            return false;
-        for (const browser of browsers.values()) {
+        for (const browser of views) {
             if (!(await browser.closeAll())) {
-                for (const previous of completed) previous.resumeAfterClose();
-                for (const current of browsers.values()) saveBrowserState(current);
+                resume();
                 return false;
             }
             completed.push(browser);
         }
         return true;
     } catch (error) {
-        for (const previous of completed) previous.resumeAfterClose();
+        resume();
         throw error;
     }
 }
@@ -1306,16 +1342,24 @@ function openWindow(): BrowserWindow {
     });
     let approved = false;
     let closing = false;
+    const resumeBrowsers = () => {
+        browsers.get(window.id)?.resumeAfterClose();
+        for (const routed of deviceBrowsers?.viewsOf(window) ?? []) routed.resumeAfterClose();
+    };
     const cancelApprovedClose = () => {
         if (!approved || window.isDestroyed()) return;
         approved = false;
         closingBrowserWindows.delete(window.id);
         quitRequested = false;
+        resumeBrowsers();
         const browser = browsers.get(window.id);
-        browser?.resumeAfterClose();
         if (browser) saveBrowserState(browser);
     };
-    window.once('closed', () => closingBrowserWindows.delete(window.id));
+    window.once('closed', () => {
+        closingBrowserWindows.delete(window.id);
+        deviceBrowsers?.windowClosed(window);
+    });
+    attachBrowserRendererLifecycle(window.webContents, { hide: () => deviceBrowsers?.hide(window) });
     window.webContents.on('will-prevent-unload', event => {
         setImmediate(() => {
             if (!event.defaultPrevented && !closing && !window.isDestroyed()) {
@@ -1370,20 +1414,21 @@ function openWindow(): BrowserWindow {
             return;
         }
         const browser = browsers.get(window.id);
-        if (!browser) return;
+        const routed = deviceBrowsers?.viewsOf(window) ?? [];
+        if (!browser && routed.length === 0) return;
         event.preventDefault();
         closing = true;
-        saveBrowserState(browser);
+        if (browser) saveBrowserState(browser);
         void (async () => {
-            if (!(await flushBrowserState(window, browser.hasPages()))) return false;
-            return browser.closeAll();
+            if (browser && !(await flushBrowserState(window, browser.hasPages()))) return false;
+            return closeViews([...(browser ? [browser] : []), ...routed]);
         })()
             .then(allowed => {
                 closing = false;
                 if (!allowed || window.isDestroyed()) {
                     closingBrowserWindows.delete(window.id);
                     quitRequested = false;
-                    if (!window.isDestroyed()) saveBrowserState(browser);
+                    if (browser && !window.isDestroyed()) saveBrowserState(browser);
                     return;
                 }
                 approved = true;
@@ -1394,7 +1439,7 @@ function openWindow(): BrowserWindow {
                 closing = false;
                 closingBrowserWindows.delete(window.id);
                 quitRequested = false;
-                browser.resumeAfterClose();
+                resumeBrowsers();
             });
     });
     attachNativeScroll(window);

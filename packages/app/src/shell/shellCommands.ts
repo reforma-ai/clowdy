@@ -3,6 +3,7 @@ import { folderNames } from '@clowdy/protocol';
 
 import { chatFolder, resolveSelection, visibleChats } from '../features/agents/agentTree';
 import { startNewChat } from '../features/agents/openNewChat';
+import { browserOf, tabSpaceOf } from '../features/browser/deviceBrowser';
 import { SETTINGS_COMMAND, SETTINGS_KEYS } from '../features/settings/commands';
 import { openProject } from '../features/settings/projects/projectActions';
 import { SIDE_CHATS_COMMAND, SIDE_CHATS_KEYS } from '../features/sideChats/commands';
@@ -149,7 +150,8 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             },
             handler: () => {
                 const space = root.selectedProjectId;
-                const browser = window.desktop?.browser;
+                const binding = space ? root.panelPlaceBinding?.(space) : undefined;
+                const browser = space ? browserOf(binding, space) : undefined;
                 const ui = root.selectedProjectUi;
                 if (!space || !browser || !ui) return;
                 const shown = ui.sidePanelOpen && ui.sidePanelTab === 'browser';
@@ -159,7 +161,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
                         if (!state.reopenable || root.selectedProjectId !== space) return;
                         ui.openSidePanelTab('browser');
                     }
-                    await browser.command({ type: 'reopen', space });
+                    await browser.command({ type: 'reopen', space: tabSpaceOf(binding, space) });
                 })().catch(() => undefined);
             },
         },

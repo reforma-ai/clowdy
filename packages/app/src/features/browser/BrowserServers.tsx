@@ -1,10 +1,9 @@
 import { Button } from '@clowdy/components/Button';
-import { GridList } from '@clowdy/components/List';
+import { GridList, GridListItem } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Settings } from '@clowdy/icons/14';
-import { cn } from '@clowdy/lib';
+import { Plus } from '@clowdy/icons/14';
 import { useEffect, useRef, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
@@ -13,11 +12,13 @@ import { openInFiles } from '../files/openInFiles';
 import { CommandsEditTrigger } from '../servers/CommandsEditMenu';
 import { ServerGridItem, type ServerHandlers } from '../servers/ServerRow';
 import { whyNotOpenRemoteServer } from '../servers/serverActions';
-import { serverType } from '../servers/serverRows';
+import { serverAddress, serverType } from '../servers/serverRows';
 import { SERVERS_STALE_NOTE } from '../servers/serversStore';
 import { type ServersView, useServers } from '../servers/useServers';
 import { currentPlace, type Place, placePath } from '../sidePanel/currentPlace';
+import { BrowserFavicon } from './BrowserFavicon';
 import styles from './BrowserServers.module.css';
+import { type RecentPage, recentPageUrl } from './browserHistory';
 
 import type { ProjectId } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
@@ -33,16 +34,16 @@ export interface BrowserServersView extends ServersView {
     folder: string;
 }
 
-type ServerTarget = { projectId: ProjectId; place: Place };
+export type ServerTarget = { projectId: ProjectId; place: Place };
 
-function useBrowserServers(target?: ServerTarget): BrowserServersView {
+export function useBrowserServers(target?: ServerTarget, enabled = true): BrowserServersView {
     const root = useOptionalRootStore();
     const transport = usePlaceTransport();
     const project = useOptionalProjectState();
     const ui = project ? root?.projectUi(project.id) : root?.selectedProjectUi;
     const place = target?.place ?? (project && ui ? currentPlace(project, ui) : undefined);
     const projectId = target?.projectId ?? project?.id;
-    const view = useServers(projectId, place);
+    const view = useServers(projectId, enabled ? place : undefined);
     const openFile = async (file: string) => {
         if (!root || !projectId || !place) return;
         if (!(await openInFiles(root, projectId, place, file, target && { transport })))
@@ -63,33 +64,56 @@ export function wrapped(note: string): ReactNode {
     return <span className={styles.wrapped}>{note}</span>;
 }
 
-/** The line that says what the tab is for, at the left edge of the column, with its own control at the right edge when it has one. */
-function Hint({ children, action }: { children: ReactNode; action?: ReactNode }) {
+/** Pages opened in this Space, in recency order. */
+export function BrowserRecentPages({ pages, open }: { pages: readonly RecentPage[]; open: (url: string) => void }) {
+    if (!pages.length) return null;
+    const shown = pages.slice(0, 6);
+    const titles = new Map<string, number>();
+    for (const page of shown) titles.set(page.title, (titles.get(page.title) ?? 0) + 1);
+
     return (
-        <div className={styles.hint}>
-            <Text variant="sm" color="secondary" className={styles.hintText}>
-                {children}
+        <div className={styles.recent}>
+            <Text as="h2" variant="heading-5" className={styles.heading}>
+                {m.desktop_connections_recently_opened()}
             </Text>
-            {action}
+            <GridList aria-label={m.desktop_connections_recently_opened()} size="sm">
+                {shown.map(page => {
+                    const host = URL.parse(page.url)?.host;
+                    const address =
+                        page.title === host || (titles.get(page.title) ?? 0) > 1 ? serverAddress(page) : host;
+                    return (
+                        <GridListItem
+                            key={page.url}
+                            id={page.url}
+                            textValue={page.title}
+                            className={styles.recentRow}
+                            icon={<BrowserFavicon src={page.favicon} />}
+                            description={address === page.title ? undefined : address}
+                            onAction={() => open(page.url)}
+                        >
+                            {page.title}
+                        </GridListItem>
+                    );
+                })}
+            </GridList>
         </div>
     );
 }
 
 /**
- * What an empty browser tab shows in place of the blank page: a hint on what the tab is for, and under it the servers and links of the place the window works in, each with the control for its
- * state, in the middle of the page as one group. A command with no address is left out: Play on it shows a terminal, not a page, and Info and the Terminal tab are where it is run. A card drawn over the page (`data-browser-page-overlay` hides the native view under it, as the welcome does), so it is mounted only while the tab is empty. Playing a server waits until it answers
- * and then loads it in this tab (`mode` `navigate`), or in a new one when no tab is there to take it, as on the new tab page of a draft (`browser-new-tab`).
- * With no tab at all there is no native view to hide (`coversPage` false): the page area then counts as on show, so an agent that asks for the browser gets its tab
- * opened here instead of waiting for a page that only its own tab would bring.
+ * A new tab offers project shortcuts and recent pages. A command without an address belongs in Info
+ * and Terminal. With no native tab to cover, the page area remains available to an agent opening a tab.
  */
 export function BrowserServersCard({
     mode = 'navigate',
     coversPage = true,
     preview,
+    recent,
 }: {
     mode?: OpenMode;
     coversPage?: boolean;
     preview?: ServerTarget & { open: (url: string) => void };
+    recent?: Parameters<typeof BrowserRecentPages>[0];
 }) {
     const { explanation, servers, actions, place, openFile, folder } = useBrowserServers(preview);
     const rowActions = preview
@@ -142,17 +166,18 @@ export function BrowserServersCard({
     };
 
     let body: ReactNode = null;
-    let hint: ReactNode = null;
+    let add: ReactNode = null;
+    let shortcutUrls: Set<string> | undefined;
 
     if (explanation !== undefined) {
         body = (
-            <Text variant="sm" color="secondary" className={styles.note}>
+            <Text variant="sm" color="secondary">
                 {explanation}
             </Text>
         );
     } else if (servers === undefined) {
         body = (
-            <Text variant="sm" color="secondary" className={styles.note}>
+            <Text variant="sm" color="secondary">
                 {m.desktop_connections_servers_are_available_once_the_worktree_is_made()}
             </Text>
         );
@@ -161,7 +186,34 @@ export function BrowserServersCard({
         // What the tab can show is what opens in it: a command that names no address would answer a click with a terminal.
         const shown = rows.filter(row => serverType(row.server) !== 'command');
         // Nothing here to run or open: the project lists no entry, or only commands.
-        const bare = servers.isEmpty || (rows.length > 0 && shown.length === 0);
+        const bare = shown.length === 0 && (servers.isEmpty || rows.length > 0);
+        shortcutUrls = new Set(
+            shown.map(row => recentPageUrl(row.server.url ?? '')?.href).filter(url => url !== undefined)
+        );
+
+        const addShortcut = (empty: boolean) =>
+            actions.canEdit !== false &&
+            place && (
+                <CommandsEditTrigger
+                    place={place}
+                    servers={servers}
+                    actions={actions}
+                    isEmpty={servers.isEmpty}
+                    placement={empty ? 'bottom start' : 'bottom end'}
+                >
+                    <Button
+                        variant={empty ? 'bordered' : 'filling'}
+                        color="secondary"
+                        size="sm"
+                        aria-label={m.desktop_connections_add_shortcut()}
+                        className={styles.add}
+                    >
+                        <Plus aria-hidden="true" />
+                        {empty ? m.desktop_connections_add_shortcut() : m.desktop_connections_add_shortcut_short()}
+                    </Button>
+                </CommandsEditTrigger>
+            );
+        if (!bare) add = addShortcut(false);
 
         body = (
             <>
@@ -182,84 +234,45 @@ export function BrowserServersCard({
                     </div>
                 ))}
                 {shown.length > 0 && (
-                    <div className={styles.card}>
-                        <GridList
-                            aria-label={m.desktop_conversation_commands_and_links()}
-                            size="sm"
-                            keyboardNavigationBehavior="tab"
-                        >
-                            {shown.map(row => (
-                                <ServerGridItem
-                                    key={row.key}
-                                    row={row}
-                                    handlers={handlers}
-                                    actions={rowActions}
-                                    folder={folder}
-                                    caption={
-                                        refusal?.name === row.server.name && row.server.status === 'stopped'
-                                            ? refusal.message
-                                            : undefined
-                                    }
-                                />
-                            ))}
-                        </GridList>
-                    </div>
+                    <GridList
+                        aria-label={m.desktop_connections_browser_shortcuts()}
+                        size="sm"
+                        keyboardNavigationBehavior="tab"
+                    >
+                        {shown.map(row => (
+                            <ServerGridItem
+                                key={row.key}
+                                row={row}
+                                handlers={handlers}
+                                actions={rowActions}
+                                folder={folder}
+                                caption={
+                                    refusal?.name === row.server.name && row.server.status === 'stopped'
+                                        ? refusal.message
+                                        : undefined
+                                }
+                            />
+                        ))}
+                    </GridList>
                 )}
                 {bare && (
-                    <div className={cn(styles.card, styles.emptyCard)}>
-                        <Text variant="sm" color="secondary">
-                            {m.desktop_connections_add_a_server_to_run_or_a_link_to_open()}
-                        </Text>
+                    <div className={styles.empty}>
+                        <Text color="secondary">{m.desktop_connections_shortcuts_empty_hint()}</Text>
+                        {addShortcut(true)}
                     </div>
                 )}
                 {servers.stale && (
-                    <Text variant="xs" color="secondary" className={styles.note}>
+                    <Text variant="xs" color="secondary">
                         {SERVERS_STALE_NOTE}
                     </Text>
                 )}
                 {rows.length === 0 && problems.length === 0 && !servers.isEmpty && (
-                    <Text variant="xs" color="secondary" className={styles.note}>
+                    <Text variant="xs" color="secondary">
                         {m.desktop_connections_couldn_t_load_the_servers()}
                     </Text>
                 )}
             </>
         );
-
-        // The button is there whenever there is a launch file to open or to configure: it opens the shared Edit menu.
-        const settings = actions.canEdit !== false && place && (
-            <CommandsEditTrigger place={place} servers={servers} actions={actions} isEmpty={servers.isEmpty}>
-                {isOpen => (
-                    <Button
-                        variant="filling"
-                        color="secondary"
-                        size="sm"
-                        iconOnly
-                        aria-label={
-                            servers.isEmpty
-                                ? m.desktop_workspace_add_a_command_or_link()
-                                : m.desktop_workspace_edit_commands_and_links()
-                        }
-                        tooltip={
-                            servers.isEmpty
-                                ? m.desktop_workspace_add_a_command_or_link()
-                                : m.desktop_workspace_edit_commands_and_links()
-                        }
-                        tooltipDisabled={isOpen}
-                    >
-                        <Settings />
-                    </Button>
-                )}
-            </CommandsEditTrigger>
-        );
-
-        hint =
-            rows.length > 0 || servers.isEmpty ? (
-                <Hint action={settings}>{m.desktop_connections_run_a_server_to_preview_your_app_or_enter_a_url()}</Hint>
-            ) : problems.length > 0 ? (
-                <Hint>{m.desktop_connections_fix_the_file_to_run_a_server_here_or_enter_a_url()}</Hint>
-            ) : (
-                <Hint>{m.desktop_connections_enter_a_url_to_preview_your_app()}</Hint>
-            );
     }
 
     return (
@@ -269,8 +282,23 @@ export function BrowserServersCard({
             aria-label={m.desktop_connections_new_tab()}
         >
             <div className={styles.body}>
-                {hint}
-                {body}
+                {body && (
+                    <div className={styles.section}>
+                        <div className={styles.header}>
+                            <Text as="h2" variant="heading-5" className={styles.heading}>
+                                {m.desktop_connections_browser_shortcuts()}
+                            </Text>
+                            {add}
+                        </div>
+                        {body}
+                    </div>
+                )}
+                {recent && (
+                    <BrowserRecentPages
+                        pages={recent.pages.filter(page => !shortcutUrls?.has(page.url))}
+                        open={recent.open}
+                    />
+                )}
             </div>
         </section>
     );

@@ -11,7 +11,8 @@
         ".": "./src/index.ts",
         "./browserAnnotationEvidence": "./src/browserAnnotationEvidence.ts",
         "./browserDevices": "./src/browserDevices.ts",
-        "./browserEmulation": "./src/browserEmulation.ts"
+        "./browserEmulation": "./src/browserEmulation.ts",
+        "./hostedBrowserStream": "./src/hostedBrowserStream.ts"
     },
     "scripts": {
         "clean": "rm -rf node_modules/{*,.*} .turbo 2>/dev/null || true",

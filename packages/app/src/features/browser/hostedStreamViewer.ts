@@ -1,0 +1,207 @@
+import type { HostedBrowserRequest, ProjectId } from '@clowdy/protocol';
+import type { HostedBrowserStreamFrame } from '@clowdy/protocol/hostedBrowserStream';
+import type { HostedBrowserViewerStream } from '../../daemon/hostedBrowserStream';
+import type { Transport } from '../../daemon/transport';
+
+type Control = Exclude<HostedBrowserRequest, { action: 'frame' | 'close' }>;
+export type HostedStreamAction = {
+    [K in Control['action']]: Omit<Extract<Control, { action: K }>, 'sessionId'>;
+}[Control['action']];
+export type HostedDisplayFrame = Omit<HostedBrowserStreamFrame, 'data'> & { src: string };
+interface RetainedHostedSession {
+    sessionId: string;
+    url: string;
+    expires: number;
+}
+const sessions = new WeakMap<Transport, Map<string, RetainedHostedSession>>();
+export function retainedHostedSession(transport: Transport, key: string): RetainedHostedSession | undefined {
+    const entries = sessions.get(transport);
+    const session = entries?.get(key);
+    if (session && session.expires > Date.now()) return session;
+    entries?.delete(key);
+}
+function forget(transport: Transport, key: string) {
+    sessions.get(transport)?.delete(key);
+}
+
+/** Keeps only session identity while detached, never decoded page bytes or delayed input. */
+export function createHostedStreamViewer(
+    transport: Transport,
+    projectId: ProjectId,
+    key: string,
+    show: (frame: HostedDisplayFrame) => void,
+    fail: (error: unknown) => void,
+    settled: () => void = () => {}
+) {
+    const retained = retainedHostedSession(transport, key);
+    const sessionId = retained?.sessionId ?? crypto.randomUUID();
+    const abort = new AbortController();
+    let stream: HostedBrowserViewerStream | undefined;
+    let pending: HostedDisplayFrame | undefined;
+    let displayed: HostedDisplayFrame | undefined;
+    let objectUrl: string | undefined;
+    let url = retained?.url ?? '';
+    let started = !!retained;
+    let established = !!retained;
+    let busy = false;
+    let autoSize: { width: number; height: number } | undefined;
+    let resizing: { width: number; height: number } | undefined;
+    const needsSize = () =>
+        !!(
+            autoSize &&
+            displayed &&
+            !displayed.controls.viewport &&
+            (Math.abs(displayed.crop.width - autoSize.width) > 1 ||
+                Math.abs(displayed.crop.height - autoSize.height) > 1)
+        );
+    let queued: HostedStreamAction | undefined;
+    let queuedRevision: number | undefined;
+    let closed = false;
+    let failed = false;
+    let attachment = 0;
+    const currentScope = () => (transport.hostedBrowserGeneration ?? 0) === Number(key.split('|')[0]);
+    const revoke = () => {
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        objectUrl = undefined;
+    };
+    const error = (cause: unknown) => {
+        if (abort.signal.aborted) return;
+        failed = true;
+        attachment++;
+        stream?.close();
+        stream = undefined;
+        queued = undefined;
+        displayed = undefined;
+        pending = undefined;
+        revoke();
+        forget(transport, key);
+        fail(cause);
+    };
+    const drain = () => {
+        if (busy || !displayed || !stream || abort.signal.aborted) return;
+        if (needsSize() && (!queued || queued.action !== 'viewport')) {
+            if (resizing?.width === autoSize!.width && resizing?.height === autoSize!.height) return;
+            resizing = autoSize;
+            busy = true;
+            if (!stream.control({ action: 'viewport', sessionId, viewport: null, autoSize }, displayed.revision))
+                error(new Error('Browser resize unavailable'));
+            return;
+        }
+        if (!queued) return;
+        const action = queued;
+        queued = undefined;
+        if ((action.action === 'click' || action.action === 'scroll') && queuedRevision !== displayed.revision) return;
+        busy = true;
+        const sized =
+            action.action === 'viewport' && action.viewport === null && autoSize ? { ...action, autoSize } : action;
+        if (sized.action === 'viewport') resizing = sized.viewport === null ? autoSize : undefined;
+        if (!stream.control({ ...sized, sessionId }, displayed.revision)) error(new Error('Browser input unavailable'));
+    };
+    const attach = () => {
+        const generation = ++attachment;
+        stream = transport.openHostedBrowserStream!(projectId, sessionId, {
+            onFrame(frame) {
+                if (abort.signal.aborted || failed || generation !== attachment || !currentScope()) return;
+                revoke();
+                displayed = undefined;
+                objectUrl = URL.createObjectURL(new Blob([new Uint8Array(frame.data)], { type: 'image/jpeg' }));
+                pending = { ...frame, src: objectUrl };
+                url = frame.url;
+                show(pending);
+            },
+            onControlResult() {
+                if (abort.signal.aborted || failed || generation !== attachment || !currentScope()) return;
+                settled();
+                busy = false;
+                drain();
+            },
+            onError(cause) {
+                if (generation === attachment) error(cause);
+            },
+        });
+    };
+    if (retained) attach();
+    return {
+        resize(size: { width: number; height: number }) {
+            if (abort.signal.aborted || !currentScope()) return;
+            if (autoSize?.width === size.width && autoSize?.height === size.height) return;
+            autoSize = size;
+            if (queued?.action === 'click' || queued?.action === 'scroll') queued = undefined;
+            drain();
+        },
+        send(action: HostedStreamAction | { action: 'frame' }) {
+            if (abort.signal.aborted || action.action === 'frame') return;
+            if (!currentScope()) {
+                error(new Error('Browser connection changed'));
+                return;
+            }
+            if ((action.action === 'click' || action.action === 'scroll') && (!displayed || needsSize())) return;
+            queuedRevision = displayed?.revision;
+            if (!started || failed) {
+                if (action.action !== 'open') return;
+                failed = false;
+                started = true;
+                url = action.url;
+                busy = true;
+                void transport.hostedBrowser!(projectId, { ...action, sessionId }, abort.signal).then(() => {
+                    if (abort.signal.aborted || !currentScope()) return;
+                    busy = false;
+                    established = true;
+                    attach();
+                }, error);
+                return;
+            }
+            if (
+                queued &&
+                queued.action !== 'click' &&
+                queued.action !== 'scroll' &&
+                (action.action === 'click' || action.action === 'scroll')
+            )
+                return;
+            if (queued?.action === 'scroll' && action.action === 'scroll') {
+                queued = { ...action, deltaY: Math.max(-1000, Math.min(1000, queued.deltaY + action.deltaY)) };
+            } else queued = action;
+            drain();
+        },
+        rendered(src: string) {
+            if (abort.signal.aborted || pending?.src !== src || !stream || !currentScope()) return;
+            displayed = pending;
+            pending = undefined;
+            if (!needsSize()) resizing = undefined;
+            if (!stream.acknowledge(displayed.sequence)) {
+                error(new Error('Browser acknowledgement failed'));
+                return;
+            }
+            drain();
+        },
+        failed: error,
+        detach() {
+            abort.abort();
+            stream?.close();
+            revoke();
+            queued = undefined;
+            if (
+                closed ||
+                !established ||
+                !url ||
+                failed ||
+                (transport.hostedBrowserGeneration ?? 0) !== Number(key.split('|')[0])
+            )
+                return;
+            const entries = sessions.get(transport) ?? new Map<string, RetainedHostedSession>();
+            sessions.set(transport, entries);
+            if (entries.size >= 8) entries.delete(entries.keys().next().value!);
+            entries.set(key, { sessionId, url, expires: Date.now() + 60_000 });
+        },
+        close() {
+            closed = true;
+            abort.abort();
+            stream?.close();
+            revoke();
+            queued = undefined;
+            forget(transport, key);
+            if (started && currentScope())
+                void transport.hostedBrowser!(projectId, { action: 'close', sessionId }).catch(() => undefined);
+        },
+    };
+}

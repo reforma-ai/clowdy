@@ -1,5 +1,5 @@
 import { Button } from '@clowdy/components/Button';
-import { INPUT_CONTROL_AFFIX, Input } from '@clowdy/components/Input';
+import { INPUT_CONTROL_AFFIX } from '@clowdy/components/Input';
 import { PanelHeader } from '@clowdy/components/Panel';
 import { AddTab, Tab, TabStrip } from '@clowdy/components/TabStrip';
 import { toast } from '@clowdy/components/Toast';
@@ -17,6 +17,7 @@ import { resolveSelection, visibleChats } from '../agents/agentTree';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import { useCloseTarget } from '../sidePanel/closeTarget';
 import { closeWithLastTab } from '../sidePanel/closeWithLastTab';
+import { BrowserAddress } from './BrowserAddress';
 import { annotationOwner, useBrowserAnnotations } from './BrowserAnnotations';
 import { BrowserFavicon } from './BrowserFavicon';
 import { BrowserFindBar } from './BrowserFindBar';
@@ -29,13 +30,17 @@ import { ViewportButton } from './BrowserViewport';
 import { BrowserWelcome } from './BrowserWelcome';
 import { BrowserWorkingChip } from './BrowserWorkingChip';
 import { watchBrowserBounds } from './browserBounds';
+import { browserHistory, useRecentPages } from './browserHistory';
 import { shouldOfferBrowserImport } from './browserImportOffer';
 import { browserPreviewRoute } from './browserPreviewRoute';
 import { canClearBrowsingData, openClearBrowsingData } from './ClearBrowsingDataDialog';
 import { createPageFreezer } from './pageFreezer';
 import { siteIcons } from './siteIcons';
 
+import type { ProjectId } from '@clowdy/protocol';
 import type { BrowserBounds, BrowserCommand, BrowserState } from '../../bridge/browser';
+import type { Place } from '../sidePanel/currentPlace';
+import type { PanelBrowser } from './deviceBrowser';
 import type { FrozenPage } from './pageFreezer';
 
 const empty: BrowserState = { tabs: [], selectedId: null };
@@ -52,15 +57,33 @@ interface Draft {
     tabIds: readonly string[];
 }
 
-export default function BrowserTab() {
+/** Tabs of another device, with the project and place its servers are read from there. */
+export interface DeviceTabs {
+    browser: PanelBrowser;
+    projectId: ProjectId;
+    place?: Place;
+}
+
+/** This computer's tabs, or with `device` those that browse through it: the same panel, without what belongs to this computer alone. */
+export default function BrowserTab({ device }: { device?: DeviceTabs }) {
     const root = useRootStore();
     const { ui } = root;
     const transport = useOptionalPlaceTransport() ?? root.transport;
     const projectUi = useProjectUi();
-    const bridge = window.desktop?.browser;
+    const bridge: PanelBrowser | undefined = device?.browser ?? window.desktop?.browser;
+    const isDevice = device !== undefined;
+    const historyOwner = device ? transport : bridge;
+    const historySpace = device?.projectId ?? projectUi.projectId;
+    const history = historyOwner && historySpace ? browserHistory(historyOwner, `native:${historySpace}`) : undefined;
+    const recent = useRecentPages(history);
+    const shortcutTarget = device
+        ? device.place
+            ? { projectId: device.projectId, place: device.place }
+            : false
+        : undefined;
     const [state, setState] = useState<BrowserState>(empty);
     const [initialized, setInitialized] = useState(false);
-    const [welcomeOpen, setWelcomeOpen] = useState(() => !!bridge && shouldOfferBrowserImport());
+    const [welcomeOpen, setWelcomeOpen] = useState(() => !!bridge && !device && shouldOfferBrowserImport());
     const [value, setValue] = useState('');
     const [editing, setEditing] = useState(false);
     const host = useRef<HTMLDivElement>(null);
@@ -180,9 +203,10 @@ export default function BrowserTab() {
         viewportFit ?? { x: 0, y: 0, ...area }
     );
     useEffect(() => {
-        projectUi.setBrowserPage(shownUrl ? { url: shownUrl, title: shownTitle } : null);
+        // What the message says is on show is what the agent can take over, and that is a local tab only.
+        projectUi.setBrowserPage(shownUrl && !isDevice ? { url: shownUrl, title: shownTitle } : null);
         return () => projectUi.setBrowserPage(null);
-    }, [projectUi, shownUrl, shownTitle]);
+    }, [projectUi, shownUrl, shownTitle, isDevice]);
     const displayAddress = value.replace(/^https?:\/\//i, '');
     const addressParts = /^https?:\/\/([^/?#]+)([/?#].*)$/i.exec(value);
     const send = (command: BrowserCommand) => {
@@ -190,20 +214,31 @@ export default function BrowserTab() {
             ?.command(command)
             .catch(() => toast.error({ message: m.desktop_connections_couldn_t_update_the_browser() }));
     };
+    const openPage = (url: string) => {
+        if (drafting) {
+            void bridge
+                ?.command({ type: 'new', url })
+                .then(() => setDraft(null))
+                .catch(() => toast.error({ message: m.desktop_connections_couldn_t_open_a_browser_tab() }));
+        } else send({ type: 'navigate', url });
+        addressInput.current?.blur();
+    };
 
     useEffect(() => {
         if (!bridge) return;
         let active = true;
-        const off = bridge.onState(next => {
-            if (active) {
-                setState(next);
-                siteIcons.rememberTabs(next.tabs);
-                if (next.sessionRestoreAvailable === false && !warnedAboutRestore.current) {
-                    warnedAboutRestore.current = true;
-                    toast.error({ message: m.desktop_connections_browser_tabs_couldn_t_be_saved_or_restored() });
-                }
+        const apply = (next: BrowserState) => {
+            if (!active) return;
+            setState(next);
+            // Icons are kept by address, and localhost of a device is another site.
+            if (!isDevice) siteIcons.rememberTabs(next.tabs);
+            if (history && (next.space === undefined || next.space === historySpace)) history.recordSelectedTab(next);
+            if (next.sessionRestoreAvailable === false && !warnedAboutRestore.current) {
+                warnedAboutRestore.current = true;
+                toast.error({ message: m.desktop_connections_browser_tabs_couldn_t_be_saved_or_restored() });
             }
-        });
+        };
+        const off = bridge.onState(apply);
         const offFocus = bridge.onFocusAddress(() => {
             const input = addressInput.current;
             if (!input) return;
@@ -214,14 +249,8 @@ export default function BrowserTab() {
             }
         });
         void bridge.command({ type: 'state' }).then(next => {
-            if (!active) return;
-            setState(next);
-            siteIcons.rememberTabs(next.tabs);
-            setInitialized(true);
-            if (next.sessionRestoreAvailable === false && !warnedAboutRestore.current) {
-                warnedAboutRestore.current = true;
-                toast.error({ message: m.desktop_connections_browser_tabs_couldn_t_be_saved_or_restored() });
-            }
+            apply(next);
+            if (active) setInitialized(true);
         });
         const offNewTab = bridge.onNewTab?.(() => startDraftRef.current());
         return () => {
@@ -229,9 +258,9 @@ export default function BrowserTab() {
             off();
             offFocus();
             offNewTab?.();
-            void bridge.command({ type: 'bounds', bounds: null });
+            void bridge.command({ type: 'bounds', bounds: null }).catch(() => undefined);
         };
-    }, [bridge]);
+    }, [bridge, isDevice, history, historySpace]);
     // Closing the last tab shuts the panel, as closing the last file does in Files. Opening the panel again starts with a new tab. A browser that had no tabs when it came on show or still has an open new-tab draft is left alone.
     useEffect(() => {
         const previous = seen.current;
@@ -386,14 +415,25 @@ export default function BrowserTab() {
                     stop={current?.loading ? () => send({ type: 'stop' }) : undefined}
                 />
                 <div className={styles.addressContainer}>
-                    <Input
-                        type="text"
+                    <BrowserAddress
                         variant="bordered"
                         size="sm"
+                        recent={recent}
+                        target={shortcutTarget}
                         className={
                             !editing && addressParts && current?.control?.phase !== 'active'
                                 ? styles.addressPreview
                                 : undefined
+                        }
+                        addressPreview={
+                            !editing &&
+                            addressParts &&
+                            current?.control?.phase !== 'active' && (
+                                <div className={styles.addressText} aria-hidden="true">
+                                    <span>{addressParts[1]}</span>
+                                    <span className={styles.addressRemainder}>{addressParts[2]}</span>
+                                </div>
+                            )
                         }
                         aria-label={m.desktop_connections_address_or_search()}
                         inputRef={addressInput}
@@ -411,57 +451,41 @@ export default function BrowserTab() {
                             setEditing(true);
                         }}
                         onBlur={() => setEditing(false)}
-                        onSubmit={() => {
-                            const url = browserAddress(value);
-                            if (url) {
-                                if (drafting)
-                                    // The tab opens now, and the draft is over even when the tab that is shown again was the one selected before it.
-                                    void bridge
-                                        .command({ type: 'new', url })
-                                        .then(() => setDraft(null))
-                                        .catch(() =>
-                                            toast.error({
-                                                message: m.desktop_connections_couldn_t_open_a_browser_tab(),
-                                            })
-                                        );
-                                else send({ type: 'navigate', url });
-                                addressInput.current?.blur();
-                            } else if (value.trim())
+                        onSubmit={address => {
+                            const url = browserAddress(address);
+                            if (url) openPage(url);
+                            else if (address.trim())
                                 toast.error({ message: m.desktop_connections_enter_a_valid_address() });
                         }}
                     >
                         {current?.control?.phase === 'active' && (
                             <BrowserWorkingChip slot="suffix" className={styles.controlBadge} />
                         )}
-                        <Button
-                            slot="suffix"
-                            data-input-affix={INPUT_CONTROL_AFFIX}
-                            variant="filling"
-                            color="secondary"
-                            size="xs"
-                            iconOnly
-                            aria-label={m.desktop_connections_open_in_external_browser()}
-                            tooltip={m.desktop_connections_open_in_external_browser()}
-                            isDisabled={!current || !canOpenExternally(current.url)}
-                            onPress={() => {
-                                if (current)
-                                    void bridge.command({ type: 'openExternal', id: current.id }).catch(() =>
-                                        toast.error({
-                                            message:
-                                                m.desktop_connections_couldn_t_open_the_page_in_the_external_browser(),
-                                        })
-                                    );
-                            }}
-                        >
-                            <ArrowUpRight aria-hidden />
-                        </Button>
-                    </Input>
-                    {!editing && addressParts && current?.control?.phase !== 'active' && (
-                        <div className={styles.addressText} aria-hidden="true">
-                            <span>{addressParts[1]}</span>
-                            <span className={styles.addressRemainder}>{addressParts[2]}</span>
-                        </div>
-                    )}
+                        {!device && (
+                            <Button
+                                slot="suffix"
+                                data-input-affix={INPUT_CONTROL_AFFIX}
+                                variant="filling"
+                                color="secondary"
+                                size="xs"
+                                iconOnly
+                                aria-label={m.desktop_connections_open_in_external_browser()}
+                                tooltip={m.desktop_connections_open_in_external_browser()}
+                                isDisabled={!current || !canOpenExternally(current.url)}
+                                onPress={() => {
+                                    if (current)
+                                        void bridge.command({ type: 'openExternal', id: current.id }).catch(() =>
+                                            toast.error({
+                                                message:
+                                                    m.desktop_connections_couldn_t_open_the_page_in_the_external_browser(),
+                                            })
+                                        );
+                                }}
+                            >
+                                <ArrowUpRight aria-hidden />
+                            </Button>
+                        )}
+                    </BrowserAddress>
                 </div>
                 <PanelHeader.Actions>
                     {comments.button}
@@ -470,7 +494,7 @@ export default function BrowserTab() {
                         hasPage={!!current}
                         zoom={current?.zoom ?? 100}
                         send={send}
-                        onClearData={canClearBrowsingData() ? openClearBrowsingData : undefined}
+                        onClearData={!device && canClearBrowsingData() ? openClearBrowsingData : undefined}
                         onOpenSettings={() => ui.openSettings('browser')}
                     />
                 </PanelHeader.Actions>
@@ -548,12 +572,20 @@ export default function BrowserTab() {
                         setWelcomeOpen(false);
                     }}
                 />
-                {initialized && !welcomeOpen && (drafting || blankTab) && (
+                {initialized && !welcomeOpen && (drafting || (blankTab && !(isDevice && current.error))) && (
                     // A card of its own for each empty tab and each draft, so a start that was pressed in one never loads in another. A draft has no tab to load into: its server opens a new one.
                     <BrowserServersCard
                         key={drafting ? `draft-${draft?.key ?? 'first'}` : current?.id}
                         mode={drafting ? 'browser-new-tab' : 'navigate'}
                         coversPage={tabCount > 0}
+                        recent={{ pages: recent, open: openPage }}
+                        preview={
+                            device?.place && {
+                                projectId: device.projectId,
+                                place: device.place,
+                                open: url => send(drafting ? { type: 'new', url } : { type: 'navigate', url }),
+                            }
+                        }
                     />
                 )}
                 {comments.footer}

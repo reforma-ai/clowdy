@@ -1,6 +1,8 @@
 import { BACKEND_PROTOCOL_VERSION, PROTOCOL_HEADER, PROTOCOL_VERSION } from '@clowdy/protocol';
 
 export interface TransportCapabilities {
+    /** Explicit hosted-browser-stream operation advertisement; absent means HTTP polling */
+    hostedBrowserStream?: boolean;
     localFilesystem: boolean;
     localClientTrust: boolean;
     healthRequiresAuth: boolean;

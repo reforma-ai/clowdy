@@ -107,6 +107,10 @@ export class ToolBridge {
     private server?: ReturnType<typeof Bun.serve>;
     private registrations = new Map<string, Registration>();
 
+    get port(): number | undefined {
+        return this.server?.port;
+    }
+
     /** Gives `tools` to one session. `signal` ends every call still running for it. */
     register(tools: ToolDefinition[], signal: AbortSignal, elicitation = false): BridgeAccess {
         const token = randomBytes(32).toString('hex');

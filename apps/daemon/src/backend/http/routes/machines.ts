@@ -1,4 +1,11 @@
-import { INTERACTIVE_SUBPROTOCOL, MAX_BACKEND_WORKSPACE_JSON_BYTES, TERMINAL_SUBPROTOCOL } from '@clowdy/protocol';
+import {
+    BROWSER_TUNNEL_REST,
+    BROWSER_TUNNEL_SUBPROTOCOL,
+    INTERACTIVE_SUBPROTOCOL,
+    MAX_BACKEND_WORKSPACE_JSON_BYTES,
+    TERMINAL_SUBPROTOCOL,
+} from '@clowdy/protocol';
+import { HOSTED_BROWSER_STREAM_REST, HOSTED_BROWSER_STREAM_SUBPROTOCOL } from '@clowdy/protocol/hostedBrowserStream';
 import { z } from 'zod';
 
 import { isGitHubComRemote, parseRemote } from '../../../git/githubRemote';
@@ -288,6 +295,14 @@ export async function handleDaemonTunnelRequest(
             if (!offeredProtocols.includes(FS_WATCH_SUBPROTOCOL)) throw new BackendError('invalid');
             mode = 'fs-watch';
             subprotocol = FS_WATCH_SUBPROTOCOL;
+        } else if (rest === BROWSER_TUNNEL_REST) {
+            if (!offeredProtocols.includes(BROWSER_TUNNEL_SUBPROTOCOL)) throw new BackendError('invalid');
+            mode = 'browser-tunnel';
+            subprotocol = BROWSER_TUNNEL_SUBPROTOCOL;
+        } else if (HOSTED_BROWSER_STREAM_REST.test(rest)) {
+            if (!offeredProtocols.includes(HOSTED_BROWSER_STREAM_SUBPROTOCOL)) throw new BackendError('invalid');
+            mode = 'hosted-browser-stream';
+            subprotocol = HOSTED_BROWSER_STREAM_SUBPROTOCOL;
         } else {
             throw new BackendError('invalid');
         }

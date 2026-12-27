@@ -1,7 +1,7 @@
+import { BrowserSnapshot } from '@clowdy/lib/browserObservation';
 import { expect, it } from 'vitest';
 
 import recorded from '../../../scripts/fixtures/browser-observation/recorded.json';
-import { BrowserSnapshot } from './browserSnapshot';
 
 function replay(entries: Array<{ method: string; result?: unknown }>) {
     let index = 0;
