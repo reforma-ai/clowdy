@@ -1160,6 +1160,7 @@ async function launch(
     const { program, prefix, profile, dispose } = await prepareBrowserLaunch(executable, useSystemUser, signal);
     let pipe: DebugPipe | undefined;
     let rootRefused = false;
+    let ready = false;
     try {
         signal.throwIfAborted();
         const child = spawn(
@@ -1189,7 +1190,10 @@ async function launch(
             rootRefused = output.includes(CHROMIUM_ROOT_REFUSAL);
             stderrTail = output.slice(1 - CHROMIUM_ROOT_REFUSAL.length);
         });
-        pipe = new DebugPipe(child, dispose, signal, onClose);
+        // During startup the request owns cleanup so the browser's diagnostic can reach the caller.
+        pipe = new DebugPipe(child, dispose, signal, () => {
+            if (ready) onClose();
+        });
         const { targetInfos } = (await pipe.send('Target.getTargets')) as {
             targetInfos?: { targetId: string; type: string; url: string }[];
         };
@@ -1203,6 +1207,8 @@ async function launch(
         const tab = new HostedTab(pipe, targetId, sessionId, chromeMajor ?? '120');
         await pipe.send('Page.enable', {}, sessionId);
         await tab.viewport(null);
+        pipe.stopped.throwIfAborted();
+        ready = true;
         return tab;
     } catch {
         if (pipe) await pipe.close();
