@@ -504,7 +504,11 @@ function AutopilotConfigureContent({
                                                     ci: selected.has('ci'),
                                                     bots: selected.has('bots'),
                                                     humans: selected.has('humans'),
-                                                    autoReply: activeTab === 'full' ? selected.has('autoReply') : false,
+                                                    autoReply:
+                                                        activeTab === 'full' ||
+                                                        (activeTab === 'safe' && !selected.has('humans'))
+                                                            ? selected.has('autoReply')
+                                                            : false,
                                                 };
                                                 updateTabPolicy({
                                                     ...tabPolicy,
@@ -544,7 +548,7 @@ function AutopilotConfigureContent({
                                                 endAffix={<SwitchIndicator isSelected={triage.humans} />}
                                                 text={m.desktop_autopilot_triage_humans_action()}
                                             />
-                                            {activeTab === 'full' && (
+                                            {(activeTab === 'full' || (activeTab === 'safe' && !triage.humans)) && (
                                                 <>
                                                     <MenuSeparator />
                                                     <MenuItem

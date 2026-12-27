@@ -169,7 +169,7 @@ describe('chatModeMemory', () => {
             grillTimeoutMinutes: 10,
             tests: false,
             review: { code: true, visual: true },
-            delivery: { mode: 'pr', triage: { enabled: true, autoReply: false, mergeWhenReady: false } },
+            delivery: { mode: 'pr', triage: { enabled: true, autoReply: true, mergeWhenReady: false } },
         });
         expect(startingAutopilotPolicy(undefined, 'full', undefined, undefined, profiles)).toMatchObject({
             level: 'full',

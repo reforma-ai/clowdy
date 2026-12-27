@@ -204,7 +204,7 @@ export function preferencesFromAutopilotPolicy(policy: AutopilotPolicy): Autopil
 export function minimumAutopilotLevelForPolicy(policy: Pick<AutopilotPolicy, 'delivery'>): AutopilotLevel {
     if (policy.delivery.mode !== 'pr') return 'off';
     const triage = resolveAutopilotTriage(policy.delivery.triage);
-    return triage.mergeWhenReady || triage.autoReply ? 'full' : 'safe';
+    return triage.mergeWhenReady || (triage.humans && triage.autoReply) ? 'full' : 'safe';
 }
 
 /** Enforce the `Off / Safe / Full` ceiling on `delivery` while preserving `level`, `grill`, and `review`. */
@@ -228,11 +228,11 @@ export function clampAutopilotPolicyForLevel(policy: AutopilotPolicy): Autopilot
     if (policy.level === 'safe') {
         const triage: ResolvedAutopilotTriage = {
             ...resolved,
-            autoReply: false,
+            autoReply: resolved.humans ? false : resolved.autoReply,
             mergeWhenReady: false,
         };
         const unchanged =
-            !policy.delivery.triage.autoReply &&
+            triage.autoReply === Boolean(policy.delivery.triage.autoReply) &&
             !policy.delivery.triage.mergeWhenReady &&
             policy.delivery.triage.enabled === triage.enabled &&
             policy.delivery.triage.conflicts === triage.conflicts &&
@@ -307,7 +307,7 @@ export function defaultAutopilotPolicy(level: AutopilotLevel = 'off'): Autopilot
             grill: true,
             grillTimeoutMinutes: 5,
             tests: true,
-            review: { code: true, visual: false },
+            review: { code: true, visual: true },
             delivery: {
                 mode: 'pr',
                 triage: {
@@ -317,7 +317,7 @@ export function defaultAutopilotPolicy(level: AutopilotLevel = 'off'): Autopilot
                     bots: true,
                     humans: false,
                     comments: 'bots',
-                    autoReply: false,
+                    autoReply: true,
                     mergeWhenReady: false,
                 },
             },
