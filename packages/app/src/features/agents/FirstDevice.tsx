@@ -7,8 +7,10 @@ import { Desktop } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 
+import { enrolledDaemonId } from '../../bridge/daemons';
 import { useRootStore } from '../../stores';
 import { isConnected } from '../backends/backendsView';
+import { DeviceIcon } from '../backends/DeviceIcon';
 import { openConnectMachineDialog } from '../backends/RemoteControlDialogs';
 import { reasonOf } from '../remote/remoteActions';
 import { InvitationCard } from './InvitationCard';
@@ -121,6 +123,7 @@ export const FirstDevice = observer(function FirstDevice({
                                     key={machine.id}
                                     id={machine.id}
                                     textValue={machine.name}
+                                    icon={<DeviceIcon daemonId={enrolledDaemonId(connection.id, machine.id)} />}
                                     onAction={() => void attach(machine, connection)}
                                 >
                                     {machine.name}

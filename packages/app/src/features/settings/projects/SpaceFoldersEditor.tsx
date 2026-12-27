@@ -7,7 +7,6 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Laptop, Server } from '@clowdy/icons/14';
 import { folderNames } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
@@ -16,6 +15,7 @@ import { PlaceTransportProvider } from '../../../daemon/usePlaceTransport';
 import { displayError } from '../../../shared/i18nDaemon';
 import { openCloneRepository } from '../../../shell/CloneRepositoryForm';
 import { FolderList } from '../../../shell/FolderList';
+import { DeviceIcon } from '../../backends/DeviceIcon';
 import { projectsInfoOf } from '../../openWith/projectsInfoStore';
 import { nativeFolderDialog } from '../../remote/useRemoteMode';
 import {
@@ -185,7 +185,7 @@ export const SpaceFoldersEditor = observer(function SpaceFoldersEditor({
             size="sm"
             variant="filling"
             placement="bottom end"
-            icon={local ? <Laptop aria-hidden="true" /> : <Server aria-hidden="true" />}
+            icon={<DeviceIcon daemonId={daemonId} />}
             items={deviceOptions}
             selectedKey={daemonId || null}
             placeholder={m.desktop_settings_target_device()}
@@ -197,7 +197,7 @@ export const SpaceFoldersEditor = observer(function SpaceFoldersEditor({
             }}
         >
             {item => (
-                <ListBoxItem id={item.id} textValue={item.name}>
+                <ListBoxItem id={item.id} textValue={item.name} icon={<DeviceIcon daemonId={item.id} />}>
                     <Text slot="label" whitespace="normal" wrap="anywhere">
                         {item.name}
                     </Text>

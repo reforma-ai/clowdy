@@ -7,7 +7,6 @@ import { Select } from '@clowdy/components/Select';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Laptop, Server } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 
@@ -15,6 +14,7 @@ import { LOCAL_DAEMON_ID } from '../bridge/daemons';
 import { backends } from '../features/backends';
 import { adminTeamsForConnection } from '../features/backends/backendActions';
 import { isConnected } from '../features/backends/backendsView';
+import { DeviceIcon } from '../features/backends/DeviceIcon';
 import { keyOf } from '../features/backends/sharedSpaceDirectory';
 import { useOrganizationDirectory } from '../features/settings/organization/useDirectory';
 import { addFolders } from '../features/settings/projects/projectActions';
@@ -422,7 +422,6 @@ const MachineAddProjectForm = observer(function MachineAddProjectForm({
             });
     }, []);
 
-    const SelectedMachineIcon = selectedMachine?.isLocal !== false ? Laptop : Server;
     return (
         <form className={styles.form} onSubmit={event => void submit(event)}>
             <Text variant="heading-3">{m.desktop_settings_copy_add_space()}</Text>
@@ -471,23 +470,20 @@ const MachineAddProjectForm = observer(function MachineAddProjectForm({
                             variant="filling"
                             placement="bottom end"
                             className={styles.deviceSelect}
-                            icon={<SelectedMachineIcon aria-hidden="true" />}
+                            icon={<DeviceIcon daemonId={selectedDaemonId} />}
                             items={machines}
                             selectedKey={selectedDaemonId}
                             onSelectionChange={(key: unknown) => {
                                 if (key !== null) void switchMachine(String(key));
                             }}
                         >
-                            {machine => {
-                                const ItemIcon = machine.isLocal !== false ? Laptop : Server;
-                                return (
-                                    <ListBoxItem
-                                        id={machine.daemonId}
-                                        text={machine.name}
-                                        icon={<ItemIcon aria-hidden="true" />}
-                                    />
-                                );
-                            }}
+                            {machine => (
+                                <ListBoxItem
+                                    id={machine.daemonId}
+                                    text={machine.name}
+                                    icon={<DeviceIcon daemonId={machine.daemonId} />}
+                                />
+                            )}
                         </Select>
                     )}
                 </div>

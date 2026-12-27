@@ -59,7 +59,7 @@ import { composerDraftSync } from '../features/chats/draftSync';
 import { MemorySettingsStore } from '../features/memory/memoryDelivery';
 import { reasonOf } from '../features/remote/remoteActions';
 import { remoteEnvironments } from '../features/remote/remoteStore';
-import { thisComputerName } from '../features/remote/remoteView';
+import { sshDistroOf, thisComputerName } from '../features/remote/remoteView';
 import { blobToBinary, dataUrlToBinary } from '../features/settings/projects/spaceIconCodec';
 import { isSideChat, sideChatsOf } from '../features/sideChats/sideChatsStore';
 import { panelPlace, placeKey } from '../features/sidePanel/currentPlace';
@@ -274,6 +274,12 @@ type EnsuredSpace = {
     state: ProjectState;
     folders: BackendSpaceEnsureResult['folders'];
 };
+
+/** What a device runs. Absent parts are not known. */
+export interface DeviceSystem {
+    platform?: BackendMachinePlatform;
+    distro?: string;
+}
 
 export interface DaemonMachineChoice {
     daemonId: string;
@@ -2718,19 +2724,20 @@ export class RootStore {
         );
     }
 
-    /** Operating system platform of a daemon when known (`darwin`, `linux`, `windows`). */
-    daemonPlatform(daemonId: string): BackendMachinePlatform | undefined {
-        if (daemonId === this.daemons.primaryId) {
-            return localPlatform();
-        }
+    /** The operating system of a daemon's device, and its Linux distribution, as far as they are known. */
+    daemonSystem(daemonId: string): DeviceSystem {
+        if (daemonId === this.daemons.primaryId) return { platform: localPlatform() };
         const parsed = parseEnrolledDaemonId(daemonId);
-        if (parsed) {
-            const machine = this.#backends?.directories
-                .get(parsed.connectionId)
-                ?.machines.find(m => m.id === parsed.machineId);
-            if (machine) return machine.platform;
-        }
-        return undefined;
+        if (!parsed) return {};
+
+        const machine = this.#backends?.directories
+            .get(parsed.connectionId)
+            ?.machines.find(m => m.id === parsed.machineId);
+        const backendId = this.#backends?.connectionOf(parsed.connectionId)?.backendId;
+        const ssh = this.#pairedSshEnvironment(backendId, parsed.machineId);
+        const distro = (ssh && sshDistroOf(ssh, remoteEnvironments.statusOf(ssh.id))) ?? machine?.capabilities?.distro;
+
+        return { ...(machine && { platform: machine.platform }), ...(distro && { distro }) };
     }
 
     /** The Space `(backendId, spaceId)` for a sidebar project ID, when linked on local or a connected backend. */

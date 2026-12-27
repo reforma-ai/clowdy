@@ -29,11 +29,8 @@ import {
     NewChat,
     Plus,
     Robot2,
-    Server,
     Summary,
 } from '@clowdy/icons/14';
-import { OsWindows } from '@clowdy/icons/assets';
-import { Apple } from '@clowdy/icons/logo';
 import { cn } from '@clowdy/lib';
 import { folderNames, isTerminalRunStatus, mainFolder, rebindNewChatDraftKey } from '@clowdy/protocol';
 import { when } from 'mobx';
@@ -61,6 +58,7 @@ import { ProjectSelect } from '../../shell/ProjectSelect';
 import { ProjectProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { canDiscardNewChatDraft, type NewChatDraft } from '../../stores/NewChatDrafts';
 import { foldFinishedWork } from '../../stream/turns';
+import { DeviceIcon } from '../backends/DeviceIcon';
 import { deviceOrder } from '../backends/deviceOrder';
 import {
     type BranchPullRequestKey,
@@ -2100,12 +2098,6 @@ export function AgentList({
                                       : badgeStatus === 'offline'
                                         ? m.desktop_conversation_offline()
                                         : undefined;
-                            const platform =
-                                typeof root.daemonPlatform === 'function'
-                                    ? root.daemonPlatform(device.daemonId)
-                                    : undefined;
-                            const DeviceIcon =
-                                platform === 'darwin' ? Apple : platform === 'windows' ? OsWindows : Server;
                             return [
                                 <GridListSection
                                     key={sectionId}
@@ -2118,10 +2110,13 @@ export function AgentList({
                                     <GridListHeader
                                         className={styles.deviceHeader}
                                         data-device-header={device.daemonId}
-                                        data-device-platform={platform}
                                     >
                                         <span className={styles.deviceLabel}>
-                                            <DeviceIcon size={12} className={styles.deviceIcon} aria-hidden="true" />
+                                            <DeviceIcon
+                                                daemonId={device.daemonId}
+                                                size={12}
+                                                className={styles.deviceIcon}
+                                            />
                                             <span className={styles.deviceName}>{device.machineName}</span>
                                             {statusLabel &&
                                                 (device.error && device.error !== statusLabel ? (
