@@ -155,6 +155,7 @@ describe('startTask', () => {
         const ensureSpaceMachine = vi.fn().mockResolvedValue(undefined);
         const mockRoot = {
             backends: { connections: [{ backendId: 'backend_team', user: { id: 'u1', name: 'Max' } }] },
+            spaceForUiProject: () => undefined,
             preferredSpaceMachine: RootStore.prototype.preferredSpaceMachine,
             spaceMachineChoices: () => [
                 { daemonId: 'local', isLocal: true, online: true, status: 'connected', linked: false },
@@ -208,6 +209,7 @@ describe('startTask', () => {
         const ui = { newChatDrafts: { drafts: [] }, openTaskDraft: vi.fn() } as unknown as ProjectUi;
         const mockRoot = {
             backends: { connections: [{ backendId: 'backend_team', user: { id: 'u1', name: 'Max' } }] },
+            spaceForUiProject: () => undefined,
             preferredSpaceMachine: RootStore.prototype.preferredSpaceMachine,
             spaceMachineChoices: () => [
                 {
@@ -239,6 +241,7 @@ describe('startTask', () => {
         const ui = { newChatDrafts: { drafts: [] }, openTaskDraft: vi.fn() } as unknown as ProjectUi;
         const mockRoot = {
             backends: { connections: [{ backendId: 'backend_team', user: { id: 'u1', name: 'Max' } }] },
+            spaceForUiProject: () => undefined,
             preferredSpaceMachine: RootStore.prototype.preferredSpaceMachine,
             spaceMachineChoices: () => [
                 {

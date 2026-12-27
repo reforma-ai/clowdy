@@ -44,7 +44,7 @@ export function spaceFolderSetupScope(root: RootStore, projectId: string): Space
 
 /** Why no chat can start in a Space that no reachable device holds: on this computer the user can set it up. */
 export function noMachineReason(
-    root: Partial<SetupRoot & Pick<RootStore, 'spaceForUiProject'>> | undefined,
+    root: (Partial<SetupRoot> & Pick<RootStore, 'spaceForUiProject'>) | undefined,
     projectId: string
 ): string {
     const { backends, transport, cloudOnly = false } = root ?? {};
