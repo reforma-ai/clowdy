@@ -5,6 +5,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { FIXTURE_GITLAB_SELF_HOST } from '../../daemon/fixtureGitLabSetup';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { TransportError } from '../../daemon/transport';
 import { RootStore } from '../../stores';
@@ -234,6 +235,83 @@ describe('GitSetupModal & spaceClones recovery', () => {
         await vi.waitFor(() => {
             const modalEl = Modal.opened.at(-1)?.windowEl;
             expect(modalEl?.textContent).toContain(m.desktop_git_setup_modal_host_key_description());
+        });
+    });
+
+    describe('on another host than GitHub', () => {
+        const text = () => Modal.opened.at(-1)?.windowEl?.textContent ?? '';
+        const open = async (
+            gitLab: 'no_glab' | 'not_signed_in' | undefined,
+            options: { host?: string; url?: string }
+        ) => {
+            root.dispose();
+            root = new RootStore(new FixtureTransport({ gitLab }), { storage });
+            await root.load();
+            await act(async () => {
+                openGitSetupModal({
+                    root,
+                    transport: root.transport,
+                    deviceName: 'Docker 1',
+                    url: options.url,
+                    failure: {
+                        message: 'Permission denied (publickey).',
+                        details: {
+                            reason: 'git_auth_failed',
+                            ...(options.host && { repository: { host: options.host, owner: 'acme', name: 'app' } }),
+                        },
+                    },
+                    onRetry: vi.fn(),
+                });
+            });
+            await vi.waitFor(() => expect(text()).toContain(m.desktop_space_folders_retry_clone()));
+        };
+
+        it('offers the sign-in of GitLab.com alone', async () => {
+            await open('not_signed_in', { host: 'gitlab.com' });
+
+            await vi.waitFor(() => expect(text()).toContain(m.desktop_settings_account_sign_in()));
+            expect(text()).toContain(m.desktop_git_setup_modal_gitlab_description({ host: 'GitLab.com' }));
+            expect(text()).not.toContain('GitHub');
+            expect(text()).not.toContain(m.desktop_gitlab_add_host());
+        });
+
+        it('offers to install GitLab CLI, and takes the host from the address when the failure has none', async () => {
+            await open('no_glab', { url: 'git@gitlab.com:acme/app.git' });
+
+            await vi.waitFor(() => expect(text()).toContain(m.desktop_connections_not_installed()));
+            expect(text()).toContain(m.desktop_git_setup_modal_gitlab_description({ host: 'GitLab.com' }));
+        });
+
+        it('lists only the self-managed host the repository is on', async () => {
+            await open(undefined, { host: FIXTURE_GITLAB_SELF_HOST });
+
+            await vi.waitFor(() => expect(text()).toContain(FIXTURE_GITLAB_SELF_HOST));
+            expect(text()).toContain(m.desktop_git_setup_modal_gitlab_description({ host: FIXTURE_GITLAB_SELF_HOST }));
+            expect(text()).not.toContain('GitLab.com');
+        });
+
+        it.each([
+            ['a site that is neither', 'Bitbucket', { host: 'bitbucket.org' }],
+            ['a web address with a port', 'git.acme.dev:8443', { host: 'git.acme.dev:8443' }],
+            ['plain http', 'git.acme.dev', { host: 'git.acme.dev', url: 'http://git.acme.dev/acme/app.git' }],
+        ])('offers no sign-in for %s', async (_what, site, options) => {
+            await open(undefined, options);
+
+            expect(text()).toContain(m.desktop_git_setup_modal_site_description({ site }));
+            expect(text()).not.toMatch(/GitLab|GitHub/);
+        });
+
+        it('says it cannot sign in to an unknown host, until it is added as a GitLab host', async () => {
+            await open(undefined, { host: 'git.acme.dev' });
+            const other = m.desktop_git_setup_modal_unknown_host_description({ host: 'git.acme.dev' });
+            await vi.waitFor(() => expect(text()).toContain(other));
+
+            await act(async () => root.gitlab.addHost('git.acme.dev'));
+
+            await vi.waitFor(() =>
+                expect(text()).toContain(m.desktop_git_setup_modal_gitlab_description({ host: 'git.acme.dev' }))
+            );
+            expect(text()).not.toContain(m.desktop_gitlab_add_host());
         });
     });
 });

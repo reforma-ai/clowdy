@@ -29,15 +29,15 @@ import type { ReactNode } from 'react';
 import type { GitLabCommands } from './useGitLabCommands';
 
 /**
- * Settings > Source control > GitLab: the GitLab CLI (`glab`), which holds every GitLab login, and the GitLab hosts. GitLab.com is always one; a self-managed server is one only once its hostname
- * is added here, so Clowdy never guesses a host or sends it a credential. Each host signs in on its own: GitLab.com with a one-time code, a self-managed host with `glab auth login` in a terminal
- * the user answers. The section reads the setup when it opens, when the window gets the focus back and when the daemon says it changed.
+ * The GitLab CLI (`glab`), which holds every GitLab login, and the GitLab hosts. With `host` (a repository that needs access) only that host is listed, and Add host is offered with its name
+ * while it is not a GitLab host yet. The cards read the setup when they open, when the window gets the focus back and when the daemon says it changed.
  */
-export const GitLabSection = observer(function GitLabSection() {
+export const GitLabCards = observer(function GitLabCards({ host }: { host?: string }) {
     const root = useRootStore();
     const gitlab = daemonGitLab(root, useTargetTransport());
     const commands = useGitLabCommands();
     const { setup, status, error } = gitlab;
+    const hosts = setup?.hosts.filter(entry => host === undefined || entry.host === host) ?? [];
 
     useEffect(() => {
         const read = () => void gitlab.refresh();
@@ -49,7 +49,7 @@ export const GitLabSection = observer(function GitLabSection() {
     }, [gitlab]);
 
     return (
-        <SettingsLayout.Section title="GitLab" searchId="source-control.gitlab">
+        <>
             {status === 'failed' && (
                 <ReadFailed
                     message={m.desktop_gitlab_could_not_be_checked_error({ error })}
@@ -76,12 +76,12 @@ export const GitLabSection = observer(function GitLabSection() {
                         }}
                         rows={
                             setup.glab.installed &&
-                            setup.hosts.map(host => (
-                                <GitLabHostRow key={host.host} setup={setup} host={host} commands={commands} />
+                            hosts.map(entry => (
+                                <GitLabHostRow key={entry.host} setup={setup} host={entry} commands={commands} />
                             ))
                         }
                     />
-                    {setup.glab.installed && (
+                    {setup.glab.installed && (host === undefined || hosts.length === 0) && (
                         <SettingsLayout.ListActions>
                             <Button
                                 color="contrast"
@@ -90,7 +90,7 @@ export const GitLabSection = observer(function GitLabSection() {
                                 onPress={() =>
                                     openFormDialog({
                                         width: 440,
-                                        component: <AddHostForm addHost={commands.addHost} />,
+                                        component: <AddHostForm addHost={commands.addHost} host={host} />,
                                     })
                                 }
                             >
@@ -100,9 +100,21 @@ export const GitLabSection = observer(function GitLabSection() {
                     )}
                 </>
             )}
-        </SettingsLayout.Section>
+        </>
     );
 });
+
+/**
+ * Settings > Source control > GitLab. GitLab.com is always a host; a self-managed server is one only once its hostname is added here or `glab` is signed in to it, so Clowdy never guesses a host
+ * or sends it a credential. Each host signs in on its own: GitLab.com with a one-time code, a self-managed host with `glab auth login` in a terminal the user answers.
+ */
+export function GitLabSection() {
+    return (
+        <SettingsLayout.Section title="GitLab" searchId="source-control.gitlab">
+            <GitLabCards />
+        </SettingsLayout.Section>
+    );
+}
 
 /** One host: its name and who `glab` is signed in as there, Sign in or Sign in again, Remove for a host the user added, and the sign-in that runs for it. */
 function GitLabHostRow({ setup, host, commands }: { setup: GitLabSetup; host: GitLabHost; commands: GitLabCommands }) {
@@ -267,9 +279,9 @@ function TerminalSignIn({
     );
 }
 
-function AddHostForm({ addHost }: Pick<GitLabCommands, 'addHost'>) {
+function AddHostForm({ addHost, host: suggested = '' }: Pick<GitLabCommands, 'addHost'> & { host?: string }) {
     const { modal } = useModalContext();
-    const [text, setText] = useState('');
+    const [text, setText] = useState(suggested);
     const [problem, setProblem] = useState<string>();
     const [adding, setAdding] = useState(false);
     const submitting = useRef(false);

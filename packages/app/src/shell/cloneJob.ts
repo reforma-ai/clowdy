@@ -143,7 +143,7 @@ export class CloneJob {
 
                 const presented = presentCloneError(failure);
                 if (presented.setupProblem) {
-                    openGitSetupModal({ root, transport, deviceName, failure, onRetry });
+                    openGitSetupModal({ root, transport, deviceName, failure, url: request.url, onRetry });
                 } else if (presented.githubAccess) {
                     showGitFailure(m.desktop_settings_clone_failed(), failure, undefined, transport);
                 } else {

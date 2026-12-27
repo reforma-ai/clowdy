@@ -4671,5 +4671,9 @@
     "desktop_git_setup_modal_auth_description": "Похоже, репозиторий приватный или на устройстве не настроен доступ к Git. Подключи GitHub CLI или Clowdy GitHub App ниже и попробуй снова.",
     "desktop_git_setup_modal_missing_git_description": "Git ещё не установлен на этом устройстве. Установи его ниже и попробуй снова.",
     "desktop_git_setup_modal_host_key_description": "SSH-ключ этого сервера изменился. Подключи GitHub ниже или обнови known_hosts на сервере и попробуй снова.",
-    "desktop_git_setup_modal_grant_description": "Выдай Clowdy доступ к {repo} на GitHub или войди через GitHub CLI ниже и попробуй снова"
+    "desktop_git_setup_modal_grant_description": "Выдай Clowdy доступ к {repo} на GitHub или войди через GitHub CLI ниже и попробуй снова",
+    "desktop_git_setup_modal_gitlab_description": "Похоже, репозиторий приватный или ему нужен доступ Git. Войди в {host} через GitLab CLI ниже и попробуй снова.",
+    "desktop_git_setup_modal_gitlab_host_key_description": "SSH-ключ этого сервера изменился. Войди в {host} через GitLab CLI ниже или обнови known_hosts на сервере и попробуй снова.",
+    "desktop_git_setup_modal_site_description": "Clowdy пока не может сам войти в {site}. Настрой доступ Git в терминале и попробуй снова.",
+    "desktop_git_setup_modal_unknown_host_description": "Clowdy не может сам войти в {host}. Если это сервер GitLab, подключи его ниже. Если нет, настрой доступ Git в терминале и попробуй снова."
 }
