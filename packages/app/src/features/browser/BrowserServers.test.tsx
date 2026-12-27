@@ -1,13 +1,18 @@
 // @vitest-environment happy-dom
-import { docToPlainText } from '@clowdy/components/RichInput';
 import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createFixtureData, FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
+import {
+    createFixtureData,
+    FIXTURE_PROJECT_ID,
+    FIXTURE_WORKSPACE_CHAT_ID,
+    withFixtureWorkspace,
+} from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { openInFiles } from '../files/openInFiles';
 import { SERVER_CAPTIONS, SERVER_CHANGED_NOTE, SERVER_CONTROL_GLYPH } from '../servers/serverRows';
@@ -60,8 +65,7 @@ const controls = (name: string) =>
 const control = (name: string, action: string) =>
     rowOf(name)?.querySelector<HTMLButtonElement>(`[data-action="${action}"]`);
 
-const menuItem = (label: string) =>
-    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes(label));
+const editShortcuts = () => container.querySelector(`button[aria-label="${m.desktop_connections_edit_shortcuts()}"]`);
 
 beforeEach(() => {
     vi.useFakeTimers();
@@ -84,7 +88,7 @@ afterEach(() => {
 });
 
 describe('the empty tab card', () => {
-    it('gives each server the controls of its state, under a hint that says what the tab is for', async () => {
+    it('gives each shortcut the controls of its server state', async () => {
         await setup({ states: ['running', 'failed'] });
         await render(<Card />);
         await advance(0);
@@ -105,12 +109,6 @@ describe('the empty tab card', () => {
         expect(rowOf('buzz-api')?.textContent).toContain('localhost:3000');
         expect(rowOf('buzz-api')?.querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('success');
         expect(rowOf('buzz-web')?.querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('danger');
-        // The hint comes first, with nothing about files in it and nothing under the list.
-        expect(container.textContent?.startsWith('Run a server to preview your app, or enter a URL')).toBe(true);
-        expect(container.textContent).not.toContain('launch.json');
-        expect(
-            container.querySelector('section > div')?.lastElementChild?.querySelector('[role="row"]')
-        ).not.toBeNull();
     });
 
     it('opens a server that answers by a press on its row, with no Open button of its own', async () => {
@@ -128,6 +126,38 @@ describe('the empty tab card', () => {
         await press(rowOf('buzz-web'));
 
         expect(command).toHaveBeenCalledWith({ type: 'navigate', url: 'http://localhost:5280' });
+    });
+
+    it('opens the worktree server in the device preview without navigating the native browser', async () => {
+        await setup({ none: true });
+        const data = withFixtureWorkspace(createFixtureData());
+        const peer = new FixtureTransport({ data, servers: { states: ['running', 'stopped'], links: true } });
+        const peerList = vi.spyOn(peer, 'listServers');
+        const desktopList = vi.spyOn(transport, 'listServers');
+        const open = vi.fn();
+        const folder = root.selectedProject!.project.folders[0]!;
+        const workspace = data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
+        try {
+            await render(
+                <PlaceTransportProvider value={peer}>
+                    <Card preview={{ projectId: FIXTURE_PROJECT_ID, place: { folder, workspace }, open }} />
+                </PlaceTransportProvider>
+            );
+            await advance(0);
+
+            await press(rowOf('buzz-api'));
+            await press(control('Storybook', 'open'));
+
+            expect(peerList).toHaveBeenCalledWith(FIXTURE_PROJECT_ID, {
+                folderId: folder.id,
+                workspaceId: workspace.id,
+            });
+            expect(desktopList).not.toHaveBeenCalled();
+            expect(open.mock.calls).toEqual([['http://localhost:3000'], ['http://localhost:6006']]);
+            expect(command).not.toHaveBeenCalled();
+        } finally {
+            serversOf(peer).dispose();
+        }
     });
 
     it('lists a link with its address under the name and Open alone, that opens it whether or not its port answers', async () => {
@@ -202,10 +232,9 @@ describe('the empty tab card', () => {
 
         expect(types).toEqual(['server', 'server', 'link', 'link']);
         expect(rowOf('bun-install')).toBeUndefined();
-        expect(container.textContent).not.toContain('Add a server to run or a link to open');
     });
 
-    it('says to add a server or a link when the project lists only commands, and still opens the file from the settings button', async () => {
+    it('offers manual editing when the project lists only commands', async () => {
         await setup({ states: ['stopped', 'stopped', 'stopped'], commands: true });
         const all = (await transport.listServers(FIXTURE_PROJECT_ID, FOLDER)).servers;
 
@@ -217,36 +246,51 @@ describe('the empty tab card', () => {
         await advance(0);
 
         expect(container.querySelector('[role="row"]')).toBeNull();
-        expect(container.textContent).toBe(
-            'Run a server to preview your app, or enter a URLAdd a server to run or a link to open'
-        );
-        expect(container.querySelector('button[aria-label="Edit commands and links"]')).not.toBeNull();
+        expect(editShortcuts()).not.toBeNull();
     });
 
-    it('opens the shared Edit menu from the settings button next to the hint', async () => {
+    it('opens the existing launch file directly from Edit', async () => {
         await setup({ states: ['stopped', 'stopped'] });
         await render(<Card />);
         await advance(0);
 
-        await press(container.querySelector('[aria-label="Edit commands and links"]'));
-        await advance(0);
-        await press(menuItem(m.desktop_workspace_commands_open_file()));
+        await press(editShortcuts());
 
         expect(vi.mocked(openInFiles).mock.calls.map(call => call[3])).toEqual(['.clowdy/launch.json']);
+        expect(document.querySelector('[role="menu"]')).toBeNull();
     });
 
-    it('opens a separate New chat draft when asking the agent from the Browser settings button', async () => {
-        await setup({ states: ['stopped', 'stopped'] });
-        await render(<Card />);
+    it('saves a recent page once in the Clowdy launch file without opening it', async () => {
+        await setup({ none: true });
+        const page = { title: 'Example documentation', url: 'https://example.test/docs?q=setup#install' };
+        const open = vi.fn();
+        const files = transport.fileSystem(FIXTURE_PROJECT_ID, FOLDER.folderId);
+        const claudePath = '.claude/launch.json';
+        const claude = JSON.stringify({
+            configurations: [{ name: page.title, runtimeExecutable: 'npm', url: page.url }],
+        });
+        await files.write(claudePath, claude);
+        const list = vi.spyOn(transport, 'listServers');
+        await render(<Card recent={{ pages: [page], open }} />);
+        await advance(0);
+        const previousReads = list.mock.calls.length;
+
+        const save = rowOf(page.title)?.querySelector('button');
+        expect(save?.getAttribute('aria-label')).toBe(m.desktop_connections_save_shortcut_named({ title: page.title }));
+        await press(save);
+        await advance(0);
+        // The fixture does not load launch file changes into its server list. Repeating the press still writes one link.
+        await press(rowOf(page.title)?.querySelector('button'));
         await advance(0);
 
-        await press(container.querySelector('[aria-label="Edit commands and links"]'));
-        await advance(0);
-        await press(menuItem(m.desktop_workspace_commands_add_link()));
-
-        const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
-        expect(ui.draft).toBe(true);
-        expect(docToPlainText(ui.newChatDrafts.get(ui.draftId!)!.doc)).toBe('Add a link to .clowdy/launch.json: ');
+        const file = await files.read('.clowdy/launch.json');
+        expect(file.kind === 'text' && JSON.parse(file.text).configurations).toEqual([
+            { name: `${page.title} (2)`, url: page.url },
+        ]);
+        expect(await files.read(claudePath)).toMatchObject({ text: claude });
+        expect(list.mock.calls.length).toBeGreaterThan(previousReads);
+        expect(open).not.toHaveBeenCalled();
+        expect(openInFiles).not.toHaveBeenCalled();
     });
 
     it('opens a card with the address, the command and the state of a server when its row is hovered', async () => {
@@ -301,27 +345,25 @@ describe('the empty tab card', () => {
         expect(failed?.lastElementChild?.matches('[data-separated], p:has(svg)')).toBe(false);
     });
 
-    it('puts the icon of a link’s site before its name in the card, and a globe before where it leads', async () => {
+    it('shows a link’s site icon and address in the row without a detail card', async () => {
         siteIcons.clear();
         siteIcons.remember('https://jira.example.com/anything', 'data:image/png;base64,iVBORw0KGgo=');
         await setup({ states: ['stopped', 'stopped'], links: true });
         await render(<Card />);
         await advance(0);
 
-        await act(async () => void rowOf('Jira board')?.dispatchEvent(new Event('pointerenter')));
-        await advance(500);
-
-        const details = document.querySelector('[role="tooltip"]');
-        const header = details?.querySelector('[data-separated]');
-        expect(header?.querySelector('img[data-site-icon]')?.getAttribute('src')).toBe(
+        const row = rowOf('Jira board');
+        expect(row?.querySelector('img[data-site-icon]')?.getAttribute('src')).toBe(
             'data:image/png;base64,iVBORw0KGgo='
         );
-        expect(header?.textContent).toBe('Jira board');
-        // A link is not run: it has no state in the corner, no command and no folder.
-        expect(header?.querySelector('[data-tone]')).toBeNull();
-        expect(details?.textContent).toBe('Jira boardhttps://jira.example.com/boards/12');
-        expect(details?.querySelector('code')).toBeNull();
-        expect(details?.querySelectorAll('p svg')).toHaveLength(1);
+        expect(row?.textContent).toContain('jira.example.com/boards/12');
+
+        await act(async () => void row?.dispatchEvent(new Event('pointerenter')));
+        await advance(500);
+        expect(document.querySelector('[role="tooltip"]')).toBeNull();
+
+        await act(async () => void row?.dispatchEvent(new Event('focusin', { bubbles: true })));
+        expect(document.querySelector('[role="tooltip"]')).toBeNull();
 
         siteIcons.clear();
     });
@@ -415,26 +457,17 @@ describe('the empty tab card', () => {
         );
     });
 
-    it('says in a card as tall as one row to add a server to a project that lists none, and adds it from the settings button', async () => {
+    it('opens a blank launch file for editing when the project has none', async () => {
         await setup({ none: true });
         await render(<Card />);
         await advance(0);
 
         expect(container.querySelector('[role="row"]')).toBeNull();
-        expect(container.querySelector('[aria-label="Edit commands and links"]')).toBeNull();
-        // The same hint as with servers, then the card with what to do in it, and no button of its own: the settings button at the end of the hint's line adds the first server.
-        expect(container.textContent).toBe(
-            'Run a server to preview your app, or enter a URLAdd a server to run or a link to open'
-        );
-        expect([...container.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toEqual([
-            'Add a command or link',
-        ]);
-
-        await press(container.querySelector('button[aria-label="Add a command or link"]'));
-        await advance(0);
-        await press(menuItem(m.desktop_workspace_commands_open_file()));
+        await press(editShortcuts());
 
         expect(vi.mocked(openInFiles).mock.calls.map(call => call[3])).toEqual(['.clowdy/launch.json']);
+        const file = await transport.fileSystem(FIXTURE_PROJECT_ID, FOLDER.folderId).read('.clowdy/launch.json');
+        expect(file.kind === 'text' && JSON.parse(file.text).configurations).toEqual([]);
     });
 
     it('names an unreadable launch file with its reason and opens it, next to the servers that could be read', async () => {

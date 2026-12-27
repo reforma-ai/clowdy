@@ -60,12 +60,12 @@ export function effectiveChoice(
 }
 
 /** The chats that work in the worktree at `path`, as the list shows chats: the ones the person made and has not put away (their threads share the worktree and are not named). */
-export function chatsUsing(chats: Iterable<Chat>, path: string): Chat[] {
+export function chatsUsing(chats: Iterable<Chat>, path: string, workspaceId?: string): Chat[] {
     return [...chats].filter(
         chat =>
             chat.workspace !== undefined &&
             chat.archivedAt === undefined &&
             chat.parentChatId === undefined &&
-            samePath(chat.workspace.path, path)
+            (chat.workspace.id === workspaceId || samePath(chat.workspace.path, path))
     );
 }

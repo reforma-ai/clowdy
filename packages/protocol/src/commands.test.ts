@@ -1155,7 +1155,7 @@ describe('autopilot policies', () => {
                 bots: true,
                 humans: false,
                 comments: 'bots',
-                autoReply: false,
+                autoReply: true,
                 mergeWhenReady: false,
             },
         });
@@ -1236,7 +1236,16 @@ describe('autopilot policies', () => {
                     triage: { ...prSafe.delivery.triage, autoReply: true, mergeWhenReady: true },
                 },
             }).delivery.triage
-        ).toMatchObject({ autoReply: false, mergeWhenReady: false });
+        ).toMatchObject({ autoReply: true, mergeWhenReady: false });
+        expect(
+            clampAutopilotPolicyForLevel({
+                ...prSafe,
+                delivery: {
+                    ...prSafe.delivery,
+                    triage: { ...prSafe.delivery.triage, humans: true, autoReply: true, mergeWhenReady: true },
+                },
+            }).delivery.triage
+        ).toMatchObject({ humans: true, autoReply: false, mergeWhenReady: false });
         expect(promoteAutopilotPolicyLevel({ ...prSafe, level: 'off' }).level).toBe('safe');
         expect(
             promoteAutopilotPolicyLevel({

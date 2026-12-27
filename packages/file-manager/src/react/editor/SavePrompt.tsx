@@ -10,9 +10,11 @@ export type SaveAnswer = 'save' | 'discard';
 /** The question a tab with unsaved edits asks before it closes. */
 export const SavePrompt = observer(function SavePrompt({
     name,
+    canSave,
     onAnswer,
 }: {
     name: string;
+    canSave: boolean;
     onAnswer: (answer: SaveAnswer) => void;
 }) {
     const { modal } = useModalContext();
@@ -32,9 +34,11 @@ export const SavePrompt = observer(function SavePrompt({
             <Box direction="row" gap="md" justify="end">
                 <Button onPress={() => modal.cancel()}>{m.common_cancel()}</Button>
                 <Button onPress={() => answer('discard')}>{m.common_don_t_save()}</Button>
-                <Button autoFocus color="primary" onPress={() => answer('save')}>
-                    {m.common_save()}
-                </Button>
+                {canSave && (
+                    <Button autoFocus color="primary" onPress={() => answer('save')}>
+                        {m.common_save()}
+                    </Button>
+                )}
             </Box>
         </Box>
     );

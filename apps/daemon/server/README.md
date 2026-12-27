@@ -176,9 +176,11 @@ The unit is rewritten at every install and upgrade, so keep your own settings in
 
 ### Device browser preview
 
-On a Linux device, install Chromium or Chromium Headless Shell and make sure it can run under the account that runs the daemon with Chromium's sandbox enabled. Set `CLOWDY_HOSTED_BROWSER` in `~/.config/clowdy/server.env` to the executable's absolute path, then restart the service. Use a daemon and client from a build that includes the device browser preview. The Web client also needs a backend that supports the preview workspace operation.
+On a Linux device, Clowdy looks for Chrome or Chromium when it opens a page. If the browser is missing on a supported Debian or Ubuntu device, the machine owner can choose **Install browser** in the Browser panel. The installation runs in a terminal on that device, may ask for the device's `sudo` password, and opens the requested page when it finishes. The daemon can pick up the installed browser without a restart. Other Linux devices can bring their own Chrome or Chromium.
 
-As the machine owner, open **Browser** on a worktree served by that device and enter a URL. The hosted tab opens `localhost` on the Linux device. It supports navigation, clicks and scrolling in a temporary profile, which is discarded when the viewer closes. Text entry inside the page, saved tabs and agent actions are outside this preview.
+When a root daemon discovers Chromium automatically, its first preview creates the local `clowdy-browser` system account to run the browser. This needs `useradd`, `setpriv` and a policy that permits Chromium's unprivileged namespace sandbox. Set `CLOWDY_HOSTED_BROWSER` in `~/.config/clowdy/server.env` to use an explicit executable or launcher with its own sandboxed configuration. Restart the daemon to apply the override. A remote connection needs a daemon and Cloud relay that support the preview and setup workspace operations.
+
+As the machine owner, open **Browser** on a worktree served by that device and enter a URL. The hosted tab opens `localhost` on the Linux device. Back and Forward use Chromium's history and Reload refreshes the current page. The device-size picker applies emulation on the device. Auto follows the size of the Browser panel while the preview streams, and uses an 800 × 600 viewport otherwise. You can type, select text and drag within the page. A device keeps at most three hosted tabs open. A tab closes after 60 seconds without use, and its temporary profile is discarded with it. On a supported device connected through Cloud, an agent can open a page or attach to the selected tab after site approval. Saved tabs are outside this preview.
 
 ## Agents on the server
 

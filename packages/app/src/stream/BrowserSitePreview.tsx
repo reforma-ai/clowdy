@@ -5,7 +5,10 @@ import { ArrowUpRight, Globe } from '@clowdy/icons/14';
 import { use, useId } from 'react';
 
 import { usePlaceTransport } from '../daemon/usePlaceTransport';
+import { openOnBoundDevice } from '../features/browser/deviceBrowser';
+import { revealHostedBrowserTarget } from '../features/browser/hostedBrowserTarget';
 import { isRemoteDaemon } from '../features/remote/useRemoteMode';
+import { panelPlace } from '../features/sidePanel/currentPlace';
 import { useRootStore } from '../stores';
 import { useBrowserEnabled } from '../stores/useBrowserEnabled';
 import styles from './BrowserSitePreview.module.css';
@@ -25,11 +28,15 @@ export function BrowserSitePreview({
     url,
     title,
     tabId,
+    runId,
+    browserHost,
 }: {
     image?: ReactNode;
     url: string;
     title?: string;
     tabId?: string;
+    runId?: string;
+    browserHost?: 'hosted';
 }) {
     const root = useRootStore();
     const transport = usePlaceTransport();
@@ -49,7 +56,17 @@ export function BrowserSitePreview({
             /^\[::ffff:7f[0-9a-f]{2}:/i.test(host));
     const unavailable =
         machineContentUnavailable ||
-        (enabled ? !window.desktop?.browser || !root.selectedProjectId || remoteLoopback : remoteLoopback);
+        (browserHost === 'hosted'
+            ? !enabled ||
+              !root.selectedProjectId ||
+              !runId ||
+              !tabId ||
+              !transport.capabilities?.hostedBrowserTargets ||
+              !transport.resolveHostedRunTarget ||
+              !transport.selectHostedBrowserTarget
+            : enabled
+              ? !window.desktop?.browser || !root.selectedProjectId || remoteLoopback
+              : remoteLoopback);
     const name = title || parsed.hostname;
     const action = enabled ? m.desktop_conversation_open_in_browser() : m.desktop_conversation_open_in_system_browser();
     if (machineContentUnavailable)
@@ -60,6 +77,58 @@ export function BrowserSitePreview({
         );
     const open = () => {
         if (unavailable) return;
+        if (browserHost === 'hosted') {
+            const projectId = root.selectedProjectId;
+            const binding = projectId ? root.panelPlaceBinding(projectId) : undefined;
+            const ui = projectId ? root.ui.forProject(projectId) : undefined;
+            if (
+                !projectId ||
+                !binding?.state ||
+                binding.transport !== transport ||
+                !ui ||
+                !runId ||
+                !tabId ||
+                !transport.resolveHostedRunTarget ||
+                !transport.selectHostedBrowserTarget
+            )
+                return;
+            const project = binding.state;
+            const place = panelPlace(project, ui);
+            const ref = { folderId: place.folder.id, ...(place.workspace && { workspaceId: place.workspace.id }) };
+            const generation = transport.hostedBrowserGeneration;
+            void transport
+                .resolveHostedRunTarget(binding.project.id, { runId, tabId, place: ref })
+                .then(async target => {
+                    if (target.tabId !== tabId || !target.sessionId) throw new Error('Hosted target changed');
+                    if (
+                        root.selectedProjectId !== projectId ||
+                        transport.hostedBrowserGeneration !== generation ||
+                        root.panelPlaceBinding(projectId)?.transport !== binding.transport
+                    )
+                        return;
+                    const current = panelPlace(project, ui);
+                    if (current.folder.id !== ref.folderId || current.workspace?.id !== ref.workspaceId) return;
+                    if (!transport.selectHostedBrowserTarget) throw new Error('Hosted selection is unavailable');
+                    await transport.selectHostedBrowserTarget(binding.project.id, {
+                        place: ref,
+                        sessionId: target.sessionId,
+                        tabId: target.tabId,
+                    });
+                    const selectedPlace = panelPlace(project, ui);
+                    if (
+                        root.selectedProjectId !== projectId ||
+                        transport.hostedBrowserGeneration !== generation ||
+                        root.panelPlaceBinding(projectId)?.transport !== binding.transport ||
+                        selectedPlace.folder.id !== ref.folderId ||
+                        selectedPlace.workspace?.id !== ref.workspaceId
+                    )
+                        return;
+                    revealHostedBrowserTarget(binding.transport, binding.project.id, ref, target);
+                    ui.openSidePanelTab('browser');
+                })
+                .catch(() => toast.error({ message: m.desktop_conversation_couldn_t_open_the_link() }));
+            return;
+        }
         if (!enabled) {
             window.open(url, '_blank', 'noopener');
             return;
@@ -67,6 +136,8 @@ export function BrowserSitePreview({
         const projectId = root.selectedProjectId;
         const browser = window.desktop?.browser;
         if (!projectId || !browser) return;
+        // The agent's tab is a local one; without it the address opens where the panel is.
+        if (!tabId && openOnBoundDevice(root, projectId, url)) return;
         root.ui.forProject(projectId).openSidePanelTab('browser');
         void browser
             .command({ type: 'revealOrOpen', space: projectId, url, ...(tabId && { id: tabId }) })

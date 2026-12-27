@@ -10,6 +10,8 @@ export interface ChipTriggerProps {
     /** The mark at the start of the pill: the folder's, the branch's. Nothing for a pill that is all words. */
     icon?: ReactNode;
     className?: string;
+    /** Device labels can give their room to the worktree; a remote device keeps its name longer. */
+    device?: 'local' | 'remote';
     /** Folder name, shown before the workspace when a project has several folders. */
     folder?: string;
     /** Words before the label in the dim tone (`Worktree` before a branch), which stay whole while the label gives way. */
@@ -41,6 +43,7 @@ export interface ChipTriggerProps {
 export function ChipTrigger({
     icon,
     className,
+    device,
     folder,
     lead,
     label,
@@ -57,6 +60,16 @@ export function ChipTrigger({
 }: ChipTriggerProps) {
     const trigger = use(OverlayTriggerStateContext);
     const opened = isOpen ?? trigger?.isOpen;
+    const disabledTip =
+        device && tooltip && disabledReason ? (
+            <>
+                {tooltip}
+                <br />
+                {disabledReason}
+            </>
+        ) : (
+            (disabledReason ?? tooltip)
+        );
 
     return (
         <Button
@@ -70,10 +83,12 @@ export function ChipTrigger({
             data-open={opened || undefined}
             data-missing={missing || undefined}
             data-detail={detail ? true : undefined}
+            data-device={device}
             aria-label={ariaLabel}
             tooltip={isDisabled ? undefined : tooltip}
+            tooltipDisabled={opened}
             isDisabled={isDisabled}
-            disabledReason={isDisabled ? disabledReason : undefined}
+            disabledReason={isDisabled ? disabledTip : undefined}
             onPress={onPress}
         >
             {icon}
@@ -89,7 +104,7 @@ export function ChipTrigger({
                 </Text>
             )}
             {label && (
-                <Text truncate className={trail ? styles.whole : undefined}>
+                <Text truncate className={styles.label}>
                     {label}
                 </Text>
             )}

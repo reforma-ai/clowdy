@@ -1758,3 +1758,40 @@ test('surfaces safe contract errors from desktop through the REPL while masking 
         await expect(repl.execute('await tab.attachSelected()', signal())).rejects.toThrow(expected);
     }
 });
+
+test('adopts the explicit opening after origin approval and refuses fallback after revoke', async () => {
+    const { broker, connection, messages } = setup();
+    const origins: string[] = [];
+    const repl = new BrowserRepl(broker, owner, async origin => {
+        origins.push(origin);
+        return true;
+    });
+    const opening = await broker.openAttached(owner, owner.chatId, 'https://example.test/', signal(), connection, {
+        type: 'hello',
+        version: BROWSER_CONTRACT_VERSION,
+        actions: [...BROWSER_ACTION_TYPES],
+    });
+    await repl.execute('return await tab.getAXState()', signal());
+    expect(origins).toEqual(['https://example.test']);
+    expect(browserActions(messages).filter(action => action.type === 'open')).toHaveLength(1);
+    expect(broker.selectedAttachedOpening.bind(broker, owner)).toThrow('unavailable');
+    const inventoryBefore = messages.filter(message => message.type === 'native-computer').length;
+    await expect(repl.execute('await cua.listTabs()', signal(), 'List', true)).rejects.toThrow('unsupported');
+    expect(messages.filter(message => message.type === 'native-computer')).toHaveLength(inventoryBefore);
+    broker.releaseAttachment(connection);
+    await expect(broker.open(owner, 'https://other.test/', signal())).rejects.toThrow('already has an attachment');
+    await expect(repl.execute('await tab.goto("https://other.test/")', signal())).rejects.toThrow('unavailable');
+    expect(broker.valid(owner, opening.leaseId)).toBe(false);
+});
+
+test('denies an explicit opening before exposing content when origin approval is refused', async () => {
+    const { broker, connection, messages } = setup();
+    await broker.openAttached(owner, owner.chatId, 'https://example.test/', signal(), connection, {
+        type: 'hello',
+        version: BROWSER_CONTRACT_VERSION,
+        actions: [...BROWSER_ACTION_TYPES],
+    });
+    const repl = new BrowserRepl(broker, owner, async () => false);
+    await expect(repl.execute('return await tab.getAXState()', signal())).rejects.toThrow('Site access was denied');
+    expect(browserActions(messages).some(action => action.type === 'observe')).toBe(false);
+});

@@ -8,7 +8,6 @@ import { mainFolder } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
-import { parseEnrolledDaemonId } from '../../bridge/daemons';
 import { PlaceTransportProvider, usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { StatusDot } from '../../shared';
 import { ProjectProvider, ProjectUiProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
@@ -31,6 +30,7 @@ import { folderHiddenKeys } from './hiddenFoldersView';
 import { openWorktreeWorkspace } from './openWorktreeWorkspace';
 import { openRenameWorktree } from './RenameWorktreeDialog';
 import { samePath, worktreeLabel } from './workspaceChoice';
+import { worktreeNameScope } from './worktreeCards';
 
 import type { Chat, ChatWorkspace } from '@clowdy/protocol';
 import type { DragEvent, MouseEvent } from 'react';
@@ -208,8 +208,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
           ? m.desktop_conversation_worktree()
           : worktreeLabel({ branch: liveCardBranch, head: liveCardHead });
     const space = card.isLocal === false ? root.spaceForUiProject(ui.projectId) : undefined;
-    const machineId = card.daemonId && (parseEnrolledDaemonId(card.daemonId)?.machineId ?? card.daemonId);
-    const nameScope = JSON.stringify(space ? [space.backendId, space.spaceId, machineId] : [project.id, card.daemonId]);
+    const nameScope = worktreeNameScope(project.id, card.daemonId, space);
     const nameKeys = [card.key, ...(card.orderAliases ?? [])];
     const names = root.ui.worktreeNames;
     const savedName = card.main ? undefined : names.find(nameScope, nameKeys);
@@ -349,7 +348,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
                         isDisabled={!cardAvailable}
                         onPress={newChat}
                     />
-                    {busyTerminalCount > 0 && (
+                    {busyTerminalCount > 0 && root.ui.hasPanelTab('terminal') && (
                         <RowActionButton
                             className={styles.worktreeTerminal}
                             icon={

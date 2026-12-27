@@ -66,22 +66,24 @@ export function PanelOrderSettings() {
             <Text variant="sm" color="secondary">
                 {m.desktop_settings_panel_order_hint()}
             </Text>
-            <SortableList
-                aria-label={m.desktop_settings_panel_order()}
-                items={panelOrder.order}
-                getKey={tab => tab}
-                getTextValue={tab => SIDE_PANEL_TAB_LABELS[tab]}
-                onChange={items => panelOrder.setOrder(items)}
-                getDragHandleOptions={tab => ({
-                    variant: 'surface',
-                    edgeOffset: '10',
-                    disabled: tab === 'info' && alwaysShow,
-                })}
-            >
-                {tab => {
-                    const { icon: Icon, size } = SIDE_PANEL_TAB_ICONS[tab];
-                    return (
-                        <SettingsLayout.Card>
+            <SettingsLayout.Card divided={false}>
+                <SortableList
+                    aria-label={m.desktop_settings_panel_order()}
+                    gap="none"
+                    divided
+                    items={panelOrder.order}
+                    getKey={tab => tab}
+                    getTextValue={tab => SIDE_PANEL_TAB_LABELS[tab]}
+                    onChange={items => panelOrder.setOrder(items)}
+                    getDragHandleOptions={tab => ({
+                        variant: 'surface',
+                        edgeOffset: '10',
+                        disabled: tab === 'info' && alwaysShow,
+                    })}
+                >
+                    {tab => {
+                        const { icon: Icon, size } = SIDE_PANEL_TAB_ICONS[tab];
+                        return (
                             <SettingsLayout.Row
                                 title={
                                     <Box as="span" direction="row" gap="md">
@@ -105,10 +107,10 @@ export function PanelOrderSettings() {
                                     ]}
                                 />
                             </SettingsLayout.Row>
-                        </SettingsLayout.Card>
-                    );
-                }}
-            </SortableList>
+                        );
+                    }}
+                </SortableList>
+            </SettingsLayout.Card>
             <SettingsLayout.ListActions>
                 <Button variant="ghost" color="secondary" size="sm" onPress={() => panelOrder.reset()}>
                     {m.desktop_settings_panel_order_reset()}

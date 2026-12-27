@@ -207,6 +207,12 @@ export interface ProjectSnapshotQuery {
 /** The only way the UI talks to a daemon. */
 export interface Transport {
     readonly capabilities?: TransportCapabilities;
+    readonly hostedBrowserGeneration?: number;
+    openHostedBrowserStream?: (
+        projectId: ProjectId,
+        sessionId: string,
+        handlers: import('./hostedBrowserStream').HostedBrowserStreamHandlers
+    ) => import('./hostedBrowserStream').HostedBrowserViewerStream;
     /** Whether this transport talks to the daemon running on this computer (false for SSH and enrolled remote daemons). Defaults to true when omitted. */
     readonly isLocal?: boolean;
     /** The transport keeps tasks of its own for a Space that is in no account. Only the sample data does: real tasks live on a backend. */
@@ -218,7 +224,14 @@ export interface Transport {
     /** Updates the in-memory bearer token without dropping open sockets. */
     setToken?: (token: string) => void;
     /** Updates the target daemon address and bearer token after a move or restart. */
-    setAddress?: (address: { url: string; token: string; isLocal?: boolean; backendTunnel?: boolean }) => void;
+    setAddress?: (address: {
+        url: string;
+        token: string;
+        isLocal?: boolean;
+        backendTunnel?: boolean;
+        workspaceOperations?: readonly string[];
+        workspaceTurnPinning?: boolean;
+    }) => void;
     /** Closes underlying sockets and releases global wake listeners. */
     close?: () => void;
     getRootSnapshot: () => Promise<RootSnapshot>;
@@ -726,11 +739,28 @@ export interface Transport {
     getHealth: (signal?: AbortSignal) => Promise<Health>;
     getPowerSettings: () => Promise<PowerSettings>;
     getBrowserSettings: () => Promise<BrowserSettings>;
+    openHostedBrowserTarget?: (
+        projectId: ProjectId,
+        request: { sessionId: string; url: string; place: PlaceRef },
+        signal?: AbortSignal
+    ) => Promise<import('@clowdy/protocol').HostedBrowserTarget>;
+    selectHostedBrowserTarget?: (
+        projectId: ProjectId,
+        request: { sessionId: string; tabId: string; place: PlaceRef },
+        signal?: AbortSignal
+    ) => Promise<{ generation: string }>;
+    resolveHostedRunTarget?: (
+        projectId: ProjectId,
+        request: import('@clowdy/protocol').HostedBrowserRunTargetRequest,
+        signal?: AbortSignal
+    ) => Promise<import('@clowdy/protocol').HostedBrowserTarget>;
     hostedBrowser?: (
         projectId: ProjectId,
         request: import('@clowdy/protocol').HostedBrowserRequest,
         signal?: AbortSignal
     ) => Promise<import('@clowdy/protocol').HostedBrowserReply>;
+    getHostedBrowserSetup?: (signal?: AbortSignal) => Promise<import('@clowdy/protocol').HostedBrowserSetup>;
+    installHostedBrowser?: (signal?: AbortSignal) => Promise<import('@clowdy/protocol').HostedBrowserSetup>;
     setBrowserSiteAccess: (siteAccess: BrowserSiteAccess, revision: string) => Promise<BrowserSettings>;
     /** Turns the built-in browser on or off for the whole daemon. `revision` is the one the last read gave; a stale one is refused. */
     setBrowserEnabled: (enabled: boolean, revision: string) => Promise<BrowserSettings>;

@@ -1,7 +1,13 @@
 import type { Theme } from '@clowdy/constants';
 import type { AnnotationSurfaceBridge } from './annotationSurface';
 import type { BackendsBridge } from './backends';
-import type { BrowserCommand, BrowserImportProfile, BrowserImportResult, BrowserState } from './browser';
+import type {
+    BrowserCommand,
+    BrowserImportProfile,
+    BrowserImportResult,
+    BrowserState,
+    DeviceBrowserBridge,
+} from './browser';
 import type { BrowserAnnotationCommand, BrowserAnnotationEvent, BrowserAnnotationResult } from './browserAnnotation';
 import type { DownloadNotice, DownloadPreferences } from './browserDownloads';
 import type { BrowsingDataChoice } from './browsingData';
@@ -40,6 +46,7 @@ export const IPC_CHANNELS = {
     browserOpenLink: 'desktop:browser-open-link',
     browserControlRequested: 'desktop:browser-control-requested',
     browserActiveChat: 'desktop:browser-active-chat',
+    browserPanelContext: 'desktop:browser-panel-context',
     browserFreeze: 'desktop:browser-freeze',
     browserAnnotation: 'desktop:browser-annotation',
     browserAnnotationResult: 'desktop:browser-annotation-result',
@@ -50,6 +57,11 @@ export const IPC_CHANNELS = {
     browserClearData: 'desktop:browser-clear-data',
     browserImportSources: 'desktop:browser-import-sources',
     browserImport: 'desktop:browser-import',
+    deviceBrowserOpen: 'desktop:device-browser-open',
+    deviceBrowserCommand: 'desktop:device-browser-command',
+    deviceBrowserFreeze: 'desktop:device-browser-freeze',
+    deviceBrowserState: 'desktop:device-browser-state',
+    deviceBrowserRouteChanged: 'desktop:device-browser-route-changed',
     titlePointer: 'desktop:title-pointer',
     getLocale: 'desktop:get-locale',
     setLocale: 'desktop:set-locale',
@@ -105,6 +117,14 @@ export const IPC_CHANNELS = {
     mcpOAuthComplete: 'desktop:mcp-oauth-complete',
     mcpOAuthCancel: 'desktop:mcp-oauth-cancel',
 } as const;
+
+/** Active routed-device Browser panel presentation selector for one window (never grants authority). */
+export interface BrowserPanelContext {
+    daemonId: string;
+    projectId: string;
+    place: { folderId: string; workspaceId?: string };
+    chatId?: string;
+}
 
 /** Local hardware and OS specs shown in Settings > Connections. */
 export interface ComputerInfo {
@@ -362,7 +382,14 @@ export interface DesktopBridge {
         onFocusAddress: (listener: () => void) => () => void;
         /** A focused page got Cmd or Ctrl+N (new chat) or Shift+T (reopen a closed tab): the window's own handler decides. */
         onPageShortcut?: (
-            listener: (request: { space: string; tabId: string; action: 'newChat' | 'reopen'; time: number }) => void
+            listener: (request: {
+                space: string;
+                tabId: string;
+                /** The device whose tab it is; absent for a tab of this computer. */
+                daemonId?: string;
+                action: 'newChat' | 'reopen';
+                time: number;
+            }) => void
         ) => () => void;
         /** A page asked for a new tab (Cmd or Ctrl+T): the panel shows its new tab page and focuses the address. */
         onNewTab?: (listener: () => void) => () => void;
@@ -370,6 +397,8 @@ export interface DesktopBridge {
         onOpenLink: (listener: (url: string) => void) => () => void;
         onControlRequested?: (listener: (chatId: string) => void) => () => void;
         setActiveChat?: (chatId: string | null) => Promise<void>;
+        /** Active routed-device Browser panel presentation selector for this window (never grants authority). Optional for compatibility with older shells. */
+        setPanelContext?: (context: BrowserPanelContext | null) => Promise<void>;
         /** A picture of the page on screen, to hold its place while a menu, a tooltip or a dialog covers the native view; nothing when no page is shown. Optional for compatibility with older shells: the page is hidden then. */
         freeze?: () => Promise<string | null>;
         /** The shell draws a page as the compact preview (`bounds` with `preview`), scaled down at the panel's size. An older shell lays the page out again at the preview's size, so the window shows no preview there. */
@@ -386,6 +415,8 @@ export interface DesktopBridge {
         showDownload?: (id: string) => Promise<void>;
         /** Deletes the cookies and site data, or the cached files, the browser stored. Optional for compatibility with older shells. */
         clearBrowsingData?: (choice: BrowsingDataChoice) => Promise<void>;
+        /** Tabs that browse through another device. Absent in older shells, where the device's own browser is shown. */
+        device?: DeviceBrowserBridge;
     };
     titlePointer?: () => Promise<{ x: number; y: number } | null>;
     platform: 'darwin' | 'win32' | 'linux';

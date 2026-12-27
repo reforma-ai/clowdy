@@ -455,22 +455,28 @@ describe('ChatPage', () => {
         const items = [...sortable.querySelectorAll<HTMLInputElement>('input[type="checkbox"][role="switch"]')];
         expect(items).toHaveLength(INFO_PANEL_BLOCKS.length);
 
+        const lastRunSwitch = named<HTMLInputElement>(sortable, 'input', 'Last run')!;
+        expect(lastRunSwitch.checked).toBe(false);
+        act(() => lastRunSwitch.click());
+        expect(infoPanelPreferences.isShown('lastRun')).toBe(true);
+        expect(lastRunSwitch.checked).toBe(true);
+
         const commandsSwitch = named<HTMLInputElement>(sortable, 'input', 'Commands and links')!;
         expect(commandsSwitch.checked).toBe(true);
         act(() => commandsSwitch.click());
         expect(infoPanelPreferences.isShown('commands')).toBe(false);
         expect(commandsSwitch.checked).toBe(false);
 
-        const workspaceHandle = sortable.querySelector<HTMLButtonElement>('button[aria-label="Reorder Workspace"]')!;
+        const changesHandle = sortable.querySelector<HTMLButtonElement>('button[aria-label="Reorder Source control"]')!;
         act(() => {
-            workspaceHandle.focus();
-            workspaceHandle.dispatchEvent(
+            changesHandle.focus();
+            changesHandle.dispatchEvent(
                 new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })
             );
         });
-        expect(infoPanelPreferences.order.slice(0, 2)).toEqual(['changes', 'workspace']);
+        expect(infoPanelPreferences.order.slice(0, 2)).toEqual(['commands', 'changes']);
         expect(document.activeElement).toBe(
-            sortable.querySelector<HTMLButtonElement>('button[aria-label="Reorder Workspace"]')
+            sortable.querySelector<HTMLButtonElement>('button[aria-label="Reorder Source control"]')
         );
 
         act(() => {
@@ -478,6 +484,6 @@ describe('ChatPage', () => {
                 new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })
             );
         });
-        expect(infoPanelPreferences.order.slice(0, 2)).toEqual(['workspace', 'changes']);
+        expect(infoPanelPreferences.order.slice(0, 2)).toEqual(['changes', 'commands']);
     });
 });

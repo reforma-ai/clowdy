@@ -4,7 +4,7 @@ import * as m from '@clowdy/i18n/messages';
 import { useLayoutEffect, useRef, useState } from 'react';
 
 import { useChatStream, useOptionalRootStore, useProjectState, useProjectUi } from '../../stores';
-import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
+import { isInfoPinned } from '../sidePanel/alwaysShowInfo';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import { hasInfoTarget, infoChat } from '../sidePanel/infoSelection';
 import { isRunActive } from './chatRun';
@@ -59,7 +59,7 @@ export function InfoTab() {
 
     return (
         <div ref={panel} className={styles.column}>
-            {!alwaysShowInfo.enabled && (
+            {!(root && isInfoPinned(root.ui)) && (
                 <PanelHeader data-info-header="">
                     <span role="heading" aria-level={2}>
                         {m.desktop_conversation_info()}

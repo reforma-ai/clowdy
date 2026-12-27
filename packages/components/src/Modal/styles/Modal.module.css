@@ -217,3 +217,87 @@
     justify-content: center;
     z-index: 21;
 }
+
+@layer components {
+    .root[data-modal-drawer] {
+        position: relative !important;
+        inset: auto !important;
+        flex: 0 1 auto;
+        width: 100% !important;
+        min-width: 0 !important;
+        max-width: 100% !important;
+        height: auto !important;
+        max-height: calc(100% - var(--spacing-lg)) !important;
+        margin: 0 !important;
+        padding-bottom: env(safe-area-inset-bottom, 0px) !important;
+        border-bottom: 0 !important;
+        border-radius: calc(var(--radius-xl) * var(--squircle-radius-factor))
+            calc(var(--radius-xl) * var(--squircle-radius-factor)) 0 0 !important;
+        overflow: clip !important;
+        translate: 0 var(--drawer-drag, 0px);
+        transition: translate var(--transition-duration-fast) var(--ease);
+    }
+
+    .root.overlay[data-modal-drawer] {
+        height: calc(100% - var(--spacing-lg)) !important;
+    }
+
+    .root[data-modal-drawer] > .data {
+        height: auto !important;
+        min-height: 0 !important;
+        max-height: none !important;
+        min-width: 0 !important;
+        flex: 0 1 auto;
+        overflow: auto !important;
+        overscroll-behavior: contain;
+        border-radius: 0 !important;
+    }
+
+    /* The drawer is under the finger while it is dragged. */
+    .root[data-modal-drawer][data-drawer-dragging] {
+        transition: none;
+    }
+
+    .root.overlay[data-modal-drawer] > .data {
+        flex: 1;
+    }
+
+    .grab {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex: none;
+        width: 100%;
+        height: var(--spacing-24);
+        border: 0;
+        background: transparent;
+        touch-action: none;
+        cursor: grab;
+    }
+
+    .grab::before {
+        content: '';
+        width: var(--spacing-32);
+        height: var(--spacing-4);
+        border-radius: var(--radius-full);
+        background: var(--color-secondary-muted-text);
+        opacity: var(--opacity-disabled);
+    }
+
+    .grab:focus-visible {
+        @ruleset focus-ring;
+    }
+
+    .root[data-modal-drawer] > .close {
+        top: var(--spacing-24) !important;
+    }
+
+    /* A full drawer has no title of the modal's own: the close button has a row with the handle, over whatever the content starts with. */
+    .root.overlay[data-modal-drawer] > .grab {
+        height: var(--spacing-44);
+    }
+
+    .root.overlay[data-modal-drawer] > .close {
+        top: var(--spacing-8) !important;
+    }
+}

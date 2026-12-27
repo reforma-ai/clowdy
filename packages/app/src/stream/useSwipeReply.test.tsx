@@ -667,6 +667,18 @@ describe('swipe to reply', () => {
             expect(row().style.translate).toBe('');
         });
 
+        it('gives the pull up when a second finger lands: two of them slide the views of a phone', async () => {
+            await draw(person());
+            drag('touch', -150);
+            const second = new Event('touchmove', { bubbles: true });
+            Object.defineProperty(second, 'touches', { value: [{}, {}] });
+            row().dispatchEvent(second);
+
+            expect(row().style.translate).toBe('');
+            pointer('pointerup', { pointerType: 'touch', clientX: 150, clientY: 100 });
+            expect(onReply).not.toHaveBeenCalled();
+        });
+
         it('replies to nothing when the pull was taken back below the threshold before it was let go', async () => {
             await draw(person());
             drag('touch', -150);

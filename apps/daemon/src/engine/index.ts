@@ -9,6 +9,7 @@ import type { AgentRegistry } from './acp/registry';
 import type { AgentEngine, EngineRegistry } from './types';
 
 export interface Engines extends EngineRegistry {
+    readonly toolBridgePort: number | undefined;
     /** Ends what the engines share: the tool bridge's listener. */
     stop(): void;
 }
@@ -58,6 +59,9 @@ export function createEngines(
     return {
         has: id => id === 'fake' || agents.has(id),
         get: id => (id === 'fake' ? fake : agents.has(id) ? engineFor(id) : undefined),
+        get toolBridgePort() {
+            return bridge.port;
+        },
         stop: () => bridge.stop(),
     };
 }

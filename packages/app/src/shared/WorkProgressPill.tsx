@@ -24,6 +24,9 @@ export interface WorkPlanProgress {
     currentStep?: string;
 }
 
+/** Whether a run status tone may show the compact progress pill (warning/accent stay plain dots so they do not read as still running). */
+export const showsWorkProgressForTone = (tone: StatusTone): boolean => tone !== 'warning' && tone !== 'accent';
+
 /** Summarizes a work-plan checklist as completed/total step counts plus the active step label. */
 export function workPlanProgress(plan: WorkPlan | undefined): WorkPlanProgress | undefined {
     if (!plan?.steps.length) return undefined;
@@ -88,6 +91,15 @@ export function WorkProgressPill({
     );
 }
 
+/** Numbered squircle badge shown at the start of a work-progress step row, matching ask-user option markers. */
+export function WorkStepNumber({ number }: { number: number }) {
+    return (
+        <span className={styles.stepNumber} aria-hidden>
+            {number}
+        </span>
+    );
+}
+
 /** Floating white card showing every step of a work plan with its status chip. */
 export function WorkProgressCard({ plan }: { plan: WorkPlan }) {
     const completed = plan.steps.filter(step => step.status === 'completed').length;
@@ -112,9 +124,12 @@ export function WorkProgressCard({ plan }: { plan: WorkPlan }) {
                     const { label, tone } = WORK_PLAN_STATUS_VIEW[status];
                     return (
                         <li key={`${index}-${id ?? title}`} className={styles.cardStep}>
-                            <Text as="span" variant="xs" className={styles.cardStepTitle}>
-                                {title}
-                            </Text>
+                            <span className={styles.cardStepLead}>
+                                <WorkStepNumber number={index + 1} />
+                                <Text as="span" variant="xs" className={styles.cardStepTitle}>
+                                    {title}
+                                </Text>
+                            </span>
                             <Chip shape="pill" tone={tone} className={styles.cardChip}>
                                 {label()}
                             </Chip>
@@ -131,13 +146,11 @@ export function WorkProgressTooltip({
     label,
     plan,
     placement,
-    nonInteractiveTrigger,
     children,
 }: {
     label: string;
     plan?: WorkPlan;
     placement?: TooltipProps['placement'];
-    nonInteractiveTrigger?: boolean;
     children: ReactNode;
 }) {
     const hasPlan = Boolean(plan?.steps.length);
@@ -146,7 +159,6 @@ export function WorkProgressTooltip({
         <Tooltip
             content={hasPlan ? <WorkProgressCard plan={plan!} /> : label}
             placement={placement}
-            nonInteractiveTrigger={nonInteractiveTrigger}
             className={hasPlan ? styles.cardTooltip : undefined}
         >
             {children}

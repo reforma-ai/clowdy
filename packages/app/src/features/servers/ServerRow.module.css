@@ -70,6 +70,10 @@
     font-variant-numeric: tabular-nums;
 }
 
+.addressText {
+    display: var(--server-row-address-display, inline);
+}
+
 .controls {
     gap: var(--spacing-4);
     justify-content: flex-end;
@@ -77,10 +81,8 @@
     min-width: calc(var(--server-control) * 2 + var(--spacing-4));
 }
 
-/*
- * A compact row (Info, the Terminal tab's list) is always as it is when there is little room: the name has more use for the room than the address has, so the address text is not drawn (its card
- * has it), the dot stays, and with no address to line up the buttons keep no room for a second one.
- */
-.compact .controls {
+/* Compact rows and links have no address at the end to align with the other rows. */
+.compact .controls,
+.row[data-server-type='link'] .controls {
     min-width: 0;
 }

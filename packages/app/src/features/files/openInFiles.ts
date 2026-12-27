@@ -4,6 +4,7 @@ import { treeLayout } from './treeLayout';
 
 import type { FileEntry, FileKind, FileManager, TextSelection } from '@clowdy/file-manager';
 import type { ProjectId } from '@clowdy/protocol';
+import type { Transport } from '../../daemon/transport';
 import type { RootStore } from '../../stores';
 
 /**
@@ -15,11 +16,11 @@ export async function filesManagerOf(
     root: RootStore,
     projectId: ProjectId,
     place: Place,
-    kind: 'files' | 'docs' = 'files'
+    kind: 'files' | 'docs' = 'files',
+    transport = root.transportFor({ projectId, workspaceId: place.workspace?.id })
 ): Promise<FileManager> {
     const { filesStoreOf } = await import('./useFilesStore');
 
-    const transport = root.transportFor({ projectId, workspaceId: place.workspace?.id });
     return filesStoreOf(root, transport).startedManagerOf(projectId, place, kind);
 }
 
@@ -79,7 +80,11 @@ export async function openInFiles(
     projectId: ProjectId,
     place: Place,
     relative: string,
-    { isCurrent, selection }: { isCurrent?: () => boolean; selection?: TextSelection } = {}
+    {
+        isCurrent,
+        selection,
+        transport: bound,
+    }: { isCurrent?: () => boolean; selection?: TextSelection; transport?: Transport } = {}
 ): Promise<boolean> {
     const ui = root.projectUi(projectId);
     const version = isCurrent ? undefined : ui.beginSidePanelNavigation();
@@ -91,7 +96,9 @@ export async function openInFiles(
     const stale = () => navigation.get(root) !== generation || !current();
     if (!isPlaceReady(place)) return false;
 
-    const initial = await filesManagerOf(root, projectId, place);
+    const transport = bound ?? root.transportFor({ projectId, workspaceId: place.workspace?.id });
+    const daemonId = bound && root.daemonIdForTransport(bound);
+    const initial = await filesManagerOf(root, projectId, place, 'files', transport);
     const entry = relative === '' ? undefined : await entryOf(initial, relative);
 
     if (stale()) return true;
@@ -111,19 +118,20 @@ export async function openInFiles(
         if (initial.filterQuery) await initial.filter('');
         const { filesStoreOf } = await import('./useFilesStore');
         if (stale()) return true;
-        const placeTransport = root.transportFor({ projectId, workspaceId: place.workspace?.id });
-        filesStoreOf(root, placeTransport).clearOtherReveals(initial);
+        filesStoreOf(root, transport).clearOtherReveals(initial);
         initial.tree.revealPath(relative || null);
-        if (!treeLayout.open) treeLayout.toggle();
+        // On a phone the tree is a view of its own (`bringToFront`), and whether it is beside the editor stays as chosen for a wide window.
+        if (!root.ui.compact && !treeLayout.open) treeLayout.toggle();
+        initial.bringToFront('tree');
         if (relative) initial.reveal(relative, true);
         else initial.clearReveal();
-        root.projectUi(projectId).setSidePanelPlace(place);
+        root.projectUi(projectId).setSidePanelPlace(place, daemonId);
         showFilesTab(root, projectId, 'files');
         return true;
     }
 
     const tab = tabOf(relative);
-    const manager = tab === 'files' ? initial : await filesManagerOf(root, projectId, place, tab);
+    const manager = tab === 'files' ? initial : await filesManagerOf(root, projectId, place, tab, transport);
     if (stale()) return true;
     const document = await manager.open(relative, selection);
     if (stale()) return true;
@@ -136,7 +144,7 @@ export async function openInFiles(
     }
 
     // A document is shown beside the tree of documents, in the tabs of the Docs tab; any other file beside the tree of files, in the Files tab's.
-    root.projectUi(projectId).setSidePanelPlace(place);
+    root.projectUi(projectId).setSidePanelPlace(place, daemonId);
     showFilesTab(root, projectId, tab);
 
     return true;

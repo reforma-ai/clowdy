@@ -12,6 +12,8 @@ import {
     GIT_BRANCH_MERGE_STRATEGIES,
     GITHUB_TOOL_IDS,
     hostedBrowserRequestSchema,
+    hostedBrowserTargetReplySchema,
+    hostedBrowserTargetRequestSchema,
     MAX_ATTACHMENT_BYTES,
     MAX_BROWSER_COMMENTS,
     mainFolder,
@@ -19,6 +21,9 @@ import {
     parseArchiveRetention,
     parseGitScope,
     projectUiOrderInputSchema,
+    REMOTE_BROWSER_TURN_HEADER,
+    remoteBrowserTurnOf,
+    remoteBrowserTurnSchema,
     SLEEP_MODES,
     SSH_KEY_TYPES,
     syncedComposerDraftInputSchema,
@@ -36,6 +41,7 @@ import {
     canAccessProject,
     getRunOwner,
     isOwnerVisible,
+    LOCAL_OWNER_ACTOR,
     requestActor,
 } from '../actor';
 import { contentDisposition, servedMediaType } from '../attachments/names';
@@ -153,6 +159,7 @@ const OWNER_ONLY_ROUTES: readonly RegExp[] = [
     /^\/v1\/power$/,
     /^\/v1\/database(?:\/compact)?$/,
     /^\/v1\/browser-settings$/,
+    /^\/v1\/browser-preview\/setup$/,
     /^\/v1\/projects\/[^/]+\/browser-preview$/,
     /^\/v1\/archive-retention(?:\/preview)?$/,
     /^\/v1\/git-auto-sync$/,
@@ -506,6 +513,37 @@ export function createRoutes(context: RouteContext): Route[] {
             },
         },
         {
+            method: 'GET',
+            pattern: /^\/v1\/browser-preview\/setup$/,
+            handle: async () => {
+                if (!services.hostedBrowserSetup) throw unavailable('Browser setup is unavailable on this device');
+                return json(await services.hostedBrowserSetup.read());
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/browser-preview\/setup$/,
+            handle: async request => {
+                if (request.body !== null) throw invalid('Browser installation takes no input');
+                if (!services.hostedBrowserSetup) throw unavailable('Browser setup is unavailable on this device');
+                return json(await services.hostedBrowserSetup.install());
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/projects\/([^/]+)\/browser-target$/,
+            handle: async (request, _url, [id]) => {
+                const actor = actorOf(request);
+                assertMachineOwner(actor, 'Only the machine owner can select hosted browser targets');
+                requireProject(store, id);
+                if (!readBrowserEnabled(store.db)) throw unavailable('The built-in browser is turned off in Settings');
+                const action = await readJson(request, hostedBrowserTargetRequestSchema, 4096);
+                if (!services.hostedBrowserTargets) throw unavailable('Hosted browser targets are unavailable');
+                const result = await services.hostedBrowserTargets.request(actor, id, action, request.signal);
+                return json(hostedBrowserTargetReplySchema.parse(result));
+            },
+        },
+        {
             method: 'POST',
             pattern: /^\/v1\/projects\/([^/]+)\/browser-preview$/,
             handle: async (request, _url, [id]) => {
@@ -786,6 +824,20 @@ export function createRoutes(context: RouteContext): Route[] {
         },
         {
             method: 'POST',
+            pattern: /^\/v1\/browser\/remote-turn$/,
+            maxBody: 4096,
+            handle: async request => {
+                const reservations = services.remoteBrowserTurns;
+                if (!reservations || !readBrowserEnabled(store.db))
+                    throw unavailable('Remote browser admission is unavailable');
+                const turn = await readJson(request, remoteBrowserTurnSchema, 4096);
+                return json({
+                    admissionId: await reservations.reserve(actorOf(request), turn, request.signal),
+                });
+            },
+        },
+        {
+            method: 'POST',
             pattern: /^\/v1\/commands$/,
             handle: async request => {
                 let body: unknown;
@@ -827,7 +879,19 @@ export function createRoutes(context: RouteContext): Route[] {
                 if (changes) forgetTreeReads();
 
                 try {
-                    return commandResponse(await executeCommandAsync(services, parsed.data, actorOf(request)));
+                    const actor = actorOf(request);
+                    const turns = services.remoteBrowserTurns;
+                    const admissionId =
+                        actor === LOCAL_OWNER_ACTOR ? request.headers.get(REMOTE_BROWSER_TURN_HEADER) : null;
+                    const turn = admissionId && turns ? remoteBrowserTurnOf(parsed.data) : undefined;
+                    const directServices =
+                        admissionId && turn && turns
+                            ? {
+                                  ...services,
+                                  stageDirectBrowserTurn: (runId: string) => turns.stage(turn, admissionId, runId),
+                              }
+                            : services;
+                    return commandResponse(await executeCommandAsync(directServices, parsed.data, actor));
                 } finally {
                     if (changes) forgetTreeReads();
                 }

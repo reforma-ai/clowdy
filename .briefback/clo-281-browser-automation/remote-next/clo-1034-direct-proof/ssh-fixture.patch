@@ -1,0 +1,72 @@
+--- clo1034-ssh.local.test.ts
++++ clo1034-ssh.local.test.ts
+@@ -1,0 +2 @@
++import { REMOTE_BROWSER_CONTROL_OPERATION, REMOTE_BROWSER_TURN_HEADER, REMOTE_BROWSER_TURN_REST, remoteBrowserTurnReplySchema } from '@clowdy/protocol';
+@@ -15 +16 @@
+-test.each(['open', 'attach', 'revoke', 'handoff'])('ordinary Cloud tool %s over the real Cloud proxy in stock Electron then refuses after disconnect', async intent => {
++test.each(['open', 'handoff'])('ordinary SSH launch %s through real OpenSSH and stock Electron then refuses after disconnect', async intent => {
+@@ -55 +56 @@
+-                    code: 'await tab.requestUserTakeover("user_requested")',
++                    code: 'await tab.getAXState(); await tab.requestUserTakeover("user_requested")',
+@@ -72,0 +74,15 @@
++    const forward = Bun.spawn([
++        'python3',
++        join(import.meta.dir, 'clo1034-ssh-forward.local.py'),
++        String(f.h.daemon.info.port),
++        String(site.port),
++    ], { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' });
++    cleanup.push(async () => {
++        forward.stdin.end('stop\n');
++        await forward.exited;
++    });
++    const forwardReader = forward.stdout.getReader();
++    const { value } = await forwardReader.read();
++    if (!value) throw new Error('The temporary SSH forward did not start');
++    const direct = JSON.parse(new TextDecoder().decode(value)) as { url: string; socks: string };
++    forwardReader.releaseLock();
+@@ -91,0 +108,6 @@
++    await waitFor(async () => {
++        const response = await f.remote(f.client.token, 'health');
++        if (!response.ok) return false;
++        const health = await response.json() as { workspace?: { operations?: string[] } };
++        return health.workspace?.operations?.includes(REMOTE_BROWSER_CONTROL_OPERATION) === true;
++    }, 'worker advertised the browser controller');
+@@ -101 +123 @@
+-        openCloudBrowserProxy: 'remote/browserCloudProxy.ts',
++        openSshBrowserProxy: 'remote/browserSshProxy.ts',
+@@ -115 +137 @@
+-        url: f.url, token: f.client.token, machineId: f.machine.id, siteUrl: site.url.href, attachSelected,
++        url: f.url, token: f.client.token, machineId: f.machine.id, siteUrl: site.url.href, attachSelected, socks: direct.socks,
+@@ -138 +160,2 @@
+-            'real Electron controller completed hello'
++            'real Electron controller completed hello',
++            20_000
+@@ -143 +166,19 @@
+-    const { runId } = await command<{ runId: string }>('chat.send', { chatId: chat.id, text: 'Read the fixture in Electron' });
++    const launch = { type: 'chat.send', requestId: crypto.randomUUID(), chatId: chat.id };
++    const reserved = await f.remote(f.client.token, REMOTE_BROWSER_TURN_REST, 'POST', {
++        headers: { 'content-type': 'application/json' },
++        body: JSON.stringify(launch),
++    });
++    expect(reserved.status).toBe(200);
++    const { admissionId } = remoteBrowserTurnReplySchema.parse(await reserved.json());
++    const answer = await fetch(direct.url + '/v1/commands', {
++        method: 'POST',
++        headers: {
++            authorization: 'Bearer ' + f.h.config.token,
++            'content-type': 'application/json',
++            [REMOTE_BROWSER_TURN_HEADER]: admissionId,
++        },
++        body: JSON.stringify({ ...launch, text: 'Read the fixture in Electron over SSH' }),
++    });
++    const reply = await answer.json() as { ok: boolean; data: { runId: string } };
++    expect(reply.ok).toBe(true);
++    const { runId } = reply.data;
+--- clo1034-cloud-main.local.cjs
++++ clo1034-cloud-main.local.cjs
+@@ -10 +10 @@
+-    openCloudBrowserProxy,
++    openSshBrowserProxy,
+@@ -34 +34 @@
+-                const proxy = await openCloudBrowserProxy({ url, token, machineId }, lifetime);
++                const proxy = await openSshBrowserProxy(conf.socks, lifetime);

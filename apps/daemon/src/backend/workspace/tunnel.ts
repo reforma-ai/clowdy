@@ -1,14 +1,20 @@
+import { createHmac, randomBytes } from 'node:crypto';
 import {
     BACKEND_WORKSPACE_LIVE_OPERATIONS,
     type BackendSpaceEnsureResult,
+    MAX_EXECUTION_GRANTS_PER_PEER,
     negotiateBackendWorkspaceOperations,
+    negotiateExecutionGrantVersion,
+    WORKSPACE_EXECUTION_GRANT_VERSION,
     workspaceContractRevision,
 } from '@clowdy/protocol';
 
 import { type TunnelHost, type TunnelPeer, verifyWorkerPeer } from './authorization';
 import { SpaceEnsureCoordinator, type SpaceEnsureInput } from './ensure';
+import { BackendExecutionGrantManager, type ExecutionGrantManagerOptions } from './executionGrants';
 import { TunnelRequestProxy } from './requestProxy';
 import {
+    BROWSER_WINDOW,
     CHUNK,
     decodeChunk,
     ID_LENGTH,
@@ -16,6 +22,7 @@ import {
     MAX_CONTROL,
     MAX_ENSURE_CONTROL,
     MAX_MACHINE_REQUESTS,
+    MIN_BROWSER_CHUNK,
     WINDOW,
 } from './wire';
 
@@ -33,6 +40,8 @@ interface PeerInbox {
     frames: { raw: string | Buffer; bytes: number }[];
     bytes: number;
     running: boolean;
+    /** The most browsers open since the queue was last empty: one that closed leaves its messages in it. */
+    browsers: number;
 }
 
 /**
@@ -47,23 +56,33 @@ export class BackendDaemonTunnel {
     private sweeping: Promise<void> | null = null;
     private sweepQueued = false;
     private messages = new WeakMap<TunnelPeer, PeerInbox>();
+    private grantRpcs = new WeakMap<TunnelPeer, number>();
     private stopped = false;
+    private readonly clientIdSecret = randomBytes(32);
     private readonly host: TunnelHost;
     private readonly requestProxy: TunnelRequestProxy;
     private readonly spaceEnsurer: SpaceEnsureCoordinator;
+    private readonly executionGrants: BackendExecutionGrantManager;
 
     constructor(
         private readonly store: BackendStore,
-        private readonly machines: BackendMachines
+        private readonly machines: BackendMachines,
+        options?: { executionGrants?: ExecutionGrantManagerOptions }
     ) {
         this.host = {
             store: this.store,
             isStopped: () => this.stopped,
             getPeer: machineId => this.peers.get(machineId),
             send: (peer, message) => this.send(peer, message),
+            opaqueClientId: (machineId, userId, identity) =>
+                `cli_${createHmac('sha256', this.clientIdSecret)
+                    .update(`${machineId}\0${userId}\0${identity}`)
+                    .digest('hex')
+                    .slice(0, 32)}`,
         };
         this.requestProxy = new TunnelRequestProxy(this.host);
         this.spaceEnsurer = new SpaceEnsureCoordinator(this.host);
+        this.executionGrants = new BackendExecutionGrantManager(this.host, options?.executionGrants);
     }
 
     open(peer: TunnelPeer): void {
@@ -77,8 +96,12 @@ export class BackendDaemonTunnel {
             previous.close(1001);
         }
         this.peers.set(peer.data.machineId, peer);
-        this.messages.set(peer, { frames: [], bytes: 0, running: false });
-        this.send(peer, { type: 'bound', operations: BACKEND_WORKSPACE_LIVE_OPERATIONS });
+        this.messages.set(peer, { frames: [], bytes: 0, running: false, browsers: 0 });
+        this.send(peer, {
+            type: 'bound',
+            operations: BACKEND_WORKSPACE_LIVE_OPERATIONS,
+            executionGrantVersion: WORKSPACE_EXECUTION_GRANT_VERSION,
+        });
     }
 
     message(peer: TunnelPeer, raw: string | Buffer): void {
@@ -86,7 +109,13 @@ export class BackendDaemonTunnel {
         if (!inbox) return;
         const bytes = Buffer.byteLength(raw);
         const count = inbox.frames.length + (inbox.running ? 1 : 0);
-        if (count >= MAX_QUEUED_MESSAGES || inbox.bytes + bytes > MAX_QUEUED_BYTES) {
+        // A machine with open browsers may owe their wider windows too, also for one that closes before its messages go.
+        inbox.browsers = Math.max(inbox.browsers, this.requestProxy.openBrowsers(peer));
+        const windows = inbox.browsers * BROWSER_WINDOW;
+        if (
+            count >= MAX_QUEUED_MESSAGES + windows / MIN_BROWSER_CHUNK ||
+            inbox.bytes + bytes > MAX_QUEUED_BYTES + windows
+        ) {
             this.close(peer);
             peer.close(1013, 'Workspace message queue full');
             return;
@@ -101,7 +130,10 @@ export class BackendDaemonTunnel {
         try {
             while (this.messages.get(peer) === inbox) {
                 const frame = inbox.frames.shift();
-                if (!frame) return;
+                if (!frame) {
+                    inbox.browsers = 0;
+                    return;
+                }
                 await this.handleMessage(peer, frame.raw);
                 inbox.bytes -= frame.bytes;
             }
@@ -141,6 +173,7 @@ export class BackendDaemonTunnel {
                 throw new Error();
             peer.data.operations = negotiateBackendWorkspaceOperations(offered);
             peer.data.workspaceRevision = workspaceContractRevision(m.workspaceRevision);
+            peer.data.executionGrantVersion = negotiateExecutionGrantVersion(m.executionGrantVersion);
             peer.data.ready = true;
             return;
         }
@@ -153,7 +186,45 @@ export class BackendDaemonTunnel {
             );
             return;
         }
+        if (m.type === 'grant-acquire') {
+            const requestId = isRequestId(m.requestId) ? m.requestId : undefined;
+            const liveRequest = requestId ? this.requestProxy.getLiveRequestAuthority(peer, requestId) : undefined;
+            const isLive = () => !!requestId && this.requestProxy.isRequestLive(peer, requestId);
+            this.dispatchGrantRpc(peer, m.id, 'grant-acquire-result', () =>
+                this.executionGrants.handleAcquire(peer, m.id, m, liveRequest, isLive)
+            );
+            return;
+        }
+        if (m.type === 'grant-check') {
+            this.dispatchGrantRpc(peer, m.id, 'grant-check-result', () =>
+                this.executionGrants.handleCheck(peer, m.id, m)
+            );
+            return;
+        }
+        if (m.type === 'grant-release') {
+            this.executionGrants.handleRelease(peer, m.id);
+            return;
+        }
         await this.requestProxy.handleControlMessage(peer, m);
+    }
+
+    private dispatchGrantRpc(
+        peer: TunnelPeer,
+        callId: string,
+        replyType: 'grant-acquire-result' | 'grant-check-result',
+        run: () => Promise<void>
+    ): void {
+        const inFlight = this.grantRpcs.get(peer) ?? 0;
+        if (inFlight >= MAX_EXECUTION_GRANTS_PER_PEER * 2) {
+            this.send(peer, { type: replyType, id: callId, ok: false, reason: 'limit_exceeded' });
+            return;
+        }
+        this.grantRpcs.set(peer, inFlight + 1);
+        void run().finally(() => {
+            const current = this.grantRpcs.get(peer) ?? 0;
+            if (current <= 1) this.grantRpcs.delete(peer);
+            else this.grantRpcs.set(peer, current - 1);
+        });
     }
 
     close(peer: TunnelPeer): void {
@@ -163,6 +234,11 @@ export class BackendDaemonTunnel {
         if (this.peers.get(peer.data.machineId) === peer) this.peers.delete(peer.data.machineId);
         this.requestProxy.closePeer(peer);
         this.spaceEnsurer.closePeer(peer);
+        this.executionGrants.closePeer(peer);
+    }
+
+    activeExecutionGrantCount(): number {
+        return this.executionGrants.activeCount();
     }
 
     ensureSpace(
@@ -232,6 +308,7 @@ export class BackendDaemonTunnel {
         }
         await this.requestProxy.sweep(now);
         await this.spaceEnsurer.sweep();
+        await this.executionGrants.sweep(now);
     }
 
     stop(): void {
@@ -239,6 +316,7 @@ export class BackendDaemonTunnel {
         clearInterval(this.timer);
         this.requestProxy.stop();
         this.spaceEnsurer.stop();
+        this.executionGrants.stop();
         for (const peer of this.peers.values()) {
             this.close(peer);
             peer.close(1001);

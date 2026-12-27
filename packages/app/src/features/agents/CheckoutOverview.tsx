@@ -151,7 +151,7 @@ export const CheckoutOverview = observer(function CheckoutOverview({
         missing: unavailable || pending,
         git,
         inFiles: () => void openPlace('files'),
-        inTerminal: () => void openPlace('terminal'),
+        inTerminal: root.ui.hasPanelTab('terminal') ? () => void openPlace('terminal') : undefined,
     });
     const inside = actions.filter(action => action.group === 'inside');
     const copies = actions.filter(action => action.group === 'copy');

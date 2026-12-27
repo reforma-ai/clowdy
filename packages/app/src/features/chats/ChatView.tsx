@@ -108,17 +108,20 @@ export function ChatView({
     const swipes = swipeToReply.enabled;
     // Reply puts a message in the message box as a card, or quotes selected words into the draft; a fork is a conversation to go on in, and an edit sends the
     // message again: a chat that is read only has none of them. The chat is rewritten from a message only at rest, so while the agent works Edit is not drawn.
+    const hasAsk = root.ui.hasPanelTab('sideChats');
     const messageActions = useMemo(
         (): StreamMessageActions =>
             writable
                 ? {
                       onReply: message => composer.current?.reply({ ...message, chatId: chat.id }),
                       onQuote: text => composer.current?.quote(text),
-                      onSideChat: (itemId, text) => {
-                          const item = stream?.items.find(candidate => candidate.id === itemId);
-                          if (!item || (item.body.kind !== 'user' && item.body.kind !== 'assistant')) return;
-                          void startSideChat(root, chat, run, itemId, text, item.body.kind);
-                      },
+                      onSideChat: hasAsk
+                          ? (itemId, text) => {
+                                const item = stream?.items.find(candidate => candidate.id === itemId);
+                                if (!item || (item.body.kind !== 'user' && item.body.kind !== 'assistant')) return;
+                                void startSideChat(root, chat, run, itemId, text, item.body.kind);
+                            }
+                          : undefined,
                       swipeToReply: swipes,
                       onFork: fork,
                       forkingId: forking,
@@ -128,7 +131,7 @@ export function ChatView({
                       editBusy,
                   }
                 : {},
-        [writable, swipes, fork, forking, handOff, ownAgent, edit.begin, editBusy, chat, root, run, stream]
+        [writable, hasAsk, swipes, fork, forking, handOff, ownAgent, edit.begin, editBusy, chat, root, run, stream]
     );
     const editedId = writable ? edit.session?.itemId : undefined;
     const editDraftKey = edit.session?.draftKey;

@@ -26,7 +26,7 @@ import { sourceControlPreferences } from './sourceControlPreferences';
  */
 
 // happy-dom has no layout: the view builds its resizable group once its box has a width, which it is told.
-vi.mock('./useBoxWidth', () => ({
+vi.mock('../../../../components/src/SplitView/useBoxWidth', () => ({
     useBoxWidth: () => [() => undefined, 900],
 }));
 // The babel plugin that makes the app's components observers does not run under Vitest: the parts of the tab are, to follow the model they read.

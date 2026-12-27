@@ -17,6 +17,8 @@ const HTTP_ONLY: readonly RegExp[] = [
     /^\/v1\/backend-worker(?:\/.*)?$/,
     // Browser frames can exceed the interactive socket's JSON response budget.
     /^\/v1\/projects\/[^/]+\/browser-preview$/,
+    // Admission uses the current Desktop credential on its own Cloud request.
+    /^\/v1\/browser\/remote-turn$/,
     /^\/v1\/projects\/[^/]+\/icon$/,
     /^\/v1\/git\/avatar$/,
     /^\/v1\/projects\/[^/]+\/fs\/(?:file|watch|watch-socket)$/,

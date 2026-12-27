@@ -138,9 +138,33 @@ describe('the Last run plate', () => {
         await draw();
 
         expect(plate()).not.toBeNull();
-        expect(header()?.textContent).toBe('Last run changes7 files+178−29');
+        expect(header()?.textContent).toBe('7 files changed+178−29');
         expect(header()?.getAttribute('aria-expanded')).toBe('false');
         expect(rows()).toHaveLength(0);
+    });
+
+    it('includes the commit count alongside changed files, and hides the plate when there is no file diff', async () => {
+        const baseLastRun = chatOf(FIXTURE_LAST_RUN_CHAT_ID).lastRun!;
+
+        await draw({ chatFields: { lastRun: { ...baseLastRun, commitCount: 2 } } });
+        expect(header()?.textContent).toBe('7 files changed, 2 commits+178−29');
+
+        await act(async () => reactRoot.render(null));
+        vi.spyOn(transport, 'getGitChanges').mockResolvedValueOnce({
+            isRepository: true,
+            scope: FIXTURE_RUN_SCOPE,
+            files: [],
+            fileCount: 0,
+            additions: 0,
+            deletions: 0,
+            statsComplete: true,
+        });
+        await draw({
+            chatFields: {
+                lastRun: { ...baseLastRun, startTree: 'e'.repeat(40), endTree: 'e'.repeat(40), commitCount: 1 },
+            },
+        });
+        expect(plate()).toBeNull();
     });
 
     it('unfolds the full file list from the header and folds it again', async () => {
@@ -173,7 +197,7 @@ describe('the Last run plate', () => {
         });
         await draw();
 
-        expect(header()?.textContent).toBe('Last run changes1 file+38');
+        expect(header()?.textContent).toBe('1 file changed+38');
         expect(rows()).toHaveLength(0);
         await act(async () => header()!.click());
         expect(rows()).toHaveLength(1);

@@ -44,6 +44,7 @@ export function finishBrowserCall(
               pageTitle?: string;
               /** The desktop tab the page was opened in, so its card can show that tab again while it is open. */
               tabId?: string;
+              browserHost?: 'hosted';
               /** What the call did (`click`, `scroll`, ...), for the icon of its row. */
               operations?: string[];
               /** Whether a `computer_js` call stayed on native apps (`computer`) or touched the embedded browser (`browser`). */
@@ -103,6 +104,10 @@ export function finishBrowserCall(
                 ...(result.state === 'done' && result.navigationUrl && { url: result.navigationUrl }),
                 ...(result.state === 'done' && result.navigationUrl && pageTitle && { pageTitle }),
                 ...(result.state === 'done' && result.navigationUrl && tabId && { tabId }),
+                ...(result.state === 'done' &&
+                    result.navigationUrl &&
+                    tabId &&
+                    result.browserHost === 'hosted' && { browserHost: 'hosted' }),
                 ...(operations?.length && { operations }),
             },
             state: result.state,

@@ -109,49 +109,72 @@ describe('agent activity in the title band', () => {
             entries.splice(0, entries.length, ...original);
         }
     });
-    it('shows a question and marks its parent as waiting', async () => {
-        state.store.activity.total = 0;
+    const menuSections = () =>
+        [...document.body.querySelectorAll<HTMLElement>('section')].map(section => [
+            section.getAttribute('aria-label'),
+            [...section.querySelectorAll<HTMLElement>('[role="menuitem"]')].map(row => [
+                row.textContent,
+                row.querySelector('[role="img"]')?.getAttribute('aria-label'),
+            ]),
+        ]);
+
+    it('lifts a question above the spaces with the name of its space and drops its idle parent', async () => {
+        state.store.activity.total = 1;
         state.store.activity.attentionTotal = 1;
         const entries = state.store.activity.spaces[0].entries as ActivityEntry[];
         const original = entries.splice(
             0,
             entries.length,
-            { id: 'parent', chatId: 'parent', title: 'Parent', kind: 'chat', context: true, askingInside: true },
-            { id: 'child', chatId: 'child-chat', title: 'Question', kind: 'chat', attention: true }
+            { id: 'parent', chatId: 'parent', title: 'Parent', kind: 'chat', context: true, depth: 0 },
+            { id: 'child', chatId: 'child-chat', title: 'Question', kind: 'chat', attention: true, depth: 1 }
         );
         try {
             await act(async () => root.render(<ActivityStatus />));
             await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
-            const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-            expect(rows.map(row => row.querySelector('[role="img"]')?.getAttribute('aria-label'))).toEqual([
-                'Waiting for you',
-                'Waiting for you',
-                'Working',
+            expect(menuSections()).toEqual([
+                ['Need your attention', [['QuestionClowdy', 'Waiting for you']]],
+                ['Reforma', [['Layout', 'Working']]],
             ]);
+
+            const question = document.querySelector<HTMLElement>('section [role="menuitem"]')!;
+            await act(async () => question.click());
+            expect(state.store.activity.open).toHaveBeenCalledWith('one', 'child-chat', undefined);
         } finally {
             entries.splice(0, entries.length, ...original);
         }
     });
 
-    it('keeps a parent failure visible when its thread asks', async () => {
-        state.store.activity.total = 0;
-        state.store.activity.attentionTotal = 1;
-        state.store.activity.runs.set('parent', { status: 'failed' });
+    it('keeps the own status of a working or failed parent when its thread asks', async () => {
+        state.store.activity.total = 1;
+        state.store.activity.attentionTotal = 2;
+        state.store.activity.runs.set('failed', { status: 'failed' });
         const entries = state.store.activity.spaces[0].entries as ActivityEntry[];
         const original = entries.splice(
             0,
             entries.length,
-            { id: 'parent', chatId: 'parent', title: 'Parent', kind: 'chat', context: true, askingInside: true },
-            { id: 'child', chatId: 'child-chat', title: 'Question', kind: 'chat', attention: true }
+            { id: 'working', chatId: 'working', title: 'Busy', kind: 'chat', depth: 0 },
+            { id: 'ask-one', chatId: 'ask-one', title: 'First', kind: 'chat', attention: true, depth: 1 },
+            { id: 'failed', chatId: 'failed', title: 'Broken', kind: 'chat', unread: true, depth: 0 },
+            { id: 'ask-two', chatId: 'ask-two', title: 'Second', kind: 'chat', attention: true, depth: 1 }
         );
         try {
             await act(async () => root.render(<ActivityStatus />));
             await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
-            const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-            expect(rows.map(row => row.querySelector('[role="img"]')?.getAttribute('aria-label'))).toEqual([
-                'Failed',
-                'Waiting for you',
-                'Working',
+            expect(menuSections().slice(0, 2)).toEqual([
+                [
+                    'Need your attention',
+                    [
+                        ['FirstClowdy', 'Waiting for you'],
+                        ['SecondClowdy', 'Waiting for you'],
+                    ],
+                ],
+                [
+                    'Clowdy',
+                    [
+                        ['Busy', 'Working'],
+                        ['Broken', 'Failed'],
+                    ],
+                ],
             ]);
         } finally {
             entries.splice(0, entries.length, ...original);
@@ -327,12 +350,11 @@ describe('agent activity in the title band', () => {
         expect(spaces.querySelector('[data-live="true"]')).not.toBeNull();
         expect(spaces.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Editing component, 1 of 3 done');
 
-        // A run waiting on user input keeps its purple tone and status text inside the work-progress pill and hover card.
-        const layoutPill = layout.querySelector('[data-work-progress]')!;
-        expect(layoutPill.textContent).toBe('0/1');
-        expect(layoutPill.getAttribute('data-tone')).toBe('accent');
-        expect(layoutPill.querySelector('[data-live="true"]')).toBeNull();
-        expect(layout.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Waiting for you, 0 of 1 done');
+        // A run waiting on user input hides the progress pill so the purple dot never reads as still running.
+        expect(layout.querySelector('[data-work-progress]')).toBeNull();
+        expect(layout.querySelector('[data-tone="accent"]')).not.toBeNull();
+        expect(layout.querySelector('[data-live="true"]')).toBeNull();
+        expect(layout.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Waiting for you');
 
         // Focusing the pill opens the full step-list card with status chips.
         const trigger = spaces.querySelector<HTMLElement>('[role="img"]')!;
@@ -346,17 +368,9 @@ describe('agent activity in the title band', () => {
         expect(tooltip.textContent).toContain('In progress');
         expect(tooltip.textContent).toContain('Run tests');
         expect(tooltip.textContent).toContain('Pending');
-
-        // Focusing the waiting_user pill opens its checklist card without duplicating the row status in the header.
-        const layoutTrigger = layout.querySelector<HTMLElement>('[role="img"]')!;
-        await act(async () => layoutTrigger.focus());
-        const layoutTooltip = document.body.querySelector<HTMLElement>('[role="tooltip"]')!;
-        expect(layoutTooltip.textContent).toContain('0 of 1 done');
-        expect(layoutTooltip.textContent).toContain('Confirm');
-        expect(layoutTooltip.textContent).not.toContain('Waiting for you');
     });
 
-    it('keeps a neutral progress pill with a warning dot for an unread completed chat with a workPlan', async () => {
+    it('shows only a warning dot without a progress pill for an unread completed chat with a workPlan', async () => {
         const entries = state.store.activity.spaces[0].entries as ActivityEntry[];
         entries.push({
             id: 'done-plan',
@@ -381,10 +395,8 @@ describe('agent activity in the title band', () => {
 
             const rows = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
             const doneRow = rows.find(row => row.textContent?.includes('Finished plan'))!;
-            const pill = doneRow.querySelector('[data-work-progress]')!;
-            expect(pill.textContent).toBe('2/2');
-            expect(pill.getAttribute('data-tone')).toBe('warning');
-            expect(pill.getAttribute('data-border-tone')).toBeNull();
+            expect(doneRow.querySelector('[data-work-progress]')).toBeNull();
+            expect(doneRow.querySelector('[data-tone="warning"]')).not.toBeNull();
         } finally {
             entries.pop();
         }
@@ -396,7 +408,7 @@ describe('agent activity in the title band', () => {
             0,
             entries.length,
             { id: 'parent', chatId: 'parent', title: 'Parent', kind: 'chat', context: true, workingInside: true },
-            { id: 'child', chatId: 'child-chat', title: 'Child', kind: 'chat' }
+            { id: 'child', chatId: 'child-chat', title: 'Child', kind: 'chat', depth: 1 }
         );
         state.store.activity.runs.set('parent', {
             status: 'succeeded',

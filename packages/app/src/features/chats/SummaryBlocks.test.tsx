@@ -38,6 +38,7 @@ import { panelMemory } from '../sidePanel/panelMemoryPreference';
 import { SidePanel } from '../sidePanel/SidePanel';
 import { SidePanelRail } from '../sidePanel/SidePanelRail';
 import { useChangesSummary } from '../sidePanel/useChangesSummary';
+import { infoPanelPreferences } from './infoPanelPreferences';
 
 import type { GitBase, GitHead } from '@clowdy/protocol';
 import type { KeyValueStorage } from '../../stores/storage';
@@ -221,9 +222,6 @@ const open = async () => {
 const block = (name: string) =>
     infoPanel()?.querySelector<HTMLElement>(`[role="group"][aria-label="${name}"]`) as HTMLElement;
 const infoHeader = () => infoPanel()!.querySelector<HTMLElement>('[data-info-header]')!;
-const workspaceMenu = () =>
-    block('Workspace')?.querySelector<HTMLButtonElement>('button[aria-haspopup="true"]') as HTMLButtonElement;
-const groupChatsByFolder = () => act(() => store.ui.forProject(FIXTURE_PROJECT_ID).setChatListLayout('folder'));
 const uncommittedRow = (count = '3') => rowIn('Commits', `${count} uncommitted files`);
 const text = (name: string) => block(name)?.textContent ?? '';
 const lines = (name: string) =>
@@ -287,12 +285,13 @@ afterEach(() => {
     container.remove();
     store.dispose();
     alwaysShowInfo.setEnabled(true);
+    infoPanelPreferences.reset();
     panelMemory.setMode('place');
     vi.restoreAllMocks();
 });
 
 describe('the environment block', () => {
-    it('shows workspace actions in the body only when the sidebar is not grouped by worktree', async () => {
+    it('shows the Info header and source control summary without a workspace block', async () => {
         await start();
         await open();
 
@@ -301,25 +300,33 @@ describe('the environment block', () => {
             'Close panel',
         ]);
         expect(block('Workspace')).toBeNull();
-
-        await groupChatsByFolder();
-        expect(workspaceMenu().textContent).toBe('clowdy/ab12cd34');
-        expect(infoHeader().contains(workspaceMenu())).toBe(false);
-        await act(() => store.ui.forProject(FIXTURE_PROJECT_ID).setChatListLayout('worktree'));
-        expect(block('Workspace')).toBeNull();
         expect(rowIn('Source control', 'Current branch: clowdy/ab12cd34')).not.toBeNull();
         expect(text('Source control')).toContain('2 ahead, 1 behind');
         expect(rowIn('Source control', 'More source control actions')).not.toBeNull();
         expect(text('Source control')).not.toContain(FIXTURE_WORKTREE_PATH);
     });
 
-    it('names the folder in the worktree menu of the main checkout', async () => {
-        await start({ chat: CHECKOUT_CHAT_ID });
-        await groupChatsByFolder();
+    it('collapses and expands a group from its heading chevron and persists across reopening', async () => {
+        await start();
         await open();
 
-        expect(workspaceMenu().textContent).toBe('car-rental');
-        expect(rowIn('Source control', 'Current branch: main')).not.toBeNull();
+        const toggle = block('Changed files').querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+        expect(toggle.getAttribute('aria-expanded')).toBe('true');
+        expect(block('Changed files').querySelector('[role="row"]')).not.toBeNull();
+
+        await press(toggle);
+        await vi.waitFor(() => {
+            expect(toggle.getAttribute('aria-expanded')).toBe('false');
+            expect(block('Changed files').querySelector('[role="row"]')).toBeNull();
+        });
+        expect(infoPanelPreferences.isCollapsed('changedFiles')).toBe(true);
+
+        await press(toggle);
+        await vi.waitFor(() => {
+            expect(toggle.getAttribute('aria-expanded')).toBe('true');
+            expect(block('Changed files').querySelector('[role="row"]')).not.toBeNull();
+        });
+        expect(infoPanelPreferences.isCollapsed('changedFiles')).toBe(false);
     });
 
     it('opens branch merge from the Sync menu in Info', async () => {
@@ -384,7 +391,6 @@ describe('the environment block', () => {
         await open();
 
         expect(text('Source control')).toContain('No changes until the worktree is made');
-        expect(workspaceMenu()).toBeFalsy();
     });
 
     it('says the place could not be read when its status is not there, and keeps the last answer when a later read fails', async () => {
@@ -1069,103 +1075,6 @@ describe('the commits of a branch of its own', () => {
 });
 
 describe('the rows of the environment', () => {
-    const openChat = (chatId: string) => act(() => store.ui.forProject(FIXTURE_PROJECT_ID).openChat(chatId));
-    const worktreeActions = [
-        'New chat',
-        'Archived chats',
-        'Copy path',
-        'Open in Files',
-        'Open in Terminal',
-        'Open in…',
-        'Remove worktree…',
-    ];
-
-    it('opens the Chats worktree menu on a press on the folder and keeps Info open on a copy', async () => {
-        const copy = vi.spyOn(openEffects, 'copy').mockImplementation(() => undefined);
-
-        await start();
-        await openChat(FIXTURE_WORKSPACE_CHAT_ID);
-        await groupChatsByFolder();
-        await open();
-        await press(workspaceMenu());
-        await settle();
-
-        expect(menuLabels()).toEqual(worktreeActions);
-
-        await press(item('Copy path'));
-
-        expect(copy).toHaveBeenCalledWith(FIXTURE_WORKTREE_PATH);
-        expect(infoPanel()).not.toBeNull();
-    });
-
-    it('opens the folder worktree archive and starts a new chat in that worktree from the same menu', async () => {
-        await start({
-            tweak: data => {
-                withFixtureWorktrees(data);
-                placeOf(data, 'c-6').archivedAt = Date.now();
-            },
-        });
-        await groupChatsByFolder();
-        await open();
-        await press(workspaceMenu());
-        await press(item('Archived chats'));
-        await settle();
-
-        const search = document.querySelector<HTMLInputElement>('input[aria-label="Search archived chats"]')!;
-        const archive = document.querySelector('[role="grid"][aria-label="Archived chats"]');
-        const chats = store.selectedProject!.chats;
-        expect(search).not.toBeNull();
-        expect(archive?.textContent).toContain(chats.get('c-10')!.title);
-        expect(archive?.textContent).not.toContain(chats.get('c-6')!.title);
-        expect(infoPanel()).not.toBeNull();
-
-        await key(search, 'Escape');
-        await press(workspaceMenu());
-        await press(item('New chat'));
-
-        const ui = store.ui.forProject(FIXTURE_PROJECT_ID);
-        expect(ui.draft).toBe(true);
-        expect(ui.draftWorkspace).toEqual({ mode: 'existing', path: FIXTURE_WORKTREE_PATH });
-    });
-
-    it('keeps the folder GitHub action on reopening while its new read is pending', async () => {
-        vi.spyOn(openEffects, 'copy').mockImplementation(() => undefined);
-        await start();
-        await groupChatsByFolder();
-        await open();
-        await press(workspaceMenu());
-        await settle();
-        await press(item('Copy path'));
-        vi.spyOn(store.transport, 'getProjectsInfo').mockReturnValue(new Promise(() => undefined));
-
-        await open();
-        await press(workspaceMenu());
-        await press(item('Open in…'));
-        expect(menuLabels()).toContain('Open in GitHub');
-        await press(item('Open in GitHub'));
-        expect(opened).toEqual(['https://github.com/acme/car-rental']);
-    });
-
-    it('opens the same menu on a right click on the folder', async () => {
-        await start();
-        await openChat(FIXTURE_WORKSPACE_CHAT_ID);
-        await groupChatsByFolder();
-        await open();
-        await rightClick(workspaceMenu());
-        await settle();
-
-        expect(menuLabels()).toEqual(worktreeActions);
-    });
-
-    it('has no menu on the folder of a worktree that is not made yet', async () => {
-        await start({ tweak: worktreeNotMade });
-        await groupChatsByFolder();
-        await open();
-
-        expect(block('Workspace')).not.toBeNull();
-        expect(workspaceMenu()).toBeFalsy();
-    });
-
     it('changes the comparison base of the chat worktree without switching its branch', async () => {
         await start();
         const switchBranch = vi.spyOn(store.transport, 'switchGitBranch');
@@ -1334,13 +1243,12 @@ describe('the rows of the environment', () => {
 
     it('opens one menu only: a right click inside an open menu does not open another', async () => {
         await start();
-        await groupChatsByFolder();
         await open();
-        await press(workspaceMenu());
+        await press(rowIn('Source control', 'More source control actions'));
         await settle();
         expect(document.body.querySelectorAll('[role="menu"]')).toHaveLength(1);
 
-        await rightClick(item('Copy path'));
+        await rightClick(menuItems()[0]!);
         await settle();
 
         expect(document.body.querySelectorAll('[role="menu"]')).toHaveLength(1);
@@ -1467,7 +1375,7 @@ describe('the rows of the changes group', () => {
         });
         await open();
         expect(text('Changed files')).not.toContain('7.txt');
-        expect(text('Changed files')).toContain('Binary');
+        expect(text('Changed files')).toContain('18 KB');
         const show = [...block('Changed files').querySelectorAll<HTMLElement>('[role="row"]')].find(button =>
             button.textContent?.includes('Show all')
         )!;
@@ -1661,10 +1569,18 @@ describe('the rows of the changes group', () => {
 describe('the last run in the changes group', () => {
     const withLastRun = (data: FixtureData) => void withFixtureLastRun(data);
     const openLastRun = async () => {
+        infoPanelPreferences.setShown('lastRun', true);
         await start({ chat: FIXTURE_LAST_RUN_CHAT_ID, tweak: withLastRun });
         await open();
         await vi.waitFor(() => expect(block('Last run')).not.toBeNull());
     };
+
+    it('is hidden in Info by default until enabled', async () => {
+        await start({ chat: FIXTURE_LAST_RUN_CHAT_ID, tweak: withLastRun });
+        await open();
+
+        expect(block('Last run')).toBeNull();
+    });
 
     it('opens the last run in Changes', async () => {
         await openLastRun();
@@ -1719,8 +1635,7 @@ describe('the context row', () => {
             expect(context?.querySelector('[role="meter"]')?.getAttribute('aria-valuetext')).toBe('Использовано 46%');
 
             const action = context!.querySelector<HTMLButtonElement>('button[aria-label="Сжать контекст"]')!;
-            await act(async () => action.focus());
-            await vi.waitFor(() => expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Сжать'));
+            expect(action.textContent).toBe('(Сжать)');
         } finally {
             act(() => setLocale(previous));
         }
@@ -1825,6 +1740,8 @@ describe('the context row', () => {
 
             const badge = () => block('Context usage').querySelector<HTMLElement>('[aria-label^="Current run:"]')!;
             expect(badge().textContent).toBe('2m 05s');
+            expect(badge().firstElementChild?.textContent).toBe('2m 05s');
+            expect(badge().lastElementChild?.querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('success');
             expect(badge().getAttribute('aria-label')).toBe('Current run: 2m 05s');
 
             await act(async () => {
@@ -1858,6 +1775,8 @@ describe('the context row', () => {
 
         const badge = block('Context usage').querySelector<HTMLElement>('[aria-label^="Last run:"]')!;
         expect(badge.textContent).toBe('1h 05m');
+        expect(badge.firstElementChild?.textContent).toBe('1h 05m');
+        expect(badge.lastElementChild?.querySelector('svg')).not.toBeNull();
         await act(async () => badge.focus());
         await vi.waitFor(() => expect(document.querySelector('[role="tooltip"]')?.textContent).toMatch(/^Ran from /));
 

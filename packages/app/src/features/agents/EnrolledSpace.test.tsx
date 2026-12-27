@@ -301,6 +301,17 @@ describe('Enrolled machines in one Space', () => {
         expect(root.panelPlaceBinding(FIXTURE_PROJECT_ID)?.project.id).toBe('prj_remote');
         expect(root.projectUi('prj_remote')).toBe(ui);
 
+        await act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Screen />
+                </RootStoreProvider>
+            );
+        });
+        expect(named(container, '[role="img"]', m.desktop_runs_on_name({ name: 'Build box' }))?.textContent).toBe(
+            'Build box'
+        );
+
         // Fails closed when enrolled peer is revoked or goes offline — never falls back to local.
         root.applyWorkspaceStatus({ daemonId: 'enrolled:team:machine_build', status: 'revoked' });
         const revokedBinding = root.activePlaceBinding(FIXTURE_PROJECT_ID);
@@ -962,8 +973,26 @@ describe('Enrolled machines in one Space', () => {
             expect(remoteHeader?.textContent).toContain('Build box');
             expect(remoteHeader?.querySelector('svg')?.getAttribute('viewBox')).toBe('80 32 352 416');
             if (layout === 'simple') {
-                const remoteSection = container.querySelector('[data-device-section="enrolled:team:machine_build"]');
-                expect(remoteSection?.textContent).toContain('Remote deploy check');
+                const remoteSection = () =>
+                    container.querySelector('[data-device-section="enrolled:team:machine_build"]')!;
+                const toggle = () =>
+                    container
+                        .querySelector('[data-device-header="enrolled:team:machine_build"]')!
+                        .querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+                expect(remoteSection().textContent).toContain('Remote deploy check');
+                expect(toggle().getAttribute('aria-expanded')).toBe('true');
+
+                act(() => toggle().click());
+                await renderList();
+                expect(toggle().getAttribute('aria-expanded')).toBe('false');
+                expect(remoteSection().hasAttribute('data-collapsed')).toBe(true);
+                expect(remoteSection().textContent).not.toContain('Remote deploy check');
+
+                act(() => toggle().click());
+                await renderList();
+                expect(toggle().getAttribute('aria-expanded')).toBe('true');
+                expect(remoteSection().hasAttribute('data-collapsed')).toBe(false);
+                expect(remoteSection().textContent).toContain('Remote deploy check');
             } else {
                 const firstRemoteHeader = container.querySelector(
                     '[data-device-section="enrolled:team:machine_build"] [data-folder-boundary]'

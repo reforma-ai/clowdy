@@ -4,6 +4,7 @@ import { type DaemonInfo, type Health, PROTOCOL_HEADER, PROTOCOL_VERSION, ROUTES
 
 import { type RemoteEnvironment, type RemoteFailure, type RemoteStatus } from '../../shared/remote';
 import { parseDaemonInfo, parseHealth } from '../daemonProbe';
+import { type openSshBrowserProxy } from './browserSshProxy';
 import { type LoopbackGetOptions, type PortHolder, type ProbeAnswer } from './probe';
 import {
     classifySsh,
@@ -68,7 +69,7 @@ export interface ConnectionDeps {
     known: KnownHosts;
     /** One GET through the tunnel. A browser-capable connection verifies the daemon over its private socket. */
     get: (port: number, route: string, options: LoopbackGetOptions) => Promise<ProbeAnswer>;
-    /** Internal opt-in for a browser-capable carrier, after the caller has verified containment. */
+    /** Prefer a carrier that can also forward a browser. A host where only that part fails gets the ordinary tunnel. */
     browserEgress?: boolean;
     /** A free loopback port, `preferred` when it is free. */
     freePort: (preferred?: number) => Promise<number>;
@@ -99,6 +100,10 @@ function readDaemonInfo(text: string): DaemonInfo | undefined {
     return info && TOKEN.test(info.token) ? info : undefined;
 }
 
+function daemonHeaders(info: DaemonInfo): Record<string, string> {
+    return { authorization: `Bearer ${info.token}`, [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) };
+}
+
 /** Failures that retrying cannot fix: the person has to act. */
 const NEEDS_THE_PERSON: ReadonlySet<RemoteFailure> = new Set([
     'host-key-changed',
@@ -106,6 +111,23 @@ const NEEDS_THE_PERSON: ReadonlySet<RemoteFailure> = new Set([
     'ssh-missing',
     'protocol-mismatch',
 ]);
+
+/** Only the browser part of a carrier failed, by how ssh ended: the ordinary tunnel may still work. */
+class NoBrowserForward extends Error {}
+
+/** ssh could not make one of the carrier's private sockets. A taken local port reads otherwise. */
+const SOCKET_REFUSED = /^unix_listener: /m;
+
+export type BrowserProxy = Awaited<ReturnType<typeof openSshBrowserProxy>>;
+
+/** One adopted SSH connection that can carry a browser. It never moves to the connection that replaces it. */
+export interface BrowserCarrier {
+    /** Aborts when this SSH connection ends, its daemon is lost or restarts, or the environment is disconnected. */
+    readonly signal: AbortSignal;
+    /** An authenticated GET to the daemon through this connection's private socket. */
+    get(route: string, options: { signal: AbortSignal; timeoutMs: number; maxBytes: number }): Promise<ProbeAnswer>;
+    openProxy(signal: AbortSignal): Promise<BrowserProxy>;
+}
 
 interface Adopted {
     info: DaemonInfo;
@@ -159,11 +181,34 @@ export class RemoteConnection {
         return this.#stopped ? undefined : this.#published;
     }
 
+    /** The adopted connection when it can carry a browser. A reconnect makes a new one that has to be verified again. */
+    get browserCarrier(): BrowserCarrier | undefined {
+        const adopted = this.#adopted;
+        const socketPath = adopted?.tunnel.daemonSocketPath;
+        if (this.#stopped || this.#status.state !== 'connected' || !adopted?.tunnel.alive || !socketPath)
+            return undefined;
+        const { info, tunnel } = adopted;
+        const signal = AbortSignal.any([this.#abort.signal, tunnel.signal]);
+        return {
+            signal,
+            get: (route, options) =>
+                this.deps.get(tunnel.localPort, route, {
+                    ...options,
+                    socketPath,
+                    headers: daemonHeaders(info),
+                    signal: AbortSignal.any([signal, options.signal]),
+                }),
+            openProxy: async lifetime => {
+                const proxy = tunnel.openBrowserProxy(AbortSignal.any([signal, lifetime]));
+                if (!proxy) throw new Error('The SSH connection closed');
+                return proxy;
+            },
+        };
+    }
+
     /** The proxy belongs to the current adopted carrier. A reconnect must obtain a new one. */
-    openBrowserProxy(signal?: AbortSignal): ReturnType<ManagedSshTunnel['openBrowserProxy']> {
-        if (this.#stopped || this.#status.state !== 'connected') return;
-        const lifetime = signal ? AbortSignal.any([this.#abort.signal, signal]) : this.#abort.signal;
-        return this.#adopted?.tunnel.openBrowserProxy(lifetime);
+    openBrowserProxy(signal: AbortSignal = this.#abort.signal): Promise<BrowserProxy> | undefined {
+        return this.browserCarrier?.openProxy(signal);
     }
 
     /** Whether the daemon on the host was restarted during this connection, which interrupted the runs that were in progress. */
@@ -290,38 +335,56 @@ export class RemoteConnection {
 
         if (trust.kind === 'untrusted') throw new NeedsTrust(trust.best.keyType, trust.best.fingerprint);
 
-        if (!this.deps.browserEgress) return this.#connect(target, paths, host, preferredPort);
+        if (this.deps.browserEgress) {
+            const adopted = await this.#connectWithBrowser(host, preferredPort);
+            if (adopted) return adopted;
+            // That attempt gave the window's port up, and another discovery comes before the next tunnel.
+            await this.#portHold.hold(preferredPort);
+            this.#running();
+        }
 
+        const info = await this.#discover(target, paths, host);
+        return this.#forward(target, paths, host, info, preferredPort, false);
+    }
+
+    /**
+     * `undefined` when only the browser part cannot work here, so the device keeps its ordinary connection. ssh cannot add a
+     * SOCKS socket to a running master, so discovery and the carrier each log in; the fallback is a third login.
+     */
+    async #connectWithBrowser(host: HostTarget, preferredPort: number | undefined): Promise<Adopted | undefined> {
+        const { paths, known } = this.deps;
         const { port, user } = host.config;
-        if (!paths.controlDir || !user)
-            throw new RemoteError('unknown', 'The browser route cannot verify this SSH peer');
+        if (!paths.controlDir || !user) return undefined;
+
+        const target = { ...this.environment, user, port };
         // Discovery and forwarding open separate SSH processes. Both must verify the same saved keys, even if
         // aliases or the trust file change between the two handshakes. Preserve the resolved account as well.
-        const directory = await mkdtemp(join(paths.controlDir, 'p-'));
-        const knownHosts = join(directory, 'known');
-        const release = () => rm(directory, { recursive: true, force: true }).catch(() => undefined);
+        let directory: string | undefined;
+        const release = async () => {
+            if (directory) await rm(directory, { recursive: true, force: true }).catch(() => undefined);
+        };
         try {
+            directory = await mkdtemp(join(paths.controlDir, 'p-'));
+            const knownHosts = join(directory, 'known');
             await writeFile(knownHosts, await readFile(known.file), { mode: 0o600 });
-            const adopted = await this.#connect(
-                { ...target, user, port },
-                { ...paths, knownHosts, pinnedHostKeyName: host.config.hostKeyAlias ?? host.name },
-                host,
-                preferredPort
-            );
+            const pinned = { ...paths, knownHosts, pinnedHostKeyName: host.config.hostKeyAlias ?? host.name };
+            const info = await this.#discover(target, pinned, host);
+            const adopted = await this.#forward(target, pinned, host, info, preferredPort, true);
             void adopted.tunnel.process.exited.then(release);
             return adopted;
         } catch (error) {
             await release();
-            throw error;
+            if (!(error instanceof NoBrowserForward)) throw error;
+            this.deps.log(`${this.environment.name} cannot carry a browser; connecting without it`);
+            return undefined;
         }
     }
 
-    async #connect(
+    async #discover(
         target: SshTarget & Pick<RemoteEnvironment, 'dataDir'>,
         paths: SshPaths,
-        host: HostTarget,
-        preferredPort: number | undefined
-    ): Promise<Adopted> {
+        host: HostTarget
+    ): Promise<DaemonInfo> {
         this.#running();
         const { runner } = this.deps;
         const { signal } = this.#abort;
@@ -356,6 +419,19 @@ export class RemoteConnection {
 
         if (info.protocol !== PROTOCOL_VERSION) throw this.#protocolMismatch(info.protocol);
 
+        return info;
+    }
+
+    async #forward(
+        target: SshTarget,
+        paths: SshPaths,
+        host: HostTarget,
+        info: DaemonInfo,
+        preferredPort: number | undefined,
+        browserEgress: boolean
+    ): Promise<Adopted> {
+        const { runner } = this.deps;
+
         // Everything that could fail without a tunnel is behind us: the port is given back for ssh to bind it.
         await this.#portHold.unhold();
 
@@ -369,7 +445,7 @@ export class RemoteConnection {
                 target,
                 localPort,
                 remotePort: info.port,
-                browserEgress: this.deps.browserEgress,
+                browserEgress,
             });
 
             this.#processes.add(tunnel.process);
@@ -458,6 +534,13 @@ export class RemoteConnection {
             if (ended) {
                 const problem = classifySsh(ended, target.host, target.user);
 
+                // The account logged in for discovery, so a login refused now is a second one this host or key does not take.
+                if (
+                    tunnel.daemonSocketPath &&
+                    (problem.failure === 'auth' || problem.failure === 'unknown' || SOCKET_REFUSED.test(ended.stderr))
+                )
+                    return { kind: 'failed', error: new NoBrowserForward(problem.message) };
+
                 return problem.failure === 'bind'
                     ? { kind: 'bind' }
                     : { kind: 'failed', error: await this.#fromExit(ended, host) };
@@ -533,7 +616,7 @@ export class RemoteConnection {
 
         // Health is open to anyone on the host; only the daemon of this `daemon.json` takes its token.
         const answer = await this.#probe(tunnel, ROUTES.power, {
-            headers: { authorization: `Bearer ${info.token}`, [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) },
+            headers: daemonHeaders(info),
             timeoutMs: this.#timings.healthTimeoutMs * 2,
         });
 

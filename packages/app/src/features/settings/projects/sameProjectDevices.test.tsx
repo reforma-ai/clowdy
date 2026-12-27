@@ -8,6 +8,7 @@ import { FixtureTransport } from '../../../daemon/fixtureTransport';
 import { RootStore } from '../../../stores';
 import { Backends } from '../../backends/backendsStore';
 import { CLOUD_IN, machine, mockBackends, ok } from '../../backends/testing';
+import { addServer } from '../../servers/addServer';
 import { deleteSpace } from './deleteSpace';
 import {
     addFolders,
@@ -215,4 +216,21 @@ describe('a caller that has no device', () => {
         expect(root.resolveDaemonId({ projectId: PROJECT })).toBe(LOCAL);
         expect(root.resolveDaemonId({ chatId: chat.id })).toBe(LOCAL);
     });
+});
+
+it('opens the launch file and Files panel on the caller’s device when both devices have the same folder', async () => {
+    root.selectProject(PROJECT);
+    root.projectUi(PROJECT).openDraft([], null, undefined, null, LOCAL);
+    const transport = root.daemons.transportOf(SERVER);
+    const project = root.projectsFor(transport).find(({ id }) => id === PROJECT)!;
+    const place = { folder: project.folders[0]! };
+    const localFiles = vi.spyOn(mac, 'fileSystem');
+    const remoteFiles = vi.spyOn(server, 'fileSystem');
+
+    expect(await addServer({ root, projectId: PROJECT, place, transport })).toMatchObject({ ok: true });
+
+    expect(remoteFiles).toHaveBeenCalledWith(PROJECT, place.folder.id, undefined);
+    expect(localFiles).not.toHaveBeenCalled();
+    expect(root.projectUi(PROJECT).sidePanelTab).toBe('files');
+    expect(root.panelPlaceBinding(PROJECT)?.daemonId).toBe(SERVER);
 });

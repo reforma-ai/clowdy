@@ -209,6 +209,12 @@ function BrowserNavigationRow({
                 url={url}
                 title={browserPageTitle(call)}
                 tabId={browserPageTabId(call)}
+                runId={item.runId}
+                browserHost={
+                    (call.input as { browserHost?: unknown } | undefined)?.browserHost === 'hosted'
+                        ? 'hosted'
+                        : undefined
+                }
                 image={call.images?.[0] && <ToolImage image={call.images[0]} item={item} index={0} thumbnail plain />}
             />
             {more && <ToolImages call={call} item={item} skipFirstImage />}

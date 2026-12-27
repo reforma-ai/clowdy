@@ -1,9 +1,13 @@
-/* The Info panel uses the same space above and between its blocks. */
+/* The Info panel separates adjacent sections with full-width hairline dividers. */
 .blocks {
     display: flex;
     flex-direction: column;
-    gap: var(--info-section-gap);
+    gap: 0;
     min-width: 0;
+}
+
+.blocks > * + * {
+    border-top: 1px solid var(--color-surface-border);
 }
 
 .popover {

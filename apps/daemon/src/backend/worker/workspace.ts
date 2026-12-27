@@ -7,7 +7,11 @@ import {
     backendWorkspaceMaxBodyBytes,
     classifyBackendWorkspaceRoute,
     daemonFailureEnvelope,
+    isOpaqueClientId,
     negotiateBackendWorkspaceOperations,
+    negotiateExecutionGrantVersion,
+    REMOTE_BROWSER_CONTROL_OPERATION,
+    REMOTE_BROWSER_TURN_OPERATION,
     validateBackendWorkspaceJsonBody,
     WORKSPACE_CONTRACT_REVISION,
 } from '@clowdy/protocol';
@@ -26,7 +30,9 @@ import {
     REQUEST_HEADERS,
     RESPONSE_HEADERS,
     readCapped,
+    requestWindow,
 } from '../workspace/wire';
+import { type WorkerExecutionGrantChannel, WorkerExecutionGrantClient } from './executionGrants';
 import { startSocketHeartbeat } from './heartbeat';
 
 import type { SpaceEnsurePayload } from './spaceEnsure';
@@ -36,6 +42,8 @@ export interface TunnelActor {
     userId: string;
     owner: boolean;
     spaceIds: string[];
+    /** Backend-derived opaque originating client identity (`cli_<32-hex>`), present when negotiated. */
+    clientId?: string;
 }
 
 export type WorkspaceLocalFetch = (
@@ -46,6 +54,9 @@ export type WorkspaceLocalFetch = (
         signal: AbortSignal;
         membership?: WorkerMembership;
         actor?: TunnelActor;
+        requestId?: string;
+        executionGrants?: WorkerExecutionGrantChannel;
+        operations?: readonly BackendWorkspaceLiveOperation[];
     }
 ) => Promise<Response>;
 
@@ -60,23 +71,41 @@ interface Active {
     upload?: CreditedStream;
 }
 
-function parseActor(raw: unknown): TunnelActor | null {
+function parseActor(raw: unknown, executionGrantVersion: number): TunnelActor | null {
     if (!raw || typeof raw !== 'object') return null;
-    const candidate = raw as { userId?: unknown; owner?: unknown; spaceIds?: unknown };
+    const candidate = raw as { userId?: unknown; owner?: unknown; spaceIds?: unknown; clientId?: unknown };
     if (typeof candidate.userId !== 'string' || !candidate.userId || typeof candidate.owner !== 'boolean') {
         return null;
     }
     if (!Array.isArray(candidate.spaceIds) || !candidate.spaceIds.every(id => typeof id === 'string')) {
         return null;
     }
+    if (candidate.clientId !== undefined) {
+        if (executionGrantVersion < 1 || !isOpaqueClientId(candidate.clientId)) return null;
+        return {
+            userId: candidate.userId,
+            owner: candidate.owner,
+            spaceIds: candidate.spaceIds,
+            clientId: candidate.clientId,
+        };
+    }
     return { userId: candidate.userId, owner: candidate.owner, spaceIds: candidate.spaceIds };
+}
+
+export interface ConnectWorkspaceOptions {
+    backoffMs?: number;
+    maxBackoffMs?: number;
+    /** Advertises and admits `hosted-browser-target` only when `true` and `executionGrantVersion >= 1` is negotiated. */
+    hostedBrowserTargets?: boolean;
+    /** Advertises and admits `remote-browser-control` only when `true` and `executionGrantVersion >= 1` is negotiated. */
+    remoteBrowserControl?: boolean;
 }
 
 export function connectWorkspace(
     m: WorkerMembership,
     local: WorkspaceLocalFetch,
     spaceEnsure?: WorkspaceSpaceEnsure,
-    options?: { backoffMs?: number; maxBackoffMs?: number }
+    options?: ConnectWorkspaceOptions
 ): () => void {
     const baseDelay = options?.backoffMs ?? 500;
     const maxDelay = options?.maxBackoffMs ?? 30_000;
@@ -85,8 +114,11 @@ export function connectWorkspace(
     let socket: WebSocket;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let stopHeartbeat: (() => void) | undefined;
+    let closeGrantClient: (() => void) | undefined;
     const active = new Map<string, Active>();
     const cancelAll = () => {
+        closeGrantClient?.();
+        closeGrantClient = undefined;
         for (const a of active.values()) {
             a.abort.abort();
             a.credit.close();
@@ -106,6 +138,9 @@ export function connectWorkspace(
         stopHeartbeat = heartbeat.stop;
         let bound = false;
         let operations: readonly BackendWorkspaceLiveOperation[] = [];
+        let executionGrantVersion = 0;
+        let grantClient = new WorkerExecutionGrantClient(m.backendId, m.machineId, false, () => false);
+        closeGrantClient = () => grantClient.closeAll();
         const send = (frame: string | Uint8Array<ArrayBuffer>) => {
             if (current.readyState !== WebSocket.OPEN) return false;
             current.send(frame);
@@ -184,7 +219,11 @@ export function connectWorkspace(
                     signal: entry.abort.signal,
                     membership: m,
                     actor,
+                    requestId: id,
+                    executionGrants: grantClient,
+                    operations,
                 });
+                await grantClient.waitPendingForRequest(id);
                 clearTimeout(deadline);
                 if (entry.abort.signal.aborted) return;
                 await respond(id, entry, response);
@@ -250,7 +289,23 @@ export function connectWorkspace(
             if (msg.type === 'bound' && !bound) {
                 bound = true;
                 delay = baseDelay;
-                operations = negotiateBackendWorkspaceOperations(msg.operations);
+                executionGrantVersion = negotiateExecutionGrantVersion(msg.executionGrantVersion);
+                const negotiated = negotiateBackendWorkspaceOperations(msg.operations);
+                const allowHostedTargets = options?.hostedBrowserTargets === true && executionGrantVersion >= 1;
+                const allowRemoteControl = options?.remoteBrowserControl === true && executionGrantVersion >= 1;
+                operations = negotiated.filter(
+                    op =>
+                        (allowHostedTargets || op !== 'hosted-browser-target') &&
+                        (allowRemoteControl ||
+                            (op !== REMOTE_BROWSER_CONTROL_OPERATION && op !== REMOTE_BROWSER_TURN_OPERATION))
+                );
+                grantClient = new WorkerExecutionGrantClient(
+                    m.backendId,
+                    m.machineId,
+                    executionGrantVersion >= 1,
+                    payload => send(JSON.stringify(payload))
+                );
+                closeGrantClient = () => grantClient.closeAll();
                 send(
                     JSON.stringify({
                         type: 'ready',
@@ -258,11 +313,13 @@ export function connectWorkspace(
                         machineId: m.machineId,
                         operations,
                         workspaceRevision: WORKSPACE_CONTRACT_REVISION,
+                        ...(executionGrantVersion >= 1 && { executionGrantVersion }),
                     })
                 );
                 return;
             }
             if (!bound || !isRequestId(msg.id)) throw new Error();
+            if (grantClient.handleMessage(msg)) return;
             if (msg.type === 'space-ensure') {
                 void handleEnsure(msg);
                 return;
@@ -287,7 +344,7 @@ export function connectWorkspace(
             }
             if (msg.type !== 'request' || entry || active.size >= MAX_MACHINE_REQUESTS) throw new Error();
             const route = classifyBackendWorkspaceRoute(msg.method, msg.target, msg.transport);
-            const actor = parseActor(msg.actor);
+            const actor = parseActor(msg.actor, executionGrantVersion);
             if (
                 !route ||
                 !actor ||
@@ -297,7 +354,8 @@ export function connectWorkspace(
             )
                 throw new Error();
             const id = msg.id;
-            const next: Active = { abort: new AbortController(), credit: new Credit() };
+            const window = requestWindow(route.operation);
+            const next: Active = { abort: new AbortController(), credit: new Credit(window) };
             if (msg.body === true) {
                 const limit =
                     route.transport === 'websocket' ? Infinity : backendWorkspaceMaxBodyBytes(route.operation);
@@ -313,7 +371,8 @@ export function connectWorkspace(
                                 machineId: m.machineId,
                             })
                         ),
-                    () => next.abort.abort()
+                    () => next.abort.abort(),
+                    window
                 );
                 const push = next.upload.push.bind(next.upload);
                 next.upload.push = chunk => {

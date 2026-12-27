@@ -20,6 +20,7 @@ import { CARD_TEXT, type CardBody, cardBody, estimatedLines, needsSides } from '
 import styles from './DiffCard.module.css';
 import { DiffEmptyState } from './DiffEmptyState';
 import { sidesKey } from './fileSides';
+import { binarySizeLabel } from './gitSummary';
 import { useNearViewport } from './useNearViewport';
 
 import type { GitChangedFile } from '@clowdy/protocol';
@@ -200,15 +201,18 @@ export function DiffCard({
                                 )}
                             </span>
                         </Button>
-                        {file.additions !== undefined && file.deletions !== undefined && (
+                        {file.additions !== undefined && file.deletions !== undefined ? (
                             <FileDiffStat
                                 id={countsId}
                                 added={file.additions}
                                 removed={file.deletions}
                                 className={styles.counts}
                             />
-                        )}
-                        {(file.additions === undefined || file.deletions === undefined) && (
+                        ) : file.binary && file.size !== undefined ? (
+                            <Text id={countsId} variant="xs" color="secondary" className={styles.counts}>
+                                {binarySizeLabel(file)}
+                            </Text>
+                        ) : (
                             <span id={countsId} hidden>
                                 {file.binary
                                     ? m.desktop_conversation_binary()

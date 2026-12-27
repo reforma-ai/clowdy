@@ -35,7 +35,7 @@ import { useFolderRepository } from './useFolderRepository';
 import { type CreateChat, useMainBranch } from './useMainBranch';
 import { WorkspaceChips } from './WorkspaceChips';
 import { effectiveChoice } from './workspaceChoice';
-import { worktreeCards, worktreeKey } from './worktreeCards';
+import { worktreeCards, worktreeKey, worktreeNameScope } from './worktreeCards';
 
 import type { FolderId, FolderWorktrees, ProjectFolder } from '@clowdy/protocol';
 import type { DaemonMachineChoice } from '../../stores/RootStore';
@@ -189,6 +189,13 @@ export const DraftChat = observer(function DraftChat({
     const folderId = target && !target.isMain ? target.folder.id : undefined;
     const targetFolderId = target?.folder.id;
     const daemonId = selectedDaemonId ?? binding?.daemonId ?? root.resolveDaemonId({ projectId: project.id });
+    const draftDevice = machineChoices?.find(device => device.daemonId === daemonId);
+    const localDevice = draftDevice?.isLocal ?? binding?.isLocal ?? daemonId === root.primarySession?.daemonId;
+    const nameScope = worktreeNameScope(
+        project.id,
+        daemonId,
+        localDevice ? undefined : root.spaceForUiProject(ui.projectId)
+    );
     const repository = useFolderRepository(project.id, placeReady ? targetFolderId : undefined, daemonId);
     const canSetUpGit =
         repository.status === 'failed' &&
@@ -550,6 +557,12 @@ export const DraftChat = observer(function DraftChat({
                                             chats={project.chats}
                                             worktreeOrder={ui.worktreeOrder}
                                             sidebarCards={sidebarCards}
+                                            worktreeName={(path, aliases) =>
+                                                root.ui.worktreeNames.find(nameScope, [
+                                                    worktreeKey(target.folder.id, path),
+                                                    ...aliases,
+                                                ])?.name
+                                            }
                                             sidebarGrouped={ui.groupByWorktree}
                                             draftWorktrees={ui.newChatDrafts.drafts.flatMap(draft =>
                                                 (draft.folderId ?? mainFolder(project.project).id) ===

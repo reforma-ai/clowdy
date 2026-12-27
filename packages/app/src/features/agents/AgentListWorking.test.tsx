@@ -958,7 +958,7 @@ describe('the keyboard on the list', () => {
         expect(ringPill?.getAttribute('data-ring')).toBe('true');
         expect(ringPill?.querySelector('[data-live="true"]')).toBeNull();
 
-        // Once all work inside finishes too, an already-read chat removes the pill, while waiting_user or unread keeps it with its tone.
+        // Once all work inside finishes too, an already-read chat removes the pill, and waiting_user / unread keep a plain dot without step counts.
         await draw(() => {
             for (const id of ['r-na-02', 'r-na-03', 'r-na-05']) {
                 const sub = project().runs.get(id)!;
@@ -975,7 +975,8 @@ describe('the keyboard on the list', () => {
                 awaitingUser: true,
             })
         );
-        expect(rowOf('c-1').querySelector('[data-work-progress]')?.getAttribute('data-tone')).toBe('accent');
+        expect(rowOf('c-1').querySelector('[data-work-progress]')).toBeNull();
+        expect(rowOf('c-1').querySelector('[data-tone="accent"]')).not.toBeNull();
 
         await draw(() => chatListPreferences.setShowWorkProgress(false));
         expect(rowOf('c-1').querySelector('[data-work-progress]')).toBeNull();

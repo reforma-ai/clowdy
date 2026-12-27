@@ -38,7 +38,9 @@ const facts = {
 } as PlaceFacts;
 const render = async (value = facts) => act(async () => root.render(<GitHubSetup facts={value} />));
 const button = (text: string) =>
-    [...container.querySelectorAll('button')].find(item => item.textContent?.includes(text))!;
+    [...container.querySelectorAll('button')].find(
+        item => item.getAttribute('aria-label') === text || item.textContent?.includes(text)
+    )!;
 const press = async (text: string) =>
     act(async () => {
         button(text).click();
@@ -72,6 +74,7 @@ describe('GitHub setup in the Changes sidebar', () => {
         await render();
 
         expect(container.textContent).toContain('GitHub CLI is not installed');
+        expect(container.textContent).toContain('Required for pull requests');
 
         await press('Set up GitHub');
 
@@ -98,6 +101,7 @@ describe('GitHub setup in the Changes sidebar', () => {
 
     it('offers recheck for a setup made some other way, and keeps the place', async () => {
         await render({ ...facts, access: 'not_signed_in' } as PlaceFacts);
+        expect(button('Recheck GitHub').textContent).toContain('Recheck');
         await press('Recheck GitHub');
 
         expect(mocks.refresh).toHaveBeenCalledWith(facts.key);

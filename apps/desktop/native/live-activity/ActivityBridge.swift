@@ -369,9 +369,14 @@ private final class ClowdyLiveActivityCoordinator {
     }
 }
 
-private func parseEntries(from jsonString: String?) -> [ClowdyActivityAttributes.Entry] {
+private func parseGroups(from jsonString: String?) -> [ClowdyActivityAttributes.Group] {
     guard let jsonString, let data = jsonString.data(using: .utf8) else { return [] }
-    return (try? JSONDecoder().decode([ClowdyActivityAttributes.Entry].self, from: data)) ?? []
+    do {
+        return try JSONDecoder().decode([ClowdyActivityAttributes.Group].self, from: data)
+    } catch {
+        NSLog("Clowdy Activity groups are unreadable: %@", String(describing: error))
+        return []
+    }
 }
 
 public typealias ClowdyAvailabilityCallback = @convention(c) (Bool, UnsafeMutableRawPointer?) -> Void
@@ -422,11 +427,11 @@ public func clowdyLiveActivityUpdate(
     attention: Int32,
     drafts: Int32,
     headlinePtr: UnsafePointer<CChar>?,
-    entriesJsonPtr: UnsafePointer<CChar>?
+    groupsJsonPtr: UnsafePointer<CChar>?
 ) {
     guard #available(macOS 27.3, *) else { return }
     let headline = headlinePtr.map { String(cString: $0) } ?? "No activity"
-    let entriesJson = entriesJsonPtr.map { String(cString: $0) }
+    let groupsJson = groupsJsonPtr.map { String(cString: $0) }
     let state = visible
         ? ClowdyActivityAttributes.ContentState(
             working: max(0, Int(working)),
@@ -434,7 +439,7 @@ public func clowdyLiveActivityUpdate(
             attention: max(0, Int(attention)),
             drafts: max(0, Int(drafts)),
             headline: headline,
-            entries: Array(parseEntries(from: entriesJson).prefix(4))
+            groups: parseGroups(from: groupsJson)
         )
         : nil
     if Thread.isMainThread {
@@ -456,20 +461,16 @@ public func clowdyLiveActivityNotify(
     projectNamePtr: UnsafePointer<CChar>?,
     projectHue: Int32,
     projectPersonal: Bool,
+    projectIconPathPtr: UnsafePointer<CChar>?,
     projectIdPtr: UnsafePointer<CChar>?,
-    chatIdPtr: UnsafePointer<CChar>?,
-    working: Int32,
-    unread: Int32,
-    attention: Int32,
-    drafts: Int32,
-    headlinePtr: UnsafePointer<CChar>?,
-    entriesJsonPtr: UnsafePointer<CChar>?
+    chatIdPtr: UnsafePointer<CChar>?
 ) -> Bool {
     guard #available(macOS 27.3, *), clowdyLiveActivityAvailable() else { return false }
     let kind = kindPtr.map { String(cString: $0) } ?? "completion"
     let title = titlePtr.map { String(cString: $0) } ?? "Clowdy"
     let subtitle = bodyPtr.map { String(cString: $0) } ?? ""
     let projectName = projectNamePtr.map { String(cString: $0) } ?? ""
+    let projectIconPath = projectIconPathPtr.map { String(cString: $0) } ?? ""
     let projectId = projectIdPtr.map { String(cString: $0) } ?? ""
     let chatId = chatIdPtr.map { String(cString: $0) } ?? ""
     let alertState = ClowdyAlertAttributes.ContentState(
@@ -479,6 +480,7 @@ public func clowdyLiveActivityNotify(
         projectName: projectName,
         projectHue: Int(projectHue),
         projectPersonal: projectPersonal,
+        projectIconPath: projectIconPath,
         projectId: projectId,
         chatId: chatId
     )

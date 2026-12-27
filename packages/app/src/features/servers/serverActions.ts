@@ -6,6 +6,7 @@ import { isLocalAddress } from '../../bridge/linkDestinations';
 import { TransportError } from '../../daemon/transport';
 import { displayError } from '../../shared/i18nDaemon';
 import { browserPreference } from '../browser/browserPreference';
+import { openOnBoundDevice } from '../browser/deviceBrowser';
 import { isPlaceReady, type Place } from '../sidePanel/currentPlace';
 import { terminalsStoreOf } from '../terminal/useTerminalsStore';
 import { askServerInputs } from './ServerInputDialog';
@@ -161,14 +162,15 @@ export async function startServer(
             toast.error({
                 title: `${name} did not start`,
                 message,
-                ...(row.terminalId !== null && {
-                    action: {
-                        get label() {
-                            return m.desktop_workspace_show_output();
+                ...(row.terminalId !== null &&
+                    context.root.ui.hasPanelTab('terminal') && {
+                        action: {
+                            get label() {
+                                return m.desktop_workspace_show_output();
+                            },
+                            onPress: () => void showServerOutput(context, row),
                         },
-                        onPress: () => void showServerOutput(context, row),
-                    },
-                }),
+                    }),
             });
 
             return refused(message);
@@ -236,17 +238,50 @@ export function whyNotOpen(
     return undefined;
 }
 
-export function whyNotOpenRemoteServer(server: ServerInfo): string | undefined {
+export function whyNotOpenRemoteServer(
+    server: ServerInfo,
+    destination: 'desktop' | 'device' = 'desktop'
+): string | undefined {
     if (!server.url) return m.desktop_workspace_this_server_has_no_address_text();
     const url = URL.parse(server.url);
     if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password)
         return m.desktop_workspace_this_link_can_t_be_used_text();
-    if (isLocalAddress(url.href)) return m.desktop_workspace_use_an_address_reachable_from_this_computer_text();
+    if (destination === 'desktop' && isLocalAddress(url.href))
+        return m.desktop_workspace_use_an_address_reachable_from_this_computer_text();
     if (server.kind === 'link')
         return server.status === 'invalid' ? m.desktop_workspace_this_link_can_t_be_used_text() : undefined;
     return server.status === 'running' || server.status === 'external'
         ? undefined
         : m.desktop_workspace_this_server_is_not_answering_yet_text();
+}
+
+/**
+ * The Space and device a server belongs to. A project ID can also be that of an unrelated project on another device, so the transport names the device; without one, the place the window
+ * shows does. Nothing when the device cannot be told.
+ */
+function serverBinding(root: RootStore, projectId: ProjectId, transport: Transport | undefined) {
+    if (transport) {
+        const session = root.sessionForTransport(transport);
+        if (!session) return undefined;
+        const uiProjectId = root.uiProjectIdFor(projectId, [session]);
+        const binding = root.projectBindings(uiProjectId).find(({ daemonId }) => daemonId === session.daemonId);
+        return binding && { uiProjectId, binding };
+    }
+    const shown = root.panelPlaceBinding();
+    if (shown && root.selectedProjectId && [shown.project.id, root.selectedProjectId].includes(projectId))
+        return { uiProjectId: root.selectedProjectId, binding: shown };
+    const uiProjectId = root.uiProjectIdFor(projectId);
+    const binding = root.panelPlaceBinding(uiProjectId);
+    return binding && { uiProjectId, binding };
+}
+
+function couldNotOpenLink(): ServerResult {
+    toast.error({
+        get message() {
+            return m.desktop_conversation_couldn_t_open_the_link();
+        },
+    });
+    return refused('Couldn’t open the link');
 }
 
 /**
@@ -259,11 +294,14 @@ export async function openServer(
     projectId: ProjectId | undefined,
     server: ServerInfo,
     mode: OpenMode,
-    transport?: Pick<Transport, 'isLocal'>
+    transport?: Transport
 ): Promise<ServerResult> {
-    const enabled = root.browserSettings.enabled;
-    const bound = transport ?? (projectId !== undefined ? root.transportFor({ projectId }) : undefined);
-    const why = whyNotOpen(projectId, server, enabled, bound);
+    const enabled = root.ui.hasPanelTab('browser');
+    const target = projectId !== undefined ? serverBinding(root, projectId, transport) : undefined;
+    // `localhost` is this computer's only for a server known to run here. This is settled before any preference can send the address to the system browser.
+    const why = whyNotOpen(projectId, server, enabled, {
+        isLocal: target?.binding.isLocal === true && transport?.isLocal !== false,
+    });
     const browser = window.desktop?.browser;
 
     if (why !== undefined || projectId === undefined || server.url === null)
@@ -278,7 +316,13 @@ export async function openServer(
 
     if (!browser) return refused('The browser is available in the desktop app');
 
-    if (mode !== 'navigate') root.projectUi(projectId).openSidePanelTab('browser');
+    // The panel shows the tabs of one device. An address of any other would open out of sight, or on the wrong network.
+    if (!target || root.panelPlaceBinding(target.uiProjectId)?.daemonId !== target.binding.daemonId)
+        return couldNotOpenLink();
+
+    if (openOnBoundDevice(root, target.uiProjectId, server.url)) return done;
+
+    if (mode !== 'navigate') root.ui.forProject(target.uiProjectId).openSidePanelTab('browser');
 
     try {
         await browser.command(
@@ -287,13 +331,7 @@ export async function openServer(
 
         return done;
     } catch {
-        toast.error({
-            get message() {
-                return m.desktop_conversation_couldn_t_open_the_link();
-            },
-        });
-
-        return refused('Couldn’t open the link');
+        return couldNotOpenLink();
     }
 }
 
@@ -308,6 +346,7 @@ export async function showServerOutput(context: ServerContext, server: ServerInf
     const { terminalId } = server;
 
     if (terminalId === null) return refused(m.desktop_server_no_output());
+    if (!root.ui.hasPanelTab('terminal')) return done;
 
     const ui = root.projectUi(projectId);
     const version = ui.beginSidePanelNavigation();
@@ -338,7 +377,7 @@ export async function showServerOutput(context: ServerContext, server: ServerInf
     }
 
     terminals.select(session);
-    ui.setSidePanelPlace(place);
+    ui.setSidePanelPlace(place, context.transport && root.daemonIdForTransport(context.transport));
     ui.openSidePanelTab('terminal');
 
     return done;

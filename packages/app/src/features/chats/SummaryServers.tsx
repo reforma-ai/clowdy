@@ -23,12 +23,12 @@ import type { ServerActions } from '../servers/useServers';
 import type { Place } from '../sidePanel/currentPlace';
 
 /** What the controls of a row do in Info: a server that runs opens in a new tab of the Browser, as nothing there is waiting for it, or in the system browser while the built-in browser is off (`openServer`). */
-function handlersOf(actions: ServerActions): ServerHandlers {
+function handlersOf(actions: ServerActions, hasTerminal: boolean): ServerHandlers {
     return {
         start: row => void actions.start(row.server),
         stop: row => void actions.stop(row.server),
         open: row => void actions.open(row.server, 'new-tab'),
-        output: row => void actions.showOutput(row.server),
+        output: hasTerminal ? row => void actions.showOutput(row.server) : undefined,
     };
 }
 
@@ -84,7 +84,7 @@ function ServerRows({
     place: Place;
 }) {
     const root = useRootStore();
-    const handlers = handlersOf(actions);
+    const handlers = handlersOf(actions, root.ui.hasPanelTab('terminal'));
     const openFile = async (file: string) => {
         if (!(await openInFiles(root, projectId, place, file)))
             toast.error({
@@ -123,7 +123,7 @@ export function SummaryServers({ place }: { place: Place }) {
 
     if (explanation !== undefined)
         return (
-            <SummaryGroup title={m.desktop_conversation_commands_and_links()}>
+            <SummaryGroup title={m.desktop_conversation_commands_and_links()} collapseId="commands">
                 <Text variant="xs" color="secondary" className={styles.explanation}>
                     {explanation}
                 </Text>
@@ -137,6 +137,7 @@ export function SummaryServers({ place }: { place: Place }) {
     return (
         <SummaryGroup
             title={m.desktop_conversation_commands_and_links()}
+            collapseId="commands"
             summary={
                 canEdit && (
                     <CommandsEditTrigger place={place} servers={servers} actions={actions} isEmpty={servers.isEmpty}>

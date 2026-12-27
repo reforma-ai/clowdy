@@ -109,6 +109,7 @@ import type { AskQuestionPayload, ToolDeps } from './tool-kit';
 const MAX_TRANSIENT_FAILURES = 4;
 
 export interface DriverDeps {
+    beforeLaunch?: (runId: string) => void;
     store: Store;
     /** The transport of the base's fetch when a worktree is made (`prepareWorkspace`); without it a GitHub.com remote is not fetched. */
     gitNetwork?: GitNetwork;
@@ -427,6 +428,7 @@ export class RunDriver {
             if (waiting?.lingering && !waiting.ended?.aborted) {
                 // A message already on its way is this one: the run was queued once.
                 if (!waiting.delivering) {
+                    this.deps.beforeLaunch?.(runId);
                     this.deliver(runId, waiting);
                 }
 
@@ -436,7 +438,10 @@ export class RunDriver {
             const live: LiveRun = {};
             const previous = this.flights.get(runId) ?? Promise.resolve();
             const flight: Promise<void> = previous
-                .then(() => this.drive(runId, live))
+                .then(() => {
+                    this.deps.beforeLaunch?.(runId);
+                    return this.drive(runId, live);
+                })
                 .catch(error => console.error(`[clowdy] driving run ${runId} failed:`, error))
                 .finally(() => {
                     if (this.flights.get(runId) === flight) {

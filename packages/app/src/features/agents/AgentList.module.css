@@ -330,10 +330,13 @@
     height: var(--spacing-16);
     flex: none;
     grid-area: 1 / 1;
+    transition: opacity var(--transition-duration-fast) ease;
 }
 
 .groupFold {
     position: relative;
+    opacity: 0;
+    pointer-events: none;
 }
 
 .groupToggle {
@@ -344,19 +347,20 @@
     top: 50%;
     left: 50%;
     translate: -50% -50%;
-    opacity: 0;
     padding: 0;
 }
 
-.group:is(:hover, [data-focus-visible], :has(:focus-visible)) .groupToggle {
+.group:is(:hover, [data-hovered], [data-focus-visible], :has(:focus-visible)) .groupFold {
     opacity: 1;
+    pointer-events: auto;
 }
 
-.group:is(:hover, [data-focus-visible], :has(:focus-visible)) .groupIcon {
-    visibility: hidden;
+.group:is(:hover, [data-hovered], [data-focus-visible], :has(:focus-visible)) .groupIcon {
+    opacity: 0;
+    pointer-events: none;
 }
 
-/* The note of a group with no chat: a chat's own row, drawn in the muted colour, and nothing to press. */
+/* The archive or new-chat action row of an empty group: drawn in the muted colour, hoverable like a row. */
 .empty {
     color: var(--color-secondary-muted-text);
 }
@@ -413,18 +417,21 @@
     height: var(--spacing-24);
 }
 
-/* Keep the shortcut's tooltip anchor measurable while it is hidden. */
-.worktreeHeader:not(:is(:hover, [data-focus-visible], :has(:focus-visible), [data-open])) .worktreeNewChat {
-    position: absolute;
-    inset-inline-end: calc(100% + var(--spacing-xs));
-    top: 50%;
-    translate: 0 -50%;
-    visibility: hidden;
-    pointer-events: none;
-}
+/* A finger does not hover: on a touch screen the shortcut is always there. */
+@media (hover: hover) {
+    /* Keep the shortcut's tooltip anchor measurable while it is hidden. */
+    .worktreeHeader:not(:is(:hover, [data-focus-visible], :has(:focus-visible), [data-open])) .worktreeNewChat {
+        position: absolute;
+        inset-inline-end: calc(100% + var(--spacing-xs));
+        top: 50%;
+        translate: 0 -50%;
+        visibility: hidden;
+        pointer-events: none;
+    }
 
-.worktreeHeader:is(:hover, [data-focus-visible], :has(:focus-visible), [data-open]) .worktreeStatus {
-    display: none;
+    .worktreeHeader:is(:hover, [data-focus-visible], :has(:focus-visible), [data-open]) .worktreeStatus {
+        display: none;
+    }
 }
 
 .worktreeActions .worktreeStatusDot {
@@ -486,28 +493,112 @@
 }
 
 .deviceSection:not(:first-child) {
-    margin-top: var(--spacing-md);
+    margin-top: var(--spacing-8);
+}
+
+.deviceSection[data-collapsed] + .deviceSection {
+    margin-top: 0;
 }
 
 .deviceHeader {
     display: flex;
     align-items: center;
     min-width: 0;
-    padding: var(--spacing-8) var(--spacing-4);
-    margin-block-end: var(--spacing-8);
-    border-block-end: 1px solid var(--color-surface-border);
+    min-height: 0;
+    padding: var(--spacing-12) var(--spacing-4) var(--spacing-6);
+    cursor: pointer;
+    user-select: none;
+    transition: color var(--transition-duration-fast);
+}
+
+.deviceHeader[data-collapsed] {
+    padding-block: var(--spacing-12);
+}
+
+.deviceSection:not(:first-child) .deviceHeader {
+    border-block-start: 1px solid var(--color-surface-border);
+}
+
+.deviceHeader:hover,
+.deviceHeader:focus-within {
+    color: var(--color-text);
 }
 
 .deviceLabel {
     display: flex;
     flex: 1;
     align-items: center;
-    gap: var(--spacing-4);
+    gap: var(--spacing-xs);
     min-width: 0;
+}
+
+.deviceFold {
+    position: relative;
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: var(--spacing-16);
+    height: var(--spacing-16);
+}
+
+.deviceIcon,
+.deviceToggle {
+    grid-area: 1 / 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
 }
 
 .deviceIcon {
     flex-shrink: 0;
+    width: var(--spacing-16);
+    height: var(--spacing-16);
+    transition: opacity var(--transition-duration-fast) ease;
+}
+
+.deviceToggle {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    translate: -50% -50%;
+    width: var(--spacing-20);
+    height: var(--spacing-20);
+    padding: 0;
+    border: none;
+    border-radius: calc(var(--radius-sm) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background: transparent;
+    color: var(--color-secondary-muted-text);
+    cursor: pointer;
+    opacity: 0;
+    pointer-events: none;
+    outline: none;
+    transition:
+        opacity var(--transition-duration-fast) ease,
+        color var(--transition-duration-fast) ease,
+        background-color var(--transition-duration-fast) ease;
+}
+
+.deviceToggle:hover {
+    background-color: var(--clowdy-listbox-item-bg--hover);
+    color: var(--color-text);
+}
+
+.deviceToggle:focus-visible {
+    opacity: 1;
+    pointer-events: auto;
+    color: var(--color-text);
+    @ruleset focus-ring;
+}
+
+.deviceHeader:is(:hover, :focus-within) .deviceToggle {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.deviceHeader:is(:hover, :focus-within) .deviceIcon {
+    opacity: 0;
+    pointer-events: none;
 }
 
 .deviceName {

@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { CLOUD_BACKEND_NAME } from '../../bridge/backends';
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
-import { ScreenLoader, SidebarLayout } from '../../shared';
+import { ScreenLayout, ScreenLoader } from '../../shared';
 import { ProjectSelect } from '../../shell/ProjectSelect';
 import { ProjectProvider, ProjectUiProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { WorkspaceBindingProvider, workspaceBinding } from '../../stores/WorkspaceBinding';
@@ -25,6 +25,7 @@ import { spaceFolderConnection, spaceFolderSetupConnection } from '../spaceFolde
 import { SpacePlacementState } from '../spaceFolders/SpacePlacementState';
 import { AgentList } from './AgentList';
 import { chatFolder, draftTarget, orchestratorOf, resolveSelection, visibleChats } from './agentTree';
+import { ChatDevice } from './ChatDevice';
 import { ChatFolder } from './ChatFolder';
 import { CheckoutOverview } from './CheckoutOverview';
 import { DraftChat } from './DraftChat';
@@ -159,6 +160,10 @@ export function Screen() {
     // The sidebar names the folder when its chats are grouped by folder.
     const where =
         chat && activeProject ? chatFolder(activeProject.chats, activeProject.project.folders, chat.id) : undefined;
+    const chatWorkspace = chat?.workspace;
+    const worktreeGroup = activeSidebarWorktrees?.find(
+        group => group.folderId === (chatWorkspace?.folderId ?? where?.folder.id)
+    );
 
     // An agent may have pushed, opened a pull request, or switched its worktree without using the panel.
     // Refresh the affected folders once when a turn finishes, even if its chat was not the selected one.
@@ -669,7 +674,7 @@ export function Screen() {
     }
 
     return (
-        <SidebarLayout
+        <ScreenLayout
             screen="agents"
             defaultWidth={270}
             maxWidth={320}
@@ -763,16 +768,22 @@ export function Screen() {
                             key={chat.id}
                             chat={chat}
                             controls={
-                                where && (
-                                    <ChatFolder
-                                        name={where.name}
-                                        folder={where.folder}
-                                        missing={activeMissing.has(where.folder.id)}
-                                        workspace={chat.workspace}
-                                        chat={chat}
-                                        showFolder={!ui.groupByFolder}
-                                    />
-                                )
+                                <>
+                                    {activeBinding?.isLocal === false && (
+                                        <ChatDevice daemonId={activeBinding.daemonId} />
+                                    )}
+                                    {where && (
+                                        <ChatFolder
+                                            name={where.name}
+                                            folder={where.folder}
+                                            missing={activeMissing.has(where.folder.id)}
+                                            workspace={chatWorkspace}
+                                            worktreeGroup={worktreeGroup}
+                                            chat={chat}
+                                            showFolder={!ui.groupByFolder}
+                                        />
+                                    )}
+                                </>
                             }
                         />
                     )
@@ -884,6 +895,6 @@ export function Screen() {
                     )
                 )}
             </section>
-        </SidebarLayout>
+        </ScreenLayout>
     );
 }

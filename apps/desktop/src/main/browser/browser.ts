@@ -85,6 +85,14 @@ interface PreviewSurface {
     legacy?: true;
 }
 
+/** Views of another device: every page stays on that device's route, and what reaches this computer is off. */
+export interface RoutedViews {
+    daemonId: string;
+}
+
+/** The WebRTC setting of a routed page: no UDP past the proxy. Chromium may still look a TCP server's name up on this computer. */
+const ROUTED_WEBRTC_POLICY = 'disable_non_proxied_udp';
+
 /** An address without its fragment, to tell whether two tabs show the same file. */
 function withoutFragment(url: string): string {
     const hash = url.indexOf('#');
@@ -145,6 +153,7 @@ export class BrowserViews {
     readonly #window: BrowserWindow;
     readonly #session: Session;
     readonly #notify: (state: BrowserState) => void;
+    readonly #routed: RoutedViews | undefined;
     readonly #tabs: Tab[] = [];
     readonly #popups = new Map<number, BaseWindow>();
     readonly #closeWaiters = new Map<number, () => void>();
@@ -484,8 +493,14 @@ export class BrowserViews {
         };
     }
 
-    constructor(window: BrowserWindow, session: Session, notify: (state: BrowserState) => void) {
+    constructor(
+        window: BrowserWindow,
+        session: Session,
+        notify: (state: BrowserState) => void,
+        options: { routed?: RoutedViews } = {}
+    ) {
         this.#window = window;
+        this.#routed = options.routed;
         this.#annotations = new BrowserAnnotationController(
             event => {
                 if (!window.isDestroyed() && !window.webContents.isDestroyed())
@@ -499,7 +514,7 @@ export class BrowserViews {
         window.on('show', this.#windowVisibilityChanged);
         window.on('minimize', this.#windowVisibilityChanged);
         window.on('restore', this.#windowVisibilityChanged);
-        window.once('closed', () => this.dispose());
+        window.once('closed', this.#windowClosed);
     }
 
     #tabsOf(space: string | null): Tab[] {
@@ -509,6 +524,7 @@ export class BrowserViews {
     /** The shown space's tabs. */
     state(): BrowserState {
         return {
+            space: this.#space,
             tabs: (this.#space === null ? [] : this.#tabsOf(this.#space)).map((tab): BrowserTabState => {
                 const { id, view, error } = tab;
                 const contents = view.webContents;
@@ -665,6 +681,7 @@ export class BrowserViews {
         if (!window.isDestroyed()) window.destroy();
     }
 
+    readonly #windowClosed = () => this.dispose();
     #windowVisibilityChanged = (): void => this.#show();
 
     #show(): void {
@@ -712,11 +729,13 @@ export class BrowserViews {
             tab.container.setVisible(!!rect);
             if (visible && !this.agentState?.(tab.id)) pageVisible = true;
         }
-        setAnnotationSurfacePageVisible(this.#window, pageVisible);
+        // The surface belongs to the window's local pages; routed ones have no annotations.
+        if (!this.#routed) setAnnotationSurfacePageVisible(this.#window, pageVisible);
         this.#notifyVisibilityWaiters();
     }
 
     #create(existing: WebContents | undefined, activate: boolean, space: string | null, initialLocalUrl?: string): Tab {
+        if (this.#routed && existing) throw new Error('A routed page cannot be adopted');
         const view = new WebContentsView(
             existing
                 ? { webContents: existing }
@@ -733,6 +752,14 @@ export class BrowserViews {
                       },
                   }
         );
+        if (this.#routed) {
+            const { webContents: page } = view;
+            page.setWebRTCIPHandlingPolicy(ROUTED_WEBRTC_POLICY);
+            if (page.getWebRTCIPHandlingPolicy() !== ROUTED_WEBRTC_POLICY) {
+                page.close();
+                throw new Error('The page did not take the network policy of its route');
+            }
+        }
         const container = new View();
         const mask = new View();
         // A layer makes the rounded mask apply to the child WebContentsView.
@@ -860,11 +887,13 @@ export class BrowserViews {
     }
 
     #secure(contents: WebContents, initialLocalUrl?: string): void {
-        installBluetoothChooser(contents, id => this.windowFor(id));
+        // Without a chooser Electron cancels every Bluetooth request.
+        if (!this.#routed) installBluetoothChooser(contents, id => this.windowFor(id));
         let externalPrompt = false;
         const offerExternal = (target: string) => {
             const parsed = URL.parse(target);
             if (
+                this.#routed ||
                 !parsed ||
                 !['mailto:', 'tel:', 'sms:'].includes(parsed.protocol) ||
                 target.length > 8192 ||
@@ -976,6 +1005,7 @@ export class BrowserViews {
                 this.#window.webContents.send(IPC_CHANNELS.browserPageShortcut, {
                     space: tab.space,
                     tabId: tab.id,
+                    ...(this.#routed && { daemonId: this.#routed.daemonId }),
                     action: key === 't' ? 'reopen' : 'newChat',
                     time: Date.now(),
                 });
@@ -1066,7 +1096,8 @@ export class BrowserViews {
             if (params.linkURL && browserUrl(params.linkURL)) {
                 items.push(
                     { label: m.main_open_link_in_new_tab(), click: () => this.#new(params.linkURL) },
-                    ...(params.linkURL.startsWith('http:') || params.linkURL.startsWith('https:')
+                    // The system browser would use this computer's network, and its localhost.
+                    ...(!this.#routed && (params.linkURL.startsWith('http:') || params.linkURL.startsWith('https:'))
                         ? [
                               {
                                   label: m.main_open_link_in_system_browser(),
@@ -1079,10 +1110,9 @@ export class BrowserViews {
             }
             if (params.mediaType === 'image' && browserUrl(params.srcURL)) {
                 if (items.length) items.push({ type: 'separator' });
-                items.push(
-                    { label: m.main_copy_image(), click: () => contents.copyImageAt(params.x, params.y) },
-                    { label: m.main_save_image(), click: () => contents.downloadURL(params.srcURL) }
-                );
+                items.push({ label: m.main_copy_image(), click: () => contents.copyImageAt(params.x, params.y) });
+                if (!this.#routed)
+                    items.push({ label: m.main_save_image(), click: () => contents.downloadURL(params.srcURL) });
             }
             if (params.isEditable || params.selectionText) {
                 if (items.length) items.push({ type: 'separator' });
@@ -1114,6 +1144,15 @@ export class BrowserViews {
                 return { action: 'deny' };
             }
             const sourceTab = this.#tabs.find(tab => tab.view.webContents === contents);
+            if (this.#routed) {
+                // A page Chromium opens can run its opener's script before its WebRTC policy is set. A tab of our own has the policy first, and no opener.
+                if (sourceTab && !this.#closingAll && /^https?:/.test(browserUrl(url) ?? ''))
+                    setImmediate(() => {
+                        if (!this.#closingAll && this.#tabs.includes(sourceTab))
+                            this.#open(url, disposition !== 'background-tab', sourceTab.space);
+                    });
+                return { action: 'deny' };
+            }
             if (sourceTab?.remoteRestricted) return { action: 'deny' };
             if (this.#remoteBlocked(contents, url)) return { action: 'deny' };
             if (this.#closingAll) return { action: 'deny' };
@@ -1219,12 +1258,21 @@ export class BrowserViews {
 
     #new(url = 'about:blank'): void {
         if (this.#closingAll) throw new Error('Browser is closing');
-        const safe = browserUserUrl(url);
+        const safe = this.#userUrl(url);
         if (!safe) throw new Error('Invalid browser address');
         if (this.#space === null) throw new Error('No space is open');
-        const tab = this.#create(undefined, true, this.#space);
-        tab.savedUrl = safe;
-        void tab.view.webContents.loadURL(safe).catch(() => undefined);
+        this.#open(safe, true, this.#space);
+    }
+
+    #open(url: string, activate: boolean, space: string | null): void {
+        const tab = this.#create(undefined, activate, space);
+        tab.savedUrl = url;
+        void tab.view.webContents.loadURL(url).catch(() => undefined);
+    }
+
+    /** What the person may open here: files belong to this computer, so a routed tab takes web addresses only. */
+    #userUrl(input: string): string | null {
+        return this.#routed ? browserUrl(input) : browserUserUrl(input);
     }
 
     annotation(command: BrowserAnnotationCommand) {
@@ -1333,7 +1381,7 @@ export class BrowserViews {
                     const phase = this.agentState?.(closing.id)?.phase;
                     if (phase === 'active') break;
                     const contents = closing.view.webContents;
-                    const url = browserUserUrl(contents.getURL() || closing.savedUrl || 'about:blank');
+                    const url = this.#userUrl(contents.getURL() || closing.savedUrl || 'about:blank');
                     if (closing.space && url) this.#userClosing.set(contents.id, { space: closing.space, url });
                     closing.emulation.release();
                     if (phase === 'isolated') contents.close();
@@ -1357,7 +1405,7 @@ export class BrowserViews {
                 break;
             case 'navigate': {
                 if (tab) this.onAgentInput?.(tab.view.webContents);
-                const url = browserUserUrl(command.url);
+                const url = this.#userUrl(command.url);
                 if (!url) throw new Error('Invalid browser address');
                 if (tab) {
                     void tab.view.webContents.loadURL(url).catch(() => undefined);
@@ -1559,11 +1607,21 @@ export class BrowserViews {
         this.#show();
     }
 
+    /** Closes every page at once while the window stays open, and takes their views out of it. */
+    retire(): void {
+        const containers = this.#tabs.map(tab => tab.container);
+        this.hide();
+        this.dispose();
+        if (this.#window.isDestroyed()) return;
+        for (const container of containers) this.#window.contentView.removeChildView(container);
+    }
+
     dispose(): void {
         this.#window.off('hide', this.#windowVisibilityChanged);
         this.#window.off('show', this.#windowVisibilityChanged);
         this.#window.off('minimize', this.#windowVisibilityChanged);
         this.#window.off('restore', this.#windowVisibilityChanged);
+        this.#window.off('closed', this.#windowClosed);
         this.#closedTabs.length = 0;
         this.#userClosing.clear();
         this.#annotations.stop();

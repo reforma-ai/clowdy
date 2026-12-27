@@ -106,6 +106,11 @@ test.each([
     expect(describeInteractiveRoute(method, path)).toBe(expected);
 });
 
+test('admits scoped browser target JSON writes through the existing dispatcher', () => {
+    expect(admitInteractive('POST', '/v1/projects/fixture/browser-target')).toEqual(['control', 'interactive']);
+    expect(admitInteractive('GET', '/v1/projects/fixture/browser-target')).toBeUndefined();
+});
+
 describe('requests', () => {
     test('opens with the protocol and the limits in force', () => {
         const h = harness({ limits: { maxForeground: 2 } });

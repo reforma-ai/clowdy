@@ -23,6 +23,7 @@ export interface ActorContext {
         readonly backendId: string;
         readonly machineId: string;
         readonly spaceIds: ReadonlySet<string>;
+        readonly enrollmentId?: string;
     };
 }
 
@@ -180,4 +181,63 @@ export function isWorkspaceVisible(
         .get(workspaceId) as OwnerRow | null;
 
     return row !== null && isOwnerVisible(toChatOwner(row), actor);
+}
+
+/**
+ * Revocable server-side authority for one hosted agent execution or retained session.
+ * Credentials and client trust proofs remain private to the backend; the worker holds only an opaque
+ * grant handle, backend-derived opaque `clientId`, push revocation signal, and live backend check.
+ */
+export interface CloudExecutionGrant {
+    readonly grantId: string;
+    readonly backendId: string;
+    readonly machineId: string;
+    readonly userId: string;
+    readonly clientId: string;
+    readonly enrollmentId: string;
+    readonly projectId: string;
+    readonly spaceId: string;
+    readonly expiresAt: number;
+    /** Aborts immediately on push revocation, peer close/replacement, enrollment/link loss, expiry, or release. */
+    readonly signal: AbortSignal;
+    /** Synchronous local validation of grant liveness, expiry, enrollment generation, and project Space link. */
+    assertCurrent(): void;
+    /** Unconditional live backend validation plus local checks; aborts this grant fail-closed on denial. */
+    verify(signal?: AbortSignal): Promise<void>;
+    /** Registers a loss callback (invoked immediately if already lost); returns an unsubscribe function. */
+    subscribe(onLoss: () => void): () => void;
+    /** Releases the grant locally and notifies the backend to delete it. */
+    release(): void;
+}
+
+/** Server-private proof, registered only at the authenticated worker boundary; fields alone confer no authority. */
+export interface AuthenticatedWorkerAuthority {
+    readonly backendId: string;
+    readonly machineId: string;
+    readonly userId: string;
+    readonly enrollmentId: string;
+    /** Backend-derived opaque originating client identity (`cli_<32-hex>`), present when negotiated. */
+    readonly clientId?: string;
+    assertCurrent(projectId: string): void;
+    subscribe(projectId: string, onLoss: () => void): () => void;
+    /**
+     * Acquires a revocable backend-owned execution grant bound to the originating authenticated client,
+     * owner, backend, machine, Space of `projectId`, enrollment generation, and exact worker peer.
+     * Must be invoked while the originating tunnel request is live; the returned lease outlives that
+     * request and any viewer socket until released, expired, or revoked.
+     */
+    acquireExecutionGrant?(
+        projectId: string,
+        options?: { ttlMs?: number; signal?: AbortSignal }
+    ): Promise<CloudExecutionGrant>;
+}
+const workerAuthorities = new WeakMap<ActorContext, AuthenticatedWorkerAuthority>();
+export function registerAuthenticatedWorkerAuthority(
+    actor: ActorContext,
+    authority: AuthenticatedWorkerAuthority
+): void {
+    workerAuthorities.set(actor, authority);
+}
+export function authenticatedWorkerAuthority(actor: ActorContext): AuthenticatedWorkerAuthority | undefined {
+    return workerAuthorities.get(actor);
 }

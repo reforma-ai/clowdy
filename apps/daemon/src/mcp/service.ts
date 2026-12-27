@@ -79,6 +79,10 @@ export class McpService {
         this.autoProbe = options.autoProbe ?? true;
     }
 
+    get proxyPort(): number | undefined {
+        return this.proxy.port;
+    }
+
     /** Starts watching `~/.clowdy/.mcp.json` and Space `.clowdy/.mcp.json` folders for external edits. */
     watchFolders(projects: readonly Project[]): void {
         this.watchGlobal();

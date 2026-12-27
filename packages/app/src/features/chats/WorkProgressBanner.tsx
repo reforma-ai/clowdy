@@ -2,18 +2,13 @@ import { Chip } from '@clowdy/components/Chip';
 import { Collapsible, CollapsibleTrigger } from '@clowdy/components/Collapsible';
 import { GridListItem } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
+import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
 import { shownRunStatus } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { use, useState } from 'react';
 
-import {
-    RUN_STATUS_VIEW,
-    WORK_PLAN_STATUS_VIEW,
-    WorkProgressPill,
-    workPlanProgress,
-    workProgressLabel,
-} from '../../shared';
+import { WORK_PLAN_STATUS_VIEW, WorkStepNumber, workPlanProgress } from '../../shared';
 import { PriorityMark } from '../tasks/taskPriority';
 import { ComposerBanner, ComposerBannerHeader, ComposerBannerList } from './ComposerBanner';
 import styles from './ComposerBanner.module.css';
@@ -32,16 +27,49 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
     const { completed, total, currentStep } = progress;
     const title = m.desktop_conversation_work_progress();
     const summary = completed > 0 && completed === total ? m.desktop_conversation_work_progress_all_set() : title;
-    const tone = shown === 'succeeded' ? 'success' : RUN_STATUS_VIEW[shown].tone;
-    const statusLabel =
-        shown === 'waiting_background'
-            ? m.desktop_conversation_waiting_for_background_work()
-            : RUN_STATUS_VIEW[shown].label;
-    const pillLabel = workProgressLabel(statusLabel, progress, active);
 
-    const indicator = (
-        <span className={styles.workProgressBadge} role="img" aria-label={pillLabel}>
-            <WorkProgressPill completed={completed} total={total} tone={tone} dot={false} />
+    const segments = (
+        <span
+            className={styles.segments}
+            data-static={isPopover || undefined}
+            data-dense={total > 14 || undefined}
+            role="group"
+            aria-label={m.desktop_conversation_work_progress_completed({
+                completed,
+                total,
+            })}
+            onClick={isPopover ? undefined : () => setExpanded(value => !value)}
+        >
+            {plan.steps.map(({ id, title, status }, index) => {
+                const { label, tone } = WORK_PLAN_STATUS_VIEW[status];
+                const statusLabel = label();
+                return (
+                    <Tooltip
+                        key={`${index}-${id ?? title}`}
+                        delay={150}
+                        warmUp
+                        placement="top"
+                        nonInteractiveTrigger
+                        content={
+                            <span className={styles.segmentTip}>
+                                <span>{title}</span>
+                                <Chip shape="pill" tone={tone} className={styles.segmentTipStatus}>
+                                    {statusLabel}
+                                </Chip>
+                            </span>
+                        }
+                    >
+                        <span
+                            className={styles.segmentHit}
+                            role="img"
+                            data-status={status}
+                            aria-label={`${title}, ${statusLabel}`}
+                        >
+                            <span className={styles.segment} aria-hidden />
+                        </span>
+                    </Tooltip>
+                );
+            })}
         </span>
     );
 
@@ -67,10 +95,17 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
                         className={styles.staticStep}
                         textValue={title}
                         aria-label={`${title}, ${statusLabel}`}
+                        align="start"
                         stacked={Boolean(description)}
+                        icon={<WorkStepNumber number={index + 1} />}
                         description={
                             description ? (
-                                <Text slot="description" variant="xs" color="secondary" truncate title={description}>
+                                <Text
+                                    slot="description"
+                                    variant="xs"
+                                    color="secondary"
+                                    className={styles.stepDescription}
+                                >
                                     {description}
                                 </Text>
                             ) : undefined
@@ -84,9 +119,7 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
                         <Text slot="label" variant="xs" className={styles.stepTitle}>
                             <Text
                                 variant="xs"
-                                truncate
                                 className={styles.stepTitleText}
-                                title={title}
                                 aria-current={active && status === 'in_progress' ? 'step' : undefined}
                             >
                                 {title}
@@ -101,7 +134,7 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
 
     if (isPopover) {
         return (
-            <SummaryGroup title={title} summary={indicator} label={title}>
+            <SummaryGroup title={title} summary={segments} label={title} collapseId="workProgress">
                 <Collapsible as="Fragment" defaultOpen>
                     {list}
                 </Collapsible>
@@ -115,7 +148,7 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
                 {({ state }) => (
                     <>
                         <CollapsibleTrigger asChild>
-                            <ComposerBannerHeader expanded={state.isExpanded} summary={indicator}>
+                            <ComposerBannerHeader expanded={state.isExpanded} action={segments}>
                                 {(active && currentStep) || summary}
                             </ComposerBannerHeader>
                         </CollapsibleTrigger>

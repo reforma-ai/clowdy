@@ -13,6 +13,7 @@ import { SummaryGroup, SummaryNote } from './SummaryRow';
 
 import type { GitCommit } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
+import type { InfoPanelGroupId } from './infoPanelPreferences';
 
 /** Commits in Info and in a read-only merge preview. */
 export function CommitList({
@@ -23,6 +24,7 @@ export function CommitList({
     headingInset,
     empty,
     uncommitted,
+    collapseId,
 }: {
     commits: GitCommit[];
     total?: number;
@@ -31,6 +33,7 @@ export function CommitList({
     headingInset?: boolean;
     empty?: ReactNode;
     uncommitted?: { count: number; truncated: boolean; onOpen: () => void };
+    collapseId?: InfoPanelGroupId;
 }) {
     const now = useNow();
     const [all, setAll] = useState(false);
@@ -124,6 +127,7 @@ export function CommitList({
             title={m.desktop_conversation_commits()}
             summary={total === undefined ? undefined : `${total}`}
             headingInset={headingInset}
+            collapseId={collapseId}
         >
             {wrapContent ? wrapContent(content) : content}
         </SummaryGroup>

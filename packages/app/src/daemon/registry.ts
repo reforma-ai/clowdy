@@ -85,6 +85,8 @@ export class DaemonRegistry {
                     url: binding.url,
                     token: binding.token,
                     isLocal: false,
+                    workspaceOperations: binding.capabilities?.operations,
+                    ...(binding.workspaceTurnPinning && { workspaceTurnPinning: true }),
                     ...(binding.backendTunnel && { backendTunnel: true }),
                     ...(binding.refreshToken && { refreshToken: binding.refreshToken }),
                 }));
@@ -199,7 +201,13 @@ export class DaemonRegistry {
             !this.#unavailableOwners.has(previous.transport) &&
             (status !== 'connected' || typeof previous.transport.setAddress === 'function');
         const transport = reusable ? previous.transport : this.#wrap(this.#createEnrolledTransport(binding));
-        if (reusable && status === 'connected') transport.setAddress?.({ url: binding.url, token: binding.token });
+        if (reusable && status === 'connected')
+            transport.setAddress?.({
+                url: binding.url,
+                token: binding.token,
+                workspaceOperations: binding.capabilities?.operations,
+                ...(binding.workspaceTurnPinning && { workspaceTurnPinning: true }),
+            });
         const entry: DaemonEntry = {
             daemonId: resolvedDaemonId,
             kind: 'enrolled',

@@ -707,6 +707,249 @@ describe('HttpTransport commands', () => {
         }
     });
 
+    it('routes desktop-proxy turn launches over HTTP only when workspaceTurnPinning is enabled, keeping older shells, local, cloud-web, and other commands on the interactive socket', async () => {
+        const proxySockets = scriptedSockets();
+        const proxyHttp = scriptedFetch([
+            call => json({ ok: true, requestId: JSON.parse(String(call.init.body)).requestId, data: {} }),
+            call => json({ ok: true, requestId: JSON.parse(String(call.init.body)).requestId, data: {} }),
+            call => json({ ok: true, requestId: JSON.parse(String(call.init.body)).requestId, data: {} }),
+        ]);
+        const desktopProxy = new HttpTransport({
+            url: 'http://127.0.0.1:4310',
+            token: 'secret',
+            isLocal: false,
+            workspaceTurnPinning: true,
+            fetch: proxyHttp.fetchImpl,
+            openSocket: proxySockets.open,
+        });
+        try {
+            await expect(
+                desktopProxy.command({ type: 'chat.send', chatId: 'cht_1', text: 'hello', requestId: 'req_send' })
+            ).resolves.toMatchObject({ ok: true, requestId: 'req_send' });
+            await expect(
+                desktopProxy.command({
+                    type: 'chat.edit',
+                    chatId: 'cht_1',
+                    itemId: 'itm_1',
+                    text: 'edited',
+                    requestId: 'req_edit',
+                })
+            ).resolves.toMatchObject({ ok: true, requestId: 'req_edit' });
+            await expect(
+                desktopProxy.command({
+                    type: 'chat.sendQueued',
+                    chatId: 'cht_1',
+                    itemId: 'itm_2',
+                    requestId: 'req_queued',
+                })
+            ).resolves.toMatchObject({ ok: true, requestId: 'req_queued' });
+            expect(proxyHttp.calls.map(c => c.url)).toEqual([
+                'http://127.0.0.1:4310/v1/commands',
+                'http://127.0.0.1:4310/v1/commands',
+                'http://127.0.0.1:4310/v1/commands',
+            ]);
+            expect(proxySockets.sockets).toHaveLength(0);
+
+            // Non-turn commands on desktop-proxy stay on the interactive socket.
+            const renamePending = desktopProxy.command({
+                type: 'chat.rename',
+                chatId: 'cht_1',
+                title: 'New',
+                requestId: 'req_rename',
+            });
+            await vi.waitFor(() => expect(proxySockets.sockets).toHaveLength(1));
+            proxySockets.sockets[0]!.ready();
+            const frame = proxySockets.sockets[0]!.sent.find(f => f.type === 'request')!;
+            expect(frame.path).toBe('/v1/commands');
+            proxySockets.sockets[0]!.reply({
+                type: 'response',
+                id: frame.id,
+                status: 200,
+                body: { ok: true, requestId: 'req_rename', data: {} },
+            });
+            await expect(renamePending).resolves.toMatchObject({ ok: true, requestId: 'req_rename' });
+            expect(proxyHttp.calls).toHaveLength(3);
+        } finally {
+            desktopProxy.close();
+        }
+
+        // Omitted workspaceTurnPinning (older shell / legacy desktop-proxy), local, and cloud-web keep chat.send on the interactive socket.
+        for (const mode of [
+            { isLocal: false },
+            { isLocal: true, workspaceTurnPinning: true },
+            { isLocal: false, backendTunnel: true, workspaceTurnPinning: true },
+        ] as const) {
+            const { open, sockets } = scriptedSockets();
+            const { fetchImpl, calls } = scriptedFetch([]);
+            const transport = new HttpTransport({
+                url: 'http://daemon',
+                token: 'secret',
+                ...mode,
+                fetch: fetchImpl,
+                openSocket: open,
+            });
+            try {
+                const pending = transport.command({
+                    type: 'chat.send',
+                    chatId: 'cht_1',
+                    text: 'hello',
+                    requestId: 'req_ws',
+                });
+                await vi.waitFor(() => expect(sockets).toHaveLength(1));
+                sockets[0]!.ready();
+                const frame = sockets[0]!.sent.find(f => f.type === 'request')!;
+                expect(frame.path).toBe('/v1/commands');
+                sockets[0]!.reply({
+                    type: 'response',
+                    id: frame.id,
+                    status: 200,
+                    body: { ok: true, requestId: 'req_ws', data: {} },
+                });
+                await expect(pending).resolves.toMatchObject({ ok: true, requestId: 'req_ws' });
+                expect(calls).toHaveLength(0);
+            } finally {
+                transport.close();
+            }
+        }
+    });
+
+    it('attaches x-clowdy-turn-attempt only when workspaceTurnPinning is enabled, refreshes it via setAddress, and keeps omitted-feature retries and explicit fallbacks clean', async () => {
+        const retryHttp = scriptedFetch([
+            new Response('bad gateway', { status: 502 }),
+            new Response('bad gateway', { status: 502 }),
+            call => json({ ok: true, requestId: JSON.parse(String(call.init.body)).requestId, data: {} }),
+            new Response('bad gateway', { status: 502 }),
+            call => json({ ok: true, requestId: JSON.parse(String(call.init.body)).requestId, data: {} }),
+        ]);
+        const proxySockets = scriptedSockets();
+        const proxy = new HttpTransport({
+            url: 'http://127.0.0.1:4310',
+            token: 'secret',
+            isLocal: false,
+            workspaceTurnPinning: true,
+            fetch: retryHttp.fetchImpl,
+            openSocket: proxySockets.open,
+            sleep: async () => undefined,
+        });
+        try {
+            await expect(
+                proxy.command({ type: 'chat.send', chatId: 'cht_1', text: 'retry me', requestId: 'req_retry' })
+            ).resolves.toMatchObject({ ok: true, requestId: 'req_retry' });
+            expect(retryHttp.calls.map(c => new Headers(c.init.headers).get('x-clowdy-turn-attempt'))).toEqual([
+                null,
+                '2',
+                '3',
+            ]);
+            expect(retryHttp.calls.map(c => JSON.parse(String(c.init.body)).requestId)).toEqual([
+                'req_retry',
+                'req_retry',
+                'req_retry',
+            ]);
+
+            // setAddress without workspaceTurnPinning preserves the existing setting.
+            proxy.setAddress({ url: 'http://127.0.0.1:4311', token: 'secret-2' });
+            await expect(
+                proxy.command({ type: 'chat.send', chatId: 'cht_1', text: 'still pinned', requestId: 'req_kept' })
+            ).resolves.toMatchObject({ ok: true, requestId: 'req_kept' });
+            expect(retryHttp.calls.slice(3).map(c => new Headers(c.init.headers).get('x-clowdy-turn-attempt'))).toEqual(
+                [null, '2']
+            );
+            expect(proxySockets.sockets).toHaveLength(0);
+
+            // setAddress({ workspaceTurnPinning: false }) returns to the original interactive socket path.
+            proxy.setAddress({ url: 'http://127.0.0.1:4312', token: 'secret-3', workspaceTurnPinning: false });
+            const socketPending = proxy.command({
+                type: 'chat.send',
+                chatId: 'cht_1',
+                text: 'legacy again',
+                requestId: 'req_off',
+            });
+            await vi.waitFor(() => expect(proxySockets.sockets).toHaveLength(1));
+            proxySockets.sockets[0]!.ready();
+            const frame = proxySockets.sockets[0]!.sent.find(f => f.type === 'request')!;
+            proxySockets.sockets[0]!.reply({
+                type: 'response',
+                id: frame.id,
+                status: 200,
+                body: { ok: true, requestId: 'req_off', data: {} },
+            });
+            await expect(socketPending).resolves.toMatchObject({ ok: true, requestId: 'req_off' });
+            expect(retryHttp.calls).toHaveLength(5);
+        } finally {
+            proxy.close();
+        }
+
+        // Omitted workspaceTurnPinning on an HTTP-routed desktop-proxy retry (e.g. older shell) never sends x-clowdy-turn-attempt.
+        const legacyHttp = scriptedFetch([
+            new Response('bad gateway', { status: 502 }),
+            call => json({ ok: true, requestId: JSON.parse(String(call.init.body)).requestId, data: {} }),
+            new Response('bad gateway', { status: 502 }),
+            call => json({ ok: true, requestId: JSON.parse(String(call.init.body)).requestId, data: {} }),
+        ]);
+        const legacy = new TestHttpTransport({
+            url: 'http://127.0.0.1:4310',
+            token: 'secret',
+            isLocal: false,
+            fetch: legacyHttp.fetchImpl,
+            sleep: async () => undefined,
+        });
+        try {
+            await expect(
+                legacy.command({ type: 'chat.send', chatId: 'cht_1', text: 'older shell', requestId: 'req_legacy' })
+            ).resolves.toMatchObject({ ok: true, requestId: 'req_legacy' });
+            expect(legacyHttp.calls.map(c => new Headers(c.init.headers).get('x-clowdy-turn-attempt'))).toEqual([
+                null,
+                null,
+            ]);
+
+            // setAddress({ workspaceTurnPinning: true }) enables the retry header on subsequent turns.
+            legacy.setAddress({ url: 'http://127.0.0.1:4311', token: 'secret-2', workspaceTurnPinning: true });
+            await expect(
+                legacy.command({ type: 'chat.send', chatId: 'cht_1', text: 'upgraded', requestId: 'req_upgraded' })
+            ).resolves.toMatchObject({ ok: true, requestId: 'req_upgraded' });
+            expect(
+                legacyHttp.calls.slice(2).map(c => new Headers(c.init.headers).get('x-clowdy-turn-attempt'))
+            ).toEqual([null, '2']);
+        } finally {
+            legacy.close();
+        }
+
+        // Explicit fallback after structured unsupported 400 keeps the same requestId without marking it as an automatic retry.
+        const fallbackHttp = scriptedFetch([
+            json({ error: 'invalid', message: 'This daemon request body is not supported' }, 400),
+            call => json({ ok: true, requestId: JSON.parse(String(call.init.body)).requestId, data: {} }),
+        ]);
+        const proxyFallback = new HttpTransport({
+            url: 'http://127.0.0.1:4310',
+            token: 'secret',
+            isLocal: false,
+            workspaceTurnPinning: true,
+            fetch: fallbackHttp.fetchImpl,
+            sleep: async () => undefined,
+        });
+        try {
+            await expect(
+                proxyFallback.command({
+                    type: 'chat.send',
+                    chatId: 'cht_1',
+                    text: 'fallback',
+                    requestId: 'req_fallback',
+                    idleContextThreshold: 200_000,
+                })
+            ).resolves.toMatchObject({ ok: true, requestId: 'req_fallback' });
+            expect(fallbackHttp.calls.map(c => new Headers(c.init.headers).get('x-clowdy-turn-attempt'))).toEqual([
+                null,
+                null,
+            ]);
+            expect(fallbackHttp.calls.map(c => JSON.parse(String(c.init.body)).requestId)).toEqual([
+                'req_fallback',
+                'req_fallback',
+            ]);
+        } finally {
+            proxyFallback.close();
+        }
+    });
+
     it('returns a refusal as a result and does not retry it', async () => {
         const refusal = { ok: false, requestId: 'x', error: { code: 'conflict', message: 'The file changed on disk' } };
         const { fetchImpl, calls } = scriptedFetch([json(refusal, 409)]);

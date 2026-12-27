@@ -19,7 +19,9 @@ import { sessionReconstructionPrefix } from './sessionReconstruction';
 import { STOPPED_TO_SEND_REASON } from './transitions';
 
 import type { Chat, Command, MessageSource, QueuedMessageMode, Run, StreamItemBody } from '@clowdy/protocol';
+import type { ActorContext } from '../actor';
 import type { AttachmentsService } from '../attachments/service';
+import type { HostedExecutions } from '../browser/hostedExecution';
 import type { Config } from '../config';
 import type { AgentRegistry } from '../engine/acp/registry';
 import type { Store } from '../store';
@@ -32,6 +34,9 @@ import type { RunService } from './service';
 /** What a message to a chat needs: the person's `chat.send` and the threads' messages go the same way. */
 export interface MessageDeps {
     store: Store;
+    actor?: ActorContext;
+    hostedExecutions?: HostedExecutions;
+    stageDirectBrowserTurn?: (runId: string) => void;
     runs: RunService;
     driver: RunDriver;
     attachments: AttachmentsService;
@@ -210,6 +215,10 @@ export function sendMessage(
     input: MessageInput
 ): { chatId: string; runId: string; projectId: string; delivery: Delivery } {
     const { store, runs, driver, attachments, agents, queue, autopilot, prTriage } = deps;
+    const stageBrowserTurn = (runId: string) => {
+        if (!input.from && deps.stageDirectBrowserTurn) deps.stageDirectBrowserTurn(runId);
+        else deps.hostedExecutions?.stage(runId, input.from ? undefined : deps.actor);
+    };
     const text = input.text.trim();
     const attachmentIds = input.attachmentIds ?? [];
     const draftAnnotations = input.annotations ?? [];
@@ -367,6 +376,7 @@ export function sendMessage(
         appendItem(store, run.id, body);
         saveChat(store, { ...chat, ...choiceOf(run), title, orchestratorRunId: run.id, updatedAt: now });
         if (!input.from) store.afterCommit(() => runs.limits.retry(run.engine, run.id));
+        stageBrowserTurn(run.id);
         driver.launch(run.id);
 
         return { chatId, runId: run.id, projectId: chat.projectId, delivery: 'started' };
@@ -439,6 +449,7 @@ export function sendMessage(
     // This is the selected provider, including after a handoff.
     const runId = run.id;
     if (!input.from) store.afterCommit(() => runs.limits.retry(engine, runId));
+    stageBrowserTurn(run.id);
     driver.launch(run.id);
 
     return { chatId, runId: run.id, projectId: chat.projectId, delivery: 'started' };

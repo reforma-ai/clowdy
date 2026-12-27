@@ -809,6 +809,42 @@ describe("a chat's turn", () => {
 
         expect(published.at(-1)).toMatchObject({ title: 'Renamed from a stale copy', lastRun: run });
     });
+
+    test('counts commits made during a turn, and ignores commits when there is no net file change', async () => {
+        let turn = 0;
+        const { chatOf, make, repo, send } = await setup(
+            doing(cwd => {
+                turn += 1;
+                if (turn === 1) {
+                    put(cwd, { 'c1.ts': lines('first commit') });
+                    git(cwd, 'add', 'c1.ts');
+                    git(cwd, 'commit', '-q', '-m', 'First');
+                    put(cwd, { 'c2.ts': lines('second commit') });
+                    git(cwd, 'add', 'c2.ts');
+                    git(cwd, 'commit', '-q', '-m', 'Second');
+                } else if (turn === 2) {
+                    git(cwd, 'add', 'dirty.ts');
+                    git(cwd, 'commit', '-q', '-m', 'Commit dirty file');
+                } else {
+                    git(cwd, 'checkout', '-q', '-b', 'side');
+                }
+            })
+        );
+        const chat = await make();
+
+        // Turn 1: two commits plus file edits.
+        await send(chat, 'Make two commits');
+        expect(lastRunOf(chatOf(chat.id)).commitCount).toBe(2);
+
+        // Turn 2: commit without net file diff -> startTree equals endTree, so nothing is kept.
+        put(repo, { 'dirty.ts': lines('already edited') });
+        await send(chat, 'Commit dirty changes');
+        expect(chatOf(chat.id).lastRun).toBeUndefined();
+
+        // Turn 3: switching branches without new commits keeps nothing.
+        await send(chat, 'Switch branch');
+        expect(chatOf(chat.id).lastRun).toBeUndefined();
+    });
 });
 
 describe('TurnSnapshots', () => {

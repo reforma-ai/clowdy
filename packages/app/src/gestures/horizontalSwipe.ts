@@ -22,6 +22,22 @@ const WHEEL_TAIL = 400;
 /** Wheel events stay cancelled this long (ms) after the last native record of a claimed gesture or its momentum. */
 const SWALLOW_TAIL = 250;
 
+export interface SwipeOptions {
+    /** How many fingers on a touch screen make the swipe: one, or two where one finger already does something else. */
+    fingers?: 1 | 2;
+}
+
+/** Where the fingers are together: their middle. */
+function middleOf(touches: TouchList): { x: number; y: number } {
+    let x = 0;
+    let y = 0;
+    for (const { clientX, clientY } of touches) {
+        x += clientX;
+        y += clientY;
+    }
+    return { x: x / touches.length, y: y / touches.length };
+}
+
 /** Points per line of a coarse AppKit wheel, as Chromium counts it. */
 const COARSE_LINE = 40;
 
@@ -53,7 +69,7 @@ function zoom(): number {
  * even while the previous one is still animating. Without the shell's stream (Windows, an older shell), DOM wheels drive
  * the swipe and it ends when they go quiet.
  */
-export function attachHorizontalSwipe(node: HTMLElement, handlers: SwipeHandlers) {
+export function attachHorizontalSwipe(node: HTMLElement, handlers: SwipeHandlers, { fingers = 1 }: SwipeOptions = {}) {
     const bridge = window.desktop?.nativeScroll;
     const native = Boolean(bridge?.available);
     let tracker: SwipeTracker | null = null;
@@ -109,6 +125,9 @@ export function attachHorizontalSwipe(node: HTMLElement, handlers: SwipeHandlers
                 return false;
             }
             started = true;
+            // The press the finger began on a row or a button is over, or lifting the finger would press it.
+            if (source === 'touch')
+                origin?.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerType: 'touch' }));
             tracker.shift(handlers.start());
         }
         handlers.move(tracker.x);
@@ -211,7 +230,7 @@ export function attachHorizontalSwipe(node: HTMLElement, handlers: SwipeHandlers
     };
 
     const touchStart = (event: TouchEvent) => {
-        if (event.touches.length !== 1) {
+        if (event.touches.length !== fingers) {
             if (source === 'touch') abort();
             return;
         }
@@ -220,19 +239,19 @@ export function attachHorizontalSwipe(node: HTMLElement, handlers: SwipeHandlers
         tracker = new SwipeTracker(0, 8);
         source = 'touch';
         origin = event.target;
-        touch = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+        touch = middleOf(event.touches);
     };
     const touchMove = (event: TouchEvent) => {
         if (source !== 'touch') return;
-        if (event.touches.length !== 1) return abort();
-        const { clientX, clientY } = event.touches[0];
-        const owned = step(clientX - touch.x, clientY - touch.y, event.timeStamp);
-        touch = { x: clientX, y: clientY };
+        if (event.touches.length !== fingers) return abort();
+        const { x, y } = middleOf(event.touches);
+        const owned = step(x - touch.x, y - touch.y, event.timeStamp);
+        touch = { x, y };
         if (owned) event.preventDefault();
     };
     const touchEnd = (event: TouchEvent) => {
         if (source !== 'touch') return;
-        if (event.touches.length) abort();
+        if (event.touches.length >= fingers) abort();
         else release(event.timeStamp);
     };
     const touchCancel = () => {

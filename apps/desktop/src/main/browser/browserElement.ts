@@ -1,7 +1,7 @@
 import { BROWSER_ERROR } from '@clowdy/protocol';
 
+import type { BrowserSnapshot } from '@clowdy/lib/browserObservation';
 import type { WebContents } from 'electron';
-import type { BrowserSnapshot } from './browserSnapshot';
 
 type Point = { x: number; y: number };
 

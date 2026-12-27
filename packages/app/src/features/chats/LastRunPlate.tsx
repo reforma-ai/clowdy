@@ -3,12 +3,12 @@ import { FileDiffStat } from '@clowdy/components/DiffStat';
 import { GridListItem } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { ChevronDown } from '@clowdy/icons/14';
+import { ChevronDown, Diff } from '@clowdy/icons/14';
 import { useState } from 'react';
 
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { chatFolder } from '../agents/agentTree';
-import { CHANGE_KIND_VIEW, filesWords, splitPath } from '../changes/gitSummary';
+import { binarySizeLabel, CHANGE_KIND_VIEW, filesWords, splitPath } from '../changes/gitSummary';
 import { openRunInChanges } from '../changes/openRunInChanges';
 import { chatPlace, currentPlace, isPlaceReady } from '../sidePanel/currentPlace';
 import { ComposerBanner, ComposerBannerHeader, ComposerBannerList } from './ComposerBanner';
@@ -66,6 +66,10 @@ function Row({ file }: { file: GitChangedFile }) {
             endAffix={
                 file.additions !== undefined && file.deletions !== undefined ? (
                     <FileDiffStat added={file.additions} removed={file.deletions} />
+                ) : file.binary ? (
+                    <Text variant="xs" color="secondary">
+                        {binarySizeLabel(file)}
+                    </Text>
                 ) : undefined
             }
         >
@@ -132,26 +136,46 @@ function RunFiles({
     );
 }
 
-function RunTotals({ changes }: { changes: RepositoryChanges }) {
+function RunLineTotals({ changes }: { changes: RepositoryChanges }) {
     const totals = plateTotals(changes);
+    if (!totals.additions && !totals.deletions) return null;
+
+    return (
+        <span className={styles.counts}>
+            {totals.additions && (
+                <Text variant="xs" color="success">
+                    {totals.additions}
+                </Text>
+            )}
+            {totals.deletions && (
+                <Text variant="xs" color="danger">
+                    {totals.deletions}
+                </Text>
+            )}
+        </span>
+    );
+}
+
+function lastRunHeading(fileCount: number, commitCount: number | undefined): string {
+    if (commitCount !== undefined && commitCount > 0) {
+        return `${m.desktop_shell_result_files_changed({ count: fileCount })}, ${m.desktop_settings_git_commit_count({ count: commitCount })}`;
+    }
+
+    return m.desktop_shell_result_files_changed({ count: fileCount });
+}
+
+function RunTotals({ changes, commitCount }: { changes: RepositoryChanges; commitCount?: number }) {
+    const summaryLabel =
+        commitCount !== undefined && commitCount > 0
+            ? `${filesWords(changes.fileCount)}, ${m.desktop_settings_git_commit_count({ count: commitCount })}`
+            : filesWords(changes.fileCount);
 
     return (
         <>
             <Text variant="xs" color="secondary">
-                {filesWords(changes.fileCount)}
+                {summaryLabel}
             </Text>
-            <span className={styles.counts}>
-                {totals.additions && (
-                    <Text variant="xs" color="success">
-                        {totals.additions}
-                    </Text>
-                )}
-                {totals.deletions && (
-                    <Text variant="xs" color="danger">
-                        {totals.deletions}
-                    </Text>
-                )}
-            </span>
+            <RunLineTotals changes={changes} />
         </>
     );
 }
@@ -159,10 +183,12 @@ function RunTotals({ changes }: { changes: RepositoryChanges }) {
 /** A one-line summary of the run that opens to show all its changed files in a scrollable list. */
 function RunPlate({
     changes,
+    commitCount,
     onOpen,
     place,
 }: {
     changes: RepositoryChanges;
+    commitCount?: number;
     onOpen: (path: string) => void;
     place: Place;
 }) {
@@ -176,8 +202,12 @@ function RunPlate({
                 {({ state }) => (
                     <>
                         <CollapsibleTrigger asChild>
-                            <ComposerBannerHeader expanded={state.isExpanded} summary={<RunTotals changes={changes} />}>
-                                {m.desktop_last_run_changes()}
+                            <ComposerBannerHeader
+                                icon={<Diff />}
+                                expanded={state.isExpanded}
+                                summary={<RunLineTotals changes={changes} />}
+                            >
+                                {lastRunHeading(changes.fileCount, commitCount)}
                             </ComposerBannerHeader>
                         </CollapsibleTrigger>
                         <RunFiles changes={changes} place={place} onOpen={onOpen} />
@@ -191,6 +221,7 @@ function RunPlate({
 /** The plate's changes of the chat's last run, with the place and the scope they are of. */
 export interface LastRunPlateData {
     changes: RepositoryChanges;
+    commitCount?: number;
     place: Place;
     scope: GitScope;
 }
@@ -200,14 +231,15 @@ export function SummaryLastRun({ chat, lastRun }: { chat: Chat; lastRun: LastRun
     const root = useRootStore();
     const project = useProjectState();
     const close = useCloseSummary();
-    const { changes, place, scope } = lastRun;
+    const { changes, commitCount, place, scope } = lastRun;
 
     return (
         <SummaryGroup
             title={m.desktop_run_last()}
+            collapseId="lastRun"
             summary={
                 <span className={styles.counts}>
-                    <RunTotals changes={changes} />
+                    <RunTotals changes={changes} commitCount={commitCount} />
                 </span>
             }
         >
@@ -243,11 +275,12 @@ export function useLastRunPlate(
         ? chatPlace(folders, chat, chatFolder(project.chats, folders, chat.id)?.folder)
         : currentPlace(project, ui);
     const scope: GitScope | undefined = chat ? lastRunScope(chat) : undefined;
+    const commitCount = chat?.lastRun?.commitCount;
     const current =
         chat !== undefined && scope !== undefined && isPlaceReady(place) && isLastRunCurrent({ chat, run, items });
     const changes = plateFilesOf(useLastRunChanges(project.id, place, current ? scope : undefined));
 
-    return current && changes ? { changes, place, scope } : undefined;
+    return current && changes ? { changes, commitCount, place, scope } : undefined;
 }
 
 /**
@@ -272,12 +305,13 @@ export function LastRunPlate({
 
     if (!plate) return null;
 
-    const { changes, place, scope } = plate;
+    const { changes, commitCount, place, scope } = plate;
 
     return (
         <RunPlate
             key={scope}
             changes={changes}
+            commitCount={commitCount}
             place={place}
             onOpen={path => void openRunInChanges(root, project.id, place, chat.id, scope, path)}
         />

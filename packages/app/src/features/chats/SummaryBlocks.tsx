@@ -2,7 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { Meter, ProgressBar } from '@clowdy/components/ProgressBar';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
-import { Collapse, Oclock } from '@clowdy/icons/14';
+import { Oclock } from '@clowdy/icons/14';
 
 import { formatDuration, formatMessageTime, StatusDot } from '../../shared';
 import { useNow } from '../../shared/useNow';
@@ -31,12 +31,14 @@ function RunDurationView({ timing, now, running }: { timing: ChatRunTiming; now?
         <Tooltip content={tooltip} nonInteractiveTrigger>
             {/* biome-ignore lint/a11y/noNoninteractiveTabindex: The duration has a keyboard-accessible tooltip. */}
             <span className={styles.timing} tabIndex={0} aria-label={label} data-running={running || undefined}>
-                {running ? (
-                    <StatusDot className={styles.timingDot} size="sm" status="running" tone="success" />
-                ) : (
-                    <Oclock className={styles.timingIcon} aria-hidden />
-                )}
                 <span className={styles.timingText}>{duration}</span>
+                <span className={styles.timingMark} aria-hidden>
+                    {running ? (
+                        <StatusDot className={styles.timingDot} size="sm" status="running" tone="success" />
+                    ) : (
+                        <Oclock className={styles.timingIcon} width={12} height={12} />
+                    )}
+                </span>
             </span>
         </Tooltip>
     );
@@ -56,7 +58,7 @@ function RunDurationBadge({ timing }: { timing: ChatRunTiming }) {
     );
 }
 
-/** Usage, run duration, and hover-revealed compact action, with a loading state while a reading is being replaced. */
+/** Usage, run duration, and inline summarize action, with a loading state while a reading is being replaced. */
 export function SummaryContext({
     chat,
     run,
@@ -77,80 +79,80 @@ export function SummaryContext({
 
     if (!fill && !awaitingReading && timing) {
         return (
-            <SummaryGroup
-                title={timing.endedAt === undefined ? m.desktop_run_current() : m.desktop_run_last()}
-                summary={<RunDurationBadge timing={timing} />}
-            >
-                {null}
-            </SummaryGroup>
+            <div className={styles.contextGroup}>
+                <SummaryGroup
+                    title={timing.endedAt === undefined ? m.desktop_run_current() : m.desktop_run_last()}
+                    summary={<RunDurationBadge timing={timing} />}
+                >
+                    {null}
+                </SummaryGroup>
+            </div>
         );
     }
 
     const tokens = fill && `${fill.used} / ${fill.size}`;
 
     return (
-        <SummaryGroup
-            title={m.desktop_conversation_context_usage()}
-            summary={timing ? <RunDurationBadge timing={timing} /> : undefined}
-        >
-            <div className={styles.contextRow}>
-                <SummaryRow
-                    inlineAction={
-                        compacts.available ? (
-                            <span className={styles.compact}>
+        <div className={styles.contextGroup}>
+            <SummaryGroup
+                title={m.desktop_conversation_context_usage()}
+                summary={timing ? <RunDurationBadge timing={timing} /> : undefined}
+            >
+                <div className={styles.contextRow}>
+                    <SummaryRow
+                        inlineAction={
+                            compacts.available ? (
                                 <Button
-                                    size="xs"
-                                    variant="filling"
+                                    variant="inline"
                                     color="secondary"
-                                    iconOnly
+                                    className={styles.compact}
                                     aria-label={m.desktop_conversation_compact_context()}
-                                    tooltip={m.desktop_conversation_summarize()}
                                     disabledReason={compacts.disabledReason}
                                     isDisabled={!fill || compacts.queued}
                                     isPending={isPending}
                                     onPress={() => void compact()}
                                 >
-                                    <Collapse />
+                                    {`(${m.desktop_conversation_summarize()})`}
                                 </Button>
-                            </span>
-                        ) : undefined
-                    }
-                    detail={
-                        tokens && cache ? (
-                            <Tooltip
-                                content={`${m.desktop_conversation_cache_hit_rate()}: ${cache.label}`}
-                                nonInteractiveTrigger
-                            >
-                                {/* biome-ignore lint/a11y/noNoninteractiveTabindex: The count has a keyboard-accessible tooltip. */}
-                                <span tabIndex={0}>{tokens}</span>
-                            </Tooltip>
-                        ) : (
-                            tokens
-                        )
-                    }
-                    footer={
-                        <div className={styles.context}>
-                            {fill ? (
-                                <Meter
-                                    className={styles.meter}
-                                    aria-label={m.desktop_conversation_context_used()}
-                                    value={fill.percent}
-                                    valueLabel={fill.label}
-                                    tone={fill.tone === 'normal' ? 'primary' : fill.tone}
-                                />
+                            ) : undefined
+                        }
+                        detail={
+                            tokens && cache ? (
+                                <Tooltip
+                                    content={`${m.desktop_conversation_cache_hit_rate()}: ${cache.label}`}
+                                    nonInteractiveTrigger
+                                >
+                                    {/* biome-ignore lint/a11y/noNoninteractiveTabindex: The count has a keyboard-accessible tooltip. */}
+                                    <span tabIndex={0}>{tokens}</span>
+                                </Tooltip>
                             ) : (
-                                <ProgressBar
-                                    className={styles.meter}
-                                    aria-label={m.desktop_updating()}
-                                    isIndeterminate
-                                />
-                            )}
-                        </div>
-                    }
-                >
-                    {fill?.label ?? m.desktop_updating()}
-                </SummaryRow>
-            </div>
-        </SummaryGroup>
+                                tokens
+                            )
+                        }
+                        footer={
+                            <div className={styles.context}>
+                                {fill ? (
+                                    <Meter
+                                        className={styles.meter}
+                                        aria-label={m.desktop_conversation_context_used()}
+                                        value={fill.percent}
+                                        valueLabel={fill.label}
+                                        tone={fill.tone === 'normal' ? 'primary' : fill.tone}
+                                    />
+                                ) : (
+                                    <ProgressBar
+                                        className={styles.meter}
+                                        aria-label={m.desktop_updating()}
+                                        isIndeterminate
+                                    />
+                                )}
+                            </div>
+                        }
+                    >
+                        {fill?.label ?? m.desktop_updating()}
+                    </SummaryRow>
+                </div>
+            </SummaryGroup>
+        </div>
     );
 }

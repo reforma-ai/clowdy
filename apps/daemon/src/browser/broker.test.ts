@@ -556,14 +556,22 @@ it('consumes staged openings without publishing their contents to history', asyn
         broker.hello(client.connection, hello());
         const opening = broker.open(own, 'https://example.test/private', signal());
         const request = client.messages.at(-1) as BrowserActionRequest;
-        const before = h.store.headCursor();
+        const beforeReply = h.store.headCursor();
         broker.reply(client.connection, request.leaseId, request.actionId, { ...page(), text: 'private page' });
+        expect(h.store.headCursor()).toBe(beforeReply);
         const result = await opening;
+        // Run initialization can publish a chat update while the opening promise settles.
+        const beforeApproval = h.store.headCursor();
         expect(broker.publishApproved(own, result.leaseId, result.actionId)).toBe(true);
         expect(broker.publishApproved(own, result.leaseId, result.actionId)).toBe(false);
-        expect(h.store.headCursor()).toBe(before);
+        expect(h.store.headCursor()).toBe(beforeApproval);
         expect(h.store.db.query('SELECT count(*) AS n FROM tool_images').get()).toEqual({ n: 0 });
-        expect(JSON.stringify(streamItems(h.store, run.id, 0))).not.toContain('private page');
+        const history = JSON.stringify({
+            items: streamItems(h.store, run.id, 0),
+            events: h.store.eventsAfter(beforeReply, project.id, 20),
+        });
+        expect(history).not.toContain('private page');
+        expect(history).not.toContain('https://example.test/private');
     } finally {
         await h.stop();
         cleanTempDirs();

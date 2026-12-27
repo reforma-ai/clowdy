@@ -27,6 +27,13 @@ import {
     MAX_TERMINAL_INPUT_BYTES,
     PROTOCOL_HEADER,
     PROTOCOL_VERSION,
+    REMOTE_BROWSER_CONTROL_OPERATION,
+    REMOTE_BROWSER_TURN_HEADER,
+    REMOTE_BROWSER_TURN_OPERATION,
+    REMOTE_BROWSER_TURN_PATH,
+    type RemoteBrowserTurn,
+    remoteBrowserTurnOf,
+    remoteBrowserTurnReplySchema,
     supportsWorkspace,
     TERMINAL_SUBPROTOCOL,
     tokenFromTerminalProtocols,
@@ -34,6 +41,10 @@ import {
     type WorkspaceCapabilities,
     workspaceCapabilitiesOf,
 } from '@clowdy/protocol';
+import {
+    HOSTED_BROWSER_STREAM_MAX_MESSAGE_BYTES,
+    HOSTED_BROWSER_STREAM_SUBPROTOCOL,
+} from '@clowdy/protocol/hostedBrowserStream';
 import { WebSocket, WebSocketServer } from 'ws';
 
 import { probeLoopbackJson } from '../localProcess';
@@ -60,6 +71,14 @@ export interface WorkspaceConnectionOptions {
     probeBackend?: (target: BackendTarget, call: BackendCall) => Promise<BackendResponse>;
     /** Optional live direct loopback SSH tunnel to the same machine's daemon (preferred over backend relay). */
     resolveDirect?: (selection: Readonly<WorkspaceSelection>) => DaemonAddress | undefined;
+    /** Optional reservation deadline for Cloud browser turn admission (defaults to 5 s). */
+    remoteBrowserTurnTimeoutMs?: number;
+    /** Optional retention window for pinned turn retries (defaults to 30 s). */
+    pinnedTurnTtlMs?: number;
+    /** Optional deadline for buffering a local command body (defaults to 10 s). */
+    commandBodyReadTimeoutMs?: number;
+    /** Optional cap on concurrent pending command body reads (defaults to 64). */
+    maxPendingCommandReads?: number;
     status?: (status: WorkspaceConnectionStatus) => void;
 }
 
@@ -85,6 +104,25 @@ type TargetProbeOutcome =
           capabilities?: WorkspaceCapabilities;
       };
 
+type PinnedTurnRoute =
+    | {
+          readonly route: 'direct';
+          readonly direct: Readonly<DaemonAddress>;
+          readonly generation: number;
+          readonly admission: Promise<string | undefined>;
+      }
+    | {
+          readonly route: 'target';
+      };
+
+interface PinnedTurn {
+    readonly turn: Readonly<RemoteBrowserTurn>;
+    readonly route: PinnedTurnRoute;
+    inFlight: number;
+    expiresAt: number;
+    timer?: ReturnType<typeof setTimeout>;
+}
+
 const ID = /^[A-Za-z0-9_-]{1,200}$/;
 const FS_WATCH_SUBPROTOCOL = 'clowdy.fs-watch.v1';
 const RECHECK_MS = 10_000;
@@ -94,10 +132,42 @@ const MAX_TARGET_PERSISTENT_STREAMS = 16;
 const DIRECT_PROBE_TIMEOUT_MS = 4_000;
 const DIRECT_PROBE_MAX_BYTES = 16 * 1024;
 const DIRECT_AUTH_PROBE_MAX_BYTES = 128 * 1024;
+const REMOTE_BROWSER_TURN_TIMEOUT_MS = 5_000;
+const PINNED_TURN_TTL_MS = 30_000;
+const MAX_PINNED_TURNS = 64;
+const COMMAND_BODY_READ_TIMEOUT_MS = 10_000;
+const MAX_PENDING_COMMAND_READS = 64;
+const MAX_PENDING_COMMAND_BYTES = 16 * 1024 * 1024;
+/** Internal desktop-proxy retry counter from HttpTransport, consumed exclusively in main. */
+const TURN_ATTEMPT_HEADER = 'x-clowdy-turn-attempt';
+const POSITIVE_ATTEMPT = /^[1-9]\d{0,2}$/;
 
 const isLoopbackHost = (host: string) => host === 'localhost' || host === '[::1]' || /^127(\.\d{1,3}){3}$/.test(host);
 const sameDirect = (a: DaemonAddress | undefined, b: DaemonAddress | undefined): boolean =>
     a?.url === b?.url && a?.token === b?.token;
+
+function sameTurn(a: RemoteBrowserTurn, b: RemoteBrowserTurn): boolean {
+    if (a.type !== b.type || a.requestId !== b.requestId || a.chatId !== b.chatId) return false;
+    return a.type === 'chat.send' || (b.type !== 'chat.send' && a.itemId === b.itemId);
+}
+
+function awaitWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+    if (signal.aborted) return Promise.reject(signal.reason ?? new Error('Aborted'));
+    return new Promise<T>((resolve, reject) => {
+        const onAbort = () => reject(signal.reason ?? new Error('Aborted'));
+        signal.addEventListener('abort', onAbort, { once: true });
+        promise.then(
+            value => {
+                signal.removeEventListener('abort', onAbort);
+                resolve(value);
+            },
+            error => {
+                signal.removeEventListener('abort', onAbort);
+                reject(error);
+            }
+        );
+    });
+}
 
 function parseValidBackendUrl(rawUrl: string): URL | undefined {
     try {
@@ -150,11 +220,14 @@ export class WorkspaceConnection {
             if (protocols.has(INTERACTIVE_SUBPROTOCOL)) return INTERACTIVE_SUBPROTOCOL;
             if (protocols.has(TERMINAL_SUBPROTOCOL)) return TERMINAL_SUBPROTOCOL;
             if (protocols.has(FS_WATCH_SUBPROTOCOL)) return FS_WATCH_SUBPROTOCOL;
+            if (protocols.has(HOSTED_BROWSER_STREAM_SUBPROTOCOL)) return HOSTED_BROWSER_STREAM_SUBPROTOCOL;
             return false;
         },
     });
     readonly #streams = new Set<ActiveStream>();
+    readonly #pinnedTurns = new Map<string, PinnedTurn>();
     readonly #abort = new AbortController();
+    #connected?: AbortController;
     #maintenance?: Promise<void>;
     #operations = new Set<string>();
     #capabilities?: WorkspaceCapabilities;
@@ -163,6 +236,10 @@ export class WorkspaceConnection {
     #target?: BackendTarget;
     #targetIncompatible = false;
     #direct?: DaemonAddress;
+    #lastDirect?: DaemonAddress;
+    #directGeneration = 0;
+    #pendingCommandReads = 0;
+    #pendingCommandBytes = 0;
     #timer?: ReturnType<typeof setTimeout>;
     #offlineAttempts = 0;
     #stopped = false;
@@ -197,13 +274,25 @@ export class WorkspaceConnection {
         return this.#capabilities;
     }
 
+    /** Lasts while access stays verified: aborts on revocation, loss of every route and stop. */
+    get connectedSignal(): AbortSignal | undefined {
+        return this.#connected?.signal;
+    }
+
     get #hasRoute(): boolean {
         return Boolean(this.#direct || this.#target);
     }
 
     #set(status: WorkspaceConnectionStatus): void {
         this.#status = status;
+        if (status === 'connected') this.#connected ??= new AbortController();
+        else this.#endConnected();
         this.options.status?.(status);
+    }
+
+    #endConnected(): void {
+        this.#connected?.abort();
+        this.#connected = undefined;
     }
 
     #targetPersistentCount(): number {
@@ -445,6 +534,9 @@ export class WorkspaceConnection {
             this.#abortStreams('direct');
         }
 
+        const hadRemoteBrowserControl =
+            this.#target !== undefined &&
+            this.#capabilities?.operations.includes(REMOTE_BROWSER_CONTROL_OPERATION) === true;
         if (targetHealthy) {
             this.#target = targetOutcome.target;
             this.#capabilities = targetOutcome.capabilities;
@@ -454,9 +546,18 @@ export class WorkspaceConnection {
             this.#capabilities = targetOutcome.reason === 'incompatible' ? targetOutcome.capabilities : undefined;
             this.#operations = new Set();
         }
+        const hasRemoteBrowserControl =
+            this.#target !== undefined &&
+            this.#capabilities?.operations.includes(REMOTE_BROWSER_CONTROL_OPERATION) === true;
+        if (nextDirect && !sameDirect(this.#lastDirect, nextDirect)) {
+            this.#directGeneration++;
+            this.#lastDirect = { url: nextDirect.url, token: nextDirect.token };
+        }
         this.#direct = sameDirect(this.#direct, nextDirect) ? this.#direct : nextDirect;
         this.#offlineAttempts = 0;
-        if (this.#status !== 'connected') this.#set('connected');
+        if (this.#status !== 'connected' || hadRemoteBrowserControl !== hasRemoteBrowserControl) {
+            this.#set('connected');
+        }
         this.#schedule();
     }
 
@@ -527,10 +628,143 @@ export class WorkspaceConnection {
         this.#targetIncompatible = status === 'incompatible';
         this.#direct = undefined;
         this.#operations = new Set();
+        if (status === 'revoked') {
+            this.#clearPinnedTurns();
+            this.#lastDirect = undefined;
+            this.#directGeneration++;
+        }
         if (status !== 'incompatible') this.#capabilities = undefined;
         this.#abortStreams();
         this.#set(status);
         this.#schedule();
+    }
+
+    #clearPinnedTurns(): void {
+        for (const entry of this.#pinnedTurns.values()) {
+            if (entry.timer !== undefined) clearTimeout(entry.timer);
+        }
+        this.#pinnedTurns.clear();
+    }
+
+    #deletePinnedTurn(requestId: string, entry: PinnedTurn): void {
+        if (entry.timer !== undefined) {
+            clearTimeout(entry.timer);
+            entry.timer = undefined;
+        }
+        if (this.#pinnedTurns.get(requestId) === entry) this.#pinnedTurns.delete(requestId);
+    }
+
+    #schedulePinnedExpiry(requestId: string, entry: PinnedTurn): void {
+        if (entry.timer !== undefined) clearTimeout(entry.timer);
+        const ttl = this.options.pinnedTurnTtlMs ?? PINNED_TURN_TTL_MS;
+        entry.expiresAt = Date.now() + ttl;
+        entry.timer = setTimeout(() => {
+            entry.timer = undefined;
+            if (entry.inFlight === 0) this.#deletePinnedTurn(requestId, entry);
+        }, ttl);
+        entry.timer.unref();
+    }
+
+    #pruneExpiredPinnedTurns(): void {
+        const now = Date.now();
+        for (const [id, entry] of this.#pinnedTurns) {
+            if (entry.inFlight === 0 && entry.expiresAt <= now) this.#deletePinnedTurn(id, entry);
+        }
+    }
+
+    async #reserveRemoteBrowserTurn(turn: RemoteBrowserTurn, target: BackendTarget): Promise<string | undefined> {
+        const timeoutMs = this.options.remoteBrowserTurnTimeoutMs ?? REMOTE_BROWSER_TURN_TIMEOUT_MS;
+        let response: BackendResponse;
+        try {
+            response = await callBackend(
+                { ...target, signal: this.#abort.signal },
+                {
+                    method: 'POST',
+                    path: this.#tunnelPath(REMOTE_BROWSER_TURN_PATH.slice(4)),
+                    body: turn,
+                    timeoutMs,
+                }
+            );
+        } catch {
+            return undefined;
+        }
+        if (!response.ok) {
+            if (response.status === 401 || response.status === 403) void this.#revalidate();
+            return undefined;
+        }
+        const parsed = remoteBrowserTurnReplySchema.safeParse(response.body);
+        return parsed.success ? parsed.data.admissionId : undefined;
+    }
+
+    #readCommandBody(
+        req: IncomingMessage,
+        res: ServerResponse,
+        maxBodyBytes: number,
+        signal: AbortSignal,
+        onBytes: (delta: number) => boolean
+    ): Promise<Buffer | undefined> {
+        if (req.destroyed || res.destroyed || signal.aborted) return Promise.resolve(undefined);
+        const timeoutMs = this.options.commandBodyReadTimeoutMs ?? COMMAND_BODY_READ_TIMEOUT_MS;
+        return new Promise<Buffer | undefined>(resolve => {
+            const chunks: Buffer[] = [];
+            let bytes = 0;
+            let settled = false;
+            const timer = setTimeout(() => {
+                if (!res.headersSent) {
+                    sendFailure(res, 408, 'invalid', 'Command request body timed out');
+                } else {
+                    res.destroy();
+                }
+                req.destroy();
+                finish(undefined);
+            }, timeoutMs);
+            timer.unref();
+            const finish = (value: Buffer | undefined) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                req.off('data', onData);
+                req.off('end', onEnd);
+                req.off('error', onAbort);
+                req.off('aborted', onAbort);
+                signal.removeEventListener('abort', onAbort);
+                resolve(value);
+            };
+            const onAbort = () => finish(undefined);
+            const onEnd = () => finish(Buffer.concat(chunks, bytes));
+            const onData = (chunk: Buffer | string) => {
+                const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+                bytes += buf.length;
+                if (bytes > maxBodyBytes) {
+                    if (!res.headersSent) {
+                        sendFailure(res, 413, 'invalid', 'Request body exceeds the maximum allowed size', {
+                            reason: 'too_large',
+                        });
+                    } else {
+                        res.destroy();
+                    }
+                    req.resume();
+                    finish(undefined);
+                    return;
+                }
+                if (!onBytes(buf.length)) {
+                    if (!res.headersSent) {
+                        sendFailure(res, 429, 'unavailable', 'Too many pending command uploads', { reason: 'busy' });
+                    } else {
+                        res.destroy();
+                    }
+                    req.destroy();
+                    finish(undefined);
+                    return;
+                }
+                chunks.push(buf);
+            };
+            req.on('data', onData);
+            req.once('end', onEnd);
+            req.once('error', onAbort);
+            req.once('aborted', onAbort);
+            signal.addEventListener('abort', onAbort, { once: true });
+        });
     }
 
     #maxBodyBytesFor(operation: BackendWorkspaceRoute['operation'], viaDirect: boolean): number {
@@ -554,20 +788,24 @@ export class WorkspaceConnection {
                 .split(',')
                 .map(v => v.trim())
                 .filter(Boolean);
+            const allowedPreflightHeaders =
+                route?.operation === 'workspace-command'
+                    ? [
+                          'authorization',
+                          'content-type',
+                          'if-match',
+                          'if-none-match',
+                          'last-event-id',
+                          PROTOCOL_HEADER,
+                          TURN_ATTEMPT_HEADER,
+                      ]
+                    : ['authorization', 'content-type', 'if-match', 'if-none-match', 'last-event-id', PROTOCOL_HEADER];
             if (
                 req.headers.host !== host ||
                 origin !== 'app://clowdy' ||
                 !route ||
-                !requested.every(name =>
-                    [
-                        'authorization',
-                        'content-type',
-                        'if-match',
-                        'if-none-match',
-                        'last-event-id',
-                        PROTOCOL_HEADER,
-                    ].includes(name)
-                )
+                route.operation === REMOTE_BROWSER_TURN_OPERATION ||
+                !requested.every(name => allowedPreflightHeaders.includes(name))
             ) {
                 res.writeHead(403).end();
                 return;
@@ -595,6 +833,10 @@ export class WorkspaceConnection {
             res.setHeader('access-control-expose-headers', FS_VERSION_HEADER);
             res.setHeader('vary', 'Origin');
         }
+        if (req.headers[REMOTE_BROWSER_TURN_HEADER] !== undefined) {
+            sendFailure(res, 400, 'invalid', 'Admission header is managed by the workspace connection');
+            return;
+        }
         const raw = req.url ?? '';
         const basePath = raw.split('?')[0] ?? '';
         // `HttpTransport` probes `GET /v1/interactive` (without WS upgrade) to classify `403` revoked vs `503` offline.
@@ -609,7 +851,11 @@ export class WorkspaceConnection {
             return;
         }
         const route = classifyBackendWorkspaceHttpRoute(req.method, raw);
-        if (!route || !(BACKEND_WORKSPACE_LIVE_OPERATIONS as readonly string[]).includes(route.operation)) {
+        if (
+            !route ||
+            route.operation === REMOTE_BROWSER_TURN_OPERATION ||
+            !(BACKEND_WORKSPACE_LIVE_OPERATIONS as readonly string[]).includes(route.operation)
+        ) {
             sendFailure(res, 400, 'invalid', 'Unsupported workspace route');
             return;
         }
@@ -627,46 +873,25 @@ export class WorkspaceConnection {
             sendFailure(res, 403, 'unauthorized', 'Access to this device was revoked');
             return;
         }
-        const direct = spaceFolderSetup ? undefined : this.#direct;
-        const target = this.#target;
-        const viaDirect = direct !== undefined;
-        const unsupportedSpaceFolderSetup =
-            spaceFolderSetup && (this.#targetIncompatible || (target && !this.#capabilities));
-        if (unsupportedSpaceFolderSetup || (!viaDirect && target && !this.#operations.has(route.operation))) {
-            sendFailure(
-                res,
-                501,
-                'unavailable',
-                spaceFolderSetup
-                    ? 'This device does not support folder setup'
-                    : 'This workspace does not support this operation',
-                {
-                    reason: 'unsupported',
-                }
-            );
-            return;
-        }
-        if (!direct && !target) {
-            sendFailure(
-                res,
-                503,
-                'unavailable',
-                spaceFolderSetup
-                    ? 'The Cloud connection for folder setup is unavailable'
-                    : 'The workspace is currently unavailable',
-                spaceFolderSetup ? { reason: 'device_unavailable' } : undefined
-            );
-            return;
-        }
-        const persistent = route.transport === 'sse';
-        if (!viaDirect && persistent && this.#targetPersistentCount() >= MAX_TARGET_PERSISTENT_STREAMS) {
-            sendFailure(res, 429, 'unavailable', 'Too many active workspace streams', { reason: 'busy' });
-            return;
-        }
+        // The streamed viewer must open, control, and close the tab in the same worker scope as its stream.
+        const streamedBrowser =
+            route.operation === 'hosted-browser' && new URLSearchParams(route.target.split('?')[1]).has('stream');
+        let direct =
+            spaceFolderSetup || streamedBrowser || route.operation === 'hosted-browser-target'
+                ? undefined
+                : this.#direct;
+        let target = this.#target;
+        let viaDirect = direct !== undefined;
         const bodyKind = backendWorkspaceBody(route.operation);
         const maxBodyBytes = this.#maxBodyBytesFor(route.operation, viaDirect);
         if (Number(req.headers['content-length'] ?? 0) > maxBodyBytes) {
             sendFailure(res, 413, 'invalid', 'Request body exceeds the maximum allowed size', { reason: 'too_large' });
+            return;
+        }
+
+        const persistent = route.transport === 'sse';
+        if (!viaDirect && persistent && this.#targetPersistentCount() >= MAX_TARGET_PERSISTENT_STREAMS) {
+            sendFailure(res, 429, 'unavailable', 'Too many active workspace streams', { reason: 'busy' });
             return;
         }
         const deadlineMs = backendWorkspaceDeadlineMs(route.operation) + 10_000;
@@ -675,23 +900,6 @@ export class WorkspaceConnection {
         this.#streams.add(streamEntry);
         const abort = () => controller.abort();
         res.once('close', abort);
-
-        const buildHeaders = (useDirect: boolean, activeTarget: BackendTarget | undefined): Record<string, string> => {
-            const headers: Record<string, string> = {
-                authorization: `Bearer ${useDirect ? direct!.token : activeTarget!.token}`,
-                ...(useDirect
-                    ? { [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) }
-                    : { 'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION) }),
-            };
-            for (const name of ['if-match', 'if-none-match', 'last-event-id', 'content-type']) {
-                const value = req.headers[name];
-                if (typeof value === 'string') headers[name] = value;
-            }
-            if (bodyKind === 'json') headers['content-type'] = 'application/json';
-            else if (bodyKind === 'bytes' && !headers['content-type'])
-                headers['content-type'] = 'application/octet-stream';
-            return headers;
-        };
 
         let deadline: ReturnType<typeof setTimeout> | undefined;
         const clearDeadline = () => {
@@ -705,16 +913,307 @@ export class WorkspaceConnection {
             this.#streams.delete(streamEntry);
         });
 
-        const dispatch = (useDirect: boolean, activeTarget: BackendTarget | undefined, pipeBody: boolean) => {
+        let bufferedBody: Buffer | undefined;
+        let admissionId: string | undefined;
+        let releasePinned: (() => void) | undefined;
+        let releaseCommandRead: (() => void) | undefined;
+
+        if (route.operation === 'workspace-command') {
+            const maxPendingReads = this.options.maxPendingCommandReads ?? MAX_PENDING_COMMAND_READS;
+            if (this.#pendingCommandReads >= maxPendingReads) {
+                sendFailure(res, 429, 'unavailable', 'Too many pending command uploads', { reason: 'busy' });
+                return;
+            }
+            this.#pendingCommandReads++;
+            let accountedBytes = 0;
+            let readReleased = false;
+            releaseCommandRead = () => {
+                if (readReleased) return;
+                readReleased = true;
+                this.#pendingCommandReads = Math.max(0, this.#pendingCommandReads - 1);
+                this.#pendingCommandBytes = Math.max(0, this.#pendingCommandBytes - accountedBytes);
+            };
+            res.once('close', releaseCommandRead);
+            bufferedBody = await this.#readCommandBody(req, res, maxBodyBytes, controller.signal, delta => {
+                if (this.#pendingCommandBytes + delta > MAX_PENDING_COMMAND_BYTES) return false;
+                this.#pendingCommandBytes += delta;
+                accountedBytes += delta;
+                return true;
+            });
+            if (!bufferedBody) {
+                releaseCommandRead();
+                if (!res.destroyed && !res.headersSent) {
+                    sendFailure(res, 503, 'unavailable', 'The workspace is currently unavailable');
+                }
+                return;
+            }
+            let turn: RemoteBrowserTurn | undefined;
+            try {
+                turn = remoteBrowserTurnOf(JSON.parse(bufferedBody.toString('utf8')));
+            } catch {
+                turn = undefined;
+            }
+            if (turn) {
+                const rawAttempt = req.headers[TURN_ATTEMPT_HEADER];
+                let attempt = 1;
+                if (rawAttempt !== undefined) {
+                    if (typeof rawAttempt !== 'string' || !POSITIVE_ATTEMPT.test(rawAttempt)) {
+                        releaseCommandRead();
+                        sendFailure(res, 400, 'invalid', 'Invalid turn attempt header');
+                        return;
+                    }
+                    attempt = Number(rawAttempt);
+                }
+
+                this.#pruneExpiredPinnedTurns();
+                let pinned = this.#pinnedTurns.get(turn.requestId);
+                if (pinned) {
+                    if (!sameTurn(pinned.turn, turn)) {
+                        releaseCommandRead();
+                        sendFailure(res, 409, 'conflict', 'Conflicting command for the same request ID');
+                        return;
+                    }
+                } else {
+                    // A delayed automatic retry after pin expiry must fail closed rather than switching transports or re-reserving.
+                    if (attempt > 1) {
+                        releaseCommandRead();
+                        sendFailure(
+                            res,
+                            503,
+                            'unavailable',
+                            'The workspace connection for this turn is no longer available'
+                        );
+                        return;
+                    }
+                    const initialDirect = this.#direct;
+                    const initialTarget = this.#target;
+                    if (!initialDirect && !initialTarget) {
+                        releaseCommandRead();
+                        sendFailure(res, 503, 'unavailable', 'The workspace is currently unavailable');
+                        return;
+                    }
+                    if (!initialDirect && initialTarget && !this.#operations.has(route.operation)) {
+                        releaseCommandRead();
+                        sendFailure(res, 501, 'unavailable', 'This workspace does not support this operation', {
+                            reason: 'unsupported',
+                        });
+                        return;
+                    }
+                    if (this.#pinnedTurns.size >= MAX_PINNED_TURNS) {
+                        releaseCommandRead();
+                        sendFailure(res, 429, 'unavailable', 'Too many pending turn commands', { reason: 'busy' });
+                        return;
+                    }
+                    if (initialDirect) {
+                        const directSnapshot = Object.freeze({ url: initialDirect.url, token: initialDirect.token });
+                        const canReserve =
+                            initialTarget !== undefined &&
+                            this.#capabilities?.operations.includes(REMOTE_BROWSER_TURN_OPERATION) === true;
+                        pinned = {
+                            turn: Object.freeze({ ...turn }),
+                            route: {
+                                route: 'direct',
+                                direct: directSnapshot,
+                                generation: this.#directGeneration,
+                                admission: canReserve
+                                    ? this.#reserveRemoteBrowserTurn(turn, initialTarget)
+                                    : Promise.resolve(undefined),
+                            },
+                            inFlight: 0,
+                            expiresAt: 0,
+                        };
+                    } else {
+                        pinned = {
+                            turn: Object.freeze({ ...turn }),
+                            route: { route: 'target' },
+                            inFlight: 0,
+                            expiresAt: 0,
+                        };
+                    }
+                    this.#pinnedTurns.set(turn.requestId, pinned);
+                }
+
+                if (pinned.timer !== undefined) {
+                    clearTimeout(pinned.timer);
+                    pinned.timer = undefined;
+                }
+                pinned.inFlight++;
+                const activePinned = pinned;
+                const pinnedId = turn.requestId;
+                let released = false;
+                releasePinned = () => {
+                    if (released) return;
+                    released = true;
+                    activePinned.inFlight = Math.max(0, activePinned.inFlight - 1);
+                    if (activePinned.inFlight === 0 && this.#pinnedTurns.get(pinnedId) === activePinned) {
+                        this.#schedulePinnedExpiry(pinnedId, activePinned);
+                    }
+                };
+                res.once('close', releasePinned);
+
+                if (activePinned.route.route === 'direct') {
+                    streamEntry.route = 'direct';
+                    try {
+                        admissionId = await awaitWithSignal(activePinned.route.admission, controller.signal);
+                    } catch {
+                        releasePinned();
+                        if (!res.destroyed) {
+                            if (res.headersSent) res.destroy();
+                            else sendFailure(res, 503, 'unavailable', 'The direct workspace connection changed');
+                        }
+                        return;
+                    }
+                    if (this.#stopped || res.destroyed || controller.signal.aborted) {
+                        releasePinned();
+                        return;
+                    }
+                    if (
+                        (!sameDirect(this.#direct, activePinned.route.direct) ||
+                            this.#directGeneration !== activePinned.route.generation) &&
+                        this.#status !== 'revoked' &&
+                        this.#directGeneration === activePinned.route.generation &&
+                        sameDirect(this.options.resolveDirect?.(this.#selection), activePinned.route.direct)
+                    ) {
+                        try {
+                            await awaitWithSignal(
+                                this.#maintenance ?? this.#opening ?? this.#revalidate(),
+                                controller.signal
+                            );
+                        } catch {
+                            releasePinned();
+                            if (!res.destroyed) {
+                                if (res.headersSent) res.destroy();
+                                else sendFailure(res, 503, 'unavailable', 'The direct workspace connection changed');
+                            }
+                            return;
+                        }
+                        if (this.#stopped || res.destroyed || controller.signal.aborted) {
+                            releasePinned();
+                            return;
+                        }
+                    }
+                    if (
+                        !sameDirect(this.#direct, activePinned.route.direct) ||
+                        this.#directGeneration !== activePinned.route.generation
+                    ) {
+                        releasePinned();
+                        sendFailure(res, 503, 'unavailable', 'The direct workspace connection changed');
+                        return;
+                    }
+                    direct = activePinned.route.direct;
+                    target = undefined;
+                    viaDirect = true;
+                } else {
+                    streamEntry.route = 'target';
+                    direct = undefined;
+                    target = this.#target;
+                    viaDirect = false;
+                    admissionId = undefined;
+                    if (!target) {
+                        releasePinned();
+                        sendFailure(res, 503, 'unavailable', 'The workspace is currently unavailable');
+                        return;
+                    }
+                    if (!this.#operations.has(route.operation)) {
+                        releasePinned();
+                        sendFailure(res, 501, 'unavailable', 'This workspace does not support this operation', {
+                            reason: 'unsupported',
+                        });
+                        return;
+                    }
+                }
+            } else {
+                direct = this.#direct;
+                target = this.#target;
+                viaDirect = direct !== undefined;
+                streamEntry.route = viaDirect ? 'direct' : 'target';
+            }
+        }
+
+        if (!releasePinned) {
+            const unsupportedSpaceFolderSetup =
+                spaceFolderSetup && (this.#targetIncompatible || (target && !this.#capabilities));
+            const unsupportedHostedStream =
+                streamedBrowser && target && !this.#capabilities?.operations.includes('hosted-browser-stream');
+            const unsupportedHostedTarget =
+                route.operation === 'hosted-browser-target' &&
+                target &&
+                !this.#capabilities?.operations.includes('hosted-browser-target');
+            if (
+                unsupportedSpaceFolderSetup ||
+                unsupportedHostedStream ||
+                unsupportedHostedTarget ||
+                (!viaDirect && target && !this.#operations.has(route.operation))
+            ) {
+                sendFailure(
+                    res,
+                    501,
+                    'unavailable',
+                    spaceFolderSetup
+                        ? 'This device does not support folder setup'
+                        : 'This workspace does not support this operation',
+                    {
+                        reason: 'unsupported',
+                    }
+                );
+                return;
+            }
+            if (!direct && !target) {
+                sendFailure(
+                    res,
+                    503,
+                    'unavailable',
+                    spaceFolderSetup
+                        ? 'The Cloud connection for folder setup is unavailable'
+                        : 'The workspace is currently unavailable',
+                    spaceFolderSetup ? { reason: 'device_unavailable' } : undefined
+                );
+                return;
+            }
+        }
+
+        const buildHeaders = (
+            useDirect: boolean,
+            activeDirect: DaemonAddress | undefined,
+            activeTarget: BackendTarget | undefined,
+            turnAdmission: string | undefined,
+            bodyLength: number | undefined
+        ): Record<string, string> => {
+            const headers: Record<string, string> = {
+                authorization: `Bearer ${useDirect ? activeDirect!.token : activeTarget!.token}`,
+                ...(useDirect
+                    ? { [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) }
+                    : { 'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION) }),
+                ...(useDirect && turnAdmission ? { [REMOTE_BROWSER_TURN_HEADER]: turnAdmission } : {}),
+            };
+            for (const name of ['if-match', 'if-none-match', 'last-event-id', 'content-type']) {
+                const value = req.headers[name];
+                if (typeof value === 'string') headers[name] = value;
+            }
+            if (bodyKind === 'json') headers['content-type'] = 'application/json';
+            else if (bodyKind === 'bytes' && !headers['content-type'])
+                headers['content-type'] = 'application/octet-stream';
+            if (bodyLength !== undefined) headers['content-length'] = String(bodyLength);
+            return headers;
+        };
+
+        const dispatch = (
+            useDirect: boolean,
+            activeDirect: DaemonAddress | undefined,
+            activeTarget: BackendTarget | undefined,
+            pipeBody: boolean,
+            bodyBuffer: Buffer | undefined,
+            turnAdmission: string | undefined
+        ) => {
             streamEntry.route = useDirect ? 'direct' : 'target';
-            const url = new URL(useDirect ? direct!.url : activeTarget!.url);
+            const url = new URL(useDirect ? activeDirect!.url : activeTarget!.url);
             const send = url.protocol === 'https:' ? httpsRequest : httpRequest;
             const upstream = send(
                 url,
                 {
                     method: route.method,
                     path: useDirect ? route.target : this.#tunnelPath(route.target.slice(4)),
-                    headers: buildHeaders(useDirect, activeTarget),
+                    headers: buildHeaders(useDirect, activeDirect, activeTarget, turnAdmission, bodyBuffer?.length),
                     ca: useDirect ? undefined : (activeTarget!.ca ?? undefined),
                     signal: controller.signal,
                 },
@@ -733,7 +1232,7 @@ export class WorkspaceConnection {
                             useDirect &&
                             (answer.statusCode === 401 || (route.operation === 'health' && answer.statusCode === 404))
                         ) {
-                            this.#clearDirect(direct);
+                            this.#clearDirect(activeDirect);
                         }
                         void this.#revalidate();
                     }
@@ -750,7 +1249,7 @@ export class WorkspaceConnection {
                 const abortedByLocal = controller.signal.aborted || error?.name === 'AbortError';
                 if (!this.#stopped && !abortedByLocal) {
                     if (useDirect) {
-                        this.#clearDirect(direct);
+                        this.#clearDirect(activeDirect);
                         void this.#revalidate();
                         const fallback = this.#target;
                         const canFallback =
@@ -760,7 +1259,7 @@ export class WorkspaceConnection {
                             this.#operations.has(route.operation) &&
                             (!persistent || this.#targetPersistentCount() < MAX_TARGET_PERSISTENT_STREAMS);
                         if (canFallback) {
-                            dispatch(false, fallback, false);
+                            dispatch(false, undefined, fallback, false, undefined, undefined);
                             return;
                         }
                     } else if (this.#target === activeTarget && error?.code === 'ECONNREFUSED') {
@@ -772,7 +1271,10 @@ export class WorkspaceConnection {
                 else sendFailure(res, 502, 'unavailable', 'The workspace upstream could not be reached');
             });
 
-            if (pipeBody) {
+            if (bodyBuffer !== undefined) {
+                releaseCommandRead?.();
+                upstream.end(bodyBuffer);
+            } else if (pipeBody) {
                 let bytes = 0;
                 const capped = new Transform({
                     transform(chunk: Buffer, _encoding, callback) {
@@ -802,7 +1304,14 @@ export class WorkspaceConnection {
             }
         };
 
-        dispatch(viaDirect, target, bodyKind !== 'none');
+        dispatch(
+            viaDirect,
+            direct,
+            target,
+            bodyKind !== 'none' && bufferedBody === undefined,
+            bufferedBody,
+            admissionId
+        );
     }
 
     #upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
@@ -814,11 +1323,13 @@ export class WorkspaceConnection {
         const route = classifyBackendWorkspaceRoute(req.method, req.url ?? '', 'websocket');
         const initialDirect = this.#direct;
         const initialTarget = this.#target;
-        const canDirect = initialDirect !== undefined;
+        const hostedStream = route?.operation === 'hosted-browser-stream';
+        const canDirect = initialDirect !== undefined && !hostedStream;
         const canTarget =
             initialTarget !== undefined &&
             route !== null &&
             this.#operations.has(route.operation) &&
+            (!hostedStream || this.#capabilities?.operations.includes('hosted-browser-stream') === true) &&
             this.#targetPersistentCount() < MAX_TARGET_PERSISTENT_STREAMS;
         if (
             this.#stopped ||
@@ -833,12 +1344,13 @@ export class WorkspaceConnection {
             socket.destroy();
             return;
         }
-        const protocols =
-            route.operation === 'interactive'
-                ? [INTERACTIVE_SUBPROTOCOL]
-                : route.operation === 'fs-watch-socket'
-                  ? [FS_WATCH_SUBPROTOCOL]
-                  : TERMINAL_SUBPROTOCOL;
+        const protocols = hostedStream
+            ? [HOSTED_BROWSER_STREAM_SUBPROTOCOL]
+            : route.operation === 'interactive'
+              ? [INTERACTIVE_SUBPROTOCOL]
+              : route.operation === 'fs-watch-socket'
+                ? [FS_WATCH_SUBPROTOCOL]
+                : TERMINAL_SUBPROTOCOL;
         const abort = new AbortController();
         const streamEntry: ActiveStream = {
             controller: abort,
@@ -975,6 +1487,11 @@ export class WorkspaceConnection {
                                     if (bytes.length > MAX_TERMINAL_INPUT_BYTES) throw new Error();
                                 } else if (route.operation === 'fs-watch-socket') {
                                     throw new Error();
+                                } else if (
+                                    hostedStream &&
+                                    (binary || bytes.length > HOSTED_BROWSER_STREAM_MAX_MESSAGE_BYTES)
+                                ) {
+                                    throw new Error();
                                 }
                                 if (upstream.readyState !== WebSocket.OPEN || upstream.bufferedAmount > 1024 * 1024)
                                     throw new Error();
@@ -1026,10 +1543,14 @@ export class WorkspaceConnection {
         this.#stopped = true;
         this.#directRefreshQueued = false;
         this.#abort.abort();
+        this.#endConnected();
         clearTimeout(this.#timer);
+        this.#clearPinnedTurns();
         this.#abortStreams();
         this.#target = undefined;
         this.#direct = undefined;
+        this.#lastDirect = undefined;
+        this.#directGeneration++;
         this.#operations = new Set();
         this.#capabilities = undefined;
         this.#address = undefined;

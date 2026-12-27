@@ -1,4 +1,5 @@
 import { fileDiffStatLabel } from '@clowdy/components/DiffStat';
+import { formatFileSize } from '@clowdy/lib';
 import { isBusyRunStatus, turnScope } from '@clowdy/protocol';
 
 import { CHANGE_KIND_VIEW } from '../changes/gitSummary';
@@ -37,7 +38,7 @@ export function isLastRunCurrent({ chat, run, items }: PlateFacts): boolean {
     return !items.some(item => item.seq > lastRun.seq && item.body.kind === 'user' && item.body.from === undefined);
 }
 
-/** The files of a list that the plate may draw: a list of a repository that has some. */
+/** The files of a list that the plate may draw: a list of a repository that has changed files. */
 export function plateFilesOf(changes: GitChanges | undefined): RepositoryChanges | undefined {
     return changes?.isRepository === true && changes.fileCount > 0 && changes.files.length > 0 ? changes : undefined;
 }
@@ -56,7 +57,7 @@ export function rowLabel(file: GitChangedFile): string {
 
     if (file.additions !== undefined && file.deletions !== undefined)
         parts.push(fileDiffStatLabel(file.additions, file.deletions));
-    else if (file.binary) parts.push('binary');
+    else if (file.binary) parts.push(file.size !== undefined ? formatFileSize(file.size) : 'binary');
     else parts.push('line counts unavailable');
 
     return parts.join(', ');

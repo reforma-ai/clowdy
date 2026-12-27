@@ -11,6 +11,8 @@ export {
     TERMINAL_COMMAND,
     TERMINAL_KEYS,
 } from './commands';
+export { PanelTabItems } from './PanelTabItems';
+export { SidePanelContent } from './SidePanelContent';
 export { SidePanelLayout } from './SidePanelLayout';
 export { SidePanelRail } from './SidePanelRail';
 export { useSidePanel } from './useSidePanel';

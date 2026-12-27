@@ -3,3 +3,9 @@
     flex-shrink: 0.001;
     max-width: min(100%, 24rem);
 }
+
+@container chat-controls (width < 24rem) {
+    .folder[data-size] {
+        max-width: 28cqi;
+    }
+}

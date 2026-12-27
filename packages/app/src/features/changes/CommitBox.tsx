@@ -32,6 +32,7 @@ import { discardChanges, discardFiles } from './discardChanges';
 import { discardableFiles } from './discardRules';
 import { retryGitSync, showGitFailure } from './GitFailureDialog';
 import { gitFactsOf, placeRef } from './gitFacts';
+import { binarySizeLabel } from './gitSummary';
 import { useRemoteActions } from './useRemoteActions';
 
 import type { GitChangedFile, GitStatusEntry } from '@clowdy/protocol';
@@ -41,7 +42,7 @@ import type { Place } from '../sidePanel/currentPlace';
 import type { CommitDraft } from './CommitDraft';
 import type { PlaceChanges } from './PlaceChanges';
 
-type CommitFile = Pick<GitChangedFile, 'path' | 'kind' | 'additions' | 'deletions'>;
+type CommitFile = Pick<GitChangedFile, 'path' | 'kind' | 'additions' | 'deletions' | 'binary' | 'size'>;
 
 function mergeChecklist(entries: readonly GitStatusEntry[], files: readonly GitChangedFile[]) {
     const diffs = new Map(files.map(file => [file.path, file]));
@@ -74,7 +75,8 @@ export function CommitFileRow({
     const countsId = useId();
     const { additions, deletions } = file;
     const counts = additions !== undefined && deletions !== undefined ? { additions, deletions } : undefined;
-    const countLabel = counts && fileDiffStatLabel(counts.additions, counts.deletions);
+    const binaryLabel = !counts && file.binary && file.size !== undefined ? binarySizeLabel(file) : undefined;
+    const countLabel = counts ? fileDiffStatLabel(counts.additions, counts.deletions) : binaryLabel;
     return (
         <GridListItem
             id={file.path}
@@ -92,7 +94,7 @@ export function CommitFileRow({
                         isSelected={draft.isTicked(file.path)}
                         isDisabled={draft.writing}
                         aria-label={file.path}
-                        aria-describedby={counts ? countsId : undefined}
+                        aria-describedby={countLabel ? countsId : undefined}
                         onChange={on => draft.setTicked(file.path, on)}
                     />
                 ) : undefined
@@ -100,6 +102,10 @@ export function CommitFileRow({
             endAffix={
                 counts && (counts.additions > 0 || counts.deletions > 0) ? (
                     <DiffStat added={counts.additions} removed={counts.deletions} />
+                ) : binaryLabel ? (
+                    <Text variant="xs" color="secondary">
+                        {binaryLabel}
+                    </Text>
                 ) : undefined
             }
         >

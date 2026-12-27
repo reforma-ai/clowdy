@@ -1021,7 +1021,9 @@ describe('grouped by folder', () => {
             head(API.id),
             `@empty:${API.id}`,
         ]);
-        expect(rowOf(`@empty:${API.id}`).textContent).toBe('No chats');
+        expect(rowOf(`@empty:${API.id}`).textContent).toBe(m.desktop_conversation_new_chat());
+        await press(rowOf(`@empty:${API.id}`));
+        expect([ui().draft, ui().draftFolderId, ui().draftWorkspace]).toEqual([true, API.id, null]);
     });
 
     it('opens a draft in the folder chosen from its actions without folding the group', async () => {
@@ -2618,6 +2620,18 @@ describe('a chat that works in a worktree', () => {
         expect(
             container.querySelector('[aria-label="Current place: Worktree, branch clowdy/ab12cd34"]')?.textContent
         ).toBe('clowdy/ab12cd34');
+
+        await draw(() => {
+            const workspace = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
+            store.ui.worktreeNames.save(
+                JSON.stringify([FIXTURE_PROJECT_ID, store.daemons.primaryId]),
+                [worktreeKey(workspace.folderId, workspace.path)],
+                'Dev'
+            );
+        });
+        expect(
+            container.querySelector('[aria-label="Current place: Worktree, Dev, branch clowdy/ab12cd34"]')?.textContent
+        ).toBe('Dev');
 
         await draw(() => ui().openChat('c-1'));
 

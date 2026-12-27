@@ -37,7 +37,7 @@ export interface ServerActions {
      * Add server: opens the launch file of the place in the Files tab, making `.clowdy/launch.json` with one example when there is none. A list that has servers opens its file the same
      * way from its settings button, with a `failure` that names that instead.
      */
-    addServer: (failure?: string) => Promise<AddServerResult>;
+    addServer: (failure?: string, mode?: 'edit') => Promise<AddServerResult>;
 }
 
 /** What a surface draws of the servers of a place. */
@@ -87,9 +87,9 @@ export function useServers(projectId: ProjectId | undefined, place: Place | unde
             start: (server, options) => (context ? startServer(context, server, options) : without(NO_PROJECT)),
             stop: server => (context ? stopServer(context, server) : without(NO_PROJECT)),
             open: (server, mode) => (root ? openServer(root, projectId, server, mode, transport) : without(NO_PROJECT)),
-            whyNotOpen: server => whyNotOpen(projectId, server, root?.browserSettings.enabled ?? false, transport),
+            whyNotOpen: server => whyNotOpen(projectId, server, root?.ui.hasPanelTab('browser') ?? false, transport),
             showOutput: server => (context ? showServerOutput(context, server) : without(NO_PROJECT)),
-            addServer: failure => (context ? addServer(context, failure) : without(NO_PROJECT)),
+            addServer: (failure, mode) => (context ? addServer(context, failure, mode) : without(NO_PROJECT)),
         };
     }, [root, projectId, folder, workspace, transport]);
 

@@ -17,6 +17,12 @@ import { SystemAccessRow } from './SystemAccessControls';
 
 const INDICATOR_OPTIONS = [
     {
+        id: 'auto',
+        get label() {
+            return m.desktop_settings_activity_automatic();
+        },
+    },
+    {
         id: 'hidden',
         get label() {
             return m.desktop_settings_copy_hidden();
@@ -155,7 +161,10 @@ export const NotificationsPage = observer(function NotificationsPage({
     }, [preferences]);
 
     const capabilities = preferences.resolvedCapabilities();
+    // Without a notch or an island the automatic choice is the header, which is on the list already.
+    const offersAuto = capabilities.notch || (capabilities.dynamicIsland && !!capabilities.islandDisplay);
     const indicatorOptions = INDICATOR_OPTIONS.filter(option => {
+        if (option.id === 'auto') return offersAuto;
         if (option.id === 'menu-bar') return capabilities.tray;
         if (option.id === 'notch') return capabilities.notch;
         if (option.id === 'dynamic-island') return capabilities.dynamicIsland;
@@ -183,7 +192,7 @@ export const NotificationsPage = observer(function NotificationsPage({
                             aria-label={m.desktop_settings_extra_show_activity()}
                             size="sm"
                             items={indicatorOptions}
-                            selectedKey={effective}
+                            selectedKey={offersAuto && preferences.indicator === 'auto' ? 'auto' : effective}
                             onSelectionChange={(key: unknown) => {
                                 const choice = indicatorOptions.find(option => option.id === key);
                                 if (choice) preferences.setIndicator(choice.id);

@@ -75,7 +75,7 @@ export const HiddenFoldersButton = observer(function HiddenFoldersButton() {
             <Button
                 ref={triggerRef}
                 iconOnly
-                size="xs"
+                size="sm"
                 variant="filling"
                 color="secondary"
                 className={styles.trigger}
@@ -101,7 +101,7 @@ export const HiddenFoldersButton = observer(function HiddenFoldersButton() {
                 triggerRef={triggerRef}
                 isOpen={isOpen}
                 onOpenChange={setIsOpen}
-                placement="top start"
+                placement="top end"
                 spacing="xs"
                 width={LIST_WIDTH}
             >

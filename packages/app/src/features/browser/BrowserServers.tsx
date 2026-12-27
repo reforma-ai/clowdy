@@ -1,24 +1,30 @@
 import { Button } from '@clowdy/components/Button';
-import { GridList } from '@clowdy/components/List';
+import { GridList, GridListItem, RowActionButton, RowControls } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Settings } from '@clowdy/icons/14';
-import { cn } from '@clowdy/lib';
-import { useEffect, useRef, useState } from 'react';
+import { CodeBraces, Plus } from '@clowdy/icons/14';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useOptionalProjectState, useOptionalRootStore } from '../../stores/hooks';
 import { openInFiles } from '../files/openInFiles';
-import { CommandsEditTrigger } from '../servers/CommandsEditMenu';
+import { EDIT_LAUNCH_FILE_FAILURE } from '../servers/addServer';
+import { saveLaunchConfiguration } from '../servers/launchFile';
 import { ServerGridItem, type ServerHandlers } from '../servers/ServerRow';
-import { serverType } from '../servers/serverRows';
-import { SERVERS_STALE_NOTE } from '../servers/serversStore';
+import { whyNotOpenRemoteServer } from '../servers/serverActions';
+import { serverAddress, serverType } from '../servers/serverRows';
+import { SERVERS_STALE_NOTE, serversOf } from '../servers/serversStore';
 import { type ServersView, useServers } from '../servers/useServers';
 import { currentPlace, type Place, placePath } from '../sidePanel/currentPlace';
+import { BrowserFavicon } from './BrowserFavicon';
 import styles from './BrowserServers.module.css';
+import { type RecentPage, recentPageUrl } from './browserHistory';
 
+import type { ProjectId } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 import type { OpenMode } from '../servers/serverActions';
+import type { ServerRow } from '../servers/serversStore';
 
 /** The servers of the place the window works in (the open chat's folder or worktree), for a surface of the browser, and a way to open one of its launch files. Read it from inside an observer. */
 export interface BrowserServersView extends ServersView {
@@ -29,15 +35,19 @@ export interface BrowserServersView extends ServersView {
     folder: string;
 }
 
-export function useBrowserServers(): BrowserServersView {
+export type ServerTarget = { projectId: ProjectId; place: Place };
+
+export function useBrowserServers(target?: ServerTarget, enabled = true): BrowserServersView {
     const root = useOptionalRootStore();
+    const transport = usePlaceTransport();
     const project = useOptionalProjectState();
     const ui = project ? root?.projectUi(project.id) : root?.selectedProjectUi;
-    const place = project && ui ? currentPlace(project, ui) : undefined;
-    const view = useServers(project?.id, place);
+    const place = target?.place ?? (project && ui ? currentPlace(project, ui) : undefined);
+    const projectId = target?.projectId ?? project?.id;
+    const view = useServers(projectId, enabled ? place : undefined);
     const openFile = async (file: string) => {
-        if (!root || !project || !place) return;
-        if (!(await openInFiles(root, project.id, place, file)))
+        if (!root || !projectId || !place) return;
+        if (!(await openInFiles(root, projectId, place, file, target && { transport })))
             toast.error({ message: m.desktop_connections_couldn_t_open_v0({ v0: file }) });
     };
 
@@ -55,33 +65,130 @@ export function wrapped(note: string): ReactNode {
     return <span className={styles.wrapped}>{note}</span>;
 }
 
-/** The line that says what the tab is for, at the left edge of the column, with its own control at the right edge when it has one. */
-function Hint({ children, action }: { children: ReactNode; action?: ReactNode }) {
+interface RecentPagesProps {
+    pages: readonly RecentPage[];
+    open: (url: string) => void;
+}
+
+function shortcutUrl(value: string): URL | undefined {
+    const url = recentPageUrl(value);
+    // The launch file limits address length and treats environment placeholders as variables.
+    if (url && url.href.length <= 4096 && !/\$\{env:[A-Za-z_][A-Za-z0-9_]*\}/.test(url.href)) return url;
+}
+
+/** Pages opened in this Space, in recency order. */
+export function BrowserRecentPages({
+    pages,
+    open,
+    save,
+    saving,
+}: RecentPagesProps & { save?: (page: RecentPage, url: URL) => void; saving?: boolean }) {
+    if (!pages.length) return null;
+    const shown = pages.slice(0, 6);
+    const titles = new Map<string, number>();
+    for (const page of shown) titles.set(page.title, (titles.get(page.title) ?? 0) + 1);
+
     return (
-        <div className={styles.hint}>
-            <Text variant="sm" color="secondary" className={styles.hintText}>
-                {children}
+        <div className={styles.recent}>
+            <Text as="h2" variant="heading-5" className={styles.recentHeading}>
+                {m.desktop_connections_recently_opened()}
             </Text>
-            {action}
+            <GridList
+                aria-label={m.desktop_connections_recently_opened()}
+                className={styles.list}
+                size="sm"
+                keyboardNavigationBehavior={save ? 'tab' : undefined}
+            >
+                {shown.map(page => {
+                    const host = URL.parse(page.url)?.host;
+                    const savable = save && shortcutUrl(page.url);
+                    const address =
+                        page.title === host || (titles.get(page.title) ?? 0) > 1 ? serverAddress(page) : host;
+                    return (
+                        <GridListItem
+                            key={page.url}
+                            id={page.url}
+                            textValue={page.title}
+                            icon={<BrowserFavicon src={page.favicon} />}
+                            description={address === page.title ? undefined : address}
+                            stacked
+                            data-align="center"
+                            endAffix={
+                                savable && (
+                                    <RowControls>
+                                        <RowActionButton
+                                            size="xs"
+                                            icon={<Plus aria-hidden="true" />}
+                                            label={m.desktop_connections_save_shortcut_named({ title: page.title })}
+                                            tooltip={m.desktop_connections_add_shortcut()}
+                                            isDisabled={saving}
+                                            onPress={() => save?.(page, savable)}
+                                        />
+                                    </RowControls>
+                                )
+                            }
+                            onAction={() => open(page.url)}
+                        >
+                            {page.title}
+                        </GridListItem>
+                    );
+                })}
+            </GridList>
         </div>
     );
 }
 
 /**
- * What an empty browser tab shows in place of the blank page: a hint on what the tab is for, and under it the servers and links of the place the window works in, each with the control for its
- * state, in the middle of the page as one group. A command with no address is left out: Play on it shows a terminal, not a page, and Info and the Terminal tab are where it is run. A card drawn over the page (`data-browser-page-overlay` hides the native view under it, as the welcome does), so it is mounted only while the tab is empty. Playing a server waits until it answers
- * and then loads it in this tab (`mode` `navigate`), or in a new one when no tab is there to take it, as on the new tab page of a draft (`browser-new-tab`).
- * With no tab at all there is no native view to hide (`coversPage` false): the page area then counts as on show, so an agent that asks for the browser gets its tab
- * opened here instead of waiting for a page that only its own tab would bring.
+ * A new tab offers project shortcuts and recent pages. A command without an address belongs in Info
+ * and Terminal. With no native tab to cover, the page area remains available to an agent opening a tab.
  */
 export function BrowserServersCard({
     mode = 'navigate',
     coversPage = true,
+    preview,
+    recent,
 }: {
     mode?: OpenMode;
     coversPage?: boolean;
+    preview?: ServerTarget & { open: (url: string) => void };
+    recent?: RecentPagesProps;
 }) {
-    const { explanation, servers, actions, place, openFile, folder } = useBrowserServers();
+    const transport = usePlaceTransport();
+    const { explanation, servers, actions, openFile, folder } = useBrowserServers(preview);
+    const key = servers?.key;
+    const files = useMemo(
+        () => key && transport.fileSystem(key.projectId, key.folderId, key.workspaceId),
+        [key, transport]
+    );
+    const canEdit = !!servers?.settled && actions.canEdit !== false && !files?.capabilities?.readonly;
+    const [saving, setSaving] = useState(false);
+    const saveShortcut = async (page: RecentPage, url: URL) => {
+        if (!canEdit || !key || !files || saving) return;
+        setSaving(true);
+        try {
+            const checkout = key.workspaceId ? transport.fileSystem(key.projectId, key.folderId) : undefined;
+            // biome-ignore lint/suspicious/noControlCharactersInRegex: The launch file rejects these characters in names.
+            const title = page.title.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim() || url.host;
+            await saveLaunchConfiguration(files, checkout, {
+                title,
+                configuration: { url: url.href },
+                targetPath: '.clowdy/launch.json',
+                // This covers a plain link written by another save before the server list catches up.
+                alreadySaved: entry =>
+                    Object.keys(entry).length === 2 &&
+                    typeof entry.url === 'string' &&
+                    shortcutUrl(entry.url)?.href === url.href,
+            });
+            await serversOf(transport).refresh(key);
+        } catch {
+            toast.error({ message: m.desktop_connections_couldn_t_save_shortcut() });
+        } finally {
+            setSaving(false);
+        }
+    };
+    const rowActions = preview
+        ? { ...actions, whyNotOpen: (server: ServerRow['server']) => whyNotOpenRemoteServer(server, 'device') }
+        : actions;
     const [refusal, setRefusal] = useState<Refusal>();
     const mounted = useRef(true);
     const refused =
@@ -98,6 +205,11 @@ export function BrowserServersCard({
         };
     }, []);
 
+    const open = (row: ServerRow) => {
+        if (!preview) return actions.open(row.server, mode);
+        if (row.canOpen && row.server.url && rowActions.whyNotOpen(row.server) === undefined)
+            preview.open(row.server.url);
+    };
     const handlers: ServerHandlers = {
         start: row => {
             setRefusal(undefined);
@@ -115,16 +227,18 @@ export function BrowserServersCard({
                 // The row that started is a stale copy by now: the one that is running says where to go.
                 const started = servers?.rows.find(candidate => candidate.server.name === row.server.name);
 
-                if (started) await actions.open(started.server, mode);
+                if (started) await open(started);
             });
         },
         stop: row => void actions.stop(row.server),
-        open: row => void actions.open(row.server, mode),
+        open: row => void open(row),
         output: row => void actions.showOutput(row.server),
     };
 
     let body: ReactNode = null;
-    let hint: ReactNode = null;
+    let editAction: ReactNode = null;
+    let bare = false;
+    let shortcutUrls: Set<string> | undefined;
 
     if (explanation !== undefined) {
         body = (
@@ -143,7 +257,28 @@ export function BrowserServersCard({
         // What the tab can show is what opens in it: a command that names no address would answer a click with a terminal.
         const shown = rows.filter(row => serverType(row.server) !== 'command');
         // Nothing here to run or open: the project lists no entry, or only commands.
-        const bare = servers.isEmpty || (rows.length > 0 && shown.length === 0);
+        bare = shown.length === 0 && (servers.isEmpty || rows.length > 0);
+        shortcutUrls = new Set(
+            shown
+                .filter(row => row.server.status !== 'invalid')
+                .map(row => recentPageUrl(row.server.url ?? '')?.href)
+                .filter(url => url !== undefined)
+        );
+
+        const edit = canEdit && (
+            <Button
+                variant="filled"
+                color={bare ? 'contrast' : 'secondary'}
+                size="xs"
+                aria-label={m.desktop_connections_edit_shortcuts()}
+                className={styles.edit}
+                onPress={() => void actions.addServer(EDIT_LAUNCH_FILE_FAILURE, 'edit')}
+            >
+                <CodeBraces aria-hidden="true" />
+                {bare ? m.desktop_connections_edit_shortcuts() : m.desktop_conversation_edit()}
+            </Button>
+        );
+        if (!bare) editAction = edit;
 
         body = (
             <>
@@ -164,34 +299,35 @@ export function BrowserServersCard({
                     </div>
                 ))}
                 {shown.length > 0 && (
-                    <div className={styles.card}>
-                        <GridList
-                            aria-label={m.desktop_conversation_commands_and_links()}
-                            size="sm"
-                            keyboardNavigationBehavior="tab"
-                        >
-                            {shown.map(row => (
-                                <ServerGridItem
-                                    key={row.key}
-                                    row={row}
-                                    handlers={handlers}
-                                    actions={actions}
-                                    folder={folder}
-                                    caption={
-                                        refusal?.name === row.server.name && row.server.status === 'stopped'
-                                            ? refusal.message
-                                            : undefined
-                                    }
-                                />
-                            ))}
-                        </GridList>
-                    </div>
+                    <GridList
+                        aria-label={m.desktop_connections_browser_shortcuts()}
+                        className={styles.list}
+                        size="sm"
+                        keyboardNavigationBehavior="tab"
+                    >
+                        {shown.map(row => (
+                            <ServerGridItem
+                                key={row.key}
+                                row={row}
+                                handlers={handlers}
+                                actions={rowActions}
+                                folder={folder}
+                                showPreview={row.server.kind !== 'link' || row.server.status === 'invalid'}
+                                caption={
+                                    refusal?.name === row.server.name && row.server.status === 'stopped'
+                                        ? refusal.message
+                                        : undefined
+                                }
+                            />
+                        ))}
+                    </GridList>
                 )}
                 {bare && (
-                    <div className={cn(styles.card, styles.emptyCard)}>
+                    <div className={styles.empty}>
                         <Text variant="sm" color="secondary">
-                            {m.desktop_connections_add_a_server_to_run_or_a_link_to_open()}
+                            {m.desktop_connections_shortcuts_empty_hint()}
                         </Text>
+                        {edit}
                     </div>
                 )}
                 {servers.stale && (
@@ -206,43 +342,9 @@ export function BrowserServersCard({
                 )}
             </>
         );
-
-        // The button is there whenever there is a launch file to open or to configure: it opens the shared Edit menu.
-        const settings = actions.canEdit !== false && place && (
-            <CommandsEditTrigger place={place} servers={servers} actions={actions} isEmpty={servers.isEmpty}>
-                {isOpen => (
-                    <Button
-                        variant="filling"
-                        color="secondary"
-                        size="sm"
-                        iconOnly
-                        aria-label={
-                            servers.isEmpty
-                                ? m.desktop_workspace_add_a_command_or_link()
-                                : m.desktop_workspace_edit_commands_and_links()
-                        }
-                        tooltip={
-                            servers.isEmpty
-                                ? m.desktop_workspace_add_a_command_or_link()
-                                : m.desktop_workspace_edit_commands_and_links()
-                        }
-                        tooltipDisabled={isOpen}
-                    >
-                        <Settings />
-                    </Button>
-                )}
-            </CommandsEditTrigger>
-        );
-
-        hint =
-            rows.length > 0 || servers.isEmpty ? (
-                <Hint action={settings}>{m.desktop_connections_run_a_server_to_preview_your_app_or_enter_a_url()}</Hint>
-            ) : problems.length > 0 ? (
-                <Hint>{m.desktop_connections_fix_the_file_to_run_a_server_here_or_enter_a_url()}</Hint>
-            ) : (
-                <Hint>{m.desktop_connections_enter_a_url_to_preview_your_app()}</Hint>
-            );
     }
+
+    const recentPages = recent?.pages.filter(page => !shortcutUrls?.has(page.url)) ?? [];
 
     return (
         <section
@@ -250,10 +352,29 @@ export function BrowserServersCard({
             data-browser-page-overlay={coversPage || undefined}
             aria-label={m.desktop_connections_new_tab()}
         >
-            <div className={styles.body}>
-                {hint}
-                {body}
-            </div>
+            {(body || recentPages.length > 0) && (
+                <div className={styles.card} data-empty={(bare && recentPages.length === 0) || undefined}>
+                    {body && (
+                        <div className={styles.section}>
+                            <div className={styles.header} data-empty={bare || undefined}>
+                                <Text as="h2" variant="heading-5">
+                                    {m.desktop_connections_browser_shortcuts()}
+                                </Text>
+                                {editAction}
+                            </div>
+                            {body}
+                        </div>
+                    )}
+                    {recent && (
+                        <BrowserRecentPages
+                            pages={recentPages}
+                            open={recent.open}
+                            save={canEdit ? saveShortcut : undefined}
+                            saving={saving}
+                        />
+                    )}
+                </div>
+            )}
         </section>
     );
 }

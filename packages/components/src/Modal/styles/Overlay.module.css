@@ -139,3 +139,13 @@
     min-width: 0;
     width: 100%;
 }
+
+@layer components {
+    .overlay[data-modal-drawer] {
+        align-items: stretch !important;
+        justify-content: flex-end !important;
+        flex-direction: column;
+        padding: 0 !important;
+        overflow: clip !important;
+    }
+}

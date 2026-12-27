@@ -1362,12 +1362,20 @@ describe('UiStore', () => {
         ui.setGroupByWorktree(false);
         ui.setWorktreeOrder(['tree-b', 'tree-a']);
         ui.toggleWorktreeCollapsed('tree-a');
-        expect(store.forProject('p2')).toMatchObject({ groupByWorktree: true, worktreeOrder: [] });
+        ui.toggleDeviceCollapsed('enrolled:team:machine_build');
+        expect(store.forProject('p2')).toMatchObject({
+            groupByWorktree: true,
+            worktreeOrder: [],
+            collapsedDevices: [],
+        });
         expect(new UiStore(storage).forProject('p1')).toMatchObject({
             groupByWorktree: false,
             worktreeOrder: ['tree-b', 'tree-a'],
             collapsedWorktrees: ['tree-a'],
+            collapsedDevices: ['enrolled:team:machine_build'],
         });
+        ui.expandDevice('enrolled:team:machine_build');
+        expect(ui.collapsedDevices).toEqual([]);
     });
 
     it('keeps later concurrent creations first when their responses arrive out of order', () => {
@@ -2077,4 +2085,67 @@ it('migrates a legacy checkout device once and keeps web and unchosen UI state u
     web.show(legacy);
     expect(web.checkout?.daemonId).toBeNull();
     store.dispose();
+});
+
+describe('the window of a phone', () => {
+    const phone = (storage = memoryStorage()) => {
+        const ui = new UiStore(storage);
+        ui.setCompact(true);
+        return ui;
+    };
+
+    it('has only the tools a phone can use, and opens no other', () => {
+        const ui = phone();
+        const project = ui.forProject('p');
+
+        expect(['info', 'changes', 'tasks', 'files', 'docs'].every(tab => ui.hasPanelTab(tab as 'info'))).toBe(true);
+        for (const tab of ['terminal', 'browser', 'sideChats'] as const) {
+            expect(ui.hasPanelTab(tab)).toBe(false);
+            project.openSidePanelTab(tab);
+            expect(project.sidePanelOpen).toBe(false);
+        }
+
+        ui.setCompact(false);
+        expect(ui.hasPanelTab('terminal')).toBe(true);
+    });
+
+    it('starts on the chat and leaves the panel of a wide window as it was', () => {
+        const storage = memoryStorage();
+        const ui = new UiStore(storage);
+        const project = ui.forProject('p');
+        project.openSidePanelTab('terminal');
+
+        ui.setCompact(true);
+        expect(project.sidePanelOpen).toBe(false);
+        project.openSidePanelTab('changes');
+        expect(project.sidePanelCoversChat).toBe(true);
+
+        ui.setCompact(false);
+        expect(project.sidePanelOpen).toBe(true);
+        expect(project.sidePanelTab).toBe('terminal');
+    });
+
+    it('comes back to the chat from the list and from a tool when a chat is chosen', () => {
+        const ui = phone();
+        const project = ui.forProject('p');
+
+        ui.setChatListOpen(true);
+        project.openSidePanelTab('info');
+        expect(ui.chatListOpen).toBe(false);
+        project.showChat();
+        expect(project.sidePanelOpen).toBe(false);
+
+        ui.setChatListOpen(true);
+        project.openChat('c');
+        expect(ui.chatListOpen).toBe(false);
+    });
+
+    it('knows whether Settings was opened on a page', () => {
+        const ui = phone();
+
+        ui.openSettings();
+        expect(ui.settingsPageShown).toBe(false);
+        ui.openSettings('browser');
+        expect(ui.settingsPageShown).toBe(true);
+    });
 });

@@ -4,6 +4,7 @@ import {
     daemonFailureEnvelope,
     getBackendWorkspaceOperation,
     isBackendWorkspaceLiveOperation,
+    REMOTE_BROWSER_CONTROL_OPERATION,
     validateBackendWorkspaceJsonBody,
     WORKSPACE_INCOMPATIBLE_ERROR,
     workspaceCommandRevision,
@@ -18,6 +19,7 @@ import {
     validateTunnelContext,
 } from './authorization';
 import {
+    BROWSER_WINDOW,
     CHUNK,
     Credit,
     type CreditedStream,
@@ -30,9 +32,11 @@ import {
     REQUEST_HEADERS,
     RESPONSE_HEADERS,
     readCapped,
+    requestWindow,
 } from './wire';
 
 import type { BackendMachines } from '../machines';
+import type { LiveRequestAuthority } from './executionGrants';
 
 const MAX_TUNNEL_REQUESTS = 512;
 const DEADLINE_MARGIN_MS = 2000;
@@ -43,14 +47,19 @@ const NO_BODY = new Set([204, 205, 304]);
 interface PendingRequest {
     policy: BackendMachines;
     token: string;
+    credentialId: string | null;
     userId: string;
     ownerUserId: string;
+    owner: boolean;
+    clientIdentity: string;
+    opaqueClientId: string;
     machineId: string;
     epochs: string;
     peer: TunnelPeer;
     upload: Credit;
     download: CreditedStream;
     stream: boolean;
+    window: number;
     expiresAt: number;
     started: boolean;
     hasBody?: boolean;
@@ -83,7 +92,13 @@ export class TunnelRequestProxy {
         websocket: boolean,
         policy: BackendMachines
     ): Promise<Response> {
-        const { access, epochs } = await authorizeTunnelWorkspace(this.host.store, policy, token, machineId);
+        const { access, epochs, desktopClient, clientIdentity, credentialId } = await authorizeTunnelWorkspace(
+            this.host.store,
+            policy,
+            token,
+            machineId
+        );
+        const opaqueClientId = this.host.opaqueClientId(machineId, access.userId, clientIdentity);
         const peer = this.host.getPeer(machineId);
         if (!peer?.data.ready) throw new BackendError('conflict', 'The machine is offline');
 
@@ -97,7 +112,11 @@ export class TunnelRequestProxy {
             : classifyBackendWorkspaceHttpRoute(request.method, target);
         if (!route || !isBackendWorkspaceLiveOperation(route.operation))
             throw new BackendError('invalid', 'This daemon request is not supported');
-        if (!peer.data.operations?.includes(route.operation)) {
+        if (
+            !peer.data.operations?.includes(route.operation) ||
+            ((route.operation === 'hosted-browser-target' || route.operation === REMOTE_BROWSER_CONTROL_OPERATION) &&
+                (peer.data.executionGrantVersion ?? 0) < 1)
+        ) {
             if (route.operation === 'health')
                 return Response.json(
                     { error: WORKSPACE_INCOMPATIBLE_ERROR },
@@ -108,6 +127,8 @@ export class TunnelRequestProxy {
         const spec = getBackendWorkspaceOperation(route.operation);
         if (spec.ownerOnly && access.access !== 'owner')
             throw new BackendError('forbidden', 'Only the machine owner can access this endpoint');
+        if (spec.desktopOnly && !desktopClient)
+            throw new BackendError('forbidden', 'Only an approved desktop client can access this endpoint');
 
         const kind = spec.body;
         const hasBody = kind !== 'none';
@@ -138,23 +159,30 @@ export class TunnelRequestProxy {
             throw new BackendError('conflict', 'Too many tunnel requests');
 
         const requestId = crypto.randomUUID();
+        const window = requestWindow(route.operation);
         const bodyAbort = new AbortController();
         const onAbort = () => this.cancel(requestId);
         const response = new Promise<Response>((resolve, reject) => {
             const pending: PendingRequest = {
                 policy,
                 token,
+                credentialId,
                 userId: access.userId,
                 ownerUserId: access.ownerUserId,
+                owner: access.access === 'owner',
+                clientIdentity,
+                opaqueClientId,
                 machineId,
                 epochs,
                 peer,
-                upload: new Credit(),
+                upload: new Credit(window),
                 download: creditedStream(
                     bytes => this.host.send(peer, { type: 'credit', id: requestId, bytes }),
-                    () => this.cancel(requestId)
+                    () => this.cancel(requestId),
+                    window
                 ),
                 stream: isStream,
+                window,
                 expiresAt: isStream ? Date.now() + MAX_STREAM_LIFETIME_MS : Number.POSITIVE_INFINITY,
                 started: false,
                 lastValidatedAt: 0,
@@ -313,6 +341,7 @@ export class TunnelRequestProxy {
                             userId: access.userId,
                             owner: access.access === 'owner',
                             spaceIds,
+                            ...((peer.data.executionGrantVersion ?? 0) >= 1 && { clientId: opaqueClientId }),
                         },
                     })
                 )
@@ -405,6 +434,38 @@ export class TunnelRequestProxy {
                     })
                 );
         } else throw new Error();
+    }
+
+    /** Returns the verified backend-private authority for an active request on `peer`, or `undefined`. */
+    getLiveRequestAuthority(peer: TunnelPeer, requestId: string): LiveRequestAuthority | undefined {
+        const p = this.requests.get(requestId);
+        if (!p || p.peer !== peer) return undefined;
+        return {
+            policy: p.policy,
+            token: p.token,
+            credentialId: p.credentialId,
+            userId: p.userId,
+            ownerUserId: p.ownerUserId,
+            owner: p.owner,
+            clientIdentity: p.clientIdentity,
+            opaqueClientId: p.opaqueClientId,
+            machineId: p.machineId,
+            epochs: p.epochs,
+            peer: p.peer,
+        };
+    }
+
+    /** True while `requestId` is still an active pending request on `peer`. */
+    isRequestLive(peer: TunnelPeer, requestId: string): boolean {
+        const p = this.requests.get(requestId);
+        return !!p && p.peer === peer;
+    }
+
+    /** Requests on `peer` that carry a browser. */
+    openBrowsers(peer: TunnelPeer): number {
+        let count = 0;
+        for (const p of this.requests.values()) if (p.peer === peer && p.window === BROWSER_WINDOW) count++;
+        return count;
     }
 
     /** Clears cached context validation timestamps so the next chunk or control frame re-validates immediately. */

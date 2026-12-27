@@ -2,12 +2,12 @@ import path from 'node:path';
 import * as m from '@clowdy/i18n/messages';
 import { app, Menu, nativeImage, nativeTheme, Tray } from 'electron';
 
+import { IslandIcons } from './islandIcons';
 import {
     type ActivityIndicatorItem,
     encodePng,
     nativeActivityLabel,
     renderActivityBadge,
-    rowStatus,
     topIslandIndicators,
 } from './nativeActivityBadge';
 import { NATIVE_ACTIVITY_ICON } from './nativeActivityIcon';
@@ -67,6 +67,8 @@ export interface NotchWingController {
 
 export interface NotchActivityAddon {
     hasNotch: () => boolean;
+    /** A display is on whose camera sits in Apple's own Dynamic Island. */
+    hasIsland?: () => boolean;
     create: (callbacks: {
         onClick: (anchor: { x: number; y: number; width: number; height: number }) => void;
         onRightClick: (anchor: { x: number; y: number; width: number; height: number }) => void;
@@ -82,7 +84,7 @@ export interface LiveActivityUpdatePayload {
     attention: number;
     drafts: number;
     headline: string;
-    entriesJson: string;
+    groupsJson: string;
 }
 
 export interface LiveActivityNotifyPayload {
@@ -92,14 +94,9 @@ export interface LiveActivityNotifyPayload {
     projectName?: string;
     projectHue: number;
     projectPersonal: boolean;
+    projectIconPath?: string;
     projectId: string;
     chatId: string;
-    working: number;
-    unread: number;
-    attention: number;
-    drafts: number;
-    headline: string;
-    entriesJson: string;
 }
 
 export interface LiveActivityAddon {
@@ -154,68 +151,6 @@ function loadLiveActivity(): LiveActivityAddon | undefined {
     }
 }
 
-const ENTRY_RANK = { attention: 0, inside: 1, unread: 2, working: 3, idle: 4 } as const;
-
-function liveActivityEntriesJson(groups: NativeActivitySnapshot['groups']): string {
-    const flattened = groups.flatMap(group =>
-        group.entries.flatMap(entry => {
-            const status = rowStatus(entry);
-            if (!status) return [];
-            return [
-                {
-                    id: entry.id,
-                    projectId: entry.target.projectId,
-                    chatId: entry.target.chatId,
-                    title: entry.title,
-                    kind: entry.kind ?? 'chat',
-                    engine: entry.engine ?? '',
-                    depth: entry.depth,
-                    project: group.name,
-                    projectHue: group.icon?.hue ?? -1,
-                    projectPersonal: group.icon?.personal ?? false,
-                    status,
-                    draft: false,
-                    rank: ENTRY_RANK[status],
-                },
-            ];
-        })
-    );
-    flattened.sort((a, b) => a.rank - b.rank);
-    return JSON.stringify(
-        flattened
-            .slice(0, 4)
-            .map(
-                ({
-                    id,
-                    projectId,
-                    chatId,
-                    title,
-                    kind,
-                    engine,
-                    depth,
-                    project,
-                    projectHue,
-                    projectPersonal,
-                    status,
-                    draft,
-                }) => ({
-                    id,
-                    projectId,
-                    chatId,
-                    title,
-                    kind,
-                    engine,
-                    depth,
-                    project,
-                    projectHue,
-                    projectPersonal,
-                    status,
-                    draft,
-                })
-            )
-    );
-}
-
 /** The window retains its renderer while hidden; it remains the sole owner of unread and draft state. */
 export class NativeActivity {
     #tray: Tray | undefined;
@@ -225,6 +160,8 @@ export class NativeActivity {
     #liveAddonLoaded = false;
     #liveAddonCache: LiveActivityAddon | undefined;
     #islandActive = false;
+    #announced: string | undefined;
+    readonly #islandIcons = new IslandIcons(() => path.join(app.getPath('userData'), 'island-icons'));
     #contextMenu: Menu | undefined;
     #snapshot: NativeActivitySnapshot | undefined;
     /** What the tray image shows, so an unchanged badge is not redrawn. */
@@ -255,7 +192,20 @@ export class NativeActivity {
             tray: true,
             notch: this.#hasNotch(),
             dynamicIsland: this.#hasDynamicIsland(),
+            islandDisplay: this.#hasIslandDisplay(),
         };
+    }
+
+    /** The lid opened or a display came or went, so the automatic placement may change while nothing native is shown. */
+    displaysChanged(): void {
+        if (JSON.stringify(this.capabilities()) !== this.#announced) this.#announce();
+    }
+
+    #announce(): void {
+        const capabilities = this.capabilities();
+        this.#announced = JSON.stringify(capabilities);
+        this.actions.onCapabilitiesChange?.(capabilities);
+        if (this.#snapshot) this.update(this.#snapshot);
     }
 
     notify(notification: NativeActivityNotification): boolean {
@@ -273,12 +223,7 @@ export class NativeActivity {
                 }
             }
             if (islandAvailable && liveAddon?.notify) {
-                const headline =
-                    snapshot.status === 'ready'
-                        ? nativeActivityLabel(snapshot.counts)
-                        : snapshot.status === 'loading'
-                          ? m.main_clowdy_loading_activity()
-                          : m.main_clowdy_activity_unavailable();
+                const projectIconPath = this.#islandIcons.pathOf(notification.projectIconDataUrl);
                 try {
                     return liveAddon.notify({
                         kind: notification.kind ?? 'completion',
@@ -287,14 +232,9 @@ export class NativeActivity {
                         ...(notification.projectName && { projectName: notification.projectName }),
                         projectHue: notification.projectIcon?.hue ?? -1,
                         projectPersonal: notification.projectIcon?.personal ?? false,
+                        ...(projectIconPath && { projectIconPath }),
                         projectId: notification.projectId,
                         chatId: notification.chatId,
-                        working: snapshot.counts.working,
-                        unread: snapshot.counts.unread,
-                        attention: snapshot.counts.attention,
-                        drafts: snapshot.counts.drafts,
-                        headline,
-                        entriesJson: liveActivityEntriesJson(snapshot.groups),
                     });
                 } catch (error) {
                     console.warn('Could not notify macOS Live Activity:', error);
@@ -379,7 +319,7 @@ export class NativeActivity {
                     attention: snapshot.counts.attention,
                     drafts: snapshot.counts.drafts,
                     headline,
-                    entriesJson: liveActivityEntriesJson(snapshot.groups),
+                    groupsJson: this.#islandGroupsJson(snapshot.island),
                 });
             } catch (error) {
                 console.warn('Could not update macOS Live Activity:', error);
@@ -420,6 +360,12 @@ export class NativeActivity {
             this.#disposeNotch();
         }
 
+        // The automatic place goes to the app header instead, which the renderer is about to say.
+        if (wantsNotch && snapshot.automatic) {
+            this.#disposeTray();
+            return;
+        }
+
         const tray = this.#tray ?? this.#createTray();
         this.#drawTray();
         tray.setToolTip(
@@ -437,6 +383,23 @@ export class NativeActivity {
             this.#notchAddonCache = this.loadNotchAddon();
         }
         return this.#notchAddonCache;
+    }
+
+    #islandGroupsJson(groups: NativeActivitySnapshot['island'] = []): string {
+        return JSON.stringify(
+            groups.map(({ iconDataUrl, ...group }) => {
+                const iconPath = this.#islandIcons.pathOf(iconDataUrl);
+                return iconPath ? { ...group, iconPath } : group;
+            })
+        );
+    }
+
+    #hasIslandDisplay(): boolean {
+        try {
+            return this.#resolveNotchAddon()?.hasIsland?.() ?? false;
+        } catch {
+            return false;
+        }
     }
 
     #hasNotch(): boolean {
@@ -460,10 +423,7 @@ export class NativeActivity {
         const liveAddon = this.#resolveLiveActivityAddon();
         if (!liveAddon?.watchAvailability) return;
         try {
-            this.#stopLiveAvailabilityWatch = liveAddon.watchAvailability(() => {
-                this.actions.onCapabilitiesChange?.(this.capabilities());
-                if (this.#snapshot) this.update(this.#snapshot);
-            });
+            this.#stopLiveAvailabilityWatch = liveAddon.watchAvailability(() => this.#announce());
         } catch {
             // Ignore watcher errors on unsupported runtimes.
         }
@@ -512,10 +472,7 @@ export class NativeActivity {
                         this.actions.open(target);
                     }
                 },
-                onAvailabilityChange: () => {
-                    this.actions.onCapabilitiesChange?.(this.capabilities());
-                    if (this.#snapshot) this.update(this.#snapshot);
-                },
+                onAvailabilityChange: () => this.#announce(),
             });
         } catch (error) {
             console.warn('Could not initialize notch activity wing:', error);
@@ -586,6 +543,7 @@ export class NativeActivity {
             status: 'unavailable',
             counts: { working: 0, unread: 0, attention: 0, drafts: 0 },
             groups: [],
+            ...(this.#snapshot.island && { island: [] }),
         });
     }
 

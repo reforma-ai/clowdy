@@ -90,6 +90,8 @@ typedef NS_ENUM(NSInteger, ClowdyNotificationKind) {
 @property(nonatomic) CGFloat compactHeight;
 @property(nonatomic) CGFloat notchInsetLeft;
 @property(nonatomic) CGFloat notchInsetRight;
+@property(nonatomic) NSRect islandRect;
+@property(nonatomic) NSRect trackedIslandRect;
 @end
 
 @interface ClowdyNotchController : NSObject
@@ -123,17 +125,34 @@ typedef NS_ENUM(NSInteger, ClowdyNotificationKind) {
 - (void)setHoverState:(BOOL)hovered;
 @end
 
-static NSScreen *findNotchedScreen(void) {
+typedef NS_ENUM(NSInteger, ClowdyCutout) { ClowdyCutoutNone, ClowdyCutoutNotch, ClowdyCutoutIsland };
+
+/// What the camera leaves out of the top edge. AppKit has no flag for a display with Apple's own Dynamic Island, so the
+/// shape tells: a notch is about 185 x 32 pt, the island's camera pill about 59 x 40 pt (measured on Mac17,13).
+static ClowdyCutout cutoutOfScreen(NSScreen *screen) {
     if (@available(macOS 12.0, *)) {
-        for (NSScreen *screen in NSScreen.screens) {
-            if (screen.safeAreaInsets.top > 0 && screen.auxiliaryTopLeftArea.size.width > 0 &&
-                screen.auxiliaryTopRightArea.size.width > 0 &&
-                NSMinX(screen.auxiliaryTopRightArea) > NSMaxX(screen.auxiliaryTopLeftArea)) {
-                return screen;
-            }
+        CGFloat height = screen.safeAreaInsets.top;
+        if (height <= 0 || screen.auxiliaryTopLeftArea.size.width <= 0 ||
+            screen.auxiliaryTopRightArea.size.width <= 0) {
+            return ClowdyCutoutNone;
         }
+        CGFloat width = NSMinX(screen.auxiliaryTopRightArea) - NSMaxX(screen.auxiliaryTopLeftArea);
+        if (width <= 0) return ClowdyCutoutNone;
+        return width < height * 3.0 ? ClowdyCutoutIsland : ClowdyCutoutNotch;
+    }
+    return ClowdyCutoutNone;
+}
+
+static NSScreen *findScreenWithCutout(ClowdyCutout cutout) {
+    for (NSScreen *screen in NSScreen.screens) {
+        if (cutoutOfScreen(screen) == cutout) return screen;
     }
     return nil;
+}
+
+/// The system draws its island over any window, so a display that has one never gets our wing.
+static NSScreen *findNotchedScreen(void) {
+    return findScreenWithCutout(ClowdyCutoutNotch);
 }
 
 static NSColor *colorForIndicator(ClowdyIndicatorKind kind) {
@@ -376,9 +395,11 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
     for (NSTrackingArea *area in [self.trackingAreas copy]) {
         [self removeTrackingArea:area];
     }
+    NSRect trackRect = NSIsEmptyRect(self.islandRect) ? self.bounds : self.islandRect;
+    self.trackedIslandRect = trackRect;
     NSTrackingArea *tracking = [[NSTrackingArea alloc]
-        initWithRect:NSZeroRect
-             options:(NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect)
+        initWithRect:trackRect
+             options:(NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways)
                owner:self
             userInfo:nil];
     [self addTrackingArea:tracking];
@@ -471,8 +492,10 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
 }
 - (NSView *)hitTest:(NSPoint)point {
     NSPoint local = [self convertPoint:point fromView:self.superview];
-    if (!NSPointInRect(local, self.bounds)) return nil;
-    return [[self islandPathForSize:self.bounds.size] containsPoint:local] ? self : nil;
+    NSRect island = NSIsEmptyRect(self.islandRect) ? self.bounds : self.islandRect;
+    if (!NSPointInRect(local, island)) return nil;
+    NSPoint inIsland = NSMakePoint(local.x - island.origin.x, local.y - island.origin.y);
+    return [[self islandPathForSize:island.size] containsPoint:inIsland] ? self : nil;
 }
 - (void)mouseDown:(NSEvent *)event {
     ClowdyNotchController *controller = self.controller;
@@ -484,15 +507,25 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
     if (controller) [controller handleMouseClick:YES];
 }
 - (void)drawRect:(NSRect)dirtyRect {
-    NSRect bounds = self.bounds;
-    CGFloat w = bounds.size.width;
-    CGFloat h = bounds.size.height;
+    NSRect island = NSIsEmptyRect(self.islandRect) ? self.bounds : self.islandRect;
+    [NSGraphicsContext saveGraphicsState];
+    if (island.origin.x != 0.0 || island.origin.y != 0.0) {
+        NSAffineTransform *tx = [NSAffineTransform transform];
+        [tx translateXBy:island.origin.x yBy:island.origin.y];
+        [tx concat];
+    }
+    [self drawIslandInSize:island.size];
+    [NSGraphicsContext restoreGraphicsState];
+}
+- (void)drawIslandInSize:(NSSize)size {
+    CGFloat w = size.width;
+    CGFloat h = size.height;
     CGFloat topH = self.compactHeight > 0.0 ? self.compactHeight : h;
     CGFloat earW = MIN(notchEarWidth(topH), w / 3.0);
     CGFloat xl = earW;
     CGFloat xr = w - earW;
 
-    NSBezierPath *bg = [self islandPathForSize:bounds.size];
+    NSBezierPath *bg = [self islandPathForSize:size];
     [[NSColor blackColor] setFill];
     [bg fill];
 
@@ -744,6 +777,7 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
         self.hovered = NO;
         self.activeNotification = nil;
         self.wingView.notification = nil;
+        self.wingView.islandRect = NSZeroRect;
         self.expandProgress = 0.0;
         self.wingView.expandProgress = 0.0;
         [self.panel orderOut:nil];
@@ -773,8 +807,9 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
         }
 
         CGFloat t = self.expandProgress;
-        NSRect frame = baseFrame;
-        if (showingNotification && t > 0.0) {
+        NSRect panelFrame = baseFrame;
+        NSRect islandScreenFrame = baseFrame;
+        if (showingNotification) {
             CGFloat expandedW = MAX(notchWidth + 2.0 * (earW + kExpandedSideExtend), kExpandedMinWidth);
             expandedW = MIN(expandedW, screen.frame.size.width - 16.0);
             CGFloat notchMidX = (notchMinX + notchMaxX) / 2.0;
@@ -782,23 +817,39 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
             CGFloat minScreenX = NSMinX(screen.frame) + 8.0;
             CGFloat maxScreenX = NSMaxX(screen.frame) - expandedW - 8.0;
             expandedX = MAX(minScreenX, MIN(maxScreenX, expandedX));
-            CGFloat expandedH = notchHeight + kExpandedExtraHeight;
+            CGFloat expandedH = ceil(notchHeight + kExpandedExtraHeight);
             NSRect expandedFrame = NSMakeRect(expandedX, screenMaxY - expandedH, expandedW, expandedH);
-            frame = NSMakeRect(baseFrame.origin.x + (expandedFrame.origin.x - baseFrame.origin.x) * t,
-                               baseFrame.origin.y + (expandedFrame.origin.y - baseFrame.origin.y) * t,
-                               baseFrame.size.width + (expandedFrame.size.width - baseFrame.size.width) * t,
-                               baseFrame.size.height + (expandedFrame.size.height - baseFrame.size.height) * t);
+            // Keep the panel stationary at the union expanded bounds while animating so AppKit never resizes or shifts
+            // the window vertically and leaves a 1px seam above `y = 0`.
+            CGFloat minX = MIN(baseFrame.origin.x, expandedFrame.origin.x);
+            CGFloat maxX = MAX(NSMaxX(baseFrame), NSMaxX(expandedFrame));
+            panelFrame = NSMakeRect(minX, expandedFrame.origin.y, maxX - minX, expandedFrame.size.height);
+            if (t > 0.0) {
+                CGFloat currentH = notchHeight + (expandedH - notchHeight) * t;
+                CGFloat currentX = baseFrame.origin.x + (expandedFrame.origin.x - baseFrame.origin.x) * t;
+                CGFloat currentW = baseFrame.size.width + (expandedFrame.size.width - baseFrame.size.width) * t;
+                islandScreenFrame = NSMakeRect(currentX, screenMaxY - currentH, currentW, currentH);
+            }
         }
 
-        self.wingView.notchInsetLeft = notchMinX - frame.origin.x;
-        self.wingView.notchInsetRight = NSMaxX(frame) - notchMaxX > 0.0 ? (notchMaxX - frame.origin.x) : frame.size.width;
+        NSRect islandRect = NSMakeRect(islandScreenFrame.origin.x - panelFrame.origin.x,
+                                       0.0,
+                                       islandScreenFrame.size.width,
+                                       islandScreenFrame.size.height);
+        self.wingView.islandRect = islandRect;
+        self.wingView.notchInsetLeft = notchMinX - islandScreenFrame.origin.x;
+        self.wingView.notchInsetRight =
+            NSMaxX(islandScreenFrame) - notchMaxX > 0.0 ? (notchMaxX - islandScreenFrame.origin.x) : islandScreenFrame.size.width;
         self.wingView.expandProgress = t;
 
-        if (!NSEqualRects(self.panel.frame, frame)) {
-            [self.panel setFrame:frame display:YES];
-            self.wingView.frame = NSMakeRect(0, 0, frame.size.width, frame.size.height);
+        if (!NSEqualRects(self.panel.frame, panelFrame)) {
+            [self.panel setFrame:panelFrame display:YES];
+        } else {
+            if (!NSEqualRects(self.wingView.trackedIslandRect, islandRect)) {
+                [self.wingView updateTrackingAreas];
+            }
+            [self.wingView setNeedsDisplay:YES];
         }
-        [self.wingView setNeedsDisplay:YES];
         [self.panel orderFrontRegardless];
     }
 }
@@ -1183,6 +1234,12 @@ static napi_value hasNotch(napi_env env, napi_callback_info info) {
     return result;
 }
 
+static napi_value hasIsland(napi_env env, napi_callback_info info) {
+    napi_value result;
+    napi_get_boolean(env, findScreenWithCutout(ClowdyCutoutIsland) != nil, &result);
+    return result;
+}
+
 static napi_ref optionalCallbackRef(napi_env env, napi_value obj, const char *name) {
     napi_value fn;
     napi_valuetype type;
@@ -1235,10 +1292,12 @@ static napi_value createWing(napi_env env, napi_callback_info info) {
 }
 
 NAPI_MODULE_INIT() {
-    napi_value hasFn, createFn;
+    napi_value hasFn, hasIslandFn, createFn;
     napi_create_function(env, "hasNotch", NAPI_AUTO_LENGTH, hasNotch, nullptr, &hasFn);
+    napi_create_function(env, "hasIsland", NAPI_AUTO_LENGTH, hasIsland, nullptr, &hasIslandFn);
     napi_create_function(env, "create", NAPI_AUTO_LENGTH, createWing, nullptr, &createFn);
     napi_set_named_property(env, exports, "hasNotch", hasFn);
+    napi_set_named_property(env, exports, "hasIsland", hasIslandFn);
     napi_set_named_property(env, exports, "create", createFn);
     return exports;
 }

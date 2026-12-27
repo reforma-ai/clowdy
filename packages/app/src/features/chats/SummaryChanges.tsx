@@ -4,6 +4,7 @@ import { useProjectState } from '../../stores';
 import { SourceControl } from '../changes/SourceControl';
 import { useFolderGit } from '../openWith';
 import styles from './SummaryChanges.module.css';
+import { SummaryGroup } from './SummaryRow';
 import { useCloseSummary } from './summaryContext';
 import { type SummaryWords, stateNote } from './summaryNotes';
 
@@ -37,6 +38,12 @@ export function SummaryChanges({ git, chatId, pickerKey }: { git: SummaryGit; ch
             fallback={note && <div className={styles.note}>{note}</div>}
             pickerKey={pickerKey}
             onPullRequestOpen={close}
+            groupRole={false}
+            renderGroup={content => (
+                <SummaryGroup title={m.desktop_workspace_source_control()} collapseId="changes">
+                    {content}
+                </SummaryGroup>
+            )}
         />
     );
 }

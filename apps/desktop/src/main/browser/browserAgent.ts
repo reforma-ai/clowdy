@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { BrowserSnapshot, observeBrowserPage } from '@clowdy/lib/browserObservation';
 import { BROWSER_ERROR, browserCallTitleSchema } from '@clowdy/protocol';
 import { ClipboardItem, clipboard } from 'electron';
 
@@ -11,7 +12,6 @@ import { INPUT_ACK_TIMEOUT_MS, inputAcknowledgement, keyEvent } from './browserI
 import { navigateBrowser } from './browserNavigation';
 import { captureBrowserScreenshot } from './browserScreenshot';
 import { SELECT_TEXT_FUNCTION } from './browserSelectText';
-import { BrowserSnapshot } from './browserSnapshot';
 
 import type { BrowserActionRequest, BrowserContext, BrowserResult } from '@clowdy/protocol';
 import type { WebContents } from 'electron';
@@ -188,6 +188,12 @@ export class BrowserAgent {
 
     viewForLease(id: string): BrowserViews | undefined {
         return this.#leases.get(id)?.view;
+    }
+
+    /** Whether this chat opened or attached the tab before, so it may name it again. */
+    ownsTab(chat: string, space: string, tab: string, view: BrowserViews): boolean {
+        const saved = this.#savedTab(chat, tab);
+        return saved?.view === view && saved.space === space;
     }
 
     /** Update or clear the title for an existing lease; ended and unknown leases are ignored. */
@@ -584,22 +590,27 @@ export class BrowserAgent {
     execute(
         request: BrowserActionRequest & { action: { type: 'context' } },
         view: BrowserViews,
-        activate?: boolean
+        activate?: boolean,
+        admitted?: () => boolean
     ): Promise<BrowserContext>;
     execute(
         request: BrowserActionRequest & { action: Exclude<BrowserActionRequest['action'], { type: 'context' }> },
         view: BrowserViews,
-        activate?: boolean
+        activate?: boolean,
+        admitted?: () => boolean
     ): Promise<BrowserResult>;
     execute(
         request: BrowserActionRequest,
         view: BrowserViews,
-        activate?: boolean
+        activate?: boolean,
+        admitted?: () => boolean
     ): Promise<BrowserResult | BrowserContext>;
     async execute(
         request: BrowserActionRequest,
         view: BrowserViews,
-        activate = true
+        activate = true,
+        /** Whether a new lease may still have its tab. A refused one leaves the chat no claim on it. */
+        admitted: () => boolean = () => true
     ): Promise<BrowserResult | BrowserContext> {
         let lease = this.#leases.get(request.leaseId);
         if (lease) {
@@ -770,7 +781,7 @@ export class BrowserAgent {
                         text: 'Action was not run. Answer the browser dialog and retry.',
                     });
             }
-            const work = this.#execute(request, view, activate);
+            const work = this.#execute(request, view, activate, admitted);
             if (!current) {
                 current = this.#leases.get(request.leaseId);
                 current?.interrupts.add(stopped);
@@ -831,7 +842,12 @@ export class BrowserAgent {
             text: lines.join('\n'),
         };
     }
-    async #execute(request: BrowserActionRequest, view: BrowserViews, activate = true): Promise<BrowserResult> {
+    async #execute(
+        request: BrowserActionRequest,
+        view: BrowserViews,
+        activate: boolean,
+        admitted: () => boolean
+    ): Promise<BrowserResult> {
         let lease = this.#leases.get(request.leaseId);
         const createdLease = !lease;
         let completedHandoff = false;
@@ -1022,6 +1038,7 @@ export class BrowserAgent {
             if (request.action.type === 'open' && !this.#canAct(lease)) await this.#waitForSurface(lease, epoch, 3000);
             this.#check(lease, epoch);
             if (pendingTabOwner) {
+                if (!admitted()) throw new Error(BROWSER_ERROR.tabHidden);
                 const previousOwner = this.#otherOwnerToRelease(lease.chat, lease.view, lease.tab, lease.id);
                 if (previousOwner) this.#forgetTab(previousOwner.chat, lease.tab);
                 const saved = this.#savedTab(lease.chat, lease.tab);
@@ -1104,21 +1121,17 @@ export class BrowserAgent {
                     break;
                 }
                 case 'observe': {
-                    const text = await lease.snapshot.observe(
-                        (method, params, session) => contents.debugger.sendCommand(method, params, session),
-                        contents.getTitle(),
-                        contents.getURL(),
-                        action.mode,
-                        action.full
+                    return await observeBrowserPage(
+                        lease.snapshot,
+                        {
+                            send: (method, params, session) => contents.debugger.sendCommand(method, params, session),
+                            getTitle: () => contents.getTitle(),
+                            getURL: () => contents.getURL(),
+                            getUserAt: () => lease.userAt,
+                        },
+                        action,
+                        () => this.#check(lease, epoch)
                     );
-                    this.#check(lease, epoch);
-                    return {
-                        url: contents.getURL(),
-                        title: contents.getTitle(),
-                        generation: lease.snapshot.generation,
-                        text,
-                        ...(lease.userAt && { userActiveMs: Date.now() - lease.userAt }),
-                    };
                 }
                 case 'find': {
                     const text = lease.snapshot.find(action);

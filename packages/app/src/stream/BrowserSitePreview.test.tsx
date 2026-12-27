@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../daemon/fixtureTransport';
+import { onHostedBrowserLink } from '../features/browser/hostedBrowserLinks';
 import { RootStore, RootStoreProvider } from '../stores';
 import { BrowserSitePreview } from './BrowserSitePreview';
 
@@ -69,6 +70,23 @@ describe('the card of a site the agent opened', () => {
         expect(store.ui.forProject(store.selectedProjectId!).sidePanelTab).toBe('browser');
     });
 
+    it('opens the site on the device the panel shows, never in the local tabs behind it', async () => {
+        const projectId = store.selectedProjectId!;
+        const binding = store.panelPlaceBinding(projectId)!;
+        vi.spyOn(store, 'panelPlaceBinding').mockReturnValue(
+            Object.assign(Object.create(binding), { isLocal: false, daemonId: 'enrolled:c:a' })
+        );
+        const opened = vi.fn();
+        const stop = onHostedBrowserLink(
+            { uiProjectId: projectId, daemonId: 'enrolled:c:a', nativeProjectId: binding.project.id },
+            opened
+        );
+        await click(byLabel('Open in Browser')[0]!);
+        stop();
+        expect(opened).toHaveBeenCalledExactlyOnceWith('https://example.com/docs');
+        expect(command).not.toHaveBeenCalled();
+    });
+
     it('shows the very tab the agent opened the site in while the browser still has it, and opens the address once it is gone', async () => {
         const render = () =>
             act(() =>
@@ -107,4 +125,20 @@ describe('the card of a site the agent opened', () => {
         await click(byLabel('Open in system browser')[0]!);
         expect(open).toHaveBeenCalledOnce();
     });
+});
+
+it('refuses an explicit hosted card without target capability instead of opening another browser', async () => {
+    act(() =>
+        tree.render(
+            <RootStoreProvider value={store}>
+                <BrowserSitePreview url="https://example.com" runId="run" tabId="hosted-tab" browserHost="hosted" />
+            </RootStoreProvider>
+        )
+    );
+    await act(async () => {
+        buttons().forEach(button => button.click());
+    });
+    expect(command).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+    expect(buttons().every(button => button.disabled)).toBe(true);
 });

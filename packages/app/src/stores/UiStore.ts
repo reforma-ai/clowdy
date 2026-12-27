@@ -1,3 +1,4 @@
+import { isCompactScreen } from '@clowdy/lib/compactScreen';
 import { MAX_UI_ORDER_ITEMS } from '@clowdy/protocol';
 import {
     type IObservableValue,
@@ -301,6 +302,7 @@ interface StoredProjectUi {
     worktreeCreations?: Record<string, { time: number; chatId: ChatId }>;
     worktreeMoves?: string[];
     collapsedWorktrees: string[];
+    collapsedDevices?: string[];
     agentsFoldedByChat: Record<ChatId, boolean>;
     sidePanelOpen: boolean;
     sidePanelTab: SidePanelTab;
@@ -434,6 +436,29 @@ export function initialUiFromSearch(search: string): InitialProjectUi {
     return initial;
 }
 
+/** The tools a phone has. The others need a keyboard (Terminal), a wide page (Browser) or a place beside the chat (Ask). */
+const COMPACT_PANEL_TABS: readonly SidePanelTab[] = ['info', 'changes', 'tasks', 'files', 'docs'];
+
+type PanelPlace = Place & { daemonId?: string };
+
+/** What a project's screen asks the window it is in (`UiStore`). */
+export interface ProjectWindow {
+    readonly windowFitsHalf: boolean;
+    readonly compact: boolean;
+    /** The tool on show on a phone, one for the window. It is not kept, so a phone starts on the chat and leaves the panels remembered for a wide window alone. */
+    readonly compactPanel: SidePanelState;
+    hasPanelTab: (tab: SidePanelTab) => boolean;
+    setChatListOpen: (open: boolean) => void;
+}
+
+const WIDE_WINDOW: ProjectWindow = {
+    windowFitsHalf: true,
+    compact: false,
+    compactPanel: { open: false, tab: 'info', expandedTabs: {} },
+    hasPanelTab: () => true,
+    setChatListOpen: () => {},
+};
+
 /** What a project's window shows, remembered per project. The `open*` actions are how one place links to another. */
 export class ProjectUi {
     readonly newChatDrafts: NewChatDrafts;
@@ -442,7 +467,9 @@ export class ProjectUi {
     draftId: string | null = null;
     navigationVersion = 0;
     checkout: CheckoutSelection | null = null;
-    sidePanelPlace: Place | null = null;
+    /** The place opened in the panel of a wide window, and the one opened in the tools of a phone: a window that changes width finds its own as it was left (`sidePanelPlace`). */
+    widePanelPlace: PanelPlace | null = null;
+    compactPanelPlace: PanelPlace | null = null;
     sidePanelPlaceVersion = 0;
     chatId: ChatId | null = null;
     taskId: TaskId | null = null;
@@ -491,6 +518,12 @@ export class ProjectUi {
     worktreeCreations: Readonly<Record<string, { time: number; chatId: ChatId }>> = {};
     worktreeMoves: readonly string[] = [];
     collapsedWorktrees: readonly string[] = [];
+    collapsedDevices: readonly string[] = [];
+
+    /** The place explicitly opened in the panel on show, `null` while the panel follows the window's own. */
+    get sidePanelPlace(): PanelPlace | null {
+        return this.#window.compact ? this.compactPanelPlace : this.widePanelPlace;
+    }
 
     /** The side panel is open for the current scope (`global`, `space`, `place`, or `chat`). */
     get sidePanelOpen(): boolean {
@@ -505,11 +538,11 @@ export class ProjectUi {
 
     /**
      * The tab the side panel shows, kept for the active scope (`global`, `space`, `place`, or `chat`).
-     * The Browser tab is not there while the built-in browser is turned off, so reading it falls back to Info while preserving the stored choice.
+     * A tab the window does not have (`UiStore.hasPanelTab`) reads as Info, and the stored choice is kept.
      */
     get sidePanelTab(): SidePanelTab {
         const chosen = this.#activePanel().tab;
-        return chosen === 'browser' && !this.#browserEnabled() ? 'info' : chosen;
+        return this.#window.hasPanelTab(chosen) ? chosen : 'info';
     }
 
     set sidePanelTab(tab: SidePanelTab) {
@@ -571,10 +604,8 @@ export class ProjectUi {
 
     /** The tasks the project holds, for `openTask` to reveal a task in. Read when a task is opened, not kept. */
     readonly #tasks: (() => RevealTasks | undefined) | undefined;
-    /** The window is wide enough for a panel with a tree beside the chat (`UiStore.windowFitsHalf`), read when the panel's size is asked for. */
-    readonly #windowFitsHalf: () => boolean;
-    /** The built-in browser is on (Settings > Browser). While it is off the Browser tab does not exist. */
-    readonly #browserEnabled: () => boolean;
+    /** What the project's screen asks its window: how much room it has and which tools. Read when asked for, not kept. */
+    readonly #window: ProjectWindow;
     readonly #globalPanel: SidePanelState;
     readonly #spacePanel: SidePanelState;
     readonly #placePanels: ObservableMap<string, SidePanelState>;
@@ -610,8 +641,7 @@ export class ProjectUi {
         storage?: KeyValueStorage,
         initial: InitialProjectUi = {},
         tasks?: () => RevealTasks | undefined,
-        windowFitsHalf: () => boolean = () => true,
-        browserEnabled: () => boolean = () => true,
+        projectWindow: ProjectWindow = WIDE_WINDOW,
         globalPanel: SidePanelState = observable({ open: false, tab: 'files', expandedTabs: {} }),
         panelScope: PanelScopeResolvers = {},
         onMarkChatRead?: OnMarkChatRead,
@@ -637,8 +667,7 @@ export class ProjectUi {
         } = initial;
         this.#agentsFoldedByDefault = agentsFolded !== false;
         this.#tasks = tasks;
-        this.#windowFitsHalf = windowFitsHalf;
-        this.#browserEnabled = browserEnabled;
+        this.#window = projectWindow;
         this.#globalPanel = globalPanel;
         this.#panelMemoryMode = panelScope.mode ?? (() => panelMemory.mode);
         this.#placeKey = panelScope.placeKey ? () => panelScope.placeKey!(projectId, this) : () => null;
@@ -731,6 +760,7 @@ export class ProjectUi {
                     )
                 );
             this.collapsedWorktrees = strings(stored.collapsedWorktrees);
+            this.collapsedDevices = strings(stored.collapsedDevices);
             if (
                 agentsFolded === undefined &&
                 stored.agentsFoldedByChat &&
@@ -771,7 +801,8 @@ export class ProjectUi {
             draftWorkspace: observableRef,
             draftWorkspaceRow: observableRef,
             checkout: observableRef,
-            sidePanelPlace: observableRef,
+            widePanelPlace: observableRef,
+            compactPanelPlace: observableRef,
             expandedChats: observableRef,
             chatOrder: observableRef,
             collapsedFolders: observableRef,
@@ -779,6 +810,7 @@ export class ProjectUi {
             worktreeCreations: observableRef,
             worktreeMoves: observableRef,
             collapsedWorktrees: observableRef,
+            collapsedDevices: observableRef,
             tasksCollapsed: observableRef,
         });
         reaction(
@@ -795,6 +827,7 @@ export class ProjectUi {
                 worktreeCreations: { ...this.worktreeCreations },
                 worktreeMoves: [...this.worktreeMoves],
                 collapsedWorktrees: [...this.collapsedWorktrees],
+                collapsedDevices: [...this.collapsedDevices],
                 agentsFoldedByChat: Object.fromEntries(this.#agentsFoldedByChat),
                 sidePanelOpen: this.#spacePanel.open,
                 sidePanelTab: this.#spacePanel.tab,
@@ -1151,7 +1184,7 @@ export class ProjectUi {
         const { chatId, runId, draft, checkout, draftId, draftDaemonId, draftFolderId, draftWorkspace, draftEngine } =
             migrateDeviceView(view, this.#computerId);
         this.navigationVersion++;
-        this.sidePanelPlace = null;
+        this.#clearSidePanelPlace();
         const changed =
             chatId !== this.chatId ||
             runId !== this.runId ||
@@ -1188,7 +1221,7 @@ export class ProjectUi {
     #showChatOrCheckout(chatId: ChatId | null, checkout: CheckoutSelection | null): void {
         this.navigationVersion++;
         this.checkout = checkout;
-        this.sidePanelPlace = null;
+        this.#clearSidePanelPlace();
         this.chatId = chatId;
         this.runId = null;
         this.draft = false;
@@ -1263,7 +1296,7 @@ export class ProjectUi {
     ): void {
         this.navigationVersion++;
         this.checkout = null;
-        this.sidePanelPlace = null;
+        this.#clearSidePanelPlace();
         this.runId = null;
         this.draft = true;
         this.draftId = id;
@@ -1287,7 +1320,7 @@ export class ProjectUi {
             return;
         }
         this.sidePanelPlaceVersion++;
-        this.sidePanelPlace = null;
+        this.#clearSidePanelPlace();
         this.draftFolderId = null;
         this.draftWorkspace = null;
         this.draftWorkspaceRow = null;
@@ -1312,7 +1345,7 @@ export class ProjectUi {
 
         if (folderId !== this.draftFolderId) {
             this.sidePanelPlaceVersion++;
-            this.sidePanelPlace = null;
+            this.#clearSidePanelPlace();
             this.draftWorkspace = null;
             this.draftWorkspaceRow = null;
         }
@@ -1326,7 +1359,7 @@ export class ProjectUi {
         if (!this.draft || this.draftPlaceLocked()) return;
         if (JSON.stringify(choice) !== JSON.stringify(this.draftWorkspace)) {
             this.sidePanelPlaceVersion++;
-            this.sidePanelPlace = null;
+            this.#clearSidePanelPlace();
         }
 
         // The row answers for one worktree: it stays only while the choice is that same worktree again.
@@ -1408,7 +1441,7 @@ export class ProjectUi {
     openRun(runId: RunId | null): void {
         this.navigationVersion++;
         this.checkout = null;
-        this.sidePanelPlace = null;
+        this.#clearSidePanelPlace();
         this.runId = runId;
         this.draft = false;
         this.draftId = null;
@@ -1610,6 +1643,19 @@ export class ProjectUi {
             this.collapsedFolders = this.collapsedFolders.filter(id => id !== folderId);
     }
 
+    /** Folds a device section in the multi-device sidebar, or opens it again. */
+    toggleDeviceCollapsed(daemonId: string): void {
+        this.collapsedDevices = this.collapsedDevices.includes(daemonId)
+            ? this.collapsedDevices.filter(id => id !== daemonId)
+            : [...this.collapsedDevices, daemonId];
+    }
+
+    /** Opens a device section when a chat or draft inside it becomes active. */
+    expandDevice(daemonId: string): void {
+        if (this.collapsedDevices.includes(daemonId))
+            this.collapsedDevices = this.collapsedDevices.filter(id => id !== daemonId);
+    }
+
     /** Whether a chat's running-agents strip is folded. Other chats do not share its choice. */
     agentsFolded(chatId: ChatId): boolean {
         return this.#agentsFoldedByChat.get(chatId) ?? this.#agentsFoldedByDefault;
@@ -1649,6 +1695,8 @@ export class ProjectUi {
     }
 
     #activePanel(): SidePanelState {
+        if (this.#window.compact) return this.#window.compactPanel;
+
         switch (this.#panelMemoryMode()) {
             case 'global':
                 return this.#globalPanel;
@@ -1666,6 +1714,11 @@ export class ProjectUi {
     }
 
     #updateActivePanel(update: (panel: SidePanelState) => void): void {
+        if (this.#window.compact) {
+            update(this.#window.compactPanel);
+            return;
+        }
+
         switch (this.#panelMemoryMode()) {
             case 'global':
                 update(this.#globalPanel);
@@ -1762,7 +1815,7 @@ export class ProjectUi {
     get sidePanelNoHalf(): NoHalfReason | null {
         if (FULL_TABS.includes(this.sidePanelTab)) return 'tab';
 
-        return TREE_TABS.includes(this.sidePanelTab) && !this.#windowFitsHalf() ? 'window' : null;
+        return TREE_TABS.includes(this.sidePanelTab) && !this.#window.windowFitsHalf ? 'window' : null;
     }
 
     /** The tab the panel shows is a list beside a view (Files, Docs, Changes), which needs more room than the other tabs do while it is beside the chat. */
@@ -1770,8 +1823,10 @@ export class ProjectUi {
         return TREE_TABS.includes(this.sidePanelTab);
     }
 
-    /** The panel is, or comes back, in the place of the chat: the project has it expanded, or the tab is a full one. */
+    /** The panel is, or comes back, in the place of the chat: on a phone always, else when the project has it expanded or the tab is a full one. */
     get sidePanelIsFull(): boolean {
+        if (this.#window.compact) return true;
+
         return this.sidePanelTab !== 'info' && (this.sidePanelExpanded || this.sidePanelTabIsFull);
     }
 
@@ -1786,6 +1841,7 @@ export class ProjectUi {
      * does not report as a selection.
      */
     showChat(): void {
+        this.#window.setChatListOpen(false);
         if (this.sidePanelCoversChat) this.sidePanelOpen = false;
     }
 
@@ -1804,33 +1860,38 @@ export class ProjectUi {
         this.browserPage = page;
     }
 
-    setSidePanelPlace(place: Place | null): void {
-        this.sidePanelPlace = place;
+    setSidePanelPlace(place: Place | null, daemonId?: string): void {
+        const next = place && daemonId ? { ...place, daemonId } : place;
+
+        if (this.#window.compact) this.compactPanelPlace = next;
+        else this.widePanelPlace = next;
     }
 
-    /** The tab can be shown: every one can, but the Browser tab while the built-in browser is turned off, which has nothing behind it. */
-    #hasTab(tab: SidePanelTab): boolean {
-        return tab !== 'browser' || this.#browserEnabled();
+    /** The window went to another chat or place, which the panel follows at either width. */
+    #clearSidePanelPlace(): void {
+        this.widePanelPlace = null;
+        this.compactPanelPlace = null;
     }
 
     /** Shows a tab of the side panel. A tab that was remembered and is not there any more (Browser, while the built-in browser is off) gives Info. */
     showSidePanelTab(tab: SidePanelTab): void {
         this.beginSidePanelNavigation();
-        this.sidePanelTab = this.#hasTab(tab) ? tab : 'info';
+        this.sidePanelTab = this.#window.hasPanelTab(tab) ? tab : 'info';
     }
 
     /** Opens the side panel on a tab, whether it is shut or shows another tab: what a click on the tab's item in the rail does, and the key of the tab. It never shuts the panel. */
     openSidePanelTab(tab: SidePanelTab): void {
-        if (!this.#hasTab(tab)) return;
+        if (!this.#window.hasPanelTab(tab)) return;
 
         this.beginSidePanelNavigation();
+        this.#window.setChatListOpen(false);
         this.sidePanelOpen = true;
         this.sidePanelTab = tab;
     }
 
     /** Opens the side panel on a tab, or shuts the panel when it already shows that tab: one key to get a tool and to get rid of it (the terminal's). */
     toggleSidePanelTab(tab: SidePanelTab): void {
-        if (!this.#hasTab(tab)) return;
+        if (!this.#window.hasPanelTab(tab)) return;
 
         this.beginSidePanelNavigation();
         if (this.sidePanelOpen && this.sidePanelTab === tab) {
@@ -1952,6 +2013,11 @@ export class ProjectUi {
 export class UiStore {
     settingsOpen = false;
     settingsPage: SettingsPage = 'appearance';
+    /**
+     * On a phone Settings shows its list of pages or one page. This says it is on a page: opening Settings on a page goes to that page, and opening it with none goes to the
+     * list. Where the list and the page are side by side nothing reads it.
+     */
+    settingsPageShown = false;
     /** Daemon targeted by machine-scoped Settings pages (`local` or `enrolled:<connectionId>:<machineId>`). */
     settingsDaemonId: string = LOCAL_DAEMON_ID;
     /** The project whose own page is open inside Settings > Projects; `null` shows the list of projects. */
@@ -1969,6 +2035,11 @@ export class UiStore {
     readonly #globalPanel: SidePanelState;
     /** The window is wide enough for the side panel with a tree (Files, Docs, Changes) beside the chat, which the shell reads from the window's width. Wide enough until it says it is not. */
     windowFitsHalf = true;
+    /** The window is a phone's: the list of chats, the chat and the tools are three views, one on show at a time, and some tools are not there. It follows the screen (`shell/AppShell.tsx`). */
+    compact = isCompactScreen();
+    readonly compactPanel: SidePanelState;
+    /** On a phone: the list of chats is on show, over whatever of the project was. */
+    chatListOpen = false;
 
     /** `tasksOf` gives the tasks a project holds, which `ProjectUi.openTask` needs to reveal a task: the root store hands them over, a test of the window state alone has none. */
     constructor(
@@ -1992,6 +2063,11 @@ export class UiStore {
         );
         if (initial?.sidePanelOpen !== undefined) this.#globalPanel.open = initial.sidePanelOpen;
         if (initial?.sidePanelTab !== undefined) this.#globalPanel.tab = initial.sidePanelTab;
+        this.compactPanel = {
+            open: initial?.sidePanelOpen ?? false,
+            tab: initial?.sidePanelTab ?? 'info',
+            expandedTabs: {},
+        };
         makeAutoObservable<
             UiStore,
             | 'storage'
@@ -2032,8 +2108,7 @@ export class UiStore {
                 this.storage,
                 this.initial,
                 () => this.tasksOf?.(projectId),
-                () => this.windowFitsHalf,
-                this.browserEnabled,
+                this,
                 this.#globalPanel,
                 this.panelScope,
                 this.onMarkChatRead,
@@ -2061,6 +2136,22 @@ export class UiStore {
         this.windowFitsHalf = fits;
     }
 
+    setCompact(compact: boolean): void {
+        this.compact = compact;
+        if (!compact) this.chatListOpen = false;
+    }
+
+    setChatListOpen(open: boolean): void {
+        this.chatListOpen = open;
+    }
+
+    /** Whether the window has a tool at all: Browser needs the built-in browser turned on, and a phone has only some of them. Whatever offers a tool asks this first. */
+    hasPanelTab(tab: SidePanelTab): boolean {
+        if (this.compact && !COMPACT_PANEL_TABS.includes(tab)) return false;
+
+        return tab !== 'browser' || this.browserEnabled();
+    }
+
     /** Shuts the Settings window, which shows the page that is under it again. */
     closeSettings(): void {
         this.settingsOpen = false;
@@ -2069,6 +2160,7 @@ export class UiStore {
     /** Opens Settings, on `page` when given and else on the page last shown. */
     openSettings(page?: SettingsPage): void {
         this.settingsOpen = true;
+        this.settingsPageShown = page !== undefined;
 
         if (page) this.settingsPage = page;
     }
@@ -2080,6 +2172,7 @@ export class UiStore {
         spaceId: string | null = null
     ): void {
         this.settingsOpen = true;
+        this.settingsPageShown = true;
         this.settingsPage = page;
         if (organizationId !== null) this.settingsOrganizationId = organizationId;
         this.settingsOrganizationSpaceId = spaceId;
@@ -2087,6 +2180,11 @@ export class UiStore {
             this.settingsProjectId = null;
             this.settingsProjectLabel = null;
         }
+    }
+
+    /** Goes to the page of Settings, or back to the list of pages, where only one of them is on show. */
+    setSettingsPageShown(shown: boolean): void {
+        this.settingsPageShown = shown;
     }
 
     setSettingsOrganization(organizationId: string | null, preserveSpace = false): void {
@@ -2106,6 +2204,7 @@ export class UiStore {
     /** Opens Settings > Projects, on the page of `projectId` or, without one, on the list. */
     openProjectSettings(projectId: ProjectId | null = null, label: string | null = null): void {
         this.settingsOpen = true;
+        this.settingsPageShown = true;
         this.settingsPage = 'projects';
         this.settingsProjectId = projectId;
         this.settingsProjectLabel = label;
@@ -2134,6 +2233,7 @@ export class UiStore {
     /** Another page of Settings always starts from its top: Projects shows its list again. */
     showSettingsPage(page: SettingsPage): void {
         this.settingsPage = page;
+        this.settingsPageShown = true;
         this.settingsProjectId = null;
         this.settingsProjectLabel = null;
     }

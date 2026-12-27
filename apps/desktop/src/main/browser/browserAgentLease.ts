@@ -1,8 +1,8 @@
+import type { BrowserSnapshot } from '@clowdy/lib/browserObservation';
 import type { WebContents } from 'electron';
 import type { BrowserViews } from './browser';
 import type { BrowserCursor } from './browserCursor';
 import type { BrowserFrameInventory } from './browserFrameInventory';
-import type { BrowserSnapshot } from './browserSnapshot';
 
 export interface BrowserAgentLease {
     id: string;

@@ -124,6 +124,19 @@ describe('Add server', () => {
         ]);
     });
 
+    it('copies the effective launch file into the worktree for manual editing', async () => {
+        await setup({ none: true });
+        const path = '.claude/launch.json';
+        const original =
+            '// Keep the checkout shortcut\n{ "configurations": [{"name":"Docs","url":"https://example.test/"}]}\n';
+        await files(folder).write(path, original);
+
+        expect(await addServer(context(worktree), undefined, 'edit')).toEqual({ ok: true, file: path, created: true });
+        expect(await text(worktree, path)).toBe(original);
+        expect(await activeTab(worktree)).toBe(path);
+        expect(await exists(worktree, '.clowdy/launch.json')).toBe(false);
+    });
+
     it('never replaces a file that appeared between the look and the write, and opens that one', async () => {
         await setup({ none: true });
 

@@ -20,7 +20,8 @@ export function panelPlaceTarget(
     ui: ProjectUi | undefined
 ) {
     const binding = spaceProject ? root.panelPlaceBinding(spaceProject.id) : undefined;
-    const requestedDaemonId = ui?.checkout?.daemonId ?? (ui?.draft ? ui.draftDaemonId : null);
+    const requestedDaemonId =
+        ui?.sidePanelPlace?.daemonId ?? ui?.checkout?.daemonId ?? (ui?.draft ? ui.draftDaemonId : null);
     const requestedUnavailableDaemonId =
         requestedDaemonId && !binding
             ? requestedDaemonId

@@ -3,6 +3,7 @@
  * and the pill's icon is level with the box's text.
  */
 .controls {
+    container: chat-controls / inline-size;
     display: flex;
     align-items: center;
     gap: var(--spacing-xs);

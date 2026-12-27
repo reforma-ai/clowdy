@@ -1088,7 +1088,7 @@ describe('placeChanges', () => {
         const answer = await changes(placeAt(path), 'uncommitted');
         const byName = (name: string) => answer.files.find(file => file.path === name);
 
-        expect(byName('new.bin')).toMatchObject({ binary: true, untracked: true });
+        expect(byName('new.bin')).toMatchObject({ binary: true, untracked: true, size: 4 });
         expect(byName('new.bin')?.additions).toBeUndefined();
         expect(byName('huge-lines.txt')).toMatchObject({ additions: 25_000, tooLarge: true });
         // One line, but more bytes than a side may have.

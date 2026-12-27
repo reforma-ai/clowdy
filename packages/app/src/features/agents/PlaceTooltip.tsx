@@ -10,11 +10,13 @@ export function PlaceTooltip({
     worktree,
     note,
     detached,
+    branch,
 }: {
     path: string;
     worktree: boolean;
     note?: string;
     detached?: boolean;
+    branch?: string;
 }) {
     const transport = useOptionalPlaceTransport();
     return (
@@ -27,6 +29,7 @@ export function PlaceTooltip({
             <span className={styles.tooltipPath}>{tildePath(path, homeFolder.forTransport(transport))}</span>
             {note && <span>{note}</span>}
             {detached && <span>{m.desktop_conversation_detached_head()}</span>}
+            {branch && <span>{branch}</span>}
         </div>
     );
 }

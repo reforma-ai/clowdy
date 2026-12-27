@@ -78,8 +78,10 @@
 
 /* The counts and the divider go to the end of the header. */
 .counts {
+    flex-shrink: 0;
     margin-inline-start: auto;
     padding-inline-start: var(--spacing-8);
+    white-space: nowrap;
 }
 
 .divider {

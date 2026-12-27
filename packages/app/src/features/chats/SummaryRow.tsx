@@ -1,11 +1,15 @@
 import { Button } from '@clowdy/components/Button';
+import { Collapsible, CollapsibleMotionContent } from '@clowdy/components/Collapsible';
 import { MenuTrigger } from '@clowdy/components/List';
 import { Popover, useContextMenu } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
+import { ChevronDown as ChevronDownSmall, ChevronRight as ChevronRightSmall } from '@clowdy/icons/8';
 import { ChevronDown, More } from '@clowdy/icons/14';
+import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
 
+import { type InfoPanelGroupId, infoPanelPreferences } from './infoPanelPreferences';
 import styles from './SummaryRow.module.css';
 import { useCloseSummary } from './summaryContext';
 
@@ -15,25 +19,52 @@ import type { MouseEvent, ReactNode, Ref } from 'react';
  * A group of the chat summary: a heading with an optional summary at its right, and its rows under it. Every group of the popover is this one, so the blocks read as one
  * family: the place's, the context's, the changes', the pull requests' and the work's. `label` names the group for a screen reader when it differs from the title.
  */
-export function SummaryGroup({
+export const SummaryGroup = observer(function SummaryGroup({
     title,
     summary,
     label = title,
     headingInset = true,
+    collapseId,
     children,
 }: {
     title: string;
     summary?: ReactNode;
     label?: string;
     headingInset?: boolean;
+    collapseId?: InfoPanelGroupId;
     children: ReactNode;
 }) {
+    const collapsible = collapseId !== undefined;
+    const expanded = collapseId === undefined ? true : !infoPanelPreferences.isCollapsed(collapseId);
+
     return (
-        <div role="group" aria-label={label} className={styles.group}>
+        <div
+            role="group"
+            aria-label={label}
+            className={styles.group}
+            data-collapsible={collapsible || undefined}
+            data-collapsed={collapsible && !expanded ? true : undefined}
+        >
             <div className={styles.heading} data-inset={headingInset ? undefined : 'false'}>
-                <Text variant="xs" weight="medium" className={styles.title}>
-                    {title}
-                </Text>
+                {collapseId ? (
+                    <button
+                        type="button"
+                        className={styles.headingToggle}
+                        aria-expanded={expanded}
+                        onClick={() => infoPanelPreferences.toggleCollapsed(collapseId)}
+                    >
+                        <span className={styles.headingChevron} aria-hidden="true">
+                            {expanded ? <ChevronDownSmall /> : <ChevronRightSmall />}
+                        </span>
+                        <Text variant="xs" weight="medium" className={styles.title}>
+                            {title}
+                        </Text>
+                    </button>
+                ) : (
+                    <Text variant="xs" weight="medium" className={styles.title}>
+                        {title}
+                    </Text>
+                )}
                 {summary && (
                     <Text
                         variant="xs"
@@ -45,10 +76,18 @@ export function SummaryGroup({
                     </Text>
                 )}
             </div>
-            {children}
+            {collapseId ? (
+                <Collapsible as="Fragment" open={expanded}>
+                    <CollapsibleMotionContent>
+                        <div className={styles.groupBody}>{children}</div>
+                    </CollapsibleMotionContent>
+                </Collapsible>
+            ) : (
+                children
+            )}
         </div>
     );
-}
+});
 
 /** A group of groups that stand together under one name for a screen reader (the work in progress: the agents and the background work). */
 export function SummaryStack({ label, children }: { label: string; children: ReactNode }) {

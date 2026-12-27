@@ -421,11 +421,15 @@ describe('AutopilotToggle', () => {
         expect(safeDeliveryList.textContent).not.toContain('Pull Request & Merge');
         await clickMenuItem('Pull Request to main');
 
-        // Safe tab shows Triage without Auto-reply.
+        // Safe tab allows Auto-reply when watching bots only, and hides/clamps it once humans are enabled.
         await clickButton('Triage');
         const safeTriageMenu = [...document.body.querySelectorAll('[role="menu"]')].at(-1)!;
         expect(safeTriageMenu.textContent).toContain('Resolve conflicts');
+        expect(safeTriageMenu.textContent).toContain('Auto-reply to comments');
+        await clickMenuItem('Resolve human comments');
         expect(safeTriageMenu.textContent).not.toContain('Auto-reply to comments');
+        await clickMenuItem('Resolve human comments');
+        expect(safeTriageMenu.textContent).toContain('Auto-reply to comments');
         await act(async () => {
             safeTriageMenu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         });
