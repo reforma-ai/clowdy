@@ -141,6 +141,7 @@ export const hostedBrowserStreamClientMessageSchema = z.discriminatedUnion('type
         type: z.literal('control'),
         version: z.literal(HOSTED_BROWSER_STREAM_VERSION),
         id: sequence,
+        inputEpoch: revision.optional(),
         revision,
         action: hostedBrowserStreamControlSchema,
     }),
@@ -152,6 +153,7 @@ export const hostedBrowserStreamServerMessageSchema = z.discriminatedUnion('type
         version: z.literal(HOSTED_BROWSER_STREAM_VERSION),
         id: sequence,
         status: z.enum(['ok', 'conflict', 'invalid', 'unavailable']),
+        inputEpoch: revision.optional(),
     }),
     z.strictObject({
         type: z.literal('end'),

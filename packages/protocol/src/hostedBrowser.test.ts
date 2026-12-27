@@ -38,3 +38,10 @@ test('keyboard advertisement requires an explicit positive marker and preserves 
     expect(hostedBrowserReplySchema.safeParse({ pointer: 'true' }).success).toBe(false);
     expect(hostedBrowserReplySchema.safeParse({ keyboard: 'true' }).success).toBe(false);
 });
+
+test('only an explicit four-input window enables pipelined streaming', () => {
+    expect(hostedBrowserReplySchema.parse({})).toEqual({});
+    expect(hostedBrowserReplySchema.parse({ inputWindow: 4 })).toEqual({ inputWindow: 4 });
+    for (const inputWindow of [0, 1, 16, true])
+        expect(hostedBrowserReplySchema.safeParse({ inputWindow }).success).toBe(false);
+});

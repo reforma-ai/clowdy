@@ -332,3 +332,105 @@ test('cancel retires older queued pointer presses while admitting a fresh gestur
         f.stop();
     }
 });
+
+test('a fenced refusal retires the pipelined tail and admits only fresh explicit input', async () => {
+    let refuse = true;
+    const f = fixture(2000, async () => {
+        if (refuse) throw conflict('fixture');
+    });
+    const click = (id: number, inputEpoch: number) =>
+        f.send({
+            type: 'control',
+            version: 1,
+            id,
+            inputEpoch,
+            revision: 0,
+            action: { action: 'click', sessionId, x: 0.5, y: 0.5 },
+        });
+    try {
+        f.offer(1);
+        await f.output.next();
+        f.ack(1);
+        click(1, 0);
+        click(2, 0);
+        click(3, 0);
+        for (const id of [1, 2, 3])
+            expect(JSON.parse((await f.output.next()).value as string)).toMatchObject({
+                id,
+                status: 'conflict',
+                inputEpoch: 1,
+            });
+        expect(f.actions).toEqual(['click']);
+        refuse = false;
+        click(4, 1);
+        expect(JSON.parse((await f.output.next()).value as string)).toMatchObject({
+            id: 4,
+            status: 'ok',
+            inputEpoch: 1,
+        });
+        expect(f.actions).toEqual(['click', 'click']);
+    } finally {
+        f.stop();
+    }
+});
+
+test('fenced cancellation retires queued clicks and stale cancels cannot interrupt a fresh gesture', async () => {
+    let release!: () => void;
+    let first = true;
+    const f = fixture(2000, async () => {
+        if (first) {
+            first = false;
+            await new Promise<void>(resolve => {
+                release = resolve;
+            });
+        }
+    });
+    const control = (id: number, inputEpoch: number, cancel = false) =>
+        f.send({
+            type: 'control',
+            version: 1,
+            id,
+            inputEpoch,
+            revision: 0,
+            action: cancel
+                ? { action: 'pointer', phase: 'cancel', sessionId }
+                : { action: 'click', sessionId, x: 0.5, y: 0.5 },
+        });
+    try {
+        f.offer(1);
+        await f.output.next();
+        f.ack(1);
+        control(1, 0);
+        await tick();
+        control(2, 0);
+        control(3, 0, true);
+        expect(JSON.parse((await f.output.next()).value as string)).toMatchObject({
+            id: 3,
+            status: 'ok',
+            inputEpoch: 1,
+        });
+        release();
+        await f.output.next();
+        expect(JSON.parse((await f.output.next()).value as string)).toMatchObject({
+            id: 2,
+            status: 'conflict',
+            inputEpoch: 1,
+        });
+        control(4, 0, true);
+        expect(JSON.parse((await f.output.next()).value as string)).toMatchObject({
+            id: 4,
+            status: 'conflict',
+            inputEpoch: 1,
+        });
+        control(5, 1);
+        expect(JSON.parse((await f.output.next()).value as string)).toMatchObject({
+            id: 5,
+            status: 'ok',
+            inputEpoch: 1,
+        });
+        expect(f.actions).toEqual(['click', 'pointer', 'click']);
+    } finally {
+        release?.();
+        f.stop();
+    }
+});

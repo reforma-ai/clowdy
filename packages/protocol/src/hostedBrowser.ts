@@ -56,6 +56,7 @@ export const hostedBrowserReplySchema = z.object({
     /** Fresh support for this successfully opened streaming session; absent on legacy replies. */
     keyboard: z.literal(true).optional(),
     pointer: z.literal(true).optional(),
+    inputWindow: z.literal(4).optional(),
     frame: z
         .object({
             jpeg: z

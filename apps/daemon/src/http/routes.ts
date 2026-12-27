@@ -541,7 +541,7 @@ export function createRoutes(context: RouteContext): Route[] {
                 const result = await services.hostedBrowser.request(actorOf(request), id, action, request.signal);
                 return Response.json(
                     action.action === 'open' && _url.searchParams.get('stream') === '1'
-                        ? { ...result, keyboard: true, pointer: true }
+                        ? { ...result, keyboard: true, pointer: true, inputWindow: 4 }
                         : result,
                     { headers: { 'cache-control': 'no-store' } }
                 );

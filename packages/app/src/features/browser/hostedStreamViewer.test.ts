@@ -17,7 +17,7 @@ const frame = {
     crop: { x: 0, y: 0, width: 800, height: 600 },
 };
 afterEach(() => vi.restoreAllMocks());
-function fixture(keyboard = false, pointer = false) {
+function fixture(keyboard = false, pointer = false, pipeline = false) {
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:fixture');
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     let handlers!: HostedBrowserStreamHandlers;
@@ -29,6 +29,7 @@ function fixture(keyboard = false, pointer = false) {
     const request = vi.fn(async (_project: string, _action: HostedBrowserRequest) => ({
         ...(keyboard ? { keyboard: true as const } : {}),
         ...(pointer ? { pointer: true as const } : {}),
+        ...(pipeline ? { inputWindow: 4 as const } : {}),
     }));
     const attach = vi.fn((_project: string, _session: string, current: HostedBrowserStreamHandlers) => {
         handlers = current;
@@ -476,3 +477,73 @@ it.each(['navigation', 'viewport', 'refusal', 'detach', 'generation'] as const)(
         f.viewer.close();
     }
 );
+
+it('uses at most four in-flight phases only with fresh window support', async () => {
+    const f = fixture(true, true, true);
+    f.viewer.send({ action: 'open', url: frame.url });
+    await Promise.resolve();
+    f.frame();
+    f.viewer.rendered('blob:fixture');
+    for (let i = 0; i < 3; i++) {
+        f.viewer.pointer({ action: 'pointer', phase: 'down', button: 'left', x: 0.1, y: 0.2 });
+        f.viewer.pointer({ action: 'pointer', phase: 'up', button: 'left', x: 0.1, y: 0.2 });
+    }
+    expect(f.connection.control).toHaveBeenCalledTimes(4);
+    f.result();
+    expect(f.connection.control).toHaveBeenCalledTimes(5);
+    f.viewer.close();
+});
+
+it('discards a refused window and drains old results before accepting fresh input', async () => {
+    const f = fixture(true, true, true);
+    f.viewer.send({ action: 'open', url: frame.url });
+    await Promise.resolve();
+    f.frame();
+    f.viewer.rendered('blob:fixture');
+    const down = { action: 'pointer', phase: 'down', button: 'left', x: 0.1, y: 0.2 } as const;
+    const up = { ...down, phase: 'up' } as const;
+    f.viewer.pointer(down);
+    f.viewer.pointer(up);
+    f.viewer.pointer(down);
+    f.viewer.pointer(up);
+    f.viewer.pointer(down);
+    f.handlers().onControlResult?.({ type: 'control-result', version: 1, id: 1, status: 'conflict', inputEpoch: 1 });
+    expect(f.viewer.pointer(down)).toBe(false);
+    expect(f.connection.control).toHaveBeenCalledTimes(5);
+    f.handlers().onControlResult?.({ type: 'control-result', version: 1, id: 5, status: 'ok', inputEpoch: 2 });
+    for (const id of [2, 3, 4])
+        f.handlers().onControlResult?.({
+            type: 'control-result',
+            version: 1,
+            id,
+            status: 'conflict',
+            inputEpoch: 1,
+        });
+    expect(f.connection.control).toHaveBeenCalledTimes(5);
+    expect(f.viewer.pointer(down)).toBe(true);
+    expect(f.connection.control.mock.calls.at(-1)).toEqual([expect.objectContaining({ phase: 'down' }), 0, 2]);
+    f.viewer.close();
+});
+
+it('resets a failed attachment window on explicit reopen', async () => {
+    const f = fixture(true, true, true);
+    f.viewer.send({ action: 'open', url: frame.url });
+    await Promise.resolve();
+    f.frame();
+    f.viewer.rendered('blob:fixture');
+    f.viewer.send({ action: 'reload' });
+    f.handlers().onError(new Error('Disconnected'));
+    f.viewer.send({ action: 'open', url: frame.url });
+    await Promise.resolve();
+    f.frame();
+    f.viewer.rendered('blob:fixture');
+    f.connection.control.mockClear();
+    for (let i = 0; i < 3; i++) {
+        expect(f.viewer.pointer({ action: 'pointer', phase: 'down', button: 'left', x: 0.1, y: 0.2 })).toBe(true);
+        f.viewer.pointer({ action: 'pointer', phase: 'up', button: 'left', x: 0.1, y: 0.2 });
+    }
+    expect(f.connection.control).toHaveBeenCalledTimes(4);
+    f.result();
+    expect(f.connection.control).toHaveBeenCalledTimes(5);
+    f.viewer.close();
+});

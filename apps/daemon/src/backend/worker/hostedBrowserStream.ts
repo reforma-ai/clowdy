@@ -64,6 +64,7 @@ export function hostedBrowserStreamResponse(
     let lastControlId = 0;
     let controls = 0;
     let pointerAdmission = 0;
+    let inputEpoch = 0;
     let controlLine = Promise.resolve();
     let acknowledge: (() => void) | undefined;
     let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -144,15 +145,23 @@ export function hostedBrowserStreamResponse(
                 if (message.action.sessionId !== sessionId || message.id <= lastControlId || controls >= MAX_CONTROLS)
                     throw invalid('Invalid browser control');
                 const pointerCancel = message.action.action === 'pointer' && message.action.phase === 'cancel';
-                if (pointerCancel) pointerAdmission++;
+                const fenced = message.inputEpoch !== undefined;
+                const staleCancel = pointerCancel && fenced && message.inputEpoch !== inputEpoch;
+                if (pointerCancel && !staleCancel) {
+                    pointerAdmission++;
+                    if (fenced) inputEpoch++;
+                }
                 const admittedPointer = pointerAdmission;
                 lastControlId = message.id;
                 controls++;
                 const runControl = async () => {
                     if (closed || signal.aborted) return;
                     let status: 'ok' | 'conflict' | 'invalid' | 'unavailable' = 'ok';
+                    const staleEpoch = fenced && (staleCancel || (!pointerCancel && message.inputEpoch !== inputEpoch));
                     try {
-                        if (
+                        if (staleEpoch) {
+                            status = 'conflict';
+                        } else if (
                             (message.action.action === 'pointer' || message.action.action === 'wheel') &&
                             !pointerCancel &&
                             admittedPointer !== pointerAdmission
@@ -181,12 +190,16 @@ export function hostedBrowserStreamResponse(
                     } finally {
                         controls--;
                     }
+                    // Refusal retires every already-sent successor from this window. Stale tails do not
+                    // advance the fence again, so a fresh explicit action can use the returned epoch.
+                    if (fenced && message.inputEpoch === inputEpoch && !pointerCancel && status !== 'ok') inputEpoch++;
                     send(
                         encodeHostedBrowserStreamMessage({
                             type: 'control-result',
                             version: HOSTED_BROWSER_STREAM_VERSION,
                             id: message.id,
                             status,
+                            ...(fenced ? { inputEpoch } : {}),
                         })
                     );
                 };

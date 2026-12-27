@@ -19,7 +19,7 @@ export interface HostedBrowserStreamHandlers {
 }
 export interface HostedBrowserViewerStream {
     acknowledge(sequence: number): boolean;
-    control(action: HostedBrowserStreamControl, revision: number): boolean;
+    control(action: HostedBrowserStreamControl, revision: number, inputEpoch?: number): boolean;
     close(): void;
 }
 export interface HostedBrowserSocketOptions {
@@ -136,10 +136,20 @@ export class HostedBrowserSocket implements HostedBrowserViewerStream {
         this.#pending = undefined;
         return true;
     }
-    control(action: HostedBrowserStreamControl, revision: number): boolean {
+    control(action: HostedBrowserStreamControl, revision: number, inputEpoch?: number): boolean {
         if (this.#controls.size >= 16) return false;
         const id = ++this.#id;
-        if (!this.#send({ type: 'control', version: 1, id, revision, action })) return false;
+        if (
+            !this.#send({
+                type: 'control',
+                version: 1,
+                id,
+                revision,
+                action,
+                ...(inputEpoch === undefined ? {} : { inputEpoch }),
+            })
+        )
+            return false;
         this.#controls.add(id);
         return true;
     }

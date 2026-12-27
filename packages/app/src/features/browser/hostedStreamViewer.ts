@@ -18,6 +18,7 @@ interface RetainedHostedSession {
     expires: number;
     keyboard: boolean;
     pointer: boolean;
+    inputWindow?: 4;
 }
 const sessions = new WeakMap<Transport, Map<string, RetainedHostedSession>>();
 export function retainedHostedSession(transport: Transport, key: string): RetainedHostedSession | undefined {
@@ -60,19 +61,27 @@ export function createHostedStreamViewer(
     let locallyPressed = false;
     let gestureRevision = 0;
     let outstanding = 0;
+    let inputWindow = retained?.inputWindow === 4 ? 4 : 1;
+    let inputEpoch = 0;
+    let pipelineBlocked = false;
+    let serialBusy = false;
     let releaseSent = false;
     pointerSupport(pointerEnabled);
     type Keyboard = HostedBrowserStreamControl;
     const keys: Array<{ action: Keyboard; revision: number }> = [];
     const dispatch = (action: HostedBrowserStreamControl, revision: number) => {
-        if (!stream?.control(action, revision)) return false;
+        if (!(inputWindow === 4 ? stream?.control(action, revision, inputEpoch) : stream?.control(action, revision)))
+            return false;
         outstanding++;
+        if (inputWindow === 4 && !['pointer', 'wheel', 'click', 'type', 'key'].includes(action.action))
+            serialBusy = true;
         if (action.action === 'pointer' && action.phase === 'down') releaseSent = false;
         if (action.action === 'pointer' && action.phase === 'up') releaseSent = true;
         return true;
     };
     const cancelPointer = () => {
-        if (!gestureActive) return;
+        if (!gestureActive && !(inputWindow === 4 && outstanding && !pipelineBlocked)) return;
+        if (inputWindow === 4) pipelineBlocked = true;
         gestureActive = false;
         locallyPressed = false;
         releaseSent = false;
@@ -134,7 +143,17 @@ export function createHostedStreamViewer(
         fail(cause);
     };
     const drain = () => {
-        if (busy || !displayed || !stream || abort.signal.aborted) return;
+        if (!displayed || !stream || abort.signal.aborted || !currentScope()) return;
+        if (
+            busy &&
+            (inputWindow === 1 ||
+                outstanding >= inputWindow ||
+                serialBusy ||
+                pipelineBlocked ||
+                !keys.length ||
+                needsSize())
+        )
+            return;
         if (needsSize() && (!queued || queued.action !== 'viewport')) {
             if (resizing?.width === autoSize!.width && resizing?.height === autoSize!.height) return;
             resizing = autoSize;
@@ -151,6 +170,7 @@ export function createHostedStreamViewer(
             }
             busy = true;
             if (!dispatch(next.action, next.revision)) error(new Error('Browser input unavailable'));
+            else if (inputWindow === 4) drain();
             return;
         }
         if (!queued) return;
@@ -182,10 +202,18 @@ export function createHostedStreamViewer(
             },
             onControlResult(message) {
                 if (abort.signal.aborted || failed || generation !== attachment || !currentScope()) return;
-                if (message.status !== 'ok') disarmKeyboard();
+                if (message.inputEpoch !== undefined) inputEpoch = Math.max(inputEpoch, message.inputEpoch);
+                if (message.status !== 'ok') {
+                    if (inputWindow === 4) pipelineBlocked = true;
+                    disarmKeyboard();
+                }
                 settled();
                 outstanding = Math.max(0, outstanding - 1);
                 busy = outstanding > 0;
+                if (!busy) {
+                    serialBusy = false;
+                    pipelineBlocked = false;
+                }
                 if (
                     !busy &&
                     releaseSent &&
@@ -210,7 +238,7 @@ export function createHostedStreamViewer(
                 cancelPointer();
                 return true;
             }
-            if (!displayed || needsSize()) return false;
+            if (!displayed || needsSize() || pipelineBlocked || serialBusy || queued) return false;
             if (action.action === 'pointer' && action.phase === 'down') {
                 if (locallyPressed) {
                     cancelPointer();
@@ -256,6 +284,8 @@ export function createHostedStreamViewer(
             if (
                 !keyboardEnabled ||
                 keyboardDisarmed ||
+                pipelineBlocked ||
+                serialBusy ||
                 !displayed ||
                 needsSize() ||
                 failed ||
@@ -306,7 +336,11 @@ export function createHostedStreamViewer(
                 error(new Error('Browser connection changed'));
                 return;
             }
-            if ((action.action === 'click' || action.action === 'scroll') && (!displayed || needsSize())) return;
+            if (
+                (action.action === 'click' || action.action === 'scroll') &&
+                (!displayed || needsSize() || pipelineBlocked || serialBusy)
+            )
+                return;
             if (action.action !== 'click' && action.action !== 'scroll') {
                 cancelPointer();
                 clearKeys();
@@ -338,6 +372,12 @@ export function createHostedStreamViewer(
                 void transport.hostedBrowser!(projectId, { ...action, sessionId }, abort.signal).then(reply => {
                     if (abort.signal.aborted || !currentScope()) return;
                     busy = false;
+                    inputWindow = reply.inputWindow === 4 ? 4 : 1;
+                    inputEpoch = 0;
+                    outstanding = 0;
+                    resizing = undefined;
+                    pipelineBlocked = false;
+                    serialBusy = false;
                     keyboardEnabled = reply.keyboard === true;
                     pointerEnabled = reply.pointer === true;
                     pointerSupport(pointerEnabled);
@@ -388,6 +428,7 @@ export function createHostedStreamViewer(
                 url,
                 keyboard: keyboardEnabled,
                 pointer: pointerEnabled,
+                ...(inputWindow === 4 ? { inputWindow: 4 as const } : {}),
                 expires: Date.now() + 60_000,
             });
         },
