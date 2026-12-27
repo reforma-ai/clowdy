@@ -3,6 +3,7 @@ import type { ActorContext } from '../actor';
 import type { AttachmentsService } from '../attachments/service';
 import type { BrowserBroker } from '../browser/broker';
 import type { HostedBrowser } from '../browser/hosted';
+import type { HostedBrowserSetupService } from '../browser/setup';
 import type { Config } from '../config';
 import type { AgentRegistry } from '../engine/acp/registry';
 import type { FilesService } from '../files/service';
@@ -58,6 +59,7 @@ export interface Services {
     actor?: ActorContext;
     browser: BrowserBroker;
     hostedBrowser?: HostedBrowser;
+    hostedBrowserSetup?: HostedBrowserSetupService;
     /** The GitHub App connection: device authorization, the repositories granted to Clowdy, and the token that only trusted daemon code receives. */
     githubApp: GitHubAppAuth;
     /** What the app shows of that connection: the device authorization, the disconnect, and whether a place's origin is granted. */

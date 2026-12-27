@@ -107,6 +107,12 @@ test('Stage B2: unified tunnel streams interactive WS, blocks non-owners and adm
     expect(await closed.json()).toEqual({});
     expect((await f.remote(bob.credential.token, previewPath, 'POST', closePreview)).status).toBe(404);
 
+    const setup = await f.remote(f.client.token, 'browser-preview/setup');
+    expect(setup.status).toBe(200);
+    expect(await setup.json()).toMatchObject({ installed: expect.any(Boolean), canInstall: expect.any(Boolean) });
+    expect((await f.remote(bob.credential.token, 'browser-preview/setup')).status).toBe(404);
+    expect((await f.remote(bob.credential.token, 'browser-preview/setup', 'POST')).status).toBe(404);
+
     // Owner opens interactive WebSocket tunnel.
     const aliceWs = await openInteractive(f, f.client.token);
 

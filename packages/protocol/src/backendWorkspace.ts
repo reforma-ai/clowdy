@@ -524,6 +524,18 @@ const OPERATION_SPECS = [
         bodySchema: hostedBrowserRequestSchema,
         maxBodyBytes: 4096,
     }),
+    defineOp({
+        operation: 'hosted-browser-setup-get',
+        method: 'GET',
+        path: '/v1/browser-preview/setup',
+        ownerOnly: true,
+    }),
+    defineOp({
+        operation: 'hosted-browser-setup-install',
+        method: 'POST',
+        path: '/v1/browser-preview/setup',
+        ownerOnly: true,
+    }),
 
     // --- Project, chat, run, and workflow reads ---
     defineOp({

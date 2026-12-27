@@ -153,6 +153,7 @@ const OWNER_ONLY_ROUTES: readonly RegExp[] = [
     /^\/v1\/power$/,
     /^\/v1\/database(?:\/compact)?$/,
     /^\/v1\/browser-settings$/,
+    /^\/v1\/browser-preview\/setup$/,
     /^\/v1\/projects\/[^/]+\/browser-preview$/,
     /^\/v1\/archive-retention(?:\/preview)?$/,
     /^\/v1\/git-auto-sync$/,
@@ -503,6 +504,23 @@ export function createRoutes(context: RouteContext): Route[] {
                 const settings = writeBrowserSettings(store.db, { siteAccess, enabled }, revision);
                 if (!settings.enabled) await services.hostedBrowser?.closeAll();
                 return json(settings);
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/browser-preview\/setup$/,
+            handle: async () => {
+                if (!services.hostedBrowserSetup) throw unavailable('Browser setup is unavailable on this device');
+                return json(await services.hostedBrowserSetup.read());
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/browser-preview\/setup$/,
+            handle: async request => {
+                if (request.body !== null) throw invalid('Browser installation takes no input');
+                if (!services.hostedBrowserSetup) throw unavailable('Browser setup is unavailable on this device');
+                return json(await services.hostedBrowserSetup.install());
             },
         },
         {

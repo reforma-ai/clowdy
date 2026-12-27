@@ -1,6 +1,9 @@
 import { z } from 'zod';
 
+import type { AgentMaintenance } from './agents';
+
 export const MAX_HOSTED_BROWSER_JPEG_LENGTH = 1024 * 1024;
+export const HOSTED_BROWSER_NOT_INSTALLED = 'browser_not_installed';
 
 const sessionId = z.uuid({ version: 'v4' });
 const coordinate = z.number().min(0).max(1);
@@ -36,3 +39,10 @@ export const hostedBrowserReplySchema = z.object({
 
 export type HostedBrowserRequest = z.infer<typeof hostedBrowserRequestSchema>;
 export type HostedBrowserReply = z.infer<typeof hostedBrowserReplySchema>;
+
+/** The selected device's browser engine and the last or active owner-approved installation. */
+export interface HostedBrowserSetup {
+    installed: boolean;
+    canInstall: boolean;
+    maintenance?: AgentMaintenance;
+}
