@@ -757,7 +757,11 @@ test('BackendDaemonTunnel errors response stream on mid-stream worker error inst
             new Request('http://127.0.0.1/v1/commands', {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ type: 'settings.setWorktreeStart', requestId: 'req_1', value: 'base' }),
+                body: JSON.stringify({
+                    type: 'settings.setWorktreeStart',
+                    requestId: 'req_older_device',
+                    value: 'base',
+                }),
             }),
             'commands',
             '',
@@ -765,7 +769,7 @@ test('BackendDaemonTunnel errors response stream on mid-stream worker error inst
         );
         expect([refused.status, await refused.json()]).toMatchObject([
             501,
-            { requestId: 'req_1', error: { details: { reason: 'unsupported' } } },
+            { requestId: 'req_older_device', error: { details: { reason: 'unsupported' } } },
         ]);
         peer.data.operations = ['snapshot'];
         const reqPromise = tunnel.request(
