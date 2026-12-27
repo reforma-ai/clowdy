@@ -35,6 +35,20 @@ The [hosted screenshot slice](clo-1020-screenshot-report.md) returns the default
 
 The [hosted click slice](clo-1020-click-report.md) uses viewport CSS coordinates for a single left click under the same existing grant. Chromium verification covers a screenshot-to-click sequence, denial and takeover while a press is in flight. Hosted keyboard and click share the press and release acknowledgement code.
 
+The [production admission research](../research/hosted-admission/index.md) found that the ordinary run still opens via Desktop, while the hosted runtime only receives explicit fixture grants. Keep both of the existing tool's entry points. A first URL open creates the run's tab, and subsequent URL navigation stays in the tab it controls. Attaching to the selected tab uses the user's current authorized selection for the run's device and place, preserving that page. A missing, foreign, stale or ambiguous selection is refused. Site approval and tab identity remain separate checks.
+
+### CLO-1027 — Admit both actions through the ordinary agent tool
+
+Working chat: `cht_01MAW43M0FBRNPKH7S036CAYS7`. Extend the existing run composition, BrowserRepl and broker selection using trusted run and actor context and the current action and approval path. The runtime adapter supplies create, attach and navigation for the validated hosted target. Verify no Desktop fallback after a hosted route has been selected. Use the Store-backed normal tool path and the sandboxed Chromium fixture to cover both paths, approval denial, redirect origin checks, viewer detachment and takeover. Start with the run and broker code and avoid changes to `hosted.ts`, hosted input protocol and viewer while CLO-1026 owns them.
+
+The [ownership contract](../research/hosted-admission/ownership.md) identifies the authenticated command-entry source, the boundary between a run and a selected session, and the hybrid route that must carry the same enrolled authority.
+
+The [first admission slice](clo-1027-first-slice.md) exercises both intents at the ordinary tool entry with a Store-backed run and an injected hosted adapter. The production selection provider remains unconnected until run capture, enrollment checks and the actual hosted target can be verified together.
+
+### CLO-1028 — Surface the same hosted tab in Browser
+
+Depends on CLO-1027. Pass a server-authorized selection and session reference through the existing Browser panel and device transport. Represent requested new tabs separately from manual tabs in the same place. Preserve the actual attached page through viewer detach and revoke its grant on explicit tab close. Show an agent-controlled hosted tab even in Desktop without granting access to the separate device-routed native browser. Verify both paths on a disposable enrolled relay in the actual panel, including ordinary site approval, worktree switching and manual takeover. Coordinate shared viewer edits once CLO-1026 releases the input stage.
+
 - [ ] Exercise the same agent sequence in Electron and hosted Chromium, covering navigation, inspection, clicks, typing, screenshots and takeover in the tab the user sees.
 - [ ] Verify the hosted agent continues when the viewer hides or disconnects. Verify takeover stops input and late results in both hosts.
 - [ ] Confirm a host-specific primitive can report unsupported without adding a second tool or a parallel implementation of common commands.

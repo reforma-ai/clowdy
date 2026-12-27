@@ -1,6 +1,7 @@
 import { BROWSER_DISABLED_MESSAGE, BROWSER_ERROR } from '@clowdy/protocol';
 import { z } from 'zod';
 
+import { HostedAdmission } from '../browser/hostedAdmission';
 import { BrowserRepl, BrowserReplError } from '../browser/repl';
 import { withResultImages } from '../engine/tool-result';
 import { beginBrowserCall, finishBrowserCall } from './browser-history';
@@ -8,6 +9,7 @@ import { defineTool } from './tool-kit';
 
 import type { Run } from '@clowdy/protocol';
 import type { BrowserBroker } from '../browser/broker';
+import type { HostedAdmissionRuntime } from '../browser/hostedAdmission';
 import type { ToolDefinition } from '../engine/types';
 import type { Store } from '../store';
 import type { RunService } from './service';
@@ -26,7 +28,8 @@ export function browserTools(
     store?: Store,
     computerSkillAvailable = false,
     /** The switch of Settings → Browser, read at every call: a chat keeps its tools while the user changes it. */
-    browserEnabled: () => boolean = () => true
+    browserEnabled: () => boolean = () => true,
+    browserAdmission?: HostedAdmissionRuntime
 ): ToolDefinition[] {
     if (!run.chatId) return [];
     const repl = new BrowserRepl(
@@ -35,7 +38,8 @@ export function browserTools(
         runs ? (origin, signal) => runs.approveSite(run, origin, signal) : undefined,
         undefined,
         undefined,
-        browserEnabled
+        browserEnabled,
+        browserAdmission ? new HostedAdmission(store, browserAdmission) : undefined
     );
     const schema = z.object({
         title: z.string().trim().min(1).max(120),

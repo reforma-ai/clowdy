@@ -188,7 +188,8 @@ function allTools(
                   deps.runs,
                   deps.store,
                   computerSkillAvailable(deps.config.systemSkillsDir),
-                  () => readBrowserEnabled(deps.store.db)
+                  () => readBrowserEnabled(deps.store.db),
+                  deps.browserAdmission
               )
             : []),
         ...(taskChannel === 'mcp' ? tasks.map(asMcp) : tasks),

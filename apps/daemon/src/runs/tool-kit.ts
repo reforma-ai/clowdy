@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import type { QuestionEntry, QuestionOption } from '@clowdy/protocol';
 import type { BrowserBroker } from '../browser/broker';
+import type { HostedAdmissionRuntime } from '../browser/hostedAdmission';
 import type { Config } from '../config';
 import type { ThreadLimitKey } from '../db/appSettings';
 import type { ToolDefinition } from '../engine/types';
@@ -23,6 +24,8 @@ export interface AskQuestionPayload {
 
 export interface ToolDeps {
     browser?: BrowserBroker;
+    /** Trusted runtime/target selection; never supplied by agent tool arguments. */
+    browserAdmission?: HostedAdmissionRuntime;
     gitNetwork?: GitNetwork;
     gitRemote?: Pick<GitRemote, 'push'>;
     mcp?: McpService;

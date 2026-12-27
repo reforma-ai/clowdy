@@ -16,6 +16,7 @@ import { prepareComputerScript } from './computer-script';
 
 import type { BrowserAction, BrowserContext, BrowserImage } from '@clowdy/protocol';
 import type { BrowserBroker, BrowserOwner } from './broker';
+import type { HostedAdmission } from './hostedAdmission';
 
 const MANUAL = `Browser JavaScript:
 Each call runs in a fresh sandbox: variables do not persist. The controlled tab and its page state carry across calls in the run. Chain awaited actions within one call; return a value or use log(value) to see it. Action methods return text, including notices. A successful navigation or input normally gets an automatic accessibility diff if no later observation was made.
@@ -456,6 +457,9 @@ export async function approveBrowserContext(
 export class BrowserRepl {
     private leaseId?: string;
     private attachedTarget = false;
+    private admissionFailed = false;
+    private admissionChosen = false;
+    private admissionCheck?: (signal: AbortSignal) => Promise<void>;
     private manual = false;
     private computerManual = false;
     private busy = false;
@@ -471,7 +475,8 @@ export class BrowserRepl {
         private readonly computerIdleMs = COMPUTER_IDLE_MS,
         private readonly computerMaxSessions = COMPUTER_MAX_SESSIONS,
         /** Read at every call: the switch of Settings → Browser can change while a chat keeps its tools. */
-        private readonly browserEnabled: () => boolean = () => true
+        private readonly browserEnabled: () => boolean = () => true,
+        private readonly admission?: HostedAdmission
     ) {}
 
     async execute(
@@ -663,6 +668,10 @@ ${MANUAL.replace(
             if (!BROWSER_FREE_ACTIONS.has(raw.type as string)) {
                 if (!this.browserEnabled()) throw new Error(BROWSER_DISABLED_MESSAGE);
                 usedBrowser = true;
+                if (this.admission && !this.admissionChosen && raw.type !== 'goto' && raw.type !== 'attachSelected')
+                    throw new Error('Choose a browser target with goto or attachSelected first');
+                if (this.admissionFailed) throw new Error('Browser admission is unavailable');
+                await this.admissionCheck?.(actionSignal);
                 if (this.leaseId && !this.broker.valid(this.owner, this.leaseId)) this.leaseId = undefined;
                 if (!this.leaseId) {
                     if (this.attachedTarget) throw new Error('Browser attachment is unavailable');
@@ -1082,6 +1091,25 @@ ${MANUAL.replace(
             }
             if (!goto && !this.locationUnknown && this.currentUrl && !attach)
                 await approve(this.currentUrl, actionSignal, this.currentGeneration);
+            let admitted: Awaited<ReturnType<HostedAdmission['select']>> | undefined;
+            if (this.admission && request.type === 'open' && (attach || goto)) {
+                try {
+                    admitted = await this.admission.select(
+                        this.owner,
+                        attach ? { kind: 'attach-selected' } : { kind: 'create', url: request.url },
+                        actionSignal
+                    );
+                } catch (error) {
+                    this.admissionFailed = true;
+                    throw error;
+                }
+                this.admissionChosen = true;
+                if (admitted.kind === 'hosted') {
+                    this.attachedTarget = true;
+                    await approve(admitted.url, actionSignal);
+                    this.admissionCheck = admitted.check;
+                }
+            }
             if (attach) releaseCurrentLease();
             // A URL approval can outlast idle control. Open the approved URL through a fresh lease.
             if (
@@ -1091,22 +1119,30 @@ ${MANUAL.replace(
                 this.leaseId &&
                 !this.broker.valid(this.owner, this.leaseId)
             ) {
+                if (this.attachedTarget) throw new Error('Browser attachment is unavailable');
                 this.leaseId = undefined;
                 request = { type: 'open', url: request.url };
             }
+            await this.admissionCheck?.(actionSignal);
             const leaseId = this.leaseId;
             let response;
             try {
                 if (request.type === 'open') {
-                    response = await this.broker.open(this.owner, request.url, actionSignal, {
-                        ...(attach && { attachSelected: true }),
-                        ...(resume && { resume: true }),
-                        ...(create && { newTab: true }),
-                        ...(blank && { blank: true }),
-                        ...(!create && !attach && !leaseId && blankId && { tabId: blankId, navigateSelected: true }),
-                        ...(select && request.tabId && { tabId: request.tabId }),
-                        ...(callTitle && { callTitle }),
-                    });
+                    response =
+                        admitted?.kind === 'hosted'
+                            ? await admitted.open()
+                            : await this.broker.open(this.owner, request.url, actionSignal, {
+                                  ...(attach && { attachSelected: true }),
+                                  ...(resume && { resume: true }),
+                                  ...(create && { newTab: true }),
+                                  ...(blank && { blank: true }),
+                                  ...(!create &&
+                                      !attach &&
+                                      !leaseId &&
+                                      blankId && { tabId: blankId, navigateSelected: true }),
+                                  ...(select && request.tabId && { tabId: request.tabId }),
+                                  ...(callTitle && { callTitle }),
+                              });
                     this.leaseId = response.leaseId;
                 } else {
                     response = await this.broker.action(
@@ -1148,6 +1184,7 @@ ${MANUAL.replace(
                 if (blank) {
                     if (result.url !== 'about:blank' || !result.tabId) throw new Error('Blank tab identity changed');
                 } else await approve(result.url, actionSignal, result.generation);
+                await this.admissionCheck?.(actionSignal);
                 if (!this.broker.publishApproved(this.owner, this.leaseId!, response.actionId))
                     throw new Error('Browser lease is unavailable');
                 if (!blank) browserActionCompleted = true;
@@ -1293,6 +1330,7 @@ ${MANUAL.replace(
                     // A failed thumbnail must not turn an otherwise successful call into a failure.
                 }
             }
+            if (usedBrowser) await this.admissionCheck?.(controller.signal);
             const value = result === null ? '' : typeof result === 'string' ? result : JSON.stringify(result);
             const text = output([manual, value, logs.trimEnd(), diff], true);
             return {
@@ -1306,6 +1344,13 @@ ${MANUAL.replace(
             };
         } catch (error) {
             const fail = (msg: string) => new BrowserReplError(msg, operations, usedBrowser);
+            if (usedBrowser && this.admissionCheck) {
+                try {
+                    await this.admissionCheck(controller.signal);
+                } catch {
+                    throw fail('Browser admission is unavailable');
+                }
+            }
             if (refused) throw fail(output([refusal, manual]));
             if (handedOff)
                 return {
@@ -1329,6 +1374,13 @@ ${MANUAL.replace(
                 } catch {
                     if (refused) throw fail(output([refusal, manual]));
                     /* Keep the script failure when a fresh observation is unavailable. */
+                }
+            }
+            if (usedBrowser && this.admissionCheck) {
+                try {
+                    await this.admissionCheck(controller.signal);
+                } catch {
+                    throw fail('Browser admission is unavailable');
                 }
             }
             if (signal.aborted) throw fail(output([error instanceof Error ? error.message : String(error), manual]));

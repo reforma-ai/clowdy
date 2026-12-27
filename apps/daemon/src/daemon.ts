@@ -96,6 +96,7 @@ import { WorkflowWorkers } from './workflows/workers';
 
 import type { DaemonInfo } from '@clowdy/protocol';
 import type { BackendWorkerOptions } from './backend/worker/worker';
+import type { HostedAdmissionRuntime } from './browser/hostedAdmission';
 import type { Services } from './commands';
 import type { Config } from './config';
 import type { EngineRegistry } from './engine/types';
@@ -117,6 +118,8 @@ export interface Daemon {
 }
 
 export interface DaemonOptions {
+    /** Authenticated browser admission supplied by the target-selection composition. No authority is inferred when absent. */
+    browserAdmission?: HostedAdmissionRuntime;
     /** Replaces the engine registry; tests use it to script engines. */
     engines?: EngineRegistry;
     /** Replaces the agent registry; tests use it to keep the agents installed on the machine out of the run. */
@@ -256,6 +259,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                     {
                         store,
                         browser,
+                        browserAdmission: options.browserAdmission,
                         gitNetwork,
                         gitRemote,
                         mcp,
