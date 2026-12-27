@@ -248,7 +248,12 @@
     display: flex;
     grid-area: 1 / 2;
     align-self: center;
+    min-width: 0;
     margin-inline: var(--spacing-sm);
+}
+
+.headerAction:has(> .segments) {
+    max-width: min(var(--spacing-160), 45cqi);
 }
 
 .icon {
