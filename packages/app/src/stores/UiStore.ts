@@ -1970,6 +1970,11 @@ export class ProjectUi {
 export class UiStore {
     settingsOpen = false;
     settingsPage: SettingsPage = 'appearance';
+    /**
+     * On a phone Settings shows its list of pages or one page. This says it is on a page: opening Settings on a page goes to that page, and opening it with none goes to the
+     * list. Where the list and the page are side by side nothing reads it.
+     */
+    settingsPageShown = false;
     /** Daemon targeted by machine-scoped Settings pages (`local` or `enrolled:<connectionId>:<machineId>`). */
     settingsDaemonId: string = LOCAL_DAEMON_ID;
     /** The project whose own page is open inside Settings > Projects; `null` shows the list of projects. */
@@ -2087,6 +2092,7 @@ export class UiStore {
     /** Opens Settings, on `page` when given and else on the page last shown. */
     openSettings(page?: SettingsPage): void {
         this.settingsOpen = true;
+        this.settingsPageShown = page !== undefined;
 
         if (page) this.settingsPage = page;
     }
@@ -2098,6 +2104,7 @@ export class UiStore {
         spaceId: string | null = null
     ): void {
         this.settingsOpen = true;
+        this.settingsPageShown = true;
         this.settingsPage = page;
         if (organizationId !== null) this.settingsOrganizationId = organizationId;
         this.settingsOrganizationSpaceId = spaceId;
@@ -2105,6 +2112,11 @@ export class UiStore {
             this.settingsProjectId = null;
             this.settingsProjectLabel = null;
         }
+    }
+
+    /** Goes to the page of Settings, or back to the list of pages, where only one of them is on show. */
+    setSettingsPageShown(shown: boolean): void {
+        this.settingsPageShown = shown;
     }
 
     setSettingsOrganization(organizationId: string | null, preserveSpace = false): void {
@@ -2124,6 +2136,7 @@ export class UiStore {
     /** Opens Settings > Projects, on the page of `projectId` or, without one, on the list. */
     openProjectSettings(projectId: ProjectId | null = null, label: string | null = null): void {
         this.settingsOpen = true;
+        this.settingsPageShown = true;
         this.settingsPage = 'projects';
         this.settingsProjectId = projectId;
         this.settingsProjectLabel = label;
@@ -2152,6 +2165,7 @@ export class UiStore {
     /** Another page of Settings always starts from its top: Projects shows its list again. */
     showSettingsPage(page: SettingsPage): void {
         this.settingsPage = page;
+        this.settingsPageShown = true;
         this.settingsProjectId = null;
         this.settingsProjectLabel = null;
     }
