@@ -34,7 +34,7 @@ function RunDurationView({ timing, now, running }: { timing: ChatRunTiming; now?
                 <span className={styles.timingText}>{duration}</span>
                 <span className={styles.timingMark} aria-hidden>
                     {running ? (
-                        <StatusDot className={styles.timingDot} status="running" tone="success" />
+                        <StatusDot className={styles.timingDot} size="sm" status="running" tone="success" />
                     ) : (
                         <Oclock className={styles.timingIcon} width={12} height={12} />
                     )}
