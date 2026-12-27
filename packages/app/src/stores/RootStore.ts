@@ -2818,6 +2818,21 @@ export class RootStore {
                 binding: localBinding,
             });
         }
+        if (!localBinding && this.primarySession && space) {
+            const entry = this.daemons.entryOf(this.primarySession.daemonId);
+            localChoices.push({
+                daemonId: this.primarySession.daemonId,
+                isLocal: true,
+                name: thisComputerName(),
+                backendId: space.backendId,
+                spaceId: space.spaceId,
+                online: entry?.status === 'connected' && this.primarySession.phase === 'ready',
+                linked: false,
+                status: entry?.status ?? 'unavailable',
+                ...(entry?.error && { error: entry.error }),
+            });
+            seen.add(this.primarySession.daemonId);
+        }
         if (this.remoteDevicesPaused) return localChoices;
         const spaceConn = space && this.#backends?.connectionOfBackend(space.backendId);
         const machineConnections = space ? (spaceConn ? [spaceConn] : []) : this.#remoteConnections();

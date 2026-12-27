@@ -334,6 +334,26 @@ describe('RootStore device recovery', () => {
         };
     }
 
+    it('offers this computer as an unlinked device for a Space set up only elsewhere', async () => {
+        const { root } = await setup({ desktop: true });
+        try {
+            const spaceKey = keyOf(root.allSharedSpaces[0]!);
+            expect(root.spaceMachineChoices(spaceKey)).toEqual(
+                expect.arrayContaining([
+                    expect.objectContaining({
+                        daemonId: root.daemons.primaryId,
+                        isLocal: true,
+                        linked: false,
+                        online: true,
+                        status: 'connected',
+                    }),
+                ])
+            );
+        } finally {
+            root.dispose();
+        }
+    });
+
     it('rereads a project link from older devices that announce only the project', async () => {
         const { root, peer, emit, snapshots, answerLinks } = await setup();
         try {
