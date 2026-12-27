@@ -39,11 +39,17 @@ describe('workspace route boundary', () => {
         expect(classifyBackendWorkspaceRoute('POST', route, 'websocket')).toBeNull();
         expect(classifyBackendWorkspaceRoute('POST', `${route}?target=prj_2`, 'http')).toBeNull();
         expect(JSON.parse(parseBackendWorkspaceBody('hosted-browser', JSON.stringify(open)) ?? 'null')).toEqual(open);
+        const viewport = { width: 402, height: 874, deviceScaleFactor: 3, mobile: true, device: 'iphone-18-pro' };
+        const emulate = { action: 'viewport', sessionId, viewport };
+        expect(JSON.parse(parseBackendWorkspaceBody('hosted-browser', JSON.stringify(emulate)) ?? 'null')).toEqual(
+            emulate
+        );
         for (const action of [
             { ...open, url: 'file:///tmp/fixture.html' },
             { ...open, url: 'https://owner:secret@example.test/' },
             { action: 'evaluate', sessionId, expression: '1 + 1' },
             { action: 'click', sessionId, x: 1.1, y: 0.5 },
+            { ...emulate, viewport: { ...viewport, width: 3840, height: 3840 } },
         ]) {
             expect(parseBackendWorkspaceBody('hosted-browser', JSON.stringify(action))).toBeNull();
         }

@@ -3,15 +3,20 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
-import { HOSTED_BROWSER_NOT_INSTALLED, MAX_HOSTED_BROWSER_JPEG_LENGTH } from '@clowdy/protocol';
+import {
+    HOSTED_BROWSER_AUTO_SIZE,
+    HOSTED_BROWSER_NOT_INSTALLED,
+    MAX_HOSTED_BROWSER_JPEG_LENGTH,
+} from '@clowdy/protocol';
+import { CLEAR_EMULATION, emulationCommands } from '@clowdy/protocol/browserEmulation';
 
 import { CommandError, conflict, unavailable } from '../errors';
 
 import type { HostedBrowserReply, HostedBrowserRequest } from '@clowdy/protocol';
+import type { BrowserViewport } from '@clowdy/protocol/browserDevices';
 import type { ActorContext } from '../actor';
 
-const WIDTH = 800;
-const HEIGHT = 600;
+const { width: WIDTH, height: HEIGHT } = HOSTED_BROWSER_AUTO_SIZE;
 const MAX_SESSIONS = 3;
 const IDLE_MS = 60_000;
 const COMMAND_MS = 4_000;
@@ -129,11 +134,38 @@ class DebugPipe {
     }
 }
 
+interface NavigationHistory {
+    currentIndex: number;
+    entries: { id: number; url: string }[];
+}
+
+interface VisualViewport {
+    pageX: number;
+    pageY: number;
+    clientWidth: number;
+    clientHeight: number;
+    scale: number;
+}
+
+function isWebPage(url: string): boolean {
+    const parsed = URL.parse(url);
+    return (
+        !!parsed &&
+        (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+        !parsed.username &&
+        !parsed.password
+    );
+}
+
 class HostedTab {
+    #viewport: BrowserViewport | null = null;
+    #visible?: VisualViewport;
+
     constructor(
         private readonly pipe: DebugPipe,
         private readonly targetId: string,
-        private readonly sessionId: string
+        private readonly sessionId: string,
+        private readonly chromeMajor: string
     ) {}
 
     close(): Promise<void> {
@@ -145,9 +177,70 @@ class HostedTab {
         if (result.errorText || result.isDownload) throw unavailable('The device browser couldn’t open this page');
     }
 
+    async #page(method: string, params: object = {}): Promise<Record<string, unknown>> {
+        const deadline = Date.now() + COMMAND_MS;
+        for (;;) {
+            try {
+                return await this.pipe.send(method, params, this.sessionId);
+            } catch (error) {
+                if (
+                    !(error instanceof BrowserProtocolError) ||
+                    error.protocolMessage !== 'Not attached to an active page' ||
+                    Date.now() >= deadline
+                )
+                    throw error;
+                // Chromium briefly rejects commands while a navigation replaces its renderer.
+                await new Promise(resolve => setTimeout(resolve, 25));
+            }
+        }
+    }
+
+    async history(): Promise<{ back?: number; forward?: number }> {
+        const { currentIndex, entries } = (await this.#page(
+            'Page.getNavigationHistory'
+        )) as unknown as NavigationHistory;
+        return {
+            back: entries.slice(0, currentIndex).findLast(entry => isWebPage(entry.url))?.id,
+            forward: entries.slice(currentIndex + 1).find(entry => isWebPage(entry.url))?.id,
+        };
+    }
+
+    async traverse(action: 'back' | 'forward'): Promise<void> {
+        const entryId = (await this.history())[action];
+        if (entryId !== undefined) await this.#page('Page.navigateToHistoryEntry', { entryId });
+    }
+
+    async reload(): Promise<void> {
+        await this.#page('Page.reload');
+    }
+
+    async viewport(viewport: BrowserViewport | null): Promise<void> {
+        // Auto has an explicit content size: headless window dimensions include browser chrome.
+        const commands = viewport
+            ? emulationCommands(viewport, 1, this.chromeMajor)
+            : [
+                  ...CLEAR_EMULATION,
+                  ...emulationCommands(
+                      { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false },
+                      1,
+                      this.chromeMajor
+                  ),
+              ];
+        for (const { method, params } of commands) await this.pipe.send(method, params, this.sessionId);
+        this.#viewport = viewport;
+        this.#visible = undefined;
+    }
+
+    async visible(): Promise<VisualViewport> {
+        const { cssVisualViewport } = await this.pipe.send('Page.getLayoutMetrics', {}, this.sessionId);
+        return cssVisualViewport as VisualViewport;
+    }
+
     async input(request: Extract<HostedBrowserRequest, { action: 'click' | 'scroll' }>): Promise<void> {
-        const x = Math.min(WIDTH - 1, request.x * WIDTH);
-        const y = Math.min(HEIGHT - 1, request.y * HEIGHT);
+        // Input is relative to the visual viewport in CSS pixels, never JPEG pixels or device pixels.
+        const visible = this.#visible ?? (await this.visible());
+        const x = Math.min(visible.clientWidth - 1, request.x * visible.clientWidth);
+        const y = Math.min(visible.clientHeight - 1, request.y * visible.clientHeight);
         if (request.action === 'scroll') {
             await this.pipe.send(
                 'Input.dispatchMouseEvent',
@@ -170,28 +263,59 @@ class HostedTab {
     }
 
     async frame(): Promise<HostedBrowserReply> {
-        const { targetInfo } = (await this.pipe.send('Target.getTargetInfo', { targetId: this.targetId })) as {
-            targetInfo?: { url?: string };
-        };
-        const url = targetInfo?.url;
-        if (typeof url !== 'string' || url.length > 2048 || !/^https?:\/\//.test(url)) return {};
-        let data: unknown;
         try {
-            ({ data } = await this.pipe.send(
-                'Page.captureScreenshot',
-                { format: 'jpeg', quality: 65 },
-                this.sessionId
-            ));
+            return await this.#frame();
         } catch (error) {
-            // A top-level navigation can pause frame capture while Chromium swaps the renderer.
+            // Any page command can encounter the old renderer during a top-level navigation.
             if (error instanceof BrowserProtocolError && error.protocolMessage === 'Not attached to an active page')
                 return {};
             throw error;
         }
+    }
+
+    async #frame(): Promise<HostedBrowserReply> {
+        const { targetInfo } = (await this.pipe.send('Target.getTargetInfo', { targetId: this.targetId })) as {
+            targetInfo?: { url?: string };
+        };
+        const url = targetInfo?.url;
+        // The standard blank page can be reached by a link and must retain a usable Back control.
+        if (typeof url !== 'string' || url.length > 2048 || (url !== 'about:blank' && !isWebPage(url))) return {};
+        const history = await this.history();
+        const visible = await this.visible();
+        const ratio = this.#viewport?.deviceScaleFactor || 1;
+        // Keep the encoded surface within Auto's pixel budget, including high-DPR devices.
+        const scale = Math.min(1, WIDTH / visible.clientWidth, HEIGHT / visible.clientHeight) / ratio;
+        const { data } = await this.pipe.send(
+            'Page.captureScreenshot',
+            {
+                format: 'jpeg',
+                quality: 65,
+                captureBeyondViewport: false,
+                clip: {
+                    x: visible.pageX,
+                    y: visible.pageY,
+                    width: visible.clientWidth,
+                    height: visible.clientHeight,
+                    scale,
+                },
+            },
+            this.sessionId
+        );
         if (typeof data !== 'string' || data.length > MAX_HOSTED_BROWSER_JPEG_LENGTH) {
             throw unavailable('The browser frame is too large');
         }
-        return { frame: { jpeg: data, url } };
+        this.#visible = visible;
+        return {
+            frame: {
+                jpeg: data,
+                url,
+                controls: {
+                    canGoBack: history.back !== undefined,
+                    canGoForward: history.forward !== undefined,
+                    viewport: this.#viewport,
+                },
+            },
+        };
     }
 }
 
@@ -227,17 +351,11 @@ async function launch(executable: string, signal: AbortSignal, onClose: () => vo
         const { sessionId } = await pipe.send('Target.attachToTarget', { targetId, flatten: true });
         if (typeof sessionId !== 'string') throw unavailable('The device browser didn’t open a page');
         await pipe.send('Browser.setDownloadBehavior', { behavior: 'deny' });
-        await pipe.send(
-            'Emulation.setDeviceMetricsOverride',
-            {
-                width: WIDTH,
-                height: HEIGHT,
-                deviceScaleFactor: 1,
-                mobile: false,
-            },
-            sessionId
-        );
-        return new HostedTab(pipe, targetId, sessionId);
+        const { product } = await pipe.send('Browser.getVersion');
+        const chromeMajor = typeof product === 'string' ? /\/(\d+)/.exec(product)?.[1] : undefined;
+        const tab = new HostedTab(pipe, targetId, sessionId, chromeMajor ?? '120');
+        await tab.viewport(null);
+        return tab;
     } catch {
         if (pipe) await pipe.close();
         else await rm(profile, { recursive: true, force: true });
@@ -325,6 +443,9 @@ export class HostedBrowser {
             const tab = await active.tab;
             active.lifetime.signal.throwIfAborted();
             if (request.action === 'open') await tab.navigate(request.url);
+            if (request.action === 'back' || request.action === 'forward') await tab.traverse(request.action);
+            if (request.action === 'reload') await tab.reload();
+            if (request.action === 'viewport') await tab.viewport(request.viewport);
             if (request.action === 'click' || request.action === 'scroll') await tab.input(request);
             return await tab.frame();
         } catch (error) {
