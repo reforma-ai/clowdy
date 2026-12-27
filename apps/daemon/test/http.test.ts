@@ -144,6 +144,7 @@ describe('auth', () => {
             ALTER TABLE chats DROP COLUMN work_pending;
             ALTER TABLE chats DROP COLUMN run_timing;
             ALTER TABLE runs DROP COLUMN work_plan;
+            ALTER TABLE runs DROP COLUMN told_policy;
             DROP TABLE task_events;
             DROP TABLE history_changes;
             DROP TABLE history_state;
