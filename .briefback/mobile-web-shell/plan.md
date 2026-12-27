@@ -48,7 +48,7 @@ export function useCompactScreen(): boolean;
   Owns `packages/components/src/{Modal,modals,SettingsLayout}`, `packages/app/src/features/{settings,quickSearch}`. Needs the helper from 1.
 - [x] **3. Split views** (CLO-1044; `03aea86da`): one shared split view for Changes and the file manager; one column on a phone; files view only.
   Owns `packages/components/src/Resizable`, `packages/file-manager`, `packages/app/src/features/{changes,files}`. Needs the helper from 1.
-- [ ] **4. Integration** (CLO-1045): review, checks at phone and desktop sizes, `DESIGN.md`, `CHANGELOG.md`, README, delivery. Needs 1 to 3.
+- [x] **4. Integration** (CLO-1045; `8695d8ab2` docs, `c9cd53210` fixes of the review): review, checks at phone and desktop sizes, `DESIGN.md`, `CHANGELOG.md`, README, delivery. Needs 1 to 3.
 
 ## Checks
 
