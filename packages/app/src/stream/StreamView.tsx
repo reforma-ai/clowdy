@@ -95,8 +95,6 @@ export interface StreamViewProps {
     ref?: Ref<StreamViewHandle>;
     items: StreamItem[];
     history?: { loading: boolean; error?: string; load: () => Promise<void> };
-    /** Keep only the two latest completed compaction boundaries by default. */
-    trimCompactedHistory?: boolean;
     /** Reveal a referenced message after the stream and any collapsed work have mounted. */
     revealMessage?: string;
     onMessageRevealed?: (found: boolean) => void;
@@ -184,9 +182,8 @@ function commandBeforeReply(items: readonly StreamItem[]) {
  * "Worked for" line.
  */
 export const StreamView = observer(function StreamView({
-    items: allItems,
+    items,
     history,
-    trimCompactedHistory = false,
     entranceIds,
     onEntrancesShown,
     scrollMemory,
@@ -214,32 +211,6 @@ export const StreamView = observer(function StreamView({
     onCanJumpToLastPromptChange,
     ref,
 }: StreamViewProps) {
-    const cutoff = useMemo(() => {
-        if (!trimCompactedHistory) return 0;
-        let seen = 0;
-        let compactionCutoff = 0;
-        for (let index = allItems.length - 1; index >= 0; index--) {
-            const body = allItems[index].body;
-            if (body.kind === 'tool' && body.name === COMPACT_TOOL && body.state === 'done' && ++seen === 2) {
-                compactionCutoff = index;
-                break;
-            }
-        }
-        if (compactionCutoff === 0) return 0;
-        const latestHumanUser = allItems.findLastIndex(item => item.body.kind === 'user' && !item.body.from);
-        const latestUser =
-            latestHumanUser >= 0 ? latestHumanUser : allItems.findLastIndex(item => item.body.kind === 'user');
-        return latestUser >= 0 ? Math.min(compactionCutoff, latestUser) : compactionCutoff;
-    }, [allItems, trimCompactedHistory]);
-    const boundary = cutoff > 0 ? allItems[cutoff].id : undefined;
-    const [expandedBoundary, setExpandedBoundary] = useState<string>();
-    const revealIndex = revealMessage === undefined ? -1 : allItems.findIndex(item => item.id === revealMessage);
-    const revealOlder = revealIndex >= 0 && revealIndex < cutoff;
-    useEffect(() => {
-        if (revealOlder) setExpandedBoundary(boundary);
-    }, [revealOlder, boundary]);
-    const hidden = boundary !== undefined && expandedBoundary !== boundary && !revealOlder;
-    const items = useMemo(() => (hidden ? allItems.slice(cutoff) : allItems), [allItems, cutoff, hidden]);
     const scroller = useRef<HTMLDivElement>(null);
     const inset = Number.isFinite(composerInset) ? Math.max(0, composerInset) : 0;
     const surfaceInset = Number.isFinite(composerSurfaceInset)
@@ -459,7 +430,7 @@ export const StreamView = observer(function StreamView({
             restoreScrollPosition(scroller.current, olderPosition.current);
             olderPosition.current = undefined;
         }
-    }, [allItems, history?.loading]);
+    }, [items, history?.loading]);
 
     const project = useOptionalProjectState();
     const nextChildCalls = new Set<string>();
@@ -693,15 +664,6 @@ export const StreamView = observer(function StreamView({
                                                 </Alert>
                                             )}
                                         </>
-                                    )}
-                                    {hidden && (
-                                        <Marker variant="separator">
-                                            <MarkerContent>
-                                                <Button variant="inline" onPress={() => setExpandedBoundary(boundary)}>
-                                                    {m.desktop_show_older_messages()}
-                                                </Button>
-                                            </MarkerContent>
-                                        </Marker>
                                     )}
                                     {items.length === 0 && emptyState}
                                     {blocks.map(block => {

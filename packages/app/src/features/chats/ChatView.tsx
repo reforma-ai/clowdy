@@ -231,7 +231,6 @@ export function ChatView({
                 onPasteFiles={files => composer.current?.pasteFiles(files)}
             >
                 <ConversationView
-                    trimCompactedHistory
                     ref={streamView}
                     compactComposer={sideChat}
                     showWorkProgress={composerBannerPreferences.isShownAbove(
