@@ -34,12 +34,21 @@ function rowStatus(entry: ActivityEntry, activity: ActivityStore) {
     const status = run && shownRunStatus(run);
     if (status === 'failed' || status === 'blocked' || status === 'queued')
         return { label: RUN_STATUS_VIEW[status].label, tone: RUN_STATUS_VIEW[status].tone, ring: false };
-    if (entry.attention || (entry.kind === 'chat' && entry.askingInside))
+    if (entry.attention || status === 'waiting_user' || (entry.kind === 'chat' && entry.askingInside))
         return { label: m.desktop_settings_activity_waiting(), tone: 'accent' as const, ring: false };
     if (entry.unread && entry.intermediateReply)
         return { label: m.desktop_settings_activity_unread_reply(), tone: 'warning' as const, ring: false };
-    if (entry.context || (entry.kind === 'chat' && entry.workingInside && status !== 'running'))
-        return { label: m.desktop_settings_activity_agents_inside(), tone: 'success' as const, ring: true };
+    if (entry.context || (entry.kind === 'chat' && entry.workingInside && status !== 'running')) {
+        const progress = entry.kind === 'chat' ? workPlanProgress(run?.workPlan) : undefined;
+        const baseLabel = m.desktop_settings_activity_agents_inside();
+        return {
+            label: progress ? workProgressLabel(baseLabel, progress) : baseLabel,
+            tone: 'success' as const,
+            ring: true,
+            progress,
+            live: false,
+        };
+    }
     if (entry.unread)
         return {
             label: entry.intermediateReply
@@ -48,10 +57,7 @@ function rowStatus(entry: ActivityEntry, activity: ActivityStore) {
             tone: 'warning' as const,
             ring: false,
         };
-    const progress =
-        entry.kind === 'chat' && (status === 'running' || status === 'waiting_background')
-            ? workPlanProgress(run?.workPlan)
-            : undefined;
+    const progress = entry.kind === 'chat' ? workPlanProgress(run?.workPlan) : undefined;
     const baseLabel = m.desktop_settings_activity_working();
     return {
         label: progress ? workProgressLabel(baseLabel, progress) : baseLabel,
@@ -181,6 +187,7 @@ export function ActivityMenuBody({ onSelect }: { onSelect: () => void }) {
                                                                     completed={status.progress.completed}
                                                                     total={status.progress.total}
                                                                     live={status.live}
+                                                                    ring={status.ring}
                                                                 />
                                                             </span>
                                                         </Tooltip>

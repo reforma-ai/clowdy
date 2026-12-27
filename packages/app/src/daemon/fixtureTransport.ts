@@ -1,6 +1,7 @@
 import { MemoryFileSystem } from '@clowdy/file-manager/memory';
 import {
     ACTIVE_RUN_STATUSES,
+    activeWorkPlanRunIds,
     branchNameProblem,
     branchPrefixOf,
     branchPrefixProblem,
@@ -569,81 +570,76 @@ export class FixtureTransport implements Transport {
             const parent = byId.get(id)?.parentChatId;
             if (parent && byId.has(parent)) visible.add(parent);
         }
+        const activityChats = this.#data.chats.filter(chat => visible.has(chat.id));
+        const activityRuns = this.#data.runs.filter(
+            run =>
+                run.archivedAt === undefined &&
+                (this.#data.chats.some(chat => chat.archivedAt === undefined && chat.orchestratorRunId === run.id) ||
+                    (run.parentRunId !== undefined &&
+                        ['running', 'waiting_background', 'waiting_user', 'queued', 'blocked'].includes(run.status)))
+        );
+        const keepWorkPlanIds = activeWorkPlanRunIds(activityChats, activityRuns);
         return structuredClone({
             cursor: this.#cursor,
             projects: this.#listed(),
             activity: {
                 ...(this.#chatCompletions && { chatCompletions: true }),
-                chats: this.#data.chats
-                    .filter(chat => visible.has(chat.id))
-                    .map(
-                        ({
-                            id,
-                            projectId,
-                            title,
-                            engine,
-                            orchestratorRunId,
-                            parentChatId,
-                            sideChat,
-                            archivedAt,
-                            completion,
-                            intermediateReply,
-                            workPending,
-                        }) => ({
-                            id,
-                            projectId,
-                            title,
-                            engine,
-                            orchestratorRunId,
-                            parentChatId,
-                            sideChat,
-                            archivedAt,
-                            ...(completion && { completion }),
-                            ...(intermediateReply && { intermediateReply }),
-                            ...(workPending && { workPending }),
-                        })
-                    ),
-                runs: this.#data.runs
-                    .filter(
-                        run =>
-                            run.archivedAt === undefined &&
-                            (this.#data.chats.some(
-                                chat => chat.archivedAt === undefined && chat.orchestratorRunId === run.id
-                            ) ||
-                                (run.parentRunId !== undefined &&
-                                    ['running', 'waiting_background', 'waiting_user', 'queued', 'blocked'].includes(
-                                        run.status
-                                    )))
-                    )
-                    .map(
-                        ({
-                            id,
-                            projectId,
-                            rootRunId,
-                            parentRunId,
-                            chatId,
-                            name,
-                            summary,
-                            engine,
-                            status,
-                            awaitingUser,
-                            finishedAt,
-                            workPlan,
-                        }) => ({
-                            id,
-                            projectId,
-                            rootRunId,
-                            parentRunId,
-                            chatId,
-                            name,
-                            summary,
-                            engine,
-                            status,
-                            awaitingUser,
-                            finishedAt,
-                            ...((status === 'running' || status === 'waiting_background') && workPlan && { workPlan }),
-                        })
-                    ),
+                chats: activityChats.map(
+                    ({
+                        id,
+                        projectId,
+                        title,
+                        engine,
+                        orchestratorRunId,
+                        parentChatId,
+                        sideChat,
+                        archivedAt,
+                        completion,
+                        intermediateReply,
+                        workPending,
+                    }) => ({
+                        id,
+                        projectId,
+                        title,
+                        engine,
+                        orchestratorRunId,
+                        parentChatId,
+                        sideChat,
+                        archivedAt,
+                        ...(completion && { completion }),
+                        ...(intermediateReply && { intermediateReply }),
+                        ...(workPending && { workPending }),
+                    })
+                ),
+                runs: activityRuns.map(
+                    ({
+                        id,
+                        projectId,
+                        rootRunId,
+                        parentRunId,
+                        chatId,
+                        name,
+                        summary,
+                        engine,
+                        status,
+                        awaitingUser,
+                        finishedAt,
+                        workPlan,
+                    }) => ({
+                        id,
+                        projectId,
+                        rootRunId,
+                        parentRunId,
+                        chatId,
+                        name,
+                        summary,
+                        engine,
+                        status,
+                        awaitingUser,
+                        finishedAt,
+                        ...(keepWorkPlanIds.has(id) && workPlan && { workPlan }),
+                    })
+                ),
                 ...((this.#readSyncEnabled || this.#readStates.size > 0) && {
                     readStates: Object.fromEntries(this.#readStates),
                 }),

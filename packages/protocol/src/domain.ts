@@ -1365,6 +1365,71 @@ export function shownRunReason(run: Pick<Run, 'status' | 'awaitingUser' | 'statu
     return shownRunStatus(run) === run.status ? run.statusReason : 'Waiting for you';
 }
 
+/**
+ * Run IDs whose `workPlan` should be included in `ActivitySnapshot`: active `running` / `waiting_background` runs
+ * and orchestrator runs whose chat still has pending coordination or active descendant threads/subagents.
+ */
+export function activeWorkPlanRunIds(
+    chats: readonly {
+        id: string;
+        orchestratorRunId?: string | null;
+        parentChatId?: string | null;
+        archivedAt?: number | null;
+        workPending?: boolean | number | null;
+    }[],
+    runs: readonly {
+        id: string;
+        rootRunId: string;
+        parentRunId?: string | null;
+        status: RunStatus;
+        archivedAt?: number | null;
+    }[]
+): Set<string> {
+    const activeRunIds = new Set<string>();
+    const chatById = new Map<string, (typeof chats)[number]>();
+    const chatByOrchestrator = new Map<string, (typeof chats)[number]>();
+    for (const chat of chats) {
+        chatById.set(chat.id, chat);
+        if (chat.orchestratorRunId) chatByOrchestrator.set(chat.orchestratorRunId, chat);
+    }
+
+    const markWithAncestors = (startChatId: string | undefined, includeSelf: boolean) => {
+        let currentId = includeSelf
+            ? startChatId
+            : startChatId
+              ? (chatById.get(startChatId)?.parentChatId ?? undefined)
+              : undefined;
+        const visited = new Set<string>();
+        while (currentId && !visited.has(currentId)) {
+            visited.add(currentId);
+            const chat = chatById.get(currentId);
+            if (!chat) break;
+            if (chat.archivedAt == null && chat.orchestratorRunId) activeRunIds.add(chat.orchestratorRunId);
+            currentId = chat.parentChatId ?? undefined;
+        }
+    };
+
+    for (const chat of chats) {
+        if (chat.archivedAt == null && chat.workPending) markWithAncestors(chat.id, true);
+    }
+
+    for (const run of runs) {
+        if (run.archivedAt != null) continue;
+        if (run.status === 'running' || run.status === 'waiting_background') {
+            activeRunIds.add(run.id);
+        }
+        if (!isTerminalRunStatus(run.status)) {
+            if (run.parentRunId != null) {
+                markWithAncestors(chatByOrchestrator.get(run.rootRunId)?.id, true);
+            } else {
+                markWithAncestors(chatByOrchestrator.get(run.id)?.id, false);
+            }
+        }
+    }
+
+    return activeRunIds;
+}
+
 export interface WorkPlanStep {
     /** Optional stable step identifier when a provider or tool supplies one. */
     id?: string;

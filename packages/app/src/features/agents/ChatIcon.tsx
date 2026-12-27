@@ -76,8 +76,8 @@ export function ChatStatus({
     const showDraft = draft && tone === 'neutral' && ownStatus === undefined;
     const showBackground = ownStatus === 'waiting_background';
     const progress =
-        showWorkProgress && !showAgents && (ownStatus === 'running' || ownStatus === 'waiting_background')
-            ? workPlanProgress(own?.workPlan)
+        showWorkProgress && (ownStatus === 'running' || ownStatus === 'waiting_background' || showAgents)
+            ? workPlanProgress(run?.workPlan)
             : undefined;
     const baseLabel = showAgents
         ? agentsInside
@@ -97,16 +97,17 @@ export function ChatStatus({
     return (
         <Tooltip content={label}>
             <span className={className} role="img" aria-label={label} tabIndex={-1}>
-                {showAgents ? (
-                    <StatusDot tone="success" className={styles.agents} />
-                ) : showDraft ? (
-                    <Edit className={styles.draft} aria-hidden />
-                ) : progress ? (
+                {progress ? (
                     <WorkProgressPill
                         completed={progress.completed}
                         total={progress.total}
                         live={ownStatus === 'running'}
+                        ring={showAgents}
                     />
+                ) : showAgents ? (
+                    <StatusDot tone="success" className={styles.agents} />
+                ) : showDraft ? (
+                    <Edit className={styles.draft} aria-hidden />
                 ) : showBackground ? (
                     <BoltBordered className={styles.command} aria-hidden />
                 ) : (

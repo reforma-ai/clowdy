@@ -1,4 +1,5 @@
 import { homedir } from 'node:os';
+import { activeWorkPlanRunIds } from '@clowdy/protocol';
 
 import {
     type ActorContext,
@@ -99,7 +100,7 @@ function activitySnapshot(store: Store, actor: ActorContext): ActivitySnapshot {
         SELECT runs.id, runs.project_id AS projectId, runs.root_run_id AS rootRunId, runs.parent_run_id AS parentRunId,
                runs.chat_id AS chatId, runs.name, runs.summary, runs.engine, runs.status, runs.awaiting_user AS awaitingUser,
                runs.archived_at AS archivedAt, runs.finished_at AS finishedAt,
-               CASE WHEN runs.status IN ('running', 'waiting_background') THEN runs.work_plan ELSE NULL END AS workPlan
+               runs.work_plan AS workPlan
         FROM runs
         LEFT JOIN runs root ON root.id = runs.root_run_id
         LEFT JOIN chats c ON c.id = COALESCE(runs.chat_id, root.chat_id)
@@ -114,6 +115,8 @@ function activitySnapshot(store: Store, actor: ActorContext): ActivitySnapshot {
         awaitingUser: number;
         workPlan: string | null;
     })[];
+
+    const keepWorkPlanIds = activeWorkPlanRunIds(chats, runs);
 
     return {
         chatCompletions: true,
@@ -130,7 +133,7 @@ function activitySnapshot(store: Store, actor: ActorContext): ActivitySnapshot {
             clean({
                 ...run,
                 awaitingUser: run.awaitingUser ? true : undefined,
-                workPlan: parseJson<WorkPlan>(run.workPlan),
+                workPlan: keepWorkPlanIds.has(run.id) ? parseJson<WorkPlan>(run.workPlan) : undefined,
             })
         ),
         readStates: listActorChatReadStates(store.db, actor),

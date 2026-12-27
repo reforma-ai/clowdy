@@ -5,6 +5,7 @@ import { StatusDot } from './StatusDot';
 import styles from './WorkProgressPill.module.css';
 
 import type { WorkPlan } from '@clowdy/protocol';
+import type { CSSProperties } from 'react';
 
 export interface WorkPlanProgress {
     completed: number;
@@ -37,15 +38,28 @@ export interface WorkProgressPillProps {
     completed: number;
     total: number;
     live?: boolean;
+    ring?: boolean;
     className?: string;
 }
 
-/** Compact pill showing a green status dot beside completed/total work-plan step counts. */
-export function WorkProgressPill({ completed, total, live = false, className }: WorkProgressPillProps) {
+/** Compact pill showing completed/total work-plan step counts beside a green status dot, with a circular progress border. */
+export function WorkProgressPill({ completed, total, live = false, ring = false, className }: WorkProgressPillProps) {
+    const percent = total > 0 ? Math.min(100, Math.max(0, Math.round((completed / total) * 1000) / 10)) : 0;
+
     return (
-        <span className={cn(styles.pill, className)} data-work-progress="">
-            <StatusDot size="sm" status={live ? 'running' : undefined} tone="success" />
+        <span
+            className={cn(styles.pill, className)}
+            style={{ '--work-progress': `${percent}%` } as CSSProperties}
+            data-work-progress=""
+            data-ring={ring || undefined}
+        >
             <span className={styles.count}>{`${completed}/${total}`}</span>
+            <StatusDot
+                size="sm"
+                status={live && !ring ? 'running' : undefined}
+                tone="success"
+                className={ring ? styles.ring : undefined}
+            />
         </span>
     );
 }

@@ -241,6 +241,11 @@
     padding-inline-end: calc((var(--clowdy-listbox-item-height) - var(--spacing-24)) / 2);
 }
 
+.chatRow:has(.archiveStatus [data-work-progress]) {
+    --clowdy-listbox-item-end-inset: calc((var(--clowdy-listbox-item-height) - var(--spacing-18)) / 2);
+    padding-inline-end: var(--clowdy-listbox-item-end-inset);
+}
+
 /*
  * The row of a sub-agent that works has no actions, so its dot stays where it is on hover, in the room the chat's dot takes at rest (24px, the dot itself 6px) and as far
  * from the row's edge (a chat's row has a button at its end, which sets that inset: `ListBox.module.css`). One that is over has its Archive button there (`.archivable`).
