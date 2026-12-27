@@ -31,6 +31,9 @@ const MARKS: Record<string, Mark> = {
     pi: Pi,
 };
 
+/** The agents that have a mark of their own. */
+export const PROVIDER_MARK_IDS = Object.keys(MARKS);
+
 export interface ProviderIconProps extends Omit<SVGProps<SVGSVGElement>, 'children'> {
     /** The agent's id; an agent without a mark of its own gets a plain ring. */
     agentId: string;

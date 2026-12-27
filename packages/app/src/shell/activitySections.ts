@@ -1,29 +1,54 @@
+import type { Project } from '@clowdy/protocol';
 import type { ActivityEntry } from '../stores/ActivityStore';
+import type { RootStore } from '../stores/RootStore';
+
+export interface ActivitySection {
+    project: Project;
+    /** What waits for the user, shown above all the Spaces. */
+    waiting: ActivityEntry[];
+    rest: ActivityEntry[];
+}
+
+/** The Spaces with something to show, in the order of the navigation. */
+export function activitySections(root: RootStore): ActivitySection[] {
+    const spaces = root.activity.spaces;
+    return (root.navigationProjects ?? root.projects).flatMap(project => {
+        const space = spaces.find(candidate => candidate.projectId === project.id);
+        return space?.entries.length ? [{ project, ...splitWaitingEntries(space.entries) }] : [];
+    });
+}
 
 /**
  * Parts a Space's tree of entries (parents before their children) into the ones that wait for the user and the rest.
  * A parent shown only as context stays while something is left inside it, and a row whose parent moved out takes its place.
  */
-export function splitWaitingEntries(entries: readonly ActivityEntry[]): {
-    waiting: ActivityEntry[];
-    rest: ActivityEntry[];
-} {
-    const waiting: ActivityEntry[] = [];
-    const rest: ActivityEntry[] = [];
+export function splitWaitingEntries(entries: readonly ActivityEntry[]): Omit<ActivitySection, 'project'> {
+    return {
+        waiting: entries.filter(entry => entry.attention).map(entry => ({ ...entry, depth: 0 })),
+        rest: keepEntries(
+            entries,
+            (entry, index) => !entry.attention && (!entry.context || hasRestInside(entries, index))
+        ),
+    };
+}
+
+/** The kept rows of a tree, each indented under the nearest ancestor that is kept too. */
+export function keepEntries(
+    entries: readonly ActivityEntry[],
+    isKept: (entry: ActivityEntry, index: number) => boolean
+): ActivityEntry[] {
     const ancestors: Array<{ depth: number; kept: boolean }> = [];
 
-    for (const [index, entry] of entries.entries()) {
+    return entries.flatMap((entry, index) => {
         const depth = entry.depth ?? 0;
         while (ancestors.length > 0 && ancestors[ancestors.length - 1].depth >= depth) ancestors.pop();
 
-        const kept = !entry.attention && (!entry.context || hasRestInside(entries, index));
-        if (entry.attention) waiting.push({ ...entry, depth: 0 });
-        else if (kept) rest.push({ ...entry, depth: ancestors.filter(ancestor => ancestor.kept).length });
-
+        const level = ancestors.filter(ancestor => ancestor.kept).length;
+        const kept = isKept(entry, index);
         ancestors.push({ depth, kept });
-    }
 
-    return { waiting, rest };
+        return kept ? [{ ...entry, depth: level }] : [];
+    });
 }
 
 function hasRestInside(entries: readonly ActivityEntry[], index: number): boolean {

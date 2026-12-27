@@ -13,75 +13,31 @@ import { OverlayTriggerStateContext, Popover, PopoverScroll } from '@clowdy/comp
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { AttentionCircle, Broom, EditPen, Robot2 } from '@clowdy/icons/14';
-import { shownRunStatus } from '@clowdy/protocol';
 import { use, useState } from 'react';
 
 import { AgentMark } from '../features/agents/AgentMark';
 import { ActivityIndicator } from '../shared/ActivityIndicator';
 import { ProjectIcon } from '../shared/ProjectIcon';
-import { RUN_STATUS_VIEW, type StatusTone } from '../shared/runStatus';
 import { StatusDot } from '../shared/StatusDot';
-import {
-    showsWorkProgressForTone,
-    WorkProgressPill,
-    WorkProgressTooltip,
-    workPlanProgress,
-    workProgressLabel,
-} from '../shared/WorkProgressPill';
+import { WorkProgressPill, WorkProgressTooltip } from '../shared/WorkProgressPill';
 import { useRootStore } from '../stores';
 import styles from './ActivityStatus.module.css';
-import { splitWaitingEntries } from './activitySections';
+import { activityRowStatus } from './activityRowStatus';
+import { activitySections } from './activitySections';
 import { activitySummary } from './activitySummary';
 
 import type { Project } from '@clowdy/protocol';
-import type { ActivityEntry, ActivityStore } from '../stores/ActivityStore';
-
-function rowStatus(entry: ActivityEntry, activity: ActivityStore) {
-    const run = activity.runs.get(entry.id);
-    const status = run && shownRunStatus(run);
-    const plan = entry.kind === 'chat' ? run?.workPlan : undefined;
-    const finish = (baseLabel: string, tone: StatusTone, options: { ring?: boolean; live?: boolean } = {}) => {
-        const progress = showsWorkProgressForTone(tone) ? workPlanProgress(plan) : undefined;
-        const preferCurrentStep = tone === 'success' && !options.ring;
-        return {
-            label: progress ? workProgressLabel(baseLabel, progress, preferCurrentStep) : baseLabel,
-            tone,
-            ring: options.ring ?? false,
-            live: options.live ?? false,
-            progress,
-            plan: progress ? plan : undefined,
-        };
-    };
-
-    if (status === 'failed' || status === 'blocked' || status === 'queued')
-        return finish(RUN_STATUS_VIEW[status].label, RUN_STATUS_VIEW[status].tone);
-    if (entry.attention || status === 'waiting_user') return finish(m.desktop_settings_activity_waiting(), 'accent');
-    if (entry.unread && entry.intermediateReply) return finish(m.desktop_settings_activity_unread_reply(), 'warning');
-    if (entry.context || (entry.kind === 'chat' && entry.workingInside && status !== 'running'))
-        return finish(m.desktop_settings_activity_agents_inside(), 'success', { ring: true });
-    if (entry.unread)
-        return finish(
-            entry.intermediateReply
-                ? m.desktop_settings_activity_unread_reply()
-                : m.desktop_settings_activity_unread_completion(),
-            'warning'
-        );
-    return finish(m.desktop_settings_activity_working(), 'success', { live: status === 'running' });
-}
+import type { ActivityEntry } from '../stores/ActivityStore';
 
 /** Shared activity menu sections and rows used by both the header badge popover and the native tray/notch popover. */
 export function ActivityMenuBody({ onSelect }: { onSelect: () => void }) {
     const root = useRootStore();
     const { activity } = root;
-    const projects = root.navigationProjects ?? root.projects;
-    const sections = projects.flatMap(project => {
-        const space = activity.spaces.find(candidate => candidate.projectId === project.id);
-        return space?.entries.length ? [{ project, ...splitWaitingEntries(space.entries) }] : [];
-    });
+    const sections = activitySections(root);
     const waiting = sections.flatMap(({ project, waiting }) => waiting.map(entry => ({ project, entry })));
 
     const row = (project: Project, entry: ActivityEntry, spaceName?: string) => {
-        const status = rowStatus(entry, activity);
+        const status = activityRowStatus(entry, activity);
         return (
             <MenuItem
                 key={entry.id}

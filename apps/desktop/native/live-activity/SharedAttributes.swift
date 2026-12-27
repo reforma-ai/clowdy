@@ -2,63 +2,39 @@ import ActivityKit
 import Foundation
 
 public struct ClowdyActivityAttributes: ActivityAttributes, Sendable {
+    /// Mirrors `NativeIslandEntry` in `packages/app/src/bridge/nativeActivity.ts`: a row ready to draw.
     public struct Entry: Codable, Hashable, Sendable {
+        public struct Progress: Codable, Hashable, Sendable {
+            public var completed: Int
+            public var total: Int
+        }
+
         public var id: String
-        public var projectId: String
-        public var chatId: String
         public var title: String
         public var kind: String // "chat", "subagent"
-        public var engine: String
+        public var engine: String?
         public var depth: Int
-        public var project: String
-        public var projectHue: Int
-        public var projectPersonal: Bool
-        public var status: String // "working", "inside", "unread", "attention", "idle"
-        public var draft: Bool
+        public var space: String?
+        public var tone: String // "success", "warning", "danger", "accent", "neutral"
+        public var ring: Bool
+        public var live: Bool
+        public var progress: Progress?
+        public var projectId: String
+        public var chatId: String
+    }
 
-        public init(
-            id: String,
-            projectId: String = "",
-            chatId: String = "",
-            title: String,
-            kind: String = "chat",
-            engine: String = "",
-            depth: Int = 0,
-            project: String,
-            projectHue: Int = -1,
-            projectPersonal: Bool = false,
-            status: String,
-            draft: Bool
-        ) {
-            self.id = id
-            self.projectId = projectId
-            self.chatId = chatId
-            self.title = title
-            self.kind = kind
-            self.engine = engine
-            self.depth = depth
-            self.project = project
-            self.projectHue = projectHue
-            self.projectPersonal = projectPersonal
-            self.status = status
-            self.draft = draft
+    /// Mirrors `NativeIslandGroup`, with the picture as a file the widget may read.
+    public struct Group: Codable, Hashable, Sendable {
+        public struct Icon: Codable, Hashable, Sendable {
+            public var hue: Int?
+            public var personal: Bool?
         }
 
-        public init(from decoder: Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            id = try container.decode(String.self, forKey: .id)
-            projectId = try container.decodeIfPresent(String.self, forKey: .projectId) ?? ""
-            chatId = try container.decodeIfPresent(String.self, forKey: .chatId) ?? ""
-            title = try container.decode(String.self, forKey: .title)
-            kind = try container.decodeIfPresent(String.self, forKey: .kind) ?? "chat"
-            engine = try container.decodeIfPresent(String.self, forKey: .engine) ?? ""
-            depth = try container.decodeIfPresent(Int.self, forKey: .depth) ?? 0
-            project = try container.decode(String.self, forKey: .project)
-            projectHue = try container.decodeIfPresent(Int.self, forKey: .projectHue) ?? -1
-            projectPersonal = try container.decodeIfPresent(Bool.self, forKey: .projectPersonal) ?? false
-            status = try container.decode(String.self, forKey: .status)
-            draft = try container.decodeIfPresent(Bool.self, forKey: .draft) ?? false
-        }
+        public var title: String
+        public var waiting: Bool
+        public var icon: Icon?
+        public var iconPath: String?
+        public var entries: [Entry]
     }
 
     public struct ContentState: Codable, Hashable, Sendable {
@@ -67,22 +43,26 @@ public struct ClowdyActivityAttributes: ActivityAttributes, Sendable {
         public var attention: Int
         public var drafts: Int
         public var headline: String
-        public var entries: [Entry]
+        public var groups: [Group]
 
-        public init(
-            working: Int,
-            unread: Int,
-            attention: Int,
-            drafts: Int,
-            headline: String,
-            entries: [Entry]
-        ) {
+        public init(working: Int, unread: Int, attention: Int, drafts: Int, headline: String, groups: [Group]) {
             self.working = working
             self.unread = unread
             self.attention = attention
             self.drafts = drafts
             self.headline = headline
-            self.entries = entries
+            self.groups = groups
+        }
+
+        /// An activity can outlive an update of the app, so a state of an earlier version still opens.
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            working = try container.decode(Int.self, forKey: .working)
+            unread = try container.decode(Int.self, forKey: .unread)
+            attention = try container.decode(Int.self, forKey: .attention)
+            drafts = try container.decode(Int.self, forKey: .drafts)
+            headline = try container.decode(String.self, forKey: .headline)
+            groups = try container.decodeIfPresent([Group].self, forKey: .groups) ?? []
         }
     }
 
@@ -103,6 +83,7 @@ public struct ClowdyAlertAttributes: ActivityAttributes, Sendable {
         public var projectName: String
         public var projectHue: Int
         public var projectPersonal: Bool
+        public var projectIconPath: String
         public var projectId: String
         public var chatId: String
 
@@ -113,6 +94,7 @@ public struct ClowdyAlertAttributes: ActivityAttributes, Sendable {
             projectName: String = "",
             projectHue: Int = -1,
             projectPersonal: Bool = false,
+            projectIconPath: String = "",
             projectId: String = "",
             chatId: String = ""
         ) {
@@ -122,6 +104,7 @@ public struct ClowdyAlertAttributes: ActivityAttributes, Sendable {
             self.projectName = projectName
             self.projectHue = projectHue
             self.projectPersonal = projectPersonal
+            self.projectIconPath = projectIconPath
             self.projectId = projectId
             self.chatId = chatId
         }
@@ -134,6 +117,7 @@ public struct ClowdyAlertAttributes: ActivityAttributes, Sendable {
             projectName = try container.decodeIfPresent(String.self, forKey: .projectName) ?? ""
             projectHue = try container.decodeIfPresent(Int.self, forKey: .projectHue) ?? -1
             projectPersonal = try container.decodeIfPresent(Bool.self, forKey: .projectPersonal) ?? false
+            projectIconPath = try container.decodeIfPresent(String.self, forKey: .projectIconPath) ?? ""
             projectId = try container.decodeIfPresent(String.self, forKey: .projectId) ?? ""
             chatId = try container.decodeIfPresent(String.self, forKey: .chatId) ?? ""
         }

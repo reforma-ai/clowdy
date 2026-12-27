@@ -10,10 +10,10 @@ function memory(initial: Record<string, string> = {}): KeyValueStorage {
 }
 
 describe('notification preferences', () => {
-    it('starts with the header, chat notifications and the requested sounds', () => {
+    it('starts with the automatic place, chat notifications and the requested sounds', () => {
         const p = new NotificationPreferences(memory());
         expect([p.indicator, p.scope, p.delivery, p.completionSound, p.attentionSound, p.openChat]).toEqual([
-            'header',
+            'auto',
             'chats',
             'toast',
             'notification-3',
@@ -42,6 +42,21 @@ describe('notification preferences', () => {
         ]).toEqual(['hidden', 'chats-and-threads', 'none', 'senpai', 'sound']);
     });
 
+    it.each([
+        ["Apple's own island", { notch: false, dynamicIsland: true, islandDisplay: true }, 'dynamic-island'],
+        ['a notch with Live Activities in the menu bar', { notch: true, dynamicIsland: true }, 'notch'],
+        ['a notch', { notch: true, dynamicIsland: false }, 'notch'],
+        [
+            'an island display without Live Activities',
+            { notch: false, dynamicIsland: false, islandDisplay: true },
+            'header',
+        ],
+        ['no notch', { notch: false, dynamicIsland: true, islandDisplay: false }, 'header'],
+    ] as const)('picks the place for %s', (_name, capabilities, place) => {
+        const p = new NotificationPreferences(memory());
+        expect(p.effectiveIndicator({ tray: true, ...capabilities })).toBe(place);
+    });
+
     it('ignores obsolete local preference keys', () => {
         const p = new NotificationPreferences(
             memory({
@@ -50,7 +65,7 @@ describe('notification preferences', () => {
                 'clowdy:notifications-play-in-open-chat': 'true',
             })
         );
-        expect([p.indicator, p.openChat]).toEqual(['header', 'off']);
+        expect([p.indicator, p.openChat]).toEqual(['auto', 'off']);
     });
 
     it.each(['header', 'hidden', 'menu-bar'] as const)('restores current placement %s', placement => {
@@ -123,7 +138,7 @@ describe('notification preferences', () => {
         const p = new NotificationPreferences(storage);
         p.setAttentionSound('koto-hit');
         expect([p.indicator, p.scope, p.completionSound, p.attentionSound]).toEqual([
-            'header',
+            'auto',
             'chats',
             'notification-3',
             'notification-6',

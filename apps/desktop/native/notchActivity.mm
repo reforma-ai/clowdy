@@ -125,17 +125,34 @@ typedef NS_ENUM(NSInteger, ClowdyNotificationKind) {
 - (void)setHoverState:(BOOL)hovered;
 @end
 
-static NSScreen *findNotchedScreen(void) {
+typedef NS_ENUM(NSInteger, ClowdyCutout) { ClowdyCutoutNone, ClowdyCutoutNotch, ClowdyCutoutIsland };
+
+/// What the camera leaves out of the top edge. AppKit has no flag for a display with Apple's own Dynamic Island, so the
+/// shape tells: a notch is about 185 x 32 pt, the island's camera pill about 59 x 40 pt (measured on Mac17,13).
+static ClowdyCutout cutoutOfScreen(NSScreen *screen) {
     if (@available(macOS 12.0, *)) {
-        for (NSScreen *screen in NSScreen.screens) {
-            if (screen.safeAreaInsets.top > 0 && screen.auxiliaryTopLeftArea.size.width > 0 &&
-                screen.auxiliaryTopRightArea.size.width > 0 &&
-                NSMinX(screen.auxiliaryTopRightArea) > NSMaxX(screen.auxiliaryTopLeftArea)) {
-                return screen;
-            }
+        CGFloat height = screen.safeAreaInsets.top;
+        if (height <= 0 || screen.auxiliaryTopLeftArea.size.width <= 0 ||
+            screen.auxiliaryTopRightArea.size.width <= 0) {
+            return ClowdyCutoutNone;
         }
+        CGFloat width = NSMinX(screen.auxiliaryTopRightArea) - NSMaxX(screen.auxiliaryTopLeftArea);
+        if (width <= 0) return ClowdyCutoutNone;
+        return width < height * 3.0 ? ClowdyCutoutIsland : ClowdyCutoutNotch;
+    }
+    return ClowdyCutoutNone;
+}
+
+static NSScreen *findScreenWithCutout(ClowdyCutout cutout) {
+    for (NSScreen *screen in NSScreen.screens) {
+        if (cutoutOfScreen(screen) == cutout) return screen;
     }
     return nil;
+}
+
+/// The system draws its island over any window, so a display that has one never gets our wing.
+static NSScreen *findNotchedScreen(void) {
+    return findScreenWithCutout(ClowdyCutoutNotch);
 }
 
 static NSColor *colorForIndicator(ClowdyIndicatorKind kind) {
@@ -1217,6 +1234,12 @@ static napi_value hasNotch(napi_env env, napi_callback_info info) {
     return result;
 }
 
+static napi_value hasIsland(napi_env env, napi_callback_info info) {
+    napi_value result;
+    napi_get_boolean(env, findScreenWithCutout(ClowdyCutoutIsland) != nil, &result);
+    return result;
+}
+
 static napi_ref optionalCallbackRef(napi_env env, napi_value obj, const char *name) {
     napi_value fn;
     napi_valuetype type;
@@ -1269,10 +1292,12 @@ static napi_value createWing(napi_env env, napi_callback_info info) {
 }
 
 NAPI_MODULE_INIT() {
-    napi_value hasFn, createFn;
+    napi_value hasFn, hasIslandFn, createFn;
     napi_create_function(env, "hasNotch", NAPI_AUTO_LENGTH, hasNotch, nullptr, &hasFn);
+    napi_create_function(env, "hasIsland", NAPI_AUTO_LENGTH, hasIsland, nullptr, &hasIslandFn);
     napi_create_function(env, "create", NAPI_AUTO_LENGTH, createWing, nullptr, &createFn);
     napi_set_named_property(env, exports, "hasNotch", hasFn);
+    napi_set_named_property(env, exports, "hasIsland", hasIslandFn);
     napi_set_named_property(env, exports, "create", createFn);
     return exports;
 }

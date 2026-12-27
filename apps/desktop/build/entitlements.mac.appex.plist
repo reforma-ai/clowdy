@@ -5,5 +5,11 @@
   <!-- WidgetKit Live Activity extensions on macOS 27.3+ are rejected by chronod without App Sandbox. -->
   <key>com.apple.security.app-sandbox</key>
   <true/>
+  <!-- The pictures of the Spaces, which the app writes (`src/main/islandIcons.ts`). Nothing else outside the sandbox. -->
+  <key>com.apple.security.temporary-exception.files.home-relative-path.read-only</key>
+  <array>
+    <string>/Library/Application Support/Clowdy/island-icons/</string>
+    <string>/Library/Application Support/Clowdy Dev/island-icons/</string>
+  </array>
 </dict>
 </plist>

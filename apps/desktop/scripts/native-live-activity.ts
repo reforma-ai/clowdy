@@ -78,12 +78,18 @@ export async function buildNativeLiveActivity(targets: readonly RuntimeTarget[])
     const bridgeSwift = path.join(sourceDir, 'ActivityBridge.swift');
     const bridgeMm = path.join(sourceDir, 'liveActivityBridge.mm');
     const widgetSwift = path.join(sourceDir, 'ClowdyLiveActivityWidget.swift');
+    const listSwift = path.join(sourceDir, 'ActivityList.swift');
+    // Imported here: it renders the app's icons, which a build without the widget does not need.
+    // A clean checkout has no generated icons yet.
+    await $`bunx turbo run build --filter=@clowdy/icons`.cwd(path.resolve(root, '../..'));
+    const { islandMarksSwift } = await import('./island-marks');
 
     for (const target of macTargets) {
         const arch = target === 'darwin-arm64' ? 'arm64' : 'x86_64';
         const outDir = path.join(root, 'runtime', target);
         const buildTmp = path.join(outDir, 'live-activity-build');
         const bridgeObj = path.join(buildTmp, 'ActivityBridge.o');
+        const marksSwift = path.join(buildTmp, 'IslandMarks.swift');
         const nodeOut = path.join(outDir, 'live-activity.node');
         const appexDir = path.join(outDir, 'ClowdyLiveActivity.appex');
         const appexContents = path.join(appexDir, 'Contents');
@@ -95,10 +101,11 @@ export async function buildNativeLiveActivity(targets: readonly RuntimeTarget[])
 
         await $`xcrun swiftc -c -whole-module-optimization -parse-as-library -target ${arch}-apple-macos13.0 -sdk ${sdkPath} ${sharedSwift} ${bridgeSwift} -o ${bridgeObj}`;
         await $`xcrun clang++ -std=c++17 -Wall -bundle -undefined dynamic_lookup -arch ${arch} -mmacosx-version-min=13.0 -I${path.join(headers, 'include')} -weak_framework ActivityKit -framework AppKit -framework Foundation -Wl,-rpath,/usr/lib/swift ${bridgeMm} ${bridgeObj} -o ${nodeOut}`;
-        await rm(buildTmp, { recursive: true, force: true });
 
         await writeFile(path.join(appexContents, 'Info.plist'), appexInfoPlist(manifest.version));
-        await $`xcrun swiftc -parse-as-library -target ${arch}-apple-macos27.3 -sdk ${sdkPath} -application-extension ${sharedSwift} ${widgetSwift} -framework WidgetKit -framework SwiftUI -framework ActivityKit -Xlinker -e -Xlinker _NSExtensionMain -o ${path.join(appexMacOs, 'ClowdyLiveActivity')}`;
+        await writeFile(marksSwift, islandMarksSwift());
+        await $`xcrun swiftc -parse-as-library -target ${arch}-apple-macos27.3 -sdk ${sdkPath} -application-extension ${sharedSwift} ${listSwift} ${marksSwift} ${widgetSwift} -framework WidgetKit -framework SwiftUI -framework ActivityKit -Xlinker -e -Xlinker _NSExtensionMain -o ${path.join(appexMacOs, 'ClowdyLiveActivity')}`;
+        await rm(buildTmp, { recursive: true, force: true });
         await $`codesign --force --sign - --entitlements ${appexEntitlements} ${appexDir}`;
     }
 }

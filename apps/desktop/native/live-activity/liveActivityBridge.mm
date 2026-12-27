@@ -16,7 +16,7 @@ void clowdy_live_activity_update(
     int32_t attention,
     int32_t drafts,
     const char *headline,
-    const char *entriesJson);
+    const char *groupsJson);
 bool clowdy_live_activity_notify(
     const char *kind,
     const char *title,
@@ -24,14 +24,9 @@ bool clowdy_live_activity_notify(
     const char *projectName,
     int32_t projectHue,
     bool projectPersonal,
+    const char *projectIconPath,
     const char *projectId,
-    const char *chatId,
-    int32_t working,
-    int32_t unread,
-    int32_t attention,
-    int32_t drafts,
-    const char *headline,
-    const char *entriesJson);
+    const char *chatId);
 void clowdy_live_activity_dismiss(const char *source);
 void clowdy_live_activity_end(bool blocking);
 }
@@ -115,10 +110,10 @@ static napi_value Update(napi_env env, napi_callback_info info) {
     int32_t attention = getIntProp(env, argv[0], "attention");
     int32_t drafts = getIntProp(env, argv[0], "drafts");
     std::string headline = getStringProp(env, argv[0], "headline");
-    std::string entriesJson = getStringProp(env, argv[0], "entriesJson");
+    std::string groupsJson = getStringProp(env, argv[0], "groupsJson");
 
     clowdy_live_activity_update(
-        visible, working, unread, attention, drafts, headline.c_str(), entriesJson.c_str());
+        visible, working, unread, attention, drafts, headline.c_str(), groupsJson.c_str());
     return nullptr;
 }
 
@@ -145,14 +140,9 @@ static napi_value Notify(napi_env env, napi_callback_info info) {
         if (napi_get_value_int32(env, vHue, &val) == napi_ok) projectHue = val;
     }
     bool projectPersonal = getBoolProp(env, argv[0], "projectPersonal", false);
+    std::string projectIconPath = getStringProp(env, argv[0], "projectIconPath");
     std::string projectId = getStringProp(env, argv[0], "projectId");
     std::string chatId = getStringProp(env, argv[0], "chatId");
-    int32_t working = getIntProp(env, argv[0], "working");
-    int32_t unread = getIntProp(env, argv[0], "unread");
-    int32_t attention = getIntProp(env, argv[0], "attention");
-    int32_t drafts = getIntProp(env, argv[0], "drafts");
-    std::string headline = getStringProp(env, argv[0], "headline");
-    std::string entriesJson = getStringProp(env, argv[0], "entriesJson");
 
     bool shown = clowdy_live_activity_notify(
         alertKind.c_str(),
@@ -161,14 +151,9 @@ static napi_value Notify(napi_env env, napi_callback_info info) {
         projectName.c_str(),
         projectHue,
         projectPersonal,
+        projectIconPath.c_str(),
         projectId.c_str(),
-        chatId.c_str(),
-        working,
-        unread,
-        attention,
-        drafts,
-        headline.c_str(),
-        entriesJson.c_str());
+        chatId.c_str());
     napi_get_boolean(env, shown, &result);
     return result;
 }

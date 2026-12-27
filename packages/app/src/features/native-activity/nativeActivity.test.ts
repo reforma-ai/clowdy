@@ -120,6 +120,50 @@ describe('native activity publisher', () => {
         }
     });
 
+    it('follows the displays with the automatic place and sends island rows only to the island', async () => {
+        const updates: NativeActivitySnapshot[] = [];
+        const previous = window.desktop;
+        Object.defineProperty(window, 'desktop', {
+            configurable: true,
+            value: {
+                platform: 'darwin',
+                nativeActivity: {
+                    update: async (snapshot: NativeActivitySnapshot) => {
+                        updates.push(snapshot);
+                    },
+                    onOpen: () => () => {},
+                },
+            },
+        });
+        const root = new RootStore(new FixtureTransport(), { storage: { getItem: () => null, setItem: () => {} } });
+        notificationPreferences.setCapabilities({ tray: true, notch: true, dynamicIsland: true, islandDisplay: false });
+        notificationPreferences.setIndicator('auto');
+        const stop = watchNativeActivity(root);
+        try {
+            await vi.waitFor(() =>
+                expect(updates.at(-1)).toMatchObject({ enabled: true, placement: 'notch', automatic: true })
+            );
+            expect(updates.at(-1)).not.toHaveProperty('island');
+            notificationPreferences.setCapabilities({
+                tray: true,
+                notch: false,
+                dynamicIsland: true,
+                islandDisplay: true,
+            });
+            await vi.waitFor(() =>
+                expect(updates.at(-1)).toMatchObject({ enabled: true, placement: 'dynamic-island', island: [] })
+            );
+            notificationPreferences.setCapabilities({ tray: true, notch: false, dynamicIsland: true });
+            await vi.waitFor(() => expect(updates.at(-1)).toMatchObject({ enabled: false, automatic: true }));
+        } finally {
+            stop();
+            root.dispose();
+            notificationPreferences.setIndicator('header');
+            notificationPreferences.setCapabilities({ tray: false, notch: false, dynamicIsland: false });
+            Object.defineProperty(window, 'desktop', { configurable: true, value: previous });
+        }
+    });
+
     it('includes shared spaces from enrolled peers in native activity groups and opens their chats', async () => {
         const space = { id: 'spc_cloud', teamId: 'team_1', name: 'Cloud Space' };
         const otherSpace = { id: 'spc_other', teamId: 'team_1', name: 'Other Space' };
