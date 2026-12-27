@@ -665,7 +665,6 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'memory.use',
         label: m.desktop_memory_use,
         description: m.desktop_memory_use_description,
-        when: context => !context.cloudOnly,
     },
     {
         id: 'memory.notes',

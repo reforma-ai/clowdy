@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
+import { toast } from '@clowdy/components/Toast';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -127,6 +128,49 @@ describe('the settings of a device', () => {
         expect(types).toContain('agents.setSharedSetting');
         expect(types).toContain('agents.setChatTitleProvider');
         expect(here).not.toHaveBeenCalled();
+    });
+
+    it('switches the memory of the chosen device, and not of this computer', async () => {
+        await open('memory');
+        await press(await control('input', 'Use memory'));
+        await vi.waitFor(async () => expect((await server.getRootSnapshot()).memory?.enabled).toBe(false));
+        expect((await mac.getRootSnapshot()).memory?.enabled).toBe(true);
+    });
+
+    it('puts the memory switch back when the device refuses it', async () => {
+        const refused = vi.spyOn(toast, 'error').mockImplementation(() => '');
+        vi.spyOn(server, 'command').mockResolvedValue({
+            ok: false,
+            requestId: 'r',
+            error: { code: 'invalid', message: 'No' },
+        });
+        await open('memory');
+        const toggle = await control<HTMLInputElement>('input', 'Use memory');
+        await press(toggle);
+        await vi.waitFor(() => expect(refused).toHaveBeenCalled());
+        expect(toggle.checked).toBe(true);
+    });
+
+    it('asks to update a device from before memory', async () => {
+        const read = server.getRootSnapshot.bind(server);
+        server.getRootSnapshot = async () => ({ ...(await read()), memory: undefined });
+        await open('memory');
+        await vi.waitFor(() =>
+            expect(container.textContent).toContain('Update Clowdy on this device to use this feature')
+        );
+        expect(named<HTMLInputElement>(container, 'input', 'Use memory')!.disabled).toBe(true);
+    });
+
+    it('offers new chats the agents the chosen device has', async () => {
+        const read = server.getAgents.bind(server);
+        server.getAgents = async () => (await read()).filter(agent => agent.id !== 'codex');
+        await act(async () => void (await root.openEnrolledDaemon({ connectionId: 'cloud', machineId: 'm_server' })));
+        await vi.waitFor(() => expect(root.enrolled.get(SERVER)!.agents.length).toBeGreaterThan(0));
+        await open('chat');
+        await press(await control('button', 'Agent'));
+        const offered = [...document.querySelectorAll('[role="option"]')].map(option => option.textContent);
+        expect(offered).toContain('Claude Code');
+        expect(offered).not.toContain('Codex');
     });
 
     it.each(['worktrees', 'source-control'] as const)(
