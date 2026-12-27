@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import * as m from '@clowdy/i18n/messages';
+import { COMPACT_SCREEN_QUERY } from '@clowdy/lib/compactScreen';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -697,5 +699,118 @@ describe('SettingsLayout sidebar search and jump highlight', () => {
                 .querySelector('[data-settings-search-id="chat.sleep-mode"]')
                 ?.hasAttribute('data-settings-search-highlight')
         ).toBe(true);
+    });
+});
+
+describe('SettingsLayout compact navigation', () => {
+    let compact: boolean;
+    let media: MediaQueryList;
+
+    beforeEach(() => {
+        compact = true;
+        media = Object.assign(new EventTarget(), {
+            get matches() {
+                return compact;
+            },
+            media: COMPACT_SCREEN_QUERY,
+        }) as MediaQueryList;
+        Object.defineProperty(media, 'matches', { get: () => compact });
+        const original = window.matchMedia.bind(window);
+        vi.spyOn(window, 'matchMedia').mockImplementation(query =>
+            query === COMPACT_SCREEN_QUERY ? media : original(query)
+        );
+    });
+
+    afterEach(() => vi.restoreAllMocks());
+
+    function Body() {
+        const { push } = useSettingsLayout();
+        return (
+            <>
+                <input aria-label="Draft" defaultValue="" />
+                <button type="button" onClick={() => push({ id: 'detail', label: 'Detail' })}>
+                    Open detail
+                </button>
+            </>
+        );
+    }
+
+    function Harness({ search = false }: { search?: boolean }) {
+        const [pageShown, setPageShown] = useState(false);
+        return (
+            <SettingsLayout items={ITEMS} pageShown={pageShown} onPageShownChange={setPageShown}>
+                <SettingsLayout.Sidebar
+                    className="compact-test-sidebar"
+                    search={
+                        search
+                            ? {
+                                  query: 'security',
+                                  onQueryChange: () => {},
+                                  results: [
+                                      { id: 'result', label: 'Result', subtitle: 'Security', pageId: 'security' },
+                                  ],
+                                  onSelectResult: () => {},
+                              }
+                            : undefined
+                    }
+                />
+                <SettingsLayout.Content className="compact-test-content">
+                    <Body />
+                </SettingsLayout.Content>
+            </SettingsLayout>
+        );
+    }
+
+    const sidebar = () => host.querySelector('.compact-test-sidebar') as HTMLElement;
+    const content = () => host.querySelector('.compact-test-content') as HTMLElement;
+
+    function pressOption() {
+        const option = host.querySelector('[role="option"]') as HTMLElement;
+        act(() => {
+            option.dispatchEvent(
+                new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
+            );
+            option.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+            option.dispatchEvent(
+                new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
+            );
+            option.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
+            option.click();
+        });
+    }
+
+    it('opens the already selected page from its list and backs out of a nested pane before the list', () => {
+        act(() => root.render(<Harness />));
+        expect([sidebar().hidden, content().hidden]).toEqual([false, true]);
+        pressOption();
+        expect([sidebar().hidden, content().hidden]).toEqual([true, false]);
+        act(() => buttonNamed('Open detail').click());
+        act(() => buttonNamed(m.desktop_settings_copy_back()).click());
+        expect([sidebar().hidden, content().hidden]).toEqual([true, false]);
+        act(() => buttonNamed(m.desktop_settings_copy_back()).click());
+        expect([sidebar().hidden, content().hidden]).toEqual([false, true]);
+    });
+
+    it('opens the page for a host-routed search result', () => {
+        act(() => root.render(<Harness search />));
+        pressOption();
+        expect([sidebar().hidden, content().hidden]).toEqual([true, false]);
+    });
+
+    it('keeps the mounted draft when switching to desktop and back to the phone list', () => {
+        act(() => root.render(<Harness />));
+        const input = host.querySelector('input[aria-label="Draft"]') as HTMLInputElement;
+        input.value = 'Kept draft';
+        act(() => {
+            compact = false;
+            media.dispatchEvent(new Event('change'));
+        });
+        expect([sidebar().hidden, content().hidden, input.value]).toEqual([false, false, 'Kept draft']);
+        act(() => {
+            compact = true;
+            media.dispatchEvent(new Event('change'));
+        });
+        expect([sidebar().hidden, content().hidden, input.value]).toEqual([false, true, 'Kept draft']);
+        expect(host.querySelector('input[aria-label="Draft"]')).toBe(input);
     });
 });
