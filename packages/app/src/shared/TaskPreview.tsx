@@ -5,14 +5,17 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useOverlayPosition } from 'react-aria';
 import { createPortal } from 'react-dom';
 
+import { StatusPill } from '../features/tasks/status';
 import styles from './TaskPreview.module.css';
 
+import type { TaskStatus } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 
 /** A task's details remain open while the pointer or keyboard is on the chip or its preview. */
 export function TaskPreview({
     title,
     description,
+    status,
     children,
     start,
     row = false,
@@ -20,6 +23,7 @@ export function TaskPreview({
 }: {
     title: string;
     description?: string;
+    status?: TaskStatus;
     children: (id: string | undefined) => ReactNode;
     start?: { onPress: () => boolean; blocked?: string | null; prominent?: boolean };
     row?: boolean;
@@ -201,22 +205,27 @@ export function TaskPreview({
                                 </div>
                             </Scrollable>
                         )}
-                        {start && (
-                            <Button
-                                data-start=""
-                                size="xs"
-                                color={start.prominent ? 'contrast' : 'secondary'}
-                                isDisabled={!!start.blocked}
-                                disabledReason={start.blocked ?? undefined}
-                                onPress={() => {
-                                    if (start.onPress()) {
-                                        cancel();
-                                        setOpen(false);
-                                    }
-                                }}
-                            >
-                                {m.desktop_workspace_start_in_new_chat()}
-                            </Button>
+                        {(start || status) && (
+                            <div className={styles.footer}>
+                                {start && (
+                                    <Button
+                                        data-start=""
+                                        size="xs"
+                                        color={start.prominent ? 'contrast' : 'secondary'}
+                                        isDisabled={!!start.blocked}
+                                        disabledReason={start.blocked ?? undefined}
+                                        onPress={() => {
+                                            if (start.onPress()) {
+                                                cancel();
+                                                setOpen(false);
+                                            }
+                                        }}
+                                    >
+                                        {m.desktop_workspace_start_in_new_chat()}
+                                    </Button>
+                                )}
+                                {status && <StatusPill status={status} />}
+                            </div>
                         )}
                     </div>,
                     document.body

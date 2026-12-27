@@ -185,6 +185,10 @@
     }
 
     [data-streamdown='inline-code-chip'] [data-shape] > span:first-child:not(:last-child) svg {
+        position: relative;
+        top: -0.09em;
+        display: inline;
+        vertical-align: middle;
         width: calc(var(--spacing-4) + var(--spacing-8) / var(--text-xs) * 1em);
         height: calc(var(--spacing-4) + var(--spacing-8) / var(--text-xs) * 1em);
     }
