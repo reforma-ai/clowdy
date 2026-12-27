@@ -184,6 +184,32 @@ export class TunnelRequestProxy {
                             ? ({ ok: false, reason: 'invalid' } as const)
                             : validateBackendWorkspaceJsonBody(route.operation, read.text, access.access === 'owner');
                     if (!checked.ok) {
+                        if (route.operation === 'workspace-command') {
+                            const p = this.finish(requestId);
+                            if (p) {
+                                p.download.end();
+                                const code = checked.reason === 'owner_only' ? 'unauthorized' : 'invalid';
+                                const status = checked.reason === 'owner_only' ? 403 : 400;
+                                const message =
+                                    checked.message ??
+                                    (checked.reason === 'owner_only'
+                                        ? 'Only the machine owner can run this command'
+                                        : 'This daemon request body is not supported');
+                                p.resolve(
+                                    Response.json(
+                                        daemonFailureEnvelope(
+                                            code,
+                                            message,
+                                            undefined,
+                                            undefined,
+                                            checked.requestId ?? ''
+                                        ),
+                                        { status }
+                                    )
+                                );
+                            }
+                            return;
+                        }
                         throw checked.reason === 'owner_only'
                             ? new BackendError('forbidden', 'Only the machine owner can run this command')
                             : new BackendError('invalid', 'This daemon request body is not supported');

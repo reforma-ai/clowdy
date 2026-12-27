@@ -1,4 +1,6 @@
 import {
+    type BackendWorkspaceJsonBodyValidation,
+    type BackendWorkspaceOperation,
     type BackendWorkspaceRoute,
     classifyBackendWorkspaceRoute,
     getBackendWorkspaceOperation,
@@ -72,6 +74,21 @@ function actorContextOf(workerStore: WorkerStore, membership: WorkerMembership, 
         values: () => ids()[Symbol.iterator](),
     };
     return memberActor(membership.backendId, actor.userId, visibleProjectIds);
+}
+
+function bodyValidationFailure(
+    operation: BackendWorkspaceOperation,
+    checked: Extract<BackendWorkspaceJsonBodyValidation, { ok: false }>
+): Response {
+    const code = checked.reason === 'owner_only' ? 'unauthorized' : 'invalid';
+    const status = checked.reason === 'owner_only' ? 403 : 400;
+    const message =
+        checked.message ??
+        (checked.reason === 'owner_only'
+            ? 'Only the machine owner can run this command'
+            : 'This daemon request body is not supported');
+    const requestId = operation === 'workspace-command' ? (checked.requestId ?? '') : undefined;
+    return failure(code, message, undefined, requestId, status);
 }
 
 function openInteractiveTunnel(
@@ -161,15 +178,7 @@ function openInteractiveTunnel(
                         actor.owner
                     );
                     if (!checked.ok) {
-                        return checked.reason === 'owner_only'
-                            ? failure(
-                                  'unauthorized',
-                                  'Only the machine owner can run this command',
-                                  undefined,
-                                  undefined,
-                                  403
-                              )
-                            : failure('invalid', 'This daemon request body is not supported');
+                        return bodyValidationFailure(route.operation, checked);
                     }
                     const nextHeaders = new Headers(request.headers);
                     nextHeaders.set('content-type', 'application/json');
@@ -444,9 +453,7 @@ export function createWorkerTunnelHandler(
         if (spec.body === 'json' && typeof body === 'string') {
             const checked = validateBackendWorkspaceJsonBody(route.operation, body, actorContext.owner);
             if (!checked.ok) {
-                return checked.reason === 'owner_only'
-                    ? failure('unauthorized', 'Only the machine owner can run this command', undefined, undefined, 403)
-                    : failure('invalid', 'This daemon request body is not supported');
+                return bodyValidationFailure(route.operation, checked);
             }
             body = checked.canonical;
         }

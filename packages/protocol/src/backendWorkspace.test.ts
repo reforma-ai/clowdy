@@ -3,6 +3,8 @@ import { describe, expect, test } from 'vitest';
 import { daemonFailureEnvelope, MAX_ATTACHMENT_BYTES, PROTOCOL_VERSION } from './api';
 import {
     BACKEND_WORKSPACE_BASE_OPERATIONS,
+    BACKEND_WORKSPACE_COMMAND_POLICY,
+    BACKEND_WORKSPACE_COMMAND_TYPES,
     BACKEND_WORKSPACE_LIVE_OPERATIONS,
     BACKEND_WORKSPACE_OPERATIONS,
     backendWorkspaceBody,
@@ -914,21 +916,58 @@ describe('declarative operation registry and failure envelope', () => {
         expect(validateBackendWorkspaceJsonBody('workspace-command', ownerCmd, false)).toEqual({
             ok: false,
             reason: 'owner_only',
+            message: 'Only the machine owner can run this command',
+            requestId: 'req-owner-1',
         });
         expect(validateBackendWorkspaceJsonBody('workspace-command', '{bad', false)).toEqual({
             ok: false,
             reason: 'invalid',
         });
 
+        const localCmd = JSON.stringify({ requestId: 'req-local-1', type: 'project.delete', projectId: 'prj_1' });
+        expect(validateBackendWorkspaceJsonBody('workspace-command', localCmd, true)).toEqual({
+            ok: false,
+            reason: 'local_only',
+            message: BACKEND_WORKSPACE_COMMAND_POLICY['project.delete'].reason,
+            requestId: 'req-local-1',
+        });
+
+        const unknownCmd = JSON.stringify({ requestId: 'req-unknown-1', type: 'future.command' });
+        expect(validateBackendWorkspaceJsonBody('workspace-command', unknownCmd, true)).toEqual({
+            ok: false,
+            reason: 'invalid',
+            requestId: 'req-unknown-1',
+        });
+
         const remoteDelete = JSON.stringify({ folderId: 'fld_1', action: 'preview', branch: 'old', remote: true });
         expect(validateBackendWorkspaceJsonBody('git-branch-delete', remoteDelete, false)).toEqual({
             ok: false,
             reason: 'owner_only',
+            message: 'Only the machine owner can run this command',
         });
         expect(validateBackendWorkspaceJsonBody('git-branch-delete', remoteDelete, true)).toEqual({
             ok: true,
             canonical: remoteDelete,
         });
+    });
+
+    test('covers every CommandType exhaustively in BACKEND_WORKSPACE_COMMAND_POLICY', () => {
+        const schemaTypes = commandSchema.options.map(option => option.shape.type.value).sort();
+        const policyTypes = Object.keys(BACKEND_WORKSPACE_COMMAND_POLICY).sort();
+        expect(policyTypes).toEqual(schemaTypes);
+        for (const [type, policy] of Object.entries(BACKEND_WORKSPACE_COMMAND_POLICY)) {
+            if (policy.access === 'local-only') {
+                expect(policy.reason.trim().length).toBeGreaterThan(0);
+                expect(BACKEND_WORKSPACE_COMMAND_TYPES).not.toContain(type);
+            } else {
+                expect(BACKEND_WORKSPACE_COMMAND_TYPES).toContain(type);
+            }
+        }
+        expect(
+            isOwnerOnlyWorkspaceCommand(
+                JSON.stringify({ requestId: 'req-upd-1', type: 'project.update', projectId: 'prj_1', name: 'Renamed' })
+            )
+        ).toBe(true);
     });
 
     test('builds consistent daemonFailureEnvelope payloads', () => {

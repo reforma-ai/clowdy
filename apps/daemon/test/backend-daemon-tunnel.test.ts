@@ -521,6 +521,40 @@ test('interactive tunnel enforces parseBackendWorkspaceBody, delivers >1 MiB res
             chatDisposition: 'archive',
         });
         expect(badCmd3.status).toBe(400);
+        expect(badCmd3.body).toMatchObject({ ok: false, requestId: 'r-rem-ws', error: { code: 'invalid' } });
+
+        const localOnlyWs = await sendReq(aliceWs, 'local-only-ws', 'POST', '/v1/commands', {
+            requestId: 'r-del-prj-ws',
+            type: 'project.delete',
+            projectId: shared.project.id,
+        });
+        expect(localOnlyWs.status).toBe(400);
+        expect(localOnlyWs.body).toMatchObject({
+            ok: false,
+            requestId: 'r-del-prj-ws',
+            error: {
+                code: 'invalid',
+                message: 'Deleting a Space stays on this device; copies on other devices remain local',
+            },
+        });
+
+        const localOnlyHttp = await f.remote(f.client.token, 'commands', 'POST', {
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                requestId: 'r-del-prj-http',
+                type: 'project.delete',
+                projectId: shared.project.id,
+            }),
+        });
+        expect(localOnlyHttp.status).toBe(400);
+        expect(await localOnlyHttp.json()).toMatchObject({
+            ok: false,
+            requestId: 'r-del-prj-http',
+            error: {
+                code: 'invalid',
+                message: 'Deleting a Space stays on this device; copies on other devices remain local',
+            },
+        });
 
         // >1 MiB JSON response (~1.6 MiB) delivered intact over tunneled /v1/interactive without dropping or closing!
         const bigResp = await sendReq(aliceWs, 'big-resp', 'GET', `/v1/runs/${bigRun.id}/items`);

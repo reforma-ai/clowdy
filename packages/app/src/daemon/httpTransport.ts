@@ -15,6 +15,7 @@ import {
     type GitCloneProgress,
     type GitHubRepositoryAccessMode,
     type GitStashDiff,
+    isUnknownRequest,
     type PlaceRef,
     type ProjectFileSystem,
     type ProjectSnapshotQuery,
@@ -45,6 +46,7 @@ import type {
     DatabaseInfo,
     DirectoryListing,
     DocsTree,
+    ErrorCode,
     FolderGit,
     FolderId,
     FolderRemovalPreview,
@@ -225,12 +227,12 @@ const serverRequest = (
 });
 
 /** A refused request as an error: the daemon's own reason when it gave one, else its status. */
-async function refusal(response: Response, route: string): Promise<TransportError> {
+async function refusal(response: Response, route: string, isLocal = true): Promise<TransportError> {
     const body: unknown = await response.json().catch(() => undefined);
-    return refusalBody(body, response.status, route);
+    return refusalBody(body, response.status, route, isLocal);
 }
 
-function refusalBody(body: unknown, status: number, route: string): TransportError {
+function refusalBody(body: unknown, status: number, route: string, isLocal = true): TransportError {
     const envelope = body && typeof body === 'object' ? (body as Record<string, unknown>) : undefined;
     const error =
         envelope?.error && typeof envelope.error === 'object' ? (envelope.error as Record<string, unknown>) : envelope;
@@ -238,7 +240,7 @@ function refusalBody(body: unknown, status: number, route: string): TransportErr
     const details = error?.details as GitErrorDetails | undefined;
     const hint = typeof details?.hint === 'string' ? details.hint : undefined;
 
-    return new TransportError(
+    const candidate = new TransportError(
         reason ?? `The daemon answered ${status} for ${route}`,
         status,
         hint,
@@ -246,6 +248,39 @@ function refusalBody(body: unknown, status: number, route: string): TransportErr
         undefined,
         error?.messageDescriptor
     );
+    if (!isLocal && isUnknownRequest(candidate)) {
+        return new TransportError(
+            m.desktop_daemon_update_device_required(),
+            status,
+            hint,
+            { ...(details && typeof details === 'object' ? details : {}), reason: 'unsupported' },
+            undefined,
+            error?.messageDescriptor
+        );
+    }
+    return candidate;
+}
+
+function commandErrorCodeFor(status: number, error: Record<string, unknown>): ErrorCode {
+    const candidate = typeof error.code === 'string' ? error.code : typeof error.error === 'string' ? error.error : '';
+    switch (candidate) {
+        case 'invalid':
+        case 'not_found':
+        case 'conflict':
+        case 'already_running':
+        case 'unavailable':
+        case 'unauthorized':
+        case 'internal':
+            return candidate;
+        case 'forbidden':
+            return 'unauthorized';
+        default:
+            if (status === 401 || status === 403) return 'unauthorized';
+            if (status === 404) return 'not_found';
+            if (status === 409) return 'conflict';
+            if (status === 400 || status === 413) return 'invalid';
+            return 'unavailable';
+    }
 }
 
 /** Track only pending reads. A slow consumer is not a stalled connection. */
@@ -619,7 +654,7 @@ export class HttpTransport implements Transport {
         } = {}
     ): Promise<T> {
         const answer = await this.#answer(method, path, options);
-        if (answer.status >= 400) throw refusalBody(answer.body, answer.status, path);
+        if (answer.status >= 400) throw refusalBody(answer.body, answer.status, path, this.isLocal);
         return answer.body as T;
     }
 
@@ -844,7 +879,7 @@ export class HttpTransport implements Transport {
 
         if (response.status === 404) return undefined;
 
-        if (!response.ok) throw await refusal(this.#body(response), route);
+        if (!response.ok) throw await refusal(this.#body(response), route, this.isLocal);
 
         return await this.#body(response).blob();
     }
@@ -1042,7 +1077,7 @@ export class HttpTransport implements Transport {
             signal,
         });
 
-        if (!response.ok) throw await refusal(this.#body(response), route);
+        if (!response.ok) throw await refusal(this.#body(response), route, this.isLocal);
 
         if (response.body) {
             for await (const frame of readSse(response.body)) {
@@ -1074,7 +1109,7 @@ export class HttpTransport implements Transport {
             body: JSON.stringify({ ...place, ...target } satisfies GitSyncRequest),
         });
 
-        if (!response.ok) throw await refusal(this.#body(response), route);
+        if (!response.ok) throw await refusal(this.#body(response), route, this.isLocal);
 
         if (response.body) {
             for await (const frame of readSse(response.body)) {
@@ -1301,11 +1336,7 @@ export class HttpTransport implements Transport {
         try {
             return await this.#shared(`${route}?omitTasks=1`);
         } catch (error) {
-            if (
-                error instanceof TransportError &&
-                (error.status === 400 || error.status === 403) &&
-                /not supported/i.test(error.message)
-            ) {
+            if (isUnknownRequest(error)) {
                 this.#omitTasksSupported = false;
                 return this.#shared(route);
             }
@@ -1404,7 +1435,7 @@ export class HttpTransport implements Transport {
             body: file,
         });
 
-        if (!response.ok) throw await refusal(this.#body(response), route);
+        if (!response.ok) throw await refusal(this.#body(response), route, this.isLocal);
 
         return (await this.#body(response).json()) as Attachment;
     }
@@ -1413,7 +1444,7 @@ export class HttpTransport implements Transport {
         const route = ROUTES.projectAttachment(projectId, attachmentId);
         const response = await this.#fetch(this.#base + route, { headers: this.#headers, ...(signal && { signal }) });
 
-        if (!response.ok) throw await refusal(this.#body(response), route);
+        if (!response.ok) throw await refusal(this.#body(response), route, this.isLocal);
 
         return await this.#body(response).blob();
     }
@@ -1422,7 +1453,7 @@ export class HttpTransport implements Transport {
         const route = ROUTES.toolImage(runId, itemId, imageId);
         const response = await this.#fetch(this.#base + route, { headers: this.#headers, ...(signal && { signal }) });
 
-        if (!response.ok) throw await refusal(this.#body(response), route);
+        if (!response.ok) throw await refusal(this.#body(response), route, this.isLocal);
 
         return await this.#body(response).blob();
     }
@@ -1434,7 +1465,7 @@ export class HttpTransport implements Transport {
         // The daemon's answer for a folder without an icon, and for the personal space.
         if (response.status === 404) return undefined;
 
-        if (!response.ok) throw await refusal(this.#body(response), route);
+        if (!response.ok) throw await refusal(this.#body(response), route, this.isLocal);
 
         return await this.#body(response).blob();
     }
@@ -1512,7 +1543,7 @@ export class HttpTransport implements Transport {
             headers: { ...this.#headers, 'content-type': file.type || 'application/octet-stream' },
             body: file,
         });
-        if (!response.ok) throw await refusal(this.#body(response), route);
+        if (!response.ok) throw await refusal(this.#body(response), route, this.isLocal);
         return (await this.#body(response).json()) as Attachment;
     }
 
@@ -1524,7 +1555,7 @@ export class HttpTransport implements Transport {
     ): Promise<Blob> {
         const route = `${ROUTES.projectAnnotationImage(projectId, imageId)}?draftId=${encodeURIComponent(draftId)}`;
         const response = await this.#fetch(this.#base + route, { headers: this.#headers, signal });
-        if (!response.ok) throw await refusal(this.#body(response), route);
+        if (!response.ok) throw await refusal(this.#body(response), route, this.isLocal);
         return this.#body(response).blob();
     }
 
@@ -1776,7 +1807,8 @@ export class HttpTransport implements Transport {
         const route = ROUTES.terminal(terminalId);
         const answer = await this.#answer('DELETE', route);
         // Closed from elsewhere already: the wish is met.
-        if (answer.status >= 400 && answer.status !== 404) throw refusalBody(answer.body, answer.status, route);
+        if (answer.status >= 400 && answer.status !== 404)
+            throw refusalBody(answer.body, answer.status, route, this.isLocal);
     }
 
     openTerminal(terminalId: TerminalId, handlers: TerminalStreamHandlers): TerminalStream {
@@ -1816,21 +1848,28 @@ export class HttpTransport implements Transport {
             try {
                 const { status, body: result } = await this.#answer('POST', ROUTES.commands, { body });
 
-                const error =
+                const errorRecord =
                     result && typeof result === 'object' && 'error' in result && typeof result.error === 'object'
-                        ? result.error
-                        : result;
+                        ? (result.error as Record<string, unknown> | null)
+                        : result && typeof result === 'object'
+                          ? (result as Record<string, unknown>)
+                          : null;
+                const errorMessage = typeof errorRecord?.message === 'string' ? errorRecord.message : undefined;
+                const unsupportedBody =
+                    (status === 400 || status === 403 || status === 501) &&
+                    errorMessage !== undefined &&
+                    isUnknownRequest(new TransportError(errorMessage, status, undefined, errorRecord?.details));
 
                 // Older workspace gateways and workers can reject these fields before delivering the message.
                 if (
                     send &&
                     (send.mode === 'handoff' || send.idleContextThreshold !== undefined) &&
                     status === 400 &&
-                    error &&
-                    typeof error === 'object' &&
-                    ('code' in error ? error.code === 'invalid' : 'error' in error && error.error === 'invalid') &&
-                    'message' in error &&
-                    error.message === 'This daemon request body is not supported'
+                    errorRecord &&
+                    ('code' in errorRecord
+                        ? errorRecord.code === 'invalid'
+                        : 'error' in errorRecord && errorRecord.error === 'invalid') &&
+                    errorMessage === 'This daemon request body is not supported'
                 ) {
                     if (send.mode !== 'handoff') {
                         return this.command({ ...send, requestId, idleContextThreshold: undefined });
@@ -1842,8 +1881,26 @@ export class HttpTransport implements Transport {
                     };
                 }
 
-                // A structured refusal from the daemon is a command result.
+                // Mixed-version relay or worker refused a command it does not yet understand: tell the user to update the device without retrying.
+                if (unsupportedBody) {
+                    return {
+                        ok: false,
+                        requestId,
+                        error: { code: 'unavailable', message: m.desktop_daemon_update_device_required() },
+                    };
+                }
+
+                // A structured refusal from the daemon, worker, or relay is a command result and must not be resent.
                 if (isCommandResult(result)) return result;
+
+                // An older relay or proxy can return a 4xx JSON refusal without `requestId`; treat it as a terminal answer rather than resending.
+                if (status >= 400 && status < 500 && status !== 408 && status !== 429 && errorRecord && errorMessage) {
+                    return {
+                        ok: false,
+                        requestId,
+                        error: { code: commandErrorCodeFor(status, errorRecord), message: errorMessage },
+                    };
+                }
 
                 failure = new TransportError(`The daemon answered ${status}`, status);
             } catch (error) {

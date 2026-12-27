@@ -94,67 +94,126 @@ const start$ = z.strictObject({ start: z.enum(['current', 'default']) });
 const pairs$ = z.array(z.strictObject({ from: named$, to: named$ })).max(MAX_BACKEND_WORKSPACE_BATCH);
 const jsonRecord$ = z.record(z.string(), z.unknown());
 
-export const BACKEND_WORKSPACE_COMMAND_TYPES = [
-    'project.add',
-    'project.update',
-    'project.reorder',
-    'workspace.open',
-    'workspace.create',
-    'workspace.remove',
-    'workspace.setComparisonBase',
-    'chat.create',
-    'chat.move',
-    'chat.moveToNewWorktree',
-    'chat.rename',
-    'chat.setMode',
-    'chat.setAutopilot',
-    'chat.setModel',
-    'chat.setArchived',
-    'chat.delete',
-    'chat.send',
-    'chat.edit',
-    'chat.fork',
-    'chat.removeQueued',
-    'chat.moveQueued',
-    'chat.sendQueued',
-    'task.create',
-    'task.update',
-    'task.delete',
-    'task.archive',
-    'task.unarchive',
-    'task.comment.add',
-    'task.comment.edit',
-    'task.comment.delete',
-    'run.cancel',
-    'run.cancelQuestion',
-    'run.cancelQuestionTimeout',
-    'run.setArchived',
-    'run.stopAgents',
-    'run.stopBackground',
-    'run.answer',
-    'run.answerWithNote',
-    'run.decide',
-    'agent.add',
-    'agent.update',
-    'agent.signIn',
-    'agent.cancelSignIn',
-    'agent.submitSignInCode',
-    'agent.maintain',
-    'agent.remove',
-    'agents.installNode',
-    'agents.refresh',
-    'agents.setSharedSetting',
-    'agents.setPermission',
-    'agents.setCommitMessageProvider',
-    'agents.setChatTitleProvider',
-    'skills.setEnabled',
-    'mcp.upsert',
-    'mcp.setEnabled',
-    'mcp.remove',
-] as const;
+export type WorkspaceCommandPolicy =
+    | { readonly access: 'owner' }
+    | { readonly access: 'member' }
+    | { readonly access: 'local-only'; readonly reason: string };
+
+const OWNER_COMMAND = { access: 'owner' } as const;
+const MEMBER_COMMAND = { access: 'member' } as const;
+const localOnlyCommand = (reason: string) => ({ access: 'local-only', reason }) as const;
+
+const RETIRED_TASKS_REASON = 'Tasks are managed by the collaboration backend';
+
+/**
+ * Exhaustive relay admission policy for every daemon `CommandType`.
+ * Adding a new command to `commandSchema` fails to compile until its relay decision is recorded here.
+ */
+export const BACKEND_WORKSPACE_COMMAND_POLICY = {
+    // Projects
+    'project.add': OWNER_COMMAND,
+    'project.update': OWNER_COMMAND,
+    'project.updateFolder': localOnlyCommand('Folder workspace settings are not yet enabled over the relay'),
+    'project.delete': localOnlyCommand('Deleting a Space stays on this device; copies on other devices remain local'),
+    'project.reorder': OWNER_COMMAND,
+
+    // Workspaces
+    'workspace.open': MEMBER_COMMAND,
+    'workspace.create': MEMBER_COMMAND,
+    'workspace.remove': MEMBER_COMMAND,
+    'workspace.setComparisonBase': MEMBER_COMMAND,
+
+    // Chats
+    'chat.create': MEMBER_COMMAND,
+    'chat.promote': localOnlyCommand('Promoting a thread is not yet enabled over the relay'),
+    'chat.move': MEMBER_COMMAND,
+    'chat.moveToNewWorktree': MEMBER_COMMAND,
+    'chat.rename': MEMBER_COMMAND,
+    'chat.setMode': MEMBER_COMMAND,
+    'chat.setAutopilot': MEMBER_COMMAND,
+    'chat.setModel': MEMBER_COMMAND,
+    'chat.compact': localOnlyCommand('Compacting a chat is not yet enabled over the relay'),
+    'chat.setArchived': MEMBER_COMMAND,
+    'chat.delete': MEMBER_COMMAND,
+    'chat.send': MEMBER_COMMAND,
+    'chat.edit': MEMBER_COMMAND,
+    'chat.fork': MEMBER_COMMAND,
+    'chat.removeQueued': MEMBER_COMMAND,
+    'chat.moveQueued': MEMBER_COMMAND,
+    'chat.sendQueued': MEMBER_COMMAND,
+
+    // Tasks (retired local handlers stay refused by the daemon; remaining local-only task mutations stay blocked at the relay)
+    'task.create': MEMBER_COMMAND,
+    'task.update': MEMBER_COMMAND,
+    'task.delete': MEMBER_COMMAND,
+    'task.archive': MEMBER_COMMAND,
+    'task.unarchive': MEMBER_COMMAND,
+    'task.comment.add': MEMBER_COMMAND,
+    'task.comment.edit': MEMBER_COMMAND,
+    'task.comment.delete': MEMBER_COMMAND,
+    'task.start': localOnlyCommand(RETIRED_TASKS_REASON),
+    'task.location.add': localOnlyCommand(RETIRED_TASKS_REASON),
+    'task.location.update': localOnlyCommand(RETIRED_TASKS_REASON),
+    'task.location.remove': localOnlyCommand(RETIRED_TASKS_REASON),
+    'task.attachment.add': localOnlyCommand(RETIRED_TASKS_REASON),
+    'task.attachment.remove': localOnlyCommand(RETIRED_TASKS_REASON),
+    'task.label.create': localOnlyCommand(RETIRED_TASKS_REASON),
+    'task.label.update': localOnlyCommand(RETIRED_TASKS_REASON),
+    'task.label.delete': localOnlyCommand(RETIRED_TASKS_REASON),
+
+    // Runs
+    'run.cancel': MEMBER_COMMAND,
+    'run.cancelQuestion': MEMBER_COMMAND,
+    'run.cancelQuestionTimeout': MEMBER_COMMAND,
+    'run.setArchived': MEMBER_COMMAND,
+    'run.stopAgents': MEMBER_COMMAND,
+    'run.stopBackground': MEMBER_COMMAND,
+    'run.answer': MEMBER_COMMAND,
+    'run.answerWithNote': MEMBER_COMMAND,
+    'run.decide': MEMBER_COMMAND,
+
+    // Agents
+    'agent.add': OWNER_COMMAND,
+    'agent.update': OWNER_COMMAND,
+    'agent.signIn': OWNER_COMMAND,
+    'agent.cancelSignIn': OWNER_COMMAND,
+    'agent.submitSignInCode': OWNER_COMMAND,
+    'agent.maintain': OWNER_COMMAND,
+    'agent.remove': OWNER_COMMAND,
+    'agents.installNode': OWNER_COMMAND,
+    'agents.refresh': OWNER_COMMAND,
+    'agents.setSharedSetting': OWNER_COMMAND,
+    'agents.setPermission': OWNER_COMMAND,
+    'agents.setCommitMessageProvider': OWNER_COMMAND,
+    'agents.setChatTitleProvider': OWNER_COMMAND,
+
+    // Settings
+    'settings.setDelegation': localOnlyCommand('Daemon settings are not yet enabled over the relay'),
+    'settings.setWorkflowConcurrency': localOnlyCommand('Daemon settings are not yet enabled over the relay'),
+    'settings.setThreadLimit': localOnlyCommand('Daemon settings are not yet enabled over the relay'),
+    'settings.setBranchPrefix': localOnlyCommand('Daemon settings are not yet enabled over the relay'),
+    'settings.setMemory': localOnlyCommand('Daemon settings are not yet enabled over the relay'),
+    'settings.setWorktreeStart': localOnlyCommand('Daemon settings are not yet enabled over the relay'),
+    'settings.setAutopilotProfiles': localOnlyCommand('Daemon settings are not yet enabled over the relay'),
+
+    // Skills
+    'skills.setEnabled': OWNER_COMMAND,
+
+    // MCP
+    'mcp.upsert': OWNER_COMMAND,
+    'mcp.setEnabled': OWNER_COMMAND,
+    'mcp.remove': OWNER_COMMAND,
+} as const satisfies Record<CommandType, WorkspaceCommandPolicy>;
+
+export const BACKEND_WORKSPACE_COMMAND_TYPES = (
+    Object.entries(BACKEND_WORKSPACE_COMMAND_POLICY) as [CommandType, WorkspaceCommandPolicy][]
+)
+    .filter(([, policy]) => policy.access !== 'local-only')
+    .map(([type]) => type) as readonly CommandType[];
 
 const workspaceCommandSchema = commandSchema.refine(command => {
-    if (!(BACKEND_WORKSPACE_COMMAND_TYPES as readonly string[]).includes(command.type)) return false;
+    const policy = BACKEND_WORKSPACE_COMMAND_POLICY[command.type];
+    if (policy.access === 'local-only') return false;
     const value = command as unknown as Record<string, unknown>;
     return (
         ['backend', 'assigneeUserId'].every(key => value[key] === undefined) &&
@@ -166,9 +225,12 @@ const workspaceCommandSchema = commandSchema.refine(command => {
 function isOwnerOnlyWorkspaceCommandValue(value: unknown): boolean {
     if (!value || typeof value !== 'object') return false;
     const candidate = value as { type?: unknown; decision?: unknown };
-    if (candidate.type === 'project.add' || candidate.type === 'project.reorder') return true;
+    if (typeof candidate.type !== 'string' || !Object.hasOwn(BACKEND_WORKSPACE_COMMAND_POLICY, candidate.type)) {
+        return false;
+    }
+    const policy = BACKEND_WORKSPACE_COMMAND_POLICY[candidate.type as CommandType];
+    if (policy.access === 'owner') return true;
     if (candidate.type === 'run.decide' && candidate.decision === 'allow_always') return true;
-    if (typeof candidate.type === 'string' && /^(?:agent\.|agents\.|skills\.|mcp\.)/.test(candidate.type)) return true;
     return false;
 }
 
@@ -1350,27 +1412,45 @@ export function isOwnerOnlyWorkspaceMutation(operation: BackendWorkspaceOperatio
 
 export type BackendWorkspaceJsonBodyValidation =
     | { ok: true; canonical: string }
-    | { ok: false; reason: 'invalid' | 'owner_only' };
+    | { ok: false; reason: 'invalid' | 'owner_only' | 'local_only'; message?: string; requestId?: string };
 
 const utf8Encoder = new TextEncoder();
 
-function parseJsonBodyValue(spec: BackendWorkspaceOperationSpec, raw: string): { ok: true; data: unknown } | null {
+function extractCommandRequestId(value: unknown): string | undefined {
+    if (!value || typeof value !== 'object') return undefined;
+    const candidate = (value as { requestId?: unknown }).requestId;
+    return typeof candidate === 'string' && candidate.length >= 1 && candidate.length <= 100 ? candidate : undefined;
+}
+
+type ParsedBodyOutcome =
+    | { ok: true; data: unknown }
+    | { ok: false; reason: 'invalid' | 'local_only'; message?: string; requestId?: string };
+
+function parseJsonBodyValue(spec: BackendWorkspaceOperationSpec, raw: string): ParsedBodyOutcome {
     if (!spec.bodySchema || raw.length > spec.maxBodyBytes || utf8Encoder.encode(raw).byteLength > spec.maxBodyBytes)
-        return null;
+        return { ok: false, reason: 'invalid' };
     let value: unknown;
     try {
         value = JSON.parse(raw);
     } catch {
-        return null;
+        return { ok: false, reason: 'invalid' };
     }
     if (spec.operation === 'workspace-command') {
-        const option = commandSchema.options.find(
-            candidate => candidate.shape.type.value === (value as { type?: unknown } | null)?.type
-        );
-        if (!option?.strict().safeParse(value).success) return null;
+        const requestId = extractCommandRequestId(value);
+        const type = (value as { type?: unknown } | null)?.type;
+        if (typeof type === 'string' && Object.hasOwn(BACKEND_WORKSPACE_COMMAND_POLICY, type)) {
+            const policy = BACKEND_WORKSPACE_COMMAND_POLICY[type as CommandType];
+            if (policy.access === 'local-only') {
+                return { ok: false, reason: 'local_only', message: policy.reason, requestId };
+            }
+        }
+        const option = commandSchema.options.find(candidate => candidate.shape.type.value === type);
+        if (!option?.strict().safeParse(value).success) return { ok: false, reason: 'invalid', requestId };
+        const parsed = spec.bodySchema.safeParse(value);
+        return parsed.success ? { ok: true, data: parsed.data } : { ok: false, reason: 'invalid', requestId };
     }
     const parsed = spec.bodySchema.safeParse(value);
-    return parsed.success ? { ok: true, data: parsed.data } : null;
+    return parsed.success ? { ok: true, data: parsed.data } : { ok: false, reason: 'invalid' };
 }
 
 /**
@@ -1384,8 +1464,16 @@ export function validateBackendWorkspaceJsonBody(
 ): BackendWorkspaceJsonBodyValidation {
     const spec = getBackendWorkspaceOperation(operation);
     const parsed = parseJsonBodyValue(spec, raw);
-    if (!parsed) return { ok: false, reason: 'invalid' };
-    if (!owner && spec.isOwnerOnlyBody?.(parsed.data)) return { ok: false, reason: 'owner_only' };
+    if (!parsed.ok) return parsed;
+    if (!owner && spec.isOwnerOnlyBody?.(parsed.data)) {
+        const requestId = operation === 'workspace-command' ? extractCommandRequestId(parsed.data) : undefined;
+        return {
+            ok: false,
+            reason: 'owner_only',
+            message: 'Only the machine owner can run this command',
+            ...(requestId !== undefined && { requestId }),
+        };
+    }
     return { ok: true, canonical: JSON.stringify(parsed.data) };
 }
 
@@ -1393,5 +1481,5 @@ export function validateBackendWorkspaceJsonBody(
 export function parseBackendWorkspaceBody(operation: BackendWorkspaceOperation, raw: string): string | null {
     const spec = getBackendWorkspaceOperation(operation);
     const parsed = parseJsonBodyValue(spec, raw);
-    return parsed ? JSON.stringify(parsed.data) : null;
+    return parsed.ok ? JSON.stringify(parsed.data) : null;
 }
