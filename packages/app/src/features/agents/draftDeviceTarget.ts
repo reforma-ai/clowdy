@@ -155,7 +155,7 @@ export async function prepareDraftDeviceTarget({
                     binding.project.folders === sourceFolders ||
                     binding.project.folders.some(folder => folder.id === sourceFolderId)
             );
-        if (sourceBinding) await root.syncProjectFolders(sourceBinding.project.id);
+        if (sourceBinding) await root.syncProjectFolders(sourceBinding.transport, sourceBinding.project.id);
         await spaceProject.source?.ensureFoldersLoaded({ force: true });
         if (!isCurrent()) return;
         target = resolve();

@@ -103,6 +103,26 @@ it('names the device that has the folders of a Space this computer has not', asy
     await vi.waitFor(() => expect(container.textContent).toContain('Folders on Server'));
 });
 
+it('lists the worktrees of the device chosen with the Space, when two devices have the same Space ID', async () => {
+    await root.openEnrolledDaemon({ connectionId: 'cloud', machineId: 'm_server' });
+    const here = vi.spyOn(mac, 'getProjectWorktrees');
+    const there = vi.spyOn(server, 'getProjectWorktrees');
+    await open('worktrees');
+    await vi.waitFor(() => expect(here).toHaveBeenCalled());
+    expect(there).not.toHaveBeenCalled();
+    here.mockClear();
+
+    const { name } = root.projects.find(({ id }) => id === FIXTURE_PROJECT_ID)!;
+    await press(container.querySelector<HTMLElement>('button[aria-label="Space"]')!);
+    await press(
+        [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+            item => item.textContent === `${name} (Server)`
+        )!
+    );
+    await vi.waitFor(() => expect(there).toHaveBeenCalledWith(FIXTURE_PROJECT_ID));
+    expect(here).not.toHaveBeenCalled();
+});
+
 describe('the settings of a device', () => {
     it('keeps the sleep mode and the database of the chosen device on its own page', async () => {
         const read = vi.spyOn(server, 'getDatabaseInfo');

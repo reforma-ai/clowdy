@@ -131,12 +131,13 @@ describe('the system folder dialog', () => {
     it("locates a folder of another device in that device's own folders", async () => {
         const bridge = desktop();
         const root = {
-            workspaceBindingFor: () => ({ transport: remoteTransport, daemonId: 'enrolled:c:m' }),
+            daemonIdForTransport: () => 'enrolled:c:m',
             daemonLabel: () => 'Build box',
         } as unknown as RootStore;
 
         const located = locateFolderByDialog(
             root,
+            remoteTransport,
             { id: 'p1' } as Project,
             { id: 'f1', path: '/srv/app' } as ProjectFolder
         );

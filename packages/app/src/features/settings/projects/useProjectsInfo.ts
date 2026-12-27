@@ -23,17 +23,19 @@ export function useProjectsInfo({
     enabled = true,
     poll = true,
     refreshOnFocus = false,
-    refreshProjectId,
+    only,
     reloadKey,
 }: {
     enabled?: boolean;
     poll?: boolean;
     refreshOnFocus?: boolean;
-    /** Keep the current project's branch names fresh even when the full project list is not polled. */
-    refreshProjectId?: ProjectId;
+    /** Reads one device alone, and keeps the branch names of its project fresh. Without it every device is read, and what this computer says of a project wins. */
+    only?: { transport: Transport; projectId: ProjectId };
     reloadKey?: string;
 } = {}): { info: ReadonlyMap<ProjectId, ProjectInfo>; failed: boolean } {
     const root = useRootStore();
+    const onlyTransport = only?.transport;
+    const refreshProjectId = only?.projectId;
     const [failed, setFailed] = useState(false);
     const failedRef = useRef(false);
     const latest = useRef(0);
@@ -60,10 +62,10 @@ export function useProjectsInfo({
             seen.add(transport);
             list.push(transport);
         };
-        if (refreshProjectId) {
-            addSource(root.transportFor({ projectId: refreshProjectId }));
+        if (onlyTransport) {
+            addSource(onlyTransport);
         } else {
-            addSource(root.transportFor());
+            if (root.primarySession) addSource(root.transport);
             if (root.enrolled) {
                 for (const peer of root.enrolled.values()) {
                     if (peer.phase !== 'ready') continue;
@@ -75,7 +77,7 @@ export function useProjectsInfo({
         }
         return list;
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [root, refreshProjectId, enrolledKey, projects]);
+    }, [root, onlyTransport, enrolledKey, projects]);
 
     const subscribe = useCallback(
         (listener: () => void) => {
@@ -98,7 +100,7 @@ export function useProjectsInfo({
         const next = new Map<ProjectId, ProjectInfo>();
         for (const transport of sources) {
             for (const [id, value] of projectsInfoOf(transport).snapshotMap()) {
-                next.set(id, value);
+                if (!next.has(id)) next.set(id, value);
             }
         }
         const known = cachedSnapshot.current;
@@ -127,9 +129,9 @@ export function useProjectsInfo({
 
     const reloadProject = useCallback(
         (projectId: ProjectId) => {
-            void projectsInfoOf(root.transportFor({ projectId })).refreshProject(projectId);
+            if (onlyTransport) void projectsInfoOf(onlyTransport).refreshProject(projectId);
         },
-        [root]
+        [onlyTransport]
     );
 
     useEffect(() => {

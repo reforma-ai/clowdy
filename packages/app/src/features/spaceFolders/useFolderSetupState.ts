@@ -49,7 +49,7 @@ export function useFolderClone(
     const root = useOptionalRootStore();
     const setup = useFolderSetupState(transport, projectId, folder?.id);
     if (!folder || !setup?.cloneUrl) return undefined;
-    const daemonId = root?.resolveDaemonId({ projectId });
+    const daemonId = root?.daemonIdForTransport(transport);
     const deviceName = daemonId ? root?.daemonLabel(daemonId) : undefined;
     return {
         transport,

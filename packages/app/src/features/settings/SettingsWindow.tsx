@@ -370,7 +370,11 @@ export const SettingsWindow = observer(function SettingsWindow() {
           )
         : [];
     const page = visiblePages.find(candidate => candidate.id === ui.settingsPage) ?? visiblePages[0]!;
-    const project = page.id === 'projects' && ui.settingsProjectId ? root.projectById(ui.settingsProjectId) : undefined;
+    const openedId = page.id === 'projects' ? ui.settingsProjectId : undefined;
+    // The page is of this computer's project when it has one, as `ProjectsPage` picks it.
+    const project = openedId
+        ? (localProjects.find(({ id }) => id === openedId) ?? root.projectById(openedId))
+        : undefined;
     const projectStack =
         page.id === 'projects'
             ? project

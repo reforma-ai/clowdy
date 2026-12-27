@@ -397,7 +397,7 @@ export function RemoteMenu({
                             openSpaceFoldersDialog({
                                 root,
                                 project,
-                                initialDaemonId: root.resolveDaemonId({ projectId }),
+                                initialDaemonId: root.daemonIdForTransport(transport),
                             });
                         else if (clone) void spaceClones.clone(clone);
                     } else if (view.action === 'init') void repository.create();

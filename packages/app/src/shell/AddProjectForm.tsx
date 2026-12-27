@@ -118,7 +118,7 @@ export const AddProjectForm = observer(function AddProjectForm({
     }, [root.backends, connectedTarget?.id, connectedTarget?.backendId, connectedTarget?.user?.id]);
 
     // What a clone that ends later does needs the name as it is by then, and the space this form has made: both are kept outside the render.
-    const space = useRef<{ project?: Project; tail: Promise<unknown> }>({ tail: Promise.resolve() });
+    const space = useRef<{ project?: Project; daemonId?: string; tail: Promise<unknown> }>({ tail: Promise.resolve() });
     const latestName = useRef('');
     /** One at a time, in the order they were asked for: a clone that ends while the space is still being made joins it, and does not make a second one. */
     const inOrder = <T,>(task: () => Promise<T>): Promise<T> => {
@@ -130,14 +130,15 @@ export const AddProjectForm = observer(function AddProjectForm({
     };
     const joinLater = (folder: string) =>
         void inOrder(async () => {
-            const { project } = space.current;
+            const { project, daemonId: owner } = space.current;
 
             if (project) {
-                await addFolders(root, project, [folder]);
+                await addFolders(root, root.daemons.transportOf(owner), project, [folder]);
 
                 return;
             }
 
+            const target = latestDaemonId.current;
             // The window stays where it is: the person is likely in the middle of something else by the time a clone ends.
             const result = await root.addProject(
                 {
@@ -145,7 +146,7 @@ export const AddProjectForm = observer(function AddProjectForm({
                     folders: [folder],
                     ...(targetTeamRef.current && { teamId: targetTeamRef.current }),
                 },
-                { select: false, daemonId: latestDaemonId.current }
+                { select: false, daemonId: target }
             );
 
             if (!result.ok) {
@@ -155,6 +156,7 @@ export const AddProjectForm = observer(function AddProjectForm({
             }
 
             space.current.project = result.data.project;
+            space.current.daemonId = target;
 
             toast.info({
                 message: result.data.existing

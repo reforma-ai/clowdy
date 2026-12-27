@@ -64,7 +64,7 @@ export const ProjectDetail = observer(function ProjectDetail({
     const onRename = admin
         ? (name: string) => admin.update({ name })
         : onlyHere
-          ? (name: string) => renameProject(root, project, name)
+          ? (name: string) => renameProject(root, root.transport, project, name)
           : undefined;
     const isUnsynced = local && backends.available && !spaceSyncStatus(backends, project.id).isSyncedRemote;
     const showOrganization = Boolean(admin && choice && !project.personal);
@@ -120,8 +120,11 @@ export const ProjectDetail = observer(function ProjectDetail({
 function folderIcon(root: RootStore, project: Project): IconActions {
     const hasUpload = project.settings.icon != null && project.settings.icon !== NO_PROJECT_ICON;
     return {
-        onUpload: file => uploadProjectIcon(root, project, file),
-        onReset: () => (hasUpload ? restoreFolderIcon(root, project) : removeProjectIcon(root, project)),
+        onUpload: file => uploadProjectIcon(root, root.transport, project, file),
+        onReset: () =>
+            hasUpload
+                ? restoreFolderIcon(root, root.transport, project)
+                : removeProjectIcon(root, root.transport, project),
     };
 }
 
@@ -367,7 +370,7 @@ function DeleteRow({ project, admin, info }: { project: Project; admin?: SpaceAd
                 disabledReason={isWorking ? m.desktop_space_agents_working() : undefined}
                 onPress={() => {
                     setPending(true);
-                    void deleteSpace(root, project, { admin, info }).finally(() => setPending(false));
+                    void deleteSpace(root, root.transport, project, { admin, info }).finally(() => setPending(false));
                 }}
             >
                 {m.desktop_space_delete()}

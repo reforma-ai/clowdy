@@ -203,7 +203,7 @@ const SpaceRow = observer(function SpaceRow({ project, info, sharedNote }: Space
             onOpen={() => openProject(root, project)}
             onRemove={
                 !isShared && !project.personal && isOnlyHere(root, project)
-                    ? () => deleteSpace(root, project, { info })
+                    ? () => deleteSpace(root, root.transport, project, { info })
                     : undefined
             }
         />

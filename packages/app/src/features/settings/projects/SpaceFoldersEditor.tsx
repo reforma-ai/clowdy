@@ -111,12 +111,14 @@ export const SpaceFoldersEditor = observer(function SpaceFoldersEditor({
               daemonProjects(root, transport).find(({ id }) => id === initial.id))
             : undefined;
 
+    // What the page knows already is of this computer's project.
+    const known = project && project.id === initial.id && transport === root.transport ? info : undefined;
     const { info: loaded } = useProjectsInfo({
-        enabled: Boolean(project && (!info || project.id !== initial.id)),
-        refreshProjectId: project?.id,
+        enabled: Boolean(project && !known),
+        only: transport && project && { transport, projectId: project.id },
         reloadKey: JSON.stringify(project?.folders),
     });
-    const targetInfo = project && ((project.id === initial.id ? info : undefined) ?? loaded.get(project.id));
+    const targetInfo = known ?? (project && loaded.get(project.id));
 
     return frame(
         !isLookingForDevice && (
@@ -286,7 +288,7 @@ const FolderEditorSession = observer(function FolderEditorSession({
         if (publishes) for (const path of paths) if (!known.has(path)) await setup.add(path);
         // Also for a folder it has already: a clone may have given it a repository the Space does not know.
         if (project && (!publishes || paths.some(path => known.has(path)))) {
-            await addFolders(root, project, publishes ? paths.filter(path => known.has(path)) : paths);
+            await addFolders(root, transport, project, publishes ? paths.filter(path => known.has(path)) : paths);
             await setup?.load();
         }
     };
@@ -297,8 +299,13 @@ const FolderEditorSession = observer(function FolderEditorSession({
 
     /** The Space learns the address before its folders are read again. A folder that was moved or removed meanwhile stays as the user left it. */
     const restore = async (projectId: ProjectId, { id, path }: ProjectFolder) => {
-        if (root.projectById(projectId)?.folders.some(folder => folder.id === id && folder.path === path))
-            await root.syncProjectFolders(projectId);
+        if (
+            root
+                .projectsFor(transport)
+                .find(({ id }) => id === projectId)
+                ?.folders.some(folder => folder.id === id && folder.path === path)
+        )
+            await root.syncProjectFolders(transport, projectId);
         await setup?.load();
         await projectsInfoOf(transport).refreshProject(projectId, { coalesce: false });
     };
@@ -332,7 +339,7 @@ const FolderEditorSession = observer(function FolderEditorSession({
                     void setup.choosePath(row.folder.id, path, { previousPath, create });
             });
         if (!view || !project || setup?.status === 'loading' || !folderChooser(transport)) return undefined;
-        return () => void change(() => locateFolderByDialog(root, project, view.folder));
+        return () => void change(() => locateFolderByDialog(root, transport, project, view.folder));
     };
     // One that something else on the device clones is not for this window to start or to wait for.
     const isRunning = ({ projectId, folderId }: FolderClone) => spaceClones.isRunning(projectId, folderId);
@@ -425,6 +432,7 @@ const FolderEditorSession = observer(function FolderEditorSession({
                                             ? () =>
                                                   openFolderSettings({
                                                       root,
+                                                      transport,
                                                       projectId: project.id,
                                                       folderId: view.folder.id,
                                                       name: entry.name,
@@ -452,7 +460,7 @@ const FolderEditorSession = observer(function FolderEditorSession({
                         ? async ({ job, view }) => {
                               if (job) return cancelJob(job) && !view;
                               if (!view) return false;
-                              return change(() => removeFolder(root, project, view.folder, !view.missing));
+                              return change(() => removeFolder(root, transport, project, view.folder, !view.missing));
                           }
                         : undefined
                 }
@@ -462,7 +470,7 @@ const FolderEditorSession = observer(function FolderEditorSession({
                               const reordered = next.flatMap(entry => entry.view?.folder ?? []);
                               const base = project.folders;
                               setOrder({ base, folders: reordered });
-                              void change(() => reorderSpaceFolders(root, project, reordered)).then(() =>
+                              void change(() => reorderSpaceFolders(root, transport, project, reordered)).then(() =>
                                   setOrder(undefined)
                               );
                           }

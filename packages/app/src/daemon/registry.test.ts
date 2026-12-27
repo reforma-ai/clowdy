@@ -826,7 +826,7 @@ describe('Multi-daemon RootStore routing & fail-closed persistence', () => {
         root.dispose();
     });
 
-    it('resolves backendOnly shared spaces as UNRESOLVED_DAEMON_ID and matches shared space workspaceBindingFor to ready peers', async () => {
+    it('resolves backendOnly shared spaces as UNRESOLVED_DAEMON_ID and binds the shared Space to the ready peer that has it', async () => {
         const local = new FixtureTransport();
         const remoteData = createFixtureData();
         remoteData.projects = [
@@ -895,13 +895,16 @@ describe('Multi-daemon RootStore routing & fail-closed persistence', () => {
         // Must NEVER resolve a backendOnly shared Space to the local primary daemon.
         expect(root.resolveDaemonId({ projectId: sharedKey })).toBe(UNRESOLVED_DAEMON_ID);
 
-        // Once an enrolled peer provides the Space, workspaceBindingFor(sharedKey) resolves that peer & native projectId.
+        // Once an enrolled peer provides the Space, its binding is that peer's project.
         const peer = await root.openEnrolledDaemon({ connectionId: 'conn_1', machineId: 'mach_shared' });
         await root.prepareProject('prj_shared_native')?.load();
-        const resolved = root.workspaceBindingFor(sharedKey);
-        expect(resolved.daemonId).toBe(peer.daemonId);
-        expect(resolved.nativeProjectId).toBe('prj_shared_native');
-        expect(resolved.isLocal).toBe(false);
+        expect(root.projectBindings(sharedKey)).toEqual([
+            expect.objectContaining({
+                daemonId: peer.daemonId,
+                isLocal: false,
+                project: expect.objectContaining({ id: 'prj_shared_native' }),
+            }),
+        ]);
         root.dispose();
     });
 

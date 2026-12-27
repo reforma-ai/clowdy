@@ -35,7 +35,7 @@ export function useFolderRepair(folder: ProjectFolder, missing: boolean): Folder
 
     return {
         clone: clone && (() => void spaceClones.clone(clone)),
-        locate: canLocate ? () => void locateFolderByDialog(root, state.project, folder) : undefined,
-        remove: canRemove ? () => void removeFolder(root, state.project, folder) : undefined,
+        locate: canLocate ? () => void locateFolderByDialog(root, transport, state.project, folder) : undefined,
+        remove: canRemove ? () => void removeFolder(root, transport, state.project, folder) : undefined,
     };
 }

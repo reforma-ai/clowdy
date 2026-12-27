@@ -79,17 +79,19 @@ async function createSideChat(
         ui.openSidePanelTab('sideChats');
     }
     try {
-        const result = await root.command({
-            type: 'chat.create',
+        const command = {
+            type: 'chat.create' as const,
             projectId,
             sideChat: true,
             ...(source?.folderId && { folderId: source?.folderId }),
-            ...(source?.workspace && { workspace: { mode: 'existing', path: source.workspace.path } }),
+            ...(source?.workspace && { workspace: { mode: 'existing' as const, path: source.workspace.path } }),
             ...((source?.engine ?? run?.engine) ? { engine: source?.engine ?? run?.engine } : {}),
             ...((source?.model ?? run?.model) ? { model: source?.model ?? run?.model } : {}),
             ...((source?.effort ?? run?.effort) ? { effort: source?.effort ?? run?.effort } : {}),
             ...(source?.mode && { mode: source?.mode }),
-        });
+        };
+        // The side chat reads the chat it is about, so it is made on the device of that chat.
+        const result = await root.command(command, source && root.resolveDaemonId({ projectId, chatId: source.id }));
         if (!result.ok) {
             toast.error({ message: displayError(result.error) || m.desktop_conversation_couldn_t_open_chat() });
             return;

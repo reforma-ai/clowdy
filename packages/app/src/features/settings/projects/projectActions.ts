@@ -12,15 +12,14 @@ import { PathText } from '../../../shared/PathText';
 import { folderChooser } from '../../../shell/folderChooser';
 import { isConnected } from '../../backends/backendsView';
 import { spaceSyncStatus } from '../../backends/SpaceBackendSection';
-import { perform } from '../../chats/commands';
 import { newMainMessage } from './projectView';
 import { blobToBinary, dataUrlToBinary } from './spaceIconCodec';
 import { MAX_ICON_SOURCE_BYTES, squareIcon } from './squareIcon';
 
 import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
-import type { Project, ProjectFolder, ProjectSettings } from '@clowdy/protocol';
+import type { CommandResult, Project, ProjectFolder, ProjectSettings } from '@clowdy/protocol';
 import type { AppliedSpaceFolderEdit, SpaceFolderEdit } from '../../../bridge/spaceFolders';
-import type { CommandInput } from '../../../daemon/transport';
+import type { CommandInput, Transport } from '../../../daemon/transport';
 import type { RootStore } from '../../../stores';
 
 /** What `project.updateFolder` changes: a field left out stays, `null` clears it. */
@@ -49,19 +48,42 @@ export function hideSpace(root: Pick<RootStore, 'setSpaceHidden'>, project: Proj
     });
 }
 
-export async function renameProject(root: RootStore, project: Project, name: string): Promise<boolean> {
-    return (await perform(root, { type: 'project.update', projectId: project.id, name })).ok;
+/**
+ * Two devices have a project of the same ID when the data folder of one was copied to the other, so an ID alone does not say where to act: every action below takes the
+ * `transport` of the device its caller shows.
+ */
+async function perform(root: RootStore, transport: Transport, input: CommandInput): Promise<CommandResult> {
+    const result = await root.commandFor(transport, input);
+    if (!result.ok) toast.error({ message: displayError(result.error) });
+    return result;
+}
+
+const projectOn = (root: RootStore, transport: Transport, { id }: Pick<Project, 'id'>): Project | undefined =>
+    root.projectsFor(transport).find(candidate => candidate.id === id);
+
+/** Whether the desktop can reach the folders of the device itself, to move them to Trash. */
+export const hasLocalFolders = (root: RootStore, transport: Transport): boolean =>
+    transport.capabilities?.localFilesystem ?? root.daemonIdForTransport(transport) === root.daemons.primaryId;
+
+export async function renameProject(
+    root: RootStore,
+    transport: Transport,
+    project: Project,
+    name: string
+): Promise<boolean> {
+    return (await perform(root, transport, { type: 'project.update', projectId: project.id, name })).ok;
 }
 
 /** `null` in a field clears it, so the project follows the daemon's own choice again. */
 export async function setProjectDefaults(
     root: RootStore,
+    transport: Transport,
     project: Project,
     settings: { [K in keyof ProjectSettings]?: ProjectSettings[K] | null }
 ): Promise<boolean> {
-    const ok = (await perform(root, { type: 'project.update', projectId: project.id, settings })).ok;
+    const ok = (await perform(root, transport, { type: 'project.update', projectId: project.id, settings })).ok;
     if (ok && 'icon' in settings && !project.personal) {
-        const link = root.backends?.linkOf(project.id);
+        const link = root.spaceLinkFor(transport, project.id);
         const conn = link ? root.backends?.connectionOfBackend(link.backendId) : undefined;
         if (link && conn && isConnected(conn)) {
             const path = `/v1/spaces/${encodeURIComponent(link.spaceId)}/icon`;
@@ -71,9 +93,8 @@ export async function setProjectDefaults(
                 const binary = dataUrlToBinary(settings.icon);
                 if (binary) void root.backends!.uploadBinary(conn.id, 'PUT', path, binary).catch(() => undefined);
             } else if (settings.icon === null) {
-                void root
-                    .workspaceBindingFor(project.id)
-                    .transport.getProjectIcon(project.id)
+                void transport
+                    .getProjectIcon(project.id)
                     .then(async blob => {
                         if (blob) {
                             await root.backends!.uploadBinary(conn.id, 'PUT', path, await blobToBinary(blob));
@@ -92,7 +113,12 @@ export async function setProjectDefaults(
  * Makes the picture the project's icon, drawn small first (`squareIcon`) so the project carries it in its settings. A file over
  * `MAX_ICON_SOURCE_BYTES`, one that is not a picture, and the daemon's refusal are toasts. Resolves to whether the icon was saved.
  */
-export async function uploadProjectIcon(root: RootStore, project: Project, file: File): Promise<boolean> {
+export async function uploadProjectIcon(
+    root: RootStore,
+    transport: Transport,
+    project: Project,
+    file: File
+): Promise<boolean> {
     if (file.size > MAX_ICON_SOURCE_BYTES) {
         toast.error({
             message: m.desktop_project_icon_too_large({ file: file.name, size: MAX_ICON_SOURCE_BYTES / 1024 / 1024 }),
@@ -111,17 +137,17 @@ export async function uploadProjectIcon(root: RootStore, project: Project, file:
         return false;
     }
 
-    return setProjectDefaults(root, project, { icon });
+    return setProjectDefaults(root, transport, project, { icon });
 }
 
 /** Clears an uploaded picture, so the main folder's favicon shows again, or the folder icon when it has none. */
-export async function restoreFolderIcon(root: RootStore, project: Project): Promise<boolean> {
-    return setProjectDefaults(root, project, { icon: null });
+export async function restoreFolderIcon(root: RootStore, transport: Transport, project: Project): Promise<boolean> {
+    return setProjectDefaults(root, transport, project, { icon: null });
 }
 
 /** Hides the main folder's favicon, so the project shows the folder icon. */
-export async function removeProjectIcon(root: RootStore, project: Project): Promise<boolean> {
-    return setProjectDefaults(root, project, { icon: NO_PROJECT_ICON });
+export async function removeProjectIcon(root: RootStore, transport: Transport, project: Project): Promise<boolean> {
+    return setProjectDefaults(root, transport, project, { icon: NO_PROJECT_ICON });
 }
 
 /** Saves the order the person dragged the Spaces to; the list goes back to the order before when it cannot be saved. */
@@ -134,30 +160,35 @@ export async function reorderSpaces(root: RootStore, projects: readonly Project[
 export const expectedFoldersOf = (project: Project) => project.folders.map(({ id, path }) => ({ id, path }));
 
 /** Rebase an append-only edit once if another editor added a folder before the command arrived. */
-export async function addFolders(root: RootStore, project: Project, picked: readonly string[]): Promise<void> {
+export async function addFolders(
+    root: RootStore,
+    transport: Transport,
+    project: Project,
+    picked: readonly string[]
+): Promise<void> {
     try {
-        const transport = root.workspaceBindingFor(project.id).transport;
         for (let attempt = 0; attempt < 2; attempt++) {
             const { projects } = await transport.getRootSnapshot();
-            const current = projects.find(candidate => candidate.id === project.id) ?? root.projectById(project.id);
+            const current =
+                projects.find(candidate => candidate.id === project.id) ?? projectOn(root, transport, project);
             if (!current) return;
 
             const known = new Set(current.folders.map(folder => folder.path));
             const added = [...new Set(picked)].filter(path => !known.has(path));
             if (!added.length) {
                 // A clone into a folder the Space has already may give it a repository the Space does not know.
-                await root.syncProjectFolders(current);
+                await root.syncProjectFolders(transport, current);
                 return;
             }
 
-            const result = await root.command({
+            const result = await root.commandFor(transport, {
                 type: 'project.update',
                 projectId: current.id,
                 expectedFolders: expectedFoldersOf(current),
                 folders: [...current.folders.map(({ id }) => ({ id })), ...added.map(path => ({ path }))],
             });
             if (result.ok) {
-                void root.syncProjectFolders((result.data as { project: Project }).project);
+                void root.syncProjectFolders(transport, (result.data as { project: Project }).project);
                 return;
             }
             if (result.error.code !== 'conflict' || attempt === 1) throw new Error(displayError(result.error));
@@ -202,6 +233,7 @@ function spaceFolderEdit(project: Project, paths: readonly string[]): SpaceFolde
 /** Replaces the folder list as one edit, keeping the identity and settings of folders already in the space. */
 async function saveSpaceFolders(
     root: RootStore,
+    transport: Transport,
     project: Project,
     paths: readonly string[],
     trashed?: AppliedSpaceFolderEdit,
@@ -214,16 +246,15 @@ async function saveSpaceFolders(
             const latest = candidate.folders[index];
             return folder.id === latest?.id && folder.path === latest.path;
         });
-    const observed = root.projectById?.(project.id) ?? root.projects.find(candidate => candidate.id === project.id);
-    if (!trashed && !matches(observed)) {
-        const { projects } = await root.workspaceBindingFor(project.id).transport.getRootSnapshot();
+    if (!trashed && !matches(projectOn(root, transport, project))) {
+        const { projects } = await transport.getRootSnapshot();
         if (!matches(projects.find(candidate => candidate.id === project.id))) {
             throw new Error(m.desktop_settings_space_folders_reopen());
         }
     }
 
     const { result, notTrashed } = trashed ?? {
-        result: await root.command({
+        result: await root.commandFor(transport, {
             type: 'project.update',
             ...spaceFolderEdit(project, paths),
             folderArchiveToken,
@@ -236,13 +267,14 @@ async function saveSpaceFolders(
         toast.error({ message: m.desktop_settings_trash_failed({ paths: notTrashed.join(', ') }) });
     }
     const updated = (result.data as { project: Project }).project;
-    void root.syncProjectFolders?.(updated);
+    void root.syncProjectFolders(transport, updated);
     return updated;
 }
 
 /** Confirms the removal before changing the space or moving the folder to Trash. */
 export async function removeFolder(
     root: RootStore,
+    transport: Transport,
     project: Project,
     folder: ProjectFolder,
     offerTrash = false
@@ -252,12 +284,10 @@ export async function removeFolder(
 
     const paths = remaining.map(other => other.path);
     const confirmLocal = window.desktop?.confirmSpaceFolderRemoval;
-    const binding = root.workspaceBindingFor(project.id);
-    const transport = binding.transport;
-    if (offerTrash && confirmLocal && (binding.capabilities?.localFilesystem ?? binding.isLocal)) {
+    if (offerTrash && confirmLocal && hasLocalFolders(root, transport)) {
         const response = await confirmLocal(spaceFolderEdit(project, paths));
         if ('canceled' in response) return false;
-        await saveSpaceFolders(root, project, paths, response);
+        await saveSpaceFolders(root, transport, project, paths, response);
         return true;
     }
     const names = folderNames(project.folders);
@@ -276,7 +306,7 @@ export async function removeFolder(
                 message: folderRemovalMessage(preview, nextMain),
                 confirmLabel: m.desktop_remove_folder(),
             },
-            () => saveSpaceFolders(root, project, paths, undefined, preview.archiveToken)
+            () => saveSpaceFolders(root, transport, project, paths, undefined, preview.archiveToken)
         );
     } catch (error) {
         toast.error({ message: displayError(error) });
@@ -287,13 +317,14 @@ export async function removeFolder(
 /** An ordinary reorder applies immediately. Changing the main folder asks first. */
 export async function reorderSpaceFolders(
     root: RootStore,
+    transport: Transport,
     project: Project,
     folders: readonly ProjectFolder[]
 ): Promise<boolean> {
     const [first] = folders;
     if (!first || folders.every((folder, index) => folder.id === project.folders[index]?.id)) return false;
     const paths = folders.map(folder => folder.path);
-    const apply = () => saveSpaceFolders(root, project, paths);
+    const apply = () => saveSpaceFolders(root, transport, project, paths);
     if (first.id === mainFolder(project).id) return Boolean(await apply());
     return confirmFolderChange(
         {
@@ -311,12 +342,18 @@ export async function reorderSpaceFolders(
  */
 export async function setFolderSettings(
     root: RootStore,
+    transport: Transport,
     project: Pick<Project, 'id'>,
     folder: Pick<ProjectFolder, 'id'>,
     settings: FolderSettingsPatch
 ): Promise<boolean> {
-    return (await perform(root, { type: 'project.updateFolder', projectId: project.id, folderId: folder.id, settings }))
-        .ok;
+    const { ok } = await perform(root, transport, {
+        type: 'project.updateFolder',
+        projectId: project.id,
+        folderId: folder.id,
+        settings,
+    });
+    return ok;
 }
 
 /**
@@ -326,12 +363,13 @@ export async function setFolderSettings(
  */
 export async function locateFolder(
     root: RootStore,
+    transport: Transport,
     project: Project,
     folder: ProjectFolder,
     path: string
 ): Promise<boolean> {
     try {
-        const { projects } = await root.workspaceBindingFor(project.id).transport.getRootSnapshot();
+        const { projects } = await transport.getRootSnapshot();
         const current = projects.find(candidate => candidate.id === project.id);
         if (!current?.folders.some(other => other.id === folder.id && other.path === folder.path)) {
             throw new Error(m.desktop_settings_space_folders_reopen());
@@ -339,7 +377,7 @@ export async function locateFolder(
         const folders = current.folders.map(other =>
             other.id === folder.id ? { id: other.id, path } : { id: other.id }
         );
-        const result = await perform(root, {
+        const result = await perform(root, transport, {
             type: 'project.update',
             projectId: project.id,
             folders,
@@ -353,16 +391,20 @@ export async function locateFolder(
 }
 
 /**
- * Asks where the folder is now on the device of the project (`folderChooser`; the first chosen is the new place), and moves the folder there (`locateFolder`). Resolves
+ * Asks where the folder is now on its device (`folderChooser`; the first chosen is the new place), and moves the folder there (`locateFolder`). Resolves
  * to whether it was moved: false when the user chose none, the window cannot ask, or the daemon refused.
  */
-export async function locateFolderByDialog(root: RootStore, project: Project, folder: ProjectFolder): Promise<boolean> {
-    const { transport, daemonId } = root.workspaceBindingFor(project.id);
-    const choose = folderChooser(transport, root.daemonLabel(daemonId));
+export async function locateFolderByDialog(
+    root: RootStore,
+    transport: Transport,
+    project: Project,
+    folder: ProjectFolder
+): Promise<boolean> {
+    const choose = folderChooser(transport, root.daemonLabel(root.daemonIdForTransport(transport) ?? ''));
 
     if (!choose) return false;
 
     const [path] = await choose();
 
-    return path ? locateFolder(root, project, folder, path) : false;
+    return path ? locateFolder(root, transport, project, folder, path) : false;
 }
