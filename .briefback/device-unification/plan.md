@@ -90,10 +90,13 @@ Landed: `e0da46f76`, `25115664c`, `56ac82dca`, `619add0ca`, `29a91510e`, `95cbfb
 
 Landed: `92b8b6a7e`, `06a81f8ac`, `28d034b28`, `a61cdded7`, `a2d0696e0`, `ee2aef3ff`, `43d9cdfaf`.
 
-Second pass after the independent review, in progress:
+Second pass after the independent review:
 
-- [ ] Stores: one start selection, one restore path, one catch-up policy for notifications, one Space link lookup, one builder of device choices.
-- [ ] Features: one rule for the default device and one for the device the window asks for; no silent fallback to this computer.
+- [x] Stores: one start selection, one restore path, one catch-up policy for notifications, one Space link lookup, one builder of device choices.
+- [x] Features: one rule for the default device and one for the device the window asks for; no silent fallback to this computer.
+- [x] A failed Space no longer blocks the next one, and an older device asks to be updated.
+
+Landed: `6b1f7aea1`, `eabd41e02`, `066fb859c`, `1b8a48fa4`, `464d8e09c`, `8adc17698`, `6cd8218f2`, `599aa2615`, `163406845`, `78500bbf9`, `b74ad642e`, `9515388b9`, `a8ffcafb4`, `726514899`. Complete.
 
 ### Stage 7 — Integrated check (`CLO-991`)
 

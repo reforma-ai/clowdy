@@ -4,6 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-27
 
+- Every device works like this computer: add, rename and remove a Space's folders on it, choose its memory, worktree start, Autopilot, agents and storage settings from **Settings**, open files and images from its chats, and get its notifications. A device you choose stays chosen while it is offline, and Clowdy opens where you left it even when that was a Space on another device. Settings of a device can be changed only by its owner; a device with an older Clowdy asks to be updated (awaiting integration).
 - Preview pages from the selected Linux worktree device in the existing Browser panel (opt-in preview, awaiting integration). Navigate by address, click, and scroll in a temporary Chromium profile on the device.
 - Hide Space folders per device from **Edit folders** or the sidebar folder menu, browse hidden folders and their chats from a bottom **Hidden folders** popover with rolled-up activity indicators, and open **Archived chats** from the bottom sidebar bar (awaiting integration).
 - Choose which sections appear in the chat Info panel and drag or arrow-key reorder them in Settings → Chat, with the Always show chat info switch mirrored there (awaiting integration).

@@ -196,6 +196,8 @@ In the remote execution preview, connect to a Linux machine over managed SSH or 
 
 Managed Linux devices have shared **Check for server updates**, **Update server** and **Automatic updates** controls in **Cloud & Devices**, over SSH or an authorized Cloud connection (awaiting release integration). Manual updates use the host’s signed release channel and retain their outcome after reconnect. Initial SSH setup installs a verified published package; source installations require replacement with a supported package. Updated native shells are required for the SSH host-update bridge.
 
+Each device keeps its own agents, memory, worktree and storage settings. Choose the device in **Settings** and change them as you do for this computer (awaiting integration).
+
 In **Settings → Cloud & Devices**, turn off **Connect to remote devices** to pause outgoing device connections on this desktop and keep your saved devices for later.
 
 **Remote control (preview):** Approve each new browser or desktop session once for all your enrolled machines with Remote access enabled. Approve the first session from an enrolled machine. For later sessions, enter the number shown by the new client in Clowdy on a trusted device. Review sign-ins and revoke remote access in **Account → Active sessions**.
