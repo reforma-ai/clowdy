@@ -186,7 +186,7 @@ export interface BackendServiceDeps {
     onSshRemoteMachineIds?: (environmentId: string, bindings: Record<string, string>) => Promise<void> | void;
     /** The SSH connection saved for an enrolled machine (`RemoteService.browserRoute`). Without it only eligible Cloud routes can browse. */
     sshBrowserRoute?: (device: { backendId: string; machineId: string }) => RemoteBrowserRoute;
-    /** Enables macOS human-only native browsing over the advertised Cloud browser tunnel (defaults to `process.platform === 'darwin'`). */
+    /** Enables native browsing over the advertised Cloud browser tunnel (defaults to `process.platform === 'darwin'`). */
     cloudBrowserEnabled?: boolean;
     /** Opens the authenticated Cloud browser proxy for one enrolled device (defaults to `openCloudBrowserProxy`). */
     openCloudBrowserProxy?: typeof openCloudBrowserProxy;
@@ -772,7 +772,8 @@ export class BackendService implements BackendsBridge {
                 workspace.status === 'connected' &&
                 connected &&
                 !connected.aborted &&
-                workspace.capabilities?.operations.includes(REMOTE_BROWSER_CONTROL_OPERATION) === true
+                workspace.capabilities !== undefined &&
+                workspace.operations.includes(REMOTE_BROWSER_CONTROL_OPERATION)
             ) {
                 targets.push({ daemonId: key, deviceKey: browserDeviceKey(binding.selection), connected });
             }
@@ -802,7 +803,8 @@ export class BackendService implements BackendsBridge {
             workspace.status !== 'connected' ||
             !connected ||
             connected.aborted ||
-            workspace.capabilities?.operations.includes(REMOTE_BROWSER_CONTROL_OPERATION) !== true
+            !workspace.capabilities ||
+            !workspace.operations.includes(REMOTE_BROWSER_CONTROL_OPERATION)
         ) {
             throw new BrowserRouteError('unsupported', 'This device does not advertise a remote browser controller');
         }
@@ -834,7 +836,8 @@ export class BackendService implements BackendsBridge {
             if (
                 !this.#isSavedAccount(selection) ||
                 currentWorkspace?.connectedSignal !== connected ||
-                currentWorkspace.capabilities?.operations.includes(REMOTE_BROWSER_CONTROL_OPERATION) !== true
+                !currentWorkspace.capabilities ||
+                !currentWorkspace.operations.includes(REMOTE_BROWSER_CONTROL_OPERATION)
             ) {
                 throw new BrowserRouteError('unavailable', 'The workspace connection changed');
             }
@@ -1179,6 +1182,7 @@ export class BackendService implements BackendsBridge {
                     url: existing.address.url,
                     token: existing.address.token,
                     status: existing.status,
+                    workspaceTurnPinning: true,
                     ...(existing.capabilities && { capabilities: existing.capabilities }),
                 };
             }
@@ -1213,6 +1217,7 @@ export class BackendService implements BackendsBridge {
                 url: address.url,
                 token: address.token,
                 status: connection.status,
+                workspaceTurnPinning: true,
                 ...(connection.capabilities && { capabilities: connection.capabilities }),
             };
         })().finally(() => {
