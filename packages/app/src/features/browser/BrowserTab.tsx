@@ -4,7 +4,7 @@ import { PanelHeader } from '@clowdy/components/Panel';
 import { AddTab, Tab, TabStrip } from '@clowdy/components/TabStrip';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { ArrowLeft, ArrowRight, ArrowUpRight, Close, CursorClick, Refresh } from '@clowdy/icons/14';
+import { ArrowUpRight, CursorClick } from '@clowdy/icons/14';
 import { rebindNewChatDraftKey } from '@clowdy/protocol';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
@@ -22,6 +22,7 @@ import { BrowserFavicon } from './BrowserFavicon';
 import { BrowserFindBar } from './BrowserFindBar';
 import { BrowserFrozenPage } from './BrowserFrozenPage';
 import { PageMenuButton } from './BrowserMenu';
+import { BrowserNavigationButtons } from './BrowserNavigationButtons';
 import { BrowserServersCard } from './BrowserServers';
 import styles from './BrowserTab.module.css';
 import { ViewportButton } from './BrowserViewport';
@@ -378,39 +379,12 @@ export default function BrowserTab() {
                 })}
             </TabStrip>
             <div className={styles.toolbar}>
-                <Button
-                    variant="filling"
-                    color="secondary"
-                    size="sm"
-                    iconOnly
-                    aria-label={m.desktop_settings_copy_back()}
-                    isDisabled={!current?.canGoBack}
-                    onPress={() => send({ type: 'back' })}
-                >
-                    <ArrowLeft />
-                </Button>
-                <Button
-                    variant="filling"
-                    color="secondary"
-                    size="sm"
-                    iconOnly
-                    aria-label={m.desktop_settings_copy_forward()}
-                    isDisabled={!current?.canGoForward}
-                    onPress={() => send({ type: 'forward' })}
-                >
-                    <ArrowRight />
-                </Button>
-                <Button
-                    variant="filling"
-                    color="secondary"
-                    size="sm"
-                    iconOnly
-                    aria-label={current?.loading ? m.desktop_connections_stop_loading() : 'Reload'}
-                    isDisabled={!current}
-                    onPress={() => send({ type: current?.loading ? 'stop' : 'reload' })}
-                >
-                    {current?.loading ? <Close /> : <Refresh />}
-                </Button>
+                <BrowserNavigationButtons
+                    back={current?.canGoBack ? () => send({ type: 'back' }) : undefined}
+                    forward={current?.canGoForward ? () => send({ type: 'forward' }) : undefined}
+                    reload={current ? () => send({ type: 'reload' }) : undefined}
+                    stop={current?.loading ? () => send({ type: 'stop' }) : undefined}
+                />
                 <div className={styles.addressContainer}>
                     <Input
                         type="text"

@@ -64,6 +64,10 @@ async function enter(address: string) {
     });
 }
 
+function toolbarButton(label: string) {
+    return container.querySelector<HTMLButtonElement>(`button[aria-label^="${label}"]`)!;
+}
+
 it('focuses the new tab address and returns to the start page when the remote tab is closed', async () => {
     const page = { jpeg: 'YWJj', url: 'http://localhost:5173/' };
     const request = vi.fn(async (_project: string, action: HostedBrowserRequest) =>
@@ -77,6 +81,11 @@ it('focuses the new tab address and returns to the start page when the remote ta
 
     await enter('localhost:5173');
     expect(container.querySelector('[role="tab"]')?.textContent).toBe('localhost:5173');
+    expect([
+        toolbarButton('Back').disabled,
+        toolbarButton('Forward').disabled,
+        toolbarButton('Device size').disabled,
+    ]).toEqual([true, true, true]);
     const close = container.querySelector<HTMLButtonElement>('button[aria-label="Close localhost:5173"]')!;
     await act(async () => close.click());
 
@@ -87,6 +96,83 @@ it('focuses the new tab address and returns to the start page when the remote ta
     );
     expect(newTab()).not.toBeNull();
     expect(container.querySelector('input')?.value).toBe('');
+});
+
+it('uses the device tab history and reloads its current page', async () => {
+    const request = vi.fn(async (_project: string, action: HostedBrowserRequest): Promise<HostedBrowserReply> => {
+        if (action.action === 'close') return {};
+        const isFirst = action.action === 'back';
+        const controls = { canGoBack: !isFirst, canGoForward: isFirst, viewport: null };
+        return { frame: { jpeg: 'YWJj', url: `http://localhost:5173/${isFirst ? 'first' : 'second'}`, controls } };
+    });
+    draw(overrideTransport(new FixtureTransport(), { hostedBrowser: request }), 'device-a');
+    await enter('localhost:5173/second');
+    const sessionId = request.mock.calls[0]![1].sessionId;
+    expect(toolbarButton('Forward').disabled).toBe(true);
+
+    await act(async () => toolbarButton('Back').click());
+    expect(container.querySelector('input')?.value).toBe('http://localhost:5173/first');
+    expect(toolbarButton('Back').disabled).toBe(true);
+    await act(async () => toolbarButton('Forward').click());
+    await act(async () => toolbarButton('Reload').click());
+
+    expect(container.querySelector('input')?.value).toBe('http://localhost:5173/second');
+    expect(request.mock.calls.map(([, action]) => action)).toEqual([
+        { action: 'open', sessionId, url: 'http://localhost:5173/second' },
+        { action: 'back', sessionId },
+        { action: 'forward', sessionId },
+        { action: 'reload', sessionId },
+    ]);
+});
+
+it('keeps the page open when an older relay refuses the device toolbar commands', async () => {
+    const page = {
+        jpeg: 'YWJj',
+        url: 'http://localhost:5173/second',
+        controls: { canGoBack: true, canGoForward: false, viewport: null },
+    };
+    const request = vi.fn(async (_project: string, action: HostedBrowserRequest): Promise<HostedBrowserReply> => {
+        if (action.action === 'back') throw new TransportError('This daemon request body is not supported', 400);
+        return { frame: page };
+    });
+    draw(overrideTransport(new FixtureTransport(), { hostedBrowser: request }), 'device-a');
+    await enter(page.url);
+    await act(async () => toolbarButton('Back').click());
+
+    expect(container.querySelector('img')?.getAttribute('src')).toBe(`data:image/jpeg;base64,${page.jpeg}`);
+    expect([toolbarButton('Back').disabled, toolbarButton('Device size').disabled]).toEqual([true, true]);
+    await act(async () => toolbarButton('Reload').click());
+    expect(request.mock.lastCall?.[1]).toMatchObject({ action: 'open', url: page.url });
+});
+
+it('uses the chosen size of the device tab and clears it when switching devices', async () => {
+    const request = vi.fn(async (_project: string, action: HostedBrowserRequest): Promise<HostedBrowserReply> => {
+        const viewport = action.action === 'viewport' ? action.viewport : null;
+        const controls = { canGoBack: false, canGoForward: false, viewport };
+        return { frame: { jpeg: 'YWJj', url: 'http://localhost:5173/', controls } };
+    });
+    draw(overrideTransport(new FixtureTransport(), { hostedBrowser: request }), 'device-a');
+    await enter('localhost:5173');
+    await act(async () => toolbarButton('Device size').click());
+    const phone = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(option =>
+        option.textContent?.startsWith('iPhone 18 Pro402')
+    );
+    await act(async () => phone!.click());
+
+    expect(request).toHaveBeenLastCalledWith(
+        'prj_site',
+        {
+            action: 'viewport',
+            sessionId: request.mock.calls[0]![1].sessionId,
+            viewport: { width: 402, height: 874, deviceScaleFactor: 3, mobile: true, device: 'iphone-18-pro' },
+        },
+        expect.any(AbortSignal)
+    );
+    expect(toolbarButton('Device size').getAttribute('aria-label')).toBe('Device size, 402 pixels wide');
+
+    draw(overrideTransport(new FixtureTransport(), { hostedBrowser: request }), 'device-b');
+    expect(toolbarButton('Device size').getAttribute('aria-label')).toBe('Device size, 800 pixels wide');
+    expect(toolbarButton('Device size').disabled).toBe(true);
 });
 
 it('sends clicks in the page coordinates after the pending frame finishes', async () => {
@@ -109,10 +195,8 @@ it('sends clicks in the page coordinates after the pending frame finishes', asyn
     );
     const image = container.querySelector('img')!;
     vi.spyOn(image, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 30, 400, 300));
-
-    await act(async () => vi.advanceTimersByTimeAsync(350));
-    expect(request).toHaveBeenNthCalledWith(2, 'prj_site', { action: 'frame', sessionId }, expect.any(AbortSignal));
-    act(() => {
+    const decoded = vi.spyOn(image, 'currentSrc', 'get').mockReturnValue('data:image/jpeg;base64,b2xk');
+    const clickFrame = () =>
         image.dispatchEvent(
             new MouseEvent('click', {
                 bubbles: true,
@@ -121,7 +205,15 @@ it('sends clicks in the page coordinates after the pending frame finishes', asyn
                 clientY: 180,
             })
         );
-    });
+
+    // The client can keep painting the old frame while it decodes the replacement.
+    act(() => void clickFrame());
+    expect(request).toHaveBeenCalledTimes(1);
+    decoded.mockReturnValue(image.src);
+
+    await act(async () => vi.advanceTimersByTimeAsync(350));
+    expect(request).toHaveBeenNthCalledWith(2, 'prj_site', { action: 'frame', sessionId }, expect.any(AbortSignal));
+    act(() => void clickFrame());
     expect(request).toHaveBeenCalledTimes(2);
 
     await act(async () => finishFrame({ frame: page }));

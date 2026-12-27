@@ -37,7 +37,7 @@ interface ViewportProps {
     /** The size the tab's page is drawn at. Absent means Auto: the page fills the area. */
     viewport: BrowserViewport | undefined;
     area: BrowserArea;
-    send: (command: BrowserCommand) => void;
+    send: (command: Extract<BrowserCommand, { type: 'viewport' }>) => void;
 }
 
 const AUTO = 'auto';
