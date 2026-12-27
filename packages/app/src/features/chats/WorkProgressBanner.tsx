@@ -95,7 +95,7 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
                         className={styles.staticStep}
                         textValue={title}
                         aria-label={`${title}, ${statusLabel}`}
-                        align={description ? 'start' : undefined}
+                        align="start"
                         stacked={Boolean(description)}
                         icon={<WorkStepNumber number={index + 1} />}
                         description={
@@ -105,7 +105,6 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
                                     variant="xs"
                                     color="secondary"
                                     className={styles.stepDescription}
-                                    title={description}
                                 >
                                     {description}
                                 </Text>
@@ -120,9 +119,7 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
                         <Text slot="label" variant="xs" className={styles.stepTitle}>
                             <Text
                                 variant="xs"
-                                truncate
                                 className={styles.stepTitleText}
-                                title={title}
                                 aria-current={active && status === 'in_progress' ? 'step' : undefined}
                             >
                                 {title}
