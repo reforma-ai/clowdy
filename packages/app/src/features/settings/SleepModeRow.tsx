@@ -77,6 +77,7 @@ export function SleepModeRow() {
                 isDisabled={!mode || saving}
                 items={MODES}
                 selectedKey={mode ?? null}
+                placeholder=""
                 onSelectionChange={(key: unknown) => {
                     const choice = MODES.find(option => option.id === key);
                     if (choice) void selectMode(choice.id);

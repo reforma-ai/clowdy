@@ -128,6 +128,7 @@ export function ArchiveRetentionRow() {
                 isDisabled={value === undefined || busy}
                 items={CHOICES}
                 selectedKey={value === undefined ? null : String(value)}
+                placeholder=""
                 onSelectionChange={(key: unknown) => {
                     const choice = CHOICES.find(option => option.id === key);
                     if (choice) void choose(choice.value);
