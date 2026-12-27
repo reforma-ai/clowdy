@@ -12,7 +12,10 @@ import {
     REMOTE_BROWSER_CONTROL_PATH,
     REMOTE_BROWSER_CONTROL_REST,
     REMOTE_BROWSER_CONTROL_SUBPROTOCOL,
+    REMOTE_BROWSER_TURN_HEADER,
+    REMOTE_BROWSER_TURN_REST,
     remoteBrowserControlRequestSchema,
+    remoteBrowserTurnReplySchema,
     WORKSPACE_CONTRACT_REVISION,
 } from '@clowdy/protocol';
 
@@ -37,9 +40,20 @@ import type { Services } from '../src/commands';
 afterAll(cleanTempDirs);
 afterEach(closeFixtures);
 
-test.each([false, true])(
-    'ordinary Cloud turn opens or attaches the routed tab (attach=%s)',
-    async attachSelected => {
+test.each([
+    'cloud-open',
+    'cloud-attach',
+    'direct-open',
+    'direct-attach',
+    'direct-replaced',
+    'direct-mismatch',
+    'direct-rollback',
+])(
+    'ordinary turn selects its routed browser: %s',
+    async scenario => {
+        const attachSelected = scenario.endsWith('attach');
+        const direct = scenario.startsWith('direct');
+        const refused = scenario === 'direct-replaced' || scenario === 'direct-mismatch';
         const start = latch();
         const disconnected = latch();
         const firstResult = Promise.withResolvers<string>();
@@ -131,22 +145,89 @@ test.each([false, true])(
                     : { url, title: 'Routed page', generation: 1, tabId: 'routed-tab', text: 'routed page contents' };
             socket.ws.send(JSON.stringify({ type: 'result', leaseId, actionId, result }));
         };
-        const command = async <T>(type: string, fields: object): Promise<T> => {
-            const response = await f.remote(f.client.token, 'commands', 'POST', {
-                headers: { 'content-type': 'application/json' },
+        const command = async <T>(type: string, fields: object, admissionId?: string): Promise<T> => {
+            const init = {
+                method: 'POST',
+                headers: {
+                    'content-type': 'application/json',
+                    ...(admissionId && { [REMOTE_BROWSER_TURN_HEADER]: admissionId }),
+                },
                 body: JSON.stringify({ type, requestId: crypto.randomUUID(), ...fields }),
-            });
+            };
+            const response = admissionId
+                ? await f.h.fetch('/v1/commands', init)
+                : await f.remote(f.client.token, 'commands', 'POST', init);
             const reply = (await response.json()) as { ok: boolean; data: T };
             expect(reply.ok).toBe(true);
             return reply.data;
         };
         const { chat } = await command<{ chat: { id: string } }>('chat.create', { projectId, engine: 'fake' });
-        const { runId } = await command<{ runId: string }>('chat.send', {
+        const launch = {
+            requestId: crypto.randomUUID(),
             chatId: chat.id,
             text: 'Use the routed browser',
-        });
-        const execution = f.h.daemon.services.hostedExecutions?.read({ runId, chatId: chat.id });
+        };
+        let admissionId: string | undefined;
+        if (direct) {
+            const body = JSON.stringify({ type: 'chat.send', requestId: launch.requestId, chatId: chat.id });
+            if (scenario === 'direct-open') {
+                const unauthenticatedOrigin = await f.h.fetch('/v1/browser/remote-turn', {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json' },
+                    body,
+                });
+                expect(unauthenticatedOrigin.ok).toBe(false);
+            }
+            const reservation = await f.remote(f.client.token, REMOTE_BROWSER_TURN_REST, 'POST', {
+                headers: { 'content-type': 'application/json' },
+                body,
+            });
+            expect(reservation.status).toBe(200);
+            admissionId = remoteBrowserTurnReplySchema.parse(await reservation.json()).admissionId;
+        }
+        if (scenario === 'direct-replaced') {
+            const original = registry!.listScopes()[0]!.controllerId;
+            const replacement = await openControlSocket(f.url, f.machine.id, f.client.token);
+            cleanup.push(() => replacement.ws.close());
+            replacement.ws.send(JSON.stringify(hello));
+            await waitFor(
+                () =>
+                    registry!
+                        .listScopes()
+                        .some(scope => scope.controllerId !== original && registry!.get(scope)?.hello),
+                'replacement controller negotiated hello'
+            );
+        }
+        if (scenario === 'direct-mismatch') launch.requestId = crypto.randomUUID();
+        if (scenario === 'direct-rollback') {
+            const beforeCommit = f.h.store.beforeCommit;
+            f.h.store.beforeCommit = () => {
+                throw new Error('Injected direct launch rollback');
+            };
+            try {
+                await expect(command('chat.send', launch, admissionId)).rejects.toThrow();
+            } finally {
+                f.h.store.beforeCommit = beforeCommit;
+            }
+        }
+        const { runId } = await command<{ runId: string }>('chat.send', launch, admissionId);
+        const executions = f.h.daemon.services.hostedExecutions!;
+        const owner = { runId, chatId: chat.id };
+        const execution = executions.read(owner);
+        if (refused) {
+            expect(execution).toBeUndefined();
+            expect(executions.hostedRequired(owner)).toBe(true);
+            start.release();
+            expect(await firstResult.promise).toContain('Browser execution is unavailable');
+            expect(requests).toEqual([]);
+            expect(local).toEqual([]);
+            return;
+        }
         expect(execution?.routedController).toBeDefined();
+        if (direct) {
+            expect(await command<{ runId: string }>('chat.send', launch, admissionId)).toMatchObject({ runId });
+            expect(executions.read(owner)).toBe(execution);
+        }
         start.release();
         expect(await firstResult.promise).toContain('routed page contents');
         expect(requests).toEqual([

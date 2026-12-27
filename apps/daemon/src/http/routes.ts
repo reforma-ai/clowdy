@@ -21,6 +21,9 @@ import {
     parseArchiveRetention,
     parseGitScope,
     projectUiOrderInputSchema,
+    REMOTE_BROWSER_TURN_HEADER,
+    remoteBrowserTurnOf,
+    remoteBrowserTurnSchema,
     SLEEP_MODES,
     SSH_KEY_TYPES,
     syncedComposerDraftInputSchema,
@@ -38,6 +41,7 @@ import {
     canAccessProject,
     getRunOwner,
     isOwnerVisible,
+    LOCAL_OWNER_ACTOR,
     requestActor,
 } from '../actor';
 import { contentDisposition, servedMediaType } from '../attachments/names';
@@ -820,6 +824,20 @@ export function createRoutes(context: RouteContext): Route[] {
         },
         {
             method: 'POST',
+            pattern: /^\/v1\/browser\/remote-turn$/,
+            maxBody: 4096,
+            handle: async request => {
+                const reservations = services.remoteBrowserTurns;
+                if (!reservations || !readBrowserEnabled(store.db))
+                    throw unavailable('Remote browser admission is unavailable');
+                const turn = await readJson(request, remoteBrowserTurnSchema, 4096);
+                return json({
+                    admissionId: await reservations.reserve(actorOf(request), turn, request.signal),
+                });
+            },
+        },
+        {
+            method: 'POST',
             pattern: /^\/v1\/commands$/,
             handle: async request => {
                 let body: unknown;
@@ -861,7 +879,19 @@ export function createRoutes(context: RouteContext): Route[] {
                 if (changes) forgetTreeReads();
 
                 try {
-                    return commandResponse(await executeCommandAsync(services, parsed.data, actorOf(request)));
+                    const actor = actorOf(request);
+                    const turns = services.remoteBrowserTurns;
+                    const admissionId =
+                        actor === LOCAL_OWNER_ACTOR ? request.headers.get(REMOTE_BROWSER_TURN_HEADER) : null;
+                    const turn = admissionId && turns ? remoteBrowserTurnOf(parsed.data) : undefined;
+                    const directServices =
+                        admissionId && turn && turns
+                            ? {
+                                  ...services,
+                                  stageDirectBrowserTurn: (runId: string) => turns.stage(turn, admissionId, runId),
+                              }
+                            : services;
+                    return commandResponse(await executeCommandAsync(directServices, parsed.data, actor));
                 } finally {
                     if (changes) forgetTreeReads();
                 }

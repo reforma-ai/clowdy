@@ -19,6 +19,7 @@ import { createHostedTargetAuthority } from './browser/hostedAuthority';
 import { HostedExecutions } from './browser/hostedExecution';
 import { createHostedAdmissionRuntime } from './browser/hostedRuntime';
 import { HostedBrowserTargets } from './browser/hostedTargets';
+import { RemoteBrowserTurns } from './browser/remoteBrowserTurns';
 import { RoutedBrowserControllers } from './browser/routedControllers';
 import { HostedBrowserSetupService } from './browser/setup';
 import { installShimOrWarn } from './cli/shim';
@@ -228,6 +229,9 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             captureCloudGrant: hostedTargetsEnabled,
             routedControllers: routedControllers?.registry,
         });
+        const remoteBrowserTurns = routedControllers
+            ? new RemoteBrowserTurns(store, routedControllers.registry, hostedExecutions)
+            : undefined;
         const runs = new RunService(store, config, engines, attachments, agents);
         const power = new PowerService(
             config.dataDir,
@@ -459,6 +463,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         const services: Services = {
             browser,
             hostedExecutions,
+            remoteBrowserTurns,
             hostedBrowserTargets,
             hostedBrowser,
             hostedBrowserSetup,
@@ -572,6 +577,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 // First: every script is let go and nothing more is written, so a run that was working is found by `workflows.recover()` as a crash would leave it. The
                 // workers' runs are still there to be stopped, and the store is still open.
                 await workflows.shutdown();
+                remoteBrowserTurns?.stop();
                 hostedExecutions.stop();
                 browser.stop();
                 await hostedBrowserSetup.stop();

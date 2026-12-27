@@ -8,7 +8,8 @@ import { getRun, getRunWork } from '../db/runs';
 import { registeredPlaceForPath, resolvePlace, workingFolder } from '../domain/places';
 import { SharedHostedGrant } from './hostedGrant';
 
-import type { ActorContext } from '../actor';
+import type { RemoteBrowserPlace } from '@clowdy/protocol';
+import type { ActorContext, CloudExecutionGrant } from '../actor';
 import type {
     RemoteBrowserControllerRegistry,
     RemoteBrowserControllerSession,
@@ -17,6 +18,14 @@ import type { Store } from '../store';
 import type { BrowserOwner } from './broker';
 
 type Authority = NonNullable<ReturnType<typeof authenticatedWorkerAuthority>>;
+export interface RoutedTurnGrant {
+    controller: RemoteBrowserControllerSession;
+    grant: CloudExecutionGrant;
+    place: RemoteBrowserPlace;
+    path: string;
+    expiresAt: number;
+}
+
 export interface HostedExecution {
     readonly executionId: string;
     readonly owner: Readonly<BrowserOwner>;
@@ -85,6 +94,7 @@ export class HostedExecutions {
         return {
             run,
             place: { folderId: registered.folderId, workspaceId: registered.workspaceId },
+            path: resolved.path,
             identity: JSON.stringify([
                 run.chatId,
                 run.projectId,
@@ -97,7 +107,7 @@ export class HostedExecutions {
     }
 
     /** Only newly launched turns stage a source; rollback drops installation. */
-    stage(runId: string, actor?: ActorContext): void {
+    stage(runId: string, actor?: ActorContext, reserved?: RoutedTurnGrant | null): void {
         const authority = actor && authenticatedWorkerAuthority(actor);
         const clientId = authority?.clientId;
         const negotiated = !!clientId && typeof authority?.acquireExecutionGrant === 'function';
@@ -122,8 +132,11 @@ export class HostedExecutions {
             controller?.hello?.version === BROWSER_CONTRACT_VERSION && controller.hello.actions.includes('open')
                 ? controller
                 : undefined;
-        const captureGrant = negotiated && (this.options.captureCloudGrant || routedController !== undefined);
+        const captureGrant =
+            reserved !== undefined ||
+            (negotiated && (this.options.captureCloudGrant || routedController !== undefined));
         this.store.afterCommit(() => {
+            let adopted = false;
             this.invalidate(runId);
             this.required.delete(runId);
             this.staged.add(runId);
@@ -131,10 +144,22 @@ export class HostedExecutions {
                 const run = getRun(this.store.db, runId);
                 if (run?.chatId && !isTerminalRunStatus(run.status)) this.required.set(runId, run.chatId);
             }
-            if (!actor || !authority || !expected || routedController?.signal.aborted) return;
             try {
+                if (!actor || !authority || !expected || routedController?.signal.aborted || reserved === null) return;
                 const current = this.facts(runId, actor, authority);
                 if (current.identity !== expected.identity) return;
+                if (reserved) {
+                    if (
+                        performance.now() >= reserved.expiresAt ||
+                        reserved.controller !== routedController ||
+                        reserved.grant.projectId !== current.run.projectId ||
+                        reserved.place.folderId !== current.place.folderId ||
+                        reserved.place.workspaceId !== current.place.workspaceId ||
+                        reserved.path !== current.path
+                    )
+                        return;
+                    reserved.grant.assertCurrent();
+                }
                 const abort = new AbortController();
                 const capturedActor: ActorContext = Object.freeze({
                     ...actor,
@@ -168,7 +193,10 @@ export class HostedExecutions {
                     entry.unsubscribe = () => routedController.signal.removeEventListener('abort', invalidate);
                 }
                 if (captureGrant) {
-                    entry.grant = new SharedHostedGrant(() => authority.acquireExecutionGrant!(binding.projectId));
+                    entry.grant = new SharedHostedGrant(() =>
+                        reserved ? Promise.resolve(reserved.grant) : authority.acquireExecutionGrant!(binding.projectId)
+                    );
+                    adopted = true;
                     void entry.grant.ready.then(
                         grant => {
                             if (this.entries.get(runId) !== entry) return;
@@ -203,6 +231,8 @@ export class HostedExecutions {
                 if (routedController?.signal.aborted) invalidate();
             } catch {
                 this.invalidate(runId);
+            } finally {
+                if (!adopted) reserved?.grant.release();
             }
         });
     }

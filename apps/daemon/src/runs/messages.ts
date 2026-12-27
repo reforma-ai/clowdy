@@ -36,6 +36,7 @@ export interface MessageDeps {
     store: Store;
     actor?: ActorContext;
     hostedExecutions?: HostedExecutions;
+    stageDirectBrowserTurn?: (runId: string) => void;
     runs: RunService;
     driver: RunDriver;
     attachments: AttachmentsService;
@@ -214,6 +215,10 @@ export function sendMessage(
     input: MessageInput
 ): { chatId: string; runId: string; projectId: string; delivery: Delivery } {
     const { store, runs, driver, attachments, agents, queue, autopilot, prTriage } = deps;
+    const stageBrowserTurn = (runId: string) => {
+        if (!input.from && deps.stageDirectBrowserTurn) deps.stageDirectBrowserTurn(runId);
+        else deps.hostedExecutions?.stage(runId, input.from ? undefined : deps.actor);
+    };
     const text = input.text.trim();
     const attachmentIds = input.attachmentIds ?? [];
     const draftAnnotations = input.annotations ?? [];
@@ -371,7 +376,7 @@ export function sendMessage(
         appendItem(store, run.id, body);
         saveChat(store, { ...chat, ...choiceOf(run), title, orchestratorRunId: run.id, updatedAt: now });
         if (!input.from) store.afterCommit(() => runs.limits.retry(run.engine, run.id));
-        deps.hostedExecutions?.stage(run.id, input.from ? undefined : deps.actor);
+        stageBrowserTurn(run.id);
         driver.launch(run.id);
 
         return { chatId, runId: run.id, projectId: chat.projectId, delivery: 'started' };
@@ -444,7 +449,7 @@ export function sendMessage(
     // This is the selected provider, including after a handoff.
     const runId = run.id;
     if (!input.from) store.afterCommit(() => runs.limits.retry(engine, runId));
-    deps.hostedExecutions?.stage(run.id, input.from ? undefined : deps.actor);
+    stageBrowserTurn(run.id);
     driver.launch(run.id);
 
     return { chatId, runId: run.id, projectId: chat.projectId, delivery: 'started' };
