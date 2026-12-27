@@ -38,37 +38,47 @@ The five first stages run in parallel in this checkout. Each owns its paths and 
 
 Owns `packages/protocol`, `apps/daemon`, `packages/app/src/daemon/httpTransport.ts`, `channelConfig.ts`, `config.ts`, `transport.ts` and their tests.
 
-- [ ] DR1 (relay side), DR2–DR8, SE-A3, decisions 1, 2 and 9, ST-S8.
-- [ ] Routes for power, archive retention and database over the relay, owner only.
-- [ ] The Space link event.
-- [ ] A test that every command type and every `HttpTransport` request is admitted or listed with a reason.
-- [ ] Security review of the widened policy.
+- [x] DR1 (relay side), DR2–DR8, SE-A3, decisions 1, 2 and 9, ST-S8.
+- [x] Routes for power, archive retention and database over the relay, owner only.
+- [x] The Space link event.
+- [x] A test that every command type and every `HttpTransport` request is admitted or listed with a reason.
+- [x] Security review of the widened policy.
+
+Landed: `7c2919a69`, `da09b852b`, `bf0203f4a`, `5c5bc6cf7`, `f54a9336c`, `6d2352ff0`, `2d892fbf5`, `4df23b265` (security review), `78ee9f754`, `ddafcc189`. Complete.
 
 ### Stage 2 — One session per daemon (`CLO-986`)
 
 Owns `packages/app/src/stores`, `packages/app/src/daemon/registry.ts`, `usePlaceTransport.ts`, `features/backends/spaceSync.ts`, `backendActions.ts`, `webBackends.ts` and their tests.
 
-- [ ] First, the contracts above, so other stages can use them.
-- [ ] ST-B1 to ST-B8, ST-B11, ST-B12, PA3 and the store part of ST-B4, ST-B9, ST-B10 and DR1.
-- [ ] ST-S1 to ST-S7: one lifecycle, one event handler, one lookup by transport, one activity source, one `addProject`.
+- [x] First, the contracts above, so other stages can use them.
+- [x] ST-B1 to ST-B8, ST-B11, ST-B12, PA3 and the store part of ST-B4, ST-B9, ST-B10 and DR1.
+- [x] ST-S1 to ST-S7: one lifecycle, one event handler, one lookup by transport, one activity source, one `addProject`.
+
+Landed: `3d951f5fb`, `0c503a3bd`, `191523d0a`, `8ecafc641`, `25fa0b6e4`, `04c445e52`, `edd53cc84`, `7ad088647`, `a1243ccda`, `4c3365d9c`, `832cc0e9f`. Complete.
 
 ### Stage 3 — Sidebar and new chat (`CLO-987`)
 
 Owns `packages/app/src/features/agents`, `features/chats`, `stream`, `shell/shellCommands.ts`, `shell/Shell.tsx` and their tests.
 
-- [ ] SC-B1 to SC-B11, SC-B13, SC-S1, SC-S2, SC-S4, SC-S5, and the composer part of ST-B4 and ST-B9.
+- [x] SC-B1 to SC-B11, SC-B13, SC-S1, SC-S2, SC-S4, SC-S5, and the composer part of ST-B4 and ST-B9.
+
+Landed: `0e6ecbb3a`, `010c8fb13`, `ceff3ee66`, `b338bb9bc`, `7f76c254f`, `21d050989`, `0c9bf9e1b`, `bba5e2549`, `4ede626f0`, `e15af4219`. Complete.
 
 ### Stage 4 — Settings and device setup (`CLO-988`)
 
 Owns `packages/app/src/features/settings`, `features/spaceFolders`, the rest of `features/backends`, `features/remote`, `shell/AddProjectForm.tsx`, `BrowseFolderDialog.tsx`, `CloneRepositoryForm.tsx`, `FolderList.tsx`, `UsageStatus.tsx`, `projectDialogs.tsx` and their tests.
 
-- [ ] SE-A1, A2, A4, A6, A7, A8 and SE-B1 to SE-B8, with `folderChooser` and `openDeviceSettings` first.
+- [x] SE-A1, A2, A4, A6, A7, A8 and SE-B1 to SE-B8, with `folderChooser` and `openDeviceSettings` first.
+
+Landed: `e4a691fe9`, `b42876ab1`, `1fc5357cc`, `5b78a2c21`, `187236b40`, `61de0c4b6`, `b43595df1`, `630fc2e83`, `35c81cbf1`, `0ecd48d05`, `f4d8a71ad`, `e4f2d2b20`. Complete.
 
 ### Stage 5 — Panel and features (`CLO-989`)
 
 Owns the other `packages/app/src/features` and their tests.
 
-- [ ] PA1, PA2, PA4 to PA7, PA11, PA12, SC-B8 (browser part), SC-B12.
+- [x] PA1, PA2, PA4 to PA7, PA11, PA12, SC-B8 (browser part), SC-B12.
+
+Landed: `e0da46f76`, `25115664c`, `56ac82dca`, `619add0ca`, `29a91510e`, `95cbfbd18`, `acaa8803f`, `565ab904c`. Complete.
 
 ### Stage 6 — Always store the device ID (`CLO-990`)
 
