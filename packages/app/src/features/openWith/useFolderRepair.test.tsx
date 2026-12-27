@@ -97,6 +97,12 @@ async function setupDeviceSpace({
             if (method === 'GET' && path === '/v1/machines') return { ok: true, status: 200, body: [remoteMachine] };
             if (method === 'GET' && path === '/v1/teams')
                 return { ok: true, status: 200, body: [{ id: 'team_design', name: 'Design team' }] };
+            if (method === 'GET' && path === '/v1/spaces')
+                return {
+                    ok: true,
+                    status: 200,
+                    body: [{ id: 'space_site', name: 'Remote Site', teamId: 'team_design' }],
+                };
             return { ok: false, status: 404, error: { code: 'not_found', message: 'Not found' } };
         }) as BackendsBridge['request'],
     };
@@ -131,16 +137,7 @@ async function setupDeviceSpace({
         };
     });
     await root.load();
-    if (!withLocalProject) {
-        runInAction(() => {
-            root.sharedSpaces = [
-                {
-                    connection: backends.connectionOf('team')!,
-                    space: { id: 'space_site', name: 'Remote Site', teamId: 'team_design' },
-                },
-            ];
-        });
-    }
+    await root.refreshSharedSpaces();
     const uiProject = root.navigationProjects.find(
         project => root.spaceForUiProject(project.id)?.spaceId === 'space_site'
     )!;

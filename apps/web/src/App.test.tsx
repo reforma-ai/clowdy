@@ -168,7 +168,9 @@ it.each([
                         ? [{ id: 'desktop-credential', name: 'Desktop', expiresAt: null }]
                         : url === '/auth/social/identities'
                           ? { password: true, identities: [] }
-                          : { ok: true }
+                          : url === '/auth/profile' || url === '/auth/account'
+                            ? { id: 'account', name: 'Account' }
+                            : { ok: true }
         );
     });
     const { App } = await import('./App');
