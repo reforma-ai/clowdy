@@ -31,6 +31,10 @@ test('Auto dimensions cannot accompany explicit emulation', () => {
 
 test('keyboard advertisement requires an explicit positive marker and preserves legacy replies', () => {
     expect(hostedBrowserReplySchema.parse({})).toEqual({});
-    expect(hostedBrowserReplySchema.parse({ keyboard: true })).toEqual({ keyboard: true });
+    expect(hostedBrowserReplySchema.parse({ keyboard: true, pointer: true })).toEqual({
+        keyboard: true,
+        pointer: true,
+    });
+    expect(hostedBrowserReplySchema.safeParse({ pointer: 'true' }).success).toBe(false);
     expect(hostedBrowserReplySchema.safeParse({ keyboard: 'true' }).success).toBe(false);
 });

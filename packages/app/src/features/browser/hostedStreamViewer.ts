@@ -7,12 +7,17 @@ type Control = Exclude<HostedBrowserRequest, { action: 'frame' | 'close' }>;
 export type HostedStreamAction = {
     [K in Control['action']]: Omit<Extract<Control, { action: K }>, 'sessionId'>;
 }[Control['action']];
+type Sessionless<T> = T extends unknown ? Omit<T, 'sessionId'> : never;
+export type HostedPointerAction =
+    | Sessionless<import('@clowdy/protocol/hostedBrowserStream').HostedBrowserPointer>
+    | Sessionless<import('@clowdy/protocol/hostedBrowserStream').HostedBrowserWheel>;
 export type HostedDisplayFrame = Omit<HostedBrowserStreamFrame, 'data'> & { src: string };
 interface RetainedHostedSession {
     sessionId: string;
     url: string;
     expires: number;
     keyboard: boolean;
+    pointer: boolean;
 }
 const sessions = new WeakMap<Transport, Map<string, RetainedHostedSession>>();
 export function retainedHostedSession(transport: Transport, key: string): RetainedHostedSession | undefined {
@@ -34,7 +39,8 @@ export function createHostedStreamViewer(
     fail: (error: unknown) => void,
     settled: () => void = () => {},
     keyboardSupport: (supported: boolean) => void = () => {},
-    disarmInput: () => void = () => {}
+    disarmInput: () => void = () => {},
+    pointerSupport: (supported: boolean) => void = () => {}
 ) {
     const retained = retainedHostedSession(transport, key);
     const sessionId = retained?.sessionId ?? crypto.randomUUID();
@@ -49,12 +55,37 @@ export function createHostedStreamViewer(
     let busy = false;
     let keyboardEnabled = retained?.keyboard === true;
     let keyboardDisarmed = false;
-    type Keyboard = Extract<HostedBrowserStreamControl, { action: 'type' | 'key' | 'click' }>;
+    let pointerEnabled = retained?.pointer === true;
+    let gestureActive = false;
+    let locallyPressed = false;
+    let gestureRevision = 0;
+    let outstanding = 0;
+    let releaseSent = false;
+    pointerSupport(pointerEnabled);
+    type Keyboard = HostedBrowserStreamControl;
     const keys: Array<{ action: Keyboard; revision: number }> = [];
+    const dispatch = (action: HostedBrowserStreamControl, revision: number) => {
+        if (!stream?.control(action, revision)) return false;
+        outstanding++;
+        if (action.action === 'pointer' && action.phase === 'down') releaseSent = false;
+        if (action.action === 'pointer' && action.phase === 'up') releaseSent = true;
+        return true;
+    };
+    const cancelPointer = () => {
+        if (!gestureActive) return;
+        gestureActive = false;
+        locallyPressed = false;
+        releaseSent = false;
+        clearKeys();
+        if (stream && currentScope() && !abort.signal.aborted) {
+            if (dispatch({ action: 'pointer', phase: 'cancel', sessionId }, gestureRevision)) busy = true;
+        }
+    };
     const clearKeys = () => {
         keys.length = 0;
     };
     const disarmKeyboard = () => {
+        cancelPointer();
         clearKeys();
         keyboardDisarmed = true;
         if (queued?.action === 'click' || queued?.action === 'scroll') queued = undefined;
@@ -89,6 +120,8 @@ export function createHostedStreamViewer(
     const error = (cause: unknown) => {
         if (abort.signal.aborted) return;
         disableKeyboard();
+        pointerEnabled = false;
+        pointerSupport(false);
         failed = true;
         attachment++;
         stream?.close();
@@ -106,7 +139,7 @@ export function createHostedStreamViewer(
             if (resizing?.width === autoSize!.width && resizing?.height === autoSize!.height) return;
             resizing = autoSize;
             busy = true;
-            if (!stream.control({ action: 'viewport', sessionId, viewport: null, autoSize }, displayed.revision))
+            if (!dispatch({ action: 'viewport', sessionId, viewport: null, autoSize }, displayed.revision))
                 error(new Error('Browser resize unavailable'));
             return;
         }
@@ -117,7 +150,7 @@ export function createHostedStreamViewer(
                 return;
             }
             busy = true;
-            if (!stream.control(next.action, next.revision)) error(new Error('Browser input unavailable'));
+            if (!dispatch(next.action, next.revision)) error(new Error('Browser input unavailable'));
             return;
         }
         if (!queued) return;
@@ -128,14 +161,18 @@ export function createHostedStreamViewer(
         const sized =
             action.action === 'viewport' && action.viewport === null && autoSize ? { ...action, autoSize } : action;
         if (sized.action === 'viewport') resizing = sized.viewport === null ? autoSize : undefined;
-        if (!stream.control({ ...sized, sessionId }, displayed.revision)) error(new Error('Browser input unavailable'));
+        if (!dispatch({ ...sized, sessionId }, displayed.revision)) error(new Error('Browser input unavailable'));
     };
     const attach = () => {
         const generation = ++attachment;
         stream = transport.openHostedBrowserStream!(projectId, sessionId, {
             onFrame(frame) {
                 if (abort.signal.aborted || failed || generation !== attachment || !currentScope()) return;
-                if (displayed && displayed.revision !== frame.revision) clearKeys();
+                if (displayed && displayed.revision !== frame.revision) {
+                    cancelPointer();
+                    clearKeys();
+                    if (pointerEnabled) disarmInput();
+                }
                 revoke();
                 if (displayed?.revision !== frame.revision) displayed = undefined;
                 objectUrl = URL.createObjectURL(new Blob([new Uint8Array(frame.data)], { type: 'image/jpeg' }));
@@ -147,7 +184,17 @@ export function createHostedStreamViewer(
                 if (abort.signal.aborted || failed || generation !== attachment || !currentScope()) return;
                 if (message.status !== 'ok') disarmKeyboard();
                 settled();
-                busy = false;
+                outstanding = Math.max(0, outstanding - 1);
+                busy = outstanding > 0;
+                if (
+                    !busy &&
+                    releaseSent &&
+                    !locallyPressed &&
+                    !keys.some(item => item.action.action === 'pointer' && item.action.phase === 'down')
+                ) {
+                    gestureActive = false;
+                    releaseSent = false;
+                }
                 drain();
             },
             onError(cause) {
@@ -157,6 +204,54 @@ export function createHostedStreamViewer(
     };
     if (retained) attach();
     return {
+        pointer(action: HostedPointerAction): boolean {
+            if (!pointerEnabled || failed || abort.signal.aborted || !currentScope()) return false;
+            if (action.action === 'pointer' && action.phase === 'cancel') {
+                cancelPointer();
+                return true;
+            }
+            if (!displayed || needsSize()) return false;
+            if (action.action === 'pointer' && action.phase === 'down') {
+                if (locallyPressed) {
+                    cancelPointer();
+                    return false;
+                }
+                locallyPressed = true;
+                keyboardDisarmed = false;
+                gestureActive = true;
+                gestureRevision = displayed.revision;
+            }
+            if (action.action === 'pointer' && action.phase === 'up') locallyPressed = false;
+            const full = { ...action, sessionId } as HostedBrowserStreamControl;
+            const last = keys.at(-1);
+            if (
+                action.action === 'pointer' &&
+                action.phase === 'move' &&
+                last?.action.action === 'pointer' &&
+                last.action.phase === 'move'
+            ) {
+                last.action = full;
+            } else if (
+                action.action === 'wheel' &&
+                last?.action.action === 'wheel' &&
+                last.action.modifiers === action.modifiers
+            ) {
+                last.action = {
+                    ...action,
+                    sessionId,
+                    deltaX: Math.max(-1000, Math.min(1000, last.action.deltaX + action.deltaX)),
+                    deltaY: Math.max(-1000, Math.min(1000, last.action.deltaY + action.deltaY)),
+                };
+            } else {
+                if (keys.length >= 32) {
+                    disarmKeyboard();
+                    return false;
+                }
+                keys.push({ action: full, revision: displayed.revision });
+            }
+            drain();
+            return true;
+        },
         keyboard(action: { action: 'type'; text: string } | { action: 'key'; key: string }): boolean {
             if (
                 !keyboardEnabled ||
@@ -199,6 +294,7 @@ export function createHostedStreamViewer(
         resize(size: { width: number; height: number }) {
             if (abort.signal.aborted || !currentScope()) return;
             if (autoSize?.width === size.width && autoSize?.height === size.height) return;
+            cancelPointer();
             clearKeys();
             autoSize = size;
             if (queued?.action === 'click' || queued?.action === 'scroll') queued = undefined;
@@ -211,7 +307,10 @@ export function createHostedStreamViewer(
                 return;
             }
             if ((action.action === 'click' || action.action === 'scroll') && (!displayed || needsSize())) return;
-            if (action.action !== 'click' && action.action !== 'scroll') clearKeys();
+            if (action.action !== 'click' && action.action !== 'scroll') {
+                cancelPointer();
+                clearKeys();
+            }
             if (action.action === 'click' && keyboardEnabled && displayed) {
                 if (keys.length >= 32) {
                     disarmKeyboard();
@@ -233,6 +332,8 @@ export function createHostedStreamViewer(
                     if (abort.signal.aborted || !currentScope()) return;
                     busy = false;
                     keyboardEnabled = reply.keyboard === true;
+                    pointerEnabled = reply.pointer === true;
+                    pointerSupport(pointerEnabled);
                     keyboardDisarmed = false;
                     keyboardSupport(keyboardEnabled);
                     established = true;
@@ -265,6 +366,7 @@ export function createHostedStreamViewer(
         },
         failed: error,
         detach() {
+            cancelPointer();
             abort.abort();
             stream?.close();
             revoke();
@@ -281,7 +383,13 @@ export function createHostedStreamViewer(
             const entries = sessions.get(transport) ?? new Map<string, RetainedHostedSession>();
             sessions.set(transport, entries);
             if (entries.size >= 8) entries.delete(entries.keys().next().value!);
-            entries.set(key, { sessionId, url, keyboard: keyboardEnabled, expires: Date.now() + 60_000 });
+            entries.set(key, {
+                sessionId,
+                url,
+                keyboard: keyboardEnabled,
+                pointer: pointerEnabled,
+                expires: Date.now() + 60_000,
+            });
         },
         close() {
             disableKeyboard();

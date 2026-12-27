@@ -563,7 +563,14 @@ function clickTab() {
             throw new Error('Unexpected command');
         },
     };
-    const tab = new HostedTab(pipe as unknown as ConstructorParameters<typeof HostedTab>[0], 'target', 'root', '156');
+    let onCleanup: (() => Promise<unknown>) | undefined;
+    const optional = async () => (await onCleanup?.()) ?? {};
+    const tab = new HostedTab(
+        { ...pipe, optional } as unknown as ConstructorParameters<typeof HostedTab>[0],
+        'target',
+        'root',
+        '156'
+    );
     tab.onUnsafeInput = async () => {
         events.push('retired');
     };
@@ -576,6 +583,9 @@ function clickTab() {
         },
         change: () => {
             loaderId = 'next';
+        },
+        cleanup: (callback: typeof onCleanup) => {
+            onCleanup = callback;
         },
         mouse: (callback: typeof onMouse) => {
             onMouse = callback;
@@ -687,4 +697,43 @@ it('bounds a hung press and retires after releasing the original pointer', async
         'timed out'
     );
     expect(f.events).toEqual(['mouseMoved', 'mousePressed', 'mouseReleased', 'retired']);
+});
+
+it('keeps hover passive during agent control and takes over only on deliberate down', async () => {
+    const f = clickTab();
+    let revoked = 0;
+    const ready = () => ({ x: 0, y: 0, width: 800, height: 600 });
+    const sessionId = '44444444-4444-4444-8444-444444444444';
+    f.tab.onManualInput = () => {
+        revoked++;
+        f.tab.onManualInput = undefined;
+    };
+    await f.tab.act({ action: 'pointer', phase: 'move', sessionId, x: 0.5, y: 0.5 }, ready);
+    expect(revoked).toBe(0);
+    expect(f.events).toEqual([]);
+    await f.tab.act({ action: 'pointer', phase: 'down', button: 'left', sessionId, x: 0.5, y: 0.5 }, ready);
+    expect(revoked).toBe(1);
+    await f.tab.act({ action: 'pointer', phase: 'move', sessionId, x: 0.6, y: 0.6 }, ready);
+    expect(f.events).toEqual(['mouseMoved', 'mousePressed', 'mouseMoved']);
+    await f.tab.act({ action: 'pointer', phase: 'cancel', sessionId }, ready);
+});
+
+it('refuses an agent click if held-pointer cleanup changes viewport', async () => {
+    const f = clickTab();
+    const sessionId = '44444444-4444-4444-8444-444444444444';
+    await f.tab.act({ action: 'pointer', phase: 'down', button: 'left', sessionId, x: 0.1, y: 0.1 }, () => ({
+        x: 0,
+        y: 0,
+        width: 800,
+        height: 600,
+    }));
+    const permit = await f.tab.agentContext(() => {});
+    f.events.length = 0;
+    f.cleanup(async () => {
+        f.setView({ pageY: 100 });
+    });
+    await expect(f.tab.agentClick({ type: 'click', target: { x: 400, y: 300 } }, () => {}, permit)).rejects.toThrow(
+        'viewport changed'
+    );
+    expect(f.events).toEqual([]);
 });

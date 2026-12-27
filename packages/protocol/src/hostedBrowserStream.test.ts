@@ -123,3 +123,39 @@ test.each([
         hostedBrowserRequestSchema.safeParse({ ...action, sessionId: '11111111-1111-4111-8111-111111111111' }).success
     ).toBe(false);
 });
+
+test.each([
+    { action: 'pointer', phase: 'down', x: 0.2, y: 0.3, button: 'left' },
+    { action: 'pointer', phase: 'move', x: 1, y: 0, modifiers: 15 },
+    { action: 'pointer', phase: 'up', x: 0.5, y: 0.5, button: 'right', clickCount: 2 },
+    { action: 'pointer', phase: 'cancel' },
+    { action: 'wheel', x: 0.5, y: 0.5, deltaX: -1000, deltaY: 1000 },
+])('validates bounded rich mouse controls $action $phase', action => {
+    const message = {
+        type: 'control',
+        version: 1,
+        id: 1,
+        revision: 0,
+        action: { ...action, sessionId: '11111111-1111-4111-8111-111111111111' },
+    };
+    expect(decodeHostedBrowserStreamClientMessage(JSON.stringify(message))).toEqual(message);
+    expect(hostedBrowserRequestSchema.safeParse(message.action).success).toBe(false);
+});
+test.each([
+    { action: 'pointer', phase: 'cancel', x: 0.5, y: 0.5 },
+    { action: 'pointer', phase: 'down', x: -1, y: 0, button: 'left' },
+    { action: 'pointer', phase: 'move', x: 0, y: 0, buttons: 1 },
+    { action: 'wheel', x: 0, y: 0, deltaX: 1001, deltaY: 0 },
+])('rejects arbitrary mouse fields and excessive bounds $phase', action => {
+    expect(
+        decodeHostedBrowserStreamClientMessage(
+            JSON.stringify({
+                type: 'control',
+                version: 1,
+                id: 1,
+                revision: 0,
+                action: { ...action, sessionId: '11111111-1111-4111-8111-111111111111' },
+            })
+        )
+    ).toBeNull();
+});

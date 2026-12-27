@@ -739,3 +739,58 @@ it('captures Unicode, composition and editing only after explicit hosted-page in
     expect(document.activeElement).toBe(container.querySelector('input'));
     expect(connection.control).toHaveBeenCalledTimes(6);
 });
+
+it('cancels a held page pointer when focus moves to the address without sending a stale up', async () => {
+    const device = streamedIconDevice();
+    let handlers!: import('../../daemon/hostedBrowserStream').HostedBrowserStreamHandlers;
+    const control = vi.fn(() => true);
+    draw(
+        overrideTransport(device.transport, {
+            hostedBrowser: async () => ({ keyboard: true as const, pointer: true as const }),
+            openHostedBrowserStream: (_project, _session, current) => {
+                handlers = current;
+                return { acknowledge: () => true, control, close() {} };
+            },
+        }),
+        'pointer-blur'
+    );
+    await enter('http://localhost:5173/');
+    act(() => handlers.onFrame(device.frame(1)));
+    const image = container.querySelector<HTMLImageElement>('img')!;
+    const editor = container.querySelector<HTMLTextAreaElement>('[data-hosted-page-input]')!;
+    vi.spyOn(image, 'currentSrc', 'get').mockReturnValue('blob:icon-page');
+    vi.spyOn(image, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 600));
+    act(() => image.dispatchEvent(new Event('load')));
+    act(() =>
+        image.dispatchEvent(
+            new PointerEvent('pointerdown', {
+                bubbles: true,
+                pointerId: 7,
+                pointerType: 'mouse',
+                button: 0,
+                clientX: 100,
+                clientY: 100,
+            })
+        )
+    );
+    expect(document.activeElement).toBe(editor);
+    expect(control.mock.calls.length).toBe(1);
+    await typeAddress('local focus');
+    expect(document.activeElement).toBe(container.querySelector('input'));
+    act(() =>
+        image.dispatchEvent(
+            new PointerEvent('pointerup', {
+                bubbles: true,
+                pointerId: 7,
+                pointerType: 'mouse',
+                button: 0,
+                clientX: 100,
+                clientY: 100,
+            })
+        )
+    );
+    expect(control.mock.calls.map(call => (call as unknown as [{ phase?: string }])[0].phase)).toEqual([
+        'down',
+        'cancel',
+    ]);
+});

@@ -85,16 +85,53 @@ const inputControlSchema = z.union([
             }),
     }),
 ]);
+const point = { x: z.number().min(0).max(1), y: z.number().min(0).max(1) };
+const modifiers = z.int().min(0).max(15).optional();
+export const hostedBrowserPointerSchema = z.discriminatedUnion('phase', [
+    z.strictObject({ action: z.literal('pointer'), sessionId: z.uuid({ version: 'v4' }), phase: z.literal('cancel') }),
+    z.strictObject({
+        action: z.literal('pointer'),
+        sessionId: z.uuid({ version: 'v4' }),
+        phase: z.literal('move'),
+        ...point,
+        modifiers,
+    }),
+    ...(['down', 'up'] as const).map(phase =>
+        z.strictObject({
+            action: z.literal('pointer'),
+            sessionId: z.uuid({ version: 'v4' }),
+            phase: z.literal(phase),
+            ...point,
+            button: z.enum(['left', 'middle', 'right']),
+            clickCount: z.union([z.literal(1), z.literal(2)]).optional(),
+            modifiers,
+        })
+    ),
+]);
+export const hostedBrowserWheelSchema = z.strictObject({
+    action: z.literal('wheel'),
+    sessionId: z.uuid({ version: 'v4' }),
+    ...point,
+    deltaX: z.number().min(-1000).max(1000),
+    deltaY: z.number().min(-1000).max(1000),
+    modifiers,
+});
+export type HostedBrowserPointer = z.infer<typeof hostedBrowserPointerSchema>;
+export type HostedBrowserWheel = z.infer<typeof hostedBrowserWheelSchema>;
 export type HostedBrowserStreamControl =
     | Exclude<HostedBrowserRequest, { action: 'frame' | 'close' }>
-    | z.infer<typeof inputControlSchema>;
+    | z.infer<typeof inputControlSchema>
+    | HostedBrowserPointer
+    | HostedBrowserWheel;
 
 /** Version 1 adds bounded focused input; the legacy HTTP contract stays unchanged. */
 export const hostedBrowserStreamControlSchema = z.custom<HostedBrowserStreamControl>(value => {
     const result = hostedBrowserRequestSchema.safeParse(value);
     return (
         (result.success && result.data.action !== 'frame' && result.data.action !== 'close') ||
-        inputControlSchema.safeParse(value).success
+        inputControlSchema.safeParse(value).success ||
+        hostedBrowserPointerSchema.safeParse(value).success ||
+        hostedBrowserWheelSchema.safeParse(value).success
     );
 });
 

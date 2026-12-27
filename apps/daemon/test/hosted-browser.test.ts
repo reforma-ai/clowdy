@@ -453,7 +453,7 @@ test('keyboard support is advertised only by successful streaming opens', async 
     const path = ROUTES.hostedBrowser(h.personal.id);
     try {
         expect(await (await h.fetch(path, post(open))).json()).toEqual({});
-        expect(await (await h.fetch(`${path}?stream=1`, post(open))).json()).toEqual({ keyboard: true });
+        expect(await (await h.fetch(`${path}?stream=1`, post(open))).json()).toEqual({ keyboard: true, pointer: true });
         expect(await (await h.fetch(`${path}?stream=1`, post({ action: 'frame', sessionId }))).json()).toEqual({});
         browser.request = async () => {
             throw new Error('fixture');

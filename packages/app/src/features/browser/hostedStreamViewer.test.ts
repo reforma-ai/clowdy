@@ -17,7 +17,7 @@ const frame = {
     crop: { x: 0, y: 0, width: 800, height: 600 },
 };
 afterEach(() => vi.restoreAllMocks());
-function fixture(keyboard = false) {
+function fixture(keyboard = false, pointer = false) {
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:fixture');
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     let handlers!: HostedBrowserStreamHandlers;
@@ -26,9 +26,10 @@ function fixture(keyboard = false) {
         control: vi.fn((_action: HostedBrowserStreamControl, _revision: number) => true),
         close: vi.fn(),
     };
-    const request = vi.fn(async (_project: string, _action: HostedBrowserRequest) =>
-        keyboard ? { keyboard: true as const } : {}
-    );
+    const request = vi.fn(async (_project: string, _action: HostedBrowserRequest) => ({
+        ...(keyboard ? { keyboard: true as const } : {}),
+        ...(pointer ? { pointer: true as const } : {}),
+    }));
     const attach = vi.fn((_project: string, _session: string, current: HostedBrowserStreamHandlers) => {
         handlers = current;
         return connection;
@@ -312,5 +313,118 @@ it('orders focus clicks with typing and admits typing while a same-revision imag
     ]);
     f.viewer.rendered('blob:fixture');
     expect(f.connection.acknowledge.mock.calls).toEqual([[1], [2]]);
+    f.viewer.close();
+});
+
+it('requires fresh pointer support while preserving legacy click', async () => {
+    const f = fixture();
+    f.viewer.send({ action: 'open', url: frame.url });
+    await Promise.resolve();
+    f.frame();
+    f.viewer.rendered('blob:fixture');
+    expect(f.viewer.pointer({ action: 'pointer', phase: 'move', x: 0.5, y: 0.5 })).toBe(false);
+    f.viewer.send({ action: 'click', x: 0.5, y: 0.5 });
+    expect(f.connection.control.mock.calls.map(([action]) => action.action)).toEqual(['click']);
+    f.viewer.close();
+});
+it('bounds pointer moves while preserving boundaries, keys and independent acknowledgements', async () => {
+    const f = fixture(true, true);
+    f.viewer.send({ action: 'open', url: frame.url });
+    await Promise.resolve();
+    f.frame();
+    f.viewer.rendered('blob:fixture');
+    f.viewer.pointer({ action: 'pointer', phase: 'down', x: 0.1, y: 0.2, button: 'left' });
+    f.viewer.pointer({ action: 'pointer', phase: 'move', x: 0.3, y: 0.4 });
+    f.viewer.pointer({ action: 'pointer', phase: 'move', x: 0.7, y: 0.8 });
+    f.viewer.pointer({ action: 'pointer', phase: 'up', x: 0.7, y: 0.8, button: 'left' });
+    f.viewer.keyboard({ action: 'type', text: 'ordered' });
+    f.handlers().onFrame({ ...frame, sequence: 2 });
+    f.viewer.rendered('blob:fixture');
+    expect(f.connection.acknowledge.mock.calls).toEqual([[1], [2]]);
+    f.result();
+    f.result();
+    f.result();
+    f.result();
+    expect(
+        f.connection.control.mock.calls.map(([action]) =>
+            action.action === 'pointer' ? [action.phase, 'x' in action ? action.x : null] : action.action
+        )
+    ).toEqual([['down', 0.1], ['move', 0.7], ['up', 0.7], 'type']);
+    f.viewer.close();
+});
+it('cancels a blocked gesture without replaying queued moves into a new gesture', async () => {
+    const f = fixture(false, true);
+    f.viewer.send({ action: 'open', url: frame.url });
+    await Promise.resolve();
+    f.frame();
+    f.viewer.rendered('blob:fixture');
+    f.viewer.pointer({ action: 'pointer', phase: 'down', x: 0.1, y: 0.2, button: 'left' });
+    f.viewer.pointer({ action: 'pointer', phase: 'move', x: 0.9, y: 0.9 });
+    f.viewer.pointer({ action: 'pointer', phase: 'cancel' });
+    expect(f.connection.control.mock.calls.map(([action]) => action.action === 'pointer' && action.phase)).toEqual([
+        'down',
+        'cancel',
+    ]);
+    f.result();
+    f.result();
+    expect(f.viewer.pointer({ action: 'pointer', phase: 'down', x: 0.2, y: 0.3, button: 'right', clickCount: 2 })).toBe(
+        true
+    );
+    f.viewer.pointer({ action: 'pointer', phase: 'up', x: 0.2, y: 0.3, button: 'right', clickCount: 2 });
+    f.result();
+    f.result();
+    expect(f.connection.control.mock.calls.map(([action]) => action.action === 'pointer' && action.phase)).toEqual([
+        'down',
+        'cancel',
+        'down',
+        'up',
+    ]);
+    f.viewer.close();
+});
+it('coalesces adjacent wheel axes without crossing keyboard ordering', async () => {
+    const f = fixture(true, true);
+    f.viewer.send({ action: 'open', url: frame.url });
+    await Promise.resolve();
+    f.frame();
+    f.viewer.rendered('blob:fixture');
+    f.viewer.keyboard({ action: 'type', text: 'first' });
+    f.viewer.pointer({ action: 'wheel', x: 0.5, y: 0.5, deltaX: 30, deltaY: 50 });
+    f.viewer.pointer({ action: 'wheel', x: 0.5, y: 0.5, deltaX: 70, deltaY: -20 });
+    f.viewer.keyboard({ action: 'key', key: 'Enter' });
+    f.result();
+    f.result();
+    f.result();
+    expect(
+        f.connection.control.mock.calls.map(([action]) =>
+            action.action === 'wheel' ? [action.deltaX, action.deltaY] : action.action
+        )
+    ).toEqual(['type', [100, 30], 'key']);
+    f.viewer.close();
+});
+
+it('keeps cancellation active for a second gesture while its release is blocked', async () => {
+    const f = fixture(false, true);
+    f.viewer.send({ action: 'open', url: frame.url });
+    await Promise.resolve();
+    f.frame();
+    f.viewer.rendered('blob:fixture');
+    f.viewer.pointer({ action: 'pointer', phase: 'down', x: 0.1, y: 0.1, button: 'left' });
+    f.viewer.pointer({ action: 'pointer', phase: 'up', x: 0.1, y: 0.1, button: 'left' });
+    f.viewer.pointer({ action: 'pointer', phase: 'down', x: 0.2, y: 0.2, button: 'left' });
+    f.viewer.pointer({ action: 'pointer', phase: 'up', x: 0.2, y: 0.2, button: 'left' });
+    f.result();
+    f.result();
+    f.result();
+    expect(f.connection.control.mock.calls.map(([action]) => action.action === 'pointer' && action.phase)).toEqual([
+        'down',
+        'up',
+        'down',
+        'up',
+    ]);
+    f.viewer.pointer({ action: 'pointer', phase: 'cancel' });
+    expect(f.connection.control.mock.calls.at(-1)?.[0]).toMatchObject({ action: 'pointer', phase: 'cancel' });
+    f.result();
+    f.result();
+    expect(f.viewer.pointer({ action: 'pointer', phase: 'down', x: 0.3, y: 0.3, button: 'left' })).toBe(true);
     f.viewer.close();
 });

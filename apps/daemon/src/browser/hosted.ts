@@ -18,6 +18,7 @@ import { hostedBrowserStreamControlSchema } from '@clowdy/protocol/hostedBrowser
 import { CommandError, conflict, unavailable } from '../errors';
 import { safeImageDimensions } from '../imageDimensions';
 import { loadHostedBrowserFavicon } from './hosted-favicon';
+import { HostedPointer } from './hosted-pointer';
 import { HostedBrowserStream } from './hosted-stream';
 import { prepareBrowserLaunch } from './launch-profile';
 
@@ -309,6 +310,8 @@ export class HostedTab {
     ): Promise<BrowserResult> {
         if (action.ref !== null) throw unavailable('Browser input requires a focused target');
         check();
+        await this.#cancelPointer();
+        check();
         const scope = await this.agentContext(check);
         if (
             !scope.complete ||
@@ -322,6 +325,7 @@ export class HostedTab {
             if (this.#inputUnsafe || this.pipe.stopped?.aborted || scope.generation !== this.#contextGeneration)
                 throw unavailable('Browser input target changed');
         };
+        guard();
         const host = this.#agentInputHost();
         if (action.type === 'type') await insertBrowserText(host, action, guard);
         else await pressBrowserKey(host, action, guard);
@@ -384,6 +388,10 @@ export class HostedTab {
         };
         const initial = await geometry();
         guard();
+        await this.#cancelPointer();
+        guard();
+        if ((await geometry()) !== initial) throw unavailable('Browser viewport changed');
+        guard();
         try {
             await inputAcknowledgement(
                 this.pipe.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }, this.sessionId)
@@ -399,6 +407,7 @@ export class HostedTab {
         if ((await geometry()) !== initial) throw unavailable('Browser viewport changed');
         guard();
         const mouse = { x, y, button: 'left', clickCount: 1 };
+        guard();
         await pressBrowserInput(
             this.#agentInputHost(),
             'Input.dispatchMouseEvent',
@@ -595,6 +604,9 @@ export class HostedTab {
     agentOpened(): BrowserResult {
         return { url: this.#url, title: '', generation: this.#agentSnapshot.generation, tabId: this.targetId };
     }
+    #pointerDocument = 0;
+    #pointerAdmission = 0;
+    readonly #pointer: HostedPointer;
     #viewport: BrowserViewport | null = null;
     #autoSize = { ...HOSTED_BROWSER_AUTO_SIZE };
     #visible?: VisualViewport;
@@ -625,11 +637,21 @@ export class HostedTab {
         private readonly sessionId: string,
         private readonly chromeMajor: string
     ) {
+        this.#pointer = new HostedPointer({
+            send: (method, params) => pipe.send(method, params, sessionId),
+            cleanup: (method, params) => pipe.optional(method, params, sessionId, AbortSignal.timeout(1000)),
+            document: () => this.#pointerDocument,
+            cancelled: () => this.#pointerAdmission++,
+        });
         pipe.onEvent = (method, params, from) => {
             if (method === 'Page.screencastFrame' && from === sessionId)
                 this.#captured(params as unknown as ScreencastFrame);
             else if (from === sessionId) this.#observe(method, params);
         };
+    }
+
+    #cancelPointer(): Promise<void> {
+        return this.#pointer.cancel();
     }
 
     #clearFavicon(): void {
@@ -674,6 +696,10 @@ export class HostedTab {
             ].includes(method)
         )
             this.#contextGeneration = randomUUID();
+        if (method === 'Page.frameDetached') {
+            this.#pointerDocument++;
+            void this.#cancelPointer();
+        }
         if (method === 'Page.javascriptDialogOpening') {
             // The page stops until a dialog is answered. These are the answers it gets with no debugger attached.
             const accept = params.type === 'beforeunload';
@@ -681,6 +707,8 @@ export class HostedTab {
         }
         if (method === 'Page.frameNavigated') {
             const frame = params.frame as PageFrame;
+            this.#pointerDocument++;
+            void this.#cancelPointer();
             if (frame.parentId) return;
             this.#clearFavicon();
             this.#faviconFrameId = (frame as PageFrame & { id?: string }).id;
@@ -711,6 +739,7 @@ export class HostedTab {
 
     /** Refuses input and frames that belong to what was on screen until now. */
     #invalidate(): void {
+        void this.#cancelPointer();
         this.#revision++;
         this.#shown = undefined;
         this.#stream?.discard();
@@ -720,8 +749,16 @@ export class HostedTab {
     act(request: HostedBrowserControl, ready?: () => HostedBrowserCrop | undefined): Promise<void> {
         const run = this.#tail.then(async () => {
             const crop = ready?.();
-            if (request.action === 'type' || request.action === 'key') hostedBrowserStreamControlSchema.parse(request);
-            if (['open', 'back', 'forward', 'reload', 'click', 'scroll', 'type', 'key'].includes(request.action))
+            if (['type', 'key', 'pointer', 'wheel'].includes(request.action))
+                hostedBrowserStreamControlSchema.parse(request);
+            // Passive hover must neither take control from an attached agent nor perturb its target
+            if (request.action === 'pointer' && request.phase === 'move' && this.onManualInput) return;
+            if (
+                ['open', 'back', 'forward', 'reload', 'click', 'scroll', 'type', 'key', 'wheel'].includes(
+                    request.action
+                ) ||
+                (request.action === 'pointer' && request.phase === 'down')
+            )
                 this.onManualInput?.();
             try {
                 if (request.action === 'open') await this.navigate(request.url);
@@ -748,6 +785,12 @@ export class HostedTab {
                     permit
                 );
             }
+            if (request.action === 'pointer' || request.action === 'wheel') {
+                if (!ready || !crop) throw conflict('Browser input needs a displayed frame');
+                await this.#pointer.input(request, crop, () => {
+                    ready();
+                });
+            }
             if (request.action === 'viewport') await this.viewport(request.viewport, request.autoSize);
             if (request.action === 'click' || request.action === 'scroll') await this.input(request, crop);
         });
@@ -770,6 +813,7 @@ export class HostedTab {
                 closed: closing => {
                     if (this.#stream !== closing) return;
                     this.#stream = undefined;
+                    void this.#cancelPointer();
                     this.#clearFavicon();
                     this.#verified();
                     void this.#stopCast();
@@ -888,7 +932,10 @@ export class HostedTab {
         // History already points at an entry that is loading, and nothing is painted if that load is canceled.
         if (listed !== url && !this.#recapturing) this.#recaptureIn(SETTLE_MS);
         // A page can lay out wider than the emulated device, so navigation alone can change the mapping.
-        if (this.#shown && (this.#shown.width !== crop.width || this.#shown.height !== crop.height)) this.#revision++;
+        if (this.#shown && (this.#shown.width !== crop.width || this.#shown.height !== crop.height)) {
+            void this.#cancelPointer();
+            this.#revision++;
+        }
         this.#shown = crop;
         return {
             sequence,
@@ -907,12 +954,23 @@ export class HostedTab {
     }
 
     async #control(request: HostedBrowserControl, revision: number | undefined, admit: () => void): Promise<void> {
+        if (request.action === 'pointer' && request.phase === 'cancel') {
+            admit();
+            await this.#cancelPointer();
+            return;
+        }
+        const pointerAdmission = this.#pointerAdmission;
         if (this.#waiting >= MAX_WAITING_CONTROLS) throw conflict('The browser page is not keeping up with input');
         this.#waiting++;
         try {
             await this.act(request, () => {
                 admit();
-                if (!['click', 'scroll', 'type', 'key'].includes(request.action)) return;
+                if (
+                    (request.action === 'pointer' || request.action === 'wheel') &&
+                    pointerAdmission !== this.#pointerAdmission
+                )
+                    throw conflict('The mouse gesture was cancelled');
+                if (!['click', 'scroll', 'type', 'key', 'pointer', 'wheel'].includes(request.action)) return;
                 if (this.#navigating || !this.#shown || revision !== this.#revision)
                     throw conflict('The browser page changed since this frame');
                 return this.#shown;
@@ -923,11 +981,13 @@ export class HostedTab {
     }
 
     close(): Promise<void> {
+        void this.#cancelPointer();
         this.#clearFavicon();
         return this.pipe.close();
     }
 
     async navigate(url: string): Promise<void> {
+        await this.#cancelPointer();
         this.#clearFavicon();
         this.#navigating = true;
         const result = await this.pipe.send('Page.navigate', { url }, this.sessionId);
@@ -966,18 +1026,21 @@ export class HostedTab {
     async traverse(action: 'back' | 'forward'): Promise<void> {
         const entryId = (await this.history())[action];
         if (entryId === undefined) return;
+        await this.#cancelPointer();
         this.#clearFavicon();
         this.#navigating = true;
         await this.#page('Page.navigateToHistoryEntry', { entryId });
     }
 
     async reload(): Promise<void> {
+        await this.#cancelPointer();
         this.#clearFavicon();
         this.#navigating = true;
         await this.#page('Page.reload');
     }
 
     async viewport(viewport: BrowserViewport | null, autoSize = HOSTED_BROWSER_AUTO_SIZE): Promise<void> {
+        await this.#cancelPointer();
         // Auto has an explicit content size: headless window dimensions include browser chrome.
         const commands = viewport
             ? emulationCommands(viewport, 1, this.chromeMajor)

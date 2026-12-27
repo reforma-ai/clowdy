@@ -63,6 +63,7 @@ export function hostedBrowserStreamResponse(
     let lastSequence = 0;
     let lastControlId = 0;
     let controls = 0;
+    let pointerAdmission = 0;
     let controlLine = Promise.resolve();
     let acknowledge: (() => void) | undefined;
     let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -142,45 +143,56 @@ export function hostedBrowserStreamResponse(
                 }
                 if (message.action.sessionId !== sessionId || message.id <= lastControlId || controls >= MAX_CONTROLS)
                     throw invalid('Invalid browser control');
+                const pointerCancel = message.action.action === 'pointer' && message.action.phase === 'cancel';
+                if (pointerCancel) pointerAdmission++;
+                const admittedPointer = pointerAdmission;
                 lastControlId = message.id;
                 controls++;
-                controlLine = controlLine
-                    .then(async () => {
-                        if (closed || signal.aborted) return;
-                        let status: 'ok' | 'conflict' | 'invalid' | 'unavailable' = 'ok';
-                        try {
-                            if (
-                                ['click', 'scroll', 'type', 'key'].includes(message.action.action) &&
-                                message.revision !== displayedRevision
-                            ) {
-                                status = 'conflict';
-                            } else {
-                                // Capture owns CSS crop mapping and rejects a revision changed since display.
-                                await stream.control(message.action, message.revision);
-                            }
-                        } catch (error) {
-                            if (!(error instanceof CommandError)) {
-                                close('unavailable');
-                                return;
-                            }
-                            if (error.code !== 'conflict' && error.code !== 'invalid') {
-                                close('unavailable');
-                                return;
-                            }
-                            status = error.code;
-                        } finally {
-                            controls--;
+                const runControl = async () => {
+                    if (closed || signal.aborted) return;
+                    let status: 'ok' | 'conflict' | 'invalid' | 'unavailable' = 'ok';
+                    try {
+                        if (
+                            (message.action.action === 'pointer' || message.action.action === 'wheel') &&
+                            !pointerCancel &&
+                            admittedPointer !== pointerAdmission
+                        ) {
+                            status = 'conflict';
+                        } else if (
+                            ['click', 'scroll', 'type', 'key', 'wheel', 'pointer'].includes(message.action.action) &&
+                            !(message.action.action === 'pointer' && message.action.phase === 'cancel') &&
+                            message.revision !== displayedRevision
+                        ) {
+                            status = 'conflict';
+                        } else {
+                            // Capture owns CSS crop mapping and rejects a revision changed since display.
+                            await stream.control(message.action, message.revision);
                         }
-                        send(
-                            encodeHostedBrowserStreamMessage({
-                                type: 'control-result',
-                                version: HOSTED_BROWSER_STREAM_VERSION,
-                                id: message.id,
-                                status,
-                            })
-                        );
-                    })
-                    .catch(() => close('unavailable'));
+                    } catch (error) {
+                        if (!(error instanceof CommandError)) {
+                            close('unavailable');
+                            return;
+                        }
+                        if (error.code !== 'conflict' && error.code !== 'invalid') {
+                            close('unavailable');
+                            return;
+                        }
+                        status = error.code;
+                    } finally {
+                        controls--;
+                    }
+                    send(
+                        encodeHostedBrowserStreamMessage({
+                            type: 'control-result',
+                            version: HOSTED_BROWSER_STREAM_VERSION,
+                            id: message.id,
+                            status,
+                        })
+                    );
+                };
+                if (message.action.action === 'pointer' && message.action.phase === 'cancel')
+                    void runControl().catch(() => close('unavailable'));
+                else controlLine = controlLine.then(runControl).catch(() => close('unavailable'));
             }
             if (!closed) close();
         } catch {

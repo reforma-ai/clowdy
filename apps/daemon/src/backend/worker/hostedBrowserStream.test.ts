@@ -248,3 +248,87 @@ test.each(['type', 'key'] as const)('rejects stale %s controls before forwarding
         f.stop();
     }
 });
+
+test('cancel bypasses a held control and stale revision without waiting for frame acknowledgement', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => {
+        release = resolve;
+    });
+    let calls = 0;
+    const f = fixture(2000, async () => {
+        if (++calls === 1) await gate;
+    });
+    try {
+        f.offer(1);
+        await f.output.next();
+        f.send({ type: 'control', version: 1, id: 1, revision: 0, action: { action: 'reload', sessionId } });
+        await tick();
+        f.send({
+            type: 'control',
+            version: 1,
+            id: 2,
+            revision: 99,
+            action: { action: 'pointer', phase: 'cancel', sessionId },
+        });
+        expect(JSON.parse((await f.output.next()).value as string)).toMatchObject({ id: 2, status: 'ok' });
+        expect(f.actions).toEqual(['reload', 'pointer']);
+    } finally {
+        release();
+        f.stop();
+    }
+});
+
+test.each([
+    { action: 'pointer', phase: 'move', x: 0.5, y: 0.5 },
+    { action: 'wheel', x: 0.5, y: 0.5, deltaX: 1, deltaY: 2 },
+])('rejects stale rich mouse controls before forwarding $action', async action => {
+    const f = fixture();
+    try {
+        f.offer(1);
+        await f.output.next();
+        f.ack(1);
+        f.send({ type: 'control', version: 1, id: 1, revision: 99, action: { ...action, sessionId } });
+        expect(JSON.parse((await f.output.next()).value as string)).toMatchObject({ id: 1, status: 'conflict' });
+        expect(f.actions).toEqual([]);
+    } finally {
+        f.stop();
+    }
+});
+
+test('cancel retires older queued pointer presses while admitting a fresh gesture', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => {
+        release = resolve;
+    });
+    let calls = 0;
+    const f = fixture(2000, async () => {
+        if (++calls === 1) await gate;
+    });
+    const down = { action: 'pointer', phase: 'down', sessionId, x: 0.5, y: 0.5, button: 'left' };
+    try {
+        f.offer(1);
+        await f.output.next();
+        f.ack(1);
+        f.send({ type: 'control', version: 1, id: 1, revision: 0, action: { action: 'key', key: 'Tab', sessionId } });
+        await tick();
+        f.send({ type: 'control', version: 1, id: 2, revision: 0, action: down });
+        f.send({
+            type: 'control',
+            version: 1,
+            id: 3,
+            revision: 0,
+            action: { action: 'pointer', phase: 'cancel', sessionId },
+        });
+        expect(JSON.parse((await f.output.next()).value as string)).toMatchObject({ id: 3, status: 'ok' });
+        release();
+        expect(JSON.parse((await f.output.next()).value as string)).toMatchObject({ id: 1, status: 'ok' });
+        expect(JSON.parse((await f.output.next()).value as string)).toMatchObject({ id: 2, status: 'conflict' });
+        expect(f.actions).toEqual(['key', 'pointer']);
+        f.send({ type: 'control', version: 1, id: 4, revision: 0, action: down });
+        expect(JSON.parse((await f.output.next()).value as string)).toMatchObject({ id: 4, status: 'ok' });
+        expect(f.actions).toEqual(['key', 'pointer', 'pointer']);
+    } finally {
+        release();
+        f.stop();
+    }
+});

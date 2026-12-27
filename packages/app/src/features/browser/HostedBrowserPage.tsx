@@ -166,6 +166,7 @@ function HostedBrowserViewer({
 }: PageProps & { request?: PreviewRequest; closePage: () => void; scope: string }) {
     const viewer = useRef<{
         send: (action: Action) => void;
+        pointer?: (action: import('./hostedStreamViewer').HostedPointerAction) => boolean;
         keyboard?: (action: { action: 'type'; text: string } | { action: 'key'; key: string }) => boolean;
         close: () => void;
         detach?: () => void;
@@ -176,10 +177,31 @@ function HostedBrowserViewer({
     const streaming = transport.capabilities?.hostedBrowserStream === true && !!transport.openHostedBrowserStream;
     const addressInput = useRef<HTMLInputElement>(null);
     const pageInput = useRef<HTMLTextAreaElement>(null);
+    const frameImage = useRef<HTMLImageElement>(null);
     const composing = useRef(false);
     const keyboardArmed = useRef(false);
     const composed = useRef<string | undefined>(undefined);
     const [keyboardSupported, setKeyboardSupported] = useState(false);
+    const [pointerSupported, setPointerSupported] = useState(false);
+    const heldPointer = useRef<number | null>(null);
+    const clickHistory = useRef({ at: Number.NEGATIVE_INFINITY, x: 0, y: 0, button: 0, count: 1 as 1 | 2 });
+    const cancelGesture = useCallback(() => {
+        heldPointer.current = null;
+        viewer.current?.pointer?.({ action: 'pointer', phase: 'cancel' });
+    }, []);
+    useEffect(() => {
+        const hidden = () => {
+            if (document.hidden) cancelGesture();
+        };
+        window.addEventListener('blur', cancelGesture);
+        document.addEventListener('visibilitychange', hidden);
+        return () => {
+            window.removeEventListener('blur', cancelGesture);
+            document.removeEventListener('visibilitychange', hidden);
+        };
+    }, [cancelGesture]);
+    const pointerModifiers = (event: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) =>
+        Number(event.altKey) + Number(event.ctrlKey) * 2 + Number(event.metaKey) * 4 + Number(event.shiftKey) * 8;
     const pageArea = useRef<HTMLDivElement>(null);
     const areaRef = useRef(HOSTED_BROWSER_AUTO_SIZE);
     const [area, setArea] = useState(HOSTED_BROWSER_AUTO_SIZE);
@@ -213,8 +235,16 @@ function HostedBrowserViewer({
     const [draft, setDraft] = useState<string | null>(null);
     const [frame, setFrame] = useState<Frame | null>(null);
     useEffect(() => {
+        const image = frameImage.current;
+        if (!image || !pointerSupported) return;
+        const preventWheel = (event: WheelEvent) => event.preventDefault();
+        image.addEventListener('wheel', preventWheel, { passive: false });
+        return () => image.removeEventListener('wheel', preventWheel);
+    }, [!!frame, pointerSupported]);
+    useEffect(() => {
         pageInput.current?.blur();
-    }, [frame?.revision]);
+        cancelGesture();
+    }, [frame?.revision, cancelGesture]);
     useEffect(() => {
         const input = pageInput.current;
         if (!input || !keyboardSupported) return;
@@ -313,12 +343,14 @@ function HostedBrowserViewer({
                       () => setLoading(false),
                       setKeyboardSupported,
                       () => {
+                          heldPointer.current = null;
                           keyboardArmed.current = false;
                           composing.current = false;
                           composed.current = undefined;
                           if (pageInput.current) pageInput.current.value = '';
                           pageInput.current?.blur();
-                      }
+                      },
+                      setPointerSupported
                   );
               }
             : createViewer;
@@ -476,6 +508,7 @@ function HostedBrowserViewer({
                             spellCheck={false}
                             style={{ position: 'absolute', opacity: 0, width: 1, height: 1, pointerEvents: 'none' }}
                             onBlur={event => {
+                                if (heldPointer.current !== null) cancelGesture();
                                 keyboardArmed.current = false;
                                 composing.current = false;
                                 composed.current = undefined;
@@ -520,6 +553,7 @@ function HostedBrowserViewer({
                             }}
                         />
                         <img
+                            ref={frameImage}
                             className={styles.hostedFrame}
                             style={
                                 streaming && !frame.controls?.viewport
@@ -534,6 +568,7 @@ function HostedBrowserViewer({
                             alt={m.desktop_connections_browser_preview()}
                             draggable={false}
                             onClick={event => {
+                                if (pointerSupported) return;
                                 if (loading || event.button !== 0) return;
                                 const point = positionInFrame(event.currentTarget, event.clientX, event.clientY);
                                 if (point) {
@@ -544,12 +579,117 @@ function HostedBrowserViewer({
                                     viewer.current?.send({ action: 'click', ...point });
                                 }
                             }}
+                            onPointerDown={event => {
+                                if (
+                                    !pointerSupported ||
+                                    loading ||
+                                    (event.pointerType && event.pointerType !== 'mouse') ||
+                                    event.button < 0 ||
+                                    event.button > 2
+                                )
+                                    return;
+                                const point = positionInFrame(event.currentTarget, event.clientX, event.clientY);
+                                if (!point) return;
+                                event.preventDefault();
+                                const last = clickHistory.current;
+                                const now = performance.now();
+                                const count =
+                                    last.button === event.button &&
+                                    now - last.at < 400 &&
+                                    Math.hypot(last.x - event.clientX, last.y - event.clientY) < 5 &&
+                                    last.count === 1
+                                        ? 2
+                                        : 1;
+                                clickHistory.current = {
+                                    at: now,
+                                    x: event.clientX,
+                                    y: event.clientY,
+                                    button: event.button,
+                                    count,
+                                };
+                                heldPointer.current = event.pointerId;
+                                try {
+                                    event.currentTarget.setPointerCapture(event.pointerId);
+                                } catch {
+                                    /* Detached or simulated pointer */
+                                }
+                                if (keyboardSupported && event.button === 0) {
+                                    pageInput.current?.focus({ preventScroll: true });
+                                    keyboardArmed.current = true;
+                                }
+                                if (
+                                    !viewer.current?.pointer?.({
+                                        action: 'pointer',
+                                        phase: 'down',
+                                        ...point,
+                                        button: event.button === 0 ? 'left' : event.button === 1 ? 'middle' : 'right',
+                                        clickCount: count,
+                                        modifiers: pointerModifiers(event),
+                                    })
+                                )
+                                    cancelGesture();
+                            }}
+                            onPointerMove={event => {
+                                if (
+                                    !pointerSupported ||
+                                    loading ||
+                                    (event.pointerType && event.pointerType !== 'mouse')
+                                )
+                                    return;
+                                const point = positionInFrame(event.currentTarget, event.clientX, event.clientY);
+                                if (!point) {
+                                    if (heldPointer.current !== null) cancelGesture();
+                                    return;
+                                }
+                                viewer.current?.pointer?.({
+                                    action: 'pointer',
+                                    phase: 'move',
+                                    ...point,
+                                    modifiers: pointerModifiers(event),
+                                });
+                            }}
+                            onPointerUp={event => {
+                                if (!pointerSupported || heldPointer.current !== event.pointerId) return;
+                                const point = positionInFrame(event.currentTarget, event.clientX, event.clientY);
+                                heldPointer.current = null;
+                                if (point)
+                                    viewer.current?.pointer?.({
+                                        action: 'pointer',
+                                        phase: 'up',
+                                        ...point,
+                                        button: event.button === 0 ? 'left' : event.button === 1 ? 'middle' : 'right',
+                                        clickCount: clickHistory.current.count,
+                                        modifiers: pointerModifiers(event),
+                                    });
+                                else cancelGesture();
+                                try {
+                                    event.currentTarget.releasePointerCapture(event.pointerId);
+                                } catch {
+                                    /* Pointer already ended */
+                                }
+                            }}
+                            onPointerCancel={cancelGesture}
+                            onLostPointerCapture={() => {
+                                if (heldPointer.current !== null) cancelGesture();
+                            }}
+                            onContextMenu={event => {
+                                if (pointerSupported) event.preventDefault();
+                            }}
                             onWheel={event => {
                                 if (loading) return;
                                 const point = positionInFrame(event.currentTarget, event.clientX, event.clientY);
                                 const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 600 : 1;
                                 const deltaY = boundedScroll(event.deltaY * scale);
-                                if (point && deltaY) viewer.current?.send({ action: 'scroll', ...point, deltaY });
+                                if (pointerSupported && point) {
+                                    viewer.current?.pointer?.({
+                                        action: 'wheel',
+                                        ...point,
+                                        deltaX: boundedScroll(event.deltaX * scale),
+                                        deltaY,
+                                        modifiers: pointerModifiers(event),
+                                    });
+                                } else if (point && deltaY)
+                                    viewer.current?.send({ action: 'scroll', ...point, deltaY });
                             }}
                         />
                     </div>
