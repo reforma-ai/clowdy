@@ -49,19 +49,17 @@ export interface WorkProgressPillProps {
     completed: number;
     total: number;
     tone?: StatusTone;
-    borderTone?: StatusTone;
     dot?: boolean;
     live?: boolean;
     ring?: boolean;
     className?: string;
 }
 
-/** Compact pill showing completed/total work-plan step counts, optionally beside a status dot, with a circular progress border. */
+/** Compact pill showing completed/total work-plan step counts, optionally beside a status dot, with a neutral gray circular progress border. */
 export function WorkProgressPill({
     completed,
     total,
     tone = 'success',
-    borderTone = tone,
     dot = true,
     live = false,
     ring = false,
@@ -75,7 +73,6 @@ export function WorkProgressPill({
             style={{ '--work-progress': `${percent}%` } as CSSProperties}
             data-work-progress=""
             data-tone={tone}
-            data-border-tone={borderTone}
             data-ring={ring || undefined}
         >
             <span className={styles.count}>{`${completed}/${total}`}</span>

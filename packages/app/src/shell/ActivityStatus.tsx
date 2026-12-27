@@ -33,17 +33,11 @@ function rowStatus(entry: ActivityEntry, activity: ActivityStore) {
     const status = run && shownRunStatus(run);
     const plan = entry.kind === 'chat' ? run?.workPlan : undefined;
     const progress = workPlanProgress(plan);
-    const finish = (
-        baseLabel: string,
-        tone: StatusTone,
-        options: { ring?: boolean; live?: boolean; borderTone?: StatusTone } = {}
-    ) => {
+    const finish = (baseLabel: string, tone: StatusTone, options: { ring?: boolean; live?: boolean } = {}) => {
         const preferCurrentStep = tone === 'success' && !options.ring;
-        const borderTone = options.borderTone ?? tone;
         return {
             label: progress ? workProgressLabel(baseLabel, progress, preferCurrentStep) : baseLabel,
             tone,
-            borderTone,
             ring: options.ring ?? false,
             live: options.live ?? false,
             progress,
@@ -55,8 +49,7 @@ function rowStatus(entry: ActivityEntry, activity: ActivityStore) {
         return finish(RUN_STATUS_VIEW[status].label, RUN_STATUS_VIEW[status].tone);
     if (entry.attention || status === 'waiting_user' || (entry.kind === 'chat' && entry.askingInside))
         return finish(m.desktop_settings_activity_waiting(), 'accent');
-    if (entry.unread && entry.intermediateReply)
-        return finish(m.desktop_settings_activity_unread_reply(), 'warning', { borderTone: 'success' });
+    if (entry.unread && entry.intermediateReply) return finish(m.desktop_settings_activity_unread_reply(), 'warning');
     if (entry.context || (entry.kind === 'chat' && entry.workingInside && status !== 'running'))
         return finish(m.desktop_settings_activity_agents_inside(), 'success', { ring: true });
     if (entry.unread)
@@ -64,8 +57,7 @@ function rowStatus(entry: ActivityEntry, activity: ActivityStore) {
             entry.intermediateReply
                 ? m.desktop_settings_activity_unread_reply()
                 : m.desktop_settings_activity_unread_completion(),
-            'warning',
-            { borderTone: 'success' }
+            'warning'
         );
     return finish(m.desktop_settings_activity_working(), 'success', { live: status === 'running' });
 }
@@ -193,7 +185,6 @@ export function ActivityMenuBody({ onSelect }: { onSelect: () => void }) {
                                                                     completed={status.progress.completed}
                                                                     total={status.progress.total}
                                                                     tone={status.tone}
-                                                                    borderTone={status.borderTone}
                                                                     live={status.live}
                                                                     ring={status.ring}
                                                                 />
