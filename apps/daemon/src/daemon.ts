@@ -504,12 +504,14 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         let removeInfo: (() => void) | undefined;
         let info: DaemonInfo;
         let unsubscribePower: (() => void) | undefined;
+        let unsubscribeLinks: (() => void) | undefined;
         let stopping: Promise<void> | undefined;
         const worktreeCleanup = new WorktreeCleanup(services, options.worktreeCleanup || undefined);
 
         const stop = () =>
             (stopping ??= (async () => {
                 // Stop backend producers before any awaited shutdown can fail; their durable store stays open until runs drain.
+                unsubscribeLinks?.();
                 backendChatActivity?.stop();
                 spaceSettingsPolicies?.stop();
                 backendWorker?.stop();
@@ -622,6 +624,11 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // The machine role: one outgoing connection to each backend this machine is paired with.
         if (machinePlatform()) {
             const workerStore = workerStoreFor(config.dataDir);
+            unsubscribeLinks = workerStore.subscribeLinks((projectId, link) => {
+                store.tx(() =>
+                    store.emit(projectId, { type: 'project.spaceLink.changed', link }, `spaceLink:${projectId}`)
+                );
+            });
             const originRendezvous = new WorkerOriginRendezvous(workerStore);
             services.deleteLinkedOrigin = input => originRendezvous.deleteOriginBranch(input);
             const spaceEnsurer = new WorkerSpaceEnsurer(
