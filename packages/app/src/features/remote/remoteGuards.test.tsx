@@ -12,10 +12,12 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import { openCloneRepository } from '../../shell/CloneRepositoryForm';
 import { FolderList } from '../../shell/FolderList';
+import { folderChooser } from '../../shell/folderChooser';
 import { RootStore } from '../../stores';
 import { pasteFiles } from '../chats/pastedFiles';
 import { clipboardOf } from '../files/systemClipboard';
 import { OpenInSubmenu, useOpenApps } from '../openWith';
+import { openDeviceSettings } from '../settings/openDeviceSettings';
 import { locateFolderByDialog } from '../settings/projects/projectActions';
 import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog';
 import { localOnlyHint } from './remoteView';
@@ -85,6 +87,37 @@ describe('useRemoteMode', () => {
     });
 });
 
+describe('folderChooser', () => {
+    it('takes a dialog that failed to open for a closed one', async () => {
+        desktop({ chooseDirectories: vi.fn(async () => Promise.reject(new Error('no window'))) });
+        expect(await folderChooser(localTransport)!()).toEqual([]);
+    });
+
+    it('asks nothing where no list or dialog can be shown', () => {
+        expect(folderChooser(localTransport)).toBeUndefined();
+        desktop();
+        const old = Object.assign(new FixtureTransport(), { isLocal: false, listDirectories: undefined });
+        expect(folderChooser(old)).toBeUndefined();
+    });
+});
+
+describe('openDeviceSettings', () => {
+    it('selects the device behind the transport, and opens nothing for one it does not know', () => {
+        const ui = { setSettingsDaemonId: vi.fn(), openSettings: vi.fn() };
+        const root = {
+            ui,
+            daemonIdForTransport: (transport: unknown) => (transport === remoteTransport ? 'enrolled:c:m' : undefined),
+        } as unknown as RootStore;
+
+        openDeviceSettings(root, 'providers', localTransport);
+        expect(ui.openSettings).not.toHaveBeenCalled();
+
+        openDeviceSettings(root, 'providers', remoteTransport);
+        expect(ui.setSettingsDaemonId).toHaveBeenCalledWith('enrolled:c:m');
+        expect(ui.openSettings).toHaveBeenCalledWith('providers');
+    });
+});
+
 describe('the system folder dialog', () => {
     it('is the bridge dialog on this computer, and none on a remote transport or outside the desktop app', () => {
         expect(nativeFolderDialog()).toBeUndefined();
@@ -95,17 +128,23 @@ describe('the system folder dialog', () => {
         expect(nativeFolderDialog(remoteTransport)).toBeUndefined();
     });
 
-    it('is not asked to locate a folder of a remote project', async () => {
+    it("locates a folder of another device in that device's own folders", async () => {
         const bridge = desktop();
-        const root = { workspaceBindingFor: () => ({ transport: remoteTransport }) } as unknown as RootStore;
+        const root = {
+            workspaceBindingFor: () => ({ transport: remoteTransport, daemonId: 'enrolled:c:m' }),
+            daemonLabel: () => 'Build box',
+        } as unknown as RootStore;
 
-        const done = await locateFolderByDialog(
+        const located = locateFolderByDialog(
             root,
             { id: 'p1' } as Project,
             { id: 'f1', path: '/srv/app' } as ProjectFolder
         );
+        await settle();
 
-        expect(done).toBe(false);
+        expect(document.body.textContent).toContain('Choose a folder on Build box');
+        await act(async () => Modal.opened.at(-1)!.close(false));
+        expect(await located).toBe(false);
         expect(bridge.chooseDirectories).not.toHaveBeenCalled();
     });
 });
@@ -142,7 +181,7 @@ describe('Space folders on a remote transport', () => {
         await settle();
 
         expect(bridge.chooseDirectories).not.toHaveBeenCalled();
-        expect(document.body.textContent).toContain('Choose remote folder');
+        expect(document.body.textContent).toContain('Choose a folder');
     });
 
     it('falls back to a typed remote path when the remote transport cannot list directories', async () => {
@@ -203,7 +242,7 @@ describe('the folder list on a remote transport', () => {
 
         await press(buttonNamed(container, 'Add folders…'));
         expect(bridge.chooseDirectories).not.toHaveBeenCalled();
-        expect(document.body.textContent).toContain('Choose remote folder');
+        expect(document.body.textContent).toContain('Choose a folder');
 
         act(() => root.unmount());
     });
@@ -261,7 +300,7 @@ describe('Clone repository on a remote transport', () => {
         await press(buttonNamed(document.body, m.desktop_settings_clone_browse()));
         await settle();
         expect(bridge.chooseDirectories).not.toHaveBeenCalled();
-        expect(document.body.textContent).toContain('Choose remote folder');
+        expect(document.body.textContent).toContain('Choose a folder');
 
         for (const modal of [...Modal.opened]) await act(async () => modal.close(false));
 

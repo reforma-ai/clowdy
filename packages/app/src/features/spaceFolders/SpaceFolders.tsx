@@ -3,10 +3,9 @@ import { reaction } from 'mobx';
 import { useEffect } from 'react';
 
 import { isUnknownRequest, TransportError } from '../../daemon/transport';
-import { openBrowseFolderDialog } from '../../shell/BrowseFolderDialog';
 import { reasonOf } from '../../shell/cloneJob';
+import { folderChooser } from '../../shell/folderChooser';
 import { isConnected } from '../backends/backendsView';
-import { nativeFolderDialog } from '../remote/useRemoteMode';
 import { type SpaceFolderSetup, spaceFolderSetupAccount } from './SpaceFolderSetup';
 
 import type { BackendScope } from '@clowdy/protocol';
@@ -90,18 +89,10 @@ export function useFolderSetup(setup: SpaceFolderSetup | undefined): void {
     }, [setup, settingsOpen]);
 }
 
-/** Asks for a folder of the device: the system's dialog on this computer, a list of its folders on another one. */
+/** Asks for one folder of the device. */
 export function folderPicker(setup: SpaceFolderSetup, picked: (path: string) => void): (() => void) | undefined {
-    const { transport } = setup;
-    const accept = ([path]: string[]) => {
-        if (path) picked(path);
-    };
-    if (setup.daemonId === setup.root.daemons.primaryId) {
-        const choose = nativeFolderDialog(transport);
-        return choose && (() => void choose().then(accept, () => undefined));
-    }
-    if (transport.listDirectories) return () => openBrowseFolderDialog(transport, accept);
-    return undefined;
+    const choose = folderChooser(setup.transport, setup.root.daemonLabel(setup.daemonId));
+    return choose && (() => void choose().then(([path]) => path && picked(path)));
 }
 
 /** Why the folders of a Space could not get their places on a device. */

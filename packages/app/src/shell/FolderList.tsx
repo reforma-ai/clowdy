@@ -7,12 +7,12 @@ import * as m from '@clowdy/i18n/messages';
 import { Plus, Version } from '@clowdy/icons/14';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
-import { nativeFolderDialog, useRemoteMode } from '../features/remote/useRemoteMode';
+import { useRemoteMode } from '../features/remote/useRemoteMode';
 import { useOptionalRootStore } from '../stores';
-import { openBrowseFolderDialog } from './BrowseFolderDialog';
 import { openCloneRepository } from './CloneRepositoryForm';
 import styles from './FolderList.module.css';
 import { FolderRow } from './FolderRow';
+import { folderChooser } from './folderChooser';
 
 import type { Transport } from '../daemon/transport';
 import type { CloneJob } from './cloneJob';
@@ -55,6 +55,8 @@ export interface FolderListProps<T> {
      * Absent: the list does not clone.
      */
     transport?: Transport;
+    /** What the user calls the device of `transport`, for the windows that ask for a folder or a repository. */
+    deviceName?: string;
     isBusy?: boolean;
     /** What the card says while there are no folders. */
     empty?: ReactNode;
@@ -83,6 +85,7 @@ export function FolderList<T>({
     onAdd,
     onClone,
     transport,
+    deviceName,
     isBusy = false,
     empty,
 }: FolderListProps<T>) {
@@ -179,7 +182,7 @@ export function FolderList<T>({
                   ) : (
                       <div className={styles.empty}>{empty}</div>
                   ))}
-            {onAdd && <FolderAdder onAdd={onAdd} onClone={onClone} transport={transport} />}
+            {onAdd && <FolderAdder onAdd={onAdd} onClone={onClone} transport={transport} deviceName={deviceName} />}
         </div>
     );
 }
@@ -200,21 +203,18 @@ function FolderAdder({
     onAdd,
     onClone,
     transport,
+    deviceName,
 }: {
     onAdd: (paths: string[]) => void;
     onClone?: (job: CloneJob) => void;
     transport?: Transport;
+    deviceName?: string;
 }) {
     const [path, setPath] = useState('');
     const root = useOptionalRootStore();
-    // The system's dialog picks a folder of this computer, so for a daemon on a server the path is typed, or the repository is cloned there.
     const { remote } = useRemoteMode(transport);
-    const choose = nativeFolderDialog(transport);
-    const pickFolders = choose
-        ? () => void choose().then(onAdd, () => undefined)
-        : remote && transport?.listDirectories
-          ? () => openBrowseFolderDialog(transport, onAdd)
-          : undefined;
+    const choose = folderChooser(transport, deviceName);
+    const pickFolders = choose && (() => void choose().then(onAdd));
     const clone = transport && (
         <button
             type="button"
@@ -223,6 +223,7 @@ function FolderAdder({
                 openCloneRepository({
                     transport,
                     root,
+                    deviceName,
                     onClone: onClone ?? (job => void job.result.then(made => made !== undefined && onAdd([made]))),
                 })
             }

@@ -9,10 +9,10 @@ import { folderRemovalMessage } from '../../../bridge/folderRemovalMessage';
 import { PlaceTransportProvider } from '../../../daemon/usePlaceTransport';
 import { displayError } from '../../../shared/i18nDaemon';
 import { PathText } from '../../../shared/PathText';
+import { folderChooser } from '../../../shell/folderChooser';
 import { isConnected } from '../../backends/backendsView';
 import { spaceSyncStatus } from '../../backends/SpaceBackendSection';
 import { perform } from '../../chats/commands';
-import { nativeFolderDialog } from '../../remote/useRemoteMode';
 import { newMainMessage } from './projectView';
 import { blobToBinary, dataUrlToBinary } from './spaceIconCodec';
 import { MAX_ICON_SOURCE_BYTES, squareIcon } from './squareIcon';
@@ -355,11 +355,12 @@ export async function locateFolder(
 }
 
 /**
- * Asks where the folder is now, with the desktop's folder dialog (it takes several; the first is the new place), and moves the folder there (`locateFolder`). Resolves
- * to whether it was moved: false when the person closed the dialog, the window has none (a page outside the desktop app), or the daemon refused.
+ * Asks where the folder is now on the device of the project (`folderChooser`; the first chosen is the new place), and moves the folder there (`locateFolder`). Resolves
+ * to whether it was moved: false when the user chose none, the window cannot ask, or the daemon refused.
  */
 export async function locateFolderByDialog(root: RootStore, project: Project, folder: ProjectFolder): Promise<boolean> {
-    const choose = nativeFolderDialog(root.workspaceBindingFor(project.id).transport);
+    const { transport, daemonId } = root.workspaceBindingFor(project.id);
+    const choose = folderChooser(transport, root.daemonLabel(daemonId));
 
     if (!choose) return false;
 

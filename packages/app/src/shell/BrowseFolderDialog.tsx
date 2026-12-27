@@ -8,26 +8,41 @@ import * as m from '@clowdy/i18n/messages';
 import { ArrowUp, Folder, Home } from '@clowdy/icons/14';
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 
+import { displayError } from '../shared/i18nDaemon';
 import styles from './BrowseFolderDialog.module.css';
 
 import type { DirectoryListing } from '@clowdy/protocol';
 import type { Transport } from '../daemon/transport';
 
-/** Opens a modal to browse and pick a folder on a remote daemon. */
-export function openBrowseFolderDialog(transport: Transport, onAdd: (paths: string[]) => void): void {
-    Modal.create({
-        width: 480,
-        shadow: true,
-        clickOut: true,
-        closeOnEscape: true,
-        closeButton: true,
-        handle: false,
-        ariaLabel: 'Choose remote folder',
-        component: <BrowseFolderForm transport={transport} onAdd={onAdd} />,
+/** Asks for a folder of the daemon's device in a list of its folders. Resolves to nothing when the window is closed. */
+export function browseFolders(transport: Transport, deviceName?: string): Promise<string[]> {
+    const title = deviceName
+        ? m.desktop_browse_folder_title_on_device({ device: deviceName })
+        : m.desktop_browse_folder_title();
+    return new Promise(resolve => {
+        Modal.create({
+            width: 480,
+            shadow: true,
+            clickOut: true,
+            closeOnEscape: true,
+            closeButton: true,
+            handle: false,
+            ariaLabel: title,
+            onClose: () => resolve([]),
+            component: <BrowseFolderForm transport={transport} title={title} onPick={resolve} />,
+        });
     });
 }
 
-function BrowseFolderForm({ transport, onAdd }: { transport: Transport; onAdd: (paths: string[]) => void }) {
+function BrowseFolderForm({
+    transport,
+    title,
+    onPick,
+}: {
+    transport: Transport;
+    title: string;
+    onPick: (paths: string[]) => void;
+}) {
     const { modal } = useModalContext();
     const [listing, setListing] = useState<DirectoryListing>();
     const [pathInput, setPathInput] = useState('');
@@ -46,7 +61,7 @@ function BrowseFolderForm({ transport, onAdd }: { transport: Transport; onAdd: (
                 setPathInput(next.path);
                 setSelectedPath(undefined);
             } catch (err) {
-                setError(err instanceof Error ? err.message : 'Couldn’t read remote folders');
+                setError(err instanceof Error ? displayError(err) : m.desktop_browse_folder_read_failed());
             } finally {
                 setLoading(false);
             }
@@ -69,13 +84,13 @@ function BrowseFolderForm({ transport, onAdd }: { transport: Transport; onAdd: (
 
     const submit = () => {
         if (!chosen) return;
-        onAdd([chosen]);
+        onPick([chosen]);
         modal.cancel();
     };
 
     return (
         <div className={styles.dialog}>
-            <Text variant="heading-3">{m.desktop_settings_copy_choose_remote_folder()}</Text>
+            <Text variant="heading-3">{title}</Text>
 
             <form className={styles.toolbar} onSubmit={go}>
                 <Button
@@ -156,7 +171,7 @@ function BrowseFolderForm({ transport, onAdd }: { transport: Transport; onAdd: (
                     {chosen ?? ''}
                 </Text>
                 <Button type="button" color="contrast" isDisabled={!chosen} onPress={submit}>
-                    {selectedPath ? 'Choose selected folder' : 'Choose this folder'}
+                    {selectedPath ? m.desktop_browse_folder_choose_selected() : m.desktop_browse_folder_choose_this()}
                 </Button>
             </div>
         </div>
