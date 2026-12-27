@@ -85,8 +85,11 @@ describe('chat activity status', () => {
             <ChatStatus run={{ ...run(), status: 'running', workPlan }} showWorkProgress />
         );
         expect(active).toContain('data-work-progress');
+        expect(active).toContain('--work-progress:33.3%');
         expect(active).toContain('data-live="true"');
+        expect(active).not.toContain('data-ring="true"');
         expect(active).toContain('1/3');
+        expect(active.indexOf('1/3')).toBeLessThan(active.indexOf('data-tone="success"'));
         expect(active).toContain('aria-label="Updating UI, 1 of 3 done"');
 
         const background = renderToStaticMarkup(
@@ -94,6 +97,7 @@ describe('chat activity status', () => {
         );
         expect(background).toContain('data-work-progress');
         expect(background).not.toContain('data-live="true"');
+        expect(background).not.toContain('data-ring="true"');
         expect(background).toContain('1/3');
 
         const waiting = renderToStaticMarkup(
@@ -103,10 +107,31 @@ describe('chat activity status', () => {
         expect(waiting).toContain('aria-label="Waiting for you"');
 
         const inside = renderToStaticMarkup(
-            <ChatStatus run={{ ...run(), status: 'waiting_background', workPlan }} threads="working" showWorkProgress />
+            <ChatStatus
+                run={{ ...run(), status: 'waiting_background', workPlan }}
+                threads="working"
+                agentsInside={2}
+                showWorkProgress
+            />
         );
-        expect(inside).not.toContain('data-work-progress');
-        expect(inside).toContain('aria-label="Agents work inside"');
+        expect(inside).toContain('data-work-progress');
+        expect(inside).toContain('data-ring="true"');
+        expect(inside).not.toContain('data-live="true"');
+        expect(inside).toContain('1/3');
+        expect(inside).toContain('aria-label="Updating UI, 1 of 3 done"');
+
+        const idleWithThreads = renderToStaticMarkup(
+            <ChatStatus
+                run={{ ...run(), status: 'succeeded', workPlan }}
+                threads="working"
+                agentsInside={2}
+                showWorkProgress
+            />
+        );
+        expect(idleWithThreads).toContain('data-work-progress');
+        expect(idleWithThreads).toContain('data-ring="true"');
+        expect(idleWithThreads).not.toContain('data-live="true"');
+        expect(idleWithThreads).toContain('1/3');
 
         const collapsedIcon = renderToStaticMarkup(<ChatStatus run={{ ...run(), status: 'running', workPlan }} />);
         expect(collapsedIcon).not.toContain('data-work-progress');

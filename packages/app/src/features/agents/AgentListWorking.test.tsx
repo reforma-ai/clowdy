@@ -929,7 +929,7 @@ describe('the keyboard on the list', () => {
         expect(rowOf('c-6').querySelector('[aria-label="Agents work inside"]')).toBeNull();
     });
 
-    it('shows the work-progress pill on an active chat row in the sidebar and removes it when finished', async () => {
+    it('shows the work-progress pill on an active chat row in the sidebar, keeps it for working agents inside, and removes it when finished', async () => {
         const orchestrator = project().runs.get('r-orch-1')!;
         const workPlan = {
             steps: [
@@ -945,11 +945,26 @@ describe('the keyboard on the list', () => {
 
         const pill = rowOf('c-1').querySelector('[data-work-progress]');
         expect(pill?.textContent).toBe('2/5');
+        expect(pill?.hasAttribute('data-ring')).toBe(false);
+        expect(pill?.querySelector('[data-live="true"]')).not.toBeNull();
         expect(rowOf('c-1').querySelector('[aria-label="Verifying changes, 2 of 5 done"]')).not.toBeNull();
 
+        // While c-1 still has active sub-agents working inside, the hollow green ring keeps the progress pill.
         await draw(() =>
             project().runs.set(orchestrator.id, { ...orchestrator, workPlan, status: 'succeeded', finishedAt: 1 })
         );
+        const ringPill = rowOf('c-1').querySelector('[data-work-progress]');
+        expect(ringPill?.textContent).toBe('2/5');
+        expect(ringPill?.getAttribute('data-ring')).toBe('true');
+        expect(ringPill?.querySelector('[data-live="true"]')).toBeNull();
+
+        // Once all work inside finishes too, the pill disappears.
+        await draw(() => {
+            for (const id of ['r-na-02', 'r-na-03', 'r-na-05']) {
+                const sub = project().runs.get(id)!;
+                project().runs.set(id, { ...sub, status: 'succeeded', finishedAt: 2 });
+            }
+        });
         expect(rowOf('c-1').querySelector('[data-work-progress]')).toBeNull();
     });
 });

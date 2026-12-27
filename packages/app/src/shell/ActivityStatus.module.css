@@ -57,6 +57,10 @@
     padding-inline-end: var(--spacing-lg);
 }
 
+.row:has([data-work-progress]) {
+    padding-inline-end: calc((var(--clowdy-listbox-item-height) - var(--spacing-18)) / 2);
+}
+
 .row:focus-within [data-show='item-hover'] {
     opacity: 1;
     pointer-events: auto;

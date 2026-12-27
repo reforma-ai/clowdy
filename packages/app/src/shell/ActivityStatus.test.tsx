@@ -320,11 +320,49 @@ describe('agent activity in the title band', () => {
         const spaces = rows.find(row => row.textContent?.includes('Spaces'))!;
         const layout = rows.find(row => row.textContent?.includes('Layout'))!;
 
-        expect(spaces.querySelector('[data-work-progress]')?.textContent).toBe('1/3');
+        const spacesPill = spaces.querySelector('[data-work-progress]')!;
+        expect(spacesPill.textContent).toBe('1/3');
+        expect(spacesPill.firstElementChild?.textContent).toBe('1/3');
+        expect(spacesPill.lastElementChild?.getAttribute('data-tone')).toBe('success');
         expect(spaces.querySelector('[data-live="true"]')).not.toBeNull();
         expect(spaces.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Editing component, 1 of 3 done');
 
         // A run waiting on user input keeps its non-progress dot rather than showing the pill.
         expect(layout.querySelector('[data-work-progress]')).toBeNull();
+    });
+
+    it('keeps the work-progress pill with a hollow green ring when agents work inside an idle parent chat', async () => {
+        const entries = state.store.activity.spaces[0].entries as ActivityEntry[];
+        const original = entries.splice(
+            0,
+            entries.length,
+            { id: 'parent', chatId: 'parent', title: 'Parent', kind: 'chat', context: true, workingInside: true },
+            { id: 'child', chatId: 'child-chat', title: 'Child', kind: 'chat' }
+        );
+        state.store.activity.runs.set('parent', {
+            status: 'succeeded',
+            workPlan: {
+                steps: [
+                    { title: 'Plan', status: 'completed' },
+                    { title: 'Delegate', activeTitle: 'Waiting for threads', status: 'in_progress' },
+                ],
+            },
+        });
+        try {
+            await act(async () => root.render(<ActivityStatus />));
+            await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
+
+            const rows = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+            const parentRow = rows.find(row => row.textContent?.includes('Parent'))!;
+            const pill = parentRow.querySelector('[data-work-progress]')!;
+            expect(pill.textContent).toBe('1/2');
+            expect(pill.getAttribute('data-ring')).toBe('true');
+            expect(pill.querySelector('[data-live="true"]')).toBeNull();
+            expect(parentRow.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe(
+                'Waiting for threads, 1 of 2 done'
+            );
+        } finally {
+            entries.splice(0, entries.length, ...original);
+        }
     });
 });
