@@ -5,8 +5,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { editDraftKey } from '../../features/chats/composerDrafts';
+import { filesOf, setFiles } from '../../features/chats/composerFiles';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { AppShell } from '../AppShell';
+
+import type { CommandResult } from '@clowdy/protocol';
+import type { Editor } from '@tiptap/core';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -57,6 +62,11 @@ const press = (label: string, within: ParentNode = container) =>
         );
         expect(button, label).toBeDefined();
         button!.click();
+    });
+const resize = (small: boolean) =>
+    act(async () => {
+        phone = small;
+        for (const listener of [...screenListeners]) listener();
     });
 const swipe = (from: number, to: number) =>
     act(async () => {
@@ -126,12 +136,80 @@ describe('MobileShell', () => {
     });
 
     it('gives way to the wide shell when the screen is one', async () => {
-        await act(async () => {
-            phone = false;
-            for (const listener of [...screenListeners]) listener();
-        });
+        await resize(false);
 
         expect(container.querySelector('[data-mobile-shell]')).toBeNull();
         expect(container.querySelector('[data-side-rail-shown]')).not.toBeNull();
+    });
+
+    describe('with a message being edited', () => {
+        const frame = () => container.querySelector<HTMLElement>('[role="group"][aria-label="Editing message"]');
+        const field = () => frame()?.querySelector<HTMLElement & { editor: Editor }>('[contenteditable="true"]');
+        /** The chat and the editor are loaded when first shown, and React draws what was loaded inside `act` alone. */
+        const drawn = (found: () => unknown) =>
+            vi.waitFor(
+                async () => {
+                    await act(async () => new Promise(resolve => setTimeout(resolve, 10)));
+                    expect(found()).toBeTruthy();
+                },
+                { timeout: 4000 }
+            );
+        let key: string;
+
+        beforeEach(async () => {
+            // The screens are observers in the app's build alone, so a chat is drawn here with the shell that is new.
+            store.selectedProjectUi!.openChat('c-2');
+            await resize(false);
+            await resize(true);
+            await drawn(() => container.querySelector('button[aria-label="Edit message"]'));
+            const button = container.querySelector<HTMLButtonElement>('button[aria-label="Edit message"]')!;
+            key = editDraftKey('c-2', button.closest<HTMLElement>('[data-message]')!.dataset.messageId!);
+            await act(async () => button.click());
+            await drawn(() => field()?.editor);
+            await act(async () => {
+                field()!.editor.chain().focus('end').insertContent(' in blue').run();
+            });
+        });
+
+        it('keeps the words and the files of the edit when the other shell takes over', async () => {
+            const attachment = await store.transport.uploadAttachment(
+                store.selectedProjectId!,
+                new File(['text'], 'new.txt', { type: 'text/plain' })
+            );
+            const { id, name, mediaType, size } = attachment;
+            const remove = vi.spyOn(store.transport, 'deleteAttachment');
+            await act(async () => setFiles(key, [{ key: id, name, mediaType, size, status: 'ready', attachment }]));
+
+            for (const small of [false, true]) {
+                await resize(small);
+                await act(async () => new Promise(resolve => setTimeout(resolve, 20)));
+                expect(field()?.editor.getText()).toContain(' in blue');
+                expect(filesOf(key).map(file => file.name)).toEqual(['new.txt']);
+                expect(filesOf(key)[0]?.status).toBe('ready');
+            }
+            expect(remove).not.toHaveBeenCalled();
+
+            // The other shell shows another chat: nobody takes the edit over, and it ends as when its chat is left.
+            store.selectedProjectUi!.openChat('c-3');
+            await resize(false);
+            await vi.waitFor(() => expect(filesOf(key)).toEqual([]));
+            expect(remove).toHaveBeenCalledOnce();
+        });
+
+        it('ends an edit that was on its way once it went through', async () => {
+            let answer!: (result: CommandResult) => void;
+            const command = store.command.bind(store);
+            vi.spyOn(store, 'command').mockImplementation(input =>
+                input.type === 'chat.edit' ? new Promise(resolve => (answer = resolve)) : command(input)
+            );
+            await act(async () =>
+                frame()!.querySelector<HTMLButtonElement>('button[aria-label="Submit edit"]')!.click()
+            );
+            await resize(false);
+            expect(frame()).not.toBeNull();
+
+            await act(async () => answer({ ok: true, requestId: 'x', data: { chatId: 'c-2', runId: 'r-orch-2' } }));
+            expect(frame()).toBeNull();
+        });
     });
 });

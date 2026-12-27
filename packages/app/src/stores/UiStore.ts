@@ -439,6 +439,8 @@ export function initialUiFromSearch(search: string): InitialProjectUi {
 /** The tools a phone has. The others need a keyboard (Terminal), a wide page (Browser) or a place beside the chat (Ask). */
 const COMPACT_PANEL_TABS: readonly SidePanelTab[] = ['info', 'changes', 'tasks', 'files', 'docs'];
 
+type PanelPlace = Place & { daemonId?: string };
+
 /** What a project's screen asks the window it is in (`UiStore`). */
 export interface ProjectWindow {
     readonly windowFitsHalf: boolean;
@@ -465,7 +467,9 @@ export class ProjectUi {
     draftId: string | null = null;
     navigationVersion = 0;
     checkout: CheckoutSelection | null = null;
-    sidePanelPlace: (Place & { daemonId?: string }) | null = null;
+    /** The place opened in the panel of a wide window, and the one opened in the tools of a phone: a window that changes width finds its own as it was left (`sidePanelPlace`). */
+    widePanelPlace: PanelPlace | null = null;
+    compactPanelPlace: PanelPlace | null = null;
     sidePanelPlaceVersion = 0;
     chatId: ChatId | null = null;
     taskId: TaskId | null = null;
@@ -515,6 +519,11 @@ export class ProjectUi {
     worktreeMoves: readonly string[] = [];
     collapsedWorktrees: readonly string[] = [];
     collapsedDevices: readonly string[] = [];
+
+    /** The place explicitly opened in the panel on show, `null` while the panel follows the window's own. */
+    get sidePanelPlace(): PanelPlace | null {
+        return this.#window.compact ? this.compactPanelPlace : this.widePanelPlace;
+    }
 
     /** The side panel is open for the current scope (`global`, `space`, `place`, or `chat`). */
     get sidePanelOpen(): boolean {
@@ -792,7 +801,8 @@ export class ProjectUi {
             draftWorkspace: observableRef,
             draftWorkspaceRow: observableRef,
             checkout: observableRef,
-            sidePanelPlace: observableRef,
+            widePanelPlace: observableRef,
+            compactPanelPlace: observableRef,
             expandedChats: observableRef,
             chatOrder: observableRef,
             collapsedFolders: observableRef,
@@ -1174,7 +1184,7 @@ export class ProjectUi {
         const { chatId, runId, draft, checkout, draftId, draftDaemonId, draftFolderId, draftWorkspace, draftEngine } =
             migrateDeviceView(view, this.#computerId);
         this.navigationVersion++;
-        this.sidePanelPlace = null;
+        this.#clearSidePanelPlace();
         const changed =
             chatId !== this.chatId ||
             runId !== this.runId ||
@@ -1211,7 +1221,7 @@ export class ProjectUi {
     #showChatOrCheckout(chatId: ChatId | null, checkout: CheckoutSelection | null): void {
         this.navigationVersion++;
         this.checkout = checkout;
-        this.sidePanelPlace = null;
+        this.#clearSidePanelPlace();
         this.chatId = chatId;
         this.runId = null;
         this.draft = false;
@@ -1286,7 +1296,7 @@ export class ProjectUi {
     ): void {
         this.navigationVersion++;
         this.checkout = null;
-        this.sidePanelPlace = null;
+        this.#clearSidePanelPlace();
         this.runId = null;
         this.draft = true;
         this.draftId = id;
@@ -1310,7 +1320,7 @@ export class ProjectUi {
             return;
         }
         this.sidePanelPlaceVersion++;
-        this.sidePanelPlace = null;
+        this.#clearSidePanelPlace();
         this.draftFolderId = null;
         this.draftWorkspace = null;
         this.draftWorkspaceRow = null;
@@ -1335,7 +1345,7 @@ export class ProjectUi {
 
         if (folderId !== this.draftFolderId) {
             this.sidePanelPlaceVersion++;
-            this.sidePanelPlace = null;
+            this.#clearSidePanelPlace();
             this.draftWorkspace = null;
             this.draftWorkspaceRow = null;
         }
@@ -1349,7 +1359,7 @@ export class ProjectUi {
         if (!this.draft || this.draftPlaceLocked()) return;
         if (JSON.stringify(choice) !== JSON.stringify(this.draftWorkspace)) {
             this.sidePanelPlaceVersion++;
-            this.sidePanelPlace = null;
+            this.#clearSidePanelPlace();
         }
 
         // The row answers for one worktree: it stays only while the choice is that same worktree again.
@@ -1431,7 +1441,7 @@ export class ProjectUi {
     openRun(runId: RunId | null): void {
         this.navigationVersion++;
         this.checkout = null;
-        this.sidePanelPlace = null;
+        this.#clearSidePanelPlace();
         this.runId = runId;
         this.draft = false;
         this.draftId = null;
@@ -1851,7 +1861,16 @@ export class ProjectUi {
     }
 
     setSidePanelPlace(place: Place | null, daemonId?: string): void {
-        this.sidePanelPlace = place && daemonId ? { ...place, daemonId } : place;
+        const next = place && daemonId ? { ...place, daemonId } : place;
+
+        if (this.#window.compact) this.compactPanelPlace = next;
+        else this.widePanelPlace = next;
+    }
+
+    /** The window went to another chat or place, which the panel follows at either width. */
+    #clearSidePanelPlace(): void {
+        this.widePanelPlace = null;
+        this.compactPanelPlace = null;
     }
 
     /** Shows a tab of the side panel. A tab that was remembered and is not there any more (Browser, while the built-in browser is off) gives Info. */

@@ -120,7 +120,8 @@ export async function openInFiles(
         if (stale()) return true;
         filesStoreOf(root, transport).clearOtherReveals(initial);
         initial.tree.revealPath(relative || null);
-        if (!treeLayout.open) treeLayout.toggle();
+        // On a phone the tree is a view of its own (`bringToFront`), and whether it is beside the editor stays as chosen for a wide window.
+        if (!root.ui.compact && !treeLayout.open) treeLayout.toggle();
         initial.bringToFront('tree');
         if (relative) initial.reveal(relative, true);
         else initial.clearReveal();
