@@ -66,6 +66,7 @@ import { GitLabStore } from './GitLabStore';
 import { HiddenFoldersStore, toKeyList } from './hiddenFolders';
 import { ModelsStore } from './ModelsStore';
 import { NavHistory } from './NavHistory';
+import { OwnerIndex } from './OwnerIndex';
 import { ProjectIconsStore } from './ProjectIconsStore';
 import { ProjectState } from './ProjectState';
 import { StreamStore } from './StreamStore';
@@ -762,30 +763,23 @@ export class RootStore {
         return resolveSpaceAutopilotProfiles(session?.autopilotProfiles ?? {}, project?.settings.autopilotProfiles);
     }
 
-    #applyUpdatedProject(updated: Project): void {
+    #applyUpdatedProject(session: DaemonSession, updated: Project): void {
         runInAction(() => {
-            if (this.projects.some(candidate => candidate.id === updated.id)) {
-                this.projects = sortProjects(
-                    this.projects.map(candidate => (candidate.id === updated.id ? updated : candidate))
-                );
-            }
-            for (const peer of this.enrolled.values()) {
-                if (peer.projects.some(candidate => candidate.id === updated.id)) {
-                    peer.projects = sortProjects(
-                        peer.projects.map(candidate => (candidate.id === updated.id ? updated : candidate))
-                    );
-                }
-            }
-            const loaded = this.projectState(updated.id);
+            session.projects = sortProjects(
+                session.projects.map(candidate => (candidate.id === updated.id ? updated : candidate))
+            );
+            const loaded = session.states.get(updated.id);
             if (loaded) loaded.project = updated;
         });
     }
 
     async saveSpaceAutopilotProfiles(
         projectId: ProjectId,
-        profiles: Partial<AutopilotLevelProfiles>
+        profiles: Partial<AutopilotLevelProfiles>,
+        transport = this.transportFor({ projectId })
     ): Promise<boolean> {
-        const project = this.projectById(projectId);
+        const session = this.sessionForTransport(transport) ?? this.#unavailableSession;
+        const project = session.projects.find(({ id }) => id === projectId);
         const previous = project?.settings.autopilotProfiles;
         const plain = toJS(profiles);
         const clean = Object.keys(plain).length > 0 ? plain : null;
@@ -796,16 +790,16 @@ export class RootStore {
                       const { autopilotProfiles: _, ...rest } = project.settings;
                       return rest;
                   })();
-            this.#applyUpdatedProject({ ...project, settings: nextSettings });
+            this.#applyUpdatedProject(session, { ...project, settings: nextSettings });
         }
-        const result = await this.command({
+        const result = await this.commandFor(transport, {
             type: 'project.update',
             projectId,
             settings: { autopilotProfiles: clean },
         });
         if (result.ok) {
             const updated = (result.data as { project?: Project } | undefined)?.project;
-            if (updated) this.#applyUpdatedProject(updated);
+            if (updated) this.#applyUpdatedProject(session, updated);
             return true;
         }
         if (project) {
@@ -815,7 +809,7 @@ export class RootStore {
                       const { autopilotProfiles: _, ...rest } = project.settings;
                       return rest;
                   })();
-            this.#applyUpdatedProject({ ...project, settings: restoredSettings });
+            this.#applyUpdatedProject(session, { ...project, settings: restoredSettings });
         }
         toast.error({ message: displayError(result.error) });
         return false;
@@ -839,17 +833,15 @@ export class RootStore {
         );
         if (!globalResults.every(Boolean)) return false;
 
-        const targets = new Map<ProjectId, Project>();
-        for (const session of sessions) {
-            for (const project of session.projects) targets.set(project.id, project);
-        }
-
         const spaceResults = await Promise.all(
-            [...targets.values()].map(project =>
-                this.saveSpaceAutopilotProfiles(project.id, {
-                    ...toJS(project.settings.autopilotProfiles),
-                    [level]: plainPrefs,
-                })
+            sessions.flatMap(session =>
+                session.projects.map(project =>
+                    this.saveSpaceAutopilotProfiles(
+                        project.id,
+                        { ...toJS(project.settings.autopilotProfiles), [level]: plainPrefs },
+                        session.gatedTransport
+                    )
+                )
             )
         );
 
@@ -1373,10 +1365,9 @@ export class RootStore {
     /** Back and forward through what the window showed. */
     readonly history: NavHistory;
     readonly #spaceStates = observable.map<ProjectId, ProjectState>({}, { deep: false });
-    readonly #chatDaemons = new Map<string, string>();
-    readonly #runDaemons = new Map<string, string>();
-    readonly #workspaceDaemons = new Map<string, string>();
-    readonly #projectDaemons = new Map<string, string>();
+    readonly #chatDaemons = new OwnerIndex();
+    readonly #runDaemons = new OwnerIndex();
+    readonly #workspaceDaemons = new OwnerIndex();
     readonly #openingEnrolledTokens = observable.map<string, symbol>({}, { deep: false });
     readonly #restoringPendingTokens = observable.map<string, symbol>({}, { deep: false });
     readonly #enrolledEnsuring = new Map<string, Promise<EnsuredSpace>>();
@@ -1499,6 +1490,8 @@ export class RootStore {
             },
             payload => this.#pushMarkChatRead(payload),
             {
+                localDaemonId: this.cloudOnly ? undefined : this.daemons.primaryId,
+                deviceForProject: projectId => this.activePlaceBinding(projectId)?.daemonId,
                 resolveTarget: (uiProjectId, draftDaemonId) =>
                     this.#resolveNewChatDraftTarget(uiProjectId, draftDaemonId),
                 onSynced: (daemonId, draft) => {
@@ -1873,21 +1866,41 @@ export class RootStore {
         );
     }
 
-    /** Which daemon owns a project/chat/workspace place (`local`, `remote:<id>`, `enrolled:<conn>:<mach>`). */
+    /** The device that has it; of several, the one of the open place. */
+    #ownerIn(index: OwnerIndex, id: string | null | undefined): string | undefined {
+        const owners = index.of(id);
+        if (owners.length < 2) return owners[0];
+        const open = this.activePlaceBinding()?.daemonId;
+        return open && owners.includes(open) ? open : owners[0];
+    }
+
+    /** The device that has a project of this ID. Of several, the one whose place is open wins, then this computer. */
+    #projectOwner(projectId: ProjectId): DaemonSession | EnrolledDaemonSession | undefined {
+        const owners = this.#sessions().filter(
+            session => session.projects.some(({ id }) => id === projectId) || session.states.has(projectId)
+        );
+        if (owners.length < 2) return owners[0];
+        const open = [this.activePlaceBinding(), this.activePlaceBinding(this.uiProjectIdFor(projectId))].find(
+            binding => binding?.project.id === projectId
+        );
+        return owners.find(({ daemonId }) => daemonId === open?.daemonId) ?? owners[0];
+    }
+
+    /** Which daemon owns a project/chat/workspace place (`local`, `enrolled:<conn>:<mach>`), for a caller that has no device: one that has it names it. */
     resolveDaemonId(target?: PlaceTransportTarget): string {
         if (target?.daemonId) return target.daemonId;
         const owner =
-            (target?.chatId && this.#chatDaemons.get(target.chatId)) ||
-            (target?.runId && this.#runDaemons.get(target.runId)) ||
-            (target?.workspaceId && this.#workspaceDaemons.get(target.workspaceId));
+            this.#ownerIn(this.#chatDaemons, target?.chatId) ??
+            this.#ownerIn(this.#runDaemons, target?.runId) ??
+            this.#ownerIn(this.#workspaceDaemons, target?.workspaceId);
         if (owner) return owner;
         const projectId =
             target?.projectId ??
             (target?.chatId || target?.runId || target?.workspaceId ? undefined : this.selectedProjectId);
         if (projectId) {
             if (this.#pendingSelection?.projectId === projectId) return this.#pendingSelection.daemonId;
-            const projectDaemon = this.#projectDaemons.get(projectId);
-            if (projectDaemon) return projectDaemon;
+            const projectOwner = this.#projectOwner(projectId);
+            if (projectOwner) return projectOwner.daemonId;
             const state = this.projectState(projectId);
             const isBackendOnly = projectId.startsWith('[') || state?.backendOnly === true;
             if (
@@ -1910,12 +1923,12 @@ export class RootStore {
 
     /** Records which daemon owns a newly created chat synchronously before SSE `chat.upserted` arrives. */
     rememberChatDaemon(chatId: ChatId, daemonId: string): void {
-        if (chatId && daemonId) this.#chatDaemons.set(chatId, daemonId);
+        if (chatId && daemonId) this.#chatDaemons.prefer(chatId, daemonId);
     }
 
     /** Records which daemon owns an opened/created worktree synchronously. */
     rememberWorkspaceDaemon(workspaceId: WorkspaceId, daemonId: string): void {
-        if (workspaceId && daemonId) this.#workspaceDaemons.set(workspaceId, daemonId);
+        if (workspaceId && daemonId) this.#workspaceDaemons.prefer(workspaceId, daemonId);
     }
 
     /** Returns the bound daemon `Transport` for the target place (never falls back to local for non-local/offline/revoked daemons). */
@@ -1935,40 +1948,12 @@ export class RootStore {
 
     /** Metadata of a project by ID across the primary daemon and enrolled peers (even before its state loads). */
     projectById(projectId: ProjectId): Project | undefined {
-        const local = this.projects.find(candidate => candidate.id === projectId);
-        if (local) return local;
+        const owner = this.#projectOwner(projectId);
+        const owned =
+            owner?.projects.find(candidate => candidate.id === projectId) ?? owner?.states.get(projectId)?.project;
+        if (owned) return owned;
         const sharedChoice = this.allSharedSpaces.find(choice => keyOf(choice) === projectId);
-        if (sharedChoice) return this.sharedProject(sharedChoice);
-        const loaded = this.projectState(projectId)?.project;
-        if (loaded) return loaded;
-        for (const peer of this.enrolled.values()) {
-            const remote = peer.projects.find(candidate => candidate.id === projectId);
-            if (remote) return remote;
-        }
-        return undefined;
-    }
-
-    /** Resolves one daemon project for settings and actions that start from a project rather than an open place. */
-    workspaceBindingFor(projectId: ProjectId): WorkspaceBinding {
-        const uiProjectId = this.uiProjectIdFor(projectId);
-        const bindings = this.projectBindings(uiProjectId);
-        const exact = bindings.find(candidate => candidate.project.id === projectId);
-        const binding =
-            exact ??
-            (uiProjectId === projectId
-                ? (bindings.find(
-                      candidate => candidate.status === 'connected' && candidate.state?.status === 'ready'
-                  ) ??
-                  bindings.find(candidate => candidate.status === 'connected') ??
-                  bindings[0])
-                : undefined);
-        return workspaceBinding(
-            this,
-            uiProjectId,
-            binding,
-            binding?.daemonId ?? this.resolveDaemonId({ projectId }),
-            binding?.project.id ?? projectId
-        );
+        return sharedChoice ? this.sharedProject(sharedChoice) : this.projectState(projectId)?.project;
     }
 
     /** The registered session behind a raw, gated, or unavailable daemon transport. */
@@ -2151,7 +2136,6 @@ export class RootStore {
         return {
             daemonId: resolved.daemonId,
             projectId: resolved.nativeProjectId,
-            isLocal: resolved.isLocal,
             transport: resolved.transport,
         };
     }
@@ -2159,13 +2143,11 @@ export class RootStore {
     #onProjectSnapshot(daemonId: string, snapshot: ProjectSnapshot): void {
         if (this.disposed || (this.remoteDevicesPaused && !this.#isLocalDaemon(daemonId))) return;
         const projectId = snapshot.project.id;
-        this.#projectDaemons.set(projectId, daemonId);
         for (const chat of snapshot.chats) {
-            this.#chatDaemons.set(chat.id, daemonId);
-            if (chat.workspace?.id) this.#workspaceDaemons.set(chat.workspace.id, daemonId);
+            this.#chatDaemons.add(chat.id, daemonId);
+            if (chat.workspace?.id) this.#workspaceDaemons.add(chat.workspace.id, daemonId);
         }
-        for (const run of snapshot.runs) this.#runDaemons.set(run.id, daemonId);
-        const isLocal = this.#isLocalDaemon(daemonId);
+        for (const run of snapshot.runs) this.#runDaemons.add(run.id, daemonId);
         if (snapshot.composerDrafts !== undefined || snapshot.newChatDrafts !== undefined) {
             this.#draftSyncProjects.add(`${daemonId}\0${projectId}`);
         }
@@ -2174,12 +2156,7 @@ export class RootStore {
             composerDraftSync.reconcileProjectSnapshot(daemonId, projectId, snapshot.composerDrafts, chatIds);
         }
         if (snapshot.newChatDrafts !== undefined) {
-            this.projectUi(projectId).reconcileRemoteNewChatDrafts(
-                daemonId,
-                projectId,
-                isLocal,
-                snapshot.newChatDrafts
-            );
+            this.projectUi(projectId).reconcileRemoteNewChatDrafts(daemonId, projectId, snapshot.newChatDrafts);
         }
         this.#reconcileProjectUiOrder(daemonId, snapshot);
     }
@@ -2982,15 +2959,17 @@ export class RootStore {
             const daemonId = ui.checkout?.daemonId ?? ui.draftDaemonId;
             return daemonId ? bindings.find(binding => binding.daemonId === daemonId) : preferredReady();
         }
+        const bindingOf = (owners: readonly string[]) =>
+            owners.flatMap(owner => bindings.find(binding => binding.daemonId === owner) ?? [])[0];
         if (ui.runId !== null) {
-            const knownRunDaemon = this.#runDaemons.get(ui.runId);
-            if (knownRunDaemon) return bindings.find(binding => binding.daemonId === knownRunDaemon);
+            const known = this.#runDaemons.of(ui.runId);
+            if (known.length > 0) return bindingOf(known);
             const owner = bindings.find(binding => binding.state?.runs.has(ui.runId!));
             if (owner) return owner;
         }
         if (ui.chatId !== null) {
-            const knownChatDaemon = this.#chatDaemons.get(ui.chatId);
-            if (knownChatDaemon) return bindings.find(binding => binding.daemonId === knownChatDaemon);
+            const known = this.#chatDaemons.of(ui.chatId);
+            if (known.length > 0) return bindingOf(known);
             const owner = bindings.find(binding => binding.state?.chats.has(ui.chatId!));
             if (owner) return owner;
         }
@@ -3204,7 +3183,6 @@ export class RootStore {
             () => !this.disposed && this.daemons.sessions.get(daemonId) === session
         );
         if (!snapshot) return;
-        this.#indexSessionProjects(session);
         if (session === this.primarySession) await this.#backends?.refreshWorker();
         await this.refreshSharedSpaces();
     }
@@ -3346,7 +3324,7 @@ export class RootStore {
             if (peerSource && peerSource !== state.source && peerSource.loaded) void peerSource.poll();
         }
 
-        const resolvedDaemon = daemonId ?? this.#projectDaemons.get(projectId) ?? this.daemons.primaryId;
+        const resolvedDaemon = daemonId ?? this.#projectOwner(projectId)?.daemonId ?? this.daemons.primaryId;
         const apply = () => {
             if (this.projectState(projectId) !== state) return;
             runInAction(() => {
@@ -3380,6 +3358,12 @@ export class RootStore {
             return;
         }
         await this.primarySession.refreshAgents(() => !this.disposed);
+    }
+
+    /** The Space of an account that the project of this device is. */
+    spaceLinkFor(transport: Transport, projectId: ProjectId): WorkerBackendLink | undefined {
+        const session = this.sessionForTransport(transport);
+        return session && this.#linkOfSession(session, projectId);
     }
 
     #linkOfSession(session: DaemonSession, projectId: ProjectId): WorkerBackendLink | undefined {
@@ -3437,7 +3421,7 @@ export class RootStore {
 
         return watchPersonalSpace(backends, () => this.projects.find(project => project.personal), {
             onLinked: project => {
-                void this.syncProjectFolders(project);
+                void this.syncProjectFolders(this.transport, project);
                 this.scheduleSharedRefresh();
             },
             onFailure: error =>
@@ -3495,6 +3479,7 @@ export class RootStore {
                     if (!session || state.backendOnly) return;
                     this.#syncSessionSource(session, state);
                     if (!state.backendOnly) {
+                        const syncKey = `${session.daemonId}\0${state.id}`;
                         const link = this.#linkOfSession(session, state.id);
                         const signature = link
                             ? `${link.backendId}:${link.spaceId}:${state.project.folders.map(f => `${f.id}:${f.path}`).join('|')}`
@@ -3502,20 +3487,20 @@ export class RootStore {
                         if (
                             signature &&
                             this.#folderPublishingReady &&
-                            this.#syncedSpaceFolders.get(state.id) !== signature
+                            this.#syncedSpaceFolders.get(syncKey) !== signature
                         ) {
-                            this.#syncedSpaceFolders.set(state.id, signature);
+                            this.#syncedSpaceFolders.set(syncKey, signature);
                             if (
                                 !link ||
                                 !this.#attachingSpaceFolders.has(JSON.stringify([link.backendId, link.spaceId]))
                             ) {
-                                void this.syncProjectFolders(state.project);
+                                void this.syncProjectFolders(session.gatedTransport, state.project);
                             }
                         } else if (!signature) {
-                            this.#syncedSpaceFolders.delete(state.id);
+                            this.#syncedSpaceFolders.delete(syncKey);
                         }
                         if (link && !state.project.personal) {
-                            void this.#syncLinkedSpaceIcon(backends, state.project, link);
+                            void this.#syncLinkedSpaceIcon(backends, session, state.project, link);
                         }
                     }
                 });
@@ -3561,7 +3546,7 @@ export class RootStore {
 
     /** Sends a command. A daemon that cannot be reached comes back as an `unavailable` result, like any refusal. A task command of a backend Space goes to the backend, never to the daemon. */
     async commandForProject(project: ProjectState, input: CommandInput): Promise<CommandResult> {
-        if (this.projectState(project.id) !== project)
+        if (!this.#allProjectStates().includes(project))
             return {
                 ok: false,
                 requestId: 'unsent',
@@ -3618,11 +3603,11 @@ export class RootStore {
         if (!data || typeof data !== 'object') return;
         if (input.type === 'chat.create') {
             const { chat } = data as { chat?: { id?: string; workspace?: { id?: string } } };
-            if (chat?.id) this.#chatDaemons.set(chat.id, daemonId);
-            if (chat?.workspace?.id) this.#workspaceDaemons.set(chat.workspace.id, daemonId);
+            if (chat?.id) this.#chatDaemons.prefer(chat.id, daemonId);
+            if (chat?.workspace?.id) this.#workspaceDaemons.prefer(chat.workspace.id, daemonId);
         } else if (input.type === 'workspace.open' || input.type === 'workspace.create') {
             const { workspace } = data as { workspace?: { id?: string } };
-            if (workspace?.id) this.#workspaceDaemons.set(workspace.id, daemonId);
+            if (workspace?.id) this.#workspaceDaemons.prefer(workspace.id, daemonId);
         }
     }
 
@@ -3723,7 +3708,6 @@ export class RootStore {
             if (!session.projects.some(candidate => candidate.id === project.id)) {
                 session.projects = sortProjects([...session.projects, project]);
             }
-            this.#projectDaemons.set(project.id, session.daemonId);
         });
         // Keep a confirmed link even when an older daemon omits links from its snapshot.
         if (backend)
@@ -3734,7 +3718,6 @@ export class RootStore {
                 ];
             });
         const refreshed = session.projects.find(candidate => candidate.id === project.id) ?? project;
-        this.#indexSessionProjects(session);
         await this.#ensureSessionProjectLoaded(session, refreshed).catch(() => undefined);
         if (this.#backends) await this.refreshSharedSpaces(true);
         if (select) {
@@ -3745,7 +3728,7 @@ export class RootStore {
             }
         }
         if (backend || session.spaceLinks.some(link => link.projectId === project.id)) {
-            await this.syncProjectFolders(refreshed);
+            await this.syncProjectFolders(session.gatedTransport, refreshed);
         }
         return { ...result, data: { project: refreshed, existing: existing === true } };
     }
@@ -3764,17 +3747,14 @@ export class RootStore {
 
     /** Reconciles the device Space's folder names and portable `origin` git URLs with its linked backend. */
     async syncProjectFolders(
+        transport: Transport,
         target: ProjectId | Pick<Project, 'id' | 'folders' | 'personal'>
     ): Promise<void> {
         if (!this.#backends || this.disposed) return;
-        const projectId = typeof target === 'string' ? target : target.id;
-        const binding = this.workspaceBindingFor(projectId);
-        const session = this.sessionForTransport(binding.transport);
-        if (!session || binding.status !== 'connected') return;
+        const session = this.sessionForTransport(transport);
+        if (!session || this.daemons.entryOf(session.daemonId)?.status !== 'connected') return;
         const project =
-            typeof target === 'string'
-                ? session.projects.find(candidate => candidate.id === binding.nativeProjectId)
-                : target;
+            typeof target === 'string' ? session.projects.find(candidate => candidate.id === target) : target;
         if (!project) return;
         const linkOf = (id: ProjectId) => this.#linkOfSession(session, id);
         const isAttaching = () => {
@@ -3782,7 +3762,7 @@ export class RootStore {
             return link && this.#attachingSpaceFolders.has(JSON.stringify([link.backendId, link.spaceId]));
         };
         if (isAttaching()) return;
-        const infos = await binding.transport.getProjectsInfo?.(project.id).catch(() => undefined);
+        const infos = await transport.getProjectsInfo?.(project.id).catch(() => undefined);
         if (this.disposed || isAttaching()) return;
         const info = infos?.find(candidate => candidate.projectId === project.id) ?? infos?.[0];
         const folderRemoteUrls = new Map(
@@ -3790,7 +3770,7 @@ export class RootStore {
         );
         await syncLocalSpaceFolders({
             backends: this.#backends,
-            transport: binding.transport,
+            transport,
             linkOf,
             project,
             folderRemoteUrls,
@@ -3802,7 +3782,12 @@ export class RootStore {
         });
     }
 
-    async #syncLinkedSpaceIcon(backends: Backends, project: Project, link: WorkerBackendLink): Promise<void> {
+    async #syncLinkedSpaceIcon(
+        backends: Backends,
+        session: DaemonSession,
+        project: Project,
+        link: WorkerBackendLink
+    ): Promise<void> {
         if (this.cloudOnly || project.personal || project.settings?.icon === NO_PROJECT_ICON) return;
         const conn = backends.connectionOfBackend(link.backendId);
         if (!conn || !isConnected(conn)) return;
@@ -3819,13 +3804,11 @@ export class RootStore {
             if (project.settings?.icon) {
                 binary = dataUrlToBinary(project.settings.icon);
             } else {
-                const blob = await this.transportFor({ projectId: project.id })
-                    .getProjectIcon(project.id)
-                    .catch(() => undefined);
+                const blob = await session.gatedTransport.getProjectIcon(project.id).catch(() => undefined);
                 if (blob) binary = await blobToBinary(blob);
             }
             if (!binary || this.disposed) return;
-            const currentLink = backends.linkOf(project.id);
+            const currentLink = this.#linkOfSession(session, project.id);
             const currentConn = backends.connectionOfBackend(link.backendId);
             if (
                 currentLink?.backendId !== link.backendId ||
@@ -4282,10 +4265,6 @@ export class RootStore {
         return shared ? keyOf(shared) : undefined;
     }
 
-    #indexSessionProjects(session: DaemonSession | EnrolledDaemonSession): void {
-        for (const project of session.projects) this.#projectDaemons.set(project.id, session.daemonId);
-    }
-
     async #ensureSessionProjectLoaded(
         peer: DaemonSession | EnrolledDaemonSession,
         project: Project
@@ -4297,35 +4276,30 @@ export class RootStore {
     }
 
     #clearProjectIndexes(projectId: ProjectId, daemonId: string, state?: ProjectState): void {
-        if (this.#projectDaemons.get(projectId) === daemonId) this.#projectDaemons.delete(projectId);
         for (const chat of this.activity.chats.values()) {
-            if (chat.projectId === projectId && this.#chatDaemons.get(chat.id) === daemonId)
-                this.#chatDaemons.delete(chat.id);
+            if (chat.projectId === projectId) this.#chatDaemons.delete(chat.id, daemonId);
         }
         for (const run of this.activity.runs.values()) {
-            if (run.projectId === projectId && this.#runDaemons.get(run.id) === daemonId)
-                this.#runDaemons.delete(run.id);
+            if (run.projectId === projectId) this.#runDaemons.delete(run.id, daemonId);
         }
         if (!state) return;
         for (const chat of state.chats.values()) {
-            if (this.#chatDaemons.get(chat.id) === daemonId) this.#chatDaemons.delete(chat.id);
-            if (chat.workspace?.id && this.#workspaceDaemons.get(chat.workspace.id) === daemonId) {
-                this.#workspaceDaemons.delete(chat.workspace.id);
-            }
+            this.#chatDaemons.delete(chat.id, daemonId);
+            if (chat.workspace?.id) this.#workspaceDaemons.delete(chat.workspace.id, daemonId);
         }
         for (const runId of state.runs.keys()) {
-            if (this.#runDaemons.get(runId) === daemonId) this.#runDaemons.delete(runId);
+            this.#runDaemons.delete(runId, daemonId);
         }
     }
 
     #indexSessionState(peer: DaemonSession | EnrolledDaemonSession, state: ProjectState): void {
         if (this.daemons.sessions.get(peer.daemonId) !== peer) return;
         for (const chat of state.chats.values()) {
-            this.#chatDaemons.set(chat.id, peer.daemonId);
-            if (chat.workspace?.id) this.#workspaceDaemons.set(chat.workspace.id, peer.daemonId);
+            this.#chatDaemons.add(chat.id, peer.daemonId);
+            if (chat.workspace?.id) this.#workspaceDaemons.add(chat.workspace.id, peer.daemonId);
         }
         for (const runId of state.runs.keys()) {
-            this.#runDaemons.set(runId, peer.daemonId);
+            this.#runDaemons.add(runId, peer.daemonId);
         }
     }
 
@@ -4365,23 +4339,22 @@ export class RootStore {
                         ? session.projects.map(project => (project.id === data.project.id ? data.project : project))
                         : [...session.projects, data.project]
                 );
-                this.#indexSessionProjects(session);
                 if (!peer && !known && !this.selectedProjectId) this.selectProject(data.project.id);
             } else if (data.type === 'stream.truncated') {
                 for (const runId of data.removedRunIds) {
-                    if (this.#runDaemons.get(runId) === session.daemonId) this.#runDaemons.delete(runId);
+                    this.#runDaemons.delete(runId, session.daemonId);
                 }
             } else if (data.type === 'chat.deleted') {
-                composerDraftSync.forgetChat(data.chatId);
-                this.#chatDaemons.delete(data.chatId);
-                for (const runId of data.runIds) this.#runDaemons.delete(runId);
+                this.#chatDaemons.delete(data.chatId, session.daemonId);
+                for (const runId of data.runIds) this.#runDaemons.delete(runId, session.daemonId);
+                if (this.#chatDaemons.of(data.chatId).length === 0) composerDraftSync.forgetChat(data.chatId);
             } else if (data.type === 'composerDraft.upserted') {
                 this.#draftSyncProjects.add(`${session.daemonId}\0${event.projectId}`);
                 composerDraftSync.applyRemoteDraft(data.draft, session.daemonId);
             } else if (data.type === 'composerDraft.deleted') {
                 composerDraftSync.applyRemoteDelete(data.key, session.daemonId, event.projectId);
             } else if (data.type === 'newChatDraft.upserted') {
-                const stampedDaemonId = this.#isLocalDaemon(session.daemonId) ? undefined : session.daemonId;
+                const stampedDaemonId = session.daemonId;
                 this.#draftSyncProjects.add(`${session.daemonId}\0${event.projectId}`);
                 this.projectUi(event.projectId).applyRemoteNewChatDraft(data.draft, stampedDaemonId, session.daemonId);
             } else if (data.type === 'newChatDraft.deleted') {
@@ -4393,10 +4366,10 @@ export class RootStore {
             } else if (data.type === 'projectOrder.upserted') {
                 this.#applyRemoteProjectUiOrder(session.daemonId, event.projectId, data.uiOrder);
             } else if (data.type === 'chat.upserted') {
-                this.#chatDaemons.set(data.chat.id, session.daemonId);
-                if (data.chat.workspace?.id) this.#workspaceDaemons.set(data.chat.workspace.id, session.daemonId);
+                this.#chatDaemons.add(data.chat.id, session.daemonId);
+                if (data.chat.workspace?.id) this.#workspaceDaemons.add(data.chat.workspace.id, session.daemonId);
             } else if (data.type === 'run.upserted') {
-                this.#runDaemons.set(data.run.id, session.daemonId);
+                this.#runDaemons.add(data.run.id, session.daemonId);
             } else if (data.type === 'notice') {
                 if (event.cursor > session.cursor) {
                     this.#notify?.({
@@ -4462,13 +4435,6 @@ export class RootStore {
                             this.#dropSessionProject(session, id);
                         }
                     }
-                    for (const project of session.projects) {
-                        if (
-                            !snapshot.projects.some(candidate => candidate.id === project.id) &&
-                            this.#projectDaemons.get(project.id) === session.daemonId
-                        )
-                            this.#projectDaemons.delete(project.id);
-                    }
                 },
                 publish: snapshot => {
                     clearTimeout(session.offlineStaleTimer);
@@ -4476,9 +4442,8 @@ export class RootStore {
                     homeFolder.setFor(session.transport, snapshot.home);
                     homeFolder.setFor(session.gatedTransport, snapshot.home);
                     void gitAutoSyncOf(session.gatedTransport).read();
-                    this.#indexSessionProjects(session);
-                    for (const chat of snapshot.activity?.chats ?? []) this.#chatDaemons.set(chat.id, session.daemonId);
-                    for (const run of snapshot.activity?.runs ?? []) this.#runDaemons.set(run.id, session.daemonId);
+                    for (const chat of snapshot.activity?.chats ?? []) this.#chatDaemons.add(chat.id, session.daemonId);
+                    for (const run of snapshot.activity?.runs ?? []) this.#runDaemons.add(run.id, session.daemonId);
                     for (const state of session.states.values()) this.#indexSessionState(session, state);
                     if (primary) {
                         homeFolder.set(snapshot.home);
@@ -4493,7 +4458,6 @@ export class RootStore {
                             session.projects,
                             snapshot.cursor
                         );
-                        this.#indexSessionProjects(peer!);
                         for (const state of session.states.values()) {
                             this.#syncSessionSource(session, state);
                             this.#indexSessionState(peer!, state);
@@ -4665,8 +4629,8 @@ export class RootStore {
             const target =
                 ui.checkout?.daemonId ??
                 ui.draftDaemonId ??
-                (ui.chatId ? this.#chatDaemons.get(ui.chatId) : undefined) ??
-                (ui.runId ? this.#runDaemons.get(ui.runId) : undefined);
+                this.#ownerIn(this.#chatDaemons, ui.chatId) ??
+                this.#ownerIn(this.#runDaemons, ui.runId);
             if (target && !this.#isLocalDaemon(target)) ui.openChat(null);
         } else if (selected) {
             this.clearPendingSelection();
@@ -4690,11 +4654,10 @@ export class RootStore {
         peer.transport.close?.();
         this.activity.dropPeer(peer.daemonId);
         for (const state of peer.states.values()) {
-            this.#clearProjectIndexes(state.id, peer.daemonId, state);
             state.source?.dispose();
         }
+        for (const index of [this.#chatDaemons, this.#runDaemons, this.#workspaceDaemons]) index.drop(peer.daemonId);
         for (const project of peer.projects) {
-            if (this.#projectDaemons.get(project.id) === peer.daemonId) this.#projectDaemons.delete(project.id);
             this.#uiOrderSync.delete(`${peer.daemonId}\0${project.id}`);
         }
     }
@@ -4971,6 +4934,8 @@ export class RootStore {
         this.#uiOrderSync.delete(`${session.daemonId}\0${projectId}`);
         session.states.delete(projectId);
         session.projects = session.projects.filter(project => project.id !== projectId);
+        // Another device may have a project of the same ID, whose place stays as it is.
+        if (this.#projectOwner(projectId)) return;
         this.ui.forgetProject(projectId);
         if (this.selectedProjectId !== projectId) return;
         this.selectedProjectId = null;
