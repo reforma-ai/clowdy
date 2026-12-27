@@ -49,6 +49,26 @@ afterEach(() => {
 });
 
 describe('RootStore', () => {
+    it('settles the default chat stream without waiting for a view to select the chat', async () => {
+        const data = createFixtureData();
+        data.chats = data.chats
+            .filter(chat => chat.projectId === FIXTURE_PROJECT_ID && chat.orchestratorRunId)
+            .slice(0, 1);
+        const transport = new FixtureTransport({ data });
+        const items = vi.spyOn(transport, 'getItems');
+        const root = new RootStore(transport, { storage: memoryStorage() });
+        try {
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await settle();
+            expect(root.projectUi(FIXTURE_PROJECT_ID).chatId).toBeNull();
+            expect(items).toHaveBeenCalled();
+            expect(root.openChatSettled(FIXTURE_PROJECT_ID)).toBe(true);
+        } finally {
+            root.dispose();
+        }
+    });
+
     it('loads, switches local Spaces and sends while a device never answers', async () => {
         let release!: () => void;
         const gate = new Promise<void>(resolve => {
@@ -1525,6 +1545,7 @@ describe('RootStore resync', () => {
     it('loads a deferred linked Space board immediately when the Tasks side panel tab opens', async () => {
         const base = new FixtureTransport();
         const transport = overrideTransport(base, {
+            getItems: () => new Promise(() => undefined),
             getBackendWorker: async () => ({
                 memberships: [],
                 links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_active' }],
@@ -1983,6 +2004,10 @@ describe('RootStore resync', () => {
                 'local',
                 'enrolled:cloud:machine_other',
                 'enrolled:cloud:machine_cloud',
+            ]);
+            expect(root.availableCreateMachines({ backendId: 'backend_home' }).map(device => device.daemonId)).toEqual([
+                'local',
+                'enrolled:home:machine_ssh',
             ]);
             expect(
                 root.availableCreateMachines({ preferredDaemonId: 'enrolled:home:machine_ssh' }).map(m => m.daemonId)

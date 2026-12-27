@@ -1650,6 +1650,16 @@ export class RootStore {
                 { fireImmediately: true }
             )
         );
+        // The model starts the selected conversation before secondary reads, including when no ChatView is mounted yet.
+        this.#disposeCallbacks.add(
+            reaction(
+                () => (this.selectedProjectId ? this.#openChatStreamTarget(this.selectedProjectId) : undefined),
+                target => {
+                    if (target) void target.streams.of(target.runId).load();
+                },
+                { fireImmediately: true, equals: (a, b) => a?.streams === b?.streams && a?.runId === b?.runId }
+            )
+        );
         // Hydrate the active Space's deferred backend task board (and active peer place's source when hosting chats) once Tasks is open or the open chat stream settles.
         this.#disposeCallbacks.add(
             reaction(
@@ -1746,6 +1756,7 @@ export class RootStore {
     /** True while the active collaboration backend is still loading its machine directory or connecting Space devices. */
     isSpaceDevicesLoading(uiProjectId: ProjectId): boolean {
         if (!this.#backends) return false;
+        if (!this.#hasEnrolledFactory && !(typeof window !== 'undefined' && window.desktop?.backends)) return false;
         if (this.pendingRemoteSelection?.status === 'connecting') return true;
         if (!this.#backends.loaded) return true;
         const space = this.spaceForUiProject(uiProjectId);
@@ -1782,12 +1793,26 @@ export class RootStore {
                 this.pendingRemoteSelection.status === 'connecting'
             )
                 return false;
-            if (this.spaceMachineChoices(projectId).some(choice => choice.online || choice.status === 'connecting'))
+            if (
+                this.spaceMachineChoices(projectId).some(
+                    choice => choice.linked && (choice.online || choice.status === 'connecting')
+                )
+            )
                 return false;
             return state.status === 'ready';
         }
         const activeProject = binding ? binding.state : state;
         if (!activeProject || activeProject.status !== 'ready') return false;
+        const target = this.#openChatStreamTarget(projectId);
+        if (!target) return true;
+        const stream = target.streams.peek(target.runId);
+        return stream?.status === 'ready' || stream?.status === 'failed';
+    }
+
+    #openChatStreamTarget(projectId: ProjectId) {
+        const binding = this.activePlaceBinding(projectId);
+        const activeProject = binding?.state ?? this.projectState(projectId);
+        if (!activeProject || activeProject.backendOnly || activeProject.status !== 'ready') return undefined;
         const ui = this.ui.forProject(projectId);
         const chats = visibleChats([...activeProject.chats.values()], ui.chatOrder);
         const { chat, run } = resolveSelection(
@@ -1800,19 +1825,18 @@ export class RootStore {
             !!ui.checkout
         );
         const streamRunId = run?.id ?? chat?.orchestratorRunId;
-        if (!streamRunId) return true;
+        if (!streamRunId) return undefined;
         const streams = this.streamsFor({
             projectId: activeProject.id,
             ...(chat && { chatId: chat.id }),
             ...(binding && { transport: binding.transport }),
         });
-        const stream = typeof streams.peek === 'function' ? streams.peek(streamRunId) : streams.of(streamRunId);
-        return stream?.status === 'ready' || stream?.status === 'failed';
+        return { streams, runId: streamRunId };
     }
 
     /**
      * True once secondary worktree, Git, and side-panel reads can run without competing with the active Space's
-     * chat list or open chat messages. On local desktop connections this is always ready as soon as the project is.
+     * chat list or open chat messages on any daemon.
      */
     get secondaryDataReady(): boolean {
         if (!this.projectScreenReady || !this.hasActivePlace || !this.selectedProjectId) return false;
@@ -2739,7 +2763,7 @@ export class RootStore {
     }
 
     /** Online local and connected remote/SSH machines available when creating a Space or configuring a device. */
-    availableCreateMachines(options?: { ownerOnly?: boolean; preferredDaemonId?: string }): Array<{
+    availableCreateMachines(options?: { ownerOnly?: boolean; preferredDaemonId?: string; backendId?: string }): Array<{
         daemonId: string;
         name: string;
         isLocal: boolean;
@@ -2761,6 +2785,7 @@ export class RootStore {
         if (!this.#backends || this.remoteDevicesPaused) return localChoices;
         const byKey = new Map<string, CreateMachineChoice>();
         for (const conn of this.#remoteConnections()) {
+            if (options?.backendId && conn.backendId !== options.backendId) continue;
             const ownId = this.#backends.worker.memberships.find(m => m.backendId === conn.backendId)?.machineId;
             const machines = this.#backends.directories.get(conn.id)?.machines ?? [];
             for (const machine of machines) {
@@ -2919,7 +2944,12 @@ export class RootStore {
         const usable = (choice: DaemonMachineChoice) => choice.online && choice.status !== 'revoked';
         const choice = preferredDaemonId
             ? choices.find(candidate => candidate.daemonId === preferredDaemonId && usable(candidate))
-            : (choices.find(candidate => usable(candidate) && candidate.binding?.state) ?? choices.find(usable));
+            : (choices.find(candidate => usable(candidate) && candidate.binding?.state) ??
+              choices.find(
+                  candidate =>
+                      usable(candidate) && (candidate.linked || Boolean(candidate.connectionId && candidate.machineId))
+              ) ??
+              choices.find(usable));
         if (!choice) return undefined;
         if (choice.isLocal || (choice.binding?.state && !folderIds?.length)) return choice.binding;
         if (!choice.connectionId || !choice.machineId || !choice.spaceId) return undefined;
@@ -3104,11 +3134,12 @@ export class RootStore {
         space: Pick<WorkerSpaceFolderAttachRequest, 'backendId' | 'spaceId'>,
         daemonId: string
     ): Project | undefined {
-        const local = daemonId === this.daemons.primaryId;
-        const peer = local ? undefined : this.enrolled.get(daemonId);
-        const links = local ? this.#backends?.worker.links : peer?.spaceLinks;
-        const link = links?.find(item => item.backendId === space.backendId && item.spaceId === space.spaceId);
-        return link && (local ? this.projects : peer?.projects)?.find(project => project.id === link.projectId);
+        const session = this.daemons.sessions.get(daemonId);
+        if (!session) return undefined;
+        return session.projects.find(project => {
+            const link = this.#linkOfSession(session, project.id);
+            return link?.backendId === space.backendId && link.spaceId === space.spaceId;
+        });
     }
 
     /** An attachment consumes cloud identities; its local projection must not be published as a new catalog. */
@@ -3169,7 +3200,11 @@ export class RootStore {
     async refreshAttachedSpace(daemonId = this.daemons.primaryId): Promise<void> {
         const session = this.daemons.sessions.get(daemonId);
         if (!session || this.daemons.entryOf(daemonId)?.status !== 'connected') return;
-        await this.#reloadSession(session, true);
+        const snapshot = await session.refreshProjects(
+            () => !this.disposed && this.daemons.sessions.get(daemonId) === session
+        );
+        if (!snapshot) return;
+        this.#indexSessionProjects(session);
         if (session === this.primarySession) await this.#backends?.refreshWorker();
         await this.refreshSharedSpaces();
     }
@@ -3413,6 +3448,21 @@ export class RootStore {
         });
     }
 
+    get #folderPublishingReady(): boolean {
+        if (!this.secondaryDataReady) return false;
+        const ui = this.selectedProjectUi;
+        const state = this.activePlaceBinding()?.state ?? this.selectedProject;
+        return !(
+            ui &&
+            !ui.draft &&
+            !ui.checkout &&
+            ui.chatId === null &&
+            ui.runId === null &&
+            state &&
+            visibleChats([...state.chats.values()], ui.chatOrder).length > 0
+        );
+    }
+
     /** Follows the links of the projects to backend Spaces: they arrive after the window starts, and change when the person links or unlinks a Space. */
     watchLinks(): () => void {
         const backends = this.#backends;
@@ -3423,6 +3473,7 @@ export class RootStore {
 
         return reaction(
             () => [
+                this.#folderPublishingReady,
                 this.#sessions().map(session => [
                     session.daemonId,
                     session.spaceLinks.map(link => [link.projectId, link.backendId, link.spaceId]),
@@ -3448,7 +3499,11 @@ export class RootStore {
                         const signature = link
                             ? `${link.backendId}:${link.spaceId}:${state.project.folders.map(f => `${f.id}:${f.path}`).join('|')}`
                             : undefined;
-                        if (signature && this.#syncedSpaceFolders.get(state.id) !== signature) {
+                        if (
+                            signature &&
+                            this.#folderPublishingReady &&
+                            this.#syncedSpaceFolders.get(state.id) !== signature
+                        ) {
                             this.#syncedSpaceFolders.set(state.id, signature);
                             if (
                                 !link ||
@@ -3744,7 +3799,7 @@ export class RootStore {
             removedFolderNames: options?.removedFolderNames,
             refreshSource: () => {
                 const source = session.states.get(project.id)?.source;
-                if (source?.loaded) void source.refresh({ force: true });
+                if (source?.loaded) void source.poll();
             },
         });
     }

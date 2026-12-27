@@ -37,7 +37,11 @@ function transport() {
 const storeOf = (daemon: ReturnType<typeof transport>) => {
     const session = { github: {} };
 
-    return { transport: daemon, sessionForTransport: () => session } as unknown as RootStore;
+    return {
+        transport: daemon,
+        sessionForTransport: () => session,
+        githubFor: () => session.github,
+    } as unknown as RootStore;
 };
 
 let container: HTMLDivElement;

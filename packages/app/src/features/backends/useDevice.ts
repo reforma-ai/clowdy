@@ -34,7 +34,7 @@ export function deviceChoices(
     // The web version has no computer of its own.
     if (chosenId === root.daemons.primaryId && root.cloudOnly) chosenId = undefined;
     const available = root
-        .availableCreateMachines({ ownerOnly: true, ...(chosenId && { preferredDaemonId: chosenId }) })
+        .availableCreateMachines({ ownerOnly: true, backendId, ...(chosenId && { preferredDaemonId: chosenId }) })
         .filter(device => device.isLocal || !backendId || device.backendId === backendId);
     const devices: DeviceChoice[] = available.map(({ daemonId, name, connectionId }) => ({
         daemonId,

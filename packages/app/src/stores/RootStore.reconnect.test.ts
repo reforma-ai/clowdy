@@ -255,6 +255,11 @@ describe('RootStore device recovery', () => {
             'GET /v1/organizations': ok([{ id: 'team_1', name: 'Personal', shortId: 'personal', personal: true }]),
             'GET /v1/invitations/mine': ok([]),
             'GET /v1/spaces/spc_1/folders': () => ok([...publishedFolders]),
+            'POST /v1/machines/mach_remote/spaces/spc_1/ensure': ok({
+                spaceId: 'spc_1',
+                projectId: FIXTURE_PROJECT_ID,
+                folders: [],
+            }),
             'POST /v1/spaces/spc_1/folders': request => {
                 const body = request.body as { name: string; gitUrl?: string };
                 const folder = {
@@ -348,6 +353,55 @@ describe('RootStore device recovery', () => {
         };
     }
 
+    it('defaults to a provisionable device instead of an unlinked computer without a binding', async () => {
+        const { root, peer } = await setup({ desktop: true });
+        try {
+            const id = keyOf(root.allSharedSpaces[0]!);
+            peer.states.clear();
+            expect((await root.ensureSpaceMachine(id))?.daemonId).toBe(peer.daemonId);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('refreshes attached folders without restarting the feed or loaded chat streams', async () => {
+        const { root, peer, remoteBase, feeds } = await setup();
+        try {
+            const run = [...peer.states.get(FIXTURE_PROJECT_ID)!.runs.values()][0]!;
+            const stream = peer.streams.of(run.id);
+            await stream.load();
+            const rows = stream.items;
+            const requests = vi.spyOn(remoteBase, 'getItems');
+            const subscriptions = feeds.length;
+            await root.refreshAttachedSpace(peer.daemonId);
+            expect(feeds.length).toBe(subscriptions);
+            expect(requests).not.toHaveBeenCalled();
+            expect(stream.items).toEqual(rows);
+            expect(stream.items.every((row, index) => row === rows[index])).toBe(true);
+            expect(stream.status).toBe('ready');
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('does not wait for an unlinked device before folder placement can start', async () => {
+        const { root, peer, emit } = await setup({ desktop: true });
+        try {
+            const id = keyOf(root.allSharedSpaces[0]!);
+            emit({
+                cursor: peer.cursor + 1,
+                at: Date.now(),
+                projectId: FIXTURE_PROJECT_ID,
+                data: { type: 'project.spaceLink.changed', link: null },
+            });
+            root.selectProject(id, { instant: true });
+            expect(root.spaceMachineChoices(id).some(choice => choice.isLocal && !choice.linked)).toBe(true);
+            expect(root.openChatSettled(id)).toBe(true);
+        } finally {
+            root.dispose();
+        }
+    });
+
     it('applies permissions to every connected daemon even when this computer refuses the write', async () => {
         const { root, remoteBase } = await setup({ desktop: true });
         const original = root.transport.command.bind(root.transport);
@@ -398,7 +452,8 @@ describe('RootStore device recovery', () => {
     });
 
     it('publishes folders discovered in a connected device session during background reconciliation', async () => {
-        const { root, publishedFolders } = await setup();
+        const { root, peer, publishedFolders } = await setup();
+        root.projectUi(keyOf(root.allSharedSpaces[0]!)).openDraft([], null, null, null, peer.daemonId);
         const stop = root.watchLinks();
         try {
             await settle();

@@ -244,6 +244,27 @@ export class DaemonSession {
         this.autopilotProfilesRevision++;
     }
 
+    /** Refreshes the project catalog without restarting the feed or open streams. Recovery supplies its complete read. */
+    async refreshProjects(
+        active: () => boolean,
+        read: () => Promise<RootSnapshot | undefined> = () => this.gatedTransport.getRootSnapshot()
+    ): Promise<RootSnapshot | undefined> {
+        const revision = this.reloadRevision;
+        const snapshot = await read();
+        if (!snapshot || this.#disposed || revision !== this.reloadRevision || !active()) return undefined;
+        runInAction(() => {
+            this.home = snapshot.home;
+            this.projects = keepEqual(this.projects, sortProjects(snapshot.projects));
+            this.spaceLinksKnown = snapshot.spaceLinks !== undefined;
+            this.spaceLinks = keepEqual(this.spaceLinks, snapshot.spaceLinks ?? []);
+            for (const project of this.projects) {
+                const state = this.states.get(project.id);
+                if (state) state.project = project;
+            }
+        });
+        return snapshot;
+    }
+
     /** Initial load and recovery share cancellation, joining, snapshot reads and retry. */
     reload(
         callbacks: {
@@ -262,16 +283,14 @@ export class DaemonSession {
         this.reloadStartedAt = Date.now();
         const work = (async () => {
             try {
-                const snapshot = await this.resync(active, callbacks.beforeReload, state => !state.backendOnly);
+                const snapshot = await this.refreshProjects(active, () =>
+                    this.resync(active, callbacks.beforeReload, state => !state.backendOnly)
+                );
                 if (!snapshot || !active()) return undefined;
                 runInAction(() => {
                     this.phase = 'ready';
                     this.loadError = '';
                     this.offlineStale = false;
-                    this.home = snapshot.home;
-                    this.projects = keepEqual(this.projects, sortProjects(snapshot.projects));
-                    this.spaceLinksKnown = snapshot.spaceLinks !== undefined;
-                    this.spaceLinks = keepEqual(this.spaceLinks, snapshot.spaceLinks ?? []);
                     this.cursor = snapshot.cursor;
                     callbacks.publish(snapshot);
                     this.reloadFailing = false;
@@ -335,7 +354,7 @@ export class DaemonSession {
         ]);
         if (!isActive()) return undefined;
         if (loaded.includes(false)) throw new Error('A space did not reload');
-        this.setWorktreeStart(snapshot.worktreeStart ?? 'base', worktreeRevision);
+        this.setWorktreeStart(snapshot.worktreeStart ?? 'checkout', worktreeRevision);
         this.setAutopilotProfiles(snapshot.autopilotProfiles ?? {}, profilesRevision);
         return isActive() ? snapshot : undefined;
     }

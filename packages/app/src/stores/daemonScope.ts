@@ -47,7 +47,7 @@ export function daemonProjects(root: RootStore, transport: Transport) {
 
 /** The worktree default of this device, never another device's setting. */
 export function daemonWorktreeStart(root: RootStore, transport: Transport) {
-    return root.sessionForTransport(transport)?.worktreeStart ?? 'base';
+    return root.sessionForTransport(transport)?.worktreeStart ?? 'checkout';
 }
 
 /** The permissions profiles of the daemon that will run the chat. */
