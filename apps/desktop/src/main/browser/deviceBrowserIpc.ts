@@ -10,7 +10,7 @@ import { parseBrowserCommand } from './browserCommands';
 import type { BrowserCommand, DeviceBrowserTarget } from '../../shared/browser';
 import type { DeviceBrowsers } from './deviceBrowsers';
 
-/** What the panel may ask of a device's tabs. The agent, previews, files and the system browser stay with the local ones. */
+/** What the panel may ask of a device's tabs. Previews, files and the system browser stay with the local ones. */
 const COMMANDS: ReadonlySet<BrowserCommand['type']> = new Set([
     'state',
     'new',
@@ -30,6 +30,11 @@ const COMMANDS: ReadonlySet<BrowserCommand['type']> = new Set([
     'stopFind',
     'viewport',
     'print',
+    'agentPause',
+    'agentResume',
+    'agentDone',
+    'agentRetry',
+    'agentClose',
 ]);
 
 /** A command of the app's page, with its bounds in the window's own pixels. */

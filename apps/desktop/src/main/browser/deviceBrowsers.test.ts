@@ -570,6 +570,163 @@ describe('device browsers', () => {
     });
 });
 
+describe('the live pages of a device for an agent', () => {
+    const signal = () => new AbortController().signal;
+
+    it('opens the pages of another device while the panel keeps the one it shows', async () => {
+        const { browsers, window, routes, views } = setup();
+        await browsers.open(window, A);
+        await browsers.command(window, A, { type: 'bounds', bounds });
+        const handle = await browsers.acquire(window, B, signal());
+        expect({
+            routes: routes.map(route => route.daemonId),
+            pages: handle.views === views[1],
+            current: handle.current(),
+            showing: handle.showing('one'),
+            panelHidden: views[0]!.hide.mock.calls.length,
+        }).toEqual({
+            routes: [A.daemonId, B.daemonId],
+            pages: true,
+            current: true,
+            showing: false,
+            panelHidden: 0,
+        });
+        await expect(browsers.command(window, A, { type: 'state' })).resolves.toMatchObject({ tabs: [] });
+        await expect(browsers.command(window, B, { type: 'state' })).rejects.toThrow();
+    });
+
+    it('ends with its route before the pages close, and does not move to the next one', async () => {
+        const { browsers, window, routes, order } = setup();
+        await browsers.open(window, A);
+        await browsers.command(window, A, { type: 'new', url: 'http://localhost:3000/' });
+        const first = browsers.held(window, A.daemonId)!;
+        first.signal.addEventListener('abort', () => order.push('agent ended'));
+        routes[0]!.carrier.abort();
+        expect(order).toEqual(['traffic stopped', 'agent ended', 'pages closed', 'profile retired']);
+        expect(browsers.held(window, A.daemonId)).toBeUndefined();
+        await browsers.command(window, A, { type: 'reload' });
+        const second = browsers.held(window, A.daemonId)!;
+        expect([first.current(), first.showing('one'), second.current(), second.showing('one')]).toEqual([
+            false,
+            false,
+            true,
+            true,
+        ]);
+        expect(second.views).not.toBe(first.views);
+    });
+
+    it('is not on show while the panel is on a tab of a lost route', async () => {
+        const { browsers, window, routes } = setup();
+        await browsers.open(window, A);
+        await browsers.command(window, A, { type: 'new', url: 'http://localhost:3000/' });
+        routes[0]!.carrier.abort();
+        const handle = await browsers.acquire(window, A, signal());
+        expect(handle.showing('one')).toBe(false);
+        expect((await browsers.command(window, A, { type: 'state' })).tabs).toMatchObject([
+            { error: expect.any(String) },
+        ]);
+    });
+
+    it('stops being current once the account or machine behind the device changed', async () => {
+        const { browsers, window, keys, open } = setup();
+        const handle = await browsers.acquire(window, A, signal());
+        keys[A.daemonId] = 'other';
+        expect(handle.current()).toBe(false);
+        await expect(browsers.acquire(window, A, signal())).rejects.toBeInstanceOf(BrowserRouteError);
+        expect(open).toHaveBeenCalledOnce();
+    });
+
+    it('gives up a route that only a cancelled agent waited for', async () => {
+        const { browsers, window, routes, profileReady } = setup();
+        profileReady.wait = new Promise(() => undefined);
+        const agent = new AbortController();
+        const acquired = browsers.acquire(window, A, agent.signal);
+        await vi.waitFor(() => expect(routes).toHaveLength(1));
+        agent.abort(new Error('revoked'));
+        await expect(acquired).rejects.toThrow('revoked');
+        expect(routes[0]!.signal.aborted).toBe(true);
+    });
+
+    it('leaves a route to the panel that waits for it too when the agent is cancelled', async () => {
+        const { browsers, window, routes, profileReady } = setup();
+        const ready = Promise.withResolvers<void>();
+        profileReady.wait = ready.promise;
+        const agent = new AbortController();
+        const acquired = browsers.acquire(window, A, agent.signal);
+        const shown = browsers.open(window, A);
+        agent.abort(new Error('revoked'));
+        await expect(acquired).rejects.toThrow('revoked');
+        ready.resolve();
+        expect(await shown).toBe('native');
+        expect(routes).toHaveLength(1);
+    });
+
+    it('keeps the route it waits for when the person closes the only tab that asked for it', async () => {
+        const { browsers, window, routes, profileReady } = setup();
+        await browsers.open(window, A);
+        await browsers.command(window, A, { type: 'new', url: 'http://localhost:3000/' });
+        routes[0]!.carrier.abort();
+        const ready = Promise.withResolvers<void>();
+        profileReady.wait = ready.promise;
+        const { tabs } = await browsers.command(window, A, { type: 'state' });
+        const reloaded = browsers.command(window, A, { type: 'reload' });
+        const acquired = browsers.acquire(window, A, signal());
+        await browsers.command(window, A, { type: 'close', id: tabs[0]!.id });
+        ready.resolve();
+        expect((await acquired).current()).toBe(true);
+        expect((await reloaded).tabs).toEqual([]);
+        expect(routes).toHaveLength(2);
+    });
+
+    it('tells a panel that waits for the device once an agent opened its route', async () => {
+        const { browsers, window, states, routeChanged } = setup();
+        states[A.daemonId] = 'unavailable';
+        expect(await browsers.open(window, A)).toBe('unavailable');
+        states[A.daemonId] = 'available';
+        await browsers.acquire(window, A, signal());
+        expect(routeChanged.mock.calls).toEqual([[window, A]]);
+    });
+
+    it('keeps the pages an agent works on beyond the limit of devices, until they are released', async () => {
+        const { browsers, window, states, keys } = setup();
+        const show = async (name: string) => {
+            const daemonId = `enrolled:c:${name}`;
+            states[daemonId] = 'available';
+            keys[daemonId] = name;
+            await browsers.open(window, { daemonId, space: 'one' });
+        };
+        const handle = await browsers.acquire(window, A, signal());
+        for (const name of ['1', '2', '3', '4']) await show(name);
+        expect([handle.current(), browsers.held(window, 'enrolled:c:1')]).toEqual([true, undefined]);
+        handle.release();
+        await show('5');
+        expect(handle.current()).toBe(false);
+    });
+
+    it('leaves the device on show alone when an agent opens one beyond the limit', async () => {
+        const { browsers, window, states, keys } = setup();
+        const target = (name: string) => {
+            const daemonId = `enrolled:c:${name}`;
+            states[daemonId] = 'available';
+            keys[daemonId] = name;
+            return { daemonId, space: 'one' };
+        };
+        for (const name of ['1', '2', '3']) await browsers.acquire(window, target(name), signal());
+        await browsers.open(window, A);
+        const shown = browsers.held(window, A.daemonId)!;
+        shown.release();
+        await browsers.acquire(window, target('5'), signal());
+        expect([shown.current(), shown.showing('one')]).toEqual([true, true]);
+    });
+
+    it('gives the panel no pages that only an agent opened', async () => {
+        const { browsers, window } = setup();
+        const handle = await browsers.acquire(window, A, signal());
+        expect(handle.showing('one')).toBe(false);
+        await expect(browsers.command(window, A, { type: 'state' })).rejects.toThrow();
+    });
+});
+
 describe('device browser commands from the page', () => {
     it('takes enrolled devices only', () => {
         expect(parseDeviceBrowserTarget(A)).toEqual(A);
@@ -583,11 +740,10 @@ describe('device browser commands from the page', () => {
             expect(() => parseDeviceBrowserTarget(value)).toThrow();
     });
 
-    it('refuses files, the agent, previews, the system browser and another space', () => {
+    it('refuses files, previews, the system browser and another space', () => {
         const refused: BrowserCommand[] = [
             { type: 'new', url: 'file:///etc/hosts' },
             { type: 'navigate', url: 'file:///etc/hosts' },
-            { type: 'agentPause' },
             { type: 'openExternal', id: '1' },
             { type: 'previewBounds', bounds: null },
             { type: 'bounds', bounds, preview: true },
@@ -597,5 +753,15 @@ describe('device browser commands from the page', () => {
         for (const command of refused) expect(() => checkDeviceBrowserCommand(command, 'one')).toThrow();
         const allowed: BrowserCommand = { type: 'new', url: 'http://localhost:3000/' };
         expect(checkDeviceBrowserCommand(allowed, 'one')).toBe(allowed);
+    });
+
+    it.each<BrowserCommand>([
+        { type: 'agentPause' },
+        { type: 'agentResume' },
+        { type: 'agentDone' },
+        { type: 'agentRetry', id: '1' },
+        { type: 'agentClose', id: '1' },
+    ])('lets the person take a tab over from its agent: $type', command => {
+        expect(checkDeviceBrowserCommand(command, 'one')).toBe(command);
     });
 });
