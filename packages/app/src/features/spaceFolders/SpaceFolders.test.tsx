@@ -6,15 +6,9 @@ import { Modal } from '@clowdy/components/Modal';
 import * as m from '@clowdy/i18n/messages';
 import { DIFFERENT_REPOSITORY } from '@clowdy/protocol';
 import { Window as HappyWindow } from 'happy-dom';
-import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-
-// The build makes every component follow the stores; the tests do it for the one that has to.
-vi.mock('../agents/DraftChat', async importOriginal => ({
-    DraftChat: observer((await importOriginal<typeof import('../agents/DraftChat')>()).DraftChat),
-}));
 
 import { createFixtureData } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
