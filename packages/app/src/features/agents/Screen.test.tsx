@@ -3089,18 +3089,29 @@ describe('a chat that works in a worktree', () => {
 
         expect(menuItem('Push origin').textContent).toContain('2 commits');
         await vi.waitFor(() => expect(menuItem('GitHub')).toBeDefined());
+        expect(menuItem(m.desktop_git_merge_from_branch())).toBeDefined();
         expect(menuItem(m.desktop_git_merge_into_branch())).toBeDefined();
         expect(document.body.querySelector('[role="menuitem"][data-key="fetch"]')).toBeNull();
         expect(document.body.querySelector('[role="menuitem"][data-key="pull"]')).toBeNull();
-        expect(document.body.querySelector('[role="menuitem"][data-key="merge-from"]')).toBeNull();
 
         await press(menuItem('Push origin'));
         await vi.waitFor(() => expect(pushSpy).toHaveBeenCalledOnce());
         expect(document.body.querySelector('[role="menu"]')).toBeNull();
 
-        // Re-opening after pushing shows Push origin disabled, and Merge into branch opens the branch merge dialog.
+        // Re-opening after pushing shows Push origin disabled, and Merge from/into branch open the branch merge dialog.
         await press(aheadButton()!);
         await vi.waitFor(() => expect(menuItem('Push origin').getAttribute('aria-disabled')).toBe('true'));
+        await vi.waitFor(() =>
+            expect(menuItem(m.desktop_git_merge_from_branch()).getAttribute('aria-disabled')).toBeNull()
+        );
+        await press(menuItem(m.desktop_git_merge_from_branch()));
+        await vi.waitFor(() =>
+            expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain(`into ${branch}`)
+        );
+        await press(document.body.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="Close"]')!);
+        await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')).toBeNull());
+
+        await press(aheadButton()!);
         await vi.waitFor(() =>
             expect(menuItem(m.desktop_git_merge_into_branch()).getAttribute('aria-disabled')).toBeNull()
         );
