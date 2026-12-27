@@ -2,7 +2,7 @@ import { defaultAutopilotPolicy, preferencesFromAutopilotPolicy } from '@clowdy/
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createUnavailableTransport } from '../daemon/config';
-import { createFixtureData, FIXTURE_PROJECT_ID } from '../daemon/fixtureData';
+import { createFixtureData, FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PROJECT_ID } from '../daemon/fixtureData';
 import { FixtureTransport } from '../daemon/fixtureTransport';
 import { overrideTransport } from '../daemon/testing';
 import { Backends } from '../features/backends/backendsStore';
@@ -10,7 +10,7 @@ import { keyOf } from '../features/backends/sharedSpaceDirectory';
 import { mockBackends, ok, TEAM_BACKEND } from '../features/backends/testing';
 import { BANNER_DELAY_MS, ENROLLED_OFFLINE_STALE_MS, RootStore, WAKE_DEBOUNCE_MS } from './RootStore';
 
-import type { ClowdyEvent } from '@clowdy/protocol';
+import type { ClowdyEvent, WorkerBackendLink } from '@clowdy/protocol';
 import type { BackendResponse } from '../bridge/backends';
 import type { FeedStatus, Transport } from '../daemon/transport';
 import type { KeyValueStorage } from './storage';
@@ -203,6 +203,9 @@ describe('RootStore device recovery', () => {
         const feeds: Array<(status: FeedStatus) => void> = [];
         let onRemoteEvent: ((event: ClowdyEvent) => void) | undefined;
         const notify = vi.fn();
+        let spaceLinks: WorkerBackendLink[] = [
+            { projectId: FIXTURE_PROJECT_ID, backendId: TEAM_BACKEND.backendId!, spaceId: 'spc_1' },
+        ];
         let expireFeed = false;
         let holdFeed = false;
         let snapshots = 0;
@@ -224,9 +227,7 @@ describe('RootStore device recovery', () => {
                             permissions: 'ask' as const,
                         },
                     },
-                    spaceLinks: [
-                        { projectId: FIXTURE_PROJECT_ID, backendId: TEAM_BACKEND.backendId!, spaceId: 'spc_1' },
-                    ],
+                    spaceLinks,
                 };
             },
             subscribe: (cursor, onEvent, onStatus) => {
@@ -298,6 +299,9 @@ describe('RootStore device recovery', () => {
         return {
             root,
             peer,
+            answerLinks: (links: WorkerBackendLink[]) => {
+                spaceLinks = links;
+            },
             notify,
             emit: (event: ClowdyEvent) => onRemoteEvent?.(event),
             feeds,
@@ -329,6 +333,57 @@ describe('RootStore device recovery', () => {
             },
         };
     }
+
+    it('rereads a project link from older devices that announce only the project', async () => {
+        const { root, peer, emit, snapshots, answerLinks } = await setup();
+        try {
+            const project = peer.projects.find(project => project.id === FIXTURE_EMPTY_PROJECT_ID)!;
+            const before = snapshots();
+            answerLinks([{ projectId: project.id, backendId: TEAM_BACKEND.backendId!, spaceId: 'spc_1' }]);
+            emit({
+                cursor: peer.cursor + 1,
+                at: Date.now(),
+                projectId: project.id,
+                data: { type: 'project.upserted', project, statuses: [] },
+            });
+            await settle();
+            expect(root.projectBindings(keyOf(root.allSharedSpaces[0]!)).map(binding => binding.project.id)).toEqual([
+                project.id,
+            ]);
+            expect(snapshots()).toBe(before + 1);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('updates a device Space binding from link events without reconnecting', async () => {
+        const { root, peer, emit, snapshots } = await setup();
+        try {
+            const spaceKey = keyOf(root.allSharedSpaces[0]!);
+            const before = snapshots();
+            const cursor = peer.cursor + 1;
+            emit({
+                cursor,
+                at: Date.now(),
+                projectId: FIXTURE_PROJECT_ID,
+                data: { type: 'project.spaceLink.changed', link: null },
+            });
+            expect(root.projectBindings(spaceKey)).toHaveLength(0);
+            emit({
+                cursor: cursor + 1,
+                at: Date.now(),
+                projectId: FIXTURE_PROJECT_ID,
+                data: {
+                    type: 'project.spaceLink.changed',
+                    link: { projectId: FIXTURE_PROJECT_ID, backendId: TEAM_BACKEND.backendId!, spaceId: 'spc_1' },
+                },
+            });
+            expect(root.projectBindings(spaceKey).map(binding => binding.daemonId)).toEqual([peer.daemonId]);
+            expect(snapshots()).toBe(before);
+        } finally {
+            root.dispose();
+        }
+    });
 
     it('flushes read marks queued during a short device outage when its retained feed resumes', async () => {
         const { root, peer, remoteBase, snapshots } = await setup({ readSync: true });

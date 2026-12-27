@@ -64,6 +64,8 @@ export class DaemonSession {
     loadError = '';
     projects: Project[] = [];
     spaceLinks: WorkerBackendLink[] = [];
+    spaceLinksKnown = false;
+    spaceLinkEvents = false;
     worktreeStart: WorktreeStart = 'checkout';
     worktreeStartRevision = 0;
     autopilotProfiles: Partial<AutopilotLevelProfiles> = {};
@@ -193,7 +195,14 @@ export class DaemonSession {
     applyEvent(event: ClowdyEvent, isActive: () => boolean): void {
         if (this.#disposed) return;
         const { data } = event;
-        if (data.type === 'stream.item') {
+        if (data.type === 'project.spaceLink.changed') {
+            this.spaceLinkEvents = true;
+            this.spaceLinksKnown = true;
+            this.spaceLinks = [
+                ...this.spaceLinks.filter(link => link.projectId !== event.projectId),
+                ...(data.link ? [data.link] : []),
+            ];
+        } else if (data.type === 'stream.item') {
             this.streams.applyItem(data.item, event.cursor);
         } else if (data.type === 'stream.truncated') {
             this.streams.applyTruncation(data.runId, data.fromSeq, event.cursor);
@@ -255,6 +264,7 @@ export class DaemonSession {
                     this.offlineStale = false;
                     this.home = snapshot.home;
                     this.projects = keepEqual(this.projects, sortProjects(snapshot.projects));
+                    this.spaceLinksKnown = snapshot.spaceLinks !== undefined;
                     this.spaceLinks = keepEqual(this.spaceLinks, snapshot.spaceLinks ?? []);
                     this.cursor = snapshot.cursor;
                     callbacks.publish(snapshot);
