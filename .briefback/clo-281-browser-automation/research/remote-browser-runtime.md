@@ -74,6 +74,30 @@ The Clowdy SSH fixture also ran with the checksum-verified official Electron 45.
 
 Open decisions: the first supported hosts and dependencies, the default lifetime and owner of authenticated browser profiles, expected behavior for local runs viewed from the web, and which collaboration actions to support in the first viewer. CDP alone versus Playwright for launch and automated actions is a spike decision. Pick from measured compatibility and operational cost, including which runtime can be shipped with the daemon.
 
+## Headless Linux fixture
+
+CLO-980 ran Chromium Headless Shell `156.0.8078.159-1~deb12u1` with CDP 1.3 in disposable Debian 12 on arm64. The container had no display or external network. Chromium ran as an unprivileged user with its namespace sandbox. Linux reported zero effective capabilities, `NoNewPrivs=1`, and an extra seccomp filter on the renderer relative to the test process.
+
+The browser loaded Linux `localhost`. The client acknowledged an 800×600 PNG, sent a trusted coordinate click, and disconnected. A fresh CDP connection attached to the same target with its updated state and acknowledged the updated frame. The local server observed one navigation. One passing run received a stale frame on reattach before the fresh frame, so frame acknowledgement and reattachment do not by themselves guarantee that the first image represents current state.
+
+To reproduce from the repository root, use the [fixture sources](headless-web-fixture/). The Debian package must still be available at the version in the Dockerfile. The test-only seccomp profile is the official Playwright `v1.58.2` profile. The test enables Chromium's namespace sandbox in the container and only binds CDP to its isolated loopback. [Playwright seccomp profile](https://github.com/microsoft/playwright/blob/v1.58.2/utils/docker/seccomp_profile.json).
+
+```sh
+set -e
+fixture="$PWD/.briefback/clo-281-browser-automation/research/headless-web-fixture"
+scratch="$(mktemp -d)"
+curl --fail --location --output "$scratch/playwright-seccomp.json" \
+  https://raw.githubusercontent.com/microsoft/playwright/v1.58.2/utils/docker/seccomp_profile.json
+(cd "$scratch" && printf '%s  %s\n' cc3e61cabda6bbc1e53e54d27ba4d55a9d3be829b6dd1a596f4a7b31b1cc7849 playwright-seccomp.json | shasum -a 256 -c)
+docker build --tag clowdy-headless-browser-probe "$fixture"
+docker run --pull never --rm --init --network none --cap-drop ALL --cap-add SYS_CHROOT \
+  --security-opt no-new-privileges --security-opt "seccomp=$scratch/playwright-seccomp.json" \
+  --shm-size 128m --mount "type=bind,src=$fixture/probe.mjs,dst=/probe.mjs,readonly" \
+  clowdy-headless-browser-probe node /probe.mjs --user-namespace-sandbox
+```
+
+The fixture speaks CDP on loopback and has no Clowdy server or viewer. It checks one page, frame, click, and reattachment. Authorization, packaging on supported devices, keyboard and IME, accessibility, multi-client input ownership, audio, frame flow control, latency, and the web panel remain unverified.
+
 ## Primary sources
 
 Accessed 2026-12-25.
