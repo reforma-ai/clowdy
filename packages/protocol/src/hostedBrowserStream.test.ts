@@ -1,0 +1,63 @@
+import { describe, expect, test } from 'vitest';
+
+import {
+    decodeHostedBrowserStreamClientMessage,
+    decodeHostedBrowserStreamFrame,
+    encodeHostedBrowserStreamFrame,
+    HOSTED_BROWSER_STREAM_MAX_DATA_BYTES,
+} from './hostedBrowserStream';
+
+const frame = {
+    sequence: 1,
+    revision: 0,
+    format: 'jpeg' as const,
+    data: new Uint8Array([255, 216, 255, 217]),
+    url: 'http://fixture/',
+    controls: { canGoBack: false, canGoForward: true, viewport: null },
+    crop: { x: 0, y: 12, width: 800, height: 600 },
+};
+describe('hosted browser stream wire', () => {
+    test('one packet correlates revision zero, sequence, geometry and image bytes', () => {
+        const encoded = encodeHostedBrowserStreamFrame(frame);
+        expect(Array.from(encoded.slice(0, 4))).toEqual([72, 66, 83, 1]);
+        expect(decodeHostedBrowserStreamFrame(encoded)).toEqual(frame);
+    });
+    test('rejects a truncated packet and an unnegotiated version', () => {
+        const encoded = encodeHostedBrowserStreamFrame(frame);
+        expect(decodeHostedBrowserStreamFrame(encoded.slice(0, 8))).toBeNull();
+        encoded[3] = 2;
+        expect(decodeHostedBrowserStreamFrame(encoded)).toBeNull();
+    });
+    test('bounds encoded image bytes', () => {
+        expect(() =>
+            encodeHostedBrowserStreamFrame({ ...frame, data: new Uint8Array(HOSTED_BROWSER_STREAM_MAX_DATA_BYTES + 1) })
+        ).toThrow(RangeError);
+    });
+    test.each(['close', 'frame'])('refuses HTTP-only %s actions in stream controls', action => {
+        expect(
+            decodeHostedBrowserStreamClientMessage(
+                JSON.stringify({
+                    type: 'control',
+                    version: 1,
+                    id: 1,
+                    revision: 0,
+                    action: { action, sessionId: '11111111-1111-4111-8111-111111111111' },
+                })
+            )
+        ).toBeNull();
+    });
+    test('validates the original control fields and rejects binary control input', () => {
+        expect(decodeHostedBrowserStreamClientMessage(new Uint8Array([1]))).toBeNull();
+        expect(
+            decodeHostedBrowserStreamClientMessage(
+                JSON.stringify({
+                    type: 'control',
+                    version: 1,
+                    id: 1,
+                    revision: 0,
+                    action: { action: 'click', sessionId: '11111111-1111-4111-8111-111111111111', x: 2, y: 0 },
+                })
+            )
+        ).toBeNull();
+    });
+});
