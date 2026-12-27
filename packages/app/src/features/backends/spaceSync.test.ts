@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { overrideTransport } from '../../daemon/testing';
 import { Backends } from './backendsStore';
 import { isPortableGitUrl, portableGitUrl, resolveBackendFolderId, syncLocalSpaceFolders } from './spaceSync';
 import { mockBackends, mockDaemon, ok, TEAM_BACKEND } from './testing';
@@ -39,6 +41,41 @@ describe('spaceSync', () => {
         expect(
             resolveBackendFolderId(backendFolders, localFolders, 'fld_1', urls, new Map([['/src/web', 'bf_api']]))
         ).toBe('bf_api');
+    });
+
+    it('publishes folders from the owning device without using this computer links or transport', async () => {
+        const folders: BackendFolder[] = [];
+        const bridge = mockBackends([TEAM_BACKEND], {
+            'GET /v1/spaces/s_remote/folders': () => ok([...folders]),
+            'POST /v1/spaces/s_remote/folders': req => {
+                const body = req.body as { name: string; gitUrl: string };
+                const folder = { id: 'bf_remote', spaceId: 's_remote', name: body.name, git: { url: body.gitUrl } };
+                folders.push(folder);
+                return ok(folder);
+            },
+        });
+        const backends = new Backends();
+        const { stop, loaded } = backends.start(bridge, undefined);
+        await loaded;
+        const transport = overrideTransport(new FixtureTransport(), {
+            isLocal: false,
+            discoverSpaceFolders: async () => ({ folders: [] }),
+        });
+        const link = { projectId: 'p_remote', backendId: TEAM_BACKEND.backendId!, spaceId: 's_remote' };
+        try {
+            await syncLocalSpaceFolders({
+                backends,
+                transport,
+                linkOf: () => link,
+                project: { id: 'p_remote', folders: [{ id: 'f_remote', path: '/srv/site' }] },
+                folderRemoteUrls: new Map([['f_remote', 'git@github.com:acme/site.git']]),
+            });
+            expect(folders).toEqual([
+                { id: 'bf_remote', spaceId: 's_remote', name: 'site', git: { url: 'git@github.com:acme/site.git' } },
+            ]);
+        } finally {
+            stop();
+        }
     });
 
     it('creates missing folders, updates changed git URLs, deletes removed names, and refreshes taskSource', async () => {

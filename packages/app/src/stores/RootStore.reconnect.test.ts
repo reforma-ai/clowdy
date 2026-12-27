@@ -1,3 +1,4 @@
+import { defaultAutopilotPolicy, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createUnavailableTransport } from '../daemon/config';
@@ -202,6 +203,13 @@ describe('RootStore device recovery', () => {
                 if (failing) throw new Error('The tunnel dropped');
                 return {
                     ...(await remoteBase.getRootSnapshot()),
+                    worktreeStart: 'base' as const,
+                    autopilotProfiles: {
+                        safe: {
+                            ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')),
+                            permissions: 'ask' as const,
+                        },
+                    },
                     spaceLinks: [
                         { projectId: FIXTURE_PROJECT_ID, backendId: TEAM_BACKEND.backendId!, spaceId: 'spc_1' },
                     ],
@@ -300,6 +308,36 @@ describe('RootStore device recovery', () => {
             },
         };
     }
+
+    it('keeps the selected device settings from its snapshot and subsequent feed updates', async () => {
+        const { root, peer, remoteBase } = await setup();
+        try {
+            expect({
+                worktreeStart: root.sessionForTransport(peer.transport)?.worktreeStart,
+                autopilotProfiles: root.sessionForTransport(peer.transport)?.autopilotProfiles,
+            }).toMatchObject({
+                worktreeStart: 'base',
+                autopilotProfiles: { safe: { permissions: 'ask' } },
+            });
+            await remoteBase.command({ type: 'settings.setWorktreeStart', value: 'checkout' });
+            await remoteBase.command({
+                type: 'settings.setAutopilotProfiles',
+                profiles: {
+                    safe: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')), permissions: 'full' },
+                },
+            });
+            await settle();
+            expect({
+                worktreeStart: root.sessionForTransport(peer.transport)?.worktreeStart,
+                autopilotProfiles: root.sessionForTransport(peer.transport)?.autopilotProfiles,
+            }).toMatchObject({
+                worktreeStart: 'checkout',
+                autopilotProfiles: { safe: { permissions: 'full' } },
+            });
+        } finally {
+            root.dispose();
+        }
+    });
 
     it('runs one resync per device reconnect however many signals report it', async () => {
         const { root, peer, feeds, snapshots, hold } = await setup();

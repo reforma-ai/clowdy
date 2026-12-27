@@ -423,10 +423,18 @@ export class RootStore {
         if (this.primarySession) this.primarySession.projects = value;
         else this.webProjects = value;
     }
-    worktreeStart: WorktreeStart = 'checkout';
-    worktreeStartRevision = 0;
-    autopilotProfiles: Partial<AutopilotLevelProfiles> = {};
-    autopilotProfilesRevision = 0;
+    get worktreeStart(): WorktreeStart {
+        return this.primarySession?.worktreeStart ?? 'checkout';
+    }
+    get worktreeStartRevision(): number {
+        return this.primarySession?.worktreeStartRevision ?? 0;
+    }
+    get autopilotProfiles(): Partial<AutopilotLevelProfiles> {
+        return this.primarySession?.autopilotProfiles ?? {};
+    }
+    get autopilotProfilesRevision(): number {
+        return this.primarySession?.autopilotProfilesRevision ?? 0;
+    }
     allSharedSpaces: SharedSpace[] = [];
     private readonly allBackendSpaces = new Map<string, BackendSpace>();
     private readonly invitationConnections = new Map<string, string>();
@@ -724,15 +732,11 @@ export class RootStore {
     }
 
     setWorktreeStart(value: WorktreeStart, expectedRevision?: number): void {
-        if (expectedRevision !== undefined && expectedRevision !== this.worktreeStartRevision) return;
-        this.worktreeStart = value;
-        this.worktreeStartRevision++;
+        this.primarySession?.setWorktreeStart(value, expectedRevision);
     }
 
     setAutopilotProfiles(value: Partial<AutopilotLevelProfiles>, expectedRevision?: number): void {
-        if (expectedRevision !== undefined && expectedRevision !== this.autopilotProfilesRevision) return;
-        this.autopilotProfiles = value;
-        this.autopilotProfilesRevision++;
+        this.primarySession?.setAutopilotProfiles(value, expectedRevision);
     }
 
     async saveAutopilotProfiles(
@@ -4032,16 +4036,28 @@ export class RootStore {
 
     /** Reconciles the local Space's folder names and portable `origin` git URLs with its linked backend. */
     async syncProjectFolders(
-        project: Pick<Project, 'id' | 'folders' | 'personal'>,
+        target: ProjectId | Pick<Project, 'id' | 'folders' | 'personal'>,
         options?: { removedFolderNames?: readonly string[] }
     ): Promise<void> {
         if (!this.#backends || this.disposed) return;
+        const projectId = typeof target === 'string' ? target : target.id;
+        const binding = this.workspaceBindingFor(projectId);
+        const session = this.sessionForTransport(binding.transport);
+        if (!session || binding.status !== 'connected') return;
+        const project =
+            typeof target === 'string'
+                ? session.projects.find(candidate => candidate.id === binding.nativeProjectId)
+                : target;
+        if (!project) return;
+        const linkOf = (id: ProjectId) =>
+            session.spaceLinks.find(link => link.projectId === id) ??
+            (session === this.primarySession ? this.#backends?.linkOf(id) : undefined);
         const isAttaching = () => {
-            const link = this.#backends?.linkOf(project.id);
+            const link = linkOf(project.id);
             return link && this.#attachingSpaceFolders.has(JSON.stringify([link.backendId, link.spaceId]));
         };
         if (isAttaching()) return;
-        const infos = await this.transport.getProjectsInfo?.(project.id).catch(() => undefined);
+        const infos = await binding.transport.getProjectsInfo?.(project.id).catch(() => undefined);
         if (this.disposed || isAttaching()) return;
         const info = infos?.find(candidate => candidate.projectId === project.id) ?? infos?.[0];
         const folderRemoteUrls = new Map(
@@ -4049,12 +4065,14 @@ export class RootStore {
         );
         await syncLocalSpaceFolders({
             backends: this.#backends,
+            transport: binding.transport,
+            linkOf,
             project,
             folderRemoteUrls,
             goneFolderIds: goneFolderIds(info),
             removedFolderNames: options?.removedFolderNames,
             refreshSource: () => {
-                const source = this.#states.get(project.id)?.source;
+                const source = session.states.get(project.id)?.source;
                 if (source?.loaded) void source.refresh({ force: true });
             },
         });
@@ -4458,6 +4476,10 @@ export class RootStore {
                         peer.home = snapshot.home;
                         peer.projects = keepEqual(peer.projects, sortProjects(snapshot.projects));
                         peer.spaceLinks = keepEqual(peer.spaceLinks, snapshot.spaceLinks ?? []);
+                        if (peer instanceof DaemonSession) {
+                            peer.setWorktreeStart(snapshot.worktreeStart ?? 'base');
+                            peer.setAutopilotProfiles(snapshot.autopilotProfiles ?? {});
+                        }
                         peer.cursor = snapshot.cursor;
                     });
                     this.#indexPeerProjects(peer);
@@ -4745,10 +4767,6 @@ export class RootStore {
                 this.skillsRevision++;
             } else if (data.type === 'mcp.changed') {
                 this.mcpRevision++;
-            } else if (data.type === 'settings.worktreeStart.changed') {
-                if (!peer) this.setWorktreeStart(data.value);
-            } else if (data.type === 'settings.autopilotProfiles.changed') {
-                if (!peer) this.setAutopilotProfiles(data.profiles);
             } else if (data.type === 'backend.taskUpdate' && peer && event.cursor > peer.cursor) {
                 // The board of the Space can be open separately from the project on the enrolled device.
                 for (const state of this.#states.values()) {
@@ -4846,6 +4864,10 @@ export class RootStore {
                 peer.home = snapshot.home;
                 peer.projects = keepEqual(peer.projects, sortProjects(snapshot.projects));
                 peer.spaceLinks = keepEqual(peer.spaceLinks, snapshot.spaceLinks ?? []);
+                if (peer instanceof DaemonSession) {
+                    peer.setWorktreeStart(snapshot.worktreeStart ?? 'base');
+                    peer.setAutopilotProfiles(snapshot.autopilotProfiles ?? {});
+                }
                 peer.cursor = snapshot.cursor;
                 this.activity.applyPeerSnapshot(peer.daemonId, snapshot.activity, peer.projects, snapshot.cursor);
             });

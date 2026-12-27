@@ -47,3 +47,13 @@ export function daemonGitLab(root: RootStore, transport: Transport) {
 export function daemonProjects(root: RootStore, transport: Transport) {
     return root.sessionForTransport(transport)?.projects ?? root.projectsFor(transport);
 }
+
+/** The worktree default of this device, never another device's setting. */
+export function daemonWorktreeStart(root: RootStore, transport: Transport) {
+    return root.sessionForTransport(transport)?.worktreeStart ?? 'base';
+}
+
+/** The permissions profiles of the daemon that will run the chat. */
+export function daemonAutopilotProfiles(root: RootStore, transport: Transport) {
+    return root.sessionForTransport(transport)?.autopilotProfiles ?? {};
+}

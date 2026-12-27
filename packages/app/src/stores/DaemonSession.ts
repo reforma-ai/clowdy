@@ -9,12 +9,14 @@ import { StreamStore } from './StreamStore';
 
 import type {
     AgentInfo,
+    AutopilotLevelProfiles,
     ClowdyEvent,
     CommandResult,
     Project,
     ProjectId,
     RootSnapshot,
     WorkerBackendLink,
+    WorktreeStart,
 } from '@clowdy/protocol';
 import type { DaemonEntryKind } from '../daemon/registry';
 import type { CommandInput, FeedStatus, Transport } from '../daemon/transport';
@@ -62,6 +64,10 @@ export class DaemonSession {
     loadError = '';
     projects: Project[] = [];
     spaceLinks: WorkerBackendLink[] = [];
+    worktreeStart: WorktreeStart = 'checkout';
+    worktreeStartRevision = 0;
+    autopilotProfiles: Partial<AutopilotLevelProfiles> = {};
+    autopilotProfilesRevision = 0;
     agents: AgentInfo[] = [];
     agentsStatus: 'loading' | 'ready' | 'failed' = 'loading';
     agentsError = '';
@@ -141,9 +147,25 @@ export class DaemonSession {
             this.github.changed();
         } else if (data.type === 'gitlab.changed') {
             this.gitlab.changed();
+        } else if (data.type === 'settings.worktreeStart.changed') {
+            this.setWorktreeStart(data.value);
+        } else if (data.type === 'settings.autopilotProfiles.changed') {
+            this.setAutopilotProfiles(data.profiles);
         }
         this.states.get(event.projectId)?.applyEvent(event);
         this.cursor = Math.max(this.cursor, event.cursor);
+    }
+
+    setWorktreeStart(value: WorktreeStart, expectedRevision?: number): void {
+        if (expectedRevision !== undefined && expectedRevision !== this.worktreeStartRevision) return;
+        this.worktreeStart = value;
+        this.worktreeStartRevision++;
+    }
+
+    setAutopilotProfiles(value: Partial<AutopilotLevelProfiles>, expectedRevision?: number): void {
+        if (expectedRevision !== undefined && expectedRevision !== this.autopilotProfilesRevision) return;
+        this.autopilotProfiles = value;
+        this.autopilotProfilesRevision++;
     }
 
     /** Takes a complete snapshot and reloads opened projects and streams before the caller publishes it. */
