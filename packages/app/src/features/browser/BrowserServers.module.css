@@ -17,7 +17,7 @@
     container: browser-start / inline-size;
     width: min(100%, 480px);
     flex-shrink: 0;
-    margin-inline: auto;
+    margin: auto;
     padding: var(--spacing-16);
     border: 1px solid var(--color-surface-border);
     border-radius: calc(var(--radius-xl) * var(--squircle-radius-factor));
@@ -30,6 +30,10 @@
     display: flex;
     flex-direction: column;
     gap: var(--spacing-6);
+}
+
+.section {
+    gap: var(--spacing-4);
 }
 
 @container browser-start (max-width: 320px) {
@@ -52,8 +56,13 @@
 }
 
 .heading,
-.hint {
+.hint,
+.emptyActions {
     padding-inline: var(--spacing-4);
+}
+
+.emptyActions {
+    padding-block-start: var(--spacing-8);
 }
 
 .add {

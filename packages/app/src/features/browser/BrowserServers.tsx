@@ -192,26 +192,27 @@ export function BrowserServersCard({
             shown.map(row => recentPageUrl(row.server.url ?? '')?.href).filter(url => url !== undefined)
         );
 
-        add = actions.canEdit !== false && place && (
+        const addShortcut = actions.canEdit !== false && place && (
             <CommandsEditTrigger
                 place={place}
                 servers={servers}
                 actions={actions}
                 isEmpty={servers.isEmpty}
-                placement="bottom end"
+                placement={bare ? 'bottom start' : 'bottom end'}
             >
                 <Button
                     variant="filled"
-                    color="secondary"
-                    size="sm"
+                    color={bare ? 'contrast' : 'secondary'}
+                    size="xs"
                     aria-label={m.desktop_connections_add_shortcut()}
                     className={styles.add}
                 >
                     <Plus aria-hidden="true" />
-                    {m.desktop_connections_add_shortcut()}
+                    {bare ? m.desktop_connections_add_shortcut() : m.desktop_connections_add_shortcut_short()}
                 </Button>
             </CommandsEditTrigger>
         );
+        if (!bare) add = addShortcut;
 
         body = (
             <>
@@ -254,9 +255,12 @@ export function BrowserServersCard({
                     </GridList>
                 )}
                 {bare && (
-                    <Text variant="sm" color="secondary" className={styles.hint}>
-                        {m.desktop_connections_shortcuts_empty_hint()}
-                    </Text>
+                    <>
+                        <Text variant="sm" color="secondary" className={styles.hint}>
+                            {m.desktop_connections_shortcuts_empty_hint()}
+                        </Text>
+                        {addShortcut && <div className={styles.emptyActions}>{addShortcut}</div>}
+                    </>
                 )}
                 {servers.stale && (
                     <Text variant="xs" color="secondary">
