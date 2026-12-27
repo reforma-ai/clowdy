@@ -32,6 +32,7 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
         <span
             className={styles.segments}
             data-static={isPopover || undefined}
+            data-dense={total > 14 || undefined}
             role="group"
             aria-label={m.desktop_conversation_work_progress_completed({
                 completed,

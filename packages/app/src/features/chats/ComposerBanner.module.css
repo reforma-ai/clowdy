@@ -73,12 +73,16 @@
     cursor: default;
 }
 
+.segments[data-dense] {
+    gap: var(--spacing-2);
+}
+
 .segmentHit {
     display: inline-flex;
     flex: 0 1 var(--spacing-12);
     align-items: center;
     width: var(--spacing-12);
-    min-width: var(--spacing-2);
+    min-width: var(--spacing-4);
     height: var(--spacing-16);
 }
 
