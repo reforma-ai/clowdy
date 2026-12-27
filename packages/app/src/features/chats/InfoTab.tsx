@@ -9,6 +9,7 @@ import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import { hasInfoTarget, infoChat } from '../sidePanel/infoSelection';
 import { isRunActive } from './chatRun';
 import styles from './InfoTab.module.css';
+import { infoPanelPreferences } from './infoPanelPreferences';
 import { SummaryContext } from './SummaryBlocks';
 import { SummaryContent } from './SummaryContent';
 import { ComposerBannerVariantContext } from './summaryContext';
@@ -30,6 +31,7 @@ export function InfoTab() {
     const [lastReading, setLastReading] = useState<{ runId: string; finishedAt?: number }>();
     const hasContext = !!run?.context && run.context.size > 0;
     const hasRunTiming = chat?.runTiming !== undefined;
+    const showContext = infoPanelPreferences.isShown('context');
 
     if (run && hasContext && (lastReading?.runId !== run.id || lastReading.finishedAt !== run.finishedAt)) {
         setLastReading({ runId: run.id, finishedAt: run.finishedAt });
@@ -79,15 +81,18 @@ export function InfoTab() {
                 <PanelEmptyState label={m.desktop_conversation_select_a_chat_to_see_its_info()} fill />
             )}
             <ComposerBannerVariantContext value="popover">
-                <div
-                    className={styles.footer}
-                    data-has-context={hasContext || awaitingContext || hasRunTiming || undefined}
-                >
-                    <div className={styles.previewDock} data-browser-preview-dock="" />
-                    {chat && (hasContext || awaitingContext || hasRunTiming) && (
-                        <SummaryContext chat={chat} run={run} awaitingReading={awaitingContext} />
-                    )}
-                </div>
+                {(() => {
+                    const showFooterContext =
+                        showContext && Boolean(chat && (hasContext || awaitingContext || hasRunTiming));
+                    return (
+                        <div className={styles.footer} data-has-context={showFooterContext || undefined}>
+                            <div className={styles.previewDock} data-browser-preview-dock="" />
+                            {showFooterContext && chat && (
+                                <SummaryContext chat={chat} run={run} awaitingReading={awaitingContext} />
+                            )}
+                        </div>
+                    );
+                })()}
             </ComposerBannerVariantContext>
         </div>
     );

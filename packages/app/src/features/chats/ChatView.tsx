@@ -23,6 +23,7 @@ import { chatScrollMemory } from './chatScrollMemory';
 import { perform } from './commands';
 import { composerBannerPreferences } from './composerBannerPreferences';
 import { docOfMessage, isDoc, messageOf } from './composerDrafts';
+import { infoPanelPreferences } from './infoPanelPreferences';
 import { LastRunBanner } from './LastRunBanner';
 import { clearMessageTarget, useMessageTarget } from './messageNavigation';
 import { chatProgress } from './progress';
@@ -233,7 +234,10 @@ export function ChatView({
                     trimCompactedHistory
                     ref={streamView}
                     compactComposer={sideChat}
-                    showWorkProgress={composerBannerPreferences.isShownAbove('workProgress', summaryColumn)}
+                    showWorkProgress={composerBannerPreferences.isShownAbove(
+                        'workProgress',
+                        summaryColumn && infoPanelPreferences.isShown('workProgress')
+                    )}
                     run={run}
                     stream={stream}
                     links={links}
@@ -280,16 +284,20 @@ export function ChatView({
                     )}
                     banners={
                         <>
-                            {composerBannerPreferences.isShownAbove('agents', summaryColumn) && (
-                                <RunningAgents chat={chat} />
-                            )}
+                            {composerBannerPreferences.isShownAbove(
+                                'agents',
+                                summaryColumn && infoPanelPreferences.isShown('agents')
+                            ) && <RunningAgents chat={chat} />}
                             {/* What the chat's latest run changed, once it is at rest and the person has not written since; for a read only chat too. */}
-                            {composerBannerPreferences.isShownAbove('changes', summaryColumn) && (
-                                <LastRunBanner chat={chat} run={run} stream={stream} />
-                            )}
-                            {composerBannerPreferences.isShownAbove('tasks', summaryColumn) && progress && (
-                                <TasksBanner key={chat.id} progress={progress} />
-                            )}
+                            {composerBannerPreferences.isShownAbove(
+                                'changes',
+                                summaryColumn && infoPanelPreferences.isShown('lastRun')
+                            ) && <LastRunBanner chat={chat} run={run} stream={stream} />}
+                            {composerBannerPreferences.isShownAbove(
+                                'tasks',
+                                summaryColumn && infoPanelPreferences.isShown('tasks')
+                            ) &&
+                                progress && <TasksBanner key={chat.id} progress={progress} />}
                         </>
                     }
                     bottom={
@@ -303,7 +311,12 @@ export function ChatView({
                                     run={run}
                                     controls={controls}
                                     providerUnavailable={writable ? undefined : writability.message}
-                                    hideContextRing={summaryColumn && !!run?.context && run.context.size > 0}
+                                    hideContextRing={
+                                        summaryColumn &&
+                                        infoPanelPreferences.isShown('context') &&
+                                        !!run?.context &&
+                                        run.context.size > 0
+                                    }
                                     suppressSuggestions={edit.session !== undefined}
                                     onSendMessage={followLatest}
                                     recallMessage={recallMessage}

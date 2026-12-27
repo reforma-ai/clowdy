@@ -2,6 +2,10 @@
 
 Major product additions by date, newest first. Dates describe implementation milestones rather than desktop shell releases. Features awaiting integration are marked accordingly. Preview features may have platform or deployment limitations; availability in the latest installer can differ. Routine fixes, styling changes and internal refactors are omitted.
 
+## 2026-12-27
+
+- Choose which sections appear in the chat Info panel and drag or arrow-key reorder them in Settings → Chat, with the Always show chat info switch mirrored there (awaiting integration).
+
 ## 2026-12-26
 
 - Follow an agent's checklist in the Info panel above Tasks and Agents, or as a progress pill around chat and activity status dots with a step-list card on hover; configure message-box and chat-list visibility in Settings → Chat and the Space Display menu (awaiting integration).

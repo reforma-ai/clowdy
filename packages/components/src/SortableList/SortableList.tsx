@@ -1,10 +1,12 @@
+import * as m from '@clowdy/i18n/messages';
 import { DotsDrag } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { DragDropProvider, type DragEndEvent, DragOverlay, PointerSensor, useDroppable } from '@dnd-kit/react';
 import { isSortable, useSortable } from '@dnd-kit/react/sortable';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { For } from '../For';
+import { useMergedRef } from '../hooks/useMergedRef';
 import { Show } from '../Show';
 import styles from './SortableList.module.css';
 import {
@@ -105,6 +107,8 @@ interface SortableCollectionProps<T> {
     renderItem: (item: T, props: SortableListItemRenderProps<T>) => ReactNode;
     canDrop?: (context: SortableListDropContext<T>) => boolean;
     getDragHandleOptions?: (item: T, context: SortableListItemContext<T>) => SortableListDragHandleOptions;
+    onKeyboardMove: (node: SortableTreeNode<T>, delta: -1 | 1) => void;
+    listRef?: React.Ref<HTMLDivElement>;
     className?: string;
     gap: 'sm' | 'md';
     nestedGap: 'sm' | 'md';
@@ -113,7 +117,7 @@ interface SortableCollectionProps<T> {
 }
 
 interface SortableItemProps<T>
-    extends Omit<SortableCollectionProps<T>, 'nodes' | 'className' | 'gap' | 'ariaLabel' | 'parentNode'> {
+    extends Omit<SortableCollectionProps<T>, 'nodes' | 'className' | 'gap' | 'ariaLabel' | 'parentNode' | 'listRef'> {
     node: SortableTreeNode<T>;
 }
 
@@ -194,10 +198,67 @@ export function SortableList<T>({
             }),
         [canHaveChildren, getChildren, getNodeKey, getTextValue, items]
     );
+    const listRef = useRef<HTMLDivElement>(null);
+    const pendingFocusIdRef = useRef<string | null>(null);
     const [renderState, setRenderState] = useState({ items, revision: 0 });
 
     if (renderState.items !== items) {
         setRenderState({ items, revision: renderState.revision + 1 });
+    }
+
+    useLayoutEffect(() => {
+        const id = pendingFocusIdRef.current;
+        if (!id) return;
+        pendingFocusIdRef.current = null;
+        const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>('[data-sortable-handle]') ?? [];
+        for (const button of buttons) {
+            if (button.dataset.sortableHandle === id) {
+                button.focus();
+                break;
+            }
+        }
+    }, [nodes]);
+
+    function commitMove(
+        sourceNode: SortableTreeNode<T>,
+        destination: SortableDestination<T>,
+        targetNode: SortableTreeNode<T> | null
+    ): boolean {
+        const context = createDropContext(sourceNode, destination.parentNode, targetNode, destination.dropPosition);
+
+        if (!canMoveToParent(sourceNode, destination.parentNode) || (canDrop && !canDrop(context))) {
+            return false;
+        }
+
+        const destinationParentKey = destination.parentNode?.id ?? null;
+        const movedNodes = moveSortableTreeNodeToIndex(nodes, sourceNode.id, destinationParentKey, destination.index);
+
+        onChange(restoreSortableTree(movedNodes, setChildren), {
+            item: sourceNode.value,
+            index: destination.index,
+        });
+        return true;
+    }
+
+    function handleKeyboardMove(sourceNode: SortableTreeNode<T>, delta: -1 | 1): void {
+        if (getDragHandleOptions?.(sourceNode.value, itemContext(sourceNode))?.disabled) {
+            return;
+        }
+
+        const parentNode = findParentNode(nodes, sourceNode);
+        const siblings = parentNode ? parentNode.children : nodes;
+        const dropPosition = delta < 0 ? 'before' : 'after';
+
+        for (let index = sourceNode.index + delta; index >= 0 && index < siblings.length; index += delta) {
+            const targetNode = siblings[index]!;
+            if (getDragHandleOptions?.(targetNode.value, itemContext(targetNode))?.disabled) {
+                continue;
+            }
+            if (commitMove(sourceNode, { parentNode, index, dropPosition }, targetNode)) {
+                pendingFocusIdRef.current = sourceNode.id;
+                return;
+            }
+        }
     }
 
     function handleDragEnd(event: DragEndEvent) {
@@ -234,12 +295,6 @@ export function SortableList<T>({
             return;
         }
 
-        const context = createDropContext(sourceNode, destination.parentNode, targetNode, destination.dropPosition);
-
-        if (!canMoveToParent(sourceNode, destination.parentNode) || (canDrop && !canDrop(context))) {
-            return;
-        }
-
         const initialParentKey = parentKeyFromCollectionId(source.initialGroup);
         const destinationParentKey = destination.parentNode?.id ?? null;
         const isSamePosition =
@@ -251,12 +306,7 @@ export function SortableList<T>({
             return;
         }
 
-        const movedNodes = moveSortableTreeNodeToIndex(nodes, sourceNode.id, destinationParentKey, destination.index);
-
-        onChange(restoreSortableTree(movedNodes, setChildren), {
-            item: sourceNode.value,
-            index: destination.index,
-        });
+        commitMove(sourceNode, destination, targetNode);
     }
 
     return (
@@ -274,6 +324,8 @@ export function SortableList<T>({
                 renderItem={children}
                 canDrop={canDrop}
                 getDragHandleOptions={getDragHandleOptions}
+                onKeyboardMove={handleKeyboardMove}
+                listRef={listRef}
                 className={className}
                 gap={gap}
                 nestedGap={nestedGap}
@@ -305,6 +357,8 @@ function SortableCollection<T>({
     renderItem,
     canDrop,
     getDragHandleOptions,
+    onKeyboardMove,
+    listRef,
     className,
     gap,
     nestedGap,
@@ -319,10 +373,11 @@ function SortableCollection<T>({
         collisionPriority: 1,
         accept: source => canAcceptDrop(source, parentNode, null, 'end', canDrop),
     });
+    const mergedListRef = useMergedRef<HTMLDivElement>(ref, listRef);
 
     return (
         <div
-            ref={ref}
+            ref={mergedListRef}
             role="list"
             className={cn(styles.list, className)}
             data-gap={gap}
@@ -338,6 +393,7 @@ function SortableCollection<T>({
                         renderItem={renderItem}
                         canDrop={canDrop}
                         getDragHandleOptions={getDragHandleOptions}
+                        onKeyboardMove={onKeyboardMove}
                         nestedGap={nestedGap}
                         handle={handle}
                     />
@@ -353,6 +409,7 @@ function SortableItem<T>({
     renderItem,
     canDrop,
     getDragHandleOptions,
+    onKeyboardMove,
     nestedGap,
     handle,
 }: SortableItemProps<T>) {
@@ -387,6 +444,7 @@ function SortableItem<T>({
             renderItem={renderItem}
             canDrop={canDrop}
             getDragHandleOptions={getDragHandleOptions}
+            onKeyboardMove={onKeyboardMove}
             gap={nestedGap}
             nestedGap={nestedGap}
             handle={handle}
@@ -412,16 +470,25 @@ function SortableItem<T>({
             />
 
             <Show when={handle && !disabled}>
-                <span
+                <button
+                    type="button"
                     ref={handleRef}
                     className={styles.dragHandle}
+                    data-sortable-handle={node.id}
                     data-alignment={alignment}
                     data-edge-offset={edgeOffset}
                     data-variant={variant}
-                    aria-hidden
+                    aria-label={m.common_reorder_label({ label: node.textValue })}
+                    aria-keyshortcuts="ArrowUp ArrowDown"
+                    onKeyDown={event => {
+                        const delta = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
+                        if (delta === 0) return;
+                        event.preventDefault();
+                        onKeyboardMove(node, delta);
+                    }}
                 >
                     <DotsDrag aria-hidden width={14} height={14} />
-                </span>
+                </button>
             </Show>
 
             <div className={styles.content}>

@@ -4536,5 +4536,17 @@
     "desktop_git_setup_modal_gitlab_host_key_description": "The SSH host key for this server changed. Sign in to {host} with GitLab CLI below or update known_hosts on the server, then try again.",
     "desktop_git_setup_modal_site_description": "Clowdy can't sign in to {site} for you yet. Set up Git access to it in a terminal, then try again.",
     "desktop_git_setup_modal_unknown_host_description": "Clowdy can't sign in to {host} for you. If it's a GitLab server, connect it below. Otherwise set up Git access to it in a terminal, then try again.",
-    "desktop_conversation_keep_draft": "Keep draft"
+    "desktop_conversation_keep_draft": "Keep draft",
+    "desktop_settings_info_panel": "Info panel",
+    "desktop_settings_info_panel_hint": "Choose which sections appear in the Info panel and drag to reorder them",
+    "desktop_settings_info_panel_order": "Info panel sections",
+    "desktop_settings_info_panel_workspace_description": "Folder and worktree selector",
+    "desktop_settings_info_panel_changes_description": "Branch status, commits ahead, pull requests, and sync",
+    "desktop_settings_info_panel_work_progress_description": "Live checklist and step progress",
+    "desktop_settings_info_panel_tasks_description": "Tasks linked to this chat",
+    "desktop_settings_info_panel_agents_description": "Running subagents and background commands",
+    "desktop_settings_info_panel_last_run_description": "Files changed in the latest agent turn",
+    "desktop_settings_info_panel_changed_files_description": "Commits and uncommitted files on the branch",
+    "desktop_settings_info_panel_commands_description": "Preview servers, commands, and links",
+    "desktop_settings_info_panel_context_description": "Token fill and run duration at the bottom of the panel"
 }

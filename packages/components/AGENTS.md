@@ -70,7 +70,7 @@ Feedback and status
 - `Hotkey` — key capsules; `hotkeysToSymbols`, `tooltipWithHotkey`, `tooltipWithSequence`.
 - `Breadcrumb` — `.Link`, `.Page`.
 - `Collapsible` — `CollapsibleTrigger`, `CollapsibleContent`, `CollapsibleMotionContent`, `useCollapsible`.
-- `SortableList` — drag to reorder (pointer only).
+- `SortableList` — pointer drag and keyboard arrow reordering on the handle.
 - `Table` family — React Aria table.
 - `DiffStat` — `+N −M`. `PathText` — a path cut at its start.
 - `Attachment` — `Attachments`, `Attachment`, `PreviewableAttachment`. `FileIcon` (+ `FileIconColorScheme`, which no one provides yet: icons use their dark variants). `FileDropOverlay`. `Image`.

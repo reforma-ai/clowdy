@@ -13,6 +13,7 @@ import { SidePanel } from '../sidePanel/SidePanel';
 import { SidePanelRail } from '../sidePanel/SidePanelRail';
 import { ChatView } from './ChatView';
 import { composerBannerPreferences, SUMMARY_BLOCKS, type SummaryBlock } from './composerBannerPreferences';
+import { infoPanelPreferences } from './infoPanelPreferences';
 
 vi.mock('@clowdy/components/modals', () => ({ openConfirmModal: vi.fn() }));
 vi.mock('../../stream/Markdown', () => ({ Markdown: ({ text }: { text: string }) => <div>{text}</div> }));
@@ -167,6 +168,7 @@ afterEach(() => {
     store.dispose();
 
     for (const block of SUMMARY_BLOCKS) composerBannerPreferences.setVisibility(block, 'always');
+    infoPanelPreferences.reset();
 });
 
 describe('the status blocks of a chat', () => {
@@ -287,6 +289,34 @@ describe('the status blocks of a chat', () => {
 
         expect(SUMMARY_BLOCKS.map(inPopover)).toEqual([false, true, false, false]);
         expect(SUMMARY_BLOCKS.map(above)).toEqual([false, false, false, false]);
+    });
+
+    it('reorders and hides Info panel sections and keeps when-info-closed banners visible above the box when hidden in Info', async () => {
+        act(() => {
+            composerBannerPreferences.setVisibility('tasks', 'when-info-closed');
+            infoPanelPreferences.setOrder([
+                'agents',
+                'tasks',
+                'workProgress',
+                'workspace',
+                'changes',
+                'lastRun',
+                'changedFiles',
+                'commands',
+            ]);
+            infoPanelPreferences.setShown('tasks', false);
+        });
+        await draw('c-1');
+        await press(button()!);
+
+        const found = [...popover()!.querySelectorAll(Object.values(IN_POPOVER).join(','))];
+        expect(found.map(element => SUMMARY_BLOCKS.find(block => element.matches(IN_POPOVER[block])))).toEqual([
+            'agents',
+            'workProgress',
+            'changes',
+        ]);
+        expect(inPopover('tasks')).toBe(false);
+        expect(above('tasks')).toBe(true);
     });
 });
 

@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest';
+
+import { INFO_PANEL_BLOCKS, INFO_PANEL_SECTIONS, InfoPanelPreferences } from './infoPanelPreferences';
+
+import type { KeyValueStorage } from '../../stores/storage';
+
+function memory(initial: Record<string, string> = {}): KeyValueStorage {
+    const data = new Map(Object.entries(initial));
+    return { getItem: key => data.get(key) ?? null, setItem: (key, value) => void data.set(key, value) };
+}
+
+describe('info panel preferences', () => {
+    it('shows every section in the default order when storage is empty', () => {
+        const preferences = new InfoPanelPreferences(memory());
+        expect(preferences.order).toEqual([...INFO_PANEL_BLOCKS]);
+        expect(INFO_PANEL_SECTIONS.every(section => preferences.isShown(section))).toBe(true);
+    });
+
+    it('normalizes partial or damaged order and visibility records', () => {
+        const preferences = new InfoPanelPreferences(
+            memory({
+                'clowdy:info-panel-order': JSON.stringify(['agents', 'unknown', 'tasks', 'agents']),
+                'clowdy:info-panel-visible': JSON.stringify({
+                    workspace: false,
+                    context: 'nope',
+                    commands: false,
+                }),
+            })
+        );
+
+        expect(preferences.order).toEqual([
+            'agents',
+            'tasks',
+            'workspace',
+            'changes',
+            'workProgress',
+            'lastRun',
+            'changedFiles',
+            'commands',
+        ]);
+        expect(preferences.isShown('workspace')).toBe(false);
+        expect(preferences.isShown('commands')).toBe(false);
+        expect(preferences.isShown('context')).toBe(true);
+        expect(preferences.isShown('tasks')).toBe(true);
+    });
+
+    it('persists reordering, visibility toggles, and reset across reloads', () => {
+        const storage = memory();
+        const preferences = new InfoPanelPreferences(storage);
+        preferences.setOrder(['tasks', 'workProgress', 'agents']);
+        preferences.setShown('commands', false);
+        preferences.setShown('context', false);
+
+        const restored = new InfoPanelPreferences(storage);
+        expect(restored.order.slice(0, 3)).toEqual(['tasks', 'workProgress', 'agents']);
+        expect(restored.isShown('commands')).toBe(false);
+        expect(restored.isShown('context')).toBe(false);
+        expect(restored.isShown('tasks')).toBe(true);
+
+        restored.reset();
+        expect(restored.order).toEqual([...INFO_PANEL_BLOCKS]);
+        expect(INFO_PANEL_SECTIONS.every(section => restored.isShown(section))).toBe(true);
+    });
+
+    it('continues updating in memory if storage throws', () => {
+        const blocked = new InfoPanelPreferences({
+            getItem: () => {
+                throw Error('blocked');
+            },
+            setItem: () => {
+                throw Error('blocked');
+            },
+        });
+        expect(() => blocked.setOrder(['commands', 'tasks'])).not.toThrow();
+        expect(() => blocked.setShown('lastRun', false)).not.toThrow();
+        expect(blocked.order.slice(0, 2)).toEqual(['commands', 'tasks']);
+        expect(blocked.isShown('lastRun')).toBe(false);
+    });
+});

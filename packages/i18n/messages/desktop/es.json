@@ -4538,5 +4538,17 @@
     "desktop_git_setup_modal_gitlab_host_key_description": "La clave de host SSH de este servidor cambió. Inicia sesión en {host} con GitLab CLI abajo o actualiza known_hosts en el servidor y vuelve a intentarlo.",
     "desktop_git_setup_modal_site_description": "Clowdy todavía no puede iniciar sesión en {site} por ti. Configura el acceso Git en una terminal y vuelve a intentarlo.",
     "desktop_git_setup_modal_unknown_host_description": "Clowdy no puede iniciar sesión en {host} por ti. Si es un servidor GitLab, conéctalo abajo. Si no, configura el acceso Git en una terminal y vuelve a intentarlo.",
-    "desktop_conversation_keep_draft": "Mantener borrador"
+    "desktop_conversation_keep_draft": "Mantener borrador",
+    "desktop_settings_info_panel": "Panel de información",
+    "desktop_settings_info_panel_hint": "Elige qué secciones aparecen en el panel de información y arrástralas para reordenarlas",
+    "desktop_settings_info_panel_order": "Secciones del panel de información",
+    "desktop_settings_info_panel_workspace_description": "Selector de carpeta y worktree",
+    "desktop_settings_info_panel_changes_description": "Estado de la rama, commits por subir, pull requests y sincronización",
+    "desktop_settings_info_panel_work_progress_description": "Lista de verificación y progreso de los pasos",
+    "desktop_settings_info_panel_tasks_description": "Tareas vinculadas a este chat",
+    "desktop_settings_info_panel_agents_description": "Subagentes activos y comandos en segundo plano",
+    "desktop_settings_info_panel_last_run_description": "Archivos modificados en el último turno del agente",
+    "desktop_settings_info_panel_changed_files_description": "Commits y cambios sin confirmar en la rama",
+    "desktop_settings_info_panel_commands_description": "Servidores de vista previa, comandos y enlaces",
+    "desktop_settings_info_panel_context_description": "Uso de contexto y duración al pie del panel"
 }
