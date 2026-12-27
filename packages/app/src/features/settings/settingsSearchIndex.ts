@@ -3,8 +3,12 @@ import { ARCHIVE_RETENTION_DAYS } from '@clowdy/protocol';
 
 import { groupHelpEntries } from '../../hotkeys/helpEntries';
 import { shortcutEntries } from '../../shell/keymap';
+import { CHAT_LIST_OPTIONS } from '../agents/chatListPreferences';
 import { SOUND_OPTIONS } from '../notifications/notificationPreferences';
 import { thisComputerInSentence } from '../remote/remoteView';
+import { SIDE_PANEL_TAB_LABELS } from '../sidePanel/commands';
+import { colors, shapes } from '../sidePanel/mascotAppearance';
+import { PANEL_MEMORY_OPTIONS } from '../sidePanel/panelMemoryPreference';
 import { isUsableProvider } from './providers/providerView';
 
 import type { SettingsSearchResult, SettingsStackItem } from '@clowdy/components/SettingsLayout';
@@ -88,18 +92,51 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         keywords: 'shape color corner',
     },
     {
+        id: 'appearance.mascot-shape',
+        pageId: 'appearance',
+        targetId: 'appearance.mascot-shape',
+        label: m.desktop_settings_copy_shape,
+        options: () => Object.keys(shapes),
+        keywords: 'mascot corner',
+    },
+    {
+        id: 'appearance.mascot-color',
+        pageId: 'appearance',
+        targetId: 'appearance.mascot-color',
+        label: m.desktop_settings_copy_color,
+        options: () => Object.keys(colors),
+        keywords: 'mascot swatch corner',
+    },
+    {
         id: 'appearance.side-panel',
         pageId: 'appearance',
         targetId: 'appearance.side-panel',
         label: m.desktop_settings_copy_side_panel,
-        options: () => [
-            m.desktop_panel_memory_global(),
-            m.desktop_panel_memory_space(),
-            m.desktop_panel_memory_place(),
-            m.desktop_panel_memory_chat(),
-            m.desktop_settings_copy_always_show_chat_info(),
-        ],
-        keywords: 'right panel tab order info files changes terminal',
+        options: () => Object.values(SIDE_PANEL_TAB_LABELS),
+        keywords: 'right panel tab order',
+    },
+    {
+        id: 'appearance.remember-panel-tab',
+        pageId: 'appearance',
+        targetId: 'appearance.remember-panel-tab',
+        label: m.desktop_settings_copy_remember_right_panel_tab,
+        description: m.desktop_settings_copy_choose_where_clowdy_remembers_which_right_panel_tab_is_open,
+        options: () => PANEL_MEMORY_OPTIONS.map(option => option.label),
+    },
+    {
+        id: 'appearance.always-show-chat-info',
+        pageId: 'appearance',
+        targetId: 'appearance.always-show-chat-info',
+        label: m.desktop_settings_copy_always_show_chat_info,
+        description: m.desktop_settings_copy_show_chat_info_when_no_other_side_panel_is_open,
+    },
+    {
+        id: 'appearance.close-panel-with-last-tab',
+        pageId: 'appearance',
+        targetId: 'appearance.close-panel-with-last-tab',
+        label: m.desktop_settings_copy_close_panel_with_last_tab,
+        description:
+            m.desktop_settings_copy_close_the_side_panel_when_you_close_its_last_file_terminal_browser_tab_or_ask_chat,
     },
 
     // Chat
@@ -162,6 +199,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         description: m.desktop_settings_info_panel_hint,
         options: () => [
             m.desktop_settings_copy_always_show_chat_info(),
+            m.desktop_conversation_context_usage(),
             m.desktop_workspace_source_control(),
             m.desktop_conversation_work_progress(),
             m.desktop_conversation_tasks(),
@@ -171,6 +209,13 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
             m.desktop_conversation_commands_and_links(),
         ],
         keywords: 'info panel sections order visibility context always show chat info',
+    },
+    {
+        id: 'chat.context-usage',
+        pageId: 'chat',
+        targetId: 'chat.context-usage',
+        label: m.desktop_conversation_context_usage,
+        description: m.desktop_settings_info_panel_context_description,
     },
     {
         id: 'chat.new-chats',
@@ -218,7 +263,17 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         pageId: 'chat',
         targetId: 'chat.agents-list',
         label: m.desktop_settings_copy_agents_list,
+        options: () => CHAT_LIST_OPTIONS.map(option => option.title),
     },
+    ...CHAT_LIST_OPTIONS.map(
+        (option): SettingsSearchEntry => ({
+            id: `chat.agents-list.${option.id}`,
+            pageId: 'chat',
+            targetId: `chat.agents-list.${option.id}`,
+            label: () => option.title,
+            description: () => option.description,
+        })
+    ),
     {
         id: 'chat.archive-retention',
         pageId: 'chat',
@@ -328,6 +383,22 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         description: m.desktop_settings_extra_sounds_follow_your_choices_in_notify_me_about_and_in_the_open_chat,
         options: () => SOUND_OPTIONS.map(option => option.label),
         keywords: 'audio chime alert',
+    },
+    {
+        id: 'notifications.completion-sound',
+        pageId: 'notifications',
+        targetId: 'notifications.completion-sound',
+        label: m.desktop_settings_extra_chat_completed,
+        options: () => SOUND_OPTIONS.map(option => option.label),
+        keywords: 'sound audio',
+    },
+    {
+        id: 'notifications.attention-sound',
+        pageId: 'notifications',
+        targetId: 'notifications.attention-sound',
+        label: m.desktop_settings_extra_attention_needed,
+        options: () => SOUND_OPTIONS.map(option => option.label),
+        keywords: 'sound audio',
     },
 
     // Files
@@ -748,6 +819,14 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         description: m.desktop_settings_copy_changes_apply_to_new_agent_sessions,
     },
     {
+        id: 'skills.recommended',
+        pageId: 'skills',
+        targetId: 'skills.recommended',
+        label: m.desktop_settings_copy_recommended_skills,
+        description: m.desktop_briefback_desc,
+        options: () => ['Briefback'],
+    },
+    {
         id: 'skills.custom',
         pageId: 'skills',
         targetId: 'skills.custom',
@@ -852,6 +931,12 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         pageId: 'about',
         targetId: 'about.updates',
         label: m.desktop_settings_copy_updates,
+        options: () => [
+            m.desktop_settings_extra_clowdy_app(),
+            m.desktop_settings_about_daemon(),
+            m.desktop_settings_copy_update_ready(),
+            m.desktop_settings_copy_daemon_update(),
+        ],
         keywords: 'version check update',
     },
     {

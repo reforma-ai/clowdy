@@ -162,5 +162,29 @@ describe('settingsSearchIndex', () => {
             subtitle: 'Chat: Claude Code',
             targetId: 'chat.default-agent',
         });
+
+        const unusedWorktrees = searchSettings('unused worktrees', allPages);
+        expect(unusedWorktrees[0]).toMatchObject({
+            id: 'chat.agents-list.unused',
+            targetId: 'chat.agents-list.unused',
+            pageId: 'chat',
+        });
+
+        const closePanel = searchSettings('close panel', allPages);
+        expect(closePanel[0]).toMatchObject({
+            id: 'appearance.close-panel-with-last-tab',
+            targetId: 'appearance.close-panel-with-last-tab',
+            pageId: 'appearance',
+        });
+
+        const briefback = searchSettings('briefback', [
+            ...allPages,
+            { id: 'skills', label: 'Skills', group: 'Agents' },
+        ]);
+        expect(briefback[0]).toMatchObject({
+            id: 'skills.recommended',
+            targetId: 'skills.recommended',
+            pageId: 'skills',
+        });
     });
 });

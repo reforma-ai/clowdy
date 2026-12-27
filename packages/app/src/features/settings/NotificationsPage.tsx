@@ -350,12 +350,14 @@ export const NotificationsPage = observer(function NotificationsPage({
             >
                 <SettingsLayout.Card divided>
                     <SoundRow
+                        searchId="notifications.completion-sound"
                         title={m.desktop_settings_extra_chat_completed()}
                         value={preferences.completionSound}
                         onSelect={value => preferences.setCompletionSound(value)}
                         preview={preview}
                     />
                     <SoundRow
+                        searchId="notifications.attention-sound"
                         title={m.desktop_settings_extra_attention_needed()}
                         value={preferences.attentionSound}
                         onSelect={value => preferences.setAttentionSound(value)}
@@ -368,18 +370,20 @@ export const NotificationsPage = observer(function NotificationsPage({
 });
 
 function SoundRow({
+    searchId,
     title,
     value,
     onSelect,
     preview,
 }: {
+    searchId: string;
     title: string;
     value: string;
     onSelect: (sound: string) => void;
     preview: SoundPreview;
 }) {
     return (
-        <SettingsLayout.Row title={title}>
+        <SettingsLayout.Row searchId={searchId} title={title}>
             <Select
                 aria-label={m.desktop_settings_notifications_sound_label({ title })}
                 size="sm"
