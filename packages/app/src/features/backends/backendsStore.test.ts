@@ -89,7 +89,7 @@ describe('Backends store', () => {
 
         expect(store.directories.get('team')).toMatchObject({
             machines: [expect.objectContaining({ id: 'm1' })],
-            error: "Couldn't read the machines: Can't reach the backend",
+            error: "Couldn't read the devices: Can't reach the backend",
         });
     });
 

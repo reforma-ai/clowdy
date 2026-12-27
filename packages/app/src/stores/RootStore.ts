@@ -2553,7 +2553,7 @@ export class RootStore {
                 ?.machines.find(m => m.id === parsed.machineId);
             if (machine) return machine.name;
         }
-        return 'Remote machine';
+        return m.desktop_connections_remote_device();
     }
 
     /** A remembered device that is no longer in its backend's successfully read machine list. */

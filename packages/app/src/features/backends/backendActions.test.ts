@@ -325,7 +325,7 @@ describe('linking a Space to a backend Space', () => {
         expect(result).toEqual({
             ok: false,
             step: 'pair',
-            message: "Couldn't make this computer a machine of the backend: Already paired with another user",
+            message: "Couldn't make this computer a device of the backend: Already paired with another user",
         });
         expect(daemon.linkProjectToBackend).not.toHaveBeenCalled();
     });

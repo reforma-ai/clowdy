@@ -508,7 +508,7 @@ describe('Machines page', () => {
         });
 
         expect(text(container)).toContain('Connect to a device');
-        expect(text(container)).toContain('Run agents on another Mac, Windows, or Linux machine via Cloud or SSH');
+        expect(text(container)).toContain('Run agents on another Mac, Windows, or Linux device via Cloud or SSH');
         const connectButton = buttonNamed(container, 'Connect device')!;
         expect(connectButton).toBeDefined();
 
@@ -655,7 +655,7 @@ describe('Machines page', () => {
         failMachines = true;
         await press(buttonNamed(document.body, 'Check connection'));
         await settle();
-        expect(text(document.body)).toContain("Couldn't read the machines: Backend offline");
+        expect(text(document.body)).toContain("Couldn't read the devices: Backend offline");
         expect(document.body.querySelector('[role="alert"]')?.textContent).toContain('Backend offline');
 
         failMachines = false;
@@ -694,7 +694,7 @@ describe('Machines page', () => {
 
     it('shows matching empty-state copy when only Cloud or only SSH is available', async () => {
         await draw([CLOUD_OUT], [MINE]);
-        expect(text(container)).toContain('Run agents on another Mac, Windows, or Linux machine via Cloud');
+        expect(text(container)).toContain('Run agents on another Mac, Windows, or Linux device via Cloud');
         expect(buttonNamed(container, 'Connect device')).toBeDefined();
 
         stop?.();
@@ -707,7 +707,7 @@ describe('Machines page', () => {
         act(() => root.render(<MachinesPage />));
         await settle();
 
-        expect(text(container)).toContain('Run agents on another Linux machine via SSH');
+        expect(text(container)).toContain('Run agents on another Linux device via SSH');
         expect(buttonNamed(container, 'Connect device')).toBeDefined();
     });
 
@@ -1607,7 +1607,7 @@ describe('Machines page', () => {
         });
         expect(purgeCheckbox.checked).toBe(true);
 
-        await press(buttonNamed(dialog, 'Remove machine'));
+        await press(buttonNamed(dialog, 'Remove device'));
         await settle();
         expect(ssh.uninstall).toHaveBeenCalledExactlyOnceWith(BUILD.id, true);
         expect(ssh.remove).toHaveBeenCalledExactlyOnceWith(BUILD.id);
@@ -1953,7 +1953,7 @@ describe('Machines page', () => {
         await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="remove"]'));
         await settle();
         const dialog = document.body.querySelector('[role="alertdialog"]')!;
-        await press(buttonNamed(dialog, 'Remove machine'));
+        await press(buttonNamed(dialog, 'Remove device'));
         await settle();
 
         expect(bridge.request).toHaveBeenCalledWith(
@@ -2022,7 +2022,7 @@ describe('Machines page', () => {
         await act(async () => {
             uninstallCheckbox.click();
         });
-        await press(buttonNamed(dialog, 'Remove machine'));
+        await press(buttonNamed(dialog, 'Remove device'));
         await settle();
 
         expect(ssh.uninstall).toHaveBeenCalledExactlyOnceWith(sshEnv.id, false);
@@ -2073,7 +2073,7 @@ describe('Machines page', () => {
         await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="remove"]'));
         await settle();
         const dialog = document.body.querySelector('[role="alertdialog"]')!;
-        await press(buttonNamed(dialog, 'Remove machine'));
+        await press(buttonNamed(dialog, 'Remove device'));
         await settle();
 
         expect(bridge.request).toHaveBeenCalledWith(

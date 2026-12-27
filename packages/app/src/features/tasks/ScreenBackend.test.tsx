@@ -79,7 +79,7 @@ describe('Tasks screen of a linked Space', () => {
         expect(project().taskList.map(task => task.key)).toEqual(['WEB-1', 'WEB-2', 'WEB-3']);
         expect(drawn()).toEqual(expect.arrayContaining(['task_1', 'task_2']));
         // The claim on WEB-3 is the "working" chip of its card.
-        expect(itemOf('task_3')?.textContent).toContain('Working on a machine');
+        expect(itemOf('task_3')?.textContent).toContain('Working on a device');
     });
 
     it('eagerly hydrates a deferred backend task board on mount even while the open chat stream has not settled', async () => {
