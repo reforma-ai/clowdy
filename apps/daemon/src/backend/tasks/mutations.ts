@@ -80,17 +80,18 @@ async function resolveParent(
         (await queryOne<{ parentId: string | null }>(tx, 'SELECT "parentId" FROM tasks WHERE id=$1', [id]))?.parentId ??
         null;
     let depth = 1;
-    for (let current: string | null = parent.id; current; current = await parentOf(current), depth++)
+    const tooDeep = () => invalid(`A tree has at most ${MAX_TASK_DEPTH} levels`);
+    // Both walks stop at the depth limit, so stored rows that form a cycle cannot keep them going.
+    for (let current: string | null = parent.id; current; current = await parentOf(current), depth++) {
         if (current === taskId) throw invalid('A task cannot be inside itself');
-    const height = async (id: string): Promise<number> =>
-        Math.max(
-            0,
-            ...(await mapAsync(
-                await queryAll<{ id: string }>(tx, 'SELECT id FROM tasks WHERE "parentId"=$1', [id]),
-                async child => 1 + (await height(child.id))
-            ))
-        );
-    if (depth + (await height(taskId)) > MAX_TASK_DEPTH) throw invalid(`A tree has at most ${MAX_TASK_DEPTH} levels`);
+        if (depth >= MAX_TASK_DEPTH) throw tooDeep();
+    }
+    const checkSubtree = async (id: string, level: number): Promise<void> => {
+        if (level > MAX_TASK_DEPTH) throw tooDeep();
+        for (const child of await queryAll<{ id: string }>(tx, 'SELECT id FROM tasks WHERE "parentId"=$1', [id]))
+            await checkSubtree(child.id, level + 1);
+    };
+    await checkSubtree(taskId, depth);
     if ((await taskArchivedAt(tx, parent.id)) !== null && (await taskArchivedAt(tx, taskId)) === null)
         throw invalid('The parent is archived: restore it before putting tasks inside it');
     return parent.id;
