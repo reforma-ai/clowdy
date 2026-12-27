@@ -2,13 +2,13 @@ import { defaultAutopilotPolicy, preferencesFromAutopilotPolicy } from '@clowdy/
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createUnavailableTransport } from '../daemon/config';
-import { FIXTURE_PROJECT_ID } from '../daemon/fixtureData';
+import { createFixtureData, FIXTURE_PROJECT_ID } from '../daemon/fixtureData';
 import { FixtureTransport } from '../daemon/fixtureTransport';
 import { overrideTransport } from '../daemon/testing';
 import { Backends } from '../features/backends/backendsStore';
 import { keyOf } from '../features/backends/sharedSpaceDirectory';
 import { mockBackends, ok, TEAM_BACKEND } from '../features/backends/testing';
-import { ENROLLED_OFFLINE_STALE_MS, RootStore, WAKE_DEBOUNCE_MS } from './RootStore';
+import { BANNER_DELAY_MS, ENROLLED_OFFLINE_STALE_MS, RootStore, WAKE_DEBOUNCE_MS } from './RootStore';
 
 import type { ClowdyEvent } from '@clowdy/protocol';
 import type { BackendResponse } from '../bridge/backends';
@@ -187,8 +187,19 @@ describe('RootStore shared Spaces on a flaky network', () => {
 });
 
 describe('RootStore device recovery', () => {
-    async function setup({ desktop = false, failFirstSnapshot = false } = {}) {
-        const remoteBase = new FixtureTransport();
+    async function setup({ desktop = false, failFirstSnapshot = false, readSync = false } = {}) {
+        const data = createFixtureData();
+        if (readSync) {
+            const chat = data.chats.find(chat => chat.projectId === FIXTURE_PROJECT_ID)!;
+            chat.completion = { id: 'queued-completion', at: 100, runId: chat.orchestratorRunId! };
+        }
+        const remoteBase = new FixtureTransport({
+            data,
+            ...(readSync && {
+                chatCompletions: true,
+                readStates: { [FIXTURE_PROJECT_ID]: { since: 0, seen: {} } },
+            }),
+        });
         const feeds: Array<(status: FeedStatus) => void> = [];
         let onRemoteEvent: ((event: ClowdyEvent) => void) | undefined;
         const notify = vi.fn();
@@ -318,6 +329,48 @@ describe('RootStore device recovery', () => {
             },
         };
     }
+
+    it('flushes read marks queued during a short device outage when its retained feed resumes', async () => {
+        const { root, peer, remoteBase, snapshots } = await setup({ readSync: true });
+        try {
+            const activity = (await remoteBase.getRootSnapshot()).activity!;
+            const chat = activity.chats.find(chat => chat.projectId === FIXTURE_PROJECT_ID && chat.completion)!;
+            expect(chat.completion).toBeDefined();
+            const before = snapshots();
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'offline' });
+            root.projectUi(FIXTURE_PROJECT_ID).markChatCompletionSeen(chat, undefined, true);
+            await settle();
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'connected' });
+            await settle();
+            expect((await remoteBase.getRootSnapshot()).activity?.readStates?.[FIXTURE_PROJECT_ID]?.seen[chat.id]).toBe(
+                chat.completion!.id
+            );
+            expect(snapshots()).toBe(before);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('shows feed loss for the active device and retries failed agents after its feed reconnects', async () => {
+        const { root, peer, feeds, failAgents } = await setup();
+        try {
+            failAgents(true);
+            await root.refreshPeerAgents(peer);
+            expect(peer.agentsStatus).toBe('failed');
+            feeds.at(-1)!('reconnecting');
+            expect(root.sessionForTransport(peer.transport)?.syncStatus).toBe('reconnecting');
+            await vi.advanceTimersByTimeAsync(BANNER_DELAY_MS);
+            expect(root.bannerVisible).toBe(true);
+            failAgents(false);
+            feeds.at(-1)!('connected');
+            await settle();
+            expect(root.bannerVisible).toBe(false);
+            expect(root.sessionForTransport(peer.transport)?.syncStatus).toBe('connected');
+            expect(peer.agentsStatus).toBe('ready');
+        } finally {
+            root.dispose();
+        }
+    });
 
     it('retries a failed first device snapshot on desktop without a wake or manual retry', async () => {
         const { root, peer, failSnapshots } = await setup({ desktop: true, failFirstSnapshot: true });

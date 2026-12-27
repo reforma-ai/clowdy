@@ -74,6 +74,10 @@ export class DaemonSession {
     home?: string;
     cursor = 0;
     syncStatus: SyncStatus = 'connected';
+    bannerVisible = false;
+    #feedLive = false;
+    #bannerTimer?: ReturnType<typeof setTimeout>;
+    #feedRecoveryTimer?: ReturnType<typeof setTimeout>;
     offlineStale = false;
     unsubscribe?: () => void;
     resyncTimer?: ReturnType<typeof setTimeout>;
@@ -132,7 +136,57 @@ export class DaemonSession {
         if (this.#disposed) return;
         this.unsubscribe?.();
         this.cursor = cursor;
+        this.#feedLive = false;
         this.unsubscribe = this.gatedTransport.subscribe(cursor, onEvent, onStatus);
+    }
+
+    handleFeedStatus(
+        status: FeedStatus,
+        callbacks: {
+            connected: (reconnecting: boolean) => void;
+            lost: () => void;
+            resync: () => void;
+            recover: () => void;
+        },
+        bannerDelay: number,
+        recoveryDelay: number
+    ): void {
+        if (this.#disposed) return;
+        this.#feedLive = status === 'connected';
+        if (status === 'connected') {
+            clearTimeout(this.#feedRecoveryTimer);
+            this.#feedRecoveryTimer = undefined;
+            const reconnecting = this.syncStatus === 'reconnecting';
+            clearTimeout(this.#bannerTimer);
+            this.syncStatus = 'connected';
+            this.bannerVisible = false;
+            if (this.agentsStatus === 'failed') void this.refreshAgents();
+            callbacks.connected(reconnecting);
+            return;
+        }
+        callbacks.lost();
+        if (this.syncStatus === 'connected') {
+            this.syncStatus = 'reconnecting';
+            this.#bannerTimer = setTimeout(
+                () =>
+                    runInAction(() => {
+                        this.bannerVisible = true;
+                    }),
+                bannerDelay
+            );
+        }
+        this.armFeedRecovery(callbacks.recover, recoveryDelay);
+        if (status === 'resync') callbacks.resync();
+    }
+
+    armFeedRecovery(recover: () => void, delay: number): void {
+        if (this.#disposed || this.#feedRecoveryTimer !== undefined) return;
+        this.#feedRecoveryTimer = setTimeout(() => {
+            this.#feedRecoveryTimer = undefined;
+            if (this.#disposed || this.#feedLive) return;
+            recover();
+            this.armFeedRecovery(recover, delay);
+        }, delay);
     }
 
     /** Applies the feed updates shared by local and enrolled daemons. */
@@ -346,6 +400,8 @@ export class DaemonSession {
         if (this.#disposed) return;
         this.#disposed = true;
         this.cancelReload();
+        clearTimeout(this.#bannerTimer);
+        clearTimeout(this.#feedRecoveryTimer);
         this.#agentsSeq++;
         this.#pendingModelChanges.clear();
         this.unsubscribe?.();
