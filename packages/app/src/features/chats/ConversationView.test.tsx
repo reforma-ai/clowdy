@@ -369,26 +369,16 @@ describe('ConversationView, the live line', () => {
         const pill = group()?.querySelector<HTMLElement>('[role="img"]:has([data-work-progress])');
         expect(pill?.querySelector('[data-work-progress]')?.textContent).toBe('2/2');
         expect(pill?.querySelector('[data-work-progress]')?.getAttribute('data-tone')).toBe('success');
+        expect(pill?.querySelector('[data-work-progress] [data-tone]')).toBeNull();
         expect(pill?.getAttribute('aria-label')).toBe(
             `${m.desktop_conversation_done()}, ${m.desktop_conversation_work_progress_completed({ completed: 2, total: 2 })}`
         );
-
-        await act(async () => {
-            document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
-            pill?.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
-        });
-        await vi.waitFor(() => {
-            const tip = document.querySelector('[role="tooltip"]');
-            expect(tip?.textContent).toContain('Run the integration checks');
-            const tipPills = [...(tip?.querySelectorAll<HTMLElement>('[data-shape="pill"]') ?? [])];
-            expect(tipPills[0]?.textContent).toBe(m.desktop_conversation_done());
-            expect(tipPills[0]?.dataset.tone).toBe('success');
-        });
 
         await act(async () => pill?.click());
         expect(group()?.querySelector('button[aria-expanded]')?.getAttribute('aria-expanded')).toBe('true');
         const pills = [...(group()?.querySelectorAll<HTMLElement>('[role="grid"] [data-shape="pill"]') ?? [])];
         expect(pills.map(item => item.dataset.tone)).toEqual(['success', 'success']);
+        expect(document.querySelector('[role="tooltip"]')).toBeNull();
 
         await draw({
             run: { ...run, status: 'queued', statusReason: 'Waiting for a free slot' },

@@ -50,17 +50,19 @@ export interface WorkProgressPillProps {
     total: number;
     tone?: StatusTone;
     borderTone?: StatusTone;
+    dot?: boolean;
     live?: boolean;
     ring?: boolean;
     className?: string;
 }
 
-/** Compact pill showing completed/total work-plan step counts beside a status dot, with a circular progress border. */
+/** Compact pill showing completed/total work-plan step counts, optionally beside a status dot, with a circular progress border. */
 export function WorkProgressPill({
     completed,
     total,
     tone = 'success',
     borderTone = tone,
+    dot = true,
     live = false,
     ring = false,
     className,
@@ -77,18 +79,20 @@ export function WorkProgressPill({
             data-ring={ring || undefined}
         >
             <span className={styles.count}>{`${completed}/${total}`}</span>
-            <StatusDot
-                size="sm"
-                status={live && !ring ? 'running' : undefined}
-                tone={tone}
-                className={ring ? styles.ring : undefined}
-            />
+            {dot && (
+                <StatusDot
+                    size="sm"
+                    status={live && !ring ? 'running' : undefined}
+                    tone={tone}
+                    className={ring ? styles.ring : undefined}
+                />
+            )}
         </span>
     );
 }
 
 /** Floating white card showing every step of a work plan with its status chip. */
-export function WorkProgressCard({ plan, status }: { plan: WorkPlan; status?: { label: string; tone: StatusTone } }) {
+export function WorkProgressCard({ plan }: { plan: WorkPlan }) {
     const completed = plan.steps.filter(step => step.status === 'completed').length;
 
     return (
@@ -97,16 +101,9 @@ export function WorkProgressCard({ plan, status }: { plan: WorkPlan; status?: { 
                 <Text variant="xs" weight="medium">
                     {m.desktop_conversation_work_progress()}
                 </Text>
-                <div className={styles.cardMeta}>
-                    {status && (
-                        <Chip shape="pill" tone={status.tone} className={styles.cardChip}>
-                            {status.label}
-                        </Chip>
-                    )}
-                    <Text variant="xs" color="secondary">
-                        {m.desktop_conversation_work_progress_completed({ completed, total: plan.steps.length })}
-                    </Text>
-                </div>
+                <Text variant="xs" color="secondary">
+                    {m.desktop_conversation_work_progress_completed({ completed, total: plan.steps.length })}
+                </Text>
             </div>
             {plan.explanation && (
                 <Text variant="xs" color="secondary" className={styles.cardExplanation}>
@@ -136,14 +133,12 @@ export function WorkProgressCard({ plan, status }: { plan: WorkPlan; status?: { 
 export function WorkProgressTooltip({
     label,
     plan,
-    status,
     placement,
     nonInteractiveTrigger,
     children,
 }: {
     label: string;
     plan?: WorkPlan;
-    status?: { label: string; tone: StatusTone };
     placement?: TooltipProps['placement'];
     nonInteractiveTrigger?: boolean;
     children: ReactNode;
@@ -152,7 +147,7 @@ export function WorkProgressTooltip({
 
     return (
         <Tooltip
-            content={hasPlan ? <WorkProgressCard plan={plan!} status={status} /> : label}
+            content={hasPlan ? <WorkProgressCard plan={plan!} /> : label}
             placement={placement}
             nonInteractiveTrigger={nonInteractiveTrigger}
             className={hasPlan ? styles.cardTooltip : undefined}

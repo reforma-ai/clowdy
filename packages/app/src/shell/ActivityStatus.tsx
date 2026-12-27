@@ -48,7 +48,6 @@ function rowStatus(entry: ActivityEntry, activity: ActivityStore) {
             live: options.live ?? false,
             progress,
             plan: progress ? plan : undefined,
-            cardStatus: progress && !preferCurrentStep ? { label: baseLabel, tone: borderTone } : undefined,
         };
     };
 
@@ -187,7 +186,6 @@ export function ActivityMenuBody({ onSelect }: { onSelect: () => void }) {
                                                         <WorkProgressTooltip
                                                             label={status.label}
                                                             plan={status.plan}
-                                                            status={status.cardStatus}
                                                             placement="left"
                                                         >
                                                             <span role="img" aria-label={status.label} tabIndex={-1}>

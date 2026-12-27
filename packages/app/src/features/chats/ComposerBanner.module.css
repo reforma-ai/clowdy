@@ -58,20 +58,8 @@
     min-width: 0;
 }
 
-.workProgressAction {
+.workProgressBadge {
     display: inline-flex;
-    cursor: pointer;
-}
-
-.workProgressStatic {
-    display: inline-flex;
-    cursor: default;
-}
-
-@media (hover: hover) {
-    .header[data-has-action]:has(.workProgressAction):has(.headerAction:hover) .disclosure {
-        background-color: var(--clowdy-button-bg--hover);
-    }
 }
 
 /* The label sits 8px inside the hover plate, which is 4px inside the banner. */

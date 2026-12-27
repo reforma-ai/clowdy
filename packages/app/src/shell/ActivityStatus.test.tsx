@@ -347,12 +347,13 @@ describe('agent activity in the title band', () => {
         expect(tooltip.textContent).toContain('Run tests');
         expect(tooltip.textContent).toContain('Pending');
 
-        // Focusing the waiting_user pill shows its Waiting for you status chip inside the card.
+        // Focusing the waiting_user pill opens its checklist card without duplicating the row status in the header.
         const layoutTrigger = layout.querySelector<HTMLElement>('[role="img"]')!;
         await act(async () => layoutTrigger.focus());
         const layoutTooltip = document.body.querySelector<HTMLElement>('[role="tooltip"]')!;
-        expect(layoutTooltip.textContent).toContain('Waiting for you');
+        expect(layoutTooltip.textContent).toContain('0 of 1 done');
         expect(layoutTooltip.textContent).toContain('Confirm');
+        expect(layoutTooltip.textContent).not.toContain('Waiting for you');
     });
 
     it('keeps a green progress border with a warning dot for an unread completed chat with a workPlan', async () => {
