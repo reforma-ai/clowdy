@@ -7,6 +7,9 @@ import { externalBrowserUrl } from '../../bridge/browser';
 import { SYSTEM_LINK_DESTINATIONS } from '../../bridge/linkDestinations';
 import { newChatFromShell } from '../../shell/shellCommands';
 import { useRootStore } from '../../stores';
+import { chatFolder } from '../agents/agentTree';
+import { chatPlace, isSamePlace, panelPlace } from '../sidePanel/currentPlace';
+import { panelPlaceTarget } from '../sidePanel/infoSelection';
 import { browserPreference } from './browserPreference';
 import { browserOf, openOnBoundDevice, otherDeviceOf, tabSpaceOf } from './deviceBrowser';
 import { keepHostedBrowserLinkFor } from './hostedBrowserLinks';
@@ -68,6 +71,41 @@ export function BrowserLinks() {
             },
             chatId => void browser.setActiveChat?.(chatId),
             { fireImmediately: true }
+        );
+        const stopPanelContext = reaction(
+            () => {
+                const uiProjectId = root.selectedProjectId;
+                if (!uiProjectId || !root.hasActivePlace || !root.showsProjectScreen || !root.browserSettings.enabled)
+                    return null;
+                const ui = root.ui.forProject(uiProjectId);
+                const { binding, activeProject } = panelPlaceTarget(root, root.selectedProject, ui);
+                const daemonId = otherDeviceOf(binding);
+                if (!binding || !daemonId || binding.status !== 'connected' || !activeProject) return null;
+                const place = panelPlace(activeProject, ui);
+                if (!place?.folder?.id) return null;
+                const chat = !ui.draft && ui.chatId ? activeProject.chats.get(ui.chatId) : undefined;
+                const chatMatchesPlace =
+                    chat !== undefined &&
+                    isSamePlace(
+                        place,
+                        chatPlace(
+                            activeProject.project.folders,
+                            chat,
+                            chatFolder(activeProject.chats, activeProject.project.folders, chat.id)?.folder
+                        )
+                    );
+                return {
+                    daemonId,
+                    projectId: binding.project.id,
+                    place: {
+                        folderId: place.folder.id,
+                        ...(place.workspace?.id && { workspaceId: place.workspace.id }),
+                    },
+                    ...(chatMatchesPlace && { chatId: chat.id }),
+                };
+            },
+            context => void browser.setPanelContext?.(context)?.catch(() => undefined),
+            { fireImmediately: true, equals: compareStructural }
         );
         const off = browser.onOpenLink(url => {
             // A link that was on its way when the browser was turned off goes to the system browser, as main now sends the rest.
@@ -147,6 +185,8 @@ export function BrowserLinks() {
             document.removeEventListener('pointerdown', interaction, true);
             document.removeEventListener('keydown', interaction, true);
             stopChat();
+            stopPanelContext();
+            void browser.setPanelContext?.(null)?.catch(() => undefined);
             off();
             offControl?.();
             offPageShortcut?.();

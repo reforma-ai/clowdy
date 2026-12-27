@@ -635,4 +635,80 @@ describe('BrowserLinks with a second device', () => {
             root.dispose();
         }
     });
+
+    it('reports exact routed-device panel context (place + matching chatId) and clears on worktree mismatch, draft, or unmount', async () => {
+        const { root, uiProjectId } = await setupDeviceSpace({
+            withLocalProject: false,
+            online: true,
+        });
+        const binding = root.panelPlaceBinding(uiProjectId)!;
+        const remoteDaemonId = binding.daemonId;
+        const remoteId = binding.project.id;
+        const remoteFolder = binding.project.folders[0]!;
+        const setActiveChat = vi.fn(async () => undefined);
+        const setPanelContext = vi.fn(async () => undefined);
+        (window as { desktop?: unknown }).desktop = {
+            browser: {
+                command: vi.fn(async () => ({ tabs: [], selectedId: null as string | null })),
+                setLinkDestinations: vi.fn(async () => undefined),
+                setActiveChat,
+                setPanelContext,
+                onOpenLink: () => () => undefined,
+            },
+        };
+        const container = document.createElement('div');
+        document.body.append(container);
+        const tree = createRoot(container);
+        try {
+            await act(async () =>
+                tree.render(
+                    <RootStoreProvider value={root}>
+                        <BrowserLinks />
+                    </RootStoreProvider>
+                )
+            );
+            expect(setActiveChat).toHaveBeenLastCalledWith('cht_remote_1');
+            expect(setPanelContext).toHaveBeenLastCalledWith({
+                daemonId: remoteDaemonId,
+                projectId: remoteId,
+                place: { folderId: remoteFolder.id },
+                chatId: 'cht_remote_1',
+            });
+
+            // Switching the side panel to a different worktree keeps the panel's worktree place while omitting chatId.
+            await act(async () => {
+                root.ui.forProject(uiProjectId).setSidePanelPlace({
+                    folder: remoteFolder,
+                    workspace: {
+                        id: 'wsp_other',
+                        folderId: remoteFolder.id,
+                        path: '/remote/worktrees/other',
+                        managed: true,
+                        ready: true,
+                    },
+                });
+            });
+            expect(setPanelContext).toHaveBeenLastCalledWith({
+                daemonId: remoteDaemonId,
+                projectId: remoteId,
+                place: { folderId: remoteFolder.id, workspaceId: 'wsp_other' },
+            });
+
+            // Opening a draft omits chatId even on the matching folder.
+            await act(async () => {
+                root.ui.forProject(uiProjectId).setSidePanelPlace(null);
+                root.ui.forProject(uiProjectId).openDraft();
+            });
+            expect(setPanelContext).toHaveBeenLastCalledWith({
+                daemonId: remoteDaemonId,
+                projectId: remoteId,
+                place: { folderId: remoteFolder.id },
+            });
+        } finally {
+            await act(async () => tree.unmount());
+            expect(setPanelContext).toHaveBeenLastCalledWith(null);
+            container.remove();
+            root.dispose();
+        }
+    });
 });
