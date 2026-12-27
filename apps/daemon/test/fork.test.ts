@@ -1,6 +1,7 @@
 import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { defaultAutopilotPolicy } from '@clowdy/protocol';
 
 import { executeCommandAsync } from '../src/commands';
 import { setDelegationSnapshot } from '../src/db/appSettings';
@@ -115,6 +116,32 @@ const count = (h: Harness, table: string) =>
 const errorOf = (result: CommandResult) => (result.ok ? undefined : result.error.code);
 const attachmentFolders = (h: Harness) =>
     existsSync(join(h.config.dataDir, 'attachments')) ? readdirSync(join(h.config.dataDir, 'attachments')).sort() : [];
+
+test('a fork is told the settings that changed since the turn its session was copied at', async () => {
+    const { h, engine, chat, read, turn } = await setup();
+    const notice = 'These are the current settings of this chat';
+    await turn('One');
+    const answer = (await read()).find(item => item.body.kind === 'assistant')!;
+    const send = async (chatId: string, text: string) => {
+        const turns = engine.turns.length;
+        const { runId } = h.ok('chat.send', { chatId, text }) as { runId: string };
+        await waitFor(() => engine.turns.length === turns + 1 && h.run(runId).status === 'succeeded', text);
+        return engine.turns[turns]!.prompt;
+    };
+
+    const same = await forked(h, chat.id, answer.id);
+    expect(await send(same.id, 'Same settings')).not.toContain(notice);
+
+    const changed = await forked(h, chat.id, answer.id);
+    h.ok('chat.setAutopilot', { chatId: changed.id, policy: defaultAutopilotPolicy('full') });
+    expect(await send(changed.id, 'Other settings')).toContain(notice);
+
+    // The source was told of a change after the point the fork is cut at.
+    h.ok('chat.setAutopilot', { chatId: chat.id, policy: defaultAutopilotPolicy('full') });
+    expect(await send(chat.id, 'Two')).toContain(notice);
+    const earlier = await forked(h, chat.id, answer.id);
+    expect(await send(earlier.id, 'From before the change')).toContain(notice);
+});
 
 describe('the title of a fork', () => {
     test('counts the forks a title has been through, and a chat with no title of its own keeps none', () => {

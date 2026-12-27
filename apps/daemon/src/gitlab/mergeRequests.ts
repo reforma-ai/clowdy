@@ -299,19 +299,6 @@ export class GitLabMergeRequests {
         return { detail, notes: notes ?? [] };
     }
 
-    /** Merges an open, clean merge request without bypassing repository protection rules. */
-    async merge(repo: GitHubRepo, iid: number): Promise<void> {
-        const id = projectId(repo);
-        const answer: ApiAnswer = await this.glab.api(hostnameOf(repo), [
-            '-X',
-            'PUT',
-            `projects/${id}/merge_requests/${iid}/merge`,
-        ]);
-        if (answer.ok) return;
-        if (answer.status === 401) this.forgetLogin(repo);
-        throw unavailable(failureWords(answer, "Couldn't merge the merge request") ?? GITLAB_WORDS.noAnswer);
-    }
-
     /**
      * One `glab api` call on the repository's host: GitLab's JSON answer, `undefined` when the login is no good, and for an `optional` read `null` when GitLab refused it for any
      * other reason. Any other failure is `unavailable` with words of our own.

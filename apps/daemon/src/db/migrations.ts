@@ -1341,4 +1341,11 @@ export const MIGRATIONS: Migration[] = [
             `);
         },
     },
+    {
+        version: 77,
+        up(db) {
+            // The Autopilot settings a run's agent was last told, so a turn can say that they changed.
+            db.run('ALTER TABLE runs ADD COLUMN told_policy TEXT');
+        },
+    },
 ];

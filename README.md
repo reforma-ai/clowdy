@@ -112,7 +112,7 @@ Choose how far the agent can go on its own:
 
 - **Manual** finishes the current request, delivers changes locally if configured, and waits for your next message.
 - **Copilot** can carry work through verification, open a pull request and address feedback when configured. You decide when to merge.
-- **Autopilot** can also post replies to pull request comments and merge once checks pass and review rules allow it, if you enable those actions.
+- **Autopilot** can also post replies to pull request comments and merge once checks pass and review rules allow it, if you enable those actions. The agent does the merge itself and follows the deployments and releases it starts.
 
 Set when the agent asks you to make a decision, which reviews to run and how to deliver the changes. You can step in at any point.
 
