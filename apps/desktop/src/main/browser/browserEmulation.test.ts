@@ -1,7 +1,8 @@
+import { agentIdentity, CLEAR_EMULATION, emulationCommands } from '@clowdy/protocol/browserEmulation';
 import { describe, expect, it } from 'vitest';
 
 import { deviceViewport, findDevice } from '../../shared/browserDevices';
-import { agentIdentity, CLEAR_EMULATION, emulationCommands, TabEmulation } from './browserEmulation';
+import { TabEmulation } from './browserEmulation';
 
 import type { WebContents } from 'electron';
 import type { BrowserViewport } from '../../shared/browserDevices';
