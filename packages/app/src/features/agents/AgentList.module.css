@@ -330,10 +330,13 @@
     height: var(--spacing-16);
     flex: none;
     grid-area: 1 / 1;
+    transition: opacity var(--transition-duration-fast) ease;
 }
 
 .groupFold {
     position: relative;
+    opacity: 0;
+    pointer-events: none;
 }
 
 .groupToggle {
@@ -344,16 +347,17 @@
     top: 50%;
     left: 50%;
     translate: -50% -50%;
-    opacity: 0;
     padding: 0;
 }
 
-.group:is(:hover, [data-focus-visible], :has(:focus-visible)) .groupToggle {
+.group:is(:hover, [data-hovered], [data-focus-visible], :has(:focus-visible)) .groupFold {
     opacity: 1;
+    pointer-events: auto;
 }
 
-.group:is(:hover, [data-focus-visible], :has(:focus-visible)) .groupIcon {
-    visibility: hidden;
+.group:is(:hover, [data-hovered], [data-focus-visible], :has(:focus-visible)) .groupIcon {
+    opacity: 0;
+    pointer-events: none;
 }
 
 /* The archive or new-chat action row of an empty group: drawn in the muted colour, hoverable like a row. */
@@ -546,6 +550,7 @@
     flex-shrink: 0;
     width: var(--spacing-16);
     height: var(--spacing-16);
+    transition: opacity var(--transition-duration-fast) ease;
 }
 
 .deviceToggle {
@@ -563,11 +568,12 @@
     color: var(--color-secondary-muted-text);
     cursor: pointer;
     opacity: 0;
+    pointer-events: none;
     outline: none;
     transition:
-        opacity var(--transition-duration-fast),
-        color var(--transition-duration-fast),
-        background-color var(--transition-duration-fast);
+        opacity var(--transition-duration-fast) ease,
+        color var(--transition-duration-fast) ease,
+        background-color var(--transition-duration-fast) ease;
 }
 
 .deviceToggle:hover {
@@ -577,16 +583,19 @@
 
 .deviceToggle:focus-visible {
     opacity: 1;
+    pointer-events: auto;
     color: var(--color-text);
     @ruleset focus-ring;
 }
 
 .deviceHeader:is(:hover, :focus-within) .deviceToggle {
     opacity: 1;
+    pointer-events: auto;
 }
 
 .deviceHeader:is(:hover, :focus-within) .deviceIcon {
-    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
 }
 
 .deviceName {
