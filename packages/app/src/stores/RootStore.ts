@@ -3764,8 +3764,7 @@ export class RootStore {
 
     /** Reconciles the device Space's folder names and portable `origin` git URLs with its linked backend. */
     async syncProjectFolders(
-        target: ProjectId | Pick<Project, 'id' | 'folders' | 'personal'>,
-        options?: { removedFolderNames?: readonly string[] }
+        target: ProjectId | Pick<Project, 'id' | 'folders' | 'personal'>
     ): Promise<void> {
         if (!this.#backends || this.disposed) return;
         const projectId = typeof target === 'string' ? target : target.id;
@@ -3796,7 +3795,6 @@ export class RootStore {
             project,
             folderRemoteUrls,
             goneFolderIds: goneFolderIds(info),
-            removedFolderNames: options?.removedFolderNames,
             refreshSource: () => {
                 const source = session.states.get(project.id)?.source;
                 if (source?.loaded) void source.poll();
