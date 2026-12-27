@@ -4,7 +4,6 @@ import { browserStorage, type KeyValueStorage, readStored, writeStored } from '.
 
 /** Reorderable sections inside the Info panel scroll area, in default top-to-bottom order. */
 export const INFO_PANEL_BLOCKS = [
-    'workspace',
     'changes',
     'workProgress',
     'tasks',
@@ -39,7 +38,6 @@ function normalizedOrder(value: unknown): InfoPanelBlock[] {
 
 function defaultVisibility(): Record<InfoPanelSection, boolean> {
     return {
-        workspace: true,
         changes: true,
         workProgress: true,
         tasks: true,

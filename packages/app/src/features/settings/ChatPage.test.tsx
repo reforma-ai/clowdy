@@ -461,16 +461,16 @@ describe('ChatPage', () => {
         expect(infoPanelPreferences.isShown('commands')).toBe(false);
         expect(commandsSwitch.checked).toBe(false);
 
-        const workspaceHandle = sortable.querySelector<HTMLButtonElement>('button[aria-label="Reorder Workspace"]')!;
+        const changesHandle = sortable.querySelector<HTMLButtonElement>('button[aria-label="Reorder Source control"]')!;
         act(() => {
-            workspaceHandle.focus();
-            workspaceHandle.dispatchEvent(
+            changesHandle.focus();
+            changesHandle.dispatchEvent(
                 new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })
             );
         });
-        expect(infoPanelPreferences.order.slice(0, 2)).toEqual(['changes', 'workspace']);
+        expect(infoPanelPreferences.order.slice(0, 2)).toEqual(['workProgress', 'changes']);
         expect(document.activeElement).toBe(
-            sortable.querySelector<HTMLButtonElement>('button[aria-label="Reorder Workspace"]')
+            sortable.querySelector<HTMLButtonElement>('button[aria-label="Reorder Source control"]')
         );
 
         act(() => {
@@ -478,6 +478,6 @@ describe('ChatPage', () => {
                 new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })
             );
         });
-        expect(infoPanelPreferences.order.slice(0, 2)).toEqual(['workspace', 'changes']);
+        expect(infoPanelPreferences.order.slice(0, 2)).toEqual(['changes', 'workProgress']);
     });
 });

@@ -1,22 +1,20 @@
+import { Box } from '@clowdy/components/Box';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { SortableList } from '@clowdy/components/SortableList';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
+import { Checkbox, Commit, Plan, Robot2, Server, Version } from '@clowdy/icons/14';
+import { History } from '@clowdy/icons/16';
 import { observer } from 'mobx-react-lite';
 
 import { type InfoPanelBlock, infoPanelPreferences } from '../chats/infoPanelPreferences';
 import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
 
-const INFO_BLOCK_META: Record<InfoPanelBlock, { title: string; description: string }> = {
-    workspace: {
-        get title() {
-            return m.desktop_conversation_workspace();
-        },
-        get description() {
-            return m.desktop_settings_info_panel_workspace_description();
-        },
-    },
+const INFO_BLOCK_META: Record<
+    InfoPanelBlock,
+    { title: string; description: string; icon: typeof Version; size: number }
+> = {
     changes: {
         get title() {
             return m.desktop_workspace_source_control();
@@ -24,6 +22,8 @@ const INFO_BLOCK_META: Record<InfoPanelBlock, { title: string; description: stri
         get description() {
             return m.desktop_settings_info_panel_changes_description();
         },
+        icon: Version,
+        size: 14,
     },
     workProgress: {
         get title() {
@@ -32,6 +32,8 @@ const INFO_BLOCK_META: Record<InfoPanelBlock, { title: string; description: stri
         get description() {
             return m.desktop_settings_info_panel_work_progress_description();
         },
+        icon: Plan,
+        size: 14,
     },
     tasks: {
         get title() {
@@ -40,6 +42,8 @@ const INFO_BLOCK_META: Record<InfoPanelBlock, { title: string; description: stri
         get description() {
             return m.desktop_settings_info_panel_tasks_description();
         },
+        icon: Checkbox,
+        size: 14,
     },
     agents: {
         get title() {
@@ -48,6 +52,8 @@ const INFO_BLOCK_META: Record<InfoPanelBlock, { title: string; description: stri
         get description() {
             return m.desktop_settings_info_panel_agents_description();
         },
+        icon: Robot2,
+        size: 14,
     },
     lastRun: {
         get title() {
@@ -56,6 +62,8 @@ const INFO_BLOCK_META: Record<InfoPanelBlock, { title: string; description: stri
         get description() {
             return m.desktop_settings_info_panel_last_run_description();
         },
+        icon: History,
+        size: 16,
     },
     changedFiles: {
         get title() {
@@ -64,6 +72,8 @@ const INFO_BLOCK_META: Record<InfoPanelBlock, { title: string; description: stri
         get description() {
             return m.desktop_settings_info_panel_changed_files_description();
         },
+        icon: Commit,
+        size: 14,
     },
     commands: {
         get title() {
@@ -72,14 +82,25 @@ const INFO_BLOCK_META: Record<InfoPanelBlock, { title: string; description: stri
         get description() {
             return m.desktop_settings_info_panel_commands_description();
         },
+        icon: Server,
+        size: 14,
     },
 };
 
 const InfoPanelBlockRow = observer(function InfoPanelBlockRow({ block }: { block: InfoPanelBlock }) {
     const meta = INFO_BLOCK_META[block];
+    const Icon = meta.icon;
     return (
         <SettingsLayout.Card>
-            <SettingsLayout.Row title={meta.title} description={meta.description}>
+            <SettingsLayout.Row
+                icon={
+                    <Box as="span" align="center" justify="center" style={{ width: 16 }}>
+                        <Icon width={meta.size} height={meta.size} aria-hidden />
+                    </Box>
+                }
+                title={meta.title}
+                description={meta.description}
+            >
                 <Switch
                     aria-label={meta.title}
                     size="sm"

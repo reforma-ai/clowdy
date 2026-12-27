@@ -345,7 +345,7 @@ const ArchivedChatsButton = observer(function ArchivedChatsButton() {
             <Button
                 ref={archiveButton}
                 iconOnly
-                size="xs"
+                size="sm"
                 variant="filling"
                 color="secondary"
                 aria-label={m.desktop_space_open_archived_chats()}

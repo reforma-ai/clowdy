@@ -3,7 +3,7 @@ import { FileDiffStat } from '@clowdy/components/DiffStat';
 import { GridListItem } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { ChevronDown } from '@clowdy/icons/14';
+import { ChevronDown, Diff } from '@clowdy/icons/14';
 import { useState } from 'react';
 
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
@@ -132,26 +132,33 @@ function RunFiles({
     );
 }
 
-function RunTotals({ changes }: { changes: RepositoryChanges }) {
+function RunLineTotals({ changes }: { changes: RepositoryChanges }) {
     const totals = plateTotals(changes);
+    if (!totals.additions && !totals.deletions) return null;
 
+    return (
+        <span className={styles.counts}>
+            {totals.additions && (
+                <Text variant="xs" color="success">
+                    {totals.additions}
+                </Text>
+            )}
+            {totals.deletions && (
+                <Text variant="xs" color="danger">
+                    {totals.deletions}
+                </Text>
+            )}
+        </span>
+    );
+}
+
+function RunTotals({ changes }: { changes: RepositoryChanges }) {
     return (
         <>
             <Text variant="xs" color="secondary">
                 {filesWords(changes.fileCount)}
             </Text>
-            <span className={styles.counts}>
-                {totals.additions && (
-                    <Text variant="xs" color="success">
-                        {totals.additions}
-                    </Text>
-                )}
-                {totals.deletions && (
-                    <Text variant="xs" color="danger">
-                        {totals.deletions}
-                    </Text>
-                )}
-            </span>
+            <RunLineTotals changes={changes} />
         </>
     );
 }
@@ -176,8 +183,12 @@ function RunPlate({
                 {({ state }) => (
                     <>
                         <CollapsibleTrigger asChild>
-                            <ComposerBannerHeader expanded={state.isExpanded} summary={<RunTotals changes={changes} />}>
-                                {m.desktop_last_run_changes()}
+                            <ComposerBannerHeader
+                                icon={<Diff />}
+                                expanded={state.isExpanded}
+                                summary={<RunLineTotals changes={changes} />}
+                            >
+                                {m.desktop_shell_result_files_changed({ count: changes.fileCount })}
                             </ComposerBannerHeader>
                         </CollapsibleTrigger>
                         <RunFiles changes={changes} place={place} onOpen={onOpen} />

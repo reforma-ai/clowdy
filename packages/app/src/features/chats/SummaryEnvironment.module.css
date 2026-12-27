@@ -1,9 +1,0 @@
-/* Both icons stay visible when the checkout name has to truncate. */
-.trigger {
-    display: block;
-    min-width: 0;
-}
-
-.trigger svg {
-    flex-shrink: 0;
-}

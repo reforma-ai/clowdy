@@ -304,7 +304,6 @@ describe('the status blocks of a chat', () => {
                 'agents',
                 'tasks',
                 'workProgress',
-                'workspace',
                 'changes',
                 'lastRun',
                 'changedFiles',

@@ -259,6 +259,7 @@ export function ComposerBannerStatus({
 }
 
 interface ComposerBannerHeaderProps extends ButtonProps {
+    icon?: ReactNode;
     summary?: ReactNode;
     expanded: boolean;
     /** A separate control, such as Stop all, that does not toggle the rows. */
@@ -270,6 +271,7 @@ export function ComposerBannerHeader({
     children,
     className,
     contentClassName,
+    icon,
     summary,
     expanded,
     action,
@@ -286,9 +288,20 @@ export function ComposerBannerHeader({
                 contentClassName={cn(styles.headerContent, contentClassName)}
                 aria-expanded={expanded}
             >
-                <Text variant="xs" weight="medium" className={styles.headerTitle}>
-                    {children}
-                </Text>
+                {icon ? (
+                    <span className={styles.headerLeading}>
+                        <span className={styles.icon} aria-hidden>
+                            {icon}
+                        </span>
+                        <Text variant="xs" weight="medium" className={styles.headerTitle}>
+                            {children}
+                        </Text>
+                    </span>
+                ) : (
+                    <Text variant="xs" weight="medium" className={styles.headerTitle}>
+                        {children}
+                    </Text>
+                )}
                 <span className={styles.summary}>
                     {summary}
                     <ChevronDown className="chevron next" aria-expanded={expanded} aria-hidden />

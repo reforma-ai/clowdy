@@ -1,8 +1,7 @@
-import * as m from '@clowdy/i18n/messages';
 import { Fragment, type ReactNode, useEffect, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
-import { useProjectState, useProjectUi } from '../../stores';
+import { useProjectState } from '../../stores';
 import styles from './ChatSummary.module.css';
 import { type InfoPanelBlock, infoPanelPreferences } from './infoPanelPreferences';
 import { restingItems } from './LastRunBanner';
@@ -11,8 +10,6 @@ import { chatProgress } from './progress';
 import { RunningAgents } from './RunningAgents';
 import { SummaryBranchLists } from './SummaryBranchLists';
 import { SummaryChanges } from './SummaryChanges';
-import { WorkspaceMenuButton } from './SummaryEnvironment';
-import { SummaryGroup } from './SummaryRow';
 import { SummaryServers } from './SummaryServers';
 import { TasksBanner } from './TasksBanner';
 import { type SummaryGit, summaryGitState } from './useSummaryGit';
@@ -22,7 +19,7 @@ import type { Chat, GitChanges, Run } from '@clowdy/protocol';
 import type { RunStream } from '../../stores';
 
 /**
- * What the summary holds, in the popover while it is open and in the column while it stands, in one format (`SummaryGroup` and `SummaryRow`): the place's environment, everything the place has
+ * What the summary holds, in the popover while it is open and in the column while it stands, in one format (`SummaryGroup` and `SummaryRow`): everything the place has
  * changed (the last run's among it) and the pull requests of the branch, the tasks and work in progress, and finally the context window (the same work data the plates
  * above the message box have, which the person may switch off there in Settings > Chat, and which the popover holds all the same).
  * The Git reads and lists stay mounted when the selected chat changes within the same checkout.
@@ -42,7 +39,6 @@ export function SummaryContent({
     pickerKey: string;
 }) {
     const project = useProjectState();
-    const ui = useProjectUi();
     const progress = chat ? chatProgress(project.tasksOfChat(chat.id), project.statuses) : undefined;
     const workPlan = run?.workPlan?.steps.length ? run.workPlan : undefined;
     const lastRun = useLastRunPlate(chat, run, restingItems(run, stream));
@@ -52,15 +48,6 @@ export function SummaryContent({
     const checkout = JSON.stringify([folder.id, workspace?.id]);
 
     const blocks: Record<InfoPanelBlock, ReactNode> = {
-        workspace: !ui.groupByWorktree && (
-            <SummaryGroup
-                title={m.desktop_conversation_workspace()}
-                summary={
-                    <WorkspaceMenuButton key={pickerKey} git={git} pending={summaryGitState(git).kind === 'pending'} />
-                }
-                children={null}
-            />
-        ),
         changes: <SummaryChanges git={git} chatId={chat?.id} pickerKey={pickerKey} />,
         workProgress: chat && run && workPlan && (
             <WorkProgressBanner key={`work-progress:${run.id}`} run={run} plan={workPlan} />
