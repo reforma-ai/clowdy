@@ -20,6 +20,7 @@ import { discardAnnotationDraft } from '../chats/discardAnnotationDraft';
 import { pendingDraftSend, useDraftSending } from '../chats/draftSending';
 import { newChatDefaults, startingChoice } from '../chats/newChatDefaults';
 import { refreshFolderGit, useFolderGit } from '../openWith';
+import { openDeviceSettings } from '../settings/openDeviceSettings';
 import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog';
 import { currentPlace } from '../sidePanel/currentPlace';
 import { spaceClones } from '../spaceFolders/spaceClones';
@@ -569,8 +570,7 @@ export const DraftChat = observer(function DraftChat({
                                             onSetUpGit={
                                                 canSetUpGit
                                                     ? () => {
-                                                          root.ui.setSettingsDaemonId(daemonId);
-                                                          root.ui.openSettings('source-control');
+                                                          openDeviceSettings(root, 'source-control', placeTransport);
                                                       }
                                                     : undefined
                                             }

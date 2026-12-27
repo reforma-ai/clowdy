@@ -161,15 +161,6 @@ const Outlet = observer(function Outlet() {
 
     const space = root.spaceForUiProject(project.id);
     const canSetUp = Boolean(spaceFolderSetupConnection(root, space));
-    const hasReadyBinding = root
-        .projectBindings(project.id)
-        .some(binding => binding.state?.status === 'ready' && !root.isRemovedDevice(binding.daemonId));
-    if (!hasReadyBinding && project.status === 'loading')
-        return <ScreenLoader label={m.desktop_settings_copy_loading()} />;
-
-    if (!hasReadyBinding && project.status === 'failed')
-        return <Unreachable message={project.error} onRetry={() => void project.load()} />;
-
     const hasAgentBindings =
         root.projectBindings(project.id).some(binding => !root.isRemovedDevice(binding.daemonId)) ||
         root.spaceMachineChoices(project.id).length > 0;

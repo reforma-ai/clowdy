@@ -43,8 +43,8 @@ export function useSpaceBindingsData(
     worktreesEnabled: boolean,
     infoEnabled = true
 ): SpaceBindingsData {
-    const enrolled = bindings.filter(binding => binding.state && !binding.state.backendOnly);
-    const key = enrolled
+    const scopedBindings = bindings.filter(binding => binding.state && !binding.state.backendOnly);
+    const key = scopedBindings
         .map(binding => {
             const chats = [...(binding.state?.chats.values() ?? [])]
                 .filter(chat => chat.workspace)
@@ -68,7 +68,7 @@ export function useSpaceBindingsData(
 
     const unsettledByDaemon = new Map<string, ReadonlySet<string>>();
     if (worktreesEnabled) {
-        for (const binding of enrolled) {
+        for (const binding of scopedBindings) {
             const ready = readyWorkspaceTokens(binding.state!.chats.values());
             const settled = settledByDaemon.get(binding.daemonId);
             const unsettled = unsettledWorkspaceIds(
@@ -80,7 +80,7 @@ export function useSpaceBindingsData(
     }
 
     useEffect(() => {
-        if (!worktreesEnabled || enrolled.length === 0) {
+        if (!worktreesEnabled || scopedBindings.length === 0) {
             setWorktreesByDaemon(current => (current.size === 0 ? current : new Map()));
             setSettledByDaemon(current => (current.size === 0 ? current : new Map()));
             return;
@@ -88,12 +88,14 @@ export function useSpaceBindingsData(
         let disposed = false;
         const cleanups: Array<() => void> = [];
         const readyByDaemon = new Map(
-            enrolled.map(binding => [binding.daemonId, readyWorkspaceTokens(binding.state!.chats.values())] as const)
+            scopedBindings.map(
+                binding => [binding.daemonId, readyWorkspaceTokens(binding.state!.chats.values())] as const
+            )
         );
         setSettledByDaemon(current => {
             let changed = false;
             const next = new Map<string, { projectId: string; tokens: ReadyWorkspaceTokens }>();
-            for (const binding of enrolled) {
+            for (const binding of scopedBindings) {
                 const entry = current.get(binding.daemonId);
                 if (!entry || entry.projectId !== binding.project.id) {
                     if (entry) changed = true;
@@ -106,7 +108,7 @@ export function useSpaceBindingsData(
             if (next.size !== current.size) changed = true;
             return changed ? next : current;
         });
-        const settleDaemon = (binding: (typeof enrolled)[number]) => {
+        const settleDaemon = (binding: (typeof scopedBindings)[number]) => {
             if (binding.status !== 'connected' || binding.state?.status !== 'ready') return;
             const ready = readyByDaemon.get(binding.daemonId)!;
             void worktreeCache(binding.transport)
@@ -127,7 +129,7 @@ export function useSpaceBindingsData(
         const sync = () => {
             if (disposed) return;
             const next = new Map<string, readonly FolderWorktrees[]>();
-            for (const binding of enrolled) {
+            for (const binding of scopedBindings) {
                 const cache = worktreeCache(binding.transport);
                 const folders = cache.projects.entry(binding.project.id).value.folders;
                 if (folders) next.set(binding.daemonId, folders);
@@ -135,9 +137,9 @@ export function useSpaceBindingsData(
             setWorktreesByDaemon(next);
         };
         const refreshAll = () => {
-            for (const binding of enrolled) settleDaemon(binding);
+            for (const binding of scopedBindings) settleDaemon(binding);
         };
-        for (const binding of enrolled) {
+        for (const binding of scopedBindings) {
             const cache = worktreeCache(binding.transport);
             cleanups.push(cache.projects.subscribe(binding.project.id, sync));
             settleDaemon(binding);
@@ -145,10 +147,10 @@ export function useSpaceBindingsData(
         sync();
         window.addEventListener('focus', refreshAll);
         const stopTidy = onTidyFinished((owner, id) => {
-            if (owner === root && enrolled.some(b => b.project.id === id)) refreshAll();
+            if (owner === root && scopedBindings.some(b => b.project.id === id)) refreshAll();
         });
         const stopGit = onFolderGitRefresh(id => {
-            for (const binding of enrolled) {
+            for (const binding of scopedBindings) {
                 if (binding.project.id === id) settleDaemon(binding);
             }
         });
@@ -159,12 +161,11 @@ export function useSpaceBindingsData(
             stopGit();
             window.removeEventListener('focus', refreshAll);
         };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [root, worktreesEnabled, key]);
 
     useEffect(() => {
-        if (!infoEnabled || enrolled.length === 0) {
-            if (enrolled.length === 0) setInfoByDaemon(current => (current.size === 0 ? current : new Map()));
+        if (!infoEnabled || scopedBindings.length === 0) {
+            if (scopedBindings.length === 0) setInfoByDaemon(current => (current.size === 0 ? current : new Map()));
             return;
         }
         let disposed = false;
@@ -173,7 +174,7 @@ export function useSpaceBindingsData(
             if (disposed) return;
             setInfoByDaemon(current => {
                 const next = new Map<string, ProjectInfo>();
-                for (const binding of enrolled) {
+                for (const binding of scopedBindings) {
                     const match = projectsInfoOf(binding.transport).get(binding.project.id);
                     if (match) next.set(binding.daemonId, match);
                 }
@@ -186,20 +187,20 @@ export function useSpaceBindingsData(
                 return next;
             });
         };
-        const refreshBinding = (binding: (typeof enrolled)[number]) => {
+        const refreshBinding = (binding: (typeof scopedBindings)[number]) => {
             if (binding.status !== 'connected' || binding.state?.status !== 'ready') return;
             void projectsInfoOf(binding.transport).refreshProject(binding.project.id);
         };
         const refreshAll = () => {
-            for (const binding of enrolled) refreshBinding(binding);
+            for (const binding of scopedBindings) refreshBinding(binding);
         };
-        for (const binding of enrolled) {
+        for (const binding of scopedBindings) {
             cleanups.push(projectsInfoOf(binding.transport).subscribe(sync));
             refreshBinding(binding);
         }
         sync();
         const onFocus = () => {
-            for (const binding of enrolled) {
+            for (const binding of scopedBindings) {
                 if (binding.status === 'connected' && binding.state?.status === 'ready')
                     void projectsInfoOf(binding.transport).refreshAll();
             }
@@ -209,7 +210,7 @@ export function useSpaceBindingsData(
             if (!document.hidden) refreshAll();
         }, 60_000);
         const stopGit = onFolderGitRefresh(id => {
-            for (const binding of enrolled) {
+            for (const binding of scopedBindings) {
                 if (binding.project.id === id) refreshBinding(binding);
             }
         });
@@ -220,7 +221,6 @@ export function useSpaceBindingsData(
             window.removeEventListener('focus', onFocus);
             clearInterval(timer);
         };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [infoEnabled, key]);
 
     const unsettledKey = JSON.stringify([...unsettledByDaemon].map(([id, values]) => [id, [...values]]));

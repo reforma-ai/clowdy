@@ -10,6 +10,7 @@ import { hideSpace } from '../settings/projects/projectActions';
 import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog';
 import { spaceFolderConnection } from '../spaceFolders/SpaceFolders';
 import { ArchiveList } from './ArchiveButton';
+import { loadedProjectBindings } from './hiddenFoldersView';
 
 import type { Chat, Project, ProjectId } from '@clowdy/protocol';
 import type { RefObject } from 'react';
@@ -30,17 +31,9 @@ export type SpaceArchiveSource = DaemonProjectBinding & {
 
 /** Every loaded device contributes its own archive, irrespective of the open chat. */
 export function spaceArchive(root: RootStore, projectId: ProjectId): SpaceArchiveSource[] {
-    return root
-        .projectBindings(projectId)
-        .filter((binding): binding is DaemonProjectBinding & { state: ProjectState } =>
-            Boolean(
-                binding.state &&
-                    !binding.state.backendOnly &&
-                    binding.state.status === 'ready' &&
-                    !root.isRemovedDevice(binding.daemonId)
-            )
-        )
-        .map(binding => ({ ...binding, chats: archivedChatsOf(binding.state) }));
+    return loadedProjectBindings(root, root.projectBindings(projectId), root.spaceMachineChoices(projectId)).map(
+        binding => ({ ...binding, chats: archivedChatsOf(binding.state) })
+    );
 }
 
 /** The space-level actions shared by the Space menu and the Space switcher context menu. */

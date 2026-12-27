@@ -64,7 +64,7 @@ export function draftDeviceTarget({
         (folderId ? undefined : folders.find(folder => folder.id === source?.id)) ??
         (sourceBackendId ? folders.find(folder => backendIds.get(folder.id) === sourceBackendId) : undefined) ??
         (sourceName ? folders.find((_, index) => folderNames(folders)[index] === sourceName) : undefined) ??
-        folders[0];
+        (source && (sourceFolderId || folderId) ? undefined : folders[0]);
     const unprovisionedIds = new Set(
         folders.filter(folder => !native.some(candidate => candidate.id === folder.id)).map(folder => folder.id)
     );
@@ -161,6 +161,8 @@ export async function prepareDraftDeviceTarget({
         target = resolve();
         catalogId = target.selected && target.backendIds.get(target.selected.id);
     }
+    if (!target.selected && sourceFolders.length)
+        throw new Error(m.desktop_conversation_couldn_t_prepare_this_machine());
     if (target.selected && target.noGitIds.has(target.selected.id))
         throw new Error(m.desktop_conversation_folder_no_git_remote());
     if ((!root.cloudOnly && auto) || (!catalogId && !root.cloudOnly)) {

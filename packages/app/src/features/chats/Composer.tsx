@@ -36,6 +36,7 @@ import { daemonAutopilotProfiles } from '../../stores/daemonScope';
 import { useWorkspaceBinding } from '../../stores/WorkspaceBinding';
 import { isQuestionPending } from '../../stream/questionDrafts';
 import { folderById } from '../agents/agentTree';
+import { openDeviceSettings } from '../settings/openDeviceSettings';
 import { chatPlace } from '../sidePanel/currentPlace';
 import { AutopilotToggle } from './AutopilotToggle';
 import { reconcileAnnotationCaptures } from './annotationCapture';
@@ -485,8 +486,7 @@ export function Composer({
     const [rememberedMode] = useState(readRememberedMode);
     const [pickedPolicy, setPickedPolicy] = useState<{ projectId: ProjectId | undefined; policy: AutopilotPolicy }>();
     const activeProjectId = chat?.projectId ?? start?.projectId;
-    const activeProject =
-        activeProjectId && typeof root.projectById === 'function' ? root.projectById(activeProjectId) : undefined;
+    const activeProject = root.sessionForTransport(transport)?.projects.find(project => project.id === activeProjectId);
     const spaceProfiles = activeProject ? (activeProject.settings.autopilotProfiles ?? {}) : undefined;
     const activeProfiles = resolveSpaceAutopilotProfiles(daemonAutopilotProfiles(root, transport), spaceProfiles);
     const draftBase =
@@ -591,8 +591,7 @@ export function Composer({
             toast.error({ message: m.desktop_conversation_provider_settings_unavailable_on_this_device() });
             return;
         }
-        if (daemonId) root.ui.setSettingsDaemonId(daemonId);
-        root.ui.openSettings('providers');
+        openDeviceSettings(root, 'providers', transport);
     };
     const provider = agents.find(agent => agent.id === run?.engine);
     const predictionEnabled = provider?.settings?.find(setting => setting.id === 'promptSuggestions')?.value !== false;
@@ -2109,7 +2108,7 @@ export function Composer({
                                     (start?.workspace?.mode === 'new' || start?.workspace?.mode === 'existing')
                                 }
                                 gitContext={personal ? PERSONAL_GIT_CONTEXT : undefined}
-                                onConfigureRole={() => root.ui.openSettings('delegation')}
+                                onConfigureRole={() => openDeviceSettings(root, 'delegation', transport)}
                                 onProfilesChange={next =>
                                     activeProjectId
                                         ? root.saveSpaceAutopilotProfiles(activeProjectId, next)

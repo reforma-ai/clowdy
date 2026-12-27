@@ -318,7 +318,7 @@ describe('cloudOnly workspace UI', () => {
         await act(async () => {
             root.ui.showSettingsPage('providers');
         });
-        expect(container.textContent).toContain('Add a machine to configure providers, skills, and tools');
+        expect(container.textContent).toContain(m.desktop_settings_no_device());
     });
 
     it('shows a retryable device error without a composer when auto-ensure fails', async () => {
@@ -412,7 +412,7 @@ describe('cloudOnly workspace UI', () => {
 
         expect(container.querySelector(`[aria-label="${m.desktop_conversation_message()}"]`)).toBeNull();
         const retryBtn = Array.from(container.querySelectorAll('button')).find(btn =>
-            btn.textContent?.includes(m.web_try_again())
+            btn.textContent?.includes(m.desktop_retry())
         );
         expect(retryBtn).toBeDefined();
         expect(buttonNamed(container, m.desktop_settings_edit_space_folders_action())).toBeDefined();
@@ -1953,7 +1953,7 @@ describe('cloudOnly workspace UI', () => {
         expect(root.spaceMachineChoices(root.selectedProjectId!)[0]?.online).toBe(true);
     });
 
-    it('shows devices while they load in parallel and removes a section that finishes with no chats', async () => {
+    it('shows devices loading in parallel and keeps their ready folders when they have no chats', async () => {
         act(() => reactRoot.unmount());
         container.remove();
         root.dispose();
@@ -2118,14 +2118,16 @@ describe('cloudOnly workspace UI', () => {
         expect(container.querySelector('[data-device-section="enrolled:cloud:mach_slow"]')).toBeNull();
         expect(root.selectedProjectUi?.draft).toBe(false);
 
-        // Slow Linux finishes empty -> Syncing with devices disappears, leaving only the device with chats.
+        // Slow Linux keeps its ready folder, as it does on desktop, once loading finishes.
         await act(async () => {
             releaseSlowProject();
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
         expect(container.querySelector('[data-syncing-devices]')).toBeNull();
-        expect(container.querySelector('[data-device-section="enrolled:cloud:mach_slow"]')).toBeNull();
+        expect(
+            container.querySelector('[data-device-section="enrolled:cloud:mach_slow"] [data-chat-move-place]')
+        ).not.toBeNull();
         expect(container.querySelector('[data-device-section="enrolled:cloud:mach_fast"]')?.textContent).toContain(
             'Fast Mac thread'
         );

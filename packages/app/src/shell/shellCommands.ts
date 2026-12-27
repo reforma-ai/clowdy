@@ -61,6 +61,8 @@ export interface ShellCommandsRoot
     > {
     hasActivePlace?: RootStore['hasActivePlace'];
     activePlaceBinding?: RootStore['activePlaceBinding'];
+    resolveDaemonId?: RootStore['resolveDaemonId'];
+    daemons?: Pick<RootStore['daemons'], 'primaryId'>;
     panelPlaceBinding?: RootStore['panelPlaceBinding'];
     shownProjects?: RootStore['shownProjects'];
     history: Pick<NavHistory, 'back' | 'forward' | 'canGoBack' | 'canGoForward' | 'canSwitchChat' | 'switchChat'>;
@@ -174,7 +176,9 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
                 const store = sideChatsOf(root.selectedProjectId);
                 if (store.docked) {
                     const ui = root.ui.forProject(root.selectedProjectId);
-                    store.rememberPanelTab(panelTabBeforeAsk(root.selectedProject, ui));
+                    store.rememberPanelTab(
+                        panelTabBeforeAsk(root.activePlaceBinding?.(root.selectedProjectId)?.state, ui)
+                    );
                     ui.toggleSidePanelTab('sideChats');
                 } else store.toggle();
             },
@@ -292,9 +296,12 @@ function closeableChatContext(root: ShellCommandsRoot) {
 
     const activeBinding = root.activePlaceBinding?.(spaceProject.id);
 
-    if (activeBinding && !activeBinding.isLocal && activeBinding.status !== 'connected') return undefined;
+    if (activeBinding && activeBinding.status !== 'connected') return undefined;
 
-    const activeProject = activeBinding?.state ?? spaceProject;
+    const requestedDaemonId =
+        ui.draftDaemonId ?? root.resolveDaemonId?.({ projectId: spaceProject.id, chatId: ui.chatId, runId: ui.runId });
+    if (!activeBinding && requestedDaemonId && requestedDaemonId !== root.daemons?.primaryId) return undefined;
+    const activeProject = activeBinding ? activeBinding.state : spaceProject;
 
     if (!activeProject?.project?.folders?.length) return undefined;
 

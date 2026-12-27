@@ -538,6 +538,13 @@ describe('new chat', () => {
         });
     });
 
+    it('pins Cmd+N to an unknown device instead of using the selected local project', () => {
+        Object.defineProperty(root, 'resolveDaemonId', { value: () => 'missing-device' });
+        ui.forProject('p').openChat('missing-device-chat');
+        press({ key: 'n', code: 'KeyN', metaKey: true });
+        expect(ui.forProject('p').draftDaemonId).toBe('missing-device');
+    });
+
     it('offers reopening browser tabs for a Space on another device', () => {
         Object.defineProperty(root, 'hasActivePlace', { value: true });
         Object.defineProperty(root, 'backendOnlySelected', { value: true });

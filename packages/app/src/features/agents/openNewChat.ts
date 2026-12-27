@@ -93,16 +93,28 @@ export function openNewChatIn(
 export function startNewChat(
     root: Pick<RootStore, 'selectedProjectId' | 'selectedProject' | 'ui'> & {
         activePlaceBinding?: RootStore['activePlaceBinding'];
+        resolveDaemonId?: RootStore['resolveDaemonId'];
+        daemons?: Pick<RootStore['daemons'], 'primaryId'>;
     }
 ): void {
     if (!root.selectedProjectId) return;
     const ui = root.ui.forProject(root.selectedProjectId);
     const binding = root.activePlaceBinding?.(root.selectedProjectId);
+    const daemonId =
+        binding?.daemonId ??
+        ui.draftDaemonId ??
+        ui.checkout?.daemonId ??
+        root.resolveDaemonId?.({
+            projectId: root.selectedProjectId,
+            chatId: ui.chatId,
+            runId: ui.runId,
+        });
+    const otherDevice = Boolean(daemonId && daemonId !== root.daemons?.primaryId);
     root.ui.closeSettings();
     openNewChat(
-        binding ? binding.state : root.selectedProject,
+        binding ? binding.state : otherDevice ? undefined : root.selectedProject,
         ui,
         undefined,
-        binding && !binding.isLocal ? binding.daemonId : null
+        binding ? (binding.isLocal ? null : binding.daemonId) : otherDevice ? daemonId! : null
     );
 }

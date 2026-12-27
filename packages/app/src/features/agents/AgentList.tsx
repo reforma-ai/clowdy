@@ -869,7 +869,6 @@ export function AgentList({
 
         const allFoldersHiddenOnDevice = bFolders.length > 0 && hiddenIds.size === bFolders.length;
         if (
-            !binding.isLocal &&
             !visibleBChats.length &&
             !visibleBDrafts.length &&
             (allFoldersHiddenOnDevice || !bArchived.length) &&
@@ -1037,58 +1036,51 @@ export function AgentList({
 
     const devices = loadedDevices.filter(device => device.entries.length > 0);
     const syncItems: SyncDeviceItem[] = [];
-    if (
-        bindings !== undefined ||
-        (machineChoices && machineChoices.length > 0) ||
-        devicesLoading ||
-        Boolean(ensuringMachine)
-    ) {
-        const seenSyncIds = new Set<string>();
-        const bindingById = new Map((bindings ?? []).map(binding => [binding.daemonId, binding]));
-        for (const binding of bindings ?? []) {
-            seenSyncIds.add(binding.daemonId);
-            if (root.isRemovedDevice?.(binding.daemonId)) continue;
-            const ensuring = ensuringMachine === binding.daemonId;
-            const loadingState =
-                !isTerminalStatus(binding.status) && (!binding.state || binding.state.status === 'loading');
-            const connecting =
-                binding.status === 'connecting' ||
-                (!isTerminalStatus(binding.status) && isDaemonConnecting(binding.daemonId));
-            const loading = ensuring || loadingState || connecting;
-            const failed = isTerminalStatus(binding.status) || binding.state?.status === 'failed';
-            syncItems.push({
-                daemonId: binding.daemonId,
-                machineId: binding.machineId,
-                ...(binding.backendId && { backendId: binding.backendId }),
-                isLocal: binding.isLocal,
-                name: root.daemonLabel(binding.daemonId),
-                state: loading ? 'loading' : failed ? 'failed' : 'done',
-                reconnecting: loading && !ensuring && !loadingState,
-            });
-        }
-        for (const choice of machineChoices ?? []) {
-            if (seenSyncIds.has(choice.daemonId) || bindingById.has(choice.daemonId)) continue;
-            const ensuring = ensuringMachine === choice.daemonId;
-            const loading =
-                ensuring ||
-                choice.status === 'connecting' ||
-                (!isTerminalStatus(choice.status) && choice.online && isDaemonConnecting(choice.daemonId));
-            const failed = isTerminalStatus(choice.status) && choice.status !== 'offline';
-            if (!loading && !choice.online && !failed) continue;
-            seenSyncIds.add(choice.daemonId);
-            syncItems.push({
-                daemonId: choice.daemonId,
-                machineId: choice.machineId,
-                ...(choice.backendId && { backendId: choice.backendId }),
-                isLocal: choice.isLocal,
-                name: choice.name || root.daemonLabel(choice.daemonId),
-                state: loading ? 'loading' : failed ? 'failed' : 'done',
-                reconnecting: loading && !ensuring,
-            });
-        }
-        const sortedSyncItems = sortBindingsByDevice(root, syncItems, machineChoices);
-        syncItems.splice(0, syncItems.length, ...sortedSyncItems);
+    const seenSyncIds = new Set<string>();
+    const bindingById = new Map(bindings.map(binding => [binding.daemonId, binding]));
+    for (const binding of bindings) {
+        seenSyncIds.add(binding.daemonId);
+        if (root.isRemovedDevice?.(binding.daemonId)) continue;
+        const ensuring = ensuringMachine === binding.daemonId;
+        const loadingState =
+            !isTerminalStatus(binding.status) && (!binding.state || binding.state.status === 'loading');
+        const connecting =
+            binding.status === 'connecting' ||
+            (!isTerminalStatus(binding.status) && isDaemonConnecting(binding.daemonId));
+        const loading = ensuring || loadingState || connecting;
+        const failed = isTerminalStatus(binding.status) || binding.state?.status === 'failed';
+        syncItems.push({
+            daemonId: binding.daemonId,
+            machineId: binding.machineId,
+            ...(binding.backendId && { backendId: binding.backendId }),
+            isLocal: binding.isLocal,
+            name: root.daemonLabel(binding.daemonId),
+            state: loading ? 'loading' : failed ? 'failed' : 'done',
+            reconnecting: loading && !ensuring && !loadingState,
+        });
     }
+    for (const choice of machineChoices ?? []) {
+        if (seenSyncIds.has(choice.daemonId) || bindingById.has(choice.daemonId)) continue;
+        const ensuring = ensuringMachine === choice.daemonId;
+        const loading =
+            ensuring ||
+            choice.status === 'connecting' ||
+            (!isTerminalStatus(choice.status) && choice.online && isDaemonConnecting(choice.daemonId));
+        const failed = isTerminalStatus(choice.status) && choice.status !== 'offline';
+        if (!loading && !choice.online && !failed) continue;
+        seenSyncIds.add(choice.daemonId);
+        syncItems.push({
+            daemonId: choice.daemonId,
+            machineId: choice.machineId,
+            ...(choice.backendId && { backendId: choice.backendId }),
+            isLocal: choice.isLocal,
+            name: choice.name || root.daemonLabel(choice.daemonId),
+            state: loading ? 'loading' : failed ? 'failed' : 'done',
+            reconnecting: loading && !ensuring,
+        });
+    }
+    const sortedSyncItems = sortBindingsByDevice(root, syncItems, machineChoices);
+    syncItems.splice(0, syncItems.length, ...sortedSyncItems);
     const isSyncing =
         Boolean(devicesLoading) ||
         (!root.remoteDevicesPaused && Boolean(ensuringMachine)) ||

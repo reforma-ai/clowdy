@@ -34,8 +34,10 @@ export function DraftMachineSelect({
     disableRemoteReason,
     onPick,
 }: DraftMachineSelectProps) {
-    const selected = choices.find(choice => choice.daemonId === selectedDaemonId) ?? choices[0];
-    if (!selected) return null;
+    const selected = choices.find(choice => choice.daemonId === selectedDaemonId) ?? {
+        daemonId: selectedDaemonId,
+        name: m.desktop_settings_device_unavailable(),
+    };
 
     const isEnsuring = Boolean(ensuring || ensuringDaemonId);
     const displayed = (ensuringDaemonId && choices.find(choice => choice.daemonId === ensuringDaemonId)) || selected;

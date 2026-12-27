@@ -167,8 +167,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
         card.workspace?.ready !== false &&
         card.daemonStatus !== 'offline' &&
         card.daemonStatus !== 'revoked';
-    const daemonConnected =
-        card.isLocal !== false || card.daemonStatus === undefined || card.daemonStatus === 'connected';
+    const daemonConnected = card.daemonStatus === undefined || card.daemonStatus === 'connected';
     const busyTerminalCount = useBusyTerminalCount(
         cardTransport,
         project.id,

@@ -17,6 +17,7 @@ import { ChatView } from '../chats/ChatView';
 import { newChatDraftKey } from '../chats/composerDrafts';
 import { transferDraftFiles } from '../chats/useComposerFiles';
 import { refreshFolderGit } from '../openWith/useFolderGit';
+import { openDeviceSettings } from '../settings/openDeviceSettings';
 import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog';
 import { useSidePanel } from '../sidePanel';
 import { spaceFolderSetupAccount } from '../spaceFolders/SpaceFolderSetup';
@@ -380,6 +381,7 @@ export function Screen() {
         pickDraftDevice,
     ]);
 
+    const autoDraftProjects = useRef(new Set<string>());
     const implicitDraftKeyRef = useRef<{
         projectId: string;
         key: string;
@@ -388,6 +390,7 @@ export function Screen() {
     } | null>(null);
     const claimImplicitDraft = useCallback(
         (draftId: string, navVersion: number) => {
+            autoDraftProjects.current.add(spaceProject.id);
             const current = implicitDraftKeyRef.current;
             if (current && current.projectId === spaceProject.id && current.claimedId === null) {
                 current.claimedId = draftId;
@@ -520,8 +523,7 @@ export function Screen() {
     );
     const openMachineGitSettings = canOpenMachineGitSettings
         ? () => {
-              root.ui.setSettingsDaemonId(machineError!.daemonId);
-              root.ui.openSettings('source-control');
+              openDeviceSettings(root, 'source-control', root.daemons.transportOf(machineError!.daemonId));
           }
         : undefined;
     const machineErrorName = machineError ? (failedChoice?.name ?? root.daemonLabel(machineError.daemonId)) : undefined;
@@ -566,7 +568,6 @@ export function Screen() {
                 } as const)
               : undefined;
 
-    const hasReadyBinding = bindings.some(binding => binding.state?.status === 'ready');
     const devicesKnown = machineChoices.length > 0 || bindings.length > 0;
     const isBindingLoading = (binding: DaemonProjectBinding) =>
         binding.status === 'connecting' ||
@@ -586,9 +587,6 @@ export function Screen() {
         autoEnsurePending;
 
     const hasPlace = Boolean(activeProject && !activeProject.backendOnly && activeProject.project.folders.length > 0);
-
-    if (!machineError && !hasReadyBinding && activeProject?.status === 'loading')
-        return <ScreenLoader label={m.desktop_loading_chats()} />;
 
     const unavailableConnecting = Boolean(
         unavailableBinding &&
@@ -644,7 +642,8 @@ export function Screen() {
               ? retryMachine
               : undefined
         : undefined;
-    const deferOpenDraft = anyDeviceLoading && !ui.draft && !ui.chatId && !ui.runId;
+    const deferOpenDraft =
+        !ui.draft && !ui.chatId && !ui.runId && (anyDeviceLoading || autoDraftProjects.current.has(spaceProject.id));
 
     const backendStore = root.backends;
     if (

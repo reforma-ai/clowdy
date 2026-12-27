@@ -548,55 +548,107 @@ describe('Enrolled machines in one Space', () => {
         }
     });
 
-    it('waits until an enrolled remote card daemonStatus is connected before observing terminals', async () => {
-        const { root, remoteWrapped } = createMultiMachineSetup();
+    it.each([false, true])(
+        'waits for the card device to connect before observing terminals (local: %s)',
+        async isLocal => {
+            const { root, remoteWrapped } = createMultiMachineSetup();
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+            const cardTransport = isLocal ? localTransport : remoteWrapped;
+            const list = vi.spyOn(cardTransport, 'listTerminals');
+            const renderCard = (daemonStatus: 'connecting' | 'connected') =>
+                act(async () =>
+                    reactRoot.render(
+                        <RootStoreProvider value={root}>
+                            <ProjectUiProvider value={ui}>
+                                <ProjectProvider value={root.selectedProject!}>
+                                    <GridList aria-label="Worktrees">
+                                        <WorktreeCardHeader
+                                            card={{
+                                                key: 'remote-main',
+                                                main: true,
+                                                folder: { id: 'fld_remote', path: '/home/build/site' },
+                                                folderName: 'site',
+                                                path: '/home/build/site',
+                                                missing: false,
+                                                pending: false,
+                                                used: true,
+                                                roots: [],
+                                                linkedChats: [],
+                                                daemonId: 'enrolled:team:machine_build',
+                                                isLocal,
+                                                machineName: 'Build box',
+                                                daemonStatus,
+                                                transport: cardTransport,
+                                            }}
+                                            collapsed={false}
+                                            onToggle={() => {}}
+                                            archivedChats={[]}
+                                        />
+                                    </GridList>
+                                </ProjectProvider>
+                            </ProjectUiProvider>
+                        </RootStoreProvider>
+                    )
+                );
+
+            await renderCard('connecting');
+            expect(list).not.toHaveBeenCalled();
+
+            await renderCard('connected');
+            expect(list).toHaveBeenCalledWith(FIXTURE_PROJECT_ID);
+
+            root.dispose();
+        }
+    );
+
+    it('opens folder placement when this computer has no copy of the Space', async () => {
+        const { root, backends, bridge } = createMultiMachineSetup();
+        const started = backends.start(bridge);
+        await started.loaded;
+        await backends.refreshDirectory(backends.connectionOf('team')!);
         await root.load();
-        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
-        const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
-        const list = vi.spyOn(remoteWrapped, 'listTerminals');
-        const renderCard = (daemonStatus: 'connecting' | 'connected') =>
-            act(async () =>
+        runInAction(() => {
+            root.sharedSpaces = [
+                {
+                    connection: backends.connectionOf('team')!,
+                    space: { id: 'space_site', name: 'Remote Site', teamId: 'team_design' },
+                },
+            ];
+        });
+        const project = root.navigationProjects.find(
+            project => root.spaceForUiProject(project.id)?.spaceId === 'space_site'
+        )!;
+        root.selectProject(project.id, { instant: true });
+        const daemonId = 'enrolled:team:machine_build';
+        await vi.waitFor(() =>
+            expect(root.projectBindings(project.id).find(binding => binding.daemonId === daemonId)?.state).toBeDefined()
+        );
+        await root
+            .projectBindings(project.id)
+            .find(binding => binding.daemonId === daemonId)!
+            .state!.load();
+        act(() => root.projectUi(project.id).openDraft([], null, null, null, daemonId));
+        const ObservedScreen = observer(Screen);
+        try {
+            await act(async () =>
                 reactRoot.render(
                     <RootStoreProvider value={root}>
-                        <ProjectUiProvider value={ui}>
-                            <ProjectProvider value={root.selectedProject!}>
-                                <GridList aria-label="Worktrees">
-                                    <WorktreeCardHeader
-                                        card={{
-                                            key: 'remote-main',
-                                            main: true,
-                                            folder: { id: 'fld_remote', path: '/home/build/site' },
-                                            folderName: 'site',
-                                            path: '/home/build/site',
-                                            missing: false,
-                                            pending: false,
-                                            used: true,
-                                            roots: [],
-                                            linkedChats: [],
-                                            daemonId: 'enrolled:team:machine_build',
-                                            isLocal: false,
-                                            machineName: 'Build box',
-                                            daemonStatus,
-                                            transport: remoteWrapped,
-                                        }}
-                                        collapsed={false}
-                                        onToggle={() => {}}
-                                        archivedChats={[]}
-                                    />
-                                </GridList>
-                            </ProjectProvider>
-                        </ProjectUiProvider>
+                        <ObservedScreen />
                     </RootStoreProvider>
                 )
             );
-
-        await renderCard('connecting');
-        expect(list).not.toHaveBeenCalled();
-
-        await renderCard('connected');
-        expect(list).toHaveBeenCalledWith(FIXTURE_PROJECT_ID);
-
-        root.dispose();
+            await press(container.querySelector('[aria-label="Machine: Build box"]')!);
+            await press(document.querySelector('[role="menuitemradio"][data-key="local"]')!);
+            await vi.waitFor(() => expect(Modal.opened.at(-1)?.windowEl).toBeDefined());
+            expect(Modal.opened.at(-1)!.windowEl!.textContent).toContain(thisComputerName());
+            expect(ensureCalls).toEqual([]);
+        } finally {
+            for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
+            root.dispose();
+            started.stop();
+        }
     });
 
     it('uses the draft device worktree start setting', async () => {
