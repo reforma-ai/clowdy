@@ -15,8 +15,7 @@ export async function followSpaceNames(root: RootStore, spaces: ReadonlyMap<stri
     const renames = [...root.daemons.sessions.values()].flatMap(session => {
         const transport = connectedTransport(root, session.daemonId);
         if (!transport || !isOwn(root, session)) return [];
-        const links = session.spaceLinks.length > 0 ? session.spaceLinks : linksHere(root, session.daemonId);
-        return links.flatMap(({ backendId, spaceId, projectId }) => {
+        return root.spaceLinksOf(session).flatMap(({ backendId, spaceId, projectId }) => {
             const space = spaces.get(`${backendId}:${spaceId}`);
             const project = session.projects.find(({ id }) => id === projectId);
             if (!space || !project || space.personal || project.personal || project.name === space.name) return [];
@@ -33,10 +32,6 @@ export async function followSpaceNames(root: RootStore, spaces: ReadonlyMap<stri
         })
     );
 }
-
-/** A daemon from before Spaces were in its snapshot says them through the worker, which only this computer has. */
-const linksHere = (root: RootStore, daemonId: string) =>
-    daemonId === root.daemons.primaryId ? (root.backends?.worker.links ?? []) : [];
 
 /** Only the owner of a device may rename what is on it. */
 function isOwn(root: RootStore, { connectionId, machineId }: { connectionId?: string; machineId?: string }): boolean {

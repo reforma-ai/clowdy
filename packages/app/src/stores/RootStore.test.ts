@@ -2036,10 +2036,10 @@ describe('RootStore resync', () => {
             // Online routes always beat offline linked routes, regardless of which side is offline.
             const spaceId = 'space_local_1';
             const localLink = { projectId: FIXTURE_PROJECT_ID, backendId: 'backend_home', spaceId };
-            const spyLinks = vi
-                .spyOn(backends, 'linkOf')
-                .mockImplementation(id => (id === FIXTURE_PROJECT_ID ? localLink : undefined));
-            try {
+            runInAction(() => {
+                root.primarySession!.spaceLinks = [localLink];
+            });
+            {
                 const setPeer = (daemonId: string, connectionId: string, machineId: string, online: boolean) => {
                     const peerTransport = new FixtureTransport();
                     runInAction(() => {
@@ -2105,8 +2105,6 @@ describe('RootStore resync', () => {
                     'local',
                     'enrolled:home:machine_ssh',
                 ]);
-            } finally {
-                spyLinks.mockRestore();
             }
         } finally {
             remote.stop();

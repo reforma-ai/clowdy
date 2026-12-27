@@ -1104,8 +1104,7 @@ describe('Activity across spaces', () => {
             ...chat('chat-paused-peer', active.id),
             completion: { id: 'paused-generation', at: 500, runId: active.id },
         };
-        root.activity.applyPeerSnapshot(
-            daemonId,
+        root.activity.applySnapshot(
             {
                 chats: [target],
                 runs: [active],
@@ -1115,7 +1114,8 @@ describe('Activity across spaces', () => {
                 newDrafts: [{ id: 'paused-new', projectId, title: 'Draft', hasContent: true, updatedAt: 6 }],
             },
             root.projects,
-            10
+            10,
+            daemonId
         );
         const saved = {
             chat: root.activity.chats.get(target.id),
@@ -1158,7 +1158,7 @@ describe('Activity across spaces', () => {
         const daemonId = 'enrolled:revoked:peer';
         const active = run('revoked-peer', 'running');
         const target = chat('chat-revoked-peer', active.id);
-        root.activity.applyPeerSnapshot(daemonId, { chats: [target], runs: [active] }, root.projects, 10);
+        root.activity.applySnapshot({ chats: [target], runs: [active] }, root.projects, 10, daemonId);
         root.activity.pausePeer(daemonId);
         root.activity.dropPeer(daemonId);
 
@@ -1175,8 +1175,7 @@ describe('Activity across spaces', () => {
         const root = rootWith([], []);
         await root.load();
         const daemonId = 'enrolled:drafts:peer';
-        root.activity.applyPeerSnapshot(
-            daemonId,
+        root.activity.applySnapshot(
             {
                 chats: [],
                 runs: [],
@@ -1184,7 +1183,8 @@ describe('Activity across spaces', () => {
                 newDrafts: [{ id: 'removed-new', projectId, title: 'Draft', hasContent: true, updatedAt: 6 }],
             },
             root.projects,
-            10
+            10,
+            daemonId
         );
         root.activity.pausePeer(daemonId);
         root.activity.clearRemoteComposerDraft('removed-composer');

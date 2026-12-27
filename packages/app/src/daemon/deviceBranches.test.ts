@@ -84,9 +84,9 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
     'features/tasks/commands.ts': [1, 'A Space on another device may have to be opened there first.'],
     'root.ts': [2, "Opens the connection to this computer's daemon and to the others."],
     'shared/homeFolder.ts': [1, 'The home folder known before the first answer is the one of this computer.'],
-    'stores/ActivityStore.ts': [18, 'Whose notifications and read marks a call without a device means.'],
+    'stores/ActivityStore.ts': [19, 'Whose notifications and read marks a call without a device means.'],
     'stores/RootStore.ts': [
-        93,
+        96,
         'Starts, reads and closes the session of this computer, and gives the default device where nothing was chosen.',
     ],
     'stores/UiStore.ts': [

@@ -323,15 +323,6 @@ export class ActivityStore {
         );
     }
 
-    applyPeerSnapshot(
-        daemonId: string,
-        snapshot: ActivitySnapshot | undefined,
-        projects: readonly Project[],
-        cursor: number
-    ): void {
-        this.applySnapshot(snapshot, projects, cursor, daemonId);
-    }
-
     /** Hides an offline peer's activity while retaining its feed cursor and cached objects for a resumable reconnect. */
     pausePeer(daemonId: string): void {
         const source = this.#sources.get(daemonId);
@@ -462,10 +453,6 @@ export class ActivityStore {
             this.remoteNewChatDrafts.set(draft.id, draft);
             newChatDraftIds.add(draft.id);
         }
-    }
-
-    applyPeerEvent(daemonId: string, event: ClowdyEvent): void {
-        this.applyEvent(event, daemonId);
     }
 
     applyEvent(event: ClowdyEvent, daemonId = this.primaryId): void {

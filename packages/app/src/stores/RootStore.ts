@@ -187,6 +187,18 @@ function writeSelectedProject(storage: KeyValueStorage | undefined, projectId: P
     writeStored(storage, SELECTED_PROJECT_KEY, daemonId === LOCAL_DAEMON_ID ? projectId : { projectId, daemonId });
 }
 
+/** Under what the folders of a project were last sent to its Space, and what they were. */
+function syncedFolders(
+    daemonId: string,
+    { id, folders }: Pick<Project, 'id' | 'folders'>,
+    link: WorkerBackendLink | undefined
+): { key: string; signature: string } {
+    return {
+        key: `${daemonId}\0${id}`,
+        signature: `${link?.backendId}:${link?.spaceId}:${folders.map(folder => `${folder.id}:${folder.path}`).join('|')}`,
+    };
+}
+
 function isConnectivityMessage(message: string): boolean {
     return (
         message === "Couldn't reach the daemon" ||
@@ -416,14 +428,8 @@ export class RootStore {
     get worktreeStart(): WorktreeStart {
         return this.primarySession?.worktreeStart ?? 'checkout';
     }
-    get worktreeStartRevision(): number {
-        return this.primarySession?.worktreeStartRevision ?? 0;
-    }
     get autopilotProfiles(): Partial<AutopilotLevelProfiles> {
         return this.primarySession?.autopilotProfiles ?? {};
-    }
-    get autopilotProfilesRevision(): number {
-        return this.primarySession?.autopilotProfilesRevision ?? 0;
     }
     allSharedSpaces: SharedSpace[] = [];
     private readonly allBackendSpaces = new Map<string, BackendSpace>();
@@ -489,7 +495,7 @@ export class RootStore {
         }
         const activeOrg = this.activeOrganization;
         const scopedLocal = this.projects.filter(project => {
-            const link = this.#backends?.linkOf(project.id);
+            const link = this.#ownLink(project.id);
             if (link) {
                 const space = this.allBackendSpaces.get(`${link.backendId}:${link.spaceId}`);
                 if (space) return space.teamId === this.activeOrganizationId;
@@ -719,14 +725,6 @@ export class RootStore {
             toKeyList(folderKeys),
             hidden
         );
-    }
-
-    setWorktreeStart(value: WorktreeStart, expectedRevision?: number): void {
-        this.primarySession?.setWorktreeStart(value, expectedRevision);
-    }
-
-    setAutopilotProfiles(value: Partial<AutopilotLevelProfiles>, expectedRevision?: number): void {
-        this.primarySession?.setAutopilotProfiles(value, expectedRevision);
     }
 
     async saveAutopilotProfiles(
@@ -1399,7 +1397,6 @@ export class RootStore {
     readonly #storage: KeyValueStorage | undefined;
     readonly #notify: ((notice: Notice) => void) | undefined;
     readonly #activityEvent: ((event: ClowdyEvent, root: RootStore, daemonId?: string) => void) | undefined;
-    #unsubscribe: (() => void) | undefined;
     #communicationTimer: ReturnType<typeof setTimeout> | undefined;
     #unsubscribeCommunication: (() => void) | undefined;
     #activityRetryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -2587,7 +2584,7 @@ export class RootStore {
 
     /** The Space `(backendId, spaceId)` for a sidebar project ID, when linked on local or a connected backend. */
     spaceForUiProject(uiProjectId: ProjectId): { backendId: string; spaceId: string } | undefined {
-        const local = this.primarySession && this.#linkOfSession(this.primarySession, uiProjectId);
+        const local = this.#ownLink(uiProjectId);
         if (local) return { backendId: local.backendId, spaceId: local.spaceId };
         const shared = this.allSharedSpaces.find(choice => keyOf(choice) === uiProjectId);
         if (shared?.connection.backendId) return { backendId: shared.connection.backendId, spaceId: shared.space.id };
@@ -2604,14 +2601,9 @@ export class RootStore {
         const sessions = [...(this.primarySession ? [this.primarySession] : []), ...this.enrolled.values()];
         return sessions.flatMap(session => {
             const link = space
-                ? (session.spaceLinks.find(
+                ? this.spaceLinksOf(session).find(
                       link => link.backendId === space.backendId && link.spaceId === space.spaceId
-                  ) ??
-                  (session === this.primarySession && !session.spaceLinksKnown
-                      ? this.#backends?.worker.links.find(
-                            link => link.backendId === space.backendId && link.spaceId === space.spaceId
-                        )
-                      : undefined))
+                  )
                 : undefined;
             const project = session.projects.find(project => project.id === (link?.projectId ?? uiProjectId));
             if (!project) return [];
@@ -2648,26 +2640,9 @@ export class RootStore {
             projectId: target.projectId,
             ...(target.chatId && { chatId: target.chatId }),
         });
-        if (daemonId !== this.daemons.primaryId) {
-            const peer = this.enrolled.get(daemonId);
-            return peer
-                ? {
-                      backendId: space.backendId,
-                      spaceId: space.spaceId,
-                      machineId: peer.machineId,
-                      transport: this.daemons.transportOf(peer.daemonId),
-                  }
-                : undefined;
-        }
-        const machineId = this.#backends?.worker.memberships.find(m => m.backendId === space.backendId)?.machineId;
-        return machineId
-            ? {
-                  backendId: space.backendId,
-                  spaceId: space.spaceId,
-                  machineId,
-                  transport: this.daemons.transportOf(this.daemons.primaryId),
-              }
-            : undefined;
+        const binding = this.projectBindings(target.projectId).find(candidate => candidate.daemonId === daemonId);
+        if (!binding?.machineId) return undefined;
+        return { ...space, machineId: binding.machineId, transport: binding.transport };
     }
 
     #pairedSshIndexByKey(backendId?: string | null, machineId?: string): number {
@@ -2787,128 +2762,85 @@ export class RootStore {
         return [...localChoices, ...remoteChoices];
     }
 
-    /** All online/known machines available for starting chats in a sidebar project/Space. */
+    /** All online/known machines available for starting chats in a sidebar project/Space: this computer first, then the others in the order of the devices. */
     spaceMachineChoices(uiProjectId: ProjectId): DaemonMachineChoice[] {
         const bindings = this.projectBindings(uiProjectId);
         const space = this.spaceForUiProject(uiProjectId);
-        const localChoices: DaemonMachineChoice[] = [];
-        const seen = new Set<string>();
-        const localBinding = bindings.find(binding => binding.isLocal);
-        if (localBinding) {
-            seen.add(localBinding.daemonId);
-            localChoices.push({
-                daemonId: localBinding.daemonId,
-                isLocal: true,
-                name: thisComputerName(),
-                ...(localBinding.machineId && { machineId: localBinding.machineId }),
-                ...(space && { backendId: space.backendId, spaceId: space.spaceId }),
-                online: true,
-                linked: true,
-                status: localBinding.status,
-                ...(localBinding.error && { error: localBinding.error }),
-                binding: localBinding,
+        const candidates: DaemonMachineChoice[] = [];
+        const add = (
+            daemonId: string,
+            known: { name: string; answers: boolean; connectionId?: string; machineId?: string; backendId?: string }
+        ) => {
+            const binding = bindings.find(candidate => candidate.daemonId === daemonId);
+            const entry = this.daemons.entryOf(daemonId);
+            const status = binding?.status ?? entry?.status ?? (known.answers ? 'connected' : 'offline');
+            const error = binding?.error ?? entry?.error;
+            const machineId = binding?.machineId ?? known.machineId;
+            const backendId = space?.backendId ?? known.backendId;
+            candidates.push({
+                daemonId,
+                isLocal: binding?.isLocal ?? daemonId === this.primarySession?.daemonId,
+                name: known.name,
+                ...(machineId && { machineId }),
+                ...(known.connectionId && { connectionId: known.connectionId }),
+                ...(backendId && { backendId }),
+                ...(space && { spaceId: space.spaceId }),
+                online: known.answers && (status === 'connected' || status === 'connecting'),
+                linked: Boolean(binding),
+                status,
+                ...(error && { error }),
+                ...(binding && { binding }),
             });
-        }
-        if (!localBinding && this.primarySession && space) {
-            const entry = this.daemons.entryOf(this.primarySession.daemonId);
-            localChoices.push({
-                daemonId: this.primarySession.daemonId,
-                isLocal: true,
-                name: thisComputerName(),
-                backendId: space.backendId,
-                spaceId: space.spaceId,
-                online: entry?.status === 'connected' && this.primarySession.phase === 'ready',
-                linked: false,
-                status: entry?.status ?? 'unavailable',
-                ...(entry?.error && { error: entry.error }),
-            });
-            seen.add(this.primarySession.daemonId);
-        }
-        if (this.remoteDevicesPaused) return localChoices;
-        const spaceConn = space && this.#backends?.connectionOfBackend(space.backendId);
-        const machineConnections = space ? (spaceConn ? [spaceConn] : []) : this.#remoteConnections();
-        const seenDeviceKeys = new Set<string>(
-            localChoices.flatMap(choice => {
-                const key = this.deviceIdentityKey(choice.backendId, choice.machineId);
-                return key ? [key] : [];
-            })
-        );
-        const byDeviceKey = new Map<string, DaemonMachineChoice>();
-        const prefersCandidate = (existing: DaemonMachineChoice | undefined, next: DaemonMachineChoice): boolean => {
-            if (!existing) return true;
-            if (next.online !== existing.online) return next.online;
-            if (next.linked !== existing.linked) return next.linked;
-            return false;
         };
-        for (const conn of machineConnections) {
-            const ownMachineId = this.#backends?.worker.memberships.find(
-                m => m.backendId === conn.backendId
-            )?.machineId;
-            const machines = this.#backends?.directories.get(conn.id)?.machines ?? [];
-            for (const machine of machines) {
-                if (machine.id === ownMachineId) continue;
-                const access = machine.workspace?.access;
-                if (access !== 'owner') continue;
-                const binding = bindings.find(candidate => candidate.machineId === machine.id);
-                const daemonId = binding?.daemonId ?? `enrolled:${conn.id}:${machine.id}`;
-                const deviceKey = this.deviceIdentityKey(conn.backendId, machine.id) ?? machine.id;
-                if (seen.has(daemonId) || seenDeviceKeys.has(deviceKey)) continue;
-                const entry = this.daemons.entryOf(daemonId);
-                const effectiveStatus: DaemonEntryStatus =
-                    binding?.status ?? entry?.status ?? (machine.online ? 'connected' : 'offline');
-                const effectiveError = binding?.error ?? entry?.error;
-                const effectiveOnline =
-                    machine.online &&
-                    effectiveStatus !== 'offline' &&
-                    effectiveStatus !== 'revoked' &&
-                    effectiveStatus !== 'failed' &&
-                    effectiveStatus !== 'unavailable';
-                const candidate: DaemonMachineChoice = {
-                    daemonId,
-                    isLocal: false,
-                    name: machine.name,
-                    machineId: machine.id,
-                    connectionId: conn.id,
-                    ...(conn.backendId && { backendId: conn.backendId }),
-                    ...(space && { spaceId: space.spaceId }),
-                    online: effectiveOnline,
-                    linked: Boolean(binding),
-                    status: effectiveStatus,
-                    ...(effectiveError && { error: effectiveError }),
-                    ...(binding && { binding }),
-                };
-                if (!prefersCandidate(byDeviceKey.get(deviceKey), candidate)) continue;
-                seen.add(daemonId);
-                byDeviceKey.set(deviceKey, candidate);
+        const own = this.primarySession;
+        if (own && (space || bindings.some(({ daemonId }) => daemonId === own.daemonId)))
+            add(own.daemonId, { name: thisComputerName(), answers: own.phase === 'ready' });
+        if (!this.remoteDevicesPaused) {
+            const spaceConn = space && this.#backends?.connectionOfBackend(space.backendId);
+            for (const conn of space ? (spaceConn ? [spaceConn] : []) : this.#remoteConnections()) {
+                const ownMachineId = this.#backends?.worker.memberships.find(
+                    m => m.backendId === conn.backendId
+                )?.machineId;
+                for (const machine of this.#backends?.directories.get(conn.id)?.machines ?? []) {
+                    if (machine.id === ownMachineId || machine.workspace?.access !== 'owner') continue;
+                    const binding = bindings.find(candidate => candidate.machineId === machine.id);
+                    add(binding?.daemonId ?? enrolledDaemonId(conn.id, machine.id), {
+                        name: machine.name,
+                        answers: machine.online,
+                        connectionId: conn.id,
+                        machineId: machine.id,
+                        ...(conn.backendId && { backendId: conn.backendId }),
+                    });
+                }
+            }
+            for (const { daemonId, status } of bindings) {
+                if (candidates.some(choice => choice.daemonId === daemonId) || this.isRemovedDevice(daemonId)) continue;
+                add(daemonId, { name: this.daemonLabel(daemonId), answers: status === 'connected' });
             }
         }
-        for (const binding of bindings) {
-            const parsed = parseEnrolledDaemonId(binding.daemonId);
-            const connBackendId = parsed ? this.#backends?.connectionOf(parsed.connectionId)?.backendId : undefined;
-            const deviceKey = binding.machineId
-                ? (this.deviceIdentityKey(connBackendId ?? binding.backendId, binding.machineId) ?? binding.machineId)
-                : binding.daemonId;
-            if (seen.has(binding.daemonId) || seenDeviceKeys.has(deviceKey) || this.isRemovedDevice(binding.daemonId))
-                continue;
-            const candidate: DaemonMachineChoice = {
-                daemonId: binding.daemonId,
-                isLocal: binding.isLocal,
-                name: this.daemonLabel(binding.daemonId),
-                ...(binding.machineId && { machineId: binding.machineId }),
-                ...(binding.backendId && { backendId: binding.backendId }),
-                ...(binding.spaceId && { spaceId: binding.spaceId }),
-                online: binding.status === 'connected',
-                linked: true,
-                status: binding.status,
-                ...(binding.error && { error: binding.error }),
-                binding,
-            };
-            if (!prefersCandidate(byDeviceKey.get(deviceKey), candidate)) continue;
-            seen.add(binding.daemonId);
-            byDeviceKey.set(deviceKey, candidate);
+        // One device can be connected in several ways: the one that answers wins, then the one that has the Space.
+        const byDevice = new Map<string, DaemonMachineChoice>();
+        for (const choice of candidates) {
+            const key = this.#deviceKeyOf(choice);
+            const kept = byDevice.get(key);
+            const wins =
+                !kept ||
+                (kept.daemonId !== own?.daemonId &&
+                    (choice.online === kept.online ? choice.linked && !kept.linked : choice.online));
+            if (wins) byDevice.set(key, choice);
         }
-        const remoteChoices = this.#sortRemoteChoices([...byDeviceKey.values()]);
-        return [...localChoices, ...remoteChoices];
+        const choices = [...byDevice.values()];
+        return [
+            ...choices.filter(choice => choice.daemonId === own?.daemonId),
+            ...this.#sortRemoteChoices(choices.filter(choice => choice.daemonId !== own?.daemonId)),
+        ];
+    }
+
+    #deviceKeyOf({ daemonId, machineId, connectionId, backendId }: DaemonMachineChoice): string {
+        if (!machineId) return daemonId;
+        const connection = connectionId ?? parseEnrolledDaemonId(daemonId)?.connectionId;
+        const via = connection ? this.#backends?.connectionOf(connection)?.backendId : undefined;
+        return this.deviceIdentityKey(via ?? backendId, machineId) ?? machineId;
     }
 
     /**
@@ -2917,7 +2849,8 @@ export class RootStore {
      */
     preferredSpaceMachine(uiProjectId: ProjectId, keptId?: string | null): DaemonMachineChoice | undefined {
         const usable = this.spaceMachineChoices(uiProjectId).filter(
-            choice => choice.online && choice.status !== 'revoked'
+            // The status too: a directory may still count a device whose connection was lost.
+            ({ online, status }) => online && (status === 'connected' || status === 'connecting')
         );
         if (keptId) return usable.find(choice => choice.daemonId === keptId);
         return (
@@ -3142,15 +3075,12 @@ export class RootStore {
     }
 
     /** An attachment consumes cloud identities; its local projection must not be published as a new catalog. */
-    async attachSpaceFolders(input: WorkerSpaceFolderAttachRequest, daemonId = this.daemons.primaryId): Promise<void> {
+    async attachSpaceFolders(input: WorkerSpaceFolderAttachRequest, daemonId: string): Promise<void> {
         await this.#changeSpaceFolders(input, daemonId, transport => transport.attachSpaceFolders(input));
     }
 
     /** Gives every folder of the Space a place on the device. The window and the Space that opens behind it ask for the same thing at once: one search answers both. */
-    placeSpaceFolders(
-        input: WorkerSpaceFolderPlaceRequest,
-        daemonId = this.daemons.primaryId
-    ): Promise<WorkerSpaceFolderPlaceResult> {
+    placeSpaceFolders(input: WorkerSpaceFolderPlaceRequest, daemonId: string): Promise<WorkerSpaceFolderPlaceResult> {
         const key = JSON.stringify([daemonId, input]);
         let running = this.#placingSpaceFolders.get(key);
         if (!running) {
@@ -3183,10 +3113,8 @@ export class RootStore {
             for (const project of session.projects) {
                 const link = this.#linkOfSession(session, project.id);
                 if (link?.backendId === input.backendId && link.spaceId === input.spaceId) {
-                    this.#syncedSpaceFolders.set(
-                        project.id,
-                        `${link.backendId}:${link.spaceId}:${project.folders.map(f => `${f.id}:${f.path}`).join('|')}`
-                    );
+                    const synced = syncedFolders(session.daemonId, project, link);
+                    this.#syncedSpaceFolders.set(synced.key, synced.signature);
                 }
             }
             const remaining = (this.#attachingSpaceFolders.get(key) ?? 1) - 1;
@@ -3196,7 +3124,7 @@ export class RootStore {
     }
 
     /** Refreshes device materialization without publishing the folder catalog or changing the selected Space. */
-    async refreshAttachedSpace(daemonId = this.daemons.primaryId): Promise<void> {
+    async refreshAttachedSpace(daemonId: string): Promise<void> {
         const session = this.daemons.sessions.get(daemonId);
         if (!session || this.daemons.entryOf(daemonId)?.status !== 'connected') return;
         const snapshot = await session.refreshProjects(
@@ -3318,7 +3246,7 @@ export class RootStore {
             } else {
                 const targetLocal = this.projects.find(project => project.id === projectId);
                 if (targetLocal) {
-                    const link = this.#backends?.linkOf(targetLocal.id);
+                    const link = this.#ownLink(targetLocal.id);
                     const linkedSpace = link && this.allBackendSpaces.get(`${link.backendId}:${link.spaceId}`);
                     if (linkedSpace) {
                         this.activeOrganizationId = linkedSpace.teamId;
@@ -3386,13 +3314,21 @@ export class RootStore {
         return session && this.#linkOfSession(session, projectId);
     }
 
-    #linkOfSession(session: DaemonSession, projectId: ProjectId): WorkerBackendLink | undefined {
-        return (
-            session.spaceLinks.find(link => link.projectId === projectId) ??
-            (!session.spaceLinksKnown && session === this.primarySession
-                ? this.#backends?.linkOf(projectId)
-                : undefined)
-        );
+    /** What the projects of a device are linked to. A daemon that does not say it in its snapshot says it through the worker, which only this computer has. */
+    spaceLinksOf(session: DaemonSession | EnrolledDaemonSession): readonly WorkerBackendLink[] {
+        const worker = session === this.primarySession && !session.spaceLinksKnown ? this.#backends?.worker : undefined;
+        return worker ? [...session.spaceLinks, ...worker.links] : session.spaceLinks;
+    }
+
+    #linkOfSession(
+        session: DaemonSession | EnrolledDaemonSession,
+        projectId: ProjectId
+    ): WorkerBackendLink | undefined {
+        return this.spaceLinksOf(session).find(link => link.projectId === projectId);
+    }
+
+    #ownLink(projectId: ProjectId): WorkerBackendLink | undefined {
+        return this.primarySession && this.#linkOfSession(this.primarySession, projectId);
     }
 
     #syncSessionSource(session: DaemonSession, state: ProjectState): void {
@@ -3498,31 +3434,18 @@ export class RootStore {
                     const session = this.sessionForTransport(state.transport);
                     if (!session || state.backendOnly) return;
                     this.#syncSessionSource(session, state);
-                    if (!state.backendOnly) {
-                        const syncKey = `${session.daemonId}\0${state.id}`;
-                        const link = this.#linkOfSession(session, state.id);
-                        const signature = link
-                            ? `${link.backendId}:${link.spaceId}:${state.project.folders.map(f => `${f.id}:${f.path}`).join('|')}`
-                            : undefined;
-                        if (
-                            signature &&
-                            this.#folderPublishingReady &&
-                            this.#syncedSpaceFolders.get(syncKey) !== signature
-                        ) {
-                            this.#syncedSpaceFolders.set(syncKey, signature);
-                            if (
-                                !link ||
-                                !this.#attachingSpaceFolders.has(JSON.stringify([link.backendId, link.spaceId]))
-                            ) {
-                                void this.syncProjectFolders(session.gatedTransport, state.project);
-                            }
-                        } else if (!signature) {
-                            this.#syncedSpaceFolders.delete(syncKey);
-                        }
-                        if (link && !state.project.personal) {
-                            void this.#syncLinkedSpaceIcon(backends, session, state.project, link);
-                        }
+                    const link = this.#linkOfSession(session, state.id);
+                    const { key, signature } = syncedFolders(session.daemonId, state.project, link);
+                    if (!link) {
+                        this.#syncedSpaceFolders.delete(key);
+                        return;
                     }
+                    if (this.#folderPublishingReady && this.#syncedSpaceFolders.get(key) !== signature) {
+                        this.#syncedSpaceFolders.set(key, signature);
+                        if (!this.#attachingSpaceFolders.has(JSON.stringify([link.backendId, link.spaceId])))
+                            void this.syncProjectFolders(session.gatedTransport, state.project);
+                    }
+                    if (!state.project.personal) void this.#syncLinkedSpaceIcon(backends, session, state.project, link);
                 });
                 this.#connectSpaceEnrolledPeers(this.selectedProjectId);
                 // Only links and connections change the shared Spaces: a device going online or offline in a directory does not.
@@ -3660,10 +3583,7 @@ export class RootStore {
                       )
                     : undefined;
             const backends = this.#backends;
-            const link =
-                known &&
-                (session.spaceLinks.find(link => link.projectId === known!.id) ??
-                    (session === this.primarySession ? backends?.linkOf(known.id) : undefined));
+            const link = known && this.#linkOfSession(session, known.id);
             const linked = link && link.backendId !== 'local' && backends?.connectionOfBackend(link.backendId);
             if (backends?.available && !known?.personal && !linked) {
                 const name = input.name || known?.name || input.folders[0]?.split(/[\\/]/).filter(Boolean).at(-1);
@@ -3715,11 +3635,7 @@ export class RootStore {
         const { project, existing } = result.data;
         if (session === this.primarySession && backend) await this.#backends?.refreshWorker();
         try {
-            const snapshot = await session.gatedTransport.getRootSnapshot();
-            runInAction(() => {
-                session.projects = sortProjects(snapshot.projects);
-                session.spaceLinks = snapshot.spaceLinks ?? session.spaceLinks;
-            });
+            await session.refreshProjects(() => !this.disposed);
         } catch {
             // The command succeeded; its event can still arrive after the answer.
         }
@@ -4472,11 +4388,11 @@ export class RootStore {
                         this.activity.applySnapshot(snapshot.activity, session.projects, snapshot.cursor);
                         this.activity.resyncing = false;
                     } else {
-                        this.activity.applyPeerSnapshot(
-                            session.daemonId,
+                        this.activity.applySnapshot(
                             snapshot.activity,
                             session.projects,
-                            snapshot.cursor
+                            snapshot.cursor,
+                            session.daemonId
                         );
                         for (const state of session.states.values()) {
                             this.#syncSessionSource(session, state);
@@ -4834,7 +4750,6 @@ export class RootStore {
         this.transport.close?.();
         this.history.dispose();
         this.#unavailableSession.dispose();
-        this.#unsubscribe?.();
         this.#unsubscribeCommunication?.();
         clearTimeout(this.#communicationTimer);
         clearTimeout(this.#refreshTimer);
