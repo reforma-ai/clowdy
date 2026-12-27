@@ -1,4 +1,5 @@
-import { cn } from '@clowdy/lib';
+import { cn, mergeRefs } from '@clowdy/lib';
+import { type RefObject, useEffect, useRef } from 'react';
 import { Switch as RACSwitch, type SwitchProps as RACSwitchProps } from 'react-aria-components';
 
 import { Show } from '../Show';
@@ -61,17 +62,133 @@ export function Switch(props: SwitchProps) {
         isReadOnly,
         disabledReason,
         tooltipPlacement,
+        onChange,
+        onClickCapture,
+        onPointerDown,
+        onPointerMove,
+        onPointerUp,
+        onPointerCancel,
+        inputRef: userInputRef,
         ...switchProps
     } = useSlotContextProps(props);
+
+    const localInputRef = useRef<HTMLInputElement | null>(null);
+    const changeCountRef = useRef(0);
+    const pointerGestureRef = useRef<{ countAtDown: number; endedAt?: number } | null>(null);
+    const touchSwipeRef = useRef<{ id: number; x: number; y: number; cancelled: boolean } | null>(null);
+    const slideTimerRef = useRef<number | undefined>(undefined);
+    const clickTimerRef = useRef<number | undefined>(undefined);
+    const interactionDisabled = Boolean(switchProps.isDisabled || isReadOnly || isPending);
+
+    const clearTimer = (timerRef: RefObject<number | undefined>) => {
+        if (timerRef.current !== undefined) {
+            window.clearTimeout(timerRef.current);
+            timerRef.current = undefined;
+        }
+    };
+
+    useEffect(
+        () => () => {
+            clearTimer(slideTimerRef);
+            clearTimer(clickTimerRef);
+        },
+        []
+    );
 
     const racSwitch = (
         <RACSwitch
             {...switchProps}
+            inputRef={mergeRefs(localInputRef, userInputRef)}
             className={cn(styles.root, className)}
             data-size={size}
             data-pending={isPending || undefined}
             isReadOnly={isReadOnly || isPending}
             aria-busy={isPending || undefined}
+            onChange={selected => {
+                changeCountRef.current += 1;
+                onChange?.(selected);
+            }}
+            onPointerDown={event => {
+                onPointerDown?.(event);
+                clearTimer(slideTimerRef);
+                clearTimer(clickTimerRef);
+                pointerGestureRef.current = { countAtDown: changeCountRef.current };
+                if (!interactionDisabled && event.pointerType === 'touch' && event.button === 0) {
+                    touchSwipeRef.current = {
+                        id: event.pointerId,
+                        x: event.clientX,
+                        y: event.clientY,
+                        cancelled: false,
+                    };
+                } else {
+                    touchSwipeRef.current = null;
+                }
+            }}
+            onPointerMove={event => {
+                onPointerMove?.(event);
+                const gesture = touchSwipeRef.current;
+                if (gesture && gesture.id === event.pointerId && Math.abs(event.clientY - gesture.y) > 12) {
+                    gesture.cancelled = true;
+                }
+            }}
+            onPointerCancel={event => {
+                onPointerCancel?.(event);
+                pointerGestureRef.current = null;
+                if (touchSwipeRef.current?.id === event.pointerId) {
+                    touchSwipeRef.current = null;
+                }
+            }}
+            onPointerUp={event => {
+                onPointerUp?.(event);
+                const pointerGesture = pointerGestureRef.current;
+                if (pointerGesture) {
+                    pointerGesture.endedAt = performance.now();
+                }
+                const swipe = touchSwipeRef.current;
+                if (!swipe || swipe.id !== event.pointerId) return;
+                touchSwipeRef.current = null;
+                const countAtDown = pointerGesture?.countAtDown ?? changeCountRef.current;
+                if (
+                    !interactionDisabled &&
+                    !swipe.cancelled &&
+                    changeCountRef.current === countAtDown &&
+                    Math.abs(event.clientX - swipe.x) >= 8 &&
+                    Math.abs(event.clientY - swipe.y) <= 12
+                ) {
+                    // If a touch slide across the track suppressed the native click, toggle once after RAC's 80ms tap window.
+                    slideTimerRef.current = window.setTimeout(() => {
+                        slideTimerRef.current = undefined;
+                        pointerGestureRef.current = null;
+                        if (changeCountRef.current === countAtDown) {
+                            localInputRef.current?.click();
+                        }
+                    }, 100);
+                }
+            }}
+            onClickCapture={event => {
+                onClickCapture?.(event);
+                if (interactionDisabled || event.target === localInputRef.current) return;
+                clearTimer(slideTimerRef);
+                clearTimer(clickTimerRef);
+                const pointerGesture = pointerGestureRef.current;
+                pointerGestureRef.current = null;
+                if (
+                    pointerGesture &&
+                    changeCountRef.current !== pointerGesture.countAtDown &&
+                    (pointerGesture.endedAt === undefined || performance.now() - pointerGesture.endedAt < 150)
+                ) {
+                    return;
+                }
+                const countAtClick = changeCountRef.current;
+                // Wait a macrotask so React's bubble onClick (after capture microtask checkpoints) runs first.
+                // React Aria's useToggle skips state.toggle() for virtualized/zero-width touch clicks while still calling preventDefault() on the label.
+                clickTimerRef.current = window.setTimeout(() => {
+                    clickTimerRef.current = undefined;
+                    if (changeCountRef.current === countAtClick) {
+                        localInputRef.current?.click();
+                    }
+                }, 0);
+            }}
         >
             <span className={styles.track}>
                 <span className={styles.handle}>

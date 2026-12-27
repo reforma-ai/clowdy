@@ -13,6 +13,7 @@
         align-items: center;
         gap: var(--spacing-md);
         cursor: pointer;
+        touch-action: pan-y;
         -webkit-tap-highlight-color: transparent;
         user-select: none;
         outline: none;
