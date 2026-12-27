@@ -108,6 +108,10 @@
     white-space: nowrap;
 }
 
+.summary:has(> [data-static]) {
+    max-width: min(var(--spacing-128), 44%);
+}
+
 /* Keep a heading action's focus ring visible and align its text and hover box with the 12px grid and 8px edges. */
 .summary:has(button, [tabindex]) {
     overflow: visible;
