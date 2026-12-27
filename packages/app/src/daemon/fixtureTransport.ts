@@ -4244,16 +4244,14 @@ export class FixtureTransport implements Transport {
                           chatModeForAutopilotLevel(command.autopilotPolicy.level),
                           profiles
                       )
-                    : undefined;
+                    : resolveAutopilotPolicy(undefined, command.mode ?? 'autopilot', profiles);
                 const chat: Chat = {
                     id,
                     projectId: command.projectId,
                     ...(command.sideChat && { sideChat: true }),
                     title: command.title ?? task?.title ?? 'New chat',
-                    mode: autopilotPolicy
-                        ? chatModeForAutopilotLevel(autopilotPolicy.level)
-                        : (command.mode ?? 'default'),
-                    ...(autopilotPolicy && { autopilotPolicy }),
+                    mode: chatModeForAutopilotLevel(autopilotPolicy.level),
+                    autopilotPolicy,
                     ...(command.engine && { engine: command.engine }),
                     ...(command.model && { model: command.model }),
                     ...(command.effort && { effort: command.effort }),

@@ -298,10 +298,10 @@ describe('where a new chat starts', () => {
         expect(card.nextElementSibling?.contains(autopilot())).toBe(true);
     });
 
-    it('starts in Manual when the project asks for no mode and none was picked before', async () => {
+    it('starts in Copilot when the project asks for no mode and none was picked before', async () => {
         await mount();
 
-        expect(isAutopilotOn()).toBe(false);
+        expect(isAutopilotOn()).toBe(true);
     });
 
     it('starts in the mode its project asks for', async () => {
@@ -317,19 +317,19 @@ describe('where a new chat starts', () => {
     it('remembers the mode that was picked, and the next new chat starts in it', async () => {
         await mount();
 
-        await setAutopilot(true);
-        expect(readRememberedMode()).toBe('autopilot');
-        expect(isAutopilotOn()).toBe(true);
+        await setAutopilot(false);
+        expect(readRememberedMode()).toBe('default');
+        expect(isAutopilotOn()).toBe(false);
 
         act(() => root.unmount());
         root = createRoot(container);
         await mount();
 
-        expect(isAutopilotOn()).toBe(true);
+        expect(isAutopilotOn()).toBe(false);
 
         await send('Build the thing');
 
-        expect(create()).toMatchObject({ mode: 'autopilot' });
+        expect(create()).toMatchObject({ mode: 'default' });
     });
 
     it('lets the mode its project asks for win over the one picked last', async () => {
@@ -449,8 +449,8 @@ describe('on the new-chat page', () => {
             {
                 type: 'chat.create',
                 projectId: 'p',
-                mode: 'default',
-                autopilotPolicy: defaultAutopilotPolicy('off'),
+                mode: 'autopilot',
+                autopilotPolicy: defaultAutopilotPolicy('safe'),
                 engine: 'codex',
                 model: 'gpt-6.2-sol',
                 effort: 'ultra',
@@ -468,8 +468,8 @@ describe('on the new-chat page', () => {
         expect(sent[0]).toEqual({
             type: 'chat.create',
             projectId: 'p',
-            mode: 'default',
-            autopilotPolicy: defaultAutopilotPolicy('off'),
+            mode: 'autopilot',
+            autopilotPolicy: defaultAutopilotPolicy('safe'),
             engine: 'claude',
             model: 'opus',
             effort: 'high',
@@ -486,8 +486,8 @@ describe('on the new-chat page', () => {
         expect(sent[0]).toEqual({
             type: 'chat.create',
             projectId: 'p',
-            mode: 'default',
-            autopilotPolicy: defaultAutopilotPolicy('off'),
+            mode: 'autopilot',
+            autopilotPolicy: defaultAutopilotPolicy('safe'),
             engine: 'claude',
             model: 'claude-haiku-4-5-20251001',
         });
@@ -518,8 +518,8 @@ describe('on the new-chat page', () => {
         expect(sent[0]).toEqual({
             type: 'chat.create',
             projectId: 'p',
-            mode: 'default',
-            autopilotPolicy: defaultAutopilotPolicy('off'),
+            mode: 'autopilot',
+            autopilotPolicy: defaultAutopilotPolicy('safe'),
             engine: 'claude',
             model: 'fable',
             effort: 'low',
@@ -538,8 +538,8 @@ describe('on the new-chat page', () => {
         expect(sent[0]).toEqual({
             type: 'chat.create',
             projectId: 'p',
-            mode: 'default',
-            autopilotPolicy: defaultAutopilotPolicy('off'),
+            mode: 'autopilot',
+            autopilotPolicy: defaultAutopilotPolicy('safe'),
             engine: 'codex',
             model: 'gpt-6-luna',
             effort: 'max',
@@ -606,8 +606,8 @@ describe('on the new-chat page', () => {
         expect(sent[0]).toEqual({
             type: 'chat.create',
             projectId: 'p',
-            mode: 'default',
-            autopilotPolicy: defaultAutopilotPolicy('off'),
+            mode: 'autopilot',
+            autopilotPolicy: defaultAutopilotPolicy('safe'),
             engine: 'claude',
         });
     });
@@ -652,8 +652,8 @@ describe('on the new-chat page', () => {
         expect(sent[0]).toEqual({
             type: 'chat.create',
             projectId: 'p',
-            mode: 'default',
-            autopilotPolicy: defaultAutopilotPolicy('off'),
+            mode: 'autopilot',
+            autopilotPolicy: defaultAutopilotPolicy('safe'),
             engine: 'claude',
             model: 'opus',
             effort: 'high',
@@ -680,8 +680,8 @@ describe('on the new-chat page', () => {
         expect(sent[0]).toEqual({
             type: 'chat.create',
             projectId: 'p',
-            mode: 'default',
-            autopilotPolicy: defaultAutopilotPolicy('off'),
+            mode: 'autopilot',
+            autopilotPolicy: defaultAutopilotPolicy('safe'),
             engine: 'cursor',
             model: 'gemini-4-carbon',
             effort: 'high',
