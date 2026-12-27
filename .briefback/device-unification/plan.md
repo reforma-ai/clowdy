@@ -18,6 +18,9 @@
 8. **Unchanged, by design:** the personal Space on desktop, the missing sidebar header for this computer, the branch prefix as a preference of the person, and deleting a Space leaving the copies on other devices (`CHANGELOG.md`). These are product choices for the user, listed in the final report.
 9. **Older devices.** A device that lacks a new relay command answers with a clear message to update it. No silent failure.
 
+10. **The second copy goes.** The user named the duplicated local and remote logic as the main problem; the bugs are its symptoms. A stage is not accepted when it only patches the behavior and keeps both paths. The simplifications (`ST-S1` to `ST-S6`, `SC-S1`, `SC-S2`, `SC-S4`, `SE-B1`, `SE-B3`, `SE-B4`, `PA11`) are required, and the old path is deleted in the same stage.
+11. **It does not grow back.** Stage 6 adds a check to the app's tests: `isLocal`, `primaryId`, `LOCAL_DAEMON_ID`, `parseEnrolledDaemonId` and `kind === 'local'` may appear only in a short list of files, each with its reason. A new branch elsewhere fails the test.
+
 ## Shared contracts
 
 - `DaemonSession` holds `worktreeStart` and `autopilotProfiles` for every daemon, filled from the root snapshot and change events. `stores/daemonScope.ts` exports `daemonWorktreeStart(root, transport)` and `daemonAutopilotProfiles(root, transport)`. Writes go through `daemonCommand(root, transport, input)`.
@@ -72,6 +75,7 @@ Owns the other `packages/app/src/features` and their tests.
 **Depends on** stages 2, 3 and 5, since it touches their files.
 
 - [ ] SC-S3 and PA10: drafts and checkouts store the device ID; `null` means only "not chosen". Saved drafts migrate.
+- [ ] The check of decision 11.
 
 ### Stage 7 — Integrated check (`CLO-991`)
 
