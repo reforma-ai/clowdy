@@ -127,7 +127,7 @@ describe('chat activity status', () => {
         );
         expect(unreadDone).toContain('data-work-progress');
         expect(unreadDone).toContain('data-tone="warning"');
-        expect(unreadDone).toContain('data-border-tone="success"');
+        expect(unreadDone).not.toContain('data-border-tone');
         expect(unreadDone).toContain('3/3');
         expect(unreadDone).toContain('aria-label="Done, 3 of 3 done"');
 

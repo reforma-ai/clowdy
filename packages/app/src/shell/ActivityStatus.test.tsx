@@ -356,7 +356,7 @@ describe('agent activity in the title band', () => {
         expect(layoutTooltip.textContent).not.toContain('Waiting for you');
     });
 
-    it('keeps a green progress border with a warning dot for an unread completed chat with a workPlan', async () => {
+    it('keeps a neutral progress pill with a warning dot for an unread completed chat with a workPlan', async () => {
         const entries = state.store.activity.spaces[0].entries as ActivityEntry[];
         entries.push({
             id: 'done-plan',
@@ -384,7 +384,7 @@ describe('agent activity in the title band', () => {
             const pill = doneRow.querySelector('[data-work-progress]')!;
             expect(pill.textContent).toBe('2/2');
             expect(pill.getAttribute('data-tone')).toBe('warning');
-            expect(pill.getAttribute('data-border-tone')).toBe('success');
+            expect(pill.getAttribute('data-border-tone')).toBeNull();
         } finally {
             entries.pop();
         }

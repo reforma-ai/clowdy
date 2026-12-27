@@ -5,7 +5,7 @@
 }
 
 .pill {
-    --work-progress-color: var(--color-success);
+    --work-progress-color: color-mix(in srgb, var(--color-secondary-muted-text) 55%, transparent);
 
     position: relative;
     display: inline-flex;
@@ -21,22 +21,6 @@
     font-weight: 500;
     white-space: nowrap;
     transition: --work-progress var(--transition-duration-fast) ease-out;
-}
-
-.pill[data-border-tone='accent'] {
-    --work-progress-color: var(--color-accent);
-}
-
-.pill[data-border-tone='warning'] {
-    --work-progress-color: var(--color-warning);
-}
-
-.pill[data-border-tone='danger'] {
-    --work-progress-color: var(--color-danger);
-}
-
-.pill[data-border-tone='neutral'] {
-    --work-progress-color: var(--color-secondary-muted-text);
 }
 
 .pill::before {
@@ -75,7 +59,7 @@
 
 .ring[data-tone] {
     box-sizing: border-box;
-    border: 1px solid var(--work-progress-color);
+    border: 1px solid var(--clowdy-dot-color);
     background: transparent;
 }
 
