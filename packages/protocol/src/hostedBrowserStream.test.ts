@@ -54,6 +54,7 @@ describe('hosted browser stream wire', () => {
                     type: 'control',
                     version: 1,
                     id: 1,
+                    inputEpoch: 0,
                     revision: 0,
                     action: { action, sessionId: '11111111-1111-4111-8111-111111111111' },
                 })
@@ -68,6 +69,7 @@ describe('hosted browser stream wire', () => {
                     type: 'control',
                     version: 1,
                     id: 1,
+                    inputEpoch: 0,
                     revision: 0,
                     action: { action: 'click', sessionId: '11111111-1111-4111-8111-111111111111', x: 2, y: 0 },
                 })
@@ -88,6 +90,7 @@ test.each([
                 type: 'control',
                 version: 1,
                 id: 1,
+                inputEpoch: 0,
                 revision: 0,
                 action: { ...action, sessionId: '11111111-1111-4111-8111-111111111111' },
             })
@@ -108,6 +111,7 @@ test.each([
                 type: 'control',
                 version: 1,
                 id: 1,
+                inputEpoch: 0,
                 revision: 0,
                 action: { ...action, sessionId: '11111111-1111-4111-8111-111111111111' },
             })
@@ -135,6 +139,7 @@ test.each([
         type: 'control',
         version: 1,
         id: 1,
+        inputEpoch: 0,
         revision: 0,
         action: { ...action, sessionId: '11111111-1111-4111-8111-111111111111' },
     };
@@ -153,6 +158,7 @@ test.each([
                 type: 'control',
                 version: 1,
                 id: 1,
+                inputEpoch: 0,
                 revision: 0,
                 action: { ...action, sessionId: '11111111-1111-4111-8111-111111111111' },
             })
@@ -160,7 +166,7 @@ test.each([
     ).toBeNull();
 });
 
-test('input epochs are optional for old streams and bounded for fenced windows', () => {
+test('every input names a bounded epoch', () => {
     const message = {
         type: 'control',
         version: 1,
@@ -168,12 +174,8 @@ test('input epochs are optional for old streams and bounded for fenced windows',
         revision: 0,
         action: { action: 'click', sessionId: '11111111-1111-4111-8111-111111111111', x: 0.5, y: 0.5 },
     };
-    expect(decodeHostedBrowserStreamClientMessage(JSON.stringify(message))).toEqual(message);
-    expect(decodeHostedBrowserStreamClientMessage(JSON.stringify({ ...message, inputEpoch: 0 }))).toEqual({
-        ...message,
-        inputEpoch: 0,
-    });
-    for (const inputEpoch of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
-        expect(decodeHostedBrowserStreamClientMessage(JSON.stringify({ ...message, inputEpoch }))).toBeNull();
-    }
+    const decode = (inputEpoch?: number) =>
+        decodeHostedBrowserStreamClientMessage(JSON.stringify({ ...message, inputEpoch }));
+    expect(decode(3)).toEqual({ ...message, inputEpoch: 3 });
+    for (const inputEpoch of [undefined, -1, 0.5, Number.MAX_SAFE_INTEGER + 1]) expect(decode(inputEpoch)).toBeNull();
 });

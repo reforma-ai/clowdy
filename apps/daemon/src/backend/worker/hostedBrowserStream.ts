@@ -3,6 +3,7 @@ import {
     decodeHostedBrowserStreamClientMessage,
     encodeHostedBrowserStreamFrame,
     encodeHostedBrowserStreamMessage,
+    HOSTED_BROWSER_STREAM_MAX_CONTROLS,
     HOSTED_BROWSER_STREAM_MAX_MESSAGE_BYTES,
     HOSTED_BROWSER_STREAM_MAX_PACKET_BYTES,
     HOSTED_BROWSER_STREAM_VERSION,
@@ -13,15 +14,24 @@ import { readBrowserEnabled } from '../../db/appSettings';
 import { requireProject } from '../../domain/projects';
 import { CommandError, invalid, unavailable } from '../../errors';
 import { tunnelFrame, tunnelFrames } from '../workspace/socket';
+import { FRAME_WINDOW_BYTES, FrameWindow } from './frameWindow';
 
+import type { HostedBrowserStreamClientMessage } from '@clowdy/protocol/hostedBrowserStream';
 import type { ActorContext } from '../../actor';
 import type { HostedBrowserStream } from '../../browser/hosted-stream';
 import type { Services } from '../../commands/context';
 
 const ACK_TIMEOUT_MS = 15_000;
-const MAX_CONTROLS = 16;
+/** A page can paint 60 times a second, which costs the device and the link more than a viewer notices. */
+const FRAME_INTERVAL_MS = 1000 / 30;
 const OUTPUT_LIMIT =
-    HOSTED_BROWSER_STREAM_MAX_PACKET_BYTES + MAX_CONTROLS * (HOSTED_BROWSER_STREAM_MAX_MESSAGE_BYTES + 5);
+    FRAME_WINDOW_BYTES +
+    HOSTED_BROWSER_STREAM_MAX_PACKET_BYTES +
+    HOSTED_BROWSER_STREAM_MAX_CONTROLS * (HOSTED_BROWSER_STREAM_MAX_MESSAGE_BYTES + 5);
+
+type Control = Extract<HostedBrowserStreamClientMessage, { type: 'control' }>;
+type EndReason = 'invalid' | 'timeout' | 'unavailable';
+type Stream = Pick<HostedBrowserStream, 'next' | 'control' | 'close'>;
 
 /**
  * Entry point for the distinct, negotiated hosted-browser-stream operation. The relay owns generation, enrollment
@@ -48,197 +58,196 @@ export async function openHostedBrowserStream(
     return hostedBrowserStreamResponse(stream, sessionId, input, signal);
 }
 
-/** Tunnel framing and WebSocket byte credit remain with the existing relay; this adds viewer/render credit. */
+/** Tunnel framing and WebSocket byte credit remain with the existing relay; this adds the viewer's own pace. */
 export function hostedBrowserStreamResponse(
-    stream: Pick<HostedBrowserStream, 'next' | 'control' | 'close'>,
+    stream: Stream,
     sessionId: string,
     input: ReadableStream<Uint8Array>,
     signal: AbortSignal,
     options: { acknowledgementTimeoutMs?: number } = {}
 ): Response {
-    let controller!: ReadableStreamDefaultController<Uint8Array>;
-    let closed = false;
-    let pending: { sequence: number; revision: number } | undefined;
-    let displayedRevision: number | undefined;
-    let lastSequence = 0;
-    let lastControlId = 0;
-    let controls = 0;
-    let pointerAdmission = 0;
-    let inputEpoch = 0;
-    let controlLine = Promise.resolve();
-    let acknowledge: (() => void) | undefined;
-    let deadline: ReturnType<typeof setTimeout> | undefined;
-    const stopInput = new AbortController();
+    const viewer = new HostedBrowserViewer(stream, sessionId, signal, options.acknowledgementTimeoutMs);
+    void viewer.receive(input);
+    void viewer.push();
+    return new Response(viewer.output, { headers: { 'cache-control': 'no-store' } });
+}
 
-    const close = (reason?: 'invalid' | 'timeout' | 'unavailable') => {
-        if (closed) return;
-        closed = true;
-        clearTimeout(deadline);
-        signal.removeEventListener('abort', onAbort);
-        stopInput.abort();
-        stream.close();
-        acknowledge?.();
-        pending = undefined;
-        if (reason) {
-            // Fixed codes only: never reflect page URLs, actions, protocol errors or raw browser output.
-            try {
-                controller.enqueue(
-                    tunnelFrame(
-                        encodeHostedBrowserStreamMessage({
-                            type: 'end',
-                            version: HOSTED_BROWSER_STREAM_VERSION,
-                            reason,
-                        })
-                    )
-                );
-                controller.close();
-            } catch {
-                // The downstream consumer has already gone away.
-            }
-        } else {
-            // Discard queued page bytes immediately on cancellation or loss of relay authority.
-            controller.error(new Error('Hosted browser viewer disconnected'));
-        }
-    };
-    const onAbort = () => close();
-    const send = (message: string | Uint8Array) => {
-        if (closed || signal.aborted) return false;
-        const packet = tunnelFrame(message, HOSTED_BROWSER_STREAM_MAX_PACKET_BYTES);
-        if ((controller.desiredSize ?? 0) < packet.length) {
-            close('invalid');
-            return false;
-        }
-        controller.enqueue(packet);
-        return true;
-    };
-    const output = new ReadableStream<Uint8Array>(
-        {
-            start: c => {
-                controller = c;
+/** The device's end of one viewer connection: frames go out as fast as they are painted, and input comes in order. */
+class HostedBrowserViewer {
+    readonly output: ReadableStream<Uint8Array>;
+    readonly #closing = new AbortController();
+    readonly #window = new FrameWindow();
+    #controller!: ReadableStreamDefaultController<Uint8Array>;
+    #sequence = 0;
+    #favicon?: string;
+    #acknowledged?: () => void;
+    #deadline?: ReturnType<typeof setTimeout>;
+    #controlId = 0;
+    #controls = 0;
+    #inputEpoch = 0;
+    /** Everything but a cancel runs after the earlier input. */
+    #line: Promise<void> = Promise.resolve();
+
+    constructor(
+        private readonly stream: Stream,
+        private readonly sessionId: string,
+        private readonly signal: AbortSignal,
+        private readonly acknowledgementTimeoutMs = ACK_TIMEOUT_MS
+    ) {
+        this.output = new ReadableStream<Uint8Array>(
+            {
+                start: controller => {
+                    this.#controller = controller;
+                },
+                cancel: () => this.#close(),
             },
-            cancel: () => close(),
-        },
-        { highWaterMark: OUTPUT_LIMIT, size: chunk => chunk?.byteLength ?? 0 }
-    );
-    signal.addEventListener('abort', onAbort, { once: true });
-    if (signal.aborted) close();
+            { highWaterMark: OUTPUT_LIMIT, size: chunk => chunk?.byteLength ?? 0 }
+        );
+        signal.addEventListener('abort', this.#abort, { once: true });
+        if (signal.aborted) this.#close();
+    }
 
-    // Do not await controls here: acknowledgements must still be read during navigation or slow input.
-    void (async () => {
+    get #closed(): boolean {
+        return this.#closing.signal.aborted;
+    }
+
+    #abort = () => this.#close();
+
+    #close(reason?: EndReason): void {
+        if (this.#closed) return;
+        clearTimeout(this.#deadline);
+        this.signal.removeEventListener('abort', this.#abort);
+        this.#closing.abort();
+        this.stream.close();
+        this.#acknowledged?.();
+        if (!reason) {
+            // Discard queued page bytes immediately on cancellation or loss of relay authority.
+            this.#controller.error(new Error('Hosted browser viewer disconnected'));
+            return;
+        }
+        // Fixed codes only: never reflect page URLs, actions, protocol errors or raw browser output.
         try {
-            // The worker closes upload after sending the response. Cancelling here would abort the relay before its end message.
-            for await (const raw of tunnelFrames(input, HOSTED_BROWSER_STREAM_MAX_MESSAGE_BYTES, stopInput.signal, {
-                preventCancel: true,
-            })) {
-                if (closed || signal.aborted) break;
-                const message = decodeHostedBrowserStreamClientMessage(raw);
-                if (!message) throw invalid('Invalid browser message');
-                if (message.type === 'ack') {
-                    if (!pending || message.sequence !== pending.sequence)
-                        throw invalid('Invalid frame acknowledgement');
-                    displayedRevision = pending.revision;
-                    pending = undefined;
-                    clearTimeout(deadline);
-                    acknowledge?.();
+            this.#controller.enqueue(
+                tunnelFrame(
+                    encodeHostedBrowserStreamMessage({ type: 'end', version: HOSTED_BROWSER_STREAM_VERSION, reason })
+                )
+            );
+            this.#controller.close();
+        } catch {
+            // The downstream consumer has already gone away.
+        }
+    }
+
+    #send(message: string | Uint8Array): void {
+        if (this.#closed) return;
+        const packet = tunnelFrame(message, HOSTED_BROWSER_STREAM_MAX_PACKET_BYTES);
+        if ((this.#controller.desiredSize ?? 0) < packet.length) this.#close('invalid');
+        else this.#controller.enqueue(packet);
+    }
+
+    async push(): Promise<void> {
+        let sentAt = Number.NEGATIVE_INFINITY;
+        try {
+            while (!this.#closed) {
+                if (!this.#window.open) {
+                    await new Promise<void>(resolve => {
+                        this.#acknowledged = resolve;
+                    });
                     continue;
                 }
-                if (message.action.sessionId !== sessionId || message.id <= lastControlId || controls >= MAX_CONTROLS)
-                    throw invalid('Invalid browser control');
-                const pointerCancel = message.action.action === 'pointer' && message.action.phase === 'cancel';
-                const fenced = message.inputEpoch !== undefined;
-                const staleCancel = pointerCancel && fenced && message.inputEpoch !== inputEpoch;
-                if (pointerCancel && !staleCancel) {
-                    pointerAdmission++;
-                    if (fenced) inputEpoch++;
-                }
-                const admittedPointer = pointerAdmission;
-                lastControlId = message.id;
-                controls++;
-                const runControl = async () => {
-                    if (closed || signal.aborted) return;
-                    let status: 'ok' | 'conflict' | 'invalid' | 'unavailable' = 'ok';
-                    const staleEpoch = fenced && (staleCancel || (!pointerCancel && message.inputEpoch !== inputEpoch));
-                    try {
-                        if (staleEpoch) {
-                            status = 'conflict';
-                        } else if (
-                            (message.action.action === 'pointer' || message.action.action === 'wheel') &&
-                            !pointerCancel &&
-                            admittedPointer !== pointerAdmission
-                        ) {
-                            status = 'conflict';
-                        } else if (
-                            ['click', 'scroll', 'type', 'key', 'wheel', 'pointer'].includes(message.action.action) &&
-                            !(message.action.action === 'pointer' && message.action.phase === 'cancel') &&
-                            message.revision !== displayedRevision
-                        ) {
-                            status = 'conflict';
-                        } else {
-                            // Capture owns CSS crop mapping and rejects a revision changed since display.
-                            await stream.control(message.action, message.revision);
-                        }
-                    } catch (error) {
-                        if (!(error instanceof CommandError)) {
-                            close('unavailable');
-                            return;
-                        }
-                        if (error.code !== 'conflict' && error.code !== 'invalid') {
-                            close('unavailable');
-                            return;
-                        }
-                        status = error.code;
-                    } finally {
-                        controls--;
-                    }
-                    // Refusal retires every already-sent successor from this window. Stale tails do not
-                    // advance the fence again, so a fresh explicit action can use the returned epoch.
-                    if (fenced && message.inputEpoch === inputEpoch && !pointerCancel && status !== 'ok') inputEpoch++;
-                    send(
-                        encodeHostedBrowserStreamMessage({
-                            type: 'control-result',
-                            version: HOSTED_BROWSER_STREAM_VERSION,
-                            id: message.id,
-                            status,
-                            ...(fenced ? { inputEpoch } : {}),
-                        })
-                    );
-                };
-                if (message.action.action === 'pointer' && message.action.phase === 'cancel')
-                    void runControl().catch(() => close('unavailable'));
-                else controlLine = controlLine.then(runControl).catch(() => close('unavailable'));
+                // A frame is taken when it can go out, so it is the newest one by then.
+                const early = sentAt + FRAME_INTERVAL_MS - performance.now();
+                if (early > 1) await Bun.sleep(early);
+                const { done, value: frame } = await this.stream.next();
+                if (this.#closed) return;
+                if (done) return this.#close('unavailable');
+                if (frame.sequence <= this.#sequence) return this.#close('invalid');
+                this.#sequence = frame.sequence;
+                const { favicon, ...page } = frame;
+                const packet = encodeHostedBrowserStreamFrame(
+                    favicon === this.#favicon ? page : { ...page, favicon: favicon ?? null }
+                );
+                this.#favicon = favicon;
+                sentAt = performance.now();
+                this.#window.sent(frame.sequence, packet.length);
+                if (this.#window.size === 1) this.#awaitAcknowledgement();
+                this.#send(packet);
             }
-            if (!closed) close();
         } catch {
-            close('invalid');
+            this.#close('unavailable');
         }
-    })();
+    }
 
-    void (async () => {
+    #awaitAcknowledgement(): void {
+        clearTimeout(this.#deadline);
+        if (this.#window.size) this.#deadline = setTimeout(() => this.#close('timeout'), this.acknowledgementTimeoutMs);
+    }
+
+    async receive(input: ReadableStream<Uint8Array>): Promise<void> {
         try {
-            while (!closed && !signal.aborted) {
-                const frame = await stream.next();
-                if (closed || signal.aborted) break;
-                if (frame.done) {
-                    close('unavailable');
-                    break;
+            // The worker closes upload after sending the response. Cancelling here would abort the relay before its end message.
+            for await (const raw of tunnelFrames(input, HOSTED_BROWSER_STREAM_MAX_MESSAGE_BYTES, this.#closing.signal, {
+                preventCancel: true,
+            })) {
+                if (this.#closed) return;
+                const message = decodeHostedBrowserStreamClientMessage(raw);
+                if (!message) throw invalid('Invalid browser message');
+                // Controls are not awaited here: acknowledgements must still be read during navigation or slow input.
+                if (message.type === 'control') this.#admit(message);
+                else {
+                    if (!this.#window.acknowledge(message.sequence)) throw invalid('Invalid frame acknowledgement');
+                    this.#awaitAcknowledgement();
+                    this.#acknowledged?.();
                 }
-                if (frame.value.sequence <= lastSequence) {
-                    close('invalid');
-                    break;
-                }
-                lastSequence = frame.value.sequence;
-                pending = { sequence: frame.value.sequence, revision: frame.value.revision };
-                const acknowledged = new Promise<void>(resolve => {
-                    acknowledge = resolve;
-                });
-                deadline = setTimeout(() => close('timeout'), options.acknowledgementTimeoutMs ?? ACK_TIMEOUT_MS);
-                if (!send(encodeHostedBrowserStreamFrame(frame.value))) break;
-                await acknowledged;
-                acknowledge = undefined;
             }
+            this.#close();
         } catch {
-            close('unavailable');
+            this.#close('invalid');
         }
-    })();
-    return new Response(output, { headers: { 'cache-control': 'no-store' } });
+    }
+
+    #admit(control: Control): void {
+        if (
+            control.action.sessionId !== this.sessionId ||
+            control.id <= this.#controlId ||
+            this.#controls >= HOSTED_BROWSER_STREAM_MAX_CONTROLS
+        )
+            throw invalid('Invalid browser control');
+        this.#controlId = control.id;
+        this.#controls++;
+        if (control.action.action === 'pointer' && control.action.phase === 'cancel') {
+            // A cancel overtakes the input before it, which its new epoch refuses.
+            const current = control.inputEpoch === this.#inputEpoch;
+            if (current) this.#inputEpoch++;
+            void this.#run(control, () => current);
+        } else this.#line = this.#line.then(() => this.#run(control, () => control.inputEpoch === this.#inputEpoch));
+    }
+
+    /** Only the tab knows its page, so it is what refuses input for an earlier one. */
+    async #run(control: Control, isCurrent: () => boolean): Promise<void> {
+        if (this.#closed) return;
+        let status: 'ok' | 'conflict' | 'invalid' = 'conflict';
+        if (isCurrent()) {
+            try {
+                await this.stream.control(control.action, control.revision);
+                status = 'ok';
+            } catch (error) {
+                if (!(error instanceof CommandError) || (error.code !== 'conflict' && error.code !== 'invalid'))
+                    return this.#close('unavailable');
+                status = error.code;
+                // What was sent after a refused input counted on it.
+                if (isCurrent()) this.#inputEpoch++;
+            }
+        }
+        this.#controls--;
+        this.#send(
+            encodeHostedBrowserStreamMessage({
+                type: 'control-result',
+                version: HOSTED_BROWSER_STREAM_VERSION,
+                id: control.id,
+                status,
+                inputEpoch: this.#inputEpoch,
+            })
+        );
+    }
 }

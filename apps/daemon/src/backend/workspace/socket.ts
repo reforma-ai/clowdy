@@ -4,6 +4,8 @@ import {
     isTerminalSize,
     MAX_INTERACTIVE_BUFFERED_BYTES,
     MAX_TERMINAL_INPUT_BYTES,
+    REMOTE_BROWSER_CONTROL_MAX_MESSAGE_BYTES,
+    REMOTE_BROWSER_CONTROL_MAX_REQUEST_BYTES,
 } from '@clowdy/protocol';
 import {
     HOSTED_BROWSER_STREAM_MAX_MESSAGE_BYTES,
@@ -14,6 +16,7 @@ const DEFAULT_FRAME_LIMIT = 16 * 1024 * 1024;
 const BUFFER_HIGH_WATER = 1024 * 1024;
 const INTERACTIVE_MAX_FRAME_BYTES = 4 * 1024 * 1024 + 32 * 1024;
 const INTERACTIVE_INPUT_HIGH_WATER = INTERACTIVE_MAX_FRAME_BYTES + 64 * 1024;
+const REMOTE_BROWSER_CONTROL_INPUT_HIGH_WATER = REMOTE_BROWSER_CONTROL_MAX_MESSAGE_BYTES + 64 * 1024;
 
 /** Encodes one WebSocket message (`string` = text frame 0, `Uint8Array` = binary frame 1) for tunnel byte transport. */
 export function tunnelFrame(data: string | Uint8Array, limit = DEFAULT_FRAME_LIMIT): Uint8Array {
@@ -80,7 +83,13 @@ export function isValidTerminalInput(data: string | Uint8Array): boolean {
     }
 }
 
-export type TunnelSocketMode = 'terminal' | 'interactive' | 'fs-watch' | 'browser-tunnel' | 'hosted-browser-stream';
+export type TunnelSocketMode =
+    | 'terminal'
+    | 'interactive'
+    | 'fs-watch'
+    | 'browser-tunnel'
+    | 'hosted-browser-stream'
+    | 'remote-browser-control';
 
 /** Backend-side WebSocket <-> tunnel byte stream bridge for workspace sockets. */
 export class TunnelSocketBridge {
@@ -93,7 +102,12 @@ export class TunnelSocketBridge {
     #socket?: { close(code?: number, reason?: string): unknown };
 
     constructor(readonly mode: TunnelSocketMode) {
-        const highWaterMark = mode === 'interactive' ? INTERACTIVE_INPUT_HIGH_WATER : BUFFER_HIGH_WATER;
+        const highWaterMark =
+            mode === 'interactive'
+                ? INTERACTIVE_INPUT_HIGH_WATER
+                : mode === 'remote-browser-control'
+                  ? REMOTE_BROWSER_CONTROL_INPUT_HIGH_WATER
+                  : BUFFER_HIGH_WATER;
         this.input = new ReadableStream<Uint8Array>(
             {
                 start: c => {
@@ -159,6 +173,11 @@ export class TunnelSocketBridge {
                 (typeof raw !== 'string' || Buffer.byteLength(raw) > HOSTED_BROWSER_STREAM_MAX_MESSAGE_BYTES)
             )
                 throw new Error();
+            if (
+                this.mode === 'remote-browser-control' &&
+                (typeof raw !== 'string' || Buffer.byteLength(raw) > REMOTE_BROWSER_CONTROL_MAX_MESSAGE_BYTES)
+            )
+                throw new Error();
             const frame = tunnelFrame(raw);
             if ((this.#controller.desiredSize ?? 0) < frame.length) throw new Error();
             this.#controller.enqueue(frame);
@@ -180,9 +199,15 @@ export class TunnelSocketBridge {
         this.abort.signal.addEventListener('abort', closed, { once: true });
         try {
             if (this.#closed || !response.body) return;
-            const limit = this.mode === 'hosted-browser-stream' ? HOSTED_BROWSER_STREAM_MAX_PACKET_BYTES : undefined;
+            const limit =
+                this.mode === 'hosted-browser-stream'
+                    ? HOSTED_BROWSER_STREAM_MAX_PACKET_BYTES
+                    : this.mode === 'remote-browser-control'
+                      ? REMOTE_BROWSER_CONTROL_MAX_REQUEST_BYTES
+                      : undefined;
             for await (const data of tunnelFrames(response.body, limit)) {
                 if (this.#closed) break;
+                if (this.mode === 'remote-browser-control' && typeof data !== 'string') break;
                 while (
                     !this.#closed &&
                     (this.#backpressured || socket.getBufferedAmount() > INTERACTIVE_HIGH_WATER_BYTES)

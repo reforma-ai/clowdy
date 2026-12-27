@@ -46,7 +46,7 @@ test.skipIf(!chromiumAvailable)(
             workspace: { operations: string[] };
         };
         expect(health.workspace.operations).toContain('hosted-browser-stream');
-        const open = await f.remote(f.client.token, `${previewPath}?stream=1`, 'POST', {
+        const open = await f.remote(f.client.token, previewPath, 'POST', {
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ action: 'open', sessionId, url: page.url.href }),
         });
@@ -101,6 +101,7 @@ test.skipIf(!chromiumAvailable)(
                 type: 'control',
                 version,
                 id: 1,
+                inputEpoch: 0,
                 revision: first.revision,
                 action: { sessionId, action: 'click', x: 0.5, y: 0.5 },
             })

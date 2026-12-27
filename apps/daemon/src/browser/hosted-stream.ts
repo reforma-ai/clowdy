@@ -51,6 +51,8 @@ interface StreamSource {
     /** Stops the capture while the consumer is behind. `resume` sends the page as it is by then. */
     pause(): void;
     resume(): void;
+    /** Throws once the viewer lost its access. Runs before each action and before each frame is handed over. */
+    assertCurrent?(): void;
     /** The consumer took a frame, acted or left. */
     active(): void;
     closed(stream: HostedBrowserStream): void;
@@ -125,6 +127,7 @@ export class HostedBrowserStream implements AsyncIterableIterator<HostedBrowserF
                     continue;
                 }
                 const frame = await this.source.present(captured);
+                this.source.assertCurrent?.();
                 if (frame && !this.#closed) return { done: false, value: frame };
             }
         } catch (error) {
@@ -159,6 +162,7 @@ export class HostedBrowserStream implements AsyncIterableIterator<HostedBrowserF
 
     #admit = (): void => {
         if (this.#closed) throw unavailable('The browser stream has closed');
+        this.source.assertCurrent?.();
     };
 
     close = (): void => {

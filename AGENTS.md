@@ -10,6 +10,10 @@ Write repository content in English, including specs, documentation, plans, rese
 
 Product spec: `spec.md`. Visual language: `DESIGN.md`. License: Apache-2.0 (`LICENSE`, `NOTICE`); the name and the logo are not licensed (`TRADEMARKS.md`), and the code adapted from Reforma is the project's own under the same license, as `NOTICE` says. A new package gets `"license": "Apache-2.0"`.
 
+Align related headings, controls, and rows to a common grid. Use the spacing tokens from `DESIGN.md`. Keep corresponding gaps and insets equal where the layout calls for symmetry, and follow the patterns in neighboring UI.
+
+Before finishing a layout or styling change, inspect screenshots of the rendered UI at relevant widths and states. Check alignment, spacing, and overflow. Measure gaps in the rendered UI when they are hard to judge by eye, and fix visible inconsistencies in the changed area.
+
 UI text that is a phrase or a single sentence ends without a period: a label, description, hint, placeholder, note, empty state, toast, or error (`Not signed in`, `Sign in to see your limits`, `Couldn't read the usage`). A period dangling after one sentence looks broken in the interface. Keep periods only in text of two sentences or more. This covers the daemon's messages that the app shows (`detail`, setting descriptions, sign-in messages).
 
 Use natural phrases and separate independent metadata with layout or ordinary punctuation. Avoid decorative middle dots in product copy. A primary action names the requested operation. Automatic follow-up actions such as Sync are described in settings and when they are running or fail.

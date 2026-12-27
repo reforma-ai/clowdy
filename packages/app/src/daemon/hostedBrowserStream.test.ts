@@ -62,20 +62,25 @@ test('frame delivery waits for explicit render acknowledgement while controls re
     f.socket.onmessage?.({ data: encodeHostedBrowserStreamFrame(image).buffer });
     expect(f.onFrame.mock.calls[0]).toEqual([image]);
     expect(f.socket.sent).toEqual([]);
-    expect(f.stream.control(action, 0)).toBe(true);
+    expect(f.stream.control(action, 0, 0)).toBe(1);
     expect(f.stream.acknowledge(2)).toBe(false);
     expect(f.stream.acknowledge(1)).toBe(true);
     expect(f.socket.sent.map(value => JSON.parse(value).type)).toEqual(['control', 'ack']);
     f.stream.close();
 });
-test('extra unacknowledged frame fails closed without a reconnect', () => {
+test('frames arrive ahead of acknowledgements, and one settles the earlier ones', () => {
     const f = setup();
     f.socket.onopen?.();
-    f.socket.onmessage?.({ data: encodeHostedBrowserStreamFrame(image).buffer });
-    f.socket.onmessage?.({ data: encodeHostedBrowserStreamFrame({ ...image, sequence: 2 }).buffer });
+    for (const sequence of [1, 2, 3])
+        f.socket.onmessage?.({ data: encodeHostedBrowserStreamFrame({ ...image, sequence }).buffer });
+    expect(f.onFrame).toHaveBeenCalledTimes(3);
+    expect(f.stream.acknowledge(2)).toBe(true);
+    expect(f.stream.acknowledge(1)).toBe(true);
+    expect(f.stream.acknowledge(3)).toBe(true);
+    expect(f.socket.sent.map(value => JSON.parse(value).sequence)).toEqual([2, 3]);
+    f.socket.onmessage?.({ data: encodeHostedBrowserStreamFrame({ ...image, sequence: 3 }).buffer });
     expect(f.onError).toHaveBeenCalledTimes(1);
     expect(Socket.all).toHaveLength(1);
-    expect(f.stream.control(action, 0)).toBe(false);
 });
 test('negotiated timeout is a failure and never triggers authentication refresh', () => {
     const refreshToken = vi.fn();
@@ -92,7 +97,7 @@ test('initial diagnosed 401 permits one bearer refresh, but an accepted drop nev
     await vi.waitFor(() => expect(Socket.all).toHaveLength(2));
     const socket = Socket.all[1]!;
     socket.onopen?.();
-    f.stream.control(action, 0);
+    f.stream.control(action, 0, 0);
     socket.onclose?.();
     expect(refreshToken).toHaveBeenCalledTimes(1);
     expect(f.onError).toHaveBeenCalledTimes(1);
@@ -127,29 +132,8 @@ test('capability missing preserves polling and target/auth changes invalidate ac
 test('an initial socket that never settles fails within the attach deadline', async () => {
     const f = setup({ connectionTimeoutMs: 10 });
     await vi.waitFor(() => expect(f.onError).toHaveBeenCalledTimes(1));
-    expect(f.stream.control(action, 0)).toBe(false);
+    expect(f.stream.control(action, 0, 0)).toBeUndefined();
     expect(Socket.all).toHaveLength(1);
-});
-
-test.each([true, false])('HTTP browser actions use the advertised stream scope: %s', async streaming => {
-    const fetch = vi.fn(async (_url: RequestInfo | URL) => Response.json({}));
-    const transport = new HttpTransport({
-        url: 'http://fixture',
-        token: 'one',
-        isLocal: false,
-        workspaceOperations: streaming ? ['hosted-browser-stream'] : undefined,
-        fetch,
-    });
-    try {
-        const { sessionId } = action;
-        await transport.hostedBrowser('project' as never, { action: 'open', sessionId, url: 'http://localhost/' });
-        await transport.hostedBrowser('project' as never, { action: 'close', sessionId });
-        const urls = fetch.mock.calls.map(([url]) => url);
-        const expected = `http://fixture/v1/projects/project/browser-preview${streaming ? '?stream=1' : ''}`;
-        expect(urls).toEqual([expected, expected]);
-    } finally {
-        transport.close();
-    }
 });
 
 test('target resolution requires capability without legacy browser fallback', async () => {

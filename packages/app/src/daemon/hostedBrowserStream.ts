@@ -3,6 +3,7 @@ import {
     decodeHostedBrowserStreamFrame,
     decodeHostedBrowserStreamServerMessage,
     encodeHostedBrowserStreamMessage,
+    HOSTED_BROWSER_STREAM_MAX_CONTROLS,
     HOSTED_BROWSER_STREAM_SUBPROTOCOL,
 } from '@clowdy/protocol/hostedBrowserStream';
 
@@ -18,8 +19,10 @@ export interface HostedBrowserStreamHandlers {
     onError: (error: Error) => void;
 }
 export interface HostedBrowserViewerStream {
+    /** Settles a frame and the earlier ones. False when the connection cannot take it. */
     acknowledge(sequence: number): boolean;
-    control(action: HostedBrowserStreamControl, revision: number, inputEpoch?: number): boolean;
+    /** The ID its result comes with, or nothing when it was not sent. */
+    control(action: HostedBrowserStreamControl, revision: number, inputEpoch: number): number | undefined;
     close(): void;
 }
 export interface HostedBrowserSocketOptions {
@@ -37,8 +40,8 @@ export class HostedBrowserSocket implements HostedBrowserViewerStream {
     #deadline?: ReturnType<typeof setTimeout>;
     #closed = false;
     #opened = false;
-    #pending?: number;
     #sequence = 0;
+    #acknowledged = 0;
     #id = 0;
     #controls = new Set<number>();
     constructor(private readonly options: HostedBrowserSocketOptions) {
@@ -80,7 +83,7 @@ export class HostedBrowserSocket implements HostedBrowserViewerStream {
                         }
                         this.options.handlers.onControlResult?.(message);
                     } else {
-                        if (!(event.data instanceof ArrayBuffer) || this.#pending !== undefined) {
+                        if (!(event.data instanceof ArrayBuffer)) {
                             this.#fail();
                             return;
                         }
@@ -90,7 +93,6 @@ export class HostedBrowserSocket implements HostedBrowserViewerStream {
                             return;
                         }
                         this.#sequence = frame.sequence;
-                        this.#pending = frame.sequence;
                         this.options.handlers.onFrame(frame);
                     }
                 } catch {
@@ -131,27 +133,18 @@ export class HostedBrowserSocket implements HostedBrowserViewerStream {
         }
     }
     acknowledge(sequence: number): boolean {
-        if (sequence !== this.#pending) return false;
-        if (!this.#send({ type: 'ack', version: 1, sequence })) return false;
-        this.#pending = undefined;
+        if (sequence <= this.#acknowledged) return !this.#closed;
+        if (sequence > this.#sequence || !this.#send({ type: 'ack', version: 1, sequence })) return false;
+        this.#acknowledged = sequence;
         return true;
     }
-    control(action: HostedBrowserStreamControl, revision: number, inputEpoch?: number): boolean {
-        if (this.#controls.size >= 16) return false;
-        const id = ++this.#id;
-        if (
-            !this.#send({
-                type: 'control',
-                version: 1,
-                id,
-                revision,
-                action,
-                ...(inputEpoch === undefined ? {} : { inputEpoch }),
-            })
-        )
-            return false;
+    control(action: HostedBrowserStreamControl, revision: number, inputEpoch: number): number | undefined {
+        if (this.#controls.size >= HOSTED_BROWSER_STREAM_MAX_CONTROLS) return;
+        const id = this.#id + 1;
+        if (!this.#send({ type: 'control', version: 1, id, revision, inputEpoch, action })) return;
+        this.#id = id;
         this.#controls.add(id);
-        return true;
+        return id;
     }
     get closed(): boolean {
         return this.#closed;

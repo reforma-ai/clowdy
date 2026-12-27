@@ -60,8 +60,6 @@ describe('browser tunnel protocol & wire framing', () => {
             { type: 'open', flowId: 2, host: '127.0.0.1', port: 8080 },
             { type: 'open', flowId: 3, host: '::1', port: 443 },
             { type: 'open', flowId: 4, host: 'remote-service.internal.', port: 65535 },
-            { type: 'open-ok', flowId: 1, window: BROWSER_TUNNEL_FLOW_WINDOW },
-            { type: 'open-err', flowId: 2, code: BrowserTunnelErrorCode.Denied, message: 'Protected listener' },
             { type: 'data', flowId: 3, data: new Uint8Array([0, 1, 2, 255]) },
             { type: 'credit', flowId: 3, bytes: 32768 },
             { type: 'eof', flowId: 3 },

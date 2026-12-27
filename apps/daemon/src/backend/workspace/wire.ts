@@ -1,12 +1,21 @@
 /**
  * The ephemeral workspace channel between a backend and one enrolled worker (`/v1/workspace-worker/connect`).
  * Control frames are JSON text; payload frames are binary: the 36-character request id, then at most `CHUNK` bytes.
- * Every byte stream is credit-based in both directions: a sender may have at most `WINDOW` unacknowledged bytes,
+ * Every byte stream is credit-based in both directions: a sender may have at most `requestWindow` unacknowledged bytes,
  * and the receiver returns `{ type: 'credit', id, bytes }` only as its consumer takes data. Nothing here is durable:
  * a dropped socket ends every request on it, and no request is replayed.
  */
 
 export const WINDOW = 256 * 1024;
+/**
+ * The window of a request that carries a browser. Everything the page loads or shows shares it, so it bounds the
+ * browser to this much per round trip between the relay and the machine.
+ */
+export const BROWSER_WINDOW = 4 * 1024 * 1024;
+const BROWSER_OPERATIONS: ReadonlySet<string> = new Set(['browser-tunnel', 'hosted-browser-stream']);
+/** Both ends work the window out from the operation, so neither announces it. */
+export const requestWindow = (operation: string): number =>
+    BROWSER_OPERATIONS.has(operation) ? BROWSER_WINDOW : WINDOW;
 export const CHUNK = 64 * 1024;
 export const ID_LENGTH = 36;
 /** Open requests one machine serves at once; per-actor quotas prevent one member from starving another. */
@@ -63,9 +72,12 @@ export class Credit {
     private waiters: (() => void)[] = [];
     private closed = false;
     private closeListeners = new Set<() => void>();
-    constructor(private available = WINDOW) {}
+    private available: number;
+    constructor(private readonly window = WINDOW) {
+        this.available = window;
+    }
     grant(bytes: number): boolean {
-        if (!Number.isSafeInteger(bytes) || bytes <= 0 || this.available + bytes > WINDOW) return false;
+        if (!Number.isSafeInteger(bytes) || bytes <= 0 || this.available + bytes > this.window) return false;
         this.available += bytes;
         for (const wake of this.waiters.splice(0)) wake();
         return true;
@@ -91,11 +103,11 @@ export class Credit {
 }
 
 /**
- * The receiving side: a byte stream whose consumer's pace becomes credit for the peer. At most `WINDOW` bytes are
- * outstanding and the queue holds at most `WINDOW` more; a peer that sends past its credit is a protocol violation.
+ * The receiving side: a byte stream whose consumer's pace becomes credit for the peer. At most `window` bytes are
+ * outstanding and the queue holds at most `window` more; a peer that sends past its credit is a protocol violation.
  */
-export function creditedStream(grant: (bytes: number) => void, onCancel: () => void) {
-    let allowed = WINDOW;
+export function creditedStream(grant: (bytes: number) => void, onCancel: () => void, window = WINDOW) {
+    let allowed = window;
     let owed = 0;
     let done = false;
     let controller!: ReadableStreamDefaultController<Uint8Array>;
@@ -117,7 +129,7 @@ export function creditedStream(grant: (bytes: number) => void, onCancel: () => v
                 onCancel();
             },
         },
-        new ByteLengthQueuingStrategy({ highWaterMark: WINDOW })
+        new ByteLengthQueuingStrategy({ highWaterMark: window })
     );
     return {
         stream,
