@@ -316,7 +316,13 @@ describe('BrowserLinks with a second device', () => {
             }) as BackendsBridge['request'],
         };
         const backends = new Backends();
+        const saved = new Map<string, string>();
         const root = new RootStore(localTransport, {
+            storage: {
+                getItem: key => saved.get(key) ?? null,
+                setItem: (key, value) => void saved.set(key, value),
+                removeItem: key => void saved.delete(key),
+            },
             backends,
             ensureWorkspace: async ({ connectionId, machineId }): Promise<BackendWorkspaceBinding> => ({
                 daemonId: `enrolled:${connectionId}:${machineId}`,
