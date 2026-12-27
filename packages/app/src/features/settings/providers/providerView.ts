@@ -272,6 +272,23 @@ export function isSignInRunning<S extends Pick<AgentSignInSession, 'step'>>(
     return session?.step === 'starting' || session?.step === 'waiting';
 }
 
+/** The site each agent's sign-in opens, by the name a person knows it under. */
+const SIGN_IN_SITES: Readonly<Record<string, string>> = {
+    antigravity: 'Google',
+    claude: 'Claude',
+    codex: 'OpenAI',
+    copilot: 'GitHub',
+    cursor: 'Cursor',
+    grok: 'xAI',
+    hermes: 'Nous Portal',
+    kimi: 'Kimi',
+};
+
+/** The name of the site the agent's sign-in opens; nothing for an agent Clowdy does not know, whose texts say "page". */
+export function signInSite(agentId: string): string | undefined {
+    return Object.hasOwn(SIGN_IN_SITES, agentId) ? SIGN_IN_SITES[agentId] : undefined;
+}
+
 /** The environment as the editor shows it: `KEY=VALUE`, one per line, in key order. */
 export function formatEnv(env: Record<string, string>): string {
     return Object.entries(env)

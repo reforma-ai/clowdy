@@ -15,7 +15,7 @@ import { messageWithPart } from '../../../shared/messageWithPart';
 import { useTerminalsStore } from '../../terminal/useTerminalsStore';
 import styles from './Account.module.css';
 import { InlineCode } from './InlineCode';
-import { accountLine, isSignInRunning } from './providerView';
+import { accountLine, isSignInRunning, signInSite } from './providerView';
 
 import type { AgentInfo, AgentSignInSession } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
@@ -45,12 +45,14 @@ function CopyLinkButton({ url }: { url: string }) {
 /**
  * The box for the code a sign-in waits for (`AgentSignInSession.pasteCode`: the page shows a code, and the program reads it from its standard input, which a server needs
  * because its browser is on another machine). What is pasted is a secret: it is sent as it is submitted and the box is emptied at once, so nothing keeps it, and it is never
- * shown again, not even in a refusal.
+ * shown again, not even in a refusal. The button beside it opens the page (`open`) until there is something to submit, so the row has one main button at a time.
  */
 function PasteCodeBox({
+    open,
     pasteCode,
     commands,
 }: {
+    open: ReactNode;
     pasteCode: NonNullable<NonNullable<AgentInfo['signInSession']>['pasteCode']>;
     commands: ReturnType<typeof useAgentCommands>;
 }) {
@@ -81,16 +83,13 @@ function PasteCodeBox({
                 autoCapitalize="none"
                 spellCheck={false}
             />
-            <Button
-                variant="filled"
-                color="contrast"
-                size="sm"
-                isDisabled={!code.trim()}
-                isPending={pending}
-                onPress={submit}
-            >
-                {m.desktop_settings_account_submit_code()}
-            </Button>
+            {code.trim() || pending ? (
+                <Button variant="filled" color="contrast" size="sm" isPending={pending} onPress={submit}>
+                    {m.desktop_settings_account_submit_code()}
+                </Button>
+            ) : (
+                open
+            )}
         </div>
     );
 }
@@ -138,8 +137,8 @@ export interface SignInPlateProps {
     session: Pick<AgentSignInSession, 'url' | 'code' | 'pasteCode'> & { step: 'starting' | 'waiting' };
     /** The name of the site the sign-in opens (`GitHub`), for its text and button. Absent: they say "page". */
     site?: string;
-    /** The box for a code the person pastes back, when the sign-in waits for one (`session.pasteCode`). */
-    paste?: ReactNode;
+    /** The box for a code the person pastes back, when the sign-in waits for one (`session.pasteCode`). It places the button that opens the page. */
+    paste?: (open: ReactNode) => ReactNode;
     /** Status shown full-width below the main row (for example after a pasted code was sent). */
     footer?: ReactNode;
     /** The line above, which parts it from the card's first row. Off where it stands on its own. */
@@ -158,6 +157,27 @@ export function SignInPlate({ session, site, paste, footer, divided = true, acti
     const { url, code, pasteCode } = session;
 
     if (session.step === 'starting') return null;
+
+    const open =
+        url &&
+        (url.startsWith('https://') ? (
+            <Button
+                variant="filled"
+                color="contrast"
+                size="sm"
+                href={url}
+                target="_blank"
+                rel="noreferrer"
+                onPress={() => {
+                    if (code) copyWithFeedback(code, () => {});
+                }}
+            >
+                {site ? m.desktop_open_name({ name: site }) : m.desktop_settings_account_open_page()}
+                <ArrowUpRight aria-hidden />
+            </Button>
+        ) : (
+            <CopyLinkButton url={url} />
+        ));
 
     return (
         <div className={cn(styles.panel, divided && styles.divided, className)}>
@@ -185,27 +205,7 @@ export function SignInPlate({ session, site, paste, footer, divided = true, acti
                         <span className={styles.codeText}>{code}</span>
                     </CopyButton>
                 )}
-                {url &&
-                    (url.startsWith('https://') ? (
-                        <Button
-                            // The box beside it has the main button.
-                            variant={paste ? 'bordered' : 'filled'}
-                            color={paste ? 'secondary' : 'contrast'}
-                            size="sm"
-                            href={url}
-                            target="_blank"
-                            rel="noreferrer"
-                            onPress={() => {
-                                if (code) copyWithFeedback(code, () => {});
-                            }}
-                        >
-                            {site ? m.desktop_open_name({ name: site }) : m.desktop_settings_account_open_page()}
-                            <ArrowUpRight aria-hidden />
-                        </Button>
-                    ) : (
-                        <CopyLinkButton url={url} />
-                    ))}
-                {paste}
+                {paste ? paste(open) : open}
                 {action}
             </div>
             {footer && <div className={styles.panelFooter}>{footer}</div>}
@@ -219,11 +219,14 @@ export function SignInPanel({ agent, commands, className }: AccountProps & { cla
 
     if (!isSignInRunning(session)) return null;
 
+    const { pasteCode } = session;
+
     return (
         <SignInPlate
             session={session}
-            paste={session.pasteCode && <PasteCodeBox pasteCode={session.pasteCode} commands={commands} />}
-            footer={session.pasteCode?.sent && <PasteCodeStatus agentName={agent.name} pasteCode={session.pasteCode} />}
+            site={signInSite(agent.id)}
+            paste={pasteCode && (open => <PasteCodeBox open={open} pasteCode={pasteCode} commands={commands} />)}
+            footer={pasteCode?.sent && <PasteCodeStatus agentName={agent.name} pasteCode={pasteCode} />}
             className={className}
         />
     );
