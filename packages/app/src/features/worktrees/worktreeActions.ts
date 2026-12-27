@@ -17,6 +17,8 @@ import type { RemovalDrift, RemovalPlan, RemovalPreview, RemoveChoice } from './
 export interface WorktreeTarget {
     root: RootStore;
     projectId: ProjectId;
+    /** The device the worktree is on, when the caller shows one device's list. Otherwise the owner of the workspace or the Space. */
+    daemonId?: string;
     folderId: FolderId;
     path: string;
     workspaceId?: string;
@@ -27,12 +29,12 @@ export interface WorktreeTarget {
 }
 
 export async function readOriginRemoval(
-    { root, projectId, folderId }: Pick<WorktreeTarget, 'root' | 'projectId' | 'folderId'>,
+    { root, projectId, daemonId, folderId }: Pick<WorktreeTarget, 'root' | 'projectId' | 'daemonId' | 'folderId'>,
     row: WorktreeInfo,
     tidy = false
 ) {
     if (!row.workspaceId || !row.branch || !row.headOid) return;
-    const transport = root.transportFor({ projectId, workspaceId: row.workspaceId });
+    const transport = root.transportFor({ projectId, daemonId, workspaceId: row.workspaceId });
     const preview = await transport.getWorktreeRemovalOptions?.(projectId, folderId, row.workspaceId, tidy);
     const pin = preview?.confirmation;
     if (
@@ -52,17 +54,18 @@ export type OriginRemoval = NonNullable<Awaited<ReturnType<typeof readOriginRemo
 
 export async function runWorktreeRemoval(
     root: RootStore,
-    command: Extract<CommandInput, { type: 'workspace.remove' }>
+    command: Extract<CommandInput, { type: 'workspace.remove' }>,
+    daemonId?: string
 ) {
-    if (!command.expectedOrigin) return root.command(command);
+    if (!command.expectedOrigin) return root.command(command, daemonId);
     const requestId = crypto.randomUUID();
     const operationId = `native-worktree:${requestId}`;
-    const result = await root.command({ ...command, requestId });
+    const result = await root.command({ ...command, requestId }, daemonId);
     if (!result.ok && result.requestId !== 'unsent') return result;
     const data = result.ok
         ? result.data
         : await root
-              .transportFor({ projectId: command.projectId })
+              .transportFor({ projectId: command.projectId, daemonId })
               .getWorktreeRemovalStatus?.(command.projectId, operationId)
               .catch(() => undefined);
     const outcome = data as { originOutcome?: string; error?: string } | undefined;
@@ -72,8 +75,8 @@ export async function runWorktreeRemoval(
 }
 
 /** The worktree as git has it now (`fresh`: not what the daemon kept for the lists), for a removal to act on. */
-export async function readWorktree({ root, projectId, folderId, path, workspaceId }: WorktreeTarget) {
-    const transport = root.transportFor({ projectId, workspaceId });
+export async function readWorktree({ root, projectId, daemonId, folderId, path, workspaceId }: WorktreeTarget) {
+    const transport = root.transportFor({ projectId, daemonId, workspaceId });
     const folders = await transport.getProjectWorktrees(projectId, { fresh: true, folderId, path, workspaceId });
     const rows = folders.find(group => group.folderId === folderId)?.worktrees ?? [];
     const worktree = workspaceId
@@ -219,23 +222,20 @@ export function chatPreviewChanged(shown: readonly Chat[], current: readonly Cha
 
 export async function refreshWorktreeTarget(target: Omit<WorktreeTarget, 'path'>, affected: readonly Chat[] = []) {
     const { root, projectId, folderId, reload } = target;
+    const transport = root.transportFor({ projectId, daemonId: target.daemonId, workspaceId: target.workspaceId });
     // Bulk cleanup refreshes lists once after all removals; selection cleanup still runs below.
     if (!target.deferRefresh) {
         refreshFolderGit(projectId, folderId);
-        gitFactsOf(root.transportFor({ projectId })).refreshFolder({ projectId, folderId });
+        gitFactsOf(transport).refreshFolder({ projectId, folderId });
         if (reload) await reload();
         const ui = root.projectUi(projectId);
-        if (!ui.groupByWorktree)
-            await root
-                .transportFor({ projectId })
-                .getProjectWorktrees(projectId)
-                .catch(() => undefined);
+        if (!ui.groupByWorktree) await transport.getProjectWorktrees(projectId).catch(() => undefined);
     }
     // Read actual chat state after even a partial failure. Only clear the selection if it still
     // points to a chat that went away; never select a different project or override a new draft.
     if (!affected.length) return;
     try {
-        const snapshot = await root.transportFor({ projectId }).getProjectSnapshot(projectId);
+        const snapshot = await transport.getProjectSnapshot(projectId);
         const ui = root.projectUi(projectId);
         const selected = ui.runId ? undefined : ui.chatId;
         if (
@@ -322,26 +322,30 @@ export async function removeWorktree(
         await refreshWorktreeTarget(target);
         throw error;
     }
-    const result = await runWorktreeRemoval(target.root, {
-        type: 'workspace.remove',
-        projectId: target.projectId,
-        folderId: target.folderId,
-        path: worktree.path,
-        ...(forgotten && { forgetMissing: true }),
-        ...(discard && { discard: true }),
-        ...(plan.branch &&
-            deleteBranch &&
-            worktree.headOid && {
-                deleteBranch: true,
-                expectedBranch: { name: plan.branch.name, commit: worktree.headOid },
-            }),
-        ...(!noChats && { chatDisposition: disposition, expectedChatIds: [...chats.ids] }),
-        ...(deleteBranch && origin),
-    }).finally(() => refreshWorktreeTarget(target, chats.affected));
+    const result = await runWorktreeRemoval(
+        target.root,
+        {
+            type: 'workspace.remove',
+            projectId: target.projectId,
+            folderId: target.folderId,
+            path: worktree.path,
+            ...(forgotten && { forgetMissing: true }),
+            ...(discard && { discard: true }),
+            ...(plan.branch &&
+                deleteBranch &&
+                worktree.headOid && {
+                    deleteBranch: true,
+                    expectedBranch: { name: plan.branch.name, commit: worktree.headOid },
+                }),
+            ...(!noChats && { chatDisposition: disposition, expectedChatIds: [...chats.ids] }),
+            ...(deleteBranch && origin),
+        },
+        target.daemonId
+    ).finally(() => refreshWorktreeTarget(target, chats.affected));
     if (!result.ok) throw new Error(displayError(result.error));
 
     const { root, projectId, folderId } = target;
-    const daemonId = root.resolveDaemonId({ projectId });
+    const daemonId = root.resolveDaemonId({ projectId, daemonId: target.daemonId });
     root.history.forgetWorktree(
         root.uiProjectIdFor(projectId),
         daemonId,

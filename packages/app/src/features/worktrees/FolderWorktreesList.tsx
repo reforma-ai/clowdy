@@ -173,6 +173,7 @@ export function FolderWorktreesList({
             void openRemoveWorktree({
                 root,
                 projectId,
+                daemonId: resolvedDaemonId,
                 folderId: group.folderId,
                 path: worktree.path,
                 preview: worktree,
@@ -220,6 +221,7 @@ export function FolderWorktreesList({
                                               openCreateWorktree({
                                                   root,
                                                   projectId,
+                                                  daemonId: resolvedDaemonId,
                                                   folderId: group.folderId,
                                                   reload: reloadAfterIndividualAction,
                                               })
@@ -290,6 +292,7 @@ export function FolderWorktreesList({
                                     root,
                                     project,
                                     projectId,
+                                    daemonId: resolvedDaemonId,
                                     choices,
                                     snapshot,
                                     onStart: exitTidy,

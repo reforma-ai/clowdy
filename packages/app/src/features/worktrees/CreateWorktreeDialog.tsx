@@ -23,6 +23,8 @@ import type { RootStore } from '../../stores';
 interface CreateWorktreeOptions {
     root: RootStore;
     projectId: ProjectId;
+    /** The device whose folder gets the worktree, when the caller shows one device's list. */
+    daemonId?: string;
     folderId: FolderId;
     reload?: () => Promise<void>;
     moveChat?: (branchName: string, branchPrefix: string) => Promise<CommandResult>;
@@ -32,7 +34,7 @@ export function openCreateWorktree(props: CreateWorktreeOptions): void {
     openFormDialog({ width: 420, component: <CreateWorktreeForm {...props} /> });
 }
 
-function CreateWorktreeForm({ root, projectId, folderId, reload, moveChat }: CreateWorktreeOptions) {
+function CreateWorktreeForm({ root, projectId, daemonId, folderId, reload, moveChat }: CreateWorktreeOptions) {
     const { modal } = useModalContext();
     const [name, setName] = useState('');
     const [pending, setPending] = useState(false);
@@ -51,14 +53,17 @@ function CreateWorktreeForm({ root, projectId, folderId, reload, moveChat }: Cre
 
         const result = await (moveChat
             ? moveChat(branchName, prefix)
-            : root.command({ type: 'workspace.create', projectId, folderId, branchName, branchPrefix: prefix }));
+            : root.command(
+                  { type: 'workspace.create', projectId, folderId, branchName, branchPrefix: prefix },
+                  daemonId
+              ));
         const created = !result.ok
             ? (result.error.details as { createdWorktree?: CreatedWorktree } | undefined)?.createdWorktree
             : undefined;
 
         if (result.ok || created) {
             refreshFolderGit(projectId, folderId);
-            gitFactsOf(root.transportFor({ projectId })).refreshFolder({ projectId, folderId });
+            gitFactsOf(root.transportFor({ projectId, daemonId })).refreshFolder({ projectId, folderId });
         }
 
         await reload?.();
