@@ -21,7 +21,7 @@ Task: CLO-1035, a child of CLO-544. The analysis started from `4f29b0bab`. Goal:
 - [x] **CLO-1037: several frames per round trip.** `ae27d9a1d`. A small window of frames, painting outside React, input that does not wait for frames.
 - [x] **CLO-1038: one shared multiplexer for native tabs.** `e7add5cc6`, `294cd7a77`. Desktop and the worker use the same code. Connections send at once, share the link fairly and adapt their window to it.
 - [x] **CLO-1039: split the runtime, fewer grant checks.** `8863c4faf`, `e91d6327a`. One check answers for a whole agent action. `hosted.ts` became `cdp-pipe`, `hosted-launch`, `hosted-tab`, `hosted-agent`, `hosted-url` and the session registry.
-- [x] **Follow-up.** The commit "keep a late picture of the old page off a new address".
+- [x] **Follow-up.** `03db2de31` keeps a late picture of the old page off a new address. `6fc07d7f7` and `026372b0d` fix the findings of the last review: tiny upload pieces, a pace that fell on a quiet tunnel, NTLM sign-in, and a cancelled drag that was reported as done.
 
 CLO-1039 also proposed merging the target, admission, runtime and authority layers into one binding. That was not done: another chat is still changing `hostedExecution`, `hostedRuntime` and `hostedAdmission` under CLO-936. The repeated checks behind those layers are gone, the layers are not.
 
@@ -47,11 +47,11 @@ Real daemon, relay and Chromium in a disposable container, with the delay added 
 | Native tab, ms | First request | CONNECT | 150 modules | 16 MB | Request during a download |
 | --- | --- | --- | --- | --- | --- |
 | before, 100 ms RTT | 224 | 216 | 5379 | 7181 | 216 |
-| after, 100 ms RTT | 122 | 105 | 2663 | 1146 | 105 |
+| after, 100 ms RTT | 121 | 115 | 2749 | 1234 | 104 |
 | before, 300 ms RTT | 631 | 618 | 15448 | 20368 | 617 |
-| after, 300 ms RTT | 313 | 306 | 7695 | 3401 | 306 |
+| after, 300 ms RTT | 313 | 306 | 7813 | 3399 | 320 |
 | before, 100 ms RTT and 2 MB/s | 226 | 219 | 5914 | 9712 | 501 |
-| after, 100 ms RTT and 2 MB/s | 125 | 115 | 2889 | 9436 | 118 |
+| after, 100 ms RTT and 2 MB/s | 132 | 123 | 3121 | 10192 | 122 |
 
 | Agent on a hosted tab, 100 ms RTT, ms / relay checks | Open | Read | Click | Type | Screenshot | Navigate |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -78,7 +78,8 @@ A worker accepts a confirmation for one second, counted from when the check was 
 - Favicons are PNG only.
 - Over Cloud, a CONNECT to a site that cannot be reached gets 200 and then closes, where it used to get 502. This is the price of not waiting a round trip.
 - The relay reads the database for each worker message (`verifyWorkerPeer`).
-- Sites with NTLM or Negotiate sign-in do not work through the proxy, as before.
+- NTLM through the proxy was checked against a stand-in site, not a real server.
+- Desktop, the relay and the worker have to run the same build, since they count tunnel bytes alike. The tunnel is not on `main` yet.
 
 ## Reproduce
 
