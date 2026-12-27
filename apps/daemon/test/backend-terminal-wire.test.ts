@@ -96,3 +96,88 @@ test('TunnelSocketBridge handles 1–4 MiB interactive frames and pauses on outp
     expect(sent).toEqual([bigOutput, secondOutput]);
     expect(closedCode).toBe(1001);
 });
+
+test('DR8: openTerminalTunnel keeps screen, busy, and exit frames even when output fills the 1 MiB window', async () => {
+    const { createWorkerTunnelHandler } = await import('../src/backend/worker/tunnel');
+    const { WorkerStore } = await import('../src/backend/worker/store');
+    const { mkdtempSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const dir = mkdtempSync(join(tmpdir(), 'clowdy-dr8-'));
+    const workerStore = new WorkerStore(dir);
+    try {
+        workerStore.saveMembership({
+            backendId: 'b_dr8',
+            url: 'http://127.0.0.1:1',
+            machineId: 'm_dr8',
+            token: 't_dr8',
+            ca: null,
+        });
+        const membership = workerStore.membership('b_dr8')!;
+        let attached: import('../src/terminals/session').TerminalListener | undefined;
+        let attachCount = 0;
+        const fakeSession = {
+            attach: async (listener: import('../src/terminals/session').TerminalListener) => {
+                attached = listener;
+                attachCount++;
+                listener.screen({ type: 'screen', cols: 80, rows: 24, snapshot: `screen-${attachCount}`, busy: false });
+            },
+            detach: () => {},
+            write: () => {},
+            resize: () => {},
+        };
+        const services = {
+            terminals: { find: () => fakeSession },
+        } as unknown as import('../src/commands').Services;
+        const handler = createWorkerTunnelHandler(services, workerStore, async () => new Response('ok'));
+        const input = new ReadableStream<Uint8Array>({ start() {} });
+        const abort = new AbortController();
+        const response = await handler(
+            {
+                operation: 'terminal-stream',
+                transport: 'websocket',
+                method: 'GET',
+                target: '/v1/terminals/trm_dr8/stream',
+            },
+            {
+                headers: {},
+                body: input,
+                signal: abort.signal,
+                membership,
+                actor: { userId: 'u_1', owner: true, spaceIds: [] },
+            }
+        );
+        expect(response.status).toBe(200);
+        await Bun.sleep(10);
+        expect(attached).toBeDefined();
+
+        // Fill right up to the 1 MiB stream window without reading from response.body.
+        const chunk = new Uint8Array(1024).fill(65);
+        for (let i = 0; i < 1100; i++) attached!.output(chunk);
+
+        // Even while backpressured, busy, screen, and exit must NOT be dropped.
+        const snapshotAfter = `screen-after-backpressure-${'x'.repeat(2048)}`;
+        attached!.busy(true);
+        attached!.screen({ type: 'screen', cols: 80, rows: 24, snapshot: snapshotAfter, busy: true });
+        attached!.exit(0);
+        attached!.gone();
+
+        const frames: (string | Uint8Array)[] = [];
+        for await (const frame of terminalFrames(response.body!)) {
+            frames.push(frame);
+        }
+        const texts = frames.filter((f): f is string => typeof f === 'string').map(t => JSON.parse(t));
+        expect(texts).toContainEqual({ type: 'busy', busy: true });
+        expect(texts).toContainEqual({
+            type: 'screen',
+            cols: 80,
+            rows: 24,
+            snapshot: snapshotAfter,
+            busy: true,
+        });
+        expect(texts).toContainEqual({ type: 'exit', exitCode: 0 });
+    } finally {
+        workerStore.close();
+        rmSync(dir, { recursive: true, force: true });
+    }
+});

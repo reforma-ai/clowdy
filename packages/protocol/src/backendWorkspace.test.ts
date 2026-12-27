@@ -198,7 +198,7 @@ describe('workspace route boundary', () => {
         '/v1/projects/prj_1/fs/file?folderId=fld_1&path=..%2Fsecret',
         '/v1/projects/prj_1/fs/file?folderId=fld_1&path=a%2F..%2Fb',
         '/v1/projects/prj_1/fs/file?folderId=fld_1&path=%2Fetc%2Fpasswd',
-        '/v1/projects/prj_1/fs/file?folderId=fld_1&path=a%5Cb',
+        '/v1/projects/prj_1/fs/file?folderId=fld_1&path=C%3A%2FWindows%2Fwin.ini',
         '/v1/projects/prj_1/fs/file?folderId=fld_1&path=a%00b',
         '/v1/projects/prj_1/fs/file?folderId=fld_1&path=a%2F%2Fb',
         '/v1/projects/prj_1/fs/file?folderId=fld_1&path=a.txt&path=b.txt',
@@ -405,7 +405,7 @@ describe('remote file operation bodies', () => {
         ['fs-folder', { ...at, path: 'a', extra: 1 }],
         ['fs-move', { ...at, moves: [{ from: '/etc/passwd', to: 'a' }] }],
         ['fs-move', { ...at, moves: [{ from: 'a', to: 'b', mode: 'x' }] }],
-        ['fs-copy', { ...at, copies: [{ from: 'a', to: 'b\\c' }] }],
+        ['fs-copy', { ...at, copies: [{ from: 'a', to: 'C:/outside' }] }],
         ['fs-delete', { ...at, paths: [''] }],
         ['fs-delete', { ...at, paths: ['.git/..'] }],
         ['fs-delete', { ...at, paths: Array.from({ length: MAX_BACKEND_WORKSPACE_BATCH + 1 }, (_, i) => `f${i}`) }],
@@ -638,7 +638,10 @@ describe('local repository writes', () => {
 
     test.each([
         ['git-viewed-set', { ...place, scope: 'uncommitted', path: 'a.ts', revision: 'blob:1' }],
-        ['git-commit', { ...place, paths: ['a.ts', 'src/b.ts'], message: 'feat: add a\n\nbody' }],
+        [
+            'git-commit',
+            { ...place, paths: ['a.ts', 'src/b.ts', 'we\\ird.ts', 'tab\tname.ts'], message: 'feat: add a\n\nbody' },
+        ],
         ['git-commit', { folderId: 'fld_1', paths: [], message: '', conclude: true }],
         ['git-discard', { ...place, paths: ['a.ts'] }],
         ['git-init', { folderId: 'fld_1' }],

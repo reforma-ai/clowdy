@@ -22,6 +22,39 @@ export function isFsWatchSocket(request: Request, pathname: string): boolean {
     return request.method === 'GET' && ROUTE.test(pathname);
 }
 
+export interface FsWatchSink {
+    send(text: string): boolean | Promise<boolean>;
+    close(): void;
+}
+
+/** Validates the project, place, and actor for `/v1/projects/:id/fs/watch-socket` and opens the watch reader. */
+export async function openProjectFsWatch(
+    url: URL,
+    services: Services,
+    actor: ActorContext,
+    heartbeatMs?: number
+): Promise<ReadableStreamDefaultReader<Uint8Array>> {
+    const match = ROUTE.exec(url.pathname);
+    if (!match) throw new CommandError('not_found', `No route ${url.pathname}`);
+    let projectId: string;
+    try {
+        projectId = decodeURIComponent(match[1]!);
+    } catch {
+        throw new CommandError('invalid', 'The path contains a malformed escape sequence');
+    }
+    assertProjectAccess(actor, projectId);
+    const project = requireProject(services.store, projectId);
+    const place = resolvePlace(
+        services.store,
+        project,
+        url.searchParams.get('folderId') ?? '',
+        url.searchParams.get('workspaceId') ?? undefined,
+        actor
+    );
+    const stream = await services.fs.watch(project, place, heartbeatMs);
+    return stream.getReader();
+}
+
 /** Host and origin have already been checked. A socket carries the bearer in its subprotocol. */
 export async function openFsWatchSocket(
     request: Request,
@@ -44,18 +77,7 @@ export async function openFsWatchSocket(
     const url = new URL(request.url);
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     try {
-        const projectId = decodeURIComponent(ROUTE.exec(url.pathname)![1]);
-        assertProjectAccess(actor, projectId);
-        const project = requireProject(services.store, projectId);
-        const place = resolvePlace(
-            services.store,
-            project,
-            url.searchParams.get('folderId') ?? '',
-            url.searchParams.get('workspaceId') ?? undefined,
-            actor
-        );
-        const stream = await services.fs.watch(project, place, heartbeatMs);
-        reader = stream.getReader();
+        reader = await openProjectFsWatch(url, services, actor, heartbeatMs);
         if (request.signal.aborted) {
             await reader.cancel();
             return failure('unavailable', 'The connection was closed');
@@ -67,29 +89,31 @@ export async function openFsWatchSocket(
     } catch (error) {
         await reader?.cancel().catch(() => undefined);
         if (error instanceof CommandError) return failure(error.code, error.message, error.details);
-        if (error instanceof URIError) return failure('invalid', 'The path contains a malformed escape sequence');
         return failure('internal', 'The daemon failed to open the file watch');
     }
 }
 
-/** Forward the existing watch stream without buffering indefinitely for a slow client. */
-export async function followFsWatchSocket(socket: ServerWebSocket<FsWatchSocketData>): Promise<void> {
-    const reader = socket.data.fsWatch;
+/** Shared file-watch stream follower used by both native WebSockets and tunneled watch sockets. */
+export async function followFsWatch(reader: ReadableStreamDefaultReader<Uint8Array>, sink: FsWatchSink): Promise<void> {
     const decoder = new TextDecoder();
     try {
         for (;;) {
             const chunk = await reader.read();
             if (chunk.done) break;
-            if (
-                socket.getBufferedAmount() > HIGH_WATER_BYTES ||
-                socket.send(decoder.decode(chunk.value, { stream: true })) <= 0
-            )
-                break;
+            if (!(await sink.send(decoder.decode(chunk.value, { stream: true })))) break;
         }
     } catch {
         // Disconnects and stream errors are recovered by the client's reconnect and resync.
     } finally {
         await reader.cancel().catch(() => undefined);
-        socket.close(1001, 'File watch ended');
+        sink.close();
     }
+}
+
+/** Forward the existing watch stream without buffering indefinitely for a slow client. */
+export function followFsWatchSocket(socket: ServerWebSocket<FsWatchSocketData>): Promise<void> {
+    return followFsWatch(socket.data.fsWatch, {
+        send: text => socket.getBufferedAmount() <= HIGH_WATER_BYTES && socket.send(text) > 0,
+        close: () => socket.close(1001, 'File watch ended'),
+    });
 }

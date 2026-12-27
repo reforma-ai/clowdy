@@ -85,7 +85,6 @@ export class DaemonRegistry {
                     url: binding.url,
                     token: binding.token,
                     isLocal: false,
-                    enrolled: true,
                     ...(binding.backendTunnel && { backendTunnel: true }),
                     ...(binding.refreshToken && { refreshToken: binding.refreshToken }),
                 }));

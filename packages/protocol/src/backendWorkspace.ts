@@ -20,6 +20,7 @@ import { MAX_FS_QUERY_LENGTH } from './fs';
 import { MAX_GIT_COMMIT_PATHS, MAX_GIT_DISCARD_PATHS, MAX_GIT_MESSAGE_CHARS, parseGitScope } from './git';
 import { GITHUB_TOOL_IDS } from './github';
 import { hostedBrowserRequestSchema } from './hostedBrowser';
+import { isSafeRelativePath } from './paths';
 import { SLEEP_MODES } from './power';
 import { serverInputSubmissionSchema } from './servers';
 import { SSH_KEY_TYPES } from './sshKey';
@@ -51,14 +52,8 @@ const id = (value: string) => ID.test(value);
 const newChatDraftRef = (value: string, path: string) => isNewChatDraftKey(path.split('/')[3] ?? '', value);
 const annotationDraftRef = (value: string, path: string) => id(value) || newChatDraftRef(value, path);
 
-function relativePath(value: string): boolean {
-    if (value === '') return true;
-    if (value.length > 4096 || value.startsWith('/') || value.endsWith('/') || value.includes('\\')) return false;
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this refuses
-    if (/[\u0000-\u001f\u007f]/.test(value)) return false;
-    return value.split('/').every(segment => segment !== '' && segment !== '.' && segment !== '..');
-}
-const namedPath = (value: string) => value !== '' && relativePath(value);
+const relativePath = (value: string) => isSafeRelativePath(value, { allowEmpty: true });
+const namedPath = (value: string) => isSafeRelativePath(value);
 const placePath = (value: string) => relativePath(value) && !/^~(?:\/|$)/.test(value) && !value.includes(':');
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this refuses
 const text = (max: number) => (value: string) => value.length <= max && !/[\u0000-\u001f\u007f]/.test(value);

@@ -2,6 +2,7 @@ import { lstat, readFile, readlink, realpath } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import {
     GIT_COMMIT_SCOPE_PREFIX,
+    isSafeRelativePath,
     MAX_GIT_CHANGED_FILES,
     MAX_GIT_DIFF_LINES,
     MAX_GIT_SIDE_BYTES,
@@ -670,14 +671,8 @@ export async function placeChanges(place: Place, scope: GitScope, options: BaseO
 }
 
 /** A path as a client writes it: one the repository can have, relative, with `/` separators and no `.` or `..` in it. */
-export function checkPath(path: string): void {
-    if (
-        path === '' ||
-        path.includes('\0') ||
-        isAbsolute(path) ||
-        path.endsWith('/') ||
-        path.split('/').some(part => part === '' || part === '.' || part === '..')
-    ) {
+export function checkPath(path: string, platform: NodeJS.Platform = process.platform): void {
+    if (!isSafeRelativePath(path) || isAbsolute(path) || (platform === 'win32' && path.includes('\\'))) {
         throw invalid('The path is not a path inside the repository');
     }
 }
