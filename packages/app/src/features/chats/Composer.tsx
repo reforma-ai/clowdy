@@ -2012,17 +2012,6 @@ export function Composer({
                                                     <ContextRing chat={chat} run={run} />
                                                 )}
 
-                                                {providerSetupLabel && (
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="sm"
-                                                        rounded
-                                                        truncate
-                                                        onPress={openProviderSettings}
-                                                    >
-                                                        {providerSetupLabel}
-                                                    </Button>
-                                                )}
                                                 {!model.noProvider && (
                                                     <ModelPicker
                                                         allowFast
