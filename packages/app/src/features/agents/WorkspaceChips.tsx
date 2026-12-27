@@ -18,6 +18,7 @@ import { MainBranchPicker } from './MainBranchPicker';
 import { type MainBranchBlock } from './mainBranch';
 import { PlaceTooltip } from './PlaceTooltip';
 import styles from './WorkspaceChips.module.css';
+import { WorktreeMenuItem } from './WorktreeMenuItem';
 import {
     chatsUsing,
     pickableWorktrees,
@@ -26,7 +27,7 @@ import {
     samePath,
     worktreeLabel,
 } from './workspaceChoice';
-import { worktreeKey as sidebarWorktreeKey, type WorktreeCard, worktreeRank } from './worktreeCards';
+import { findWorktreeCard, worktreeKey as sidebarWorktreeKey, type WorktreeCard, worktreeRank } from './worktreeCards';
 
 import type {
     Chat,
@@ -75,13 +76,6 @@ function whyUnread(repository: FolderRepository): string | undefined {
             ? capitalize(repository.reason)
             : "Couldn't read the folder's git"
         : undefined;
-}
-
-/** Number of chats using a worktree. */
-function usersLine(chats: readonly Chat[]): string {
-    if (chats.length === 0) return m.desktop_conversation_worktree();
-
-    return m.desktop_settings_worktree_chat_count({ count: chats.length });
 }
 
 /**
@@ -252,14 +246,7 @@ const WorkspaceChip = observer(function WorkspaceChip({
     const worktrees = pickableWorktrees(git);
     // Match the sidebar: visible cards first, then the saved card order, with Git order as the fallback.
     const rank = new Map(worktreeOrder.map((key, index) => [key, index]));
-    const cardOf = (worktree: { path: string }) => {
-        const key = sidebarWorktreeKey(selectedFolderId, worktree.path);
-        return sidebarCards.find(
-            card =>
-                card.folder.id === selectedFolderId &&
-                (samePath(card.path, worktree.path) || card.orderAliases?.includes(key))
-        );
-    };
+    const cardOf = (worktree: { path: string }) => findWorktreeCard(sidebarCards, selectedFolderId, worktree.path);
     const nameOf = (worktree: { path: string }) => {
         const card = cardOf(worktree);
         return worktreeName(card?.path ?? worktree.path, card?.orderAliases ?? []);
@@ -278,32 +265,16 @@ const WorkspaceChip = observer(function WorkspaceChip({
     const orderedWorktrees = [...worktrees].sort(
         (a, b) => Number(visible(b)) - Number(visible(a)) || rankOf(a) - rankOf(b)
     );
-    const worktreeItem = (worktree: GitWorktree) => {
-        const branch = worktreeLabel(worktree);
-        const name = nameOf(worktree);
-        const named = Boolean(name && name !== branch);
-        const users = chatsUsing(chats.values(), worktree.path);
-        return (
-            <MenuItem
-                key={worktree.path}
-                id={worktreeKey(worktree.path)}
-                shouldCloseOnSelect
-                stacked
-                data-align="center"
-                data-worktree=""
-                icon={<WorktreeFolder aria-hidden="true" />}
-                text={name ?? branch}
-                description={named ? branch : usersLine(users)}
-                endAffix={
-                    named && users.length > 0 ? (
-                        <Text color="secondary" truncate>
-                            {m.desktop_workspace_chat_count({ count: users.length })}
-                        </Text>
-                    ) : undefined
-                }
-            />
-        );
-    };
+    const worktreeItem = (worktree: GitWorktree) => (
+        <WorktreeMenuItem
+            key={worktree.path}
+            id={worktreeKey(worktree.path)}
+            shouldCloseOnSelect
+            worktree={worktree}
+            name={nameOf(worktree)}
+            chatCount={chatsUsing(chats.values(), worktree.path, cardOf(worktree)?.actual?.workspaceId).length}
+        />
+    );
     const known =
         choice?.mode === 'existing'
             ? (worktrees.find(worktree => samePath(worktree.path, choice.path)) ??

@@ -2541,8 +2541,8 @@
             "declarations": ["input count", "local category = count: plural"],
             "selectors": ["category"],
             "match": {
-                "category=one": "Worktree used in {count} chat",
-                "category=*": "Worktree used in {count} chats"
+                "category=one": "Used in {count} chat",
+                "category=*": "Used in {count} chats"
             }
         }
     ],

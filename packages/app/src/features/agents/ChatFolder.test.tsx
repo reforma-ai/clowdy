@@ -19,6 +19,7 @@ import { openInFiles } from '../files/openInFiles';
 import { openWithPreferences } from '../openWith';
 import { openInTerminal } from '../terminal/openInTerminal';
 import { ChatFolder } from './ChatFolder';
+import { worktreeKey } from './worktreeCards';
 
 import type { ChatWorkspace, ProjectInfo } from '@clowdy/protocol';
 import type { OpenApps } from '../../bridge/bridge';
@@ -718,15 +719,24 @@ describe('the folder of a chat that works in a worktree', () => {
 
     it('moves the selected chat to the main checkout from the worktree menu', async () => {
         const destinations = await moveDestinations();
-        await press(destinations.find(row => row.textContent?.startsWith('main'))!);
+        await press(destinations.find(row => row.textContent?.startsWith(m.desktop_conversation_main_worktree()))!);
         await vi.waitFor(() =>
             expect(store.selectedProject?.chats.get(FIXTURE_WORKSPACE_CHAT_ID)?.workspace).toBeUndefined()
         );
     });
 
-    it('moves a chat from the main checkout to a listed worktree', async () => {
+    it('moves a chat from the main checkout to a worktree listed by its saved name and branch', async () => {
+        store.ui.worktreeNames.save(
+            JSON.stringify([FIXTURE_PROJECT_ID, store.daemons.primaryId]),
+            [worktreeKey(workspace.folderId, workspace.path)],
+            'Dev'
+        );
         const destinations = await moveDestinations('c-2');
-        await press(destinations.find(row => row.textContent === workspace.branch)!);
+        const target = destinations.find(row => row.textContent?.startsWith(`Dev (${workspace.branch})`))!;
+        expect(target.textContent).toBe(
+            `Dev (${workspace.branch})${m.desktop_settings_worktree_chat_count({ count: 1 })}`
+        );
+        await press(target);
         await vi.waitFor(() => expect(store.selectedProject?.chats.get('c-2')?.workspace).toEqual(workspace));
     });
 

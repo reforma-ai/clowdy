@@ -230,7 +230,7 @@ describe('the control', () => {
         expect(textsOf(menuItems())).toEqual([
             'Main worktreeUse the space foldermain',
             'New worktreeUse a new folder and branchFrom origin/main',
-            'clowdy/ab12cd34Worktree',
+            'clowdy/ab12cd34',
             'Worktree settings…',
         ]);
         // The settings action leaves the selected place as it was.
@@ -668,7 +668,7 @@ describe('Existing worktrees', () => {
         await start({ data: withFixtureWorkspace(createFixtureData()) });
         await openWorktrees();
 
-        expect(worktreeRows().map(row => row.textContent)).toEqual(['clowdy/ab12cd34Worktree used in 1 chat']);
+        expect(worktreeRows().map(row => row.textContent)).toEqual(['clowdy/ab12cd34Used in 1 chat']);
         expect(worktreeRows().map(iconsOf)).toEqual([1]);
         expect(document.body.textContent).not.toContain('Changes');
     });
@@ -676,7 +676,7 @@ describe('Existing worktrees', () => {
     it('labels an unused worktree without a chat count', async () => {
         await openWorktrees();
 
-        expect(worktreeRows().map(row => row.textContent)).toEqual(['clowdy/ab12cd34Worktree']);
+        expect(worktreeRows().map(row => row.textContent)).toEqual(['clowdy/ab12cd34']);
     });
 
     describe('the ones a chat works in and the ones none does', () => {
@@ -719,9 +719,9 @@ describe('Existing worktrees', () => {
             await openWorktrees();
 
             expect(worktreeRows().map(row => row.textContent)).toEqual([
-                'clowdy/ab12cd34Worktree used in 1 chat',
-                'worktree-agent-a1Worktree',
-                'worktree-agent-a2Worktree',
+                'clowdy/ab12cd34Used in 1 chat',
+                'worktree-agent-a1',
+                'worktree-agent-a2',
             ]);
         });
 
@@ -744,9 +744,9 @@ describe('Existing worktrees', () => {
             await openWorktrees();
 
             expect(worktreeRows().map(row => row.textContent)).toEqual([
-                'clowdy/ab12cd34Worktree used in 1 chat',
-                'worktree-agent-a1Worktree used in 1 chat',
-                'worktree-agent-a2Worktree',
+                'clowdy/ab12cd34Used in 1 chat',
+                'worktree-agent-a1Used in 1 chat',
+                'worktree-agent-a2',
             ]);
         });
 
@@ -785,7 +785,7 @@ describe('Existing worktrees', () => {
             );
             await openWorktrees();
 
-            expect(worktreeRows().map(row => row.textContent?.split('Worktree')[0])).toEqual([
+            expect(worktreeRows().map(row => row.textContent?.split('Used in')[0])).toEqual([
                 'worktree-agent-a2',
                 'clowdy/ab12cd34',
                 'worktree-agent-a1',
@@ -803,7 +803,7 @@ describe('Existing worktrees', () => {
             );
             await openWorktrees();
 
-            expect(worktreeRows().map(row => row.textContent?.split('Worktree')[0])).toEqual([
+            expect(worktreeRows().map(row => row.textContent?.split('Used in')[0])).toEqual([
                 'clowdy/ab12cd34',
                 'worktree-agent-a2',
                 'worktree-agent-a1',
@@ -816,7 +816,7 @@ describe('Existing worktrees', () => {
             await draw(() => ui().setChatListLayout('folder'));
             await openWorktrees();
 
-            expect(worktreeRows().map(row => row.textContent?.split('Worktree')[0])).toEqual([
+            expect(worktreeRows().map(row => row.textContent?.split('Used in')[0])).toEqual([
                 'worktree-agent-a1',
                 'clowdy/ab12cd34',
                 'worktree-agent-a2',
@@ -856,7 +856,7 @@ describe('Existing worktrees', () => {
         await start({ data });
         await openWorktrees();
 
-        expect(worktreeRow('clowdy/ab12cd34').textContent).toContain('Worktree used in 4 chats');
+        expect(worktreeRow('clowdy/ab12cd34').textContent).toContain('Used in 4 chats');
     });
 
     it('scroll when there are many, in a box that keeps the popover to a height', async () => {
@@ -1393,7 +1393,7 @@ describe('the first message', () => {
 
         await openWorktrees();
         const named = worktreeRow('Dev');
-        expect(named.textContent).toContain('clowdy/ab12cd34');
+        expect(named.textContent).toBe('Dev (clowdy/ab12cd34)');
         await press(named);
         await settle();
         expect(chip()?.textContent).toBe('Dev');

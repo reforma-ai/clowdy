@@ -2600,10 +2600,10 @@
             "declarations": ["input count", "local category = count: plural"],
             "selectors": ["category"],
             "match": {
-                "category=one": "Worktree используется в {count} чате",
-                "category=few": "Worktree используется в {count} чатах",
-                "category=many": "Worktree используется в {count} чатах",
-                "category=*": "Worktree используется в {count} чата"
+                "category=one": "Используется в {count} чате",
+                "category=few": "Используется в {count} чатах",
+                "category=many": "Используется в {count} чатах",
+                "category=*": "Используется в {count} чата"
             }
         }
     ],

@@ -161,11 +161,9 @@ export function Screen() {
     const where =
         chat && activeProject ? chatFolder(activeProject.chats, activeProject.project.folders, chat.id) : undefined;
     const chatWorkspace = chat?.workspace;
-    const worktreePath = chatWorkspace
-        ? activeSidebarWorktrees
-              ?.find(group => group.folderId === chatWorkspace.folderId)
-              ?.worktrees.find(tree => tree.workspaceId === chatWorkspace.id)?.path
-        : undefined;
+    const worktreeGroup = activeSidebarWorktrees?.find(
+        group => group.folderId === (chatWorkspace?.folderId ?? where?.folder.id)
+    );
 
     // An agent may have pushed, opened a pull request, or switched its worktree without using the panel.
     // Refresh the affected folders once when a turn finishes, even if its chat was not the selected one.
@@ -780,7 +778,7 @@ export function Screen() {
                                             folder={where.folder}
                                             missing={activeMissing.has(where.folder.id)}
                                             workspace={chatWorkspace}
-                                            worktreePath={worktreePath}
+                                            worktreeGroup={worktreeGroup}
                                             chat={chat}
                                             showFolder={!ui.groupByFolder}
                                         />

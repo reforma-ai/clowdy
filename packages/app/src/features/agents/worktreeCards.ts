@@ -63,6 +63,15 @@ export interface WorktreeCard {
     projectState?: ProjectState;
 }
 
+export function findWorktreeCard(
+    cards: readonly WorktreeCard[],
+    folderId: string,
+    path: string
+): WorktreeCard | undefined {
+    const key = worktreeKey(folderId, path);
+    return cards.find(card => card.key === key || card.orderAliases?.includes(key));
+}
+
 /** A pending workspace path may differ from the canonical path reported by Git. */
 export function worktreeRank(card: WorktreeCard, rank: ReadonlyMap<string, number>): number {
     return Math.min(...[card.key, ...(card.orderAliases ?? [])].map(key => rank.get(key) ?? Infinity));

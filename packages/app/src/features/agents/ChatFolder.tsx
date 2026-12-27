@@ -15,7 +15,7 @@ import { openNewChatIn } from './openNewChat';
 import { PlaceTooltip } from './PlaceTooltip';
 import { worktreeKey, worktreeNameScope } from './worktreeCards';
 
-import type { Chat, ChatWorkspace, ProjectFolder } from '@clowdy/protocol';
+import type { Chat, ChatWorkspace, FolderWorktrees, ProjectFolder } from '@clowdy/protocol';
 
 export interface ChatFolderProps {
     name: string;
@@ -24,8 +24,8 @@ export interface ChatFolderProps {
     missing: boolean;
     /** The worktree the chat works in, if it does. */
     workspace?: ChatWorkspace;
-    /** Git's canonical path for this worktree, when available. */
-    worktreePath?: string;
+    /** The sidebar's listing, including workspace IDs for Git's canonical paths. */
+    worktreeGroup?: FolderWorktrees;
     chat?: Chat;
     /** Whether to show the folder alongside the workspace. */
     showFolder?: boolean;
@@ -37,7 +37,7 @@ export function ChatFolder({
     folder,
     missing,
     workspace,
-    worktreePath,
+    worktreeGroup,
     chat,
     showFolder = true,
 }: ChatFolderProps) {
@@ -54,6 +54,7 @@ export function ChatFolder({
     const repair = useFolderRepair(folder, gone && workspace === undefined);
     const daemonId = binding?.daemonId ?? root.resolveDaemonId({ projectId: project.id });
     const nameScope = worktreeNameScope(project.id, daemonId, binding?.isLocal === false ? binding.space : undefined);
+    const worktreePath = workspace && worktreeGroup?.worktrees.find(tree => tree.workspaceId === workspace.id)?.path;
     const worktreeName = workspace
         ? root.ui.worktreeNames.find(nameScope, [
               worktreeKey(workspace.folderId, workspace.path),
@@ -116,7 +117,12 @@ export function ChatFolder({
                     git={git}
                     moveChatItem={
                         chat && !gone && (workspace?.ready || branch) ? (
-                            <MoveChatWorktreeItem chat={chat} folder={folder} />
+                            <MoveChatWorktreeItem
+                                chat={chat}
+                                folder={folder}
+                                nameScope={nameScope}
+                                worktreeGroup={worktreeGroup}
+                            />
                         ) : undefined
                     }
                     onNewChat={() => {
