@@ -188,3 +188,30 @@ it('keeps the dialog open when its portaled task preview is clicked', async () =
         await act(async () => modal.close(false));
     }
 });
+
+it('shows the task status pill when status is provided', async () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    await act(async () =>
+        root.render(
+            <TaskPreview
+                title="Task title"
+                description="Task description"
+                status={{ id: 'done', name: 'Done', category: 'done', order: 4 }}
+                start={{ onPress: () => true }}
+            >
+                {id => (
+                    <button type="button" aria-describedby={id}>
+                        CLO-5
+                    </button>
+                )}
+            </TaskPreview>
+        )
+    );
+    await act(async () => host.querySelector('button')!.focus());
+    const card = document.querySelector<HTMLElement>('[data-modal-clickout-ignore]')!;
+    expect(card.textContent).toContain('Done');
+    expect(card.querySelector('[data-tone="success"]')).not.toBeNull();
+    await act(async () => root.unmount());
+});

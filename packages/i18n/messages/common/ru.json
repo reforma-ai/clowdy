@@ -302,5 +302,6 @@
     "common_editor_control_character": "Управляющий символ",
     "common_editor_unchanged_lines": "Строк без изменений: {count}",
     "common_toast_source_connector": " в ",
-    "common_type_to_confirm": "Введите {text}, чтобы подтвердить"
+    "common_type_to_confirm": "Введите {text}, чтобы подтвердить",
+    "common_reorder_label": "Изменить порядок: {label}"
 }

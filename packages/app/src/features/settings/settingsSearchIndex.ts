@@ -132,6 +132,14 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         keywords: 'running agents changes tasks banner',
     },
     {
+        id: 'chat.info-panel',
+        pageId: 'chat',
+        targetId: 'chat.info-panel',
+        label: m.desktop_settings_info_panel,
+        description: m.desktop_settings_info_panel_hint,
+        keywords: 'info panel sections order visibility context always show chat info',
+    },
+    {
         id: 'chat.new-chats',
         pageId: 'chat',
         targetId: 'chat.new-chats',

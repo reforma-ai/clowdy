@@ -18,9 +18,11 @@ import {
     type SummaryBlock,
 } from '../chats/composerBannerPreferences';
 import { IdleContextPreference, idleContextPreference } from '../chats/idleContextPreference';
+import { INFO_PANEL_BLOCKS, infoPanelPreferences } from '../chats/infoPanelPreferences';
 import { newChatDefaults } from '../chats/newChatDefaults';
 import { RecapPreference, recapPreference } from '../chats/recapPreference';
 import { swipeToReply } from '../chats/swipeReplyPreference';
+import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
 import { named } from './accessibleName';
 import { ChatPage } from './ChatPage';
 
@@ -45,7 +47,6 @@ const checked = (group: string) =>
     named(container, '[aria-labelledby]', group)?.querySelector('[role="radio"][aria-checked="true"]')?.textContent;
 const BLOCK_TITLES: Record<SummaryBlock, string> = {
     agents: 'Show running agents',
-    changes: 'Show last run changes',
     tasks: 'Show tasks',
     workProgress: 'Show work progress',
 };
@@ -94,6 +95,8 @@ function reset() {
     chatListPreferences.setShowWorkingSummary(true);
     chatListPreferences.setShowUnusedWorktrees(false);
     chatListPreferences.setShowWorkProgress(true);
+    alwaysShowInfo.setEnabled(true);
+    infoPanelPreferences.reset();
 }
 
 beforeEach(async () => {
@@ -177,18 +180,12 @@ describe('ChatPage', () => {
 
     it('offers a visibility selector for each block', () => {
         expect(container.textContent).toContain('Above the composer');
-        expect(SUMMARY_BLOCKS.map(block => blockSelect(block)?.textContent)).toEqual([
-            'Always',
-            'Always',
-            'Always',
-            'Always',
-        ]);
+        expect(SUMMARY_BLOCKS.map(block => blockSelect(block)?.textContent)).toEqual(['Always', 'Always', 'Always']);
     });
 
     it('says what each switch does in a line with no period after it', () => {
         for (const line of [
             'Show the agents and background commands at work above the message box',
-            'Show changed files above the message box after the agent finishes',
             "Show the chat's tasks and their progress above the message box",
             'Show the step checklist above the message box',
         ]) {
@@ -198,17 +195,10 @@ describe('ChatPage', () => {
     });
 
     it('shows independent visibility choices in the settings', () => {
-        act(() => composerBannerPreferences.setVisibility('changes', 'when-info-closed'));
         act(() => composerBannerPreferences.setVisibility('tasks', 'hidden'));
-        expect(SUMMARY_BLOCKS.map(block => blockSelect(block)?.textContent)).toEqual([
-            'Always',
-            'When Info is closed',
-            'Hide',
-            'Always',
-        ]);
+        expect(SUMMARY_BLOCKS.map(block => blockSelect(block)?.textContent)).toEqual(['Always', 'Hide', 'Always']);
         expect(new ComposerBannerPreferences(window.localStorage).above).toEqual({
             agents: 'always',
-            changes: 'when-info-closed',
             tasks: 'hidden',
             workProgress: 'always',
         });
@@ -441,5 +431,52 @@ describe('ChatPage', () => {
         expect(chatListPreferences.showUnusedWorktrees).toBe(false);
         expect(unusedWorktrees().checked).toBe(false);
         expect(localStorage.getItem('clowdy:show-unused-worktrees')).toBe('false');
+    });
+
+    it('lets you toggle Always show chat info, Context usage, and Info panel sections', () => {
+        const infoSection = container.querySelector('[data-settings-search-id="chat.info-panel"]')!;
+        expect(infoSection).not.toBeNull();
+        expect(infoSection.textContent).toContain('Info panel');
+
+        const alwaysShowSwitch = named<HTMLInputElement>(infoSection, 'input', 'Always show chat info')!;
+        expect(alwaysShowSwitch.checked).toBe(true);
+        act(() => alwaysShowSwitch.click());
+        expect(alwaysShowInfo.enabled).toBe(false);
+        expect(alwaysShowSwitch.checked).toBe(false);
+
+        const contextSwitch = named<HTMLInputElement>(infoSection, 'input', 'Context usage')!;
+        expect(contextSwitch.checked).toBe(true);
+        act(() => contextSwitch.click());
+        expect(infoPanelPreferences.isShown('context')).toBe(false);
+        expect(contextSwitch.checked).toBe(false);
+
+        const sortable = infoSection.querySelector('[aria-label="Info panel sections"]')!;
+        const items = [...sortable.querySelectorAll<HTMLInputElement>('input[type="checkbox"][role="switch"]')];
+        expect(items).toHaveLength(INFO_PANEL_BLOCKS.length);
+
+        const commandsSwitch = named<HTMLInputElement>(sortable, 'input', 'Commands and links')!;
+        expect(commandsSwitch.checked).toBe(true);
+        act(() => commandsSwitch.click());
+        expect(infoPanelPreferences.isShown('commands')).toBe(false);
+        expect(commandsSwitch.checked).toBe(false);
+
+        const workspaceHandle = sortable.querySelector<HTMLButtonElement>('button[aria-label="Reorder Workspace"]')!;
+        act(() => {
+            workspaceHandle.focus();
+            workspaceHandle.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })
+            );
+        });
+        expect(infoPanelPreferences.order.slice(0, 2)).toEqual(['changes', 'workspace']);
+        expect(document.activeElement).toBe(
+            sortable.querySelector<HTMLButtonElement>('button[aria-label="Reorder Workspace"]')
+        );
+
+        act(() => {
+            document.activeElement?.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })
+            );
+        });
+        expect(infoPanelPreferences.order.slice(0, 2)).toEqual(['workspace', 'changes']);
     });
 });

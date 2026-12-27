@@ -1110,7 +1110,7 @@ withScripts('POST /v1/projects/:id/git/fetch, pull and push', () => {
             const before = git(path, 'rev-parse', 'HEAD');
             const error = await failure('pull', 409);
 
-            expect(error).toMatchObject({ code: 'conflict' });
+            expect(error).toMatchObject({ code: 'conflict', details: { overwrittenFiles: ['README.md'] } });
             expect(error.message).toMatch(
                 /^error: Your local changes to the following files would be overwritten by merge/
             );

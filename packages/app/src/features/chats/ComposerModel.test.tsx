@@ -733,14 +733,14 @@ describe('on the new-chat page', () => {
             },
         };
 
-        it('opens provider settings from the model picker slot', async () => {
+        it('replaces Send with Set up a provider and opens provider settings', async () => {
             await mount({}, allOff);
             ui.setSettingsDaemonId('enrolled:conn_1:mach_1');
 
             const setup = button('Set up a provider')!;
             expect(trigger()).toBeNull();
-            expect(setup.parentElement).toBe(button('Send')!.parentElement);
-            expect(button('Send')!.disabled).toBe(true);
+            expect(button('Send')).toBeUndefined();
+            expect(setup.disabled).toBe(false);
             await press(setup);
             expect([ui.settingsOpen, ui.settingsPage, ui.settingsDaemonId]).toEqual([true, 'providers', 'local']);
             expect(sent).toEqual([]);
@@ -749,7 +749,7 @@ describe('on the new-chat page', () => {
         it('keeps the draft and explains why settings cannot open for a shared device', async () => {
             await mount({ daemonId: 'enrolled:conn_1:mach_1' }, allOff);
             type('Build the thing');
-            await submit('Send');
+            await press(button('Set up a provider')!);
 
             expect(ui.settingsOpen).toBe(false);
             expect(toasts.error).toHaveBeenCalledWith({
@@ -766,27 +766,31 @@ describe('on the new-chat page', () => {
             expect(trigger()).toBeNull();
         });
 
-        it.each(['Enter', 'Send'] as const)('opens provider settings on %s and keeps the draft', async method => {
-            const { update } = await mount({}, allOff);
-            type('Build the thing');
-            await submit(method);
+        it.each(['Set up a provider', 'Enter'] as const)(
+            'opens provider settings on %s and keeps the draft',
+            async method => {
+                const { update } = await mount({}, allOff);
+                type('Build the thing');
+                if (method === 'Enter') await pressEnter();
+                else await press(button('Set up a provider')!);
 
-            expect([ui.settingsOpen, ui.settingsPage]).toEqual([true, 'providers']);
-            expect(sent).toEqual([]);
-            expect(editor().getText()).toBe('Build the thing');
+                expect([ui.settingsOpen, ui.settingsPage]).toEqual([true, 'providers']);
+                expect(sent).toEqual([]);
+                expect(editor().getText()).toBe('Build the thing');
 
-            const codex = store.agents.find(agent => agent.id === 'codex')!;
-            codex.enabled = true;
-            codex.status = 'ready';
-            codex.signIn = { status: 'signed-in', checkedAt: 1 };
-            await update({});
+                const codex = store.agents.find(agent => agent.id === 'codex')!;
+                codex.enabled = true;
+                codex.status = 'ready';
+                codex.signIn = { status: 'signed-in', checkedAt: 1 };
+                await update({});
 
-            expect(button('Set up a provider')).toBeUndefined();
-            expect(trigger()).not.toBeNull();
-            await submit(method);
-            expect(sent.map(command => command.type)).toEqual(['chat.create', 'chat.send']);
-            expect(sent[1]).toMatchObject({ text: 'Build the thing' });
-        });
+                expect(button('Set up a provider')).toBeUndefined();
+                expect(trigger()).not.toBeNull();
+                await submit(method === 'Enter' ? 'Enter' : 'Send');
+                expect(sent.map(command => command.type)).toEqual(['chat.create', 'chat.send']);
+                expect(sent[1]).toMatchObject({ text: 'Build the thing' });
+            }
+        );
 
         it("keeps a chat's own choice in its page, whatever is on", async () => {
             const { update } = await mount({ chat: chatOn(), run: runOf() }, allOff);
@@ -798,26 +802,35 @@ describe('on the new-chat page', () => {
         });
     });
 
-    it.each(['Sign in', 'Enter', 'Send'] as const)('opens provider settings from %s when signed out', async method => {
-        await mount(
-            { defaults: { engine: 'codex' } },
-            {
-                change: data => {
-                    data.agents.find(agent => agent.id === 'codex')!.signIn = { status: 'signed-out', checkedAt: 1 };
-                },
-            }
-        );
+    it.each(['Sign in', 'Enter'] as const)(
+        'replaces Send with Sign in and opens provider settings from %s when signed out',
+        async method => {
+            await mount(
+                { defaults: { engine: 'codex' } },
+                {
+                    change: data => {
+                        data.agents.find(agent => agent.id === 'codex')!.signIn = {
+                            status: 'signed-out',
+                            checkedAt: 1,
+                        };
+                    },
+                }
+            );
 
-        const signIn = button('Sign in to Codex')!;
-        expect(signIn.parentElement).toBe(trigger()!.parentElement);
-        type('Build the thing');
-        if (method === 'Sign in') await press(signIn);
-        else await submit(method);
+            const signIn = button('Sign in to Codex')!;
+            const endControls = Array.from(trigger()!.parentElement!.children);
+            expect(button('Send')).toBeUndefined();
+            expect(signIn.parentElement).toBe(trigger()!.parentElement);
+            expect(endControls.indexOf(signIn)).toBeGreaterThan(endControls.indexOf(trigger()!));
+            type('Build the thing');
+            if (method === 'Sign in') await press(signIn);
+            else await pressEnter();
 
-        expect([ui.settingsOpen, ui.settingsPage]).toEqual([true, 'providers']);
-        expect(sent).toEqual([]);
-        expect(editor().getText()).toBe('Build the thing');
-    });
+            expect([ui.settingsOpen, ui.settingsPage]).toEqual([true, 'providers']);
+            expect(sent).toEqual([]);
+            expect(editor().getText()).toBe('Build the thing');
+        }
+    );
 
     describe('after a first message failed', () => {
         const failsToSend = (input: CommandInput) =>

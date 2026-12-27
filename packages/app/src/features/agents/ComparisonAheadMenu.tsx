@@ -3,7 +3,7 @@ import { Popover } from '@clowdy/components/Popover';
 import { Spinner } from '@clowdy/components/Spinner';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { ArrowUp, ArrowUpRight, ChevronRight } from '@clowdy/icons/14';
+import { ArrowDownRight, ArrowUp, ArrowUpRight, ChevronRight } from '@clowdy/icons/14';
 import { Gitlab } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
@@ -53,6 +53,7 @@ function PendingMenu({ onClose }: { onClose: () => void }) {
                 isDisabled
             />
             <MenuSeparator />
+            <MenuItem id="merge-from" icon={<ArrowDownRight />} text={m.desktop_git_merge_from_branch()} isDisabled />
             <MenuItem id="merge-into" icon={<ArrowUpRight />} text={m.desktop_git_merge_into_branch()} isDisabled />
         </Menu>
     );
@@ -124,11 +125,11 @@ const ComparisonAheadMenuLoaded = observer(function ComparisonAheadMenuLoaded({
                     progress.close();
                     release();
                 });
-        } else if (key === 'merge-into') {
+        } else if (key === 'merge-from' || key === 'merge-into') {
             const options = branchMergeOptions(facts, transport, checkoutBranch);
             if (options && !facts.switching && !creating) {
                 onClose();
-                openBranchMergeDialog({ ...options, direction: 'into' });
+                openBranchMergeDialog({ ...options, direction: key === 'merge-from' ? 'from' : 'into' });
             }
         }
     };
@@ -188,6 +189,12 @@ const ComparisonAheadMenuLoaded = observer(function ComparisonAheadMenuLoaded({
                 )
             )}
             <MenuSeparator />
+            <MenuItem
+                id="merge-from"
+                icon={<ArrowDownRight />}
+                text={m.desktop_git_merge_from_branch()}
+                isDisabled={!statusSettled || current === undefined || facts.switching || creating}
+            />
             <MenuItem
                 id="merge-into"
                 icon={<ArrowUpRight />}

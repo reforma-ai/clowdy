@@ -26,7 +26,7 @@ const folderMenu = async (name: string) => {
         document.body.querySelector<HTMLButtonElement>(`button[aria-label="More actions for ${name}"]`)!.click()
     );
     await settle();
-    return [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    return [...document.body.querySelectorAll<HTMLElement>('[role^="menuitem"]')];
 };
 const rows = () =>
     [...document.body.querySelectorAll('[data-folder-path]')].map(row => row.getAttribute('data-folder-path'));
@@ -67,7 +67,7 @@ describe('Space folders', () => {
         await open({}, ['/work/extra']);
 
         expect(rows()).toEqual([EXISTING, '/work/extra']);
-        expect((await folderMenu('extra')).map(item => item.textContent)).toEqual(['Rename', 'Remove…']);
+        expect((await folderMenu('extra')).map(item => item.textContent)).toEqual(['Rename', 'Hide folder', 'Remove…']);
         expect(button('Add from Git…')).toBeDefined();
         expect(button('Save')).toBeUndefined();
     });
@@ -125,7 +125,7 @@ describe('Space folders', () => {
         );
         (window as { desktop?: unknown }).desktop = { confirmSpaceFolderRemoval };
         await open({}, ['/work/extra']);
-        await act(async () => (await folderMenu('extra'))[1]!.click());
+        await act(async () => (await folderMenu('extra')).find(item => item.textContent === 'Remove…')!.click());
         await settle();
 
         expect(confirmSpaceFolderRemoval).toHaveBeenCalledExactlyOnceWith(
@@ -237,5 +237,54 @@ describe('Space folders', () => {
 
             expect(saved()).toEqual([EXISTING, TARGET]);
         });
+    });
+
+    it('toggles Hide folder from the row menu, keeps the menu open, and swaps the folder icon to EyeOff', async () => {
+        await open({}, ['/work/infra']);
+        const row = () => document.body.querySelector<HTMLElement>('[data-folder-path="/work/infra"]')!;
+        expect(row().hasAttribute('data-folder-hidden')).toBe(false);
+
+        const items = await folderMenu('infra');
+        const hideItem = items.find(item => item.textContent === 'Hide folder')!;
+        expect(hideItem).toBeDefined();
+
+        await act(async () => {
+            hideItem.dispatchEvent(
+                new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
+            );
+            hideItem.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+            hideItem.dispatchEvent(
+                new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
+            );
+            hideItem.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
+            hideItem.click();
+        });
+        await settle();
+
+        expect(root.isFolderHidden(FIXTURE_EMPTY_PROJECT_ID, root.daemons.primaryId, 'extra-0')).toBe(true);
+        expect(row().getAttribute('data-folder-hidden')).toBe('true');
+        expect(document.body.querySelector('[role^="menuitem"][data-key="hide"]')).not.toBeNull();
+        expect(
+            document.body
+                .querySelector('[role^="menuitem"][data-key="hide"] [data-switch-indicator]')
+                ?.getAttribute('data-selected')
+        ).toBe('true');
+
+        await act(async () => {
+            const target = document.body.querySelector<HTMLElement>('[role^="menuitem"][data-key="hide"]')!;
+            target.dispatchEvent(
+                new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
+            );
+            target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+            target.dispatchEvent(
+                new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
+            );
+            target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
+            target.click();
+        });
+        await settle();
+
+        expect(root.isFolderHidden(FIXTURE_EMPTY_PROJECT_ID, root.daemons.primaryId, 'extra-0')).toBe(false);
+        expect(row().hasAttribute('data-folder-hidden')).toBe(false);
     });
 });

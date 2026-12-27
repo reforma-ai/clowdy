@@ -1,9 +1,11 @@
-.icon {
-    display: inline-flex;
-    flex-shrink: 0;
-}
+@layer components {
+    .icon {
+        display: inline-flex;
+        flex-shrink: 0;
+    }
 
-.count {
-    margin-inline-start: var(--spacing-xs);
-    opacity: var(--opacity-inactive);
+    .count {
+        margin-inline-start: var(--spacing-xs);
+        opacity: var(--opacity-inactive);
+    }
 }

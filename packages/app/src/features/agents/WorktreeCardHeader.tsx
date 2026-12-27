@@ -3,7 +3,7 @@ import { Popover, useRowContextMenu } from '@clowdy/components/Popover';
 import { Spinner } from '@clowdy/components/Spinner';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Archive, EditPen, Folder, NewChat, Terminal, WorktreeFolder } from '@clowdy/icons/14';
+import { Archive, EditPen, EyeOff, Folder, NewChat, Terminal, WorktreeFolder } from '@clowdy/icons/14';
 import { mainFolder } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
@@ -27,6 +27,7 @@ import { BranchPullRequestBadge } from './BranchPullRequestBadge';
 import { beginCheckoutPanelNavigation } from './checkoutPanelNavigation';
 import { FolderCheckoutBadge } from './FolderCheckoutBadge';
 import { GroupHeader } from './GroupHeader';
+import { folderHiddenKeys } from './hiddenFoldersView';
 import { openWorktreeWorkspace } from './openWorktreeWorkspace';
 import { openRenameWorktree } from './RenameWorktreeDialog';
 import { samePath, worktreeLabel } from './workspaceChoice';
@@ -464,6 +465,27 @@ function WorktreeCardMenu({
           });
     if (onRename) {
         extra.unshift({ id: 'rename-worktree', label: m.common_rename(), icon: <EditPen />, run: onRename });
+    }
+    if (card.main && !project.project.personal && typeof root.setFolderHidden === 'function') {
+        const spaceProjectId = ui.projectId ?? project.id;
+        const daemonId = card.daemonId ?? root.daemons.primaryId;
+        const deviceName = card.machineName ?? root.daemonLabel(daemonId);
+        const folderKeys = folderHiddenKeys(contextProject, project.project.folders, card.folder.id);
+        extra.push({
+            id: 'hide-folder',
+            label: m.desktop_space_folder_hide(),
+            icon: <EyeOff aria-hidden="true" />,
+            run: () => {
+                root.setFolderHidden(spaceProjectId, daemonId, folderKeys, true);
+                toast.info({
+                    message: m.desktop_space_folder_hidden_notice({ name: card.folderName, device: deviceName }),
+                    action: {
+                        label: m.desktop_conversation_undo(),
+                        onPress: () => root.setFolderHidden(spaceProjectId, daemonId, folderKeys, false),
+                    },
+                });
+            },
+        });
     }
     const openPlace = async (tab: 'files' | 'terminal') => {
         if (isGone || card.pending || card.workspace?.ready === false) return;

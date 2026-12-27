@@ -32,6 +32,30 @@
     flex-direction: column;
 }
 
+.footer {
+    display: grid;
+    grid-template-columns: 1fr minmax(0, auto) 1fr;
+    align-items: center;
+    gap: var(--spacing-4);
+    flex-shrink: 0;
+    min-height: calc(var(--spacing-24) + var(--spacing-4) * 2);
+    padding: var(--spacing-4) var(--spacing-8);
+}
+
+.footerStart {
+    justify-self: start;
+}
+
+.footerCenter {
+    justify-self: center;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.footerEnd {
+    justify-self: end;
+}
+
 @media (prefers-reduced-motion: reduce) {
     .track {
         transition: none !important;

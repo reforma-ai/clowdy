@@ -23,6 +23,7 @@ import { newChatDefaults } from '../chats/newChatDefaults';
 import { recapPreference } from '../chats/recapPreference';
 import { swipeToReply } from '../chats/swipeReplyPreference';
 import { ArchiveRetentionRow } from './ArchiveRetentionRow';
+import { InfoPanelSettings } from './InfoPanelSettings';
 import { autopilotLevelOf, NewChatChoices } from './NewChatChoices';
 import { ChatTitlesRow } from './providers/ChatTitlesRow';
 import { providerAgents } from './providers/providerView';
@@ -61,14 +62,6 @@ const BLOCKS: Record<SummaryBlock, { title: string; description: string }> = {
         },
         get description() {
             return m.desktop_settings_chat_show_running_desc();
-        },
-    },
-    changes: {
-        get title() {
-            return m.desktop_settings_chat_show_last_run();
-        },
-        get description() {
-            return m.desktop_settings_chat_show_last_run_desc();
         },
     },
     tasks: {
@@ -256,6 +249,8 @@ export function ChatPage() {
                     ))}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
+
+            <InfoPanelSettings />
 
             <NewChatChoices
                 engine={newChatDefaults.engine ?? LAST_USED}

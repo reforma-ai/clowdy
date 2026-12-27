@@ -171,7 +171,7 @@ async function folderMenu(name: string) {
     await act(async () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     await click(button(`More actions for ${name}`));
     await flush();
-    const items = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    const items = [...document.body.querySelectorAll<HTMLElement>('[role^="menuitem"]')];
     return new Map(items.map(item => [item.textContent!, item]));
 }
 
@@ -380,7 +380,7 @@ describe('ProjectsPage project', () => {
             'car-rental-api~/car-rental-api',
         ]);
         const menu = await folderMenu('car-rental-api');
-        expect([...menu.keys()]).toEqual(['Rename', 'Open in GitHub', 'Remove…']);
+        expect([...menu.keys()]).toEqual(['Rename', 'Open in GitHub', 'Hide folder', 'Remove…']);
         expect(menu.get('Open in GitHub')!.getAttribute('href')).toBe('https://github.com/acme/car-rental-api');
         expect(container.textContent).not.toContain('Branch');
         expect(container.textContent).not.toContain('Change folder');
@@ -399,7 +399,7 @@ describe('ProjectsPage project', () => {
         await open(FIXTURE_PROJECT_ID, {}, withFolders(FIXTURE_PROJECT_ID, '/Users/dev/car-rental-api'));
 
         const menu = await folderMenu('car-rental-api');
-        expect([...menu.keys()]).toEqual(['Rename', 'Open in…', 'Open in GitHub', 'Remove…']);
+        expect([...menu.keys()]).toEqual(['Rename', 'Open in…', 'Open in GitHub', 'Hide folder', 'Remove…']);
         await click(menu.get('Open in…')!);
         await flush();
         const programs = [...document.body.querySelectorAll<HTMLElement>('[aria-label="Open in"] [role="menuitem"]')];

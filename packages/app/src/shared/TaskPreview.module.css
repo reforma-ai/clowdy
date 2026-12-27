@@ -49,3 +49,11 @@
     white-space: pre-wrap;
     color: var(--color-secondary-muted-text);
 }
+
+.footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+}

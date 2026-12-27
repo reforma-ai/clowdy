@@ -13,6 +13,10 @@ export interface FolderRowProps {
     /** The short name `folderNames` gives it among the project's folders. */
     name: string;
     path: string;
+    /** Replaces the default folder icon when provided (for example `EyeOff` for a hidden folder). */
+    icon?: ReactNode;
+    /** Marks the row when the folder is hidden on the selected device. */
+    isHidden?: boolean;
     /** In place of the path, for a folder that is not ready: what it needs. */
     status?: ReactNode;
     spaceFolderId?: string;
@@ -33,6 +37,8 @@ export interface FolderRowProps {
 export function FolderRow({
     name,
     path,
+    icon,
+    isHidden = false,
     status,
     spaceFolderId,
     children,
@@ -41,10 +47,13 @@ export function FolderRow({
     removeBusy = false,
 }: FolderRowProps) {
     return (
-        <div className={styles.row} data-folder-path={path} data-space-folder-id={spaceFolderId}>
-            <span className={styles.icon}>
-                <Folder />
-            </span>
+        <div
+            className={styles.row}
+            data-folder-path={path}
+            data-space-folder-id={spaceFolderId}
+            data-folder-hidden={isHidden || undefined}
+        >
+            <span className={styles.icon}>{icon ?? <Folder />}</span>
             <div className={styles.text}>
                 <Text variant="md" weight="medium" truncate>
                     {name}

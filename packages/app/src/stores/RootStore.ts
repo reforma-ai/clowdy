@@ -71,6 +71,7 @@ import { BrowserSettingsStore } from './BrowserSettingsStore';
 import { DaemonSession } from './DaemonSession';
 import { GitHubStore } from './GitHubStore';
 import { GitLabStore } from './GitLabStore';
+import { HiddenFoldersStore, toKeyList } from './hiddenFolders';
 import { ModelsStore } from './ModelsStore';
 import { NavHistory } from './NavHistory';
 import { ProjectIconsStore } from './ProjectIconsStore';
@@ -443,6 +444,7 @@ export class RootStore {
     #sharedReads = new Map<string, SharedConnectionRead>();
     /** The Spaces hidden on this device (`#spaceKeysOf`). */
     readonly #hiddenSpaces = observable.set<string>();
+    readonly #hiddenFolders: HiddenFoldersStore;
     readonly #spaceOrder: DeviceOrder;
     #spaceOrderWrite = 0;
     /** By backend, the order an account is asked to keep, until it answers: it shows over what the account says meanwhile. The next save waits for `sent`. */
@@ -686,6 +688,39 @@ export class RootStore {
     #spaceKeysOf(projectId: ProjectId): string[] {
         const space = this.spaceForUiProject(projectId);
         return [projectId, ...(space ? [JSON.stringify([space.backendId, space.spaceId])] : [])];
+    }
+
+    #deviceHiddenKeys(daemonId: string): string[] {
+        if (!daemonId || daemonId === this.daemons.primaryId) {
+            return toKeyList([LOCAL_DAEMON_ID, this.daemons.primaryId]);
+        }
+        return toKeyList(this.deviceOrderKeys({ daemonId }));
+    }
+
+    isFolderHidden(
+        projectId: ProjectId,
+        daemonId: string,
+        folderKeys: string | readonly (string | undefined)[]
+    ): boolean {
+        return this.#hiddenFolders.isHidden(
+            this.#spaceKeysOf(projectId),
+            this.#deviceHiddenKeys(daemonId),
+            toKeyList(folderKeys)
+        );
+    }
+
+    setFolderHidden(
+        projectId: ProjectId,
+        daemonId: string,
+        folderKeys: string | readonly (string | undefined)[],
+        hidden: boolean
+    ): void {
+        this.#hiddenFolders.setHidden(
+            this.#spaceKeysOf(projectId),
+            this.#deviceHiddenKeys(daemonId),
+            toKeyList(folderKeys),
+            hidden
+        );
     }
 
     setWorktreeStart(value: WorktreeStart, expectedRevision?: number): void {
@@ -1433,6 +1468,7 @@ export class RootStore {
         this.#hasEnrolledFactory = Boolean(createEnrolledTransport);
         this.#storage = storage;
         this.#readHiddenSpaces();
+        this.#hiddenFolders = new HiddenFoldersStore(storage);
         this.#spaceOrder = new DeviceOrder(storage, SPACE_ORDER_KEY);
         this.#notify = notify;
         this.#activityEvent = activityEvent;

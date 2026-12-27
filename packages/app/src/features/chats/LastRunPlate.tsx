@@ -167,7 +167,11 @@ function RunPlate({
     place: Place;
 }) {
     return (
-        <ComposerBanner role="group" aria-label={m.desktop_conversation_changes_from_the_last_run()}>
+        <ComposerBanner
+            role="group"
+            className={styles.streamCard}
+            aria-label={m.desktop_conversation_changes_from_the_last_run()}
+        >
             <Collapsible as="Fragment" defaultOpen={false}>
                 {({ state }) => (
                     <>

@@ -98,6 +98,8 @@
     flex-shrink: 0;
     align-items: center;
     gap: var(--spacing-sm);
+    /* Match the provider tabs so the head keeps its height without the strip. */
+    min-height: calc(var(--spacing-30) + var(--spacing-sm) * 2);
     padding: var(--spacing-sm);
     padding-inline-start: calc(var(--spacing-sm) + var(--spacing-lg));
 }

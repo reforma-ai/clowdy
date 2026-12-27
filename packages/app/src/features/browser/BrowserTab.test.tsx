@@ -635,6 +635,41 @@ describe('the new tab page', () => {
         await act(async () => newTabRequested());
         expect(cardMounts).toHaveBeenCalledTimes(2);
     });
+
+    it('keeps the panel open on the new tab page when the last existing tab is closed while drafting', async () => {
+        await show({ selectedId: 'one', tabs: [tab('one')] });
+        await act(async () => plus().click());
+        expect(plus().getAttribute('aria-pressed')).toBe('true');
+
+        await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Close one"]')!.click());
+        expect(commandsOf('close')).toEqual([[{ type: 'close', id: 'one' }]]);
+        await act(async () => update({ selectedId: null, tabs: [] }));
+
+        expect(closeSidePanel).not.toHaveBeenCalled();
+        expect([plus().getAttribute('aria-pressed'), card()?.dataset.mode]).toEqual(['true', 'browser-new-tab']);
+
+        // Once a tab is opened again and closed without a draft, the panel closes.
+        await act(async () => update({ selectedId: 'two', tabs: [tab('two')] }));
+        await act(async () => update({ selectedId: null, tabs: [] }));
+        expect(closeSidePanel).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the draft active when the previously selected tab is closed while other tabs remain', async () => {
+        await show(two);
+        await act(async () => plus().click());
+        expect(plus().getAttribute('aria-pressed')).toBe('true');
+
+        await act(async () => update({ selectedId: 'two', tabs: [tab('two')] }));
+        expect([plus().getAttribute('aria-pressed'), selectedTabs(), card()?.dataset.mode]).toEqual([
+            'true',
+            [false],
+            'browser-new-tab',
+        ]);
+
+        await act(async () => update({ selectedId: null, tabs: [] }));
+        expect(closeSidePanel).not.toHaveBeenCalled();
+        expect([plus().getAttribute('aria-pressed'), card()?.dataset.mode]).toEqual(['true', 'browser-new-tab']);
+    });
 });
 
 describe('the page menu in the toolbar', () => {

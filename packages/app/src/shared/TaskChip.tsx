@@ -33,6 +33,7 @@ export function TaskChipButton({ task, onPress, onPressStart, className }: TaskC
         <TaskPreview
             title={current?.title ?? task.title}
             description={current?.description}
+            status={status}
             start={previewStart(task.id)}
         >
             {previewId => (

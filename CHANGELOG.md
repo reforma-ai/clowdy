@@ -4,6 +4,8 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-27
 
+- Hide Space folders per device from **Edit folders** or the sidebar folder menu, browse hidden folders and their chats from a bottom **Hidden folders** popover with rolled-up activity indicators, and open **Archived chats** from the bottom sidebar bar (awaiting integration).
+- Choose which sections appear in the chat Info panel and drag or arrow-key reorder them in Settings → Chat, with the Always show chat info switch mirrored there (awaiting integration).
 - Use private repositories on Bitbucket, Codeberg, Azure DevOps or your own Git server without a terminal: Clowdy shows the SSH key of the computer or device, or creates one, to add to your account there. It appears when a clone needs access and in Settings → Source Control. **Create PR on Bitbucket**, Codeberg or Azure DevOps pushes the branch and opens the site's own form (awaiting integration).
 - Device lists show the logo of each device's system, such as macOS, Windows or Ubuntu, as Cloud & Devices does (awaiting integration).
 
