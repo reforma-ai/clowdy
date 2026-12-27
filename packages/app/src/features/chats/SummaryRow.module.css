@@ -36,11 +36,6 @@
     padding: var(--spacing-sm) var(--spacing-12);
 }
 
-.group[data-collapsible]:not([data-collapsed]) > .heading {
-    min-height: var(--spacing-32);
-    padding-block: var(--spacing-sm) var(--spacing-xs);
-}
-
 .group[data-collapsible] .groupBody {
     display: flex;
     flex-direction: column;
