@@ -31,12 +31,12 @@ function RunDurationView({ timing, now, running }: { timing: ChatRunTiming; now?
         <Tooltip content={tooltip} nonInteractiveTrigger>
             {/* biome-ignore lint/a11y/noNoninteractiveTabindex: The duration has a keyboard-accessible tooltip. */}
             <span className={styles.timing} tabIndex={0} aria-label={label} data-running={running || undefined}>
+                <span className={styles.timingText}>{duration}</span>
                 {running ? (
                     <StatusDot className={styles.timingDot} size="sm" status="running" tone="success" />
                 ) : (
                     <Oclock className={styles.timingIcon} aria-hidden />
                 )}
-                <span className={styles.timingText}>{duration}</span>
             </span>
         </Tooltip>
     );

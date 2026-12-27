@@ -1741,6 +1741,8 @@ describe('the context row', () => {
 
             const badge = () => block('Context usage').querySelector<HTMLElement>('[aria-label^="Current run:"]')!;
             expect(badge().textContent).toBe('2m 05s');
+            expect(badge().firstElementChild?.textContent).toBe('2m 05s');
+            expect(badge().lastElementChild?.getAttribute('data-tone')).toBe('success');
             expect(badge().getAttribute('aria-label')).toBe('Current run: 2m 05s');
 
             await act(async () => {
@@ -1774,6 +1776,8 @@ describe('the context row', () => {
 
         const badge = block('Context usage').querySelector<HTMLElement>('[aria-label^="Last run:"]')!;
         expect(badge.textContent).toBe('1h 05m');
+        expect(badge.firstElementChild?.textContent).toBe('1h 05m');
+        expect(badge.lastElementChild?.tagName.toLowerCase()).toBe('svg');
         await act(async () => badge.focus());
         await vi.waitFor(() => expect(document.querySelector('[role="tooltip"]')?.textContent).toMatch(/^Ran from /));
 

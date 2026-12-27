@@ -4,9 +4,16 @@
     min-width: 0;
 }
 
+.contextRow > :first-child {
+    min-height: 0;
+    padding-block-start: var(--spacing-2);
+    gap: var(--spacing-sm) 0;
+}
+
 .compact {
     display: inline-flex;
     align-items: center;
+    margin-block: calc((var(--spacing-16) - var(--spacing-24)) / 2);
 }
 
 @media (hover: hover) {
@@ -49,11 +56,10 @@
     white-space: nowrap;
 }
 
-/* The context reading's bar, under its row: in the width of the row's text. */
+/* The context reading's bar, under its row: in the width of the row's text. Bottom padding comes from InfoTab's footer so left, right, and bottom stay symmetric. */
 .context {
     display: flex;
     flex-direction: column;
-    padding-block-end: var(--spacing-xs);
 }
 
 .contextAction {
