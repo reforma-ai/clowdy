@@ -658,6 +658,8 @@ test.skipIf(!hasChromium)(
 );
 
 const viewports = [
+    { name: 'narrow fitted Auto', viewport: null, autoSize: { width: 320, height: 602 }, meta: true, width: 320 },
+    { name: 'wide fitted Auto', viewport: null, autoSize: { width: 1400, height: 900 }, meta: true, width: 1400 },
     // The page scrolls, so the image is wider than the layout by the scrollbar.
     { name: 'Auto with a scrollbar', viewport: null, meta: true, width: 800 },
     {
@@ -682,7 +684,9 @@ const viewports = [
 
 test.skipIf(!hasChromium).each(viewports)(
     'a still page is sent again and input matches the image with $name',
-    async ({ viewport, meta, width }) => {
+    async item => {
+        const { viewport, meta, width } = item;
+        const autoSize = 'autoSize' in item ? item.autoSize : undefined;
         const reports: Record<string, unknown>[] = [];
         const site = serve(
             `${meta ? '<meta name="viewport" content="width=device-width,initial-scale=1">' : ''}
@@ -694,7 +698,7 @@ test.skipIf(!hasChromium).each(viewports)(
             await request({ action: 'open', sessionId, url: site.url.origin });
             const stream = await subscribe();
             const before = await frameOf(stream);
-            await stream.control({ action: 'viewport', sessionId, viewport });
+            await stream.control({ action: 'viewport', sessionId, viewport, ...(autoSize && { autoSize }) });
             await expect(
                 stream.control({ action: 'click', sessionId, x: 0.5, y: 0.5 }, before.revision)
             ).rejects.toMatchObject({ code: 'conflict' });
@@ -730,6 +734,10 @@ test.skipIf(!hasChromium).each(viewports)(
             stream.close();
             await watching;
             expect([...widths]).toEqual([frame.crop.width]);
+            // An older HTTP client selecting Auto still restores its original default content size.
+            await request({ action: 'viewport', sessionId, viewport: null });
+            const legacyAuto = await subscribe();
+            expect((await frameOf(legacyAuto)).crop).toMatchObject({ width: 800, height: 600 });
         } finally {
             await browser.stop();
             site.stop(true);

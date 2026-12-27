@@ -244,6 +244,7 @@ function isPresentable(url: unknown): url is string {
 
 class HostedTab {
     #viewport: BrowserViewport | null = null;
+    #autoSize = { ...HOSTED_BROWSER_AUTO_SIZE };
     #visible?: VisualViewport;
     #stream?: HostedBrowserStream;
     #capture: HostedBrowserCapture = {};
@@ -324,7 +325,7 @@ class HostedTab {
                 if (error instanceof BrowserProtocolError) this.#navigating = false;
                 throw error;
             }
-            if (request.action === 'viewport') await this.viewport(request.viewport);
+            if (request.action === 'viewport') await this.viewport(request.viewport, request.autoSize);
             if (request.action === 'click' || request.action === 'scroll') await this.input(request, crop);
         });
         this.#tail = run.catch(() => undefined);
@@ -431,7 +432,7 @@ class HostedTab {
         const url = this.#url;
         if (!isPresentable(url)) return;
         const { deviceWidth, deviceHeight, pageScaleFactor: scale } = metadata;
-        const { width, height } = this.#viewport ?? HOSTED_BROWSER_AUTO_SIZE;
+        const { width, height } = this.#viewport ?? this.#autoSize;
         // A screenshot resizes the page for a moment, and the first frames after a viewport change can show the old size.
         if (Math.abs(deviceWidth - width) > 1 || Math.abs(deviceHeight - height) > 1 || !(scale > 0)) return;
         // Encoding can finish after the page or the capture changed. The time is that of the picture itself, and a
@@ -546,20 +547,17 @@ class HostedTab {
         await this.#page('Page.reload');
     }
 
-    async viewport(viewport: BrowserViewport | null): Promise<void> {
+    async viewport(viewport: BrowserViewport | null, autoSize = HOSTED_BROWSER_AUTO_SIZE): Promise<void> {
         // Auto has an explicit content size: headless window dimensions include browser chrome.
         const commands = viewport
             ? emulationCommands(viewport, 1, this.chromeMajor)
             : [
                   ...CLEAR_EMULATION,
-                  ...emulationCommands(
-                      { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false },
-                      1,
-                      this.chromeMajor
-                  ),
+                  ...emulationCommands({ ...autoSize, deviceScaleFactor: 1, mobile: false }, 1, this.chromeMajor),
               ];
         for (const { method, params } of commands) await this.pipe.send(method, params, this.sessionId);
         this.#viewport = viewport;
+        if (!viewport) this.#autoSize = { ...autoSize };
         this.#visible = undefined;
         this.#invalidate();
         // Chromium may not send a still page again at its new size unless the capture restarts.

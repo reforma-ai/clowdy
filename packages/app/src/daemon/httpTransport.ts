@@ -7,6 +7,7 @@ import {
 } from '@clowdy/protocol';
 
 import { type ChannelConfig, resolveChannelConfig } from './channelConfig';
+import { HostedBrowserSocket, type HostedBrowserStreamHandlers } from './hostedBrowserStream';
 import { HttpFileSystem } from './httpFileSystem';
 import { interactiveLane, isGitPlaceRead } from './interactiveRoutes';
 import { InteractiveSocket, type OpenSocket } from './interactiveSocket';
@@ -161,6 +162,7 @@ import type { TerminalStream, TerminalStreamHandlers } from './terminalStream';
 
 export interface HttpTransportOptions {
     channel?: ChannelConfig;
+    workspaceOperations?: readonly string[];
     /** Base URL of the daemon, e.g. `http://127.0.0.1:4310`. */
     url: string;
     token: string;
@@ -379,6 +381,7 @@ export class HttpTransport implements Transport {
     readonly #refreshToken?: () => Promise<string | null>;
     #inflightRefresh?: Promise<string | null>;
     readonly #fetch: FetchRequest;
+    readonly #socketFetch: FetchRequest;
     readonly #sleep: (ms: number) => Promise<void>;
     readonly #bodyTrackers = new WeakMap<
         Response,
@@ -394,6 +397,8 @@ export class HttpTransport implements Transport {
     readonly #foreground: InteractiveSocket;
     readonly #background: InteractiveSocket;
     readonly #files = new Set<WeakRef<HttpFileSystem>>();
+    #hostedGeneration = 0;
+    readonly #hosted = new Set<WeakRef<HostedBrowserSocket>>();
     readonly #terminals = new Set<WeakRef<TerminalSocket>>();
     readonly #diagnose: () => Promise<number | undefined>;
     readonly #refreshSocketToken?: () => Promise<boolean>;
@@ -402,6 +407,7 @@ export class HttpTransport implements Transport {
         url,
         token,
         channel,
+        workspaceOperations,
         isLocal = true,
         backendTunnel = false,
         refreshToken,
@@ -413,8 +419,17 @@ export class HttpTransport implements Transport {
         this.#basePath = basePathOf(this.#base);
         this.#token = token;
         this.#channel = resolveChannelConfig({ channel, isLocal, backendTunnel });
+        if (workspaceOperations)
+            this.#channel = {
+                ...this.#channel,
+                capabilities: {
+                    ...this.#channel.capabilities,
+                    hostedBrowserStream: workspaceOperations.includes('hosted-browser-stream'),
+                },
+            };
         this.#headers = headersFor(token, this.#channel);
         this.#refreshToken = refreshToken;
+        this.#socketFetch = fetchImpl;
         const address = () => ({ url: this.#base, token: this.#token });
         const diagnose = async () => {
             const response = await fetchImpl(this.#base + INTERACTIVE_SOCKET_PATH, {
@@ -744,17 +759,26 @@ export class HttpTransport implements Transport {
         return this.#channel.capabilities;
     }
 
+    get hostedBrowserGeneration(): number {
+        return this.#hostedGeneration;
+    }
+
     setAddress({
         url,
         token,
         isLocal,
         backendTunnel,
+        workspaceOperations,
     }: {
         url: string;
         token: string;
         isLocal?: boolean;
         backendTunnel?: boolean;
+        workspaceOperations?: readonly string[];
     }): void {
+        this.#hostedGeneration++;
+        for (const reference of this.#hosted) reference.deref()?.invalidate();
+        this.#hosted.clear();
         this.#base = url.replace(/\/+$/, '');
         this.#basePath = basePathOf(this.#base);
         this.#token = token;
@@ -764,6 +788,13 @@ export class HttpTransport implements Transport {
                 backendTunnel: backendTunnel ?? this.#channel.kind === 'cloud-web',
             });
         this.#headers = headersFor(token, this.#channel);
+        this.#channel = {
+            ...this.#channel,
+            capabilities: {
+                ...this.#channel.capabilities,
+                hostedBrowserStream: workspaceOperations?.includes('hosted-browser-stream') ?? false,
+            },
+        };
         // A refresh must never share a read that belonged to the previous daemon address.
         this.#underWay.clear();
         this.#omitTasksSupported = true;
@@ -774,6 +805,8 @@ export class HttpTransport implements Transport {
     /** Updates the bearer token without changing the target URL (e.g. a refreshed browser session token). */
     setToken(token: string): void {
         if (this.#token === token) return;
+        this.#hostedGeneration++;
+        for (const reference of this.#hosted) reference.deref()?.setToken();
         this.#token = token;
         this.#headers = headersFor(token, this.#channel);
         this.#underWay.clear();
@@ -825,6 +858,9 @@ export class HttpTransport implements Transport {
         this.#visitSockets('close');
         this.#files.clear();
         this.#terminals.clear();
+        this.#hostedGeneration++;
+        for (const reference of this.#hosted) reference.deref()?.invalidate();
+        this.#hosted.clear();
         for (const timer of this.#watchTimers.values()) clearTimeout(timer);
         this.#watchTimers.clear();
     }
@@ -1624,12 +1660,37 @@ export class HttpTransport implements Transport {
     async getBrowserSettings(): Promise<BrowserSettings> {
         return browserSettings(await this.#get(ROUTES.browserSettings));
     }
+    openHostedBrowserStream(projectId: ProjectId, sessionId: string, handlers: HostedBrowserStreamHandlers) {
+        if (!this.capabilities.hostedBrowserStream) throw new Error('Hosted browser streaming is not advertised');
+        const path = `/v1/projects/${encodeURIComponent(projectId)}/browser-preview/stream?${new URLSearchParams({ sessionId, version: '1' })}`;
+        const stream = new HostedBrowserSocket({
+            address: () => ({ url: this.#base.replace(/^http/, 'ws') + path, token: this.#token }),
+            handlers,
+            diagnose: async () => {
+                const response = await this.#socketFetch(this.#base + path, {
+                    headers: this.#headers,
+                    redirect: 'error',
+                });
+                void response.body?.cancel().catch(() => undefined);
+                return response.status;
+            },
+            ...(this.#refreshSocketToken && { refreshToken: this.#refreshSocketToken }),
+        });
+        for (const reference of this.#hosted) {
+            const previous = reference.deref();
+            if (!previous || previous.closed) this.#hosted.delete(reference);
+        }
+        this.#hosted.add(new WeakRef(stream));
+        return stream;
+    }
+
     async hostedBrowser(
         projectId: ProjectId,
         request: import('@clowdy/protocol').HostedBrowserRequest,
         signal?: AbortSignal
     ): Promise<import('@clowdy/protocol').HostedBrowserReply> {
-        const reply = await this.#write(ROUTES.hostedBrowser(projectId), request, signal);
+        const path = `${ROUTES.hostedBrowser(projectId)}${this.capabilities.hostedBrowserStream ? '?stream=1' : ''}`;
+        const reply = await this.#write(path, request, signal);
         return hostedBrowserReplySchema.parse(reply);
     }
     getHostedBrowserSetup(signal?: AbortSignal): Promise<import('@clowdy/protocol').HostedBrowserSetup> {
@@ -1987,6 +2048,7 @@ const NON_ASYNC_TRANSPORT_MEMBERS = new Set([
     'subscribeCommunication',
     'fileSystem',
     'openTerminal',
+    'openHostedBrowserStream',
     'close',
     'wake',
     'setToken',

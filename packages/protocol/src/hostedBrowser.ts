@@ -8,7 +8,8 @@ export const MAX_HOSTED_BROWSER_JPEG_LENGTH = 1024 * 1024;
 export const HOSTED_BROWSER_NOT_INSTALLED = 'browser_not_installed';
 export const HOSTED_BROWSER_AUTO_SIZE = { width: 800, height: 600 };
 
-const sessionId = z.uuid({ version: 'v4' });
+export const hostedBrowserSessionIdSchema = z.uuid({ version: 'v4' });
+const sessionId = hostedBrowserSessionIdSchema;
 const coordinate = z.number().min(0).max(1);
 const point = { x: coordinate, y: coordinate };
 const address = z
@@ -20,6 +21,8 @@ const address = z
     });
 
 const viewportSide = z.int().min(MIN_VIEWPORT_SIZE).max(MAX_VIEWPORT_SIZE);
+export const hostedBrowserAutoSizeSchema = z.strictObject({ width: viewportSide, height: viewportSide });
+
 export const hostedBrowserViewportSchema = z
     .strictObject({
         width: viewportSide,
@@ -35,7 +38,14 @@ export const hostedBrowserRequestSchema = z.discriminatedUnion('action', [
     z.strictObject({ action: z.literal('back'), sessionId }),
     z.strictObject({ action: z.literal('forward'), sessionId }),
     z.strictObject({ action: z.literal('reload'), sessionId }),
-    z.strictObject({ action: z.literal('viewport'), sessionId, viewport: hostedBrowserViewportSchema.nullable() }),
+    z
+        .strictObject({
+            action: z.literal('viewport'),
+            sessionId,
+            viewport: hostedBrowserViewportSchema.nullable(),
+            autoSize: hostedBrowserAutoSizeSchema.optional(),
+        })
+        .refine(value => value.autoSize === undefined || value.viewport === null),
     z.strictObject({ action: z.literal('frame'), sessionId }),
     z.strictObject({ action: z.literal('click'), sessionId, ...point }),
     z.strictObject({ action: z.literal('scroll'), sessionId, ...point, deltaY: z.number().min(-1000).max(1000) }),
