@@ -23,6 +23,7 @@ function fakeViews(notify: (state: BrowserState) => void) {
     const state = (): BrowserState => {
         const chosen = selected.find(item => item.space === space);
         return {
+            space,
             tabs: tabs.flatMap((tab, index) =>
                 tab.space === space
                     ? [
@@ -47,6 +48,22 @@ function fakeViews(notify: (state: BrowserState) => void) {
             if (command.type === 'new') {
                 tabs.push({ url: command.url ?? 'about:blank', title: '', space });
                 selected = [...selected.filter(item => item.space !== space), { space, index: tabs.length - 1 }];
+            }
+            if (command.type === 'select') {
+                const index = tabs.findIndex((tab, index) => tab.space === space && String(index) === command.id);
+                if (index >= 0) selected = [...selected.filter(item => item.space !== space), { space, index }];
+            }
+            if (command.type === 'close') {
+                const index = tabs.findIndex((tab, index) => tab.space === space && String(index) === command.id);
+                if (index >= 0) {
+                    queueMicrotask(() => {
+                        tabs.splice(index, 1);
+                        selected = selected
+                            .filter(item => item.index !== index)
+                            .map(item => (item.index > index ? { ...item, index: item.index - 1 } : item));
+                        notify(state());
+                    });
+                }
             }
             notify(state());
             return state();
@@ -207,6 +224,7 @@ describe('device browsers', () => {
         routes[0]!.carrier.abort();
         expect(order).toEqual(['traffic stopped', 'pages closed', 'profile retired']);
         expect(publish).toHaveBeenLastCalledWith(window, A, {
+            space: A.space,
             tabs: [
                 expect.objectContaining({ url: 'http://localhost:3000/', loading: false, error: expect.any(String) }),
             ],
@@ -318,9 +336,9 @@ describe('device browsers', () => {
             expect(profiles[1]!.retire).toHaveBeenCalledOnce();
         });
 
-        it('keeps the route and the tab of another space of the device', async () => {
+        it('cancels an unneeded opening route while preserving another space held tab on its error until explicit reload', async () => {
             const test = await lost();
-            const { browsers, window, routes, profileReady } = test;
+            const { browsers, window, routes, profileReady, profiles } = test;
             const two = { ...A, space: 'two' };
             await browsers.open(window, two);
             await browsers.command(window, two, { type: 'new', url: 'http://localhost:5000/' });
@@ -333,11 +351,16 @@ describe('device browsers', () => {
             await browsers.command(window, A, { type: 'close', id });
             ready.resolve();
             expect((await reloading).tabs).toEqual([]);
+            expect(profiles[1]!.retire).toHaveBeenCalledOnce();
             expect(await browsers.open(window, two)).toBe('native');
             expect((await browsers.command(window, two, { type: 'state' })).tabs).toMatchObject([
-                { url: 'http://localhost:5000/', error: null },
+                { url: 'http://localhost:5000/', error: expect.any(String) },
             ]);
             expect(routes).toHaveLength(2);
+            expect((await browsers.command(window, two, { type: 'reload' })).tabs).toMatchObject([
+                { url: 'http://localhost:5000/', error: null },
+            ]);
+            expect(routes).toHaveLength(3);
         });
 
         it('leaves a route that the panel itself waits for', async () => {
@@ -418,6 +441,132 @@ describe('device browsers', () => {
             await browsers.open(window, { daemonId, space: 'one' });
         }
         expect(routes.map(route => route.signal.aborted)).toEqual([true, false, false, false, false]);
+    });
+
+    it('preserves same-device held tabs and error across an unsupported capability downgrade and worktree switch, while clearing on identity loss', async () => {
+        const { browsers, window, routes, states, keys } = setup();
+        const spaceB = { ...A, space: 'two' };
+        await browsers.open(window, A);
+        await browsers.command(window, A, { type: 'new', url: 'http://localhost:3000/app' });
+        routes[0]!.carrier.abort();
+
+        // Worker/relay downgrades to unsupported while the same account and device remain active.
+        states[A.daemonId] = 'unsupported';
+        expect(await browsers.open(window, A)).toBe('native');
+        expect((await browsers.command(window, A, { type: 'state' })).tabs).toMatchObject([
+            { url: 'http://localhost:3000/app', error: expect.any(String) },
+        ]);
+
+        // Switching to an empty worktree returns unsupported for that worktree without deleting space A's held tabs.
+        expect(await browsers.open(window, spaceB)).toBe('unsupported');
+        expect(await browsers.open(window, A)).toBe('native');
+        expect((await browsers.command(window, A, { type: 'state' })).tabs).toMatchObject([
+            { url: 'http://localhost:3000/app', error: expect.any(String) },
+        ]);
+
+        // Identity loss (sign-out / different account or device) clears held tabs and returns unsupported.
+        delete keys[A.daemonId];
+        expect(await browsers.open(window, A)).toBe('unsupported');
+    });
+
+    it('does not load space A failed tabs when space B opens a new route via explicit navigation or reload, requiring explicit action in A', async () => {
+        const { browsers, window, routes, views } = setup();
+        const spaceB = { ...A, space: 'two' };
+        await browsers.open(window, A);
+        await browsers.command(window, A, { type: 'new', url: 'http://localhost:3000/space-a' });
+        await browsers.open(window, spaceB);
+        await browsers.command(window, spaceB, { type: 'new', url: 'http://localhost:4000/space-b' });
+
+        // Route drops: both spaces now hold failed tabs.
+        routes[0]!.carrier.abort();
+
+        // Explicit Reload in space B opens route #2 and restores ONLY space B's tab.
+        const reloadedB = await browsers.command(window, spaceB, { type: 'reload' });
+        expect(routes).toHaveLength(2);
+        expect(reloadedB.tabs).toMatchObject([{ url: 'http://localhost:4000/space-b', error: null }]);
+        expect(views[1]!.restore).toHaveBeenCalledWith({
+            tabs: [{ url: 'http://localhost:4000/space-b', title: '', space: 'two' }],
+            selected: { two: 0 },
+        });
+
+        // Returning to space A keeps space A's failed tab held on its error with zero loads into views[1].
+        expect(await browsers.open(window, A)).toBe('native');
+        expect((await browsers.command(window, A, { type: 'state' })).tabs).toMatchObject([
+            { url: 'http://localhost:3000/space-a', loading: false, error: expect.any(String) },
+        ]);
+        expect(views[1]!.hide).toHaveBeenCalled();
+        expect(views[1]!.execute).not.toHaveBeenCalledWith(
+            expect.objectContaining({ url: 'http://localhost:3000/space-a' })
+        );
+
+        // Space B remains live when switched back.
+        expect(await browsers.open(window, spaceB)).toBe('native');
+        expect((await browsers.command(window, spaceB, { type: 'state' })).tabs).toMatchObject([
+            { url: 'http://localhost:4000/space-b', error: null },
+        ]);
+
+        // Returning to space A and explicitly clicking Reload promotes space A's tab on the existing route #2.
+        expect(await browsers.open(window, A)).toBe('native');
+        const reloadedA = await browsers.command(window, A, { type: 'reload' });
+        expect(routes).toHaveLength(2);
+        expect(reloadedA.tabs).toMatchObject([{ url: 'http://localhost:3000/space-a', error: null }]);
+    });
+
+    it('keeps a live tab visible in the tab strip while a held tab in its worktree is selected', async () => {
+        const { browsers, window, routes, views } = setup();
+        const other = { ...A, space: 'two' };
+        await browsers.open(window, A);
+        await browsers.command(window, A, { type: 'new', url: 'http://localhost:3000/held' });
+        routes[0]!.carrier.abort();
+
+        const opened = await browsers.command(window, A, { type: 'new', url: 'http://localhost:3000/live' });
+        const [held, live] = opened.tabs;
+        expect(opened.tabs).toMatchObject([
+            { url: 'http://localhost:3000/held', error: expect.any(String) },
+            { url: 'http://localhost:3000/live', error: null },
+        ]);
+        const capture = Promise.withResolvers<string>();
+        views[1]!.freeze.mockReturnValueOnce(capture.promise);
+        const freezing = browsers.freeze(window, A);
+        await browsers.command(window, A, { type: 'select', id: held!.id });
+        capture.resolve('data:old-live-page');
+        expect(await freezing).toBeNull();
+        await browsers.open(window, other);
+        await browsers.open(window, A);
+
+        const returned = await browsers.command(window, A, { type: 'state' });
+        expect(returned.space).toBe(A.space);
+        expect(returned.selectedId).toBe(held!.id);
+        expect(returned.tabs).toEqual(opened.tabs);
+        expect(await browsers.freeze(window, A)).toBeNull();
+        expect(views[1]!.restore).toHaveBeenCalledWith({
+            tabs: [{ url: 'http://localhost:3000/live', title: '', space: A.space }],
+            selected: { one: 0 },
+        });
+        expect((await browsers.command(window, A, { type: 'select', id: live!.id })).selectedId).toBe(live!.id);
+        expect(routes).toHaveLength(2);
+    });
+
+    it('reloads the held address after the last live page closes asynchronously', async () => {
+        const { browsers, window, routes, publish, views } = setup();
+        await browsers.open(window, A);
+        await browsers.command(window, A, { type: 'new', url: 'http://localhost:3000/held' });
+        routes[0]!.carrier.abort();
+        const mixed = await browsers.command(window, A, { type: 'new', url: 'http://localhost:3000/live' });
+        const [held, live] = mixed.tabs;
+
+        const closing = await browsers.command(window, A, { type: 'close', id: live!.id });
+        expect(closing.tabs).toEqual(mixed.tabs);
+        expect(publish).toHaveBeenLastCalledWith(window, A, {
+            space: A.space,
+            tabs: [held],
+            selectedId: held!.id,
+        });
+        expect(views[1]!.hide).toHaveBeenCalledOnce();
+
+        const reloaded = await browsers.command(window, A, { type: 'reload' });
+        expect(reloaded.tabs).toMatchObject([{ url: 'http://localhost:3000/held', error: null }]);
+        expect(routes).toHaveLength(2);
     });
 });
 

@@ -44,8 +44,10 @@ export interface BackendsOptions {
     known?: KnownHosts;
     /** Persists discovered remote backend machine IDs for connected SSH hosts. */
     onSshRemoteMachineIds?: (environmentId: string, bindings: Record<string, string>) => Promise<void> | void;
-    /** The SSH connection saved for an enrolled machine (`RemoteService.browserRoute`). Without it no device has a browser route. */
+    /** The SSH connection saved for an enrolled machine (`RemoteService.browserRoute`). Without it only eligible Cloud routes can browse. */
     sshBrowserRoute?: BackendServiceDeps['sshBrowserRoute'];
+    /** Enables macOS human-only native browsing over the advertised Cloud browser tunnel. */
+    cloudBrowserEnabled?: BackendServiceDeps['cloudBrowserEnabled'];
     log?: (message: string) => void;
 }
 
@@ -60,6 +62,7 @@ export async function createBackendService({
     known,
     onSshRemoteMachineIds,
     sshBrowserRoute,
+    cloudBrowserEnabled = process.platform === 'darwin',
     log = () => undefined,
 }: BackendsOptions): Promise<BackendService> {
     const store = new ConnectionStore(dir, log);
@@ -89,6 +92,7 @@ export async function createBackendService({
         ...(openBrowser && { openBrowser }),
         ...(onSshRemoteMachineIds && { onSshRemoteMachineIds }),
         ...(sshBrowserRoute && { sshBrowserRoute }),
+        cloudBrowserEnabled,
         log,
     });
 }

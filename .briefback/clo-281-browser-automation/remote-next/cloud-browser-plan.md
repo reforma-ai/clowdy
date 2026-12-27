@@ -2,7 +2,7 @@
 
 **Feature:** CLO-1009, part of CLO-544. The existing Desktop Browser renders locally when the selected device is connected to Clowdy through Cloud alone. The device opens the site's connections. No SSH setup or inbound port is required. A verified direct SSH route remains preferred when available. The web client uses the [device-hosted browser](hosted-browser-plan.md).
 
-The existing Desktop proxy in `apps/desktop/src/main/remote/browserProxy.ts` accepts an authenticated, cancellable byte-stream connector. The enrolled device already makes an outbound worker connection. `apps/daemon/src/backend/workspace/requestProxy.ts` and `apps/daemon/src/backend/worker/tunnel.ts` implement an allowlisted tunnel with per-actor admission, binary flow control and revocation checks. They do not currently admit browser egress. The old browser mux on the SSH prototype branch (`49a303997`) can inform the comparison. Its authorization assumes SSH and cannot be adopted as Cloud admission.
+The Desktop proxy in `apps/desktop/src/main/remote/browserProxy.ts` accepts an authenticated, cancellable byte-stream connector. The enrolled device makes an outbound worker connection. The relay uses that connection with per-actor admission, binary flow control and revocation checks. CLO-1011 added the Desktop browser tunnel in `e26537d2e`.
 
 ## CLO-1010 — Prove the relay path
 
@@ -18,3 +18,7 @@ Use the existing TLS-protected relay transport. Browser HTTPS and secure WebSock
 ## CLO-1012 — Use it in Browser
 
 Depends on CLO-1011 and CLO-1008. Use the same Browser lifecycle, device-scoped profile and proxy setup for Cloud and SSH. The route connector is the transport-specific part. Reuse the existing browser error state if a route is lost and keep the affected tab scoped to its device. Verify navigation, input, public egress, device localhost, tab retention, and switching across Cloud, SSH and local worktrees. If the shell, Cloud or worker lacks the advertised capability, use the available hosted browser for a new session. Agent access still depends on CLO-982 and CLO-936.
+
+For a new native route, prefer verified SSH when it is available and use Cloud for an eligible enrollment otherwise. Losing an active route retains its tab address and error for the same verified device identity. Remounting Browser or changing worktrees must not silently reopen those pages, even if Cloud is already available. An explicit Reload or a new navigation may use the currently eligible route. This is a new isolated profile after route loss, so page forms and sign-in state from the closed profile are unavailable.
+
+Opening a fresh route in one worktree leaves held tabs in the other worktrees in their current state until an explicit page action there. Hold a tab's address and error through a worker capability downgrade for the same verified account and device. A new route can use Cloud after refused SSH verification only if the current connection and enrolled account and device still qualify for Cloud. Revoking access blocks or ends the route.

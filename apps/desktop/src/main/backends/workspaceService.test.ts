@@ -2,9 +2,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { BACKEND_WORKSPACE_LIVE_OPERATIONS } from '@clowdy/protocol';
+import { BACKEND_WORKSPACE_LIVE_OPERATIONS, BROWSER_TUNNEL_OPERATION } from '@clowdy/protocol';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { CloudBrowserTunnelError } from '../remote/browserCloudProxy';
 import { openSshBrowserProxy } from '../remote/browserSshProxy';
 import { BackendPool } from './client';
 import { BackendSecrets } from './secrets';
@@ -25,6 +26,9 @@ async function fixture(
         multipleMachines?: boolean;
         legacyBinding?: boolean;
         sshBrowserRoute?: BackendServiceDeps['sshBrowserRoute'];
+        cloudBrowserEnabled?: boolean;
+        openCloudBrowserProxy?: BackendServiceDeps['openCloudBrowserProxy'];
+        workspaceOperations?: readonly string[] | ((machineId: string) => readonly string[] | undefined);
     } = {}
 ) {
     const dir = await mkdtemp(path.join(tmpdir(), 'workspace-service-'));
@@ -72,9 +76,13 @@ async function fixture(
                     principal: { kind: 'client', userId, backendId: 'backend' },
                 })
             );
-        } else if (req.url === '/v1/machines/machine') {
+        } else if (
+            req.url === '/v1/machines/machine' ||
+            (options.multipleMachines && /^\/v1\/machines\/[^/]+$/.test(req.url ?? ''))
+        ) {
+            const id = req.url!.split('/')[3]!;
             if (directoryOffline) res.writeHead(503).end();
-            else res.end(JSON.stringify({ id: 'machine', workspace: { access } }));
+            else res.end(JSON.stringify({ id, workspace: { access } }));
         } else if (req.url === '/v1/spaces/space/chats')
             res.end(JSON.stringify([{ id: 'chat', spaceId: 'space', machineId: 'machine' }]));
         else if (req.url?.endsWith('/binding') || req.url?.endsWith('/binding/status')) {
@@ -108,6 +116,18 @@ async function fixture(
             } else if (req.url.endsWith('/events')) {
                 res.writeHead(200, { 'content-type': 'text/event-stream' });
                 res.write('id: 1\ndata: live\n\n');
+            } else if (req.url.endsWith('/health')) {
+                const ops =
+                    typeof options.workspaceOperations === 'function'
+                        ? options.workspaceOperations(machineId)
+                        : options.workspaceOperations;
+                res.end(
+                    JSON.stringify({
+                        ok: true,
+                        machine: machineId,
+                        ...(ops ? { workspace: { operations: ops, revision: 2 } } : {}),
+                    })
+                );
             } else {
                 res.end(JSON.stringify({ ok: true, machine: machineId }));
             }
@@ -138,6 +158,8 @@ async function fixture(
         secrets,
         pool: new BackendPool(),
         sshBrowserRoute: options.sshBrowserRoute,
+        cloudBrowserEnabled: options.cloudBrowserEnabled,
+        openCloudBrowserProxy: options.openCloudBrowserProxy,
         daemon: async () => async () => ({ status: 200, body: { memberships: [] } }),
     });
     const connection = await service.addRemote({ name: 'Fixture', url, token });
@@ -676,4 +698,400 @@ it('ends the browser proxy when its device is enrolled as another machine on the
     expect(await enrolling).toEqual({ backend: 'second' });
     // A reconnect that still brings the old binding does not bring the old machine back.
     expect(await enroll('env_a', 'second')).toEqual({ backend: 'second' });
+});
+
+async function cloudBrowserFixture(
+    options: {
+        sshRoute?: () => RemoteBrowserRoute;
+        cloudBrowserEnabled?: boolean;
+        workspaceOperations?: readonly string[] | ((machineId: string) => readonly string[] | undefined);
+        openCloud?: BackendServiceDeps['openCloudBrowserProxy'];
+    } = {}
+) {
+    const cloudOpens: Array<{ url: string; token: string; machineId: string; ca?: string | null }> = [];
+    const openCloud: NonNullable<BackendServiceDeps['openCloudBrowserProxy']> =
+        options.openCloud ??
+        (async (target, lifetime) => {
+            cloudOpens.push({ url: target.url, token: target.token, machineId: target.machineId, ca: target.ca });
+            const proxy = await openSshBrowserProxy('/unused-cloud.sock', lifetime);
+            cleanups.push(proxy.close);
+            return proxy;
+        });
+    const f = await fixture({
+        multipleMachines: true,
+        cloudBrowserEnabled: options.cloudBrowserEnabled ?? true,
+        workspaceOperations: options.workspaceOperations ?? BACKEND_WORKSPACE_LIVE_OPERATIONS,
+        sshBrowserRoute: options.sshRoute
+            ? ({ backendId, machineId }) =>
+                  backendId === 'backend' && machineId === 'machine' ? options.sshRoute!() : { state: 'unsupported' }
+            : undefined,
+        openCloudBrowserProxy: openCloud,
+    });
+    const target = { connectionId: f.selection.connectionId, machineId: 'machine' };
+    const { daemonId, url, token } = await f.service.ensureWorkspace(target);
+    const recheck = () => fetch(`${url}/v1/health`, { headers: { authorization: `Bearer ${token}` } });
+    const open = (signal = new AbortController().signal) => f.service.openBrowserRoute(daemonId, signal);
+    return { ...f, target, daemonId, cloudOpens, open, recheck };
+}
+
+it('opens an advertised Cloud native browser route for a relay-only macOS device without SSH', async () => {
+    const f = await cloudBrowserFixture();
+    expect(f.service.browserRouteState(f.daemonId)).toBe('available');
+    const route = await f.open();
+    expect(route.deviceKey).toMatch(/^[a-f0-9]{64}$/);
+    expect(route.proxy.signal.aborted).toBe(false);
+    expect(f.cloudOpens).toHaveLength(1);
+    expect(f.cloudOpens[0]).toMatchObject({ machineId: 'machine', token: 'fixture_credential_1234567890' });
+
+    // Local computer remains outside remote device routing.
+    expect(f.service.browserRouteState('local')).toBe('unsupported');
+});
+
+it('prefers a verified SSH route when available, falls back to Cloud on open/retry while SSH is down, and never swaps a live Cloud tab when SSH returns', async () => {
+    let sshState: RemoteBrowserRoute = { state: 'unavailable' };
+    let sshOpens = 0;
+    const makeSshAvailable = () => {
+        const gen = new AbortController();
+        const carrier: BrowserCarrier = {
+            signal: gen.signal,
+            get: async () => ({ kind: 'answer', status: 200, body: JSON.stringify({ memberships: [MEMBERSHIP] }) }),
+            openProxy: signal => {
+                sshOpens++;
+                return openSshBrowserProxy('/unused-ssh.sock', AbortSignal.any([gen.signal, signal])).then(proxy => {
+                    cleanups.push(proxy.close);
+                    return proxy;
+                });
+            },
+        };
+        sshState = { state: 'available', environmentId: 'env_a', carrier };
+        return gen;
+    };
+
+    const f = await cloudBrowserFixture({ sshRoute: () => sshState });
+
+    // 1. SSH is temporarily down -> Cloud route is available and opens with the device's stable key.
+    expect(f.service.browserRouteState(f.daemonId)).toBe('available');
+    const cloudRoute = await f.open();
+    expect(f.cloudOpens).toHaveLength(1);
+    expect(sshOpens).toBe(0);
+
+    // 2. SSH comes back while Cloud tab is live -> live Cloud proxy stays untouched (no background swap).
+    const sshGen = makeSshAvailable();
+    expect(cloudRoute.proxy.signal.aborted).toBe(false);
+
+    // 3. A subsequent open prefers the verified SSH route and preserves the exact same deviceKey.
+    const sshRoute = await f.open();
+    expect(sshOpens).toBe(1);
+    expect(f.cloudOpens).toHaveLength(1);
+    expect(sshRoute.deviceKey).toBe(cloudRoute.deviceKey);
+
+    // 4. SSH drops -> live SSH proxy aborts with 503; retry opens Cloud while SSH is down.
+    sshGen.abort();
+    sshState = { state: 'unavailable' };
+    expect(sshRoute.proxy.signal.aborted).toBe(true);
+    expect((await fetch(`http://127.0.0.1:${sshRoute.proxy.port}/`)).status).toBe(503);
+    const retryCloud = await f.open();
+    expect(f.cloudOpens).toHaveLength(2);
+    expect(retryCloud.deviceKey).toBe(sshRoute.deviceKey);
+});
+
+it('keeps hosted fallback for older workers, older relays, and non-macOS shells', async () => {
+    // Older worker: advertises workspace capabilities without `browser-tunnel`.
+    const legacyOps = BACKEND_WORKSPACE_LIVE_OPERATIONS.filter(op => op !== BROWSER_TUNNEL_OPERATION);
+    const olderWorker = await cloudBrowserFixture({ workspaceOperations: legacyOps });
+    expect(olderWorker.service.browserRouteState(olderWorker.daemonId)).toBe('unsupported');
+    await expect(olderWorker.open()).rejects.toMatchObject({ reason: 'unsupported' });
+    expect(olderWorker.cloudOpens).toHaveLength(0);
+
+    // Older relay: omits `workspace` capabilities from health.
+    const olderRelay = await cloudBrowserFixture({ workspaceOperations: () => undefined });
+    expect(olderRelay.service.browserRouteState(olderRelay.daemonId)).toBe('unsupported');
+    await expect(olderRelay.open()).rejects.toMatchObject({ reason: 'unsupported' });
+
+    // Non-macOS shell (`cloudBrowserEnabled: false`): Cloud route stays disabled.
+    const nonMac = await cloudBrowserFixture({ cloudBrowserEnabled: false });
+    expect(nonMac.service.browserRouteState(nonMac.daemonId)).toBe('unsupported');
+    await expect(nonMac.open()).rejects.toMatchObject({ reason: 'unsupported' });
+
+    // Relay returning 400 (capability missing on worker) maps to `unsupported` and clears cached advertisement.
+    const downgraded = await cloudBrowserFixture({
+        openCloud: async () => {
+            throw new CloudBrowserTunnelError('Not supported', 400);
+        },
+    });
+    await expect(downgraded.open()).rejects.toMatchObject({ reason: 'unsupported' });
+});
+
+it.each(['pause', 'sign-out', 'dispose', 'revocation', 'request'] as const)(
+    'ends the Cloud browser proxy and holds its port with 503 on %s',
+    async how => {
+        const f = await cloudBrowserFixture();
+        const request = new AbortController();
+        const { proxy } = await f.open(request.signal);
+        if (how === 'pause') f.service.setRemoteWorkspacesPaused(true);
+        else if (how === 'dispose') f.service.dispose();
+        else if (how === 'request') request.abort();
+        else if (how === 'sign-out') await f.service.signOut(f.target.connectionId);
+        else {
+            f.revoke();
+            await f.recheck();
+        }
+        await vi.waitFor(() => expect(proxy.signal.aborted).toBe(true));
+        expect((await fetch(`http://127.0.0.1:${proxy.port}/`)).status).toBe(503);
+        const expectedState = how === 'request' ? 'available' : how === 'pause' ? 'unavailable' : 'unsupported';
+        expect(f.service.browserRouteState(f.daemonId)).toBe(expectedState);
+        if (expectedState !== 'available') {
+            await expect(f.open()).rejects.toMatchObject({ reason: expectedState });
+        }
+    }
+);
+
+it('maps Cloud relay 401/403/404 denials to unsupported and 409/5xx to unavailable', async () => {
+    for (const status of [401, 403, 404]) {
+        const f = await cloudBrowserFixture({
+            openCloud: async () => {
+                throw new CloudBrowserTunnelError(`Denied ${status}`, status);
+            },
+        });
+        await expect(f.open()).rejects.toMatchObject({ reason: 'unsupported' });
+    }
+    for (const status of [409, 502]) {
+        const f = await cloudBrowserFixture({
+            openCloud: async () => {
+                throw new CloudBrowserTunnelError(`Unavailable ${status}`, status);
+            },
+        });
+        await expect(f.open()).rejects.toMatchObject({ reason: 'unavailable' });
+    }
+});
+
+it('refuses Cloud browser routes when the account is not the machine owner and drops saved device identity on sign-out', async () => {
+    const f = await cloudBrowserFixture();
+    const keyBefore = f.service.browserDeviceKey(f.daemonId);
+    expect(keyBefore).toMatch(/^[a-f0-9]{64}$/);
+
+    f.denyWorkspace();
+    await expect(f.open()).rejects.toMatchObject({ reason: 'unsupported' });
+    expect(f.cloudOpens).toHaveLength(0);
+
+    await f.service.signOut(f.target.connectionId);
+    expect(f.service.browserDeviceKey(f.daemonId)).toBeUndefined();
+    expect(f.service.browserRouteState(f.daemonId)).toBe('unsupported');
+});
+
+it('holds lost SSH tabs on their error across panel remount and space switches even when Cloud is ready, opening Cloud only on explicit reload', async () => {
+    const { DeviceBrowsers } = await import('../browser/deviceBrowsers');
+    let sshGen = new AbortController();
+    let sshOpens = 0;
+    let sshState: RemoteBrowserRoute = {
+        state: 'available',
+        environmentId: 'env_a',
+        carrier: {
+            signal: sshGen.signal,
+            get: async () => ({ kind: 'answer', status: 200, body: JSON.stringify({ memberships: [MEMBERSHIP] }) }),
+            openProxy: signal => {
+                sshOpens++;
+                return openSshBrowserProxy('/unused-ssh.sock', AbortSignal.any([sshGen.signal, signal])).then(proxy => {
+                    cleanups.push(proxy.close);
+                    return proxy;
+                });
+            },
+        },
+    };
+    const f = await cloudBrowserFixture({ sshRoute: () => sshState });
+
+    // Minimal views double matching BrowserViews so we exercise real DeviceBrowsers + real BackendService.
+    let profileSeq = 0;
+    const createdProfiles: number[] = [];
+    const browsers = new DeviceBrowsers({
+        routes: {
+            state: daemonId => f.service.browserRouteState(daemonId),
+            deviceKey: daemonId => f.service.browserDeviceKey(daemonId),
+            open: (daemonId, signal) => f.service.openBrowserRoute(daemonId, signal),
+        },
+        openProfile: async proxy => {
+            const id = ++profileSeq;
+            createdProfiles.push(id);
+            return {
+                session: { id } as unknown as import('electron').Session,
+                retire: () => proxy.close(),
+                clear: async () => undefined,
+            };
+        },
+        createViews: (_window, _session, _daemonId, notify) => {
+            let tabs: Array<{ url: string; title: string; space: string | null }> = [];
+            let selected: Array<{ space: string | null; index: number }> = [];
+            let space: string | null = null;
+            const state = () => {
+                const chosen = selected.find(item => item.space === space);
+                return {
+                    tabs: tabs.flatMap((t, index) =>
+                        t.space === space
+                            ? [
+                                  {
+                                      id: String(index),
+                                      url: t.url,
+                                      title: t.title,
+                                      loading: false,
+                                      canGoBack: false,
+                                      canGoForward: false,
+                                      error: null,
+                                  },
+                              ]
+                            : []
+                    ),
+                    selectedId: chosen ? String(chosen.index) : null,
+                };
+            };
+            return {
+                execute: cmd => {
+                    if (cmd.type === 'space') space = cmd.space;
+                    if (cmd.type === 'new') {
+                        tabs.push({ url: cmd.url ?? 'about:blank', title: 'App', space });
+                        selected = [
+                            ...selected.filter(item => item.space !== space),
+                            { space, index: tabs.length - 1 },
+                        ];
+                    }
+                    notify(state());
+                    return state();
+                },
+                state,
+                snapshot: () => ({ tabs: [...tabs], selected: [...selected] }),
+                restore: saved => {
+                    tabs = saved.tabs.map(t => ({ url: t.url, title: t.title, space: t.space ?? null }));
+                    selected = Object.entries(saved.selected).map(([key, index]) => ({ space: key, index }));
+                    notify(state());
+                },
+                hide: () => undefined,
+                retire: () => notify({ tabs: [], selectedId: null }),
+                freeze: async () => null,
+                hasPages: () => tabs.length > 0,
+                closeAll: async () => true,
+                resumeAfterClose: () => undefined,
+                forgetClosedTabs: () => undefined,
+            };
+        },
+        publish: () => undefined,
+        routeChanged: () => undefined,
+    });
+
+    const win = { id: 1, isDestroyed: () => false } as unknown as import('electron').BrowserWindow;
+    const spaceA = { daemonId: f.daemonId, space: 'space-a' };
+    const spaceB = { daemonId: f.daemonId, space: 'space-b' };
+
+    // 1. Opening prefers verified SSH and creates profile #1.
+    expect(await browsers.open(win, spaceA)).toBe('native');
+    await browsers.command(win, spaceA, { type: 'new', url: 'http://localhost:3000/dashboard' });
+    expect(sshOpens).toBe(1);
+    expect(f.cloudOpens).toHaveLength(0);
+    expect(createdProfiles).toEqual([1]);
+
+    // 2. Drop SSH while Cloud is ALREADY advertised and available -> tab must hold its URL and error with NO silent Cloud open!
+    sshGen.abort();
+    sshState = { state: 'unavailable' };
+    expect(f.service.browserRouteState(f.daemonId)).toBe('available');
+    await vi.waitFor(async () => {
+        const current = await browsers.command(win, spaceA, { type: 'state' });
+        expect(current.tabs).toHaveLength(1);
+        expect(current.tabs[0]?.url).toBe('http://localhost:3000/dashboard');
+        expect(current.tabs[0]?.error).toBeTruthy();
+    });
+    expect(f.cloudOpens).toHaveLength(0);
+
+    // 3. Panel hide + remount + worktree/space switch MUST NOT silently open a Cloud route.
+    browsers.hide(win);
+    expect(await browsers.open(win, spaceB)).toBe('native');
+    expect(await browsers.open(win, spaceA)).toBe('native');
+    expect(f.cloudOpens).toHaveLength(0);
+    expect(createdProfiles).toEqual([1]);
+    const held = await browsers.command(win, spaceA, { type: 'state' });
+    expect(held.tabs[0]).toMatchObject({ url: 'http://localhost:3000/dashboard' });
+    expect(held.tabs[0]?.error).toBeTruthy();
+
+    // 4. Explicit Reload opens a brand-new isolated Cloud route (profile #2) for the same device.
+    const reloaded = await browsers.command(win, spaceA, { type: 'reload' });
+    expect(f.cloudOpens).toHaveLength(1);
+    expect(sshOpens).toBe(1);
+    expect(createdProfiles).toEqual([1, 2]);
+    expect(reloaded.tabs[0]?.url).toBe('http://localhost:3000/dashboard');
+    expect(reloaded.tabs[0]?.error).toBeNull();
+});
+
+it('falls back to an independently verified Cloud route when SSH verification is refused for the same current account/device, never on cancel or authorization refusal', async () => {
+    let sshVerifyPause: Promise<void> | undefined;
+    let sshVerifyEntered: (() => void) | undefined;
+    const sshGen = new AbortController();
+    let sshOpens = 0;
+    const sshRoute: RemoteBrowserRoute = {
+        state: 'available',
+        environmentId: 'env_bad_ssh',
+        carrier: {
+            signal: sshGen.signal,
+            get: async () => {
+                sshVerifyEntered?.();
+                await sshVerifyPause;
+                // SSH daemon reports a different enrollment -> refused by #verifyBrowserDevice.
+                return {
+                    kind: 'answer',
+                    status: 200,
+                    body: JSON.stringify({ memberships: [{ backendId: 'other', machineId: 'other' }] }),
+                };
+            },
+            openProxy: signal => {
+                sshOpens++;
+                return openSshBrowserProxy('/unused-ssh.sock', AbortSignal.any([sshGen.signal, signal]));
+            },
+        },
+    };
+    const f = await cloudBrowserFixture({ sshRoute: () => sshRoute });
+
+    // 1. Refused SSH verification falls back to an independently verified advertised Cloud route for the same device.
+    const route = await f.open();
+    expect(sshOpens).toBe(0);
+    expect(f.cloudOpens).toHaveLength(1);
+    expect(route.deviceKey).toBe(f.service.browserDeviceKey(f.daemonId));
+    expect(route.proxy.signal.aborted).toBe(false);
+
+    // 2. Caller cancellation during SSH verification MUST NOT fall back to Cloud.
+    const abortCtrl = new AbortController();
+    let resumeVerify!: () => void;
+    sshVerifyPause = new Promise<void>(resolve => {
+        resumeVerify = resolve;
+    });
+    const entered = new Promise<void>(resolve => {
+        sshVerifyEntered = resolve;
+    });
+    const cancelledOpen = f.open(abortCtrl.signal);
+    await entered;
+    abortCtrl.abort(new DOMException('Cancelled', 'AbortError'));
+    resumeVerify();
+    await expect(cancelledOpen).rejects.toMatchObject({ name: 'AbortError' });
+    expect(f.cloudOpens).toHaveLength(1);
+    sshVerifyPause = undefined;
+    sshVerifyEntered = undefined;
+
+    // 3. Non-owner account refusal MUST NOT fall back to Cloud even when SSH verification also fails.
+    f.denyWorkspace();
+    await expect(f.open()).rejects.toMatchObject({ reason: 'unsupported' });
+    expect(f.cloudOpens).toHaveLength(1);
+});
+
+it('clears cached Cloud advertisement when a workspace reconnects to a legacy relay omitting capabilities', async () => {
+    let ops: readonly string[] | undefined = BACKEND_WORKSPACE_LIVE_OPERATIONS;
+    const f = await cloudBrowserFixture({ workspaceOperations: () => ops });
+    expect(f.service.browserRouteState(f.daemonId)).toBe('available');
+
+    // Pausing preserves cached Cloud advertisement (`unavailable`), then reconnecting to a legacy relay omitting
+    // `workspace` capabilities clears it back to `unsupported` even across a subsequent pause.
+    f.service.setRemoteWorkspacesPaused(true);
+    expect(f.service.browserRouteState(f.daemonId)).toBe('unavailable');
+
+    ops = undefined;
+    f.service.setRemoteWorkspacesPaused(false);
+    await f.service.ensureWorkspace(f.target);
+    expect(f.service.browserRouteState(f.daemonId)).toBe('unsupported');
+
+    f.service.setRemoteWorkspacesPaused(true);
+    expect(f.service.browserRouteState(f.daemonId)).toBe('unsupported');
 });

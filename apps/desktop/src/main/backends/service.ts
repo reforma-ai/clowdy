@@ -4,6 +4,7 @@ import {
     type BackendClientTrustStatus,
     type BackendIdentity,
     type BackendUser,
+    BROWSER_TUNNEL_OPERATION,
     MAX_ATTACHMENT_BYTES,
     PROTOCOL_VERSION,
     ROUTES,
@@ -12,6 +13,7 @@ import {
 import { CLOUD_BACKEND_CONNECTION_ID, CLOUD_BACKEND_NAME } from '../../shared/backends';
 import { enrolledDaemonId, parseEnrolledDaemonId } from '../../shared/daemons';
 import { type DaemonCall, daemonCaller } from '../localProcess';
+import { CloudBrowserTunnelError, openCloudBrowserProxy } from '../remote/browserCloudProxy';
 import { administrationAvailable } from './administration';
 import { BACKEND_BUSY, type BackendLane, BackendPool, type BackendTarget } from './client';
 import { newBackendConnectionId } from './ids';
@@ -176,8 +178,12 @@ export interface BackendServiceDeps {
     reconnectIntervalMs?: number;
     /** Persists discovered remote backend machine IDs for connected SSH hosts. */
     onSshRemoteMachineIds?: (environmentId: string, bindings: Record<string, string>) => Promise<void> | void;
-    /** The SSH connection saved for an enrolled machine (`RemoteService.browserRoute`). Without it no device has a browser route. */
+    /** The SSH connection saved for an enrolled machine (`RemoteService.browserRoute`). Without it only eligible Cloud routes can browse. */
     sshBrowserRoute?: (device: { backendId: string; machineId: string }) => RemoteBrowserRoute;
+    /** Enables macOS human-only native browsing over the advertised Cloud browser tunnel (defaults to `process.platform === 'darwin'`). */
+    cloudBrowserEnabled?: boolean;
+    /** Opens the authenticated Cloud browser proxy for one enrolled device (defaults to `openCloudBrowserProxy`). */
+    openCloudBrowserProxy?: typeof openCloudBrowserProxy;
     log?: (message: string) => void;
 }
 
@@ -193,7 +199,7 @@ export class BrowserRouteError extends Error {
     }
 }
 
-/** A browser proxy on one verified SSH connection of a device. Main only: it holds the proxy's credentials. */
+/** A browser proxy on one verified SSH or Cloud route of a device. Main only: it holds the proxy's credentials. */
 export interface DeviceBrowserRoute {
     /** Opaque and stable for the account and device, across reconnects and SSH aliases. */
     deviceKey: string;
@@ -283,6 +289,10 @@ export class BackendService implements BackendsBridge {
     readonly #reconnectIntervalMs: number;
     readonly #onSshRemoteMachineIds?: BackendServiceDeps['onSshRemoteMachineIds'];
     readonly #sshBrowserRoute?: BackendServiceDeps['sshBrowserRoute'];
+    readonly #cloudBrowserEnabled: boolean;
+    readonly #openCloudBrowserProxy: typeof openCloudBrowserProxy;
+    /** Enrolled devices (`connectionId\0backendId\0userId\0machineId`) observed advertising `browser-tunnel` on their saved account. */
+    readonly #cloudBrowserAdvertised = new Set<string>();
     /** Browser routes being opened or in use, by the machine binding they rely on. */
     readonly #browserBindings = new Set<BrowserBinding>();
     readonly #sshDaemons = new Map<string, SshDaemonEntry>();
@@ -313,6 +323,8 @@ export class BackendService implements BackendsBridge {
         reconnectIntervalMs = RECONNECT_INTERVAL_MS,
         onSshRemoteMachineIds,
         sshBrowserRoute,
+        cloudBrowserEnabled = process.platform === 'darwin',
+        openCloudBrowserProxy: openCloudProxy = openCloudBrowserProxy,
         log = () => undefined,
     }: BackendServiceDeps) {
         this.#tunnels = tunnels;
@@ -343,6 +355,8 @@ export class BackendService implements BackendsBridge {
         this.#reconnectIntervalMs = reconnectIntervalMs;
         this.#onSshRemoteMachineIds = onSshRemoteMachineIds;
         this.#sshBrowserRoute = sshBrowserRoute;
+        this.#cloudBrowserEnabled = cloudBrowserEnabled;
+        this.#openCloudBrowserProxy = openCloudProxy;
         this.#log = log;
     }
 
@@ -595,6 +609,7 @@ export class BackendService implements BackendsBridge {
 
     dispose(): void {
         this.#closed = true;
+        this.#cloudBrowserAdvertised.clear();
         for (const timer of this.#retryTimers.values()) clearTimeout(timer);
         this.#retryTimers.clear();
         for (const id of new Set(this.#workspaceOwners.values())) void this.stopWorkspace(id);
@@ -686,6 +701,17 @@ export class BackendService implements BackendsBridge {
         return connection.address;
     }
 
+    #cloudBrowserKey(selection: Readonly<WorkspaceSelection>): string {
+        return `${selection.connectionId}\0${selection.backendId}\0${selection.userId}\0${selection.machineId}`;
+    }
+
+    #clearCloudBrowserForConnection(connectionId: string): void {
+        const prefix = `${connectionId}\0`;
+        for (const key of this.#cloudBrowserAdvertised) {
+            if (key.startsWith(prefix)) this.#cloudBrowserAdvertised.delete(key);
+        }
+    }
+
     /**
      * Whether an enrolled device may have a browser route now, from what main already knows. `unsupported` says nothing about
      * other routes: a caller that takes another one is held to that route's own checks. Opening verifies the device.
@@ -722,34 +748,158 @@ export class BackendService implements BackendsBridge {
     #browserRoute(daemonId: string):
         | { state: Exclude<BrowserRouteState, 'available'> }
         | (Extract<RemoteBrowserRoute, { state: 'available' }> & {
+              transport: 'ssh';
               selection: Readonly<WorkspaceSelection>;
               connected: AbortSignal;
-          }) {
+          })
+        | {
+              state: 'available';
+              transport: 'cloud';
+              selection: Readonly<WorkspaceSelection>;
+              connected: AbortSignal;
+          } {
         const binding = this.#browserSelection(daemonId);
-        if (!binding || !this.#sshBrowserRoute) return { state: 'unsupported' };
+        if (!binding) return { state: 'unsupported' };
         const { selection, workspace } = binding;
-        const route = this.#sshBrowserRoute(selection);
-        if (route.state !== 'available') return route;
+
         const connected = workspace?.connectedSignal;
-        return connected ? { ...route, selection, connected } : { state: 'unavailable' };
+        const ssh = this.#sshBrowserRoute?.(selection) ?? { state: 'unsupported' };
+        if (ssh.state === 'available') {
+            return connected ? { ...ssh, transport: 'ssh', selection, connected } : { state: 'unavailable' };
+        }
+
+        if (this.#cloudBrowserEnabled) {
+            const cloudKey = this.#cloudBrowserKey(selection);
+            const advertised = workspace?.capabilities?.operations.includes(BROWSER_TUNNEL_OPERATION) === true;
+            if (workspace?.status === 'connected') {
+                if (advertised && connected) {
+                    this.#cloudBrowserAdvertised.add(cloudKey);
+                    return { state: 'available', transport: 'cloud', selection, connected };
+                }
+                this.#cloudBrowserAdvertised.delete(cloudKey);
+            } else if (this.#cloudBrowserAdvertised.has(cloudKey) || workspace?.status === 'connecting') {
+                return { state: 'unavailable' };
+            }
+        }
+
+        return { state: ssh.state === 'unavailable' ? 'unavailable' : 'unsupported' };
+    }
+
+    #canOpenCloudRoute(daemonId: string, selection: Readonly<WorkspaceSelection>, connected: AbortSignal): boolean {
+        if (!this.#cloudBrowserEnabled || this.#closed || connected.aborted) return false;
+        const binding = this.#browserSelection(daemonId);
+        if (!binding) return false;
+        if (browserDeviceKey(binding.selection) !== browserDeviceKey(selection)) return false;
+        const workspace = binding.workspace;
+        return (
+            workspace?.status === 'connected' &&
+            workspace.connectedSignal === connected &&
+            workspace.capabilities?.operations.includes(BROWSER_TUNNEL_OPERATION) === true
+        );
+    }
+
+    async #openCloudRoute(
+        daemonId: string,
+        selection: Readonly<WorkspaceSelection>,
+        connected: AbortSignal,
+        signal: AbortSignal
+    ): Promise<DeviceBrowserRoute> {
+        const { backendId, userId, machineId, connectionId } = selection;
+        const deviceKey = browserDeviceKey(selection);
+        const cloudKey = this.#cloudBrowserKey(selection);
+        const lifetime = AbortSignal.any([signal, connected]);
+        const ended = Promise.withResolvers<never>();
+        lifetime.addEventListener('abort', () => ended.reject(lifetime.reason), { once: true });
+        try {
+            const selected = await Promise.race([
+                ended.promise,
+                this.selectWorkspace(connectionId, machineId, lifetime),
+            ]);
+            if (selected.backendId !== backendId || selected.userId !== userId)
+                throw new BrowserRouteError('unsupported', 'The workspace selection changed');
+            const resolved = await Promise.race([ended.promise, this.#target(connectionId)]);
+            if ('failure' in resolved) {
+                const refused = resolved.failure.status === 401 || resolved.failure.status === 403;
+                throw refused
+                    ? new BrowserRouteError('unsupported', 'This account cannot browse from this device')
+                    : new BrowserRouteError('unavailable', 'The workspace backend is unavailable');
+            }
+            if (!resolved.target.token)
+                throw new BrowserRouteError('unsupported', 'This account cannot browse from this device');
+            const currentWorkspace = this.#workspaces.get(daemonId);
+            if (
+                !this.#isSavedAccount(selection) ||
+                currentWorkspace?.connectedSignal !== connected ||
+                !currentWorkspace.capabilities?.operations.includes(BROWSER_TUNNEL_OPERATION)
+            ) {
+                throw new BrowserRouteError('unavailable', 'The browser route to this device changed');
+            }
+            const proxy = await this.#openCloudBrowserProxy(
+                {
+                    url: resolved.target.url,
+                    token: resolved.target.token,
+                    machineId,
+                    ca: resolved.target.ca,
+                },
+                lifetime
+            );
+            if (lifetime.aborted) {
+                await proxy.close();
+                lifetime.throwIfAborted();
+            }
+            return { deviceKey, proxy };
+        } catch (error) {
+            signal.throwIfAborted();
+            if (lifetime.aborted) {
+                if (lifetime.reason instanceof BrowserRouteError) throw lifetime.reason;
+                const lost = this.browserRouteState(daemonId) === 'unsupported' ? 'unsupported' : 'unavailable';
+                throw new BrowserRouteError(lost, 'The connection to this device was lost');
+            }
+            if (error instanceof BrowserRouteError) throw error;
+            if (error instanceof CloudBrowserTunnelError) {
+                if (error.statusCode === 400) {
+                    this.#cloudBrowserAdvertised.delete(cloudKey);
+                    throw new BrowserRouteError('unsupported', 'This device does not support native Cloud browsing');
+                }
+                if (error.statusCode === 401 || error.statusCode === 403 || error.statusCode === 404) {
+                    this.#cloudBrowserAdvertised.delete(cloudKey);
+                    throw new BrowserRouteError('unsupported', 'This account cannot browse from this device');
+                }
+                throw new BrowserRouteError('unavailable', 'The Cloud browser route to this device is not ready');
+            }
+            const refused =
+                error instanceof BackendInputError ||
+                (error instanceof BackendCheckError && error.status === 'unauthorized');
+            throw refused
+                ? new BrowserRouteError('unsupported', 'This account cannot browse from this device')
+                : new BrowserRouteError('unavailable', 'The browser route to this device could not be verified');
+        }
     }
 
     /**
-     * Opens a browser proxy on the SSH connection of an enrolled device whose workspace is connected. The backend confirms
-     * the account owns the machine, and the daemon behind this very connection confirms it is that machine. The proxy ends with
-     * `signal`, the SSH connection, the workspace or the machine binding; a later connection needs another call. A binding
-     * that changes here ends it at once; access revoked on the backend ends it when the workspace next checks.
+     * Opens a browser proxy on a verified route of an enrolled device whose workspace is connected. Direct SSH stays
+     * preferred when available; an eligible macOS Cloud-advertised device (relay-only, while SSH is down, or when SSH
+     * verification is refused for the same still-current account/device) uses the versioned Cloud browser tunnel.
+     * The proxy ends with `signal`, the transport, the workspace or the machine binding; a later connection needs
+     * another call, and live tabs are never swapped in the background.
      */
     async openBrowserRoute(daemonId: string, signal: AbortSignal): Promise<DeviceBrowserRoute> {
         signal.throwIfAborted();
         const route = this.#browserRoute(daemonId);
         if (route.state !== 'available') {
             throw route.state === 'unsupported'
-                ? new BrowserRouteError('unsupported', 'This device has no SSH connection for a browser')
-                : new BrowserRouteError('unavailable', 'The SSH connection to this device is not ready');
+                ? new BrowserRouteError('unsupported', 'This device has no native browser route')
+                : new BrowserRouteError('unavailable', 'The browser route to this device is not ready');
         }
-        const { carrier, environmentId, connected } = route;
-        const { backendId, userId, machineId, connectionId } = route.selection;
+        const { connected, selection } = route;
+        const { backendId, userId, machineId, connectionId } = selection;
+        const deviceKey = browserDeviceKey(selection);
+
+        if (route.transport === 'cloud') {
+            return this.#openCloudRoute(daemonId, selection, connected, signal);
+        }
+
+        const { carrier, environmentId } = route;
         const binding: BrowserBinding = { environmentId, backendId, machineId, abort: new AbortController() };
         const lifetime = AbortSignal.any([signal, connected, carrier.signal, binding.abort.signal]);
         const ended = Promise.withResolvers<never>();
@@ -762,12 +912,16 @@ export class BackendService implements BackendsBridge {
             },
             { once: true }
         );
+        let sshVerificationRefusal: BrowserRouteError | undefined;
         try {
             const [selected] = await Promise.race([
                 ended.promise,
                 Promise.all([
                     this.selectWorkspace(connectionId, machineId, lifetime),
-                    this.#verifyBrowserDevice(carrier, { backendId, machineId }, lifetime),
+                    this.#verifyBrowserDevice(carrier, { backendId, machineId }, lifetime).catch(error => {
+                        if (error instanceof BrowserRouteError) sshVerificationRefusal = error;
+                        throw error;
+                    }),
                 ]),
             ]);
             if (selected.backendId !== backendId || selected.userId !== userId)
@@ -777,10 +931,18 @@ export class BackendService implements BackendsBridge {
                 await proxy.close();
                 lifetime.throwIfAborted();
             }
-            return { deviceKey: browserDeviceKey(route.selection), proxy };
+            return { deviceKey, proxy };
         } catch (error) {
             this.#browserBindings.delete(binding);
             signal.throwIfAborted();
+            if (
+                sshVerificationRefusal &&
+                error === sshVerificationRefusal &&
+                !lifetime.aborted &&
+                this.#canOpenCloudRoute(daemonId, selection, connected)
+            ) {
+                return this.#openCloudRoute(daemonId, selection, connected, signal);
+            }
             if (lifetime.aborted) {
                 if (lifetime.reason instanceof BrowserRouteError) throw lifetime.reason;
                 const lost = this.browserRouteState(daemonId) === 'unsupported' ? 'unsupported' : 'unavailable';
@@ -968,6 +1130,16 @@ export class BackendService implements BackendsBridge {
                         this.#workspaces.get(key) !== connection
                     )
                         return;
+                    if (next === 'connected') {
+                        const cloudKey = this.#cloudBrowserKey(selected);
+                        if (connection.capabilities?.operations.includes(BROWSER_TUNNEL_OPERATION)) {
+                            this.#cloudBrowserAdvertised.add(cloudKey);
+                        } else {
+                            this.#cloudBrowserAdvertised.delete(cloudKey);
+                        }
+                    } else if (next === 'revoked' || next === 'incompatible') {
+                        this.#cloudBrowserAdvertised.delete(this.#cloudBrowserKey(selected));
+                    }
                     try {
                         status?.(next);
                     } catch {
@@ -1051,6 +1223,7 @@ export class BackendService implements BackendsBridge {
 
     /** Stops immediately, before queued credential mutations; resolves after session/listener cleanup. */
     stopWorkspace(connectionId: string): Promise<void> {
+        this.#clearCloudBrowserForConnection(connectionId);
         this.#workspaceEpochs.set(connectionId, (this.#workspaceEpochs.get(connectionId) ?? 0) + 1);
         const keys = [...this.#workspaceOwners].filter(([, owner]) => owner === connectionId).map(([key]) => key);
         return Promise.all(keys.map(key => this.#stopWorkspaceContext(key)))
