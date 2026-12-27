@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 import {
     BACKEND_PROTOCOL_VERSION,
     BACKEND_WORKSPACE_LIVE_OPERATIONS,
@@ -12,11 +12,13 @@ import {
     REMOTE_BROWSER_CONTROL_PATH,
     REMOTE_BROWSER_CONTROL_REST,
     REMOTE_BROWSER_CONTROL_SUBPROTOCOL,
+    remoteBrowserControlRequestSchema,
     WORKSPACE_CONTRACT_REVISION,
 } from '@clowdy/protocol';
 
 import { authenticatedWorkerAuthority, type CloudExecutionGrant } from '../src/actor';
 import { BackendAuth } from '../src/backend/auth';
+import { workerStoreFor } from '../src/backend/client';
 import { BackendClientTrust } from '../src/backend/clientTrust';
 import {
     RemoteBrowserControllerRegistry,
@@ -27,13 +29,138 @@ import { createWorkerTunnelHandler } from '../src/backend/worker/tunnel';
 import { connectWorkspace } from '../src/backend/worker/workspace';
 import { BrowserBroker, type BrowserConnection } from '../src/browser/broker';
 import { cleanup, closeFixtures, fixture } from './backend-workspace-fixture';
-import { cleanTempDirs, tempDir, waitFor } from './helpers';
+import { cleanTempDirs, latch, ScriptEngine, scriptEngines, tempDir, waitFor } from './helpers';
 
 import type { WorkerMembership } from '../src/backend/worker/store';
 import type { Services } from '../src/commands';
 
 afterAll(cleanTempDirs);
 afterEach(closeFixtures);
+
+test.each([false, true])(
+    'ordinary Cloud turn opens or attaches the routed tab (attach=%s)',
+    async attachSelected => {
+        const start = latch();
+        const disconnected = latch();
+        const firstResult = Promise.withResolvers<string>();
+        const secondResult = Promise.withResolvers<string>();
+        const url = 'https://routed-browser.test/';
+        const engine = new ScriptEngine(async function* (turn) {
+            yield { type: 'session', sessionId: 'routed-browser' };
+            if (!(await turn.hold(start))) return;
+            const input = {
+                title: 'Read routed page',
+                code: attachSelected ? 'await tab.attachSelected()' : `await tab.goto(${JSON.stringify(url)})`,
+            };
+            try {
+                firstResult.resolve(String(yield* turn.call('computer_js', input)));
+            } catch (error) {
+                firstResult.resolve(String(error));
+            }
+            if (!(await turn.hold(disconnected))) return;
+            try {
+                yield* turn.call('computer_js', { title: 'Read after disconnect', code: 'await tab.getAXState()' });
+                secondResult.resolve('unexpected success');
+            } catch (error) {
+                secondResult.resolve(String(error));
+            }
+            yield { type: 'done', result: 'finished' };
+        });
+        const f = await fixture({
+            engines: scriptEngines(engine),
+            enableRemoteBrowserControl: true,
+            enableHostedBrowserTargets: false,
+        });
+        const { id: projectId } = f.h.openRepo();
+        workerStoreFor(f.h.config.dataDir).link(projectId, f.backendId, f.space.id);
+        const approved: string[] = [];
+        const approve = spyOn(f.h.daemon.services.runs, 'approveSite').mockImplementation(async (_run, origin) => {
+            approved.push(origin);
+            return true;
+        });
+        cleanup.push(() => approve.mockRestore());
+        const local: unknown[] = [];
+        const localController = { send: (message: unknown) => local.push(message), close() {} };
+        const broker = f.h.daemon.services.browser!;
+        const hello = { type: 'hello' as const, version: BROWSER_CONTRACT_VERSION, actions: [...BROWSER_ACTION_TYPES] };
+        broker.connect(localController);
+        broker.hello(localController, hello);
+
+        let registry: RemoteBrowserControllerRegistry | undefined;
+        const bind = RemoteBrowserControllerRegistry.prototype.bind;
+        const binding = spyOn(RemoteBrowserControllerRegistry.prototype, 'bind').mockImplementation(function (
+            this: RemoteBrowserControllerRegistry,
+            ...args
+        ) {
+            registry = this;
+            return bind.apply(this, args);
+        });
+        let socket: OpenedControlSocket;
+        try {
+            socket = await openControlSocket(f.url, f.machine.id, f.client.token);
+            cleanup.push(() => socket.ws.close());
+            socket.ws.send(JSON.stringify(hello));
+            await waitFor(
+                () =>
+                    registry?.listScopes().some(scope => registry?.get(scope)?.hello?.version === hello.version) ===
+                    true,
+                'routed controller negotiated hello'
+            );
+        } finally {
+            binding.mockRestore();
+        }
+        const requests: Array<{
+            spaceId: string;
+            place: { folderId: string; workspaceId?: string };
+            attach?: boolean;
+        }> = [];
+        const generation = crypto.randomUUID();
+        socket.ws.onmessage = event => {
+            const request = remoteBrowserControlRequestSchema.parse(JSON.parse(event.data));
+            if (request.type !== 'action') return;
+            const { action, leaseId, actionId, spaceId, place } = request;
+            if (action.type === 'open') requests.push({ spaceId, place, attach: action.attachSelected });
+            const result =
+                action.type === 'context'
+                    ? {
+                          generation,
+                          top: { kind: 'site', origin: new URL(url).origin, generation },
+                          frames: [],
+                          complete: false,
+                      }
+                    : { url, title: 'Routed page', generation: 1, tabId: 'routed-tab', text: 'routed page contents' };
+            socket.ws.send(JSON.stringify({ type: 'result', leaseId, actionId, result }));
+        };
+        const command = async <T>(type: string, fields: object): Promise<T> => {
+            const response = await f.remote(f.client.token, 'commands', 'POST', {
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ type, requestId: crypto.randomUUID(), ...fields }),
+            });
+            const reply = (await response.json()) as { ok: boolean; data: T };
+            expect(reply.ok).toBe(true);
+            return reply.data;
+        };
+        const { chat } = await command<{ chat: { id: string } }>('chat.create', { projectId, engine: 'fake' });
+        const { runId } = await command<{ runId: string }>('chat.send', {
+            chatId: chat.id,
+            text: 'Use the routed browser',
+        });
+        const execution = f.h.daemon.services.hostedExecutions?.read({ runId, chatId: chat.id });
+        expect(execution?.routedController).toBeDefined();
+        start.release();
+        expect(await firstResult.promise).toContain('routed page contents');
+        expect(requests).toEqual([
+            { spaceId: projectId, place: execution!.place, attach: attachSelected || undefined },
+        ]);
+        expect(approved).toContain(new URL(url).origin);
+        socket.ws.close();
+        await waitFor(() => execution!.lifetime.aborted, 'lost controller revoked the captured execution');
+        disconnected.release();
+        expect(await secondResult.promise).toContain('Browser admission is unavailable');
+        expect(local).toEqual([]);
+    },
+    20_000
+);
 
 interface OpenedControlSocket {
     ws: WebSocket;

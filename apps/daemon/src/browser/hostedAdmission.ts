@@ -12,6 +12,10 @@ import type { Store } from '../store';
 import type { BrowserOwner } from './broker';
 
 export type HostedAdmissionIntent = { kind: 'create'; url: string } | { kind: 'attach-selected' };
+interface RoutedAdmission {
+    kind: 'routed';
+    check(signal: AbortSignal): Promise<void>;
+}
 export interface HostedAdmissionOpening {
     leaseId: string;
     actionId: string;
@@ -47,12 +51,12 @@ export interface HostedAdmissionRuntime {
         owner: BrowserOwner,
         intent: HostedAdmissionIntent,
         signal: AbortSignal
-    ): Promise<{ kind: 'native' } | HostedAdmissionTarget>;
+    ): Promise<{ kind: 'native' } | RoutedAdmission | HostedAdmissionTarget>;
 }
 
 /** Store checks supplement the captured authority; missing run-owner rows never manufacture an owner actor. */
 export class HostedAdmission {
-    private readonly modes = new Map<string, 'native' | 'hosted' | 'failed'>();
+    private readonly modes = new Map<string, 'native' | 'routed' | 'hosted' | 'failed'>();
     constructor(
         private readonly store: Store | undefined,
         private readonly runtime: HostedAdmissionRuntime
@@ -64,6 +68,7 @@ export class HostedAdmission {
         signal: AbortSignal
     ): Promise<
         | { kind: 'native' }
+        | RoutedAdmission
         | {
               kind: 'hosted';
               url: string;
@@ -85,10 +90,10 @@ export class HostedAdmission {
             this.modes.set(key, 'failed');
             throw error;
         }
-        if (mode === 'hosted' && target.kind !== 'hosted') throw new Error('Browser admission changed');
+        if (mode && target.kind !== mode) throw new Error('Browser admission changed');
         this.modes.set(key, target.kind);
         signal.throwIfAborted();
-        if (target?.kind === 'native') return target;
+        if (target.kind !== 'hosted') return target;
         const lifetime = target.lifetime;
         const checkAuthority = target.checkAuthority;
         const openTarget = target.open;

@@ -19,6 +19,7 @@ import { createHostedTargetAuthority } from './browser/hostedAuthority';
 import { HostedExecutions } from './browser/hostedExecution';
 import { createHostedAdmissionRuntime } from './browser/hostedRuntime';
 import { HostedBrowserTargets } from './browser/hostedTargets';
+import { RoutedBrowserControllers } from './browser/routedControllers';
 import { HostedBrowserSetupService } from './browser/setup';
 import { installShimOrWarn } from './cli/shim';
 import { Checkpointer } from './db/checkpointer';
@@ -124,6 +125,8 @@ export interface Daemon {
 export interface DaemonOptions {
     /** Supported Linux hosted targets default on; false preserves the previous provider path. */
     enableHostedBrowserTargets?: boolean;
+    /** Enables the controller on an enrolled worker when its relay negotiates execution grants. */
+    enableRemoteBrowserControl?: boolean;
     /** Authenticated browser admission supplied by the target-selection composition. No authority is inferred when absent. */
     browserAdmission?: HostedAdmissionRuntime;
     /** Replaces the engine registry; tests use it to script engines. */
@@ -218,9 +221,12 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // Before the run service and the driver: an answer to a question carries files as a message does, and both read where they are.
         const attachments = new AttachmentsService(store, config.dataDir);
         const browser = new BrowserBroker(30_000, store);
+        const routedControllers =
+            options.enableRemoteBrowserControl === true ? new RoutedBrowserControllers(browser) : undefined;
         const hostedTargetsEnabled = process.platform === 'linux' && options.enableHostedBrowserTargets !== false;
         const hostedExecutions = new HostedExecutions(store, undefined, {
             captureCloudGrant: hostedTargetsEnabled,
+            routedControllers: routedControllers?.registry,
         });
         const runs = new RunService(store, config, engines, attachments, agents);
         const power = new PowerService(
@@ -343,12 +349,15 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                   authority: createHostedTargetAuthority(hostedExecutions),
               })
             : undefined;
-        if (hostedBrowserTargets && !browserAdmission) {
+        if ((hostedBrowserTargets || routedControllers) && !browserAdmission) {
             browserAdmission = createHostedAdmissionRuntime({
                 executions: hostedExecutions,
                 hosted: hostedBrowser,
                 broker: browser,
                 targets: hostedBrowserTargets,
+                activateRoutedController: routedControllers
+                    ? (execution, signal) => routedControllers.activate(hostedExecutions, execution, signal)
+                    : undefined,
             });
         }
         const models =
@@ -690,12 +699,20 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 version: pkg.version,
                 ...options.backendWorker,
                 hostedBrowserTargets: hostedBrowserTargets !== undefined,
+                remoteBrowserControl: routedControllers !== undefined,
                 onConnected: backendId => chatActivityRef?.syncBackend(backendId),
                 ops: defaultWorkerOps,
-                workspaceFetch: createWorkerTunnelHandler(services, workerStore, server.dispatch, options.heartbeatMs, {
-                    protectedLoopbackPorts: () =>
-                        [info.port, mcp.proxyPort, created?.toolBridgePort].filter(port => port !== undefined),
-                }),
+                workspaceFetch: createWorkerTunnelHandler(
+                    services,
+                    workerStore,
+                    server.dispatch,
+                    options.heartbeatMs,
+                    {
+                        protectedLoopbackPorts: () =>
+                            [info.port, mcp.proxyPort, created?.toolBridgePort].filter(port => port !== undefined),
+                    },
+                    routedControllers?.bind
+                ),
                 spaceEnsure: (membership, payload) => spaceEnsurer.ensure(membership, payload),
                 githubResolve: workerGitResolver(
                     services,
