@@ -170,7 +170,7 @@ export interface SyncView {
     behind?: number;
     action?: 'sync' | 'update' | 'fetch' | 'init' | 'clone' | 'publish_repository';
     reason?: string;
-    tone?: 'warning';
+    tone?: 'warning' | 'danger';
     /** Extra detail for a tooltip, when the button's words alone do not explain the action or its counts. */
     title?: string;
 }
@@ -277,6 +277,7 @@ export function syncButton(
                 return m.desktop_workspace_no_origin_text();
             },
             line: hasConflicts ? m.desktop_workspace_resolve_conflicts_first_text() : 'Nothing to sync with',
+            ...(hasConflicts && { tone: 'danger' as const }),
             reason: hasConflicts
                 ? m.desktop_workspace_resolve_conflicts_first_text()
                 : m.desktop_workspace_no_origin_text(),
@@ -314,6 +315,7 @@ export function syncButton(
                           merging.conflicts > 0
                               ? m.desktop_workspace_resolve_conflicts_first_text()
                               : m.desktop_workspace_merge_in_progress_text(),
+                      ...(merging.conflicts > 0 && { tone: 'danger' as const }),
                       get title() {
                           return merging.conflicts > 0
                               ? m.desktop_workspace_resolve_conflicts_first_text()

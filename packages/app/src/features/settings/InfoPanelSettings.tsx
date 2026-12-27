@@ -129,6 +129,7 @@ export const InfoPanelSettings = observer(function InfoPanelSettings() {
                     />
                 </SettingsLayout.Row>
                 <SettingsLayout.Row
+                    searchId="chat.context-usage"
                     title={m.desktop_conversation_context_usage()}
                     description={m.desktop_settings_info_panel_context_description()}
                 >

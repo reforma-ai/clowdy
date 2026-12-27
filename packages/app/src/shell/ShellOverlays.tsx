@@ -4,8 +4,8 @@ import { BrowserPreview } from '../features/browser/BrowserPreview';
 import { SettingsDialog } from '../features/settings';
 import { SpacePlacement } from '../features/spaceFolders/spacePlacement';
 import { ChordHud } from '../hotkeys';
+import { DeviceStatusPill } from './DeviceStatusPill';
 import { FindBar } from './FindBar';
-import { SyncBanner } from './SyncBanner';
 
 /** What is over the page or runs beside it, whichever shell the window has. */
 export function ShellOverlays() {
@@ -14,7 +14,7 @@ export function ShellOverlays() {
             <BrowserLinks />
             <BrowserDownloads />
             <BrowserPreview />
-            <SyncBanner />
+            <DeviceStatusPill />
             <SpacePlacement />
             <ChordHud />
             <FindBar />

@@ -222,6 +222,7 @@ describe('syncButton', () => {
             kind: 'no_origin',
             label: 'No origin',
             line: 'Resolve conflicts first',
+            tone: 'danger',
             title: 'Resolve conflicts first',
         });
         // A repository that has an origin never offers it, and Publish branch is a different state.
@@ -250,6 +251,7 @@ describe('syncButton', () => {
         expect(sync(status({ merging: { conflicts: 2 } }))).toMatchObject({
             kind: 'blocked',
             line: 'Resolve conflicts first',
+            tone: 'danger',
             title: 'Resolve conflicts first',
         });
         expect(sync(status({ rebasing: true }))).toMatchObject({

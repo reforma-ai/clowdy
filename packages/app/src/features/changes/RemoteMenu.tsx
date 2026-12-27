@@ -4,6 +4,7 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { SplitButton } from '@clowdy/components/SplitButton';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
+import { Attention } from '@clowdy/icons/12';
 import { ArrowDown, ArrowDownRight, ArrowUp, ArrowUpRight, ChevronRight, Refresh } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -63,19 +64,33 @@ function SyncWords({ label, line, tone }: SyncCopy) {
 
     const words = ({ label, line, tone }: SyncCopy) => (
         <>
-            <Text variant="xs" weight="medium" color={tone === 'warning' ? 'warning' : undefined} truncate>
+            <Text
+                variant="xs"
+                weight="medium"
+                color={tone === 'warning' ? 'warning' : undefined}
+                truncate
+                className={styles.label}
+            >
                 {label}
             </Text>
-            {line && (
-                <Text
-                    variant="xs"
-                    color={tone === 'warning' ? 'warning' : 'secondary'}
-                    truncate
-                    className={styles.line}
-                >
-                    {line}
-                </Text>
-            )}
+            {line &&
+                (tone === 'danger' ? (
+                    <span className={styles.dangerLine}>
+                        <Attention aria-hidden="true" className={styles.lineIcon} />
+                        <Text variant="xs" color="danger" truncate className={styles.line}>
+                            {line}
+                        </Text>
+                    </span>
+                ) : (
+                    <Text
+                        variant="xs"
+                        color={tone === 'warning' ? 'warning' : 'secondary'}
+                        truncate
+                        className={styles.line}
+                    >
+                        {line}
+                    </Text>
+                ))}
         </>
     );
 
@@ -376,7 +391,7 @@ export function RemoteMenu({
     };
 
     return (
-        <div className={styles.root} data-sync={view.kind}>
+        <div className={styles.root} data-sync={view.kind} data-sync-tone={view.tone}>
             <SplitButton
                 variant="filled"
                 color="secondary"
