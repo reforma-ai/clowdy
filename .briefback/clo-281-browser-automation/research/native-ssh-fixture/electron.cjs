@@ -12,7 +12,7 @@ const root = process.env.CLO932_DIR;
 assert(root && path.isAbsolute(root));
 const { BrowserViews, disableSpeculativeDns, installBrowserPermissions } = require(path.join(root, 'views.cjs'));
 const { BrowserAgent } = require(path.join(root, 'agent.cjs'));
-const { RemoteConnection, KnownHosts, nodeSshRunner, sshPaths, getLoopback, freeLoopbackPort, holdLoopbackPort } =
+const { configureBrowserProxy, RemoteConnection, KnownHosts, nodeSshRunner, sshPaths, getLoopback, freeLoopbackPort, holdLoopbackPort } =
     require(path.join(root, 'connection.cjs'));
 const connections = [];
 const name = process.env.CLO932_NAME;
@@ -102,22 +102,7 @@ async function remoteSession(label) {
     const proxy = await connection.openBrowserProxy(lifetime.signal);
     assert(proxy, 'the verified daemon connection should own a browser proxy');
     const partition = session.fromPartition(`persist:fixture-peer-${label}`);
-    app.on('login', (event, contents, _details, auth, callback) => {
-        if (contents && contents.session !== partition) return;
-        const credentials = proxy.authenticate(auth);
-        if (!credentials) return;
-        event.preventDefault();
-        callback(credentials.username, credentials.password);
-    });
-    await partition.setProxy({
-        mode: 'fixed_servers',
-        proxyRules: `127.0.0.1:${proxy.port}`,
-        proxyBypassRules: '<-loopback>',
-    });
-    await partition.forceReloadProxyConfig();
-    await partition.closeAllConnections();
-    const expected = `PROXY 127.0.0.1:${proxy.port}`;
-    assert.deepEqual(await Promise.all([partition.resolveProxy(page), partition.resolveProxy('https://browser-route.invalid/')]), [expected, expected]);
+    await configureBrowserProxy(partition, proxy);
     return { ...route, partition, lifetime, proxy };
 }
 
@@ -181,6 +166,31 @@ function execute(contents, script) {
 
 function openTab(views) {
     return views.agentTab('fixture').contents;
+}
+
+async function checkProxyCredentialsStayInPartition(proxy) {
+    const proxyPort = proxy.port;
+    const other = session.fromPartition('unregistered-fixture');
+    await assert.rejects(configureBrowserProxy(other, proxy), /already assigned/);
+    await other.setProxy({ mode: 'fixed_servers', proxyRules: `127.0.0.1:${proxyPort}`, proxyBypassRules: '<-loopback>' });
+    await other.forceReloadProxyConfig();
+    assert.equal(await other.resolveProxy(page), `PROXY 127.0.0.1:${proxyPort}`);
+    const views = await makeViews(other);
+    const tab = openTab(views);
+    let challenged = false;
+    const onLogin = (_event, contents, _details, auth) => {
+        if (contents === tab && auth.isProxy && auth.port === proxyPort) challenged = true;
+    };
+    app.on('login', onLogin);
+    try {
+        await tab.loadURL(page).catch(error => assert.match(error.code, /^ERR_(INVALID_AUTH_CREDENTIALS|PROXY_AUTH_REQUESTED)$/));
+        assert(challenged, 'the unregistered partition never reached the proxy challenge');
+        assert.notEqual(tab.getTitle(), 'remote-a', 'the unregistered partition obtained credentials');
+    } finally {
+        app.removeListener('login', onLogin);
+        views.dispose();
+    }
+    console.log('PASS the browser proxy refused a challenge from a different Electron partition');
 }
 
 async function daemonMarker(route) {
@@ -353,6 +363,7 @@ async function run() {
     await action({ type: 'click', target: { ref: Number(button[1]) } });
     assert.equal(await execute(aTab, 'document.querySelector("button").dataset.clicked'), 'yes');
     console.log('PASS remote A localhost and real BrowserAgent observe/click on the same native tab with the panel hidden');
+    await checkProxyCredentialsStayInPartition(aRoute.proxy);
 
     if (process.env.CLOWDY_CHECK_BROWSER_DNS_PREFETCH === '1') await checkDnsPrefetch(localTab, aViews);
 
@@ -449,6 +460,7 @@ async function run() {
     console.log('PASS both forwards stay with their original peers after the A alias is retargeted to B');
 
     aRoute.lifetime.abort();
+    assert.equal(aRoute.proxy.signal.aborted, true);
     assert.equal((await proxyRequest(aPort, page)).status, 503);
     const failed = await execute(aTab, `(async () => ({
         fetch: await marker().catch(() => 'blocked'),
