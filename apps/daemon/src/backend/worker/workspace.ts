@@ -151,10 +151,10 @@ export function connectWorkspace(
                     const maxJson = backendWorkspaceMaxBodyBytes(route.operation);
                     const read = await readCapped(entry.upload!.stream, maxJson);
                     if (entry.abort.signal.aborted) return;
-                    const checked =
+                    const checked: ReturnType<typeof validateBackendWorkspaceJsonBody> =
                         typeof read === 'object'
                             ? validateBackendWorkspaceJsonBody(route.operation, read.text, actor.owner)
-                            : ({ ok: false, reason: 'invalid' } as const);
+                            : { ok: false, reason: 'invalid' };
                     if (!checked.ok) {
                         const code = checked.reason === 'owner_only' ? 'unauthorized' : 'invalid';
                         const status = checked.reason === 'owner_only' ? 403 : 400;

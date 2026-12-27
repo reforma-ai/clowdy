@@ -180,9 +180,9 @@ export class TunnelRequestProxy {
                     const read = await readCapped(body, limit, bodyAbort.signal);
                     if (!this.requests.has(requestId)) return;
                     if (read === 'too_large') throw new BackendError('too_large');
-                    const checked =
+                    const checked: ReturnType<typeof validateBackendWorkspaceJsonBody> =
                         read === 'failed'
-                            ? ({ ok: false, reason: 'invalid' } as const)
+                            ? { ok: false, reason: 'invalid' }
                             : validateBackendWorkspaceJsonBody(route.operation, read.text, access.access === 'owner');
                     if (!checked.ok) {
                         if (route.operation === 'workspace-command') {

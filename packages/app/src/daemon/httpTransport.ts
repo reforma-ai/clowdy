@@ -1198,7 +1198,13 @@ export class HttpTransport implements Transport {
         stash: GitManagedStash,
         path: string
     ): Promise<GitFileSides> {
-        const result = await this.#stash(projectId, { ...place, action: 'file', ...stash, path });
+        const result = await this.#stash(projectId, {
+            ...place,
+            action: 'file',
+            branch: stash.branch,
+            oid: stash.oid,
+            path,
+        });
         if (!('sides' in result)) throw new TransportError('The daemon answered no file', 502);
         return result.sides;
     }

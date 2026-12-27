@@ -120,7 +120,14 @@ test('DR8: openTerminalTunnel keeps screen, busy, and exit frames even when outp
             attach: async (listener: import('../src/terminals/session').TerminalListener) => {
                 attached = listener;
                 attachCount++;
-                listener.screen({ type: 'screen', cols: 80, rows: 24, snapshot: `screen-${attachCount}`, busy: false });
+                listener.screen({
+                    type: 'screen',
+                    screen: `screen-${attachCount}`,
+                    cols: 80,
+                    rows: 24,
+                    state: 'running',
+                    busy: false,
+                });
             },
             detach: () => {},
             write: () => {},
@@ -157,8 +164,15 @@ test('DR8: openTerminalTunnel keeps screen, busy, and exit frames even when outp
 
         // Even while backpressured, busy, screen, and exit must NOT be dropped.
         const snapshotAfter = `screen-after-backpressure-${'x'.repeat(2048)}`;
-        attached!.busy(true);
-        attached!.screen({ type: 'screen', cols: 80, rows: 24, snapshot: snapshotAfter, busy: true });
+        attached!.busy?.(true);
+        attached!.screen({
+            type: 'screen',
+            screen: snapshotAfter,
+            cols: 80,
+            rows: 24,
+            state: 'running',
+            busy: true,
+        });
         attached!.exit(0);
         attached!.gone();
 
@@ -170,9 +184,10 @@ test('DR8: openTerminalTunnel keeps screen, busy, and exit frames even when outp
         expect(texts).toContainEqual({ type: 'busy', busy: true });
         expect(texts).toContainEqual({
             type: 'screen',
+            screen: snapshotAfter,
             cols: 80,
             rows: 24,
-            snapshot: snapshotAfter,
+            state: 'running',
             busy: true,
         });
         expect(texts).toContainEqual({ type: 'exit', exitCode: 0 });
