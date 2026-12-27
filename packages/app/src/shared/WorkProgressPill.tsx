@@ -49,6 +49,7 @@ export interface WorkProgressPillProps {
     completed: number;
     total: number;
     tone?: StatusTone;
+    borderTone?: StatusTone;
     live?: boolean;
     ring?: boolean;
     className?: string;
@@ -59,6 +60,7 @@ export function WorkProgressPill({
     completed,
     total,
     tone = 'success',
+    borderTone = tone,
     live = false,
     ring = false,
     className,
@@ -71,6 +73,7 @@ export function WorkProgressPill({
             style={{ '--work-progress': `${percent}%` } as CSSProperties}
             data-work-progress=""
             data-tone={tone}
+            data-border-tone={borderTone}
             data-ring={ring || undefined}
         >
             <span className={styles.count}>{`${completed}/${total}`}</span>
@@ -135,12 +138,14 @@ export function WorkProgressTooltip({
     plan,
     status,
     placement,
+    nonInteractiveTrigger,
     children,
 }: {
     label: string;
     plan?: WorkPlan;
     status?: { label: string; tone: StatusTone };
     placement?: TooltipProps['placement'];
+    nonInteractiveTrigger?: boolean;
     children: ReactNode;
 }) {
     const hasPlan = Boolean(plan?.steps.length);
@@ -149,6 +154,7 @@ export function WorkProgressTooltip({
         <Tooltip
             content={hasPlan ? <WorkProgressCard plan={plan!} status={status} /> : label}
             placement={placement}
+            nonInteractiveTrigger={nonInteractiveTrigger}
             className={hasPlan ? styles.cardTooltip : undefined}
         >
             {children}

@@ -23,19 +23,19 @@
     transition: --work-progress var(--transition-duration-fast) ease-out;
 }
 
-.pill[data-tone='accent'] {
+.pill[data-border-tone='accent'] {
     --work-progress-color: var(--color-accent);
 }
 
-.pill[data-tone='warning'] {
+.pill[data-border-tone='warning'] {
     --work-progress-color: var(--color-warning);
 }
 
-.pill[data-tone='danger'] {
+.pill[data-border-tone='danger'] {
     --work-progress-color: var(--color-danger);
 }
 
-.pill[data-tone='neutral'] {
+.pill[data-border-tone='neutral'] {
     --work-progress-color: var(--color-secondary-muted-text);
 }
 
