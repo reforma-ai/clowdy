@@ -69,8 +69,9 @@ interface SortableListBaseProps<T> {
     canDrop?: (context: SortableListDropContext<T>) => boolean;
     getDragHandleOptions?: (item: T, context: SortableListItemContext<T>) => SortableListDragHandleOptions;
     className?: string;
-    gap?: 'sm' | 'md';
-    nestedGap?: 'sm' | 'md';
+    gap?: 'none' | 'sm' | 'md';
+    nestedGap?: 'none' | 'sm' | 'md';
+    divided?: boolean;
     /** `false` drops the grip: the whole item starts a drag. Default `true`. */
     handle?: boolean;
     'aria-label': string;
@@ -110,14 +111,18 @@ interface SortableCollectionProps<T> {
     onKeyboardMove: (node: SortableTreeNode<T>, delta: -1 | 1) => void;
     listRef?: React.Ref<HTMLDivElement>;
     className?: string;
-    gap: 'sm' | 'md';
-    nestedGap: 'sm' | 'md';
+    gap: 'none' | 'sm' | 'md';
+    nestedGap: 'none' | 'sm' | 'md';
+    divided: boolean;
     handle: boolean;
     ariaLabel: string;
 }
 
 interface SortableItemProps<T>
-    extends Omit<SortableCollectionProps<T>, 'nodes' | 'className' | 'gap' | 'ariaLabel' | 'parentNode' | 'listRef'> {
+    extends Omit<
+        SortableCollectionProps<T>,
+        'nodes' | 'className' | 'gap' | 'divided' | 'ariaLabel' | 'parentNode' | 'listRef'
+    > {
     node: SortableTreeNode<T>;
 }
 
@@ -158,6 +163,7 @@ export function SortableList<T>({
     className,
     gap = 'md',
     nestedGap = gap,
+    divided = false,
     handle = true,
     'aria-label': ariaLabel,
 }: SortableListProps<T>) {
@@ -329,6 +335,7 @@ export function SortableList<T>({
                 className={className}
                 gap={gap}
                 nestedGap={nestedGap}
+                divided={divided}
                 handle={handle}
                 ariaLabel={ariaLabel}
             />
@@ -343,7 +350,9 @@ export function SortableList<T>({
                 {source => {
                     const node = nodeData<T>(source)?.node;
 
-                    return node ? <SortablePreview node={node} renderItem={children} nestedGap={nestedGap} /> : null;
+                    return node ? (
+                        <SortablePreview node={node} renderItem={children} nestedGap={nestedGap} divided={divided} />
+                    ) : null;
                 }}
             </DragOverlay>
         </DragDropProvider>
@@ -362,6 +371,7 @@ function SortableCollection<T>({
     className,
     gap,
     nestedGap,
+    divided,
     handle,
     ariaLabel,
 }: SortableCollectionProps<T>) {
@@ -381,6 +391,7 @@ function SortableCollection<T>({
             role="list"
             className={cn(styles.list, className)}
             data-gap={gap}
+            data-divided={divided || undefined}
             data-drop-target={isDropTarget || undefined}
             aria-label={ariaLabel}
         >
@@ -447,6 +458,7 @@ function SortableItem<T>({
             onKeyboardMove={onKeyboardMove}
             gap={nestedGap}
             nestedGap={nestedGap}
+            divided={false}
             handle={handle}
             ariaLabel={`${node.textValue} items`}
         />
@@ -507,21 +519,31 @@ function SortablePreview<T>({
     node,
     renderItem,
     nestedGap,
+    divided,
 }: {
     node: SortableTreeNode<T>;
     renderItem: (item: T, props: SortableListItemRenderProps<T>) => ReactNode;
-    nestedGap: 'sm' | 'md';
+    nestedGap: 'none' | 'sm' | 'md';
+    divided: boolean;
 }): ReactElement {
     const nestedItems = node.canHaveChildren ? (
         <div className={styles.previewList} data-gap={nestedGap}>
             <For each={node.children}>
-                {child => <SortablePreview key={child.id} node={child} renderItem={renderItem} nestedGap={nestedGap} />}
+                {child => (
+                    <SortablePreview
+                        key={child.id}
+                        node={child}
+                        renderItem={renderItem}
+                        nestedGap={nestedGap}
+                        divided={false}
+                    />
+                )}
             </For>
         </div>
     ) : null;
 
     return (
-        <div className={styles.dragPreviewItem}>
+        <div className={styles.dragPreviewItem} data-divided={divided || undefined}>
             {renderItem(node.value, {
                 ...itemContext(node),
                 nestedItems,
