@@ -94,6 +94,8 @@ export const copilot: Provider = {
     managedNpm: {
         package: '@github/copilot',
         binary: 'copilot',
+        // "Prerequisite: Node.js 22 or later" of its installation page, for npm.
+        minNode: '22.0.0',
         requireNoInstallScripts: true,
         managedEnv: { COPILOT_AUTO_UPDATE: 'false' },
         note: 'Managed Copilot disables automatic CLI and first-party plugin updates',

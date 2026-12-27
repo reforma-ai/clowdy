@@ -145,22 +145,19 @@ describe('the private Node.js', () => {
         const before = await s.info('pi');
 
         expect(before.canInstall).toBe(true);
-        expect(before.node).toEqual({ state: 'missing', required: '22.19.0' });
+        expect(before.node).toEqual({ state: 'missing', required: '22.19.0', canInstall: true });
 
+        // One press: the Node.js first, then the client with it.
         s.maintenance.start('pi', 'install');
-        expect((await s.until('pi', installed)).maintenance).toMatchObject({
-            state: 'failed',
-            message: 'Install Node.js and npm in the selected environment, then try again',
-        });
 
-        s.maintenance.startNode();
-        expect((await s.info('pi')).node).toMatchObject({ state: 'missing', job: { state: 'running' } });
+        const pi = await s.until('pi', installed);
 
-        const done = await s.until('pi', nodeJobEnded);
-
-        expect(done.node).toEqual({
+        expect(pi).toMatchObject({ version: '1.7.0', maintenance: { state: 'done' } });
+        expect(pi.maintenance?.log).toContain('Downloading Node.js 24.1.0');
+        expect(pi.node).toEqual({
             state: 'ready',
             required: '22.19.0',
+            private: true,
             job: { state: 'done', message: 'Installed Node.js 24.1.0' },
         });
         expect(dist.calls).toEqual([
@@ -174,11 +171,6 @@ describe('the private Node.js', () => {
         expect(privateNode(m.dataDir)?.version).toBe('24.1.0');
         expect((await m.registry.path()).split(delimiter).at(-1)).toBe(join(m.dataDir, 'node', '24.1.0', 'bin'));
 
-        s.maintenance.start('pi', 'install');
-
-        const pi = await s.until('pi', installed);
-
-        expect(pi).toMatchObject({ version: '1.7.0', maintenance: { state: 'done' } });
         // Nothing of the person's: the private bin leads the path npm ran with.
         expect(readFileSync(m.npmLog, 'utf8').split(delimiter)[0]).toBe(join(m.dataDir, 'node', '24.1.0', 'bin'));
         s.maintenance.stop();
@@ -221,6 +213,7 @@ describe('the private Node.js', () => {
             state: 'old',
             required: '22.19.0',
             found: '18.19.1',
+            canInstall: true,
         });
         // Codex needs no particular version, so the person's Node.js 18 will do.
         expect((await s.info('codex')).node).toEqual({ state: 'ready' });
@@ -251,7 +244,7 @@ describe('the private Node.js', () => {
             state: 'failed',
             message: 'The download does not match its checksum, so it was not used',
         });
-        expect(failed.node?.canInstall).toBeUndefined();
+        expect(failed.node?.canInstall).toBe(true);
         expect(readdirSync(join(m.dataDir, 'node'))).toEqual([]);
         expect(privateNode(m.dataDir)).toBeUndefined();
         s.maintenance.stop();
@@ -262,6 +255,47 @@ describe('the private Node.js', () => {
         again.maintenance.startNode();
         expect((await again.until('pi', nodeJobEnded)).node?.job?.state).toBe('done');
         again.maintenance.stop();
+    });
+
+    test('fails the install that needed it with what went wrong, and the next press tries again', async () => {
+        const m = machine();
+        const s = maintained(m, fakeDist({ entries: m.files, sum: 'a'.repeat(64) }).fetch);
+
+        for (let press = 0; press < 2; press++) {
+            s.maintenance.start('pi', 'install');
+            expect((await s.until('pi', installed)).maintenance).toMatchObject({
+                state: 'failed',
+                message: 'The download does not match its checksum, so it was not used',
+            });
+        }
+
+        s.maintenance.stop();
+    });
+
+    test('leaves out the global install, which is for the Node.js of the person', async () => {
+        const runner = async () => 0;
+        const card = async (options: Parameters<typeof machine>[0]) => {
+            const m = machine(options);
+            const maintenance = new Maintenance(
+                m.registry,
+                new Map(m.providers.map(provider => [provider.spec.id, provider])),
+                m.dataDir,
+                () => {},
+                undefined,
+                undefined,
+                undefined,
+                runner
+            );
+            const codex = (await m.registry.list()).find(candidate => candidate.id === 'codex')!;
+
+            maintenance.stop();
+
+            return maintenance.decorate(codex);
+        };
+
+        expect(await card({})).toMatchObject({ canInstall: true, node: { state: 'missing' } });
+        expect((await card({})).canInstallGlobally).toBeUndefined();
+        expect((await card({ systemNode: '22.22.1', systemNpm: true })).canInstallGlobally).toBe(true);
     });
 
     test('refuses an archive that says it is over the size limit before reading it', async () => {
@@ -335,11 +369,15 @@ describe('the private Node.js', () => {
 
         s.maintenance.startNode();
         expect(() => s.maintenance.startNode()).toThrow('Node.js is already being installed');
-        // While it runs the card offers no button.
         expect((await s.info('pi')).node).toMatchObject({ state: 'missing', job: { state: 'running' } });
-        expect((await s.info('pi')).node?.canInstall).toBeUndefined();
+        // A client installed meanwhile waits for the same one.
+        await s.until('pi', card => card.node?.job?.state === 'running' && card.node.job.message !== undefined);
+        s.maintenance.start('pi', 'install');
+        // It says at once where that one is.
+        await s.until('pi', card => !!card.maintenance?.log?.includes('Node.js'));
 
         open();
+        expect((await s.until('pi', installed)).maintenance?.state).toBe('done');
         expect((await s.until('pi', nodeJobEnded)).node?.job?.state).toBe('done');
         expect(dist.calls.filter(url => url.endsWith('index.json'))).toHaveLength(1);
         s.maintenance.stop();

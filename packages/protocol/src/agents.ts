@@ -126,7 +126,7 @@ export type AgentMaintenance = {
 
 /**
  * The Node.js a Clowdy-made copy of a client is installed with (npm runs on it, and the client starts with `node`), as the selected environment has it. The person's own wins where it
- * works; where it does not, `agents.installNode` puts one of Clowdy's own into the daemon's data folder. The same answer for every client of the environment, but for `required`.
+ * works; where it does not, the install of the client puts one of Clowdy's own into the daemon's data folder first. The same answer for every client of the environment, but for `required`.
  */
 export interface AgentNode {
     /** `ready`: a Node.js and npm that do (the person's own, or the private copy); `missing`: none; `old`: the one there is older than `required`. */
@@ -135,7 +135,9 @@ export interface AgentNode {
     required?: string;
     /** The version of the person's own Node.js, for `old`. */
     found?: string;
-    /** Whether `agents.installNode` can run here. Absent where it cannot (Windows installs nothing for the client either). */
+    /** `ready` by Clowdy's own copy: the person has none that does. */
+    private?: boolean;
+    /** Not `ready`, and an install of the client downloads Clowdy's own Node.js first. Absent where it cannot (Windows installs nothing for the client either). */
     canInstall?: boolean;
     /** The install of the private Node.js, one for the environment: the last or the running one. */
     job?: AgentNodeJob;

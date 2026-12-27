@@ -1665,6 +1665,9 @@ describe('Node.js for the clients npm installs', () => {
         await press(switchOf(card('Cursor'), 'Use Cursor in Clowdy'));
         expect(button(document.querySelector('[role="dialog"]')!, 'Install')!.hasAttribute('disabled')).toBe(false);
         expect(container.textContent).not.toContain('Needs Node.js');
+        expect(document.querySelector('[role="dialog"]')!.textContent).toContain(
+            'Clowdy will also download its own copy of Node.js, which Cursor needs'
+        );
     });
 
     it('has no notice where no client waits for a Node.js', async () => {

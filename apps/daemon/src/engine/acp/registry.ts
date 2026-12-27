@@ -833,7 +833,7 @@ export class AgentRegistry {
 
         return choice.source === 'none'
             ? { state: choice.state, ...required, ...(choice.found && { found: choice.found }) }
-            : { state: 'ready', ...required };
+            : { state: 'ready', ...required, ...(choice.source === 'private' && { private: true }) };
     }
 
     private async describe(entry: Entry): Promise<AgentInfo> {
