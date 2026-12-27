@@ -76,9 +76,10 @@ export async function setUserDisabledState(
     const row = await requireUserRow(tx, userId);
     if ((row.disabledAt !== null) === disabled) return formatUserView(row);
     if (disabled) {
+        // A Personal organization has one member, so it cannot be what keeps its owner enabled.
         const teams = await queryAll<{ teamId: string }>(
             tx,
-            'SELECT "teamId" FROM memberships WHERE "userId"=$1 AND role=\'admin\'',
+            'SELECT "teamId" FROM memberships WHERE "userId"=$1 AND role=\'admin\' AND "teamId" NOT IN (SELECT "teamId" FROM personal_organizations)',
             [userId]
         );
         if ((await Promise.all(teams.map(({ teamId }) => access.activeAdmins(tx, teamId)))).some(count => count <= 1))
