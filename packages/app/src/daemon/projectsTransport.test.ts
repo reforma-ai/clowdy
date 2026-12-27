@@ -903,6 +903,7 @@ describe('FixtureTransport git reads', () => {
                     path: 'assets/logo.png',
                     kind: 'added',
                     binary: true,
+                    size: 18_432,
                     revision: expect.stringMatching(/^000000:0+:100644:9+$/),
                 },
             ]),

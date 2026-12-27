@@ -1,0 +1,23 @@
+# CrowdSec's own Caddy parser reads `client_ip`, which Caddy 2.6 in Debian 13 does not write.
+name: clowdy/caddy
+description: Read Caddy access logs
+filter: >-
+  evt.Parsed.program == 'caddy' &&
+  UnmarshalJSON(evt.Parsed.message, evt.Unmarshaled, 'caddy') in ['', nil] &&
+  evt.Unmarshaled.caddy.request != nil
+onsuccess: next_stage
+statics:
+  - meta: log_type
+    value: clowdy_http
+  - target: evt.StrTime
+    expression: string(int(evt.Unmarshaled.caddy.ts))
+  - meta: source_ip
+    expression: evt.Unmarshaled.caddy.request.remote_ip
+  - meta: http_path
+    expression: evt.Unmarshaled.caddy.request.uri
+  - meta: http_verb
+    expression: evt.Unmarshaled.caddy.request.method
+  - meta: http_status
+    expression: string(int(evt.Unmarshaled.caddy.status))
+  - meta: decoy
+    expression: "any(get(evt.Unmarshaled.caddy.resp_headers, 'Server') ?? [], # == '{{ clowdy_decoy_server }}') ? 'true' : 'false'"
