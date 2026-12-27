@@ -88,7 +88,12 @@ Landed: `e0da46f76`, `25115664c`, `56ac82dca`, `619add0ca`, `29a91510e`, `95cbfb
 - [x] The check of decision 11: `packages/app/src/daemon/deviceBranches.test.ts`.
 - [x] Settings, folder and worktree actions take the device they are shown for.
 
-Landed: `92b8b6a7e`, `06a81f8ac`, `28d034b28`, `a61cdded7`, `a2d0696e0`, `ee2aef3ff`, `43d9cdfaf`. Complete.
+Landed: `92b8b6a7e`, `06a81f8ac`, `28d034b28`, `a61cdded7`, `a2d0696e0`, `ee2aef3ff`, `43d9cdfaf`.
+
+Second pass after the independent review, in progress:
+
+- [ ] Stores: one start selection, one restore path, one catch-up policy for notifications, one Space link lookup, one builder of device choices.
+- [ ] Features: one rule for the default device and one for the device the window asks for; no silent fallback to this computer.
 
 ### Stage 7 — Integrated check (`CLO-991`)
 
