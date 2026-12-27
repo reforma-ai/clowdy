@@ -118,8 +118,8 @@
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    width: var(--spacing-18);
-    height: var(--spacing-18);
+    width: var(--spacing-20);
+    height: var(--spacing-20);
     border-radius: calc(var(--radius-sm) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
     background-color: var(--color-secondary-muted-light);
@@ -131,7 +131,7 @@
 
 .cardStep {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: space-between;
     gap: var(--spacing-md);
     min-width: 0;
@@ -148,7 +148,7 @@
 .cardStepTitle {
     flex: 1;
     min-width: 0;
-    padding-block: var(--spacing-2);
+    padding-block: calc((var(--spacing-20) - var(--leading-xs)) / 2);
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
