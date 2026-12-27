@@ -89,6 +89,8 @@ export class HostedStreamViewer implements HostedViewer {
     #displayed?: HostedBrowserStreamFrame;
     #favicon?: string;
     #page?: HostedPageInfo;
+    /** A picture came over this connection, so the device takes input. */
+    #connected = false;
 
     #queue: Input[] = [];
     #outstanding = 0;
@@ -174,6 +176,7 @@ export class HostedStreamViewer implements HostedViewer {
         this.#displayed = undefined;
         this.#favicon = undefined;
         this.#page = undefined;
+        this.#connected = false;
         this.#queue = [];
         this.#outstanding = 0;
         this.#inputEpoch = 0;
@@ -202,6 +205,7 @@ export class HostedStreamViewer implements HostedViewer {
             this.#displayed = undefined;
             this.#options.events.onDisarm?.();
         }
+        this.#connected = true;
         this.#incoming = frame;
         this.#url = frame.url;
         if (frame.favicon !== undefined) this.#favicon = frame.favicon ?? undefined;
@@ -388,7 +392,8 @@ export class HostedStreamViewer implements HostedViewer {
     }
 
     #flush(): void {
-        if (!this.#displayed || !this.#stream || !this.#live || this.#draining || this.#commandId !== undefined) return;
+        // A command needs no picture: the panel can clear itself for an address before one is painted.
+        if (!this.#connected || !this.#stream || !this.#live || this.#draining || this.#commandId !== undefined) return;
         if (this.#outstanding >= MAX_OUTSTANDING) return;
         const resize = this.#needsSize() && !sameSize(this.#resizing, this.#area);
         if (this.#command || resize) {

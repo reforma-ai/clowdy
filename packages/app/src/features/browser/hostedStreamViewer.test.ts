@@ -340,6 +340,14 @@ it('takes no input while the page changes, and only the last command waits', asy
     expect(f.events.onPage).toHaveBeenCalledTimes(1);
 });
 
+it('sends an address even when the picture it replaces was never painted', async () => {
+    const f = await opened();
+    f.receive({ sequence: 2, revision: 1 });
+    f.viewer.command({ action: 'open', url: 'http://fixture/next' });
+    f.viewer.surface(null);
+    expect(f.sent()).toEqual(['open']);
+});
+
 it('gives the page the size of the panel and waits for a picture of it', async () => {
     const f = fixture();
     f.viewer.resize({ width: 650, height: 602 });

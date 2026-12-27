@@ -3,7 +3,7 @@ import { afterAll, expect, spyOn, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 
 import { workerStoreFor } from '../src/backend/client';
-import { HostedTab } from '../src/browser/hosted';
+import { HostedAgent } from '../src/browser/hosted-agent';
 import { createHostedAdmissionRuntime } from '../src/browser/hostedRuntime';
 import { resultImages } from '../src/engine/tool-result';
 import { toolsFor } from '../src/runs/tools';
@@ -237,7 +237,7 @@ test('authenticated ordinary hosted run creates, navigates and controls its held
             expect(
                 JSON.stringify(await adopting.execute('return await tab.getAXState({full:true})', signal()))
             ).toContain('Approved page /manual');
-            const screenshot = HostedTab.prototype.agentScreenshot;
+            const screenshot = HostedAgent.prototype.screenshot;
             let entered!: () => void;
             let release!: () => void;
             const reached = new Promise<void>(resolve => {
@@ -246,8 +246,8 @@ test('authenticated ordinary hosted run creates, navigates and controls its held
             const held = new Promise<void>(resolve => {
                 release = resolve;
             });
-            const capture = spyOn(HostedTab.prototype, 'agentScreenshot').mockImplementation(async function (
-                this: HostedTab,
+            const capture = spyOn(HostedAgent.prototype, 'screenshot').mockImplementation(async function (
+                this: HostedAgent,
                 ...args
             ) {
                 const result = await screenshot.apply(this, args);

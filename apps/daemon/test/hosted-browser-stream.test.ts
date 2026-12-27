@@ -275,6 +275,32 @@ test.skipIf(!isLinux)('typing survives frames in the page and an address that ch
     }
 });
 
+test.skipIf(!isLinux)('a hover that an ad outran is dropped, and what is typed after it arrives', async () => {
+    const { fake, stream, sessionId, first, stop } = await shown();
+    try {
+        const pointer = { action: 'pointer', sessionId, x: 0.5, y: 0.5 } as const;
+        const during = async (action: Parameters<typeof stream.control>[0]) => {
+            fake.held.add('Input.dispatchMouseEvent');
+            const sent = stream.control(action, first.revision);
+            const outcome = sent.then(
+                () => 'ok',
+                error => error.code
+            );
+            await fake.received('Input.dispatchMouseEvent', fake.count('Input.dispatchMouseEvent') + 1);
+            fake.emit('Page.frameNavigated', { frame: { id: 'ad', parentId: 'tab', url: 'http://ads.test/' } });
+            fake.release('Input.dispatchMouseEvent');
+            return outcome;
+        };
+        expect(await during({ ...pointer, phase: 'move' })).toBe('ok');
+        await stream.control({ action: 'type', sessionId, text: 'a' }, first.revision);
+        expect(fake.count('Input.insertText')).toBe(1);
+        // A press is meant for what was under it.
+        expect(await during({ ...pointer, phase: 'down', button: 'left' })).toBe('conflict');
+    } finally {
+        await stop();
+    }
+});
+
 // Break: an event matched by its method alone shows another target.
 test.skipIf(!isLinux)('frames share the pipe with replies and come only from the tab of the session', async () => {
     const { fake, stream, stop } = await shown();
@@ -676,9 +702,16 @@ test.skipIf(!hasChromium)(
                 await waitFor(() => served.includes('plain'), 'the page to leave');
                 // The viewer still shows the earlier page.
                 await Bun.sleep(30);
-                await expect(
-                    stream.control({ action: 'click', sessionId, x: 0.5, y: 0.5 }, before.revision)
-                ).rejects.toMatchObject({ code: 'conflict' });
+                // A busy device can take longer to replace it, and until then a click is still for that page.
+                const click = { action: 'click', sessionId, x: 0.5, y: 0.5 } as const;
+                const refused = () =>
+                    stream.control(click, before.revision).then(
+                        () => false,
+                        error => error.code === 'conflict'
+                    );
+                await waitFor(refused, 'clicks for the earlier page to be refused');
+                expect(clicks).not.toContain('plain');
+                clicks.length = 0;
                 const after = await frameOf(stream);
                 expect(after.url).toBe(`${site.url.origin}${url.endsWith('/same') ? '/same' : '/plain'}`);
                 expect(after.data.length).toBeLessThan(20_000);

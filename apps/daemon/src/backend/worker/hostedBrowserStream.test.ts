@@ -352,6 +352,42 @@ test('a fenced refusal retires the pipelined tail and admits only fresh explicit
     }
 });
 
+test('a page command runs although the input before it was refused', async () => {
+    const f = fixture(2000, async revision => {
+        if (revision !== 1) throw conflict('fixture');
+    });
+    const send = (id: number, revision: number, action: object) =>
+        f.send({ type: 'control', version: 1, id, inputEpoch: 0, revision, action: { sessionId, ...action } });
+    try {
+        send(1, 0, { action: 'pointer', phase: 'move', x: 0.5, y: 0.5 });
+        send(2, 1, { action: 'reload' });
+        send(3, 1, { action: 'viewport', viewport: null, autoSize: { width: 500, height: 600 } });
+        const results = [];
+        for (let i = 0; i < 3; i++) results.push(JSON.parse((await f.output.next()).value as string).status);
+        expect(results).toEqual(['conflict', 'ok', 'ok']);
+        expect(f.actions).toEqual(['pointer', 'reload', 'viewport']);
+    } finally {
+        f.stop();
+    }
+});
+
+test('the end of a tab reaches a viewer that stopped acknowledging', async () => {
+    const f = fixture(60_000);
+    try {
+        // More frames than go out unacknowledged at first.
+        for (let sequence = 1; sequence <= 12; sequence++) {
+            f.offer(sequence);
+            await tick();
+        }
+        f.stream.close();
+        let last: string | Uint8Array | undefined;
+        for (let next = await f.output.next(); !next.done; next = await f.output.next()) last = next.value;
+        expect(JSON.parse(last as string)).toMatchObject({ type: 'end', reason: 'unavailable' });
+    } finally {
+        f.stop();
+    }
+});
+
 test('fenced cancellation retires queued clicks and stale cancels cannot interrupt a fresh gesture', async () => {
     let release!: () => void;
     let first = true;
