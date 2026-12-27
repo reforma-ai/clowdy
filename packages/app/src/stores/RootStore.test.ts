@@ -464,11 +464,17 @@ describe('RootStore', () => {
         });
 
         it('leaves no Space behind when the device is too old to add one', async () => {
-            const { root, spaces } = await openCloudSpace(() => async () => ({
+            const { root, spaces, state } = await openCloudSpace(() => async () => ({
                 ok: false,
                 requestId: 'r',
                 error: { code: 'unavailable', message: 'Update Clowdy', details: { reason: 'unsupported' } },
             }));
+            // It does not say which Spaces it has either.
+            const { getRootSnapshot } = root.transport;
+            root.transport.getRootSnapshot = async () => {
+                state.daemonDown = true;
+                return { ...(await getRootSnapshot.call(root.transport)), spaceLinks: undefined };
+            };
 
             expect(await root.addProject({ name: 'Garden', folders: [] })).toMatchObject({ ok: false });
             expect(spaces.map(space => space.name)).toEqual(['Cloud']);

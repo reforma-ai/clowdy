@@ -17,6 +17,7 @@ import {
     type CommandInput,
     type CommunicationStatus,
     type FeedStatus,
+    isUnknownRequest,
     isUnsupportedRefusal,
     type Transport,
     TransportError,
@@ -889,6 +890,7 @@ export class RootStore {
             if (retained.size === 0 && this.#hasSharedData()) {
                 this.#applySharedReadResult(flattenSharedReads(backends, retained));
             }
+            this.#settleSelection();
             return Promise.resolve();
         }
         const read = ++this.#sharedRead;
@@ -3640,7 +3642,12 @@ export class RootStore {
                     } catch (error) {
                         // A transport error may mean the link succeeded, so only a definitive refusal may remove it.
                         if (!isMachineConnectivityError(error))
-                            await discardSpace(backends, backend, session.gatedTransport);
+                            await discardSpace(
+                                backends,
+                                backend,
+                                session.gatedTransport,
+                                isUnknownRequest(error) ? 'no' : undefined
+                            );
                         throw error;
                     }
                 }
@@ -3713,14 +3720,12 @@ export class RootStore {
         transport: Transport
     ): Promise<void> {
         if (!space || !this.#backends) return;
-        if (!result.ok || (result.data as { existing?: boolean }).existing) {
-            await discardSpace(
-                this.#backends,
-                space,
-                transport,
-                !result.ok && result.error.code === 'unavailable' && !isUnsupportedRefusal(result.error)
-            );
+        if (result.ok) {
+            if ((result.data as { existing?: boolean }).existing) await discardSpace(this.#backends, space, transport);
+            return;
         }
+        const answered = result.error.code === 'unavailable' ? 'maybe' : undefined;
+        await discardSpace(this.#backends, space, transport, isUnsupportedRefusal(result.error) ? 'no' : answered);
     }
 
     /** Reconciles the device Space's folder names and portable `origin` git URLs with its linked backend. */

@@ -386,7 +386,7 @@ export class ActivityStore {
     /**
      * What a snapshot tells that was not known, as the events to announce: at most one for each chat, and only what still holds. A question that is still open comes before a failure, and
      * that before an answer nobody has read. Takes the read marks of the snapshot, so an answer read on another device is not announced. A chat that `began` meanwhile is
-     * announced only when it waits for the person or failed.
+     * announced only when it waits for the person: its failure may be an old one, of a chat that came back from the archive.
      */
     missed(snapshot: ActivitySnapshot | undefined, cursor: number, daemonId: string): MissedActivity[] {
         if (!snapshot || !this.#sources.get(daemonId)?.supported) return [];
@@ -417,7 +417,7 @@ export class ActivityStore {
                 });
             const run =
                 changed(candidate => shownRunStatus(candidate) === 'waiting_user') ??
-                changed(candidate => candidate.status === 'failed') ??
+                (before && changed(candidate => candidate.status === 'failed')) ??
                 (completions || !before
                     ? undefined
                     : changed(candidate => candidate.status === 'succeeded' && ui.hasUnreadCompletion(candidate)));

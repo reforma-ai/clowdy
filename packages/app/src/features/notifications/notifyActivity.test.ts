@@ -81,13 +81,13 @@ describe('chat notifications', () => {
         side.setFocused(false);
     });
 
-    it.each(['waiting_user', 'failed'] as const)('announces a chat that began out of sight and is %s', status => {
+    it('announces a question in a chat that began out of sight', () => {
         const state = root();
         state.activity.chats.clear();
         state.activity.runs.clear();
         const asks = event({
             type: 'run.upserted',
-            run: { id: 'r2', rootRunId: 'r2', chatId: 'c1', projectId: 'p1', status } as Run,
+            run: { id: 'r2', rootRunId: 'r2', chatId: 'c1', projectId: 'p1', status: 'waiting_user' } as Run,
         });
         notifyActivity(asks, state);
         expect(show).not.toHaveBeenCalled();

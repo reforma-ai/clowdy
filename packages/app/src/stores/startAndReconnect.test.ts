@@ -236,6 +236,19 @@ describe('the Space a start shows', () => {
     });
 });
 
+describe('a web account that is refused before its Spaces were read', () => {
+    it('does not keep the window waiting', async () => {
+        const { root, backends, account } = await setup({ web: true, stored: SPACE_KEY });
+        account.fails = true;
+        await root.load();
+        await pause(200);
+        expect(root.pendingRemoteSelection).toBeDefined();
+        backends.apply([{ ...CLOUD_IN, status: 'unauthorized' }]);
+        await root.refreshSharedSpaces();
+        expect(root.pendingRemoteSelection).toBeUndefined();
+    });
+});
+
 describe('an organization without Spaces', () => {
     it('stays open when the account is read again', async () => {
         const { root } = await setup({
@@ -346,7 +359,7 @@ describe('a feed that was lost', () => {
             ]);
         });
 
-        it('announces a chat that began meanwhile when it asks something or failed', async () => {
+        it('announces a chat that began meanwhile only when it asks something', async () => {
             const { control, announced } = await lost();
             const began = (id: string, status: Run['status']) => {
                 control.chats.push({ ...chat, id, orchestratorRunId: `${id}-run` });
@@ -361,7 +374,7 @@ describe('a feed that was lost', () => {
             control.cursor = 110;
             control.status('connected');
             await pause();
-            expect(announced.mock.calls.map(([data]) => data.run?.chatId)).toEqual(['asks', 'failed']);
+            expect(announced.mock.calls.map(([data]) => data.run?.chatId)).toEqual(['asks']);
         });
 
         it('goes on when the feed is lost again in between, and when the snapshot fails', async () => {

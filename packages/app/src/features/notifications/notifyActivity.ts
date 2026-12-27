@@ -84,7 +84,7 @@ function cachedProjectIconDataUrl(src: string | undefined): string | undefined {
     return rasterizedIconCache.get(src);
 }
 
-/** Notify only about new transitions, using the activity snapshot before this event is applied. All of a chat that `began` out of sight is new. */
+/** Notify only about new transitions, using the activity snapshot before this event is applied. A question in a chat that `began` out of sight is new. */
 export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: string, began?: ActivityChat): void {
     const { data } = event;
     const sourceDaemonId =
@@ -135,12 +135,7 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
         ) {
             kind = 'completion';
             chatId = run.chatId;
-        } else if (
-            run.chatId &&
-            !run.parentRunId &&
-            (before ? before.status !== 'failed' : began) &&
-            run.status === 'failed'
-        ) {
+        } else if (run.chatId && !run.parentRunId && before && before.status !== 'failed' && run.status === 'failed') {
             kind = 'attention';
             chatId = run.chatId;
             failed = true;

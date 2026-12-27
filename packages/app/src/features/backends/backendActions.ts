@@ -376,14 +376,17 @@ export async function discardSpace(
     store: Backends,
     { backendId, spaceId }: { backendId: string; spaceId: string },
     transport?: Transport,
-    uncertain = false
+    /** Whether the device took the Space, as far as its answer says; without it the device is asked. */
+    taken?: 'no' | 'maybe'
 ): Promise<void> {
     const connection = store.connectionOfBackend(backendId);
     if (!connection) return;
 
-    let linksKnown = false;
+    let linksKnown = taken === 'no';
     try {
-        if (transport) {
+        if (linksKnown) {
+            // A device that does not know the request cannot always say its links either.
+        } else if (transport) {
             const snapshot = await transport.getRootSnapshot();
             const links = snapshot.spaceLinks ?? (await transport.getBackendWorker()).links;
             if (links.some(link => link.backendId === backendId && link.spaceId === spaceId)) return;
@@ -399,7 +402,7 @@ export async function discardSpace(
 
     // While the links cannot be read the project may be there, so the Space is only remembered: the next try finds out.
     const deleted =
-        !uncertain &&
+        taken !== 'maybe' &&
         linksKnown &&
         (await store.request(connection.id, 'DELETE', `/v1/spaces/${encodeURIComponent(spaceId)}`).then(
             () => true,

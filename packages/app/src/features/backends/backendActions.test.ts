@@ -70,7 +70,7 @@ describe('discarding unused Spaces', () => {
                     : [],
             }),
         });
-        await discardSpace(store, { backendId: TEAM_BACKEND.backendId!, spaceId: 'new_space' }, remote, false);
+        await discardSpace(store, { backendId: TEAM_BACKEND.backendId!, spaceId: 'new_space' }, remote);
         expect(spaces.has('new_space')).toBe(linked);
     });
 
@@ -85,7 +85,7 @@ describe('discarding unused Spaces', () => {
                 throw new Error('The device is offline');
             },
         });
-        await discardSpace(store, { backendId: TEAM_BACKEND.backendId!, spaceId: 'left' }, offline, false);
+        await discardSpace(store, { backendId: TEAM_BACKEND.backendId!, spaceId: 'left' }, offline);
 
         expect(await prepareSpaceForMachine(store, TEAM_BACKEND.id, 'Next')).toMatchObject({ spaceId: 'space_1' });
         await expect(prepareSpaceForMachine(store, TEAM_BACKEND.id, 'Again', undefined, offline)).rejects.toThrow(
