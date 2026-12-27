@@ -7,7 +7,7 @@ import { useRef } from 'react';
 import { ProjectProvider, useRootStore } from '../../stores';
 import { hideSpace } from '../settings/projects/projectActions';
 import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog';
-import { spaceFolderSetupConnection } from '../spaceFolders/SpaceFolders';
+import { spaceFolderEditConnection } from '../spaceFolders/SpaceFolders';
 import { ArchiveList } from './ArchiveButton';
 
 import type { Chat, ChatId, Project } from '@clowdy/protocol';
@@ -34,7 +34,7 @@ export function SpaceMenuItems({
     const root = useRootStore();
     const backendOnly = shared || (root.selectedProjectId === project.id && root.backendOnlySelected);
     const canEditFolders =
-        !project.personal && (!backendOnly || spaceFolderSetupConnection(root, root.spaceForUiProject(project.id)));
+        !project.personal && (!backendOnly || spaceFolderEditConnection(root, root.spaceForUiProject(project.id)));
     const editFolders = () => {
         openSpaceFoldersDialog({ root, project });
     };

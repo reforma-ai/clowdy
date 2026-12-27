@@ -52,6 +52,7 @@ import { GitHubConnection } from './github/connection';
 import { GitHubGitTransport } from './github/gitTransport';
 import { GitHubRepositoryModes } from './github/repositoryModes';
 import { GitHubSetupService } from './github/setup';
+import { gitLabCloneAccess } from './gitlab/cloneAccess';
 import { Glab } from './gitlab/glab';
 import { GitLabHosts } from './gitlab/hosts';
 import { GitLabMergeRequests } from './gitlab/mergeRequests';
@@ -469,6 +470,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                     onModeChanged: () => announceGitHubChanged(store),
                     findGh: () => nativePullRequests.findGh(),
                     isPublicGitHubRepository: repo => isPublicGitHubRepository(githubApi, repo),
+                    gitlab: gitLabCloneAccess(glab, gitLabHosts),
                 },
                 reserve: (path, options) => reserveClone(store, path, options),
             }),

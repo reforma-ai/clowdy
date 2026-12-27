@@ -851,7 +851,12 @@ withScripts('what git is run with', () => {
                         type: 'error',
                         status: 409,
                         message: shown,
-                        ...(isAuth && { details: { reason: 'git_auth_failed' } }),
+                        ...(isAuth && {
+                            details: {
+                                reason: 'git_auth_failed',
+                                repository: { host: 'example.com', owner: 'own', name: 'repo' },
+                            },
+                        }),
                     },
                 ]);
                 expect(await target(h, url, dir)).toEqual({ folder: dir, path: dir });
@@ -937,7 +942,10 @@ withScripts('what git is run with', () => {
                 type: 'error',
                 status: 503,
                 message: 'git is not installed or not on PATH',
-                details: { reason: 'git_not_installed' },
+                details: {
+                    reason: 'git_not_installed',
+                    repository: { host: 'example.com', owner: 'own', name: 'repo' },
+                },
             },
         ]);
         expect(readdirSync(dir)).toEqual([]);

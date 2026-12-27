@@ -415,6 +415,7 @@ describe('cloudOnly workspace UI', () => {
             btn.textContent?.includes(m.web_try_again())
         );
         expect(retryBtn).toBeDefined();
+        expect(buttonNamed(container, m.desktop_settings_edit_space_folders_action())).toBeDefined();
         await act(async () => {
             retryBtn!.click();
             await Promise.resolve();

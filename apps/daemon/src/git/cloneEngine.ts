@@ -7,6 +7,7 @@ import { CommandError, unavailable } from '../errors';
 import { gitHubAccessError } from '../github/access';
 import { type GitHubApi, LOGIN, REPOSITORY_NAME } from '../github/api';
 import { type GitHubAppAuth, GitHubAppError } from '../github/appAuth';
+import { type GitLabCloneAccess, GLAB_HELPER_ENV } from '../gitlab/cloneAccess';
 import { runProgram } from '../process/run';
 import { printedLines } from './commit';
 import { isGitHubComRemote, parseRemote } from './githubRemote';
@@ -34,7 +35,7 @@ export type CloneFailureKind = 'git_not_installed' | 'ssh_host_key_changed' | 's
 const HOST_KEY_CHANGED = /REMOTE HOST IDENTIFICATION HAS CHANGED|Offending .* key/i;
 const HOST_KEY_FAILED = /^Host key verification failed\./m;
 const GIT_AUTH_FAILED =
-    /Permission denied \((?:publickey|keyboard-interactive|password)|could not read (?:Username|Password) for .*terminal prompts disabled|Authentication failed for |Invalid username or (?:password|token)|remote:\s*Repository not found|Could not read from remote repository|The requested URL returned error: 40[13]|HTTP Basic: Access denied/i;
+    /Permission denied \((?:publickey|keyboard-interactive|password)|could not read (?:Username|Password) for .*terminal prompts disabled|Authentication failed for |Invalid username or (?:password|token)|remote:\s*Repository not found|The project you were looking for could not be found|Could not read from remote repository|The requested URL returned error: 40[13]|HTTP Basic: Access denied/i;
 
 /** A step of git's progress: the phase in its own words, and how far it is when it says. */
 export interface CloneStep {
@@ -154,6 +155,29 @@ function formatGitShellArg(program: string): string {
     return `'${program.replaceAll("'", `'\\''`)}'`;
 }
 
+/** What `work` came to, nothing when it failed. A cancelled clone does not wait for it: a GitLab host that does not answer takes half a minute. */
+async function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T | undefined> {
+    const aborted = Promise.withResolvers<undefined>();
+    const stop = () => aborted.resolve(undefined);
+    signal.addEventListener('abort', stop, { once: true });
+    if (signal.aborted) stop();
+    const result = await Promise.race([work.catch(() => undefined), aborted.promise]);
+    signal.removeEventListener('abort', stop);
+    if (signal.aborted) throw unavailable('The clone was cancelled');
+    return result;
+}
+
+/** The environment of a clone that may ask nobody and go only over HTTPS. */
+function httpsEnv(env: Record<string, string>): Record<string, string> {
+    return {
+        ...env,
+        GIT_TERMINAL_PROMPT: '0',
+        GCM_INTERACTIVE: 'never',
+        GIT_ALLOW_PROTOCOL: 'https',
+        LANGUAGE: 'C',
+    };
+}
+
 async function isGhSignedInToGitHub(gh: string, env: Record<string, string>, signal: AbortSignal): Promise<boolean> {
     const result = await runProgram(gh, ['auth', 'status', '--hostname', 'github.com'], {
         cwd: tmpdir(),
@@ -226,6 +250,8 @@ export interface CloneFallbackOptions {
     onModeChanged?: () => void;
     findGh?: () => Promise<string | undefined>;
     isPublicGitHubRepository?: (repo: GitHubRepo) => Promise<boolean>;
+    /** The user's own GitLab, for a repository on a GitLab host. */
+    gitlab?: GitLabCloneAccess;
 }
 
 export interface CloneWithFallbacksOptions {
@@ -293,7 +319,8 @@ function withFailureDetails(
  * Shared clone runner used by interactive `GitClone` and background workspace provisioning:
  * applies non-interactive SSH host-key trust (`accept-new`), honors explicit GitHub App mode,
  * and falls back on GitHub auth/SSH failures to GitHub App (recording `'app'` mode), signed-in
- * `gh` HTTPS, or anonymous public HTTPS when allowed.
+ * `gh` HTTPS, or anonymous public HTTPS when allowed. A repository on a GitLab host falls back to signed-in
+ * `glab` HTTPS, then to anonymous public HTTPS.
  */
 export async function cloneWithFallbacks({
     address,
@@ -360,16 +387,59 @@ export async function cloneWithFallbacks({
     }
 
     const kind = classifyCloneFailure(primary.run, primary.run.stderr, primary.run.stdout);
-    const githubRepo = isGitHubComRemote(address) ? parseRemote(address) : undefined;
-    const canTryFallbacks =
-        Boolean(fallbacks) &&
-        githubRepo !== undefined &&
+    const remote = parseRemote(address);
+    const githubRepo = isGitHubComRemote(address) ? remote : undefined;
+    const mayFallBack =
         !primary.run.timedOut &&
         primary.run.error !== 'stopped' &&
         (kind === 'git_auth_failed' || kind === 'ssh_host_key_failed');
 
+    /** Clones `url` over HTTPS and nothing else. `config` is git's for this run, `kept` is the clone's and stays in the repository. */
+    const cloneOverHttps = async (
+        url: string,
+        env: Record<string, string>,
+        config: string[],
+        kept: string[] = []
+    ): Promise<boolean> => {
+        resetDestination(destination, preserveRoot);
+        const output = new CloneOutput();
+        const run = await runGitWrite(
+            cwd,
+            [
+                '-c',
+                'protocol.ext.allow=never',
+                ...config,
+                'clone',
+                '--progress',
+                '--no-recurse-submodules',
+                ...kept,
+                '--',
+                url,
+                destination,
+            ],
+            httpsEnv(env),
+            signal,
+            timeoutMs,
+            {
+                untilGone: true,
+                onStderr: text => {
+                    for (const step of output.feed(text)) onProgress?.(step);
+                },
+            }
+        );
+        if (signal.aborted) throw unavailable('The clone was cancelled');
+        return run.code === 0 && run.error === undefined;
+    };
+    const cloneAnonymously = (url: string) =>
+        cloneOverHttps(
+            url,
+            baseEnv,
+            ['-c', 'credential.helper=', '-c', 'http.lowSpeedLimit=1', '-c', 'http.lowSpeedTime=10'],
+            ['--config', `remote.origin.pushurl=${address}`]
+        );
+
     let pendingGrantError: unknown;
-    if (canTryFallbacks && githubRepo && fallbacks) {
+    if (mayFallBack && githubRepo && fallbacks) {
         const canonicalHttps = `https://github.com/${githubRepo.owner}/${githubRepo.name}.git`;
         const effectiveHttps = await resolveEffectiveRemoteUrl(cwd, canonicalHttps, baseEnv, signal);
 
@@ -405,36 +475,8 @@ export async function cloneWithFallbacks({
         if (effectiveHttps === canonicalHttps && fallbacks.findGh) {
             const gh = await fallbacks.findGh().catch(() => undefined);
             if (gh && (await isGhSignedInToGitHub(gh, baseEnv, signal))) {
-                resetDestination(destination, preserveRoot);
-                const ghEnv: Record<string, string> = {
-                    ...baseEnv,
-                    GIT_TERMINAL_PROMPT: '0',
-                    GCM_INTERACTIVE: 'never',
-                    GIT_ALLOW_PROTOCOL: 'https',
-                    LANGUAGE: 'C',
-                };
-                const ghRun = await runGitWrite(
-                    cwd,
-                    [
-                        '-c',
-                        'protocol.ext.allow=never',
-                        '-c',
-                        'credential.helper=',
-                        '-c',
-                        `credential.helper=!${formatGitShellArg(gh)} auth git-credential`,
-                        'clone',
-                        '--progress',
-                        '--no-recurse-submodules',
-                        '--',
-                        canonicalHttps,
-                        destination,
-                    ],
-                    ghEnv,
-                    signal,
-                    timeoutMs
-                );
-                if (signal.aborted) throw unavailable('The clone was cancelled');
-                if (ghRun.code === 0 && ghRun.error === undefined) return;
+                const helper = `credential.helper=!${formatGitShellArg(gh)} auth git-credential`;
+                if (await cloneOverHttps(canonicalHttps, baseEnv, ['-c', 'credential.helper=', '-c', helper])) return;
             }
         }
 
@@ -445,41 +487,42 @@ export async function cloneWithFallbacks({
             fallbacks.isPublicGitHubRepository
         ) {
             const isPublic = await fallbacks.isPublicGitHubRepository(githubRepo).catch(() => false);
-            if (isPublic) {
-                resetDestination(destination, preserveRoot);
-                const publicEnv: Record<string, string> = {
-                    ...baseEnv,
-                    GIT_TERMINAL_PROMPT: '0',
-                    GCM_INTERACTIVE: 'never',
-                    GIT_ALLOW_PROTOCOL: 'https',
-                    LANGUAGE: 'C',
-                };
-                const publicRun = await runGitWrite(
+            if (isPublic && (await cloneAnonymously(canonicalHttps))) return;
+        }
+    }
+
+    const gitlab = mayFallBack && !githubRepo ? fallbacks?.gitlab : undefined;
+    // A password is never sent over plain http, and `glab` has no login for a web address with a port.
+    const mayUseGitLab = gitlab && remote && !remote.host.includes(':') && !/^http:/i.test(address);
+    if (mayUseGitLab && (await untilAborted(gitlab.isGitLab(remote.host), signal))) {
+        const https = `https://${remote.host}/${remote.owner}/${remote.name}.git`;
+        const effectiveHttps = await resolveEffectiveRemoteUrl(cwd, https, baseEnv, signal);
+
+        if (effectiveHttps === https) {
+            // 1. The signed-in GitLab CLI over HTTPS. The repository keeps the helper: `glab` leaves git's own configuration alone where its protocol is ssh.
+            const glab = await untilAborted(gitlab.signedInGlab(remote.host), signal);
+            if (glab) {
+                const helper = `credential.https://${remote.host}.helper=`;
+                const kept = [
+                    '--config',
+                    helper,
+                    '--config',
+                    `${helper}!${GLAB_HELPER_ENV} ${formatGitShellArg(glab)} auth git-credential`,
+                ];
+                if (await cloneOverHttps(https, baseEnv, [], kept)) return;
+            }
+
+            // 2. Anonymous HTTPS for a public repository cloned from an SSH URL. A server that has no web address on the usual port is given up on soon.
+            if (!/^https:/i.test(address)) {
+                const probe = await runGitWrite(
                     cwd,
-                    [
-                        '-c',
-                        'protocol.ext.allow=never',
-                        '-c',
-                        'credential.helper=',
-                        '-c',
-                        'http.lowSpeedLimit=1',
-                        '-c',
-                        'http.lowSpeedTime=10',
-                        'clone',
-                        '--progress',
-                        '--no-recurse-submodules',
-                        '--config',
-                        `remote.origin.pushurl=${address}`,
-                        '--',
-                        canonicalHttps,
-                        destination,
-                    ],
-                    publicEnv,
+                    ['-c', 'credential.helper=', 'ls-remote', '--quiet', '--', https, 'HEAD'],
+                    httpsEnv(baseEnv),
                     signal,
-                    timeoutMs
+                    FALLBACK_HTTP_TIMEOUT_MS
                 );
                 if (signal.aborted) throw unavailable('The clone was cancelled');
-                if (publicRun.code === 0 && publicRun.error === undefined) return;
+                if (probe.code === 0 && probe.error === undefined && (await cloneAnonymously(https))) return;
             }
         }
     }
@@ -500,7 +543,7 @@ export async function cloneWithFallbacks({
             'clone the repository'
         );
     } catch (error) {
-        throw withFailureDetails(error, kind, githubRepo) ?? error;
+        throw withFailureDetails(error, kind, remote) ?? error;
     }
 
     throw new CloneExecutionError(
@@ -509,7 +552,7 @@ export async function cloneWithFallbacks({
         kind
             ? ({
                   reason: kind === 'ssh_host_key_changed' ? 'ssh_host_key_failed' : kind,
-                  ...(githubRepo && { repository: githubRepo }),
+                  ...(remote && { repository: remote }),
               } satisfies GitErrorDetails)
             : undefined
     );

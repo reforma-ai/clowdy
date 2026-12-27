@@ -21,6 +21,7 @@ import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { useProjectIcon, useRootStore } from '../../../stores';
 import { backends, SpaceSyncRow, spaceSyncStatus } from '../../backends';
 import { SpaceTaskStorage, TaskStorageSettings } from '../../backends/SpaceTaskStorage';
+import { spaceFolderEditConnection } from '../../spaceFolders/SpaceFolders';
 import { useDraftField } from '../useDraftField';
 import { deleteSpace } from './deleteSpace';
 import styles from './ProjectDetail.module.css';
@@ -60,6 +61,9 @@ export const ProjectDetail = observer(function ProjectDetail({
     const onlyHere = local && !choice && isOnlyHere(root, project);
     const isUnsynced = local && backends.available && !spaceSyncStatus(backends, project.id).isSyncedRemote;
     const showOrganization = Boolean(admin && choice && !project.personal);
+    const canEditFolders =
+        !root.cloudOnly ||
+        (!project.personal && Boolean(spaceFolderEditConnection(root, root.spaceForUiProject(project.id))));
 
     return (
         <>
@@ -81,7 +85,7 @@ export const ProjectDetail = observer(function ProjectDetail({
                 </SettingsLayout.Section>
             )}
 
-            {!root.cloudOnly && (
+            {canEditFolders && (
                 <ProjectFolders spaceKey={spaceKey} project={project} info={info} infoFailed={infoFailed} />
             )}
 

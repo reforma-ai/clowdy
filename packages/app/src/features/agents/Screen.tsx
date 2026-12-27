@@ -1,3 +1,4 @@
+import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
 import { PanelEmptyState } from '@clowdy/components/Panel';
 import * as m from '@clowdy/i18n/messages';
@@ -28,7 +29,7 @@ import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog'
 import { useProjectsInfo } from '../settings/projects/useProjectsInfo';
 import { useSidePanel } from '../sidePanel';
 import { spaceFolderSetupAccount } from '../spaceFolders/SpaceFolderSetup';
-import { spaceFolderSetupConnection } from '../spaceFolders/SpaceFolders';
+import { spaceFolderEditConnection, spaceFolderSetupConnection } from '../spaceFolders/SpaceFolders';
 import { SpacePlacementState } from '../spaceFolders/SpacePlacementState';
 import { AgentList } from './AgentList';
 import { chatFolder, draftTarget, orchestratorOf, resolveSelection, visibleChats } from './agentTree';
@@ -687,10 +688,16 @@ export function Screen() {
     );
     const folderScope = root.spaceForUiProject(spaceProject.id);
     const folderConnection = spaceFolderSetupConnection(root, folderScope);
+    const folderEditConnection = spaceFolderEditConnection(root, folderScope);
+    // In the web version what Git needs on the device is set up in its settings, which the error offers.
     const openMachineFolders =
-        folderScope && folderConnection && machineError && failedChoice?.online
+        folderScope &&
+        folderEditConnection &&
+        machineError &&
+        failedChoice?.online &&
+        !(root.cloudOnly && isGitSetupError)
             ? () => {
-                  const account = spaceFolderSetupAccount(folderConnection);
+                  const account = spaceFolderSetupAccount(folderEditConnection);
                   const attempt = pickAttemptRef.current;
                   const draftId = ui.draftId;
                   const navigationVersion = ui.navigationVersion;
@@ -715,7 +722,7 @@ export function Screen() {
                                       activeSpace &&
                                       activeSpace.backendId === folderScope.backendId &&
                                       activeSpace.spaceId === folderScope.spaceId &&
-                                      spaceFolderSetupConnection(root, folderScope, account) &&
+                                      spaceFolderEditConnection(root, folderScope, account) &&
                                       root
                                           .availableCreateMachines({
                                               ownerOnly: true,
@@ -1013,20 +1020,28 @@ export function Screen() {
                         }
                         description={ensuringMachine ? undefined : machineError?.message}
                         action={
-                            openMachineFolders ? (
-                                <Button variant="bordered" onPress={openMachineFolders}>
-                                    {m.desktop_settings_edit_space_folders_action()}
-                                </Button>
-                            ) : (
-                                retryMachine && (
-                                    <Button
-                                        variant="bordered"
-                                        onPress={retryMachine}
-                                        isDisabled={Boolean(ensuringMachine)}
-                                    >
-                                        {root.cloudOnly ? m.web_try_again() : m.desktop_retry()}
-                                    </Button>
-                                )
+                            (openMachineFolders || openMachineGitSettings || retryMachine) && (
+                                <Box direction="row" justify="center" gap="sm" wrap>
+                                    {retryMachine && (root.cloudOnly || !openMachineFolders) && (
+                                        <Button
+                                            variant="bordered"
+                                            onPress={retryMachine}
+                                            isDisabled={Boolean(ensuringMachine)}
+                                        >
+                                            {root.cloudOnly ? m.web_try_again() : m.desktop_retry()}
+                                        </Button>
+                                    )}
+                                    {openMachineFolders && (
+                                        <Button variant="bordered" onPress={openMachineFolders}>
+                                            {m.desktop_settings_edit_space_folders_action()}
+                                        </Button>
+                                    )}
+                                    {openMachineGitSettings && (
+                                        <Button variant="bordered" onPress={openMachineGitSettings}>
+                                            {m.desktop_conversation_set_up_git()}
+                                        </Button>
+                                    )}
+                                </Box>
                             )
                         }
                     />

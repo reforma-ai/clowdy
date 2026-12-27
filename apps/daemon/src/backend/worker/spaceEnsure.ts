@@ -216,6 +216,7 @@ export class WorkerSpaceEnsurer {
                             onModeChanged: () => announceGitHubChanged(this.services.store),
                             findGh: this.services.gitClone?.fallbacks?.findGh,
                             isPublicGitHubRepository: repo => this.isPublicGitHubRepository(repo),
+                            gitlab: this.services.gitClone?.fallbacks?.gitlab,
                         },
                     });
                 } catch (error) {

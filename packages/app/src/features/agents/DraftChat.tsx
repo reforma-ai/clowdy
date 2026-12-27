@@ -526,13 +526,20 @@ export function DraftChat({
                                             >
                                                 {m.desktop_space_folders_starts_without_clone()}
                                             </Button>
+                                        ) : clone && !isCloning && !clone.cloning ? (
+                                            <Button
+                                                variant="inline"
+                                                size="sm"
+                                                isDisabled={locked}
+                                                onPress={() => void spaceClones.clone(clone)}
+                                            >
+                                                {m.desktop_settings_copy_clone_repository()}
+                                            </Button>
                                         ) : (
                                             <Text variant="sm" color="secondary">
-                                                {!clone
-                                                    ? m.desktop_conversation_not_a_repository()
-                                                    : isCloning || clone.cloning
-                                                      ? m.desktop_settings_clone_pending()
-                                                      : m.desktop_space_folders_clones_first()}
+                                                {clone
+                                                    ? m.desktop_settings_clone_pending()
+                                                    : m.desktop_conversation_not_a_repository()}
                                             </Text>
                                         ))}
                                     {target && placeReady && !setupState && (

@@ -9,10 +9,12 @@ import { CloneExecutionError, prepareSshEnv, SSH_ACCEPT_NEW_COMMAND } from '../s
 import { GitRemote } from '../src/git/remote';
 import { WriteEnvironment } from '../src/git/writeEnv';
 import { GitHubRepositoryModes } from '../src/github/repositoryModes';
+import { GLAB_HELPER_ENV, gitLabCloneAccess } from '../src/gitlab/cloneAccess';
 import { ProvisionError, toProvisionError } from '../src/workspace-provisioning';
 import { cleanTempDirs, git, makeRepo, REAL_GIT, tempDir } from './helpers';
 
 import type { GitNetwork } from '../src/github/gitTransport';
+import type { GitLabCloneAccess } from '../src/gitlab/cloneAccess';
 
 afterAll(cleanTempDirs);
 
@@ -272,6 +274,142 @@ withScripts('GitClone fallbacks', () => {
             reason: 'ssh_host_key_failed',
             repository: { host: 'github.com', owner: 'acme', name: 'repo' },
         });
+    });
+});
+
+withScripts('GitClone fallbacks on GitLab', () => {
+    const cloneEnv = (env: Record<string, string>) => new WriteEnvironment({ env: () => env, home: env.HOME });
+    const SSH_REFUSED = ['echo "git@gitlab: Permission denied (publickey)." >&2', 'exit 128'];
+
+    /** A git whose clones over `https` with `needs` among their arguments work; every call is logged. */
+    const gitLabGit = (https: string, needs: string, options: { isPublic?: boolean } = {}) =>
+        makeFakeGitEnv(
+            [
+                'for dest; do :; done',
+                'if [ "$1" = ls-remote ]; then printf \'%s\\n\' "$dest"; exit 0; fi',
+                'printf \'%s\\n\' "$*" >> "$LOG"',
+                'case " $* " in',
+                `  *" ls-remote --quiet -- ${https} HEAD "*) exit ${options.isPublic ? 0 : 128} ;;`,
+                `  *"${needs}"*" -- ${https} "*) exec env -u GIT_ALLOW_PROTOCOL "$REAL_GIT" clone --quiet "${makeBareOrigin()}" "$dest" ;;`,
+                'esac',
+                ...SSH_REFUSED,
+            ].join('\n')
+        );
+    const accessOf = (glab: string | undefined, hosts: string[], discovered: string[] = []) => {
+        const asked: string[] = [];
+        const known = [...hosts];
+        const access = gitLabCloneAccess(
+            {
+                find: async () => glab,
+                login: async () => (glab ? { signedIn: true, login: 'dev' } : { signedIn: false }),
+            },
+            {
+                has: host => known.includes(host),
+                refresh: async host => {
+                    asked.push(host!);
+                    known.push(...discovered);
+                },
+            }
+        );
+        return { access, asked };
+    };
+    const cloneWith = (fake: ReturnType<typeof makeFakeGitEnv>, url: string, access: GitLabCloneAccess) =>
+        new GitClone({
+            projectsDir: fake.dir,
+            environment: cloneEnv(fake.env),
+            fallbacks: { gitlab: access },
+        }).clone({ url, path: join(fake.dir, 'clone') }, () => undefined, new AbortController().signal);
+
+    test('clones a private repository from its SSH address through the signed-in glab, whose helper stays in the clone', async () => {
+        const fake = gitLabGit('https://gitlab.com/acme/tools/app.git', 'auth git-credential');
+        const { access } = accessOf('/opt/my tools/glab', ['gitlab.com']);
+
+        const result = await cloneWith(fake, 'git@gitlab.com:acme/tools/app.git', access);
+
+        expect(existsSync(join(result, '.git'))).toBe(true);
+        const clone = readFileSync(fake.log, 'utf8').trim().split('\n').at(-1)!;
+        expect(clone).toContain(
+            '--config credential.https://gitlab.com.helper= --config credential.https://gitlab.com.helper=!env -u GITLAB_TOKEN '
+        );
+        expect(clone).toContain(" '/opt/my tools/glab' auth git-credential -- https://gitlab.com/");
+    });
+
+    test('clones over HTTPS through glab on a self-managed host that only glab knows', async () => {
+        const fake = gitLabGit('https://git.acme.dev/team/app.git', 'credential.https://git.acme.dev.helper=!env');
+        const { access, asked } = accessOf('/x/glab', ['gitlab.com'], ['git.acme.dev']);
+
+        await cloneWith(fake, 'https://git.acme.dev/team/app.git', access);
+
+        expect(asked).toEqual(['git.acme.dev']);
+    });
+
+    test('clones a public repository over HTTPS without a login, and still pushes to the SSH address', async () => {
+        const address = 'git@gitlab.com:acme/pub.git';
+        const fake = gitLabGit('https://gitlab.com/acme/pub.git', `remote.origin.pushurl=${address}`, {
+            isPublic: true,
+        });
+
+        const result = await cloneWith(fake, address, accessOf(undefined, ['gitlab.com']).access);
+
+        expect(existsSync(join(result, '.git'))).toBe(true);
+    });
+
+    test.each([
+        ['a private repository without a login', 'git@gitlab.com:acme/app.git', 'gitlab.com', 2],
+        ['a host that is not GitLab', 'git@bitbucket.org:acme/app.git', 'bitbucket.org', 1],
+        ['an address over plain http', 'http://gitlab.com/acme/app.git', 'gitlab.com', 1],
+        [
+            'a web address with a port, which glab has no login for',
+            'https://gitlab.com:8443/acme/app.git',
+            'gitlab.com:8443',
+            1,
+        ],
+    ])('names the repository when nothing worked: %s', async (_what, url, host, calls) => {
+        const fake = gitLabGit('https://nowhere.example/x.git', 'never');
+        const glab = host === 'gitlab.com' && calls === 2 ? undefined : '/x/glab';
+
+        const caught = await cloneWith(fake, url, accessOf(glab, ['gitlab.com']).access).catch(error => error);
+
+        expect((caught as CommandError).details).toEqual({
+            reason: 'git_auth_failed',
+            repository: { host, owner: 'acme', name: 'app' },
+        });
+        expect(readFileSync(fake.log, 'utf8').trim().split('\n')).toHaveLength(calls);
+    });
+
+    test('a helper kept in a clone does not hand glab a token of the environment', async () => {
+        const run = Bun.spawnSync(
+            ['sh', '-c', `${GLAB_HELPER_ENV} sh -c 'echo "[$GITLAB_TOKEN$OAUTH_TOKEN$GITLAB_HOST]"'`],
+            {
+                env: { ...process.env, GITLAB_TOKEN: 'a', OAUTH_TOKEN: 'b', GITLAB_HOST: 'c' },
+            }
+        );
+
+        expect(run.stdout.toString()).toBe('[]\n');
+    });
+
+    test('a cancelled clone does not wait for a GitLab host that does not answer', async () => {
+        const fake = gitLabGit('https://nowhere.example/x.git', 'never');
+        const closing = new AbortController();
+        const asked = Promise.withResolvers<void>();
+        const access: GitLabCloneAccess = {
+            isGitLab: () => {
+                asked.resolve();
+                return new Promise(() => undefined);
+            },
+            signedInGlab: async () => undefined,
+        };
+        const clone = new GitClone({
+            projectsDir: fake.dir,
+            environment: cloneEnv(fake.env),
+            fallbacks: { gitlab: access },
+        }).clone({ url: 'git@git.acme.dev:a/b.git', path: join(fake.dir, 'clone') }, () => undefined, closing.signal);
+
+        await asked.promise;
+        closing.abort();
+
+        await expect(clone).rejects.toMatchObject({ code: 'unavailable' });
+        expect(existsSync(join(fake.dir, 'clone'))).toBe(false);
     });
 });
 

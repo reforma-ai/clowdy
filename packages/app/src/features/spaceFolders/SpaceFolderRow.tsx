@@ -144,6 +144,7 @@ export const SpaceFolderProblem = observer(function SpaceFolderProblem({ entry }
                             transport: setup.transport,
                             deviceName,
                             failure: failure ?? { message: error.text },
+                            url: clone?.url ?? entry.view?.setup?.cloneUrl,
                             onRetry: clone
                                 ? () => {
                                       setup.forgetFailures();

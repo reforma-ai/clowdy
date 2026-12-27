@@ -207,6 +207,7 @@ export class SpaceClones {
                         transport: item.transport,
                         deviceName: item.deviceName,
                         failure,
+                        url: item.url,
                         onRetry: () => void this.clone(item),
                     });
                 } else if (items.length === 1 && presented.githubAccess) {

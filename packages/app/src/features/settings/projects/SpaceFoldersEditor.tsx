@@ -27,7 +27,7 @@ import {
 import { SpaceFolderSetup } from '../../spaceFolders/SpaceFolderSetup';
 import {
     folderPicker,
-    spaceFolderSetupConnection,
+    spaceFolderEditConnection,
     spaceFolderSetupScope,
     useFolderSetup,
 } from '../../spaceFolders/SpaceFolders';
@@ -105,7 +105,7 @@ export const SpaceFoldersEditor = observer(function SpaceFoldersEditor({
             !root.projects.some(project => project.id === initial.id) &&
             Boolean(scope || root.spaceForUiProject(initial.id) || root.projectState(initial.id)?.backendOnly)
     );
-    const [daemonId, setDaemonId] = useState(initialDaemonId ?? root.daemons.primaryId);
+    const [picked, setDaemonId] = useState(initialDaemonId ?? (root.cloudOnly ? undefined : root.daemons.primaryId));
     const [opening, setOpening] = useState(false);
     const [connectionError, setConnectionError] = useState('');
     const [retry, setRetry] = useState(0);
@@ -113,13 +113,24 @@ export const SpaceFoldersEditor = observer(function SpaceFoldersEditor({
     const inScope =
         !followsSelection ||
         (selectedSpace && selectedSpace.backendId === scope?.backendId && selectedSpace.spaceId === scope.spaceId);
-    const connection = scope && inScope ? spaceFolderSetupConnection(root, scope, scope.account) : undefined;
-    const local = daemonId === root.daemons.primaryId;
+    const connection = scope && inScope ? spaceFolderEditConnection(root, scope, scope.account) : undefined;
     const machines = scope
         ? root
-              .availableCreateMachines({ ownerOnly: true, preferredDaemonId: daemonId })
+              .availableCreateMachines({ ownerOnly: true, preferredDaemonId: picked })
               .filter(machine => machine.isLocal || machine.backendId === scope.backendId)
         : [];
+    // The web version has no computer of its own, so it starts with the device that has the Space. Opening the window makes folders on the device, so with several and none that has it the user chooses.
+    const isLookingForDevice = !picked && root.isSpaceDevicesLoading(initial.id);
+    const daemonId =
+        picked ??
+        (isLookingForDevice
+            ? undefined
+            : (deviceWithSpace(root, initial.id, machines) ?? (machines.length === 1 ? machines[0] : undefined))
+                  ?.daemonId) ??
+        '';
+    // The choice then stays: a device that goes offline must not hand the window over to another one.
+    if (!picked && daemonId) setDaemonId(daemonId);
+    const local = daemonId === root.daemons.primaryId;
     const machine = machines.find(candidate => candidate.daemonId === daemonId);
     const peer = !local && root.enrolled.get(daemonId);
     const connected = peer && peer.phase === 'ready' && root.daemons.entryOf(daemonId)?.status === 'connected';
@@ -162,11 +173,11 @@ export const SpaceFoldersEditor = observer(function SpaceFoldersEditor({
     const targetName =
         machine?.name ?? root.daemonLabel(scope ? daemonId : root.resolveDaemonId({ projectId: initial.id }));
     const deviceOptions = machines.map(item => ({ id: item.daemonId, name: item.name }));
-    if (!machine && scope) deviceOptions.push({ id: daemonId, name: targetName });
+    if (!machine && scope && daemonId) deviceOptions.push({ id: daemonId, name: targetName });
     const targetInfo = project && ((project.id === initial.id ? info : undefined) ?? loaded.get(project.id));
     const error = daemonId === initialDaemonId ? preparation : undefined;
 
-    const device = deviceOptions.length > 1 && (
+    const device = deviceOptions.length > (daemonId ? 1 : 0) && !isLookingForDevice && (
         <Select
             aria-label={m.desktop_settings_target_device()}
             className={styles.folderDevice}
@@ -176,7 +187,8 @@ export const SpaceFoldersEditor = observer(function SpaceFoldersEditor({
             placement="bottom end"
             icon={local ? <Laptop aria-hidden="true" /> : <Server aria-hidden="true" />}
             items={deviceOptions}
-            selectedKey={daemonId}
+            selectedKey={daemonId || null}
+            placeholder={m.desktop_settings_target_device()}
             onSelectionChange={(key: unknown) => {
                 if (!key) return;
                 setOpening(false);
@@ -206,9 +218,18 @@ export const SpaceFoldersEditor = observer(function SpaceFoldersEditor({
                     empty={
                         opening ? (
                             <FolderCardLoading text={m.desktop_preparing_space_on_name({ name: targetName })} />
+                        ) : isLookingForDevice ? (
+                            <FolderCardLoading text={m.desktop_connecting_to_devices()} />
+                        ) : !daemonId && machines.length > 0 ? (
+                            m.desktop_choose_device_for_this_space()
                         ) : (
                             <FolderCardError
-                                text={connectionError || m.desktop_settings_space_remote_unavailable()}
+                                text={
+                                    connectionError ||
+                                    (daemonId
+                                        ? m.desktop_settings_space_remote_unavailable()
+                                        : m.desktop_workspace_no_machine_is_available_for_this_space_yet())
+                                }
                                 action={
                                     connection &&
                                     machine && (
@@ -352,10 +373,11 @@ const FolderEditorSession = observer(function FolderEditorSession({
         return done;
     }
 
-    // The first folder of a Space that has none here also makes the Space's project on this device.
+    const edit = canEditProject && project;
+    // The project of this computer is edited here, and the Space follows it. On another device, and for the first folder of a Space, the folder goes into the Space's list first.
     const join = async (paths: string[]) => {
-        if (project) {
-            await addFolders(root, project, paths);
+        if (edit) {
+            await addFolders(root, edit, paths);
             await setup?.load();
         } else for (const path of paths) await setup?.add(path);
     };
@@ -392,12 +414,9 @@ const FolderEditorSession = observer(function FolderEditorSession({
         return true;
     };
 
-    const edit = canEditProject && project;
-    // On another device folders join a Space through the rows it already has.
-    // The first folder of a Space goes into its shared list, which only an administrator of the organization changes.
-    const memberOnly = Boolean(setup && !project && isMemberOnly(root, setup));
-    const canAdd =
-        Boolean(edit) || (!project && canEditProject && setup?.status === 'ready' && !setup.unpaired && !memberOnly);
+    // Only an administrator of the organization changes the shared list of a Space.
+    const memberOnly = Boolean(setup && !edit && isMemberOnly(root, setup));
+    const canAdd = Boolean(edit) || (setup?.status === 'ready' && !setup.unpaired && !memberOnly);
     const pickerOf = ({ view, row }: (typeof entries)[number]) => {
         if (row && setup)
             return folderPicker(setup, path => {
@@ -584,6 +603,18 @@ const FolderEditorSession = observer(function FolderEditorSession({
         </PlaceTransportProvider>
     );
 });
+
+function deviceWithSpace<T extends { daemonId: string }>(
+    root: RootStore,
+    projectId: ProjectId,
+    machines: readonly T[]
+): T | undefined {
+    const active = root.resolveDaemonId({ projectId });
+    const having = new Set(root.projectBindings(projectId).map(binding => binding.daemonId));
+    return (
+        machines.find(({ daemonId }) => daemonId === active) ?? machines.find(({ daemonId }) => having.has(daemonId))
+    );
+}
 
 /** Whether the user belongs to the organization of the Space without administering it. An unknown role counts as an administrator: the server has the last word. */
 export function isMemberOnly(root: RootStore, { backendId, spaceId }: BackendScope): boolean {

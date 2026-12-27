@@ -1173,7 +1173,7 @@ export interface GitErrorDetails {
         | 'git_not_installed'
         | 'ssh_host_key_failed'
         | 'git_auth_failed';
-    /** Safe canonical host/owner/name when a remote operation fails on a GitHub repository. */
+    /** Safe canonical host/owner/name of the repository a remote operation failed on, whichever host it is on. */
     repository?: GitHubRepo;
     branch?: string;
     oid?: string;
