@@ -734,7 +734,7 @@ describe('discarding several files from the commit checklist', () => {
         await press(menuItem('discard-all')!);
         await settleDialog();
 
-        const names = [...(dialog()?.querySelectorAll('[data-discard-files] li') ?? [])].map(item => item.textContent);
+        const names = [...(dialog()?.querySelectorAll('[data-file-list] li') ?? [])].map(item => item.textContent);
         expect(names).toHaveLength(11);
         expect(names.slice(0, 2)).toEqual(['docs/page-00.md', 'docs/page-01.md']);
         expect(names.at(-1)).toBe('and 3 more');
@@ -891,8 +891,8 @@ describe('the confirmation', () => {
         expect(dialogText()).toContain('Delete notes.md?');
         expect(dialogText()).toContain('The file is not in git and will be deleted');
         // The file is in the card of the confirmation, as several files are.
-        expect(dialog()?.querySelectorAll('[data-discard-files] li')).toHaveLength(1);
-        expect(dialog()?.querySelector('[data-discard-files] [title="notes.md"]')).not.toBeNull();
+        expect(dialog()?.querySelectorAll('[data-file-list] li')).toHaveLength(1);
+        expect(dialog()?.querySelector('[data-file-list] [title="notes.md"]')).not.toBeNull();
         expect(dialogButton('Discard changes')).toBeDefined();
     });
 
