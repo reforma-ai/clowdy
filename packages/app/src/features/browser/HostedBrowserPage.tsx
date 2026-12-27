@@ -1,20 +1,20 @@
-import { Button } from '@clowdy/components/Button';
 import { Input } from '@clowdy/components/Input';
-import { PanelEmptyState, PanelLoadingState } from '@clowdy/components/Panel';
+import { PanelEmptyState, PanelHeader, PanelLoadingState } from '@clowdy/components/Panel';
 import { AddTab, Tab, TabStrip } from '@clowdy/components/TabStrip';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Refresh } from '@clowdy/icons/14';
-import { HOSTED_BROWSER_NOT_INSTALLED } from '@clowdy/protocol';
+import { HOSTED_BROWSER_AUTO_SIZE, HOSTED_BROWSER_NOT_INSTALLED, hostedBrowserViewportSchema } from '@clowdy/protocol';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { browserAddress } from '../../bridge/browser';
-import { TransportError } from '../../daemon/transport';
+import { isUnknownRequest, TransportError } from '../../daemon/transport';
 import { useWorkspaceBinding } from '../../stores/WorkspaceBinding';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import { BrowserFavicon } from './BrowserFavicon';
+import { BrowserNavigationButtons } from './BrowserNavigationButtons';
 import { BrowserServersCard } from './BrowserServers';
 import styles from './BrowserTab.module.css';
+import { ViewportButton } from './BrowserViewport';
 import { canSetUpHostedBrowser, HostedBrowserSetup } from './HostedBrowserSetup';
 import { onHostedBrowserLink } from './hostedBrowserLinks';
 
@@ -26,6 +26,7 @@ type Frame = NonNullable<HostedBrowserReply['frame']>;
 type PreviewRequest = NonNullable<Transport['hostedBrowser']>;
 type PageAction = Exclude<HostedBrowserRequest['action'], 'close'>;
 type Action = { [K in PageAction]: Omit<Extract<HostedBrowserRequest, { action: K }>, 'sessionId'> }[PageAction];
+type PageChange = Exclude<Action, { action: 'click' | 'scroll' | 'frame' }>;
 
 const FRAME_INTERVAL_MS = 350;
 
@@ -38,11 +39,16 @@ function boundedScroll(delta: number): number {
     return Math.max(-1000, Math.min(1000, delta));
 }
 
+function changesPage(action: Action): action is PageChange {
+    return action.action !== 'frame' && action.action !== 'click' && action.action !== 'scroll';
+}
+
 /** A single viewer sends one request at a time, with one slot for input while a frame is on its way. */
 function createViewer(
     request: (action: HostedBrowserRequest, signal?: AbortSignal) => Promise<HostedBrowserReply>,
     showFrame: (frame: Frame) => void,
-    showError: (error: unknown) => void
+    showError: (error: unknown) => void,
+    controlsUnavailable: () => void
 ) {
     const sessionId = crypto.randomUUID();
     const controller = new AbortController();
@@ -59,12 +65,17 @@ function createViewer(
         try {
             const { frame } = await request({ ...action, sessionId }, controller.signal);
             viewing = true;
-            if (frame && !controller.signal.aborted && queued?.action !== 'open') showFrame(frame);
+            if (frame && !controller.signal.aborted && !(queued && changesPage(queued))) showFrame(frame);
         } catch (error) {
-            viewing = false;
-            if (!controller.signal.aborted && queued?.action !== 'open') {
-                queued = undefined;
-                showError(error);
+            // An older relay can refuse a toolbar command even when the device sends the new frame metadata.
+            if (action.action !== 'open' && changesPage(action) && isUnknownRequest(error)) {
+                if (!controller.signal.aborted) controlsUnavailable();
+            } else {
+                viewing = false;
+                if (!controller.signal.aborted && queued?.action !== 'open') {
+                    queued = undefined;
+                    showError(error);
+                }
             }
         } finally {
             busy = false;
@@ -80,7 +91,7 @@ function createViewer(
     return {
         send(action: Action) {
             if (!busy) void run(action);
-            else if (!queued || action.action === 'open' || (queued.action === 'scroll' && action.action === 'click')) {
+            else if (!queued || changesPage(action) || (queued.action === 'scroll' && action.action === 'click')) {
                 queued = action;
             } else if (queued.action === 'scroll' && action.action === 'scroll') {
                 queued = { ...action, deltaY: boundedScroll(queued.deltaY + action.deltaY) };
@@ -95,6 +106,8 @@ function createViewer(
 }
 
 function positionInFrame(image: HTMLImageElement, x: number, y: number) {
+    // The remote viewport may have changed before the client decodes the replacement frame.
+    if (image.currentSrc !== image.src) return;
     const bounds = image.getBoundingClientRect();
     if (!bounds.width || !bounds.height || x < bounds.left || y < bounds.top || x > bounds.right || y > bounds.bottom)
         return;
@@ -136,10 +149,12 @@ function HostedBrowserViewer({
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [browserMissing, setBrowserMissing] = useState(false);
+    const [toolbarUnavailable, setToolbarUnavailable] = useState(false);
     /** The page was opened again without the user asking, which happens once for each address they open. */
     const [reopened, setReopened] = useState(false);
     const address = draft ?? frame?.url ?? requested;
     const pageUrl = frame?.url ?? requested;
+    const controls = toolbarUnavailable ? undefined : frame?.controls;
     const tabLabel = URL.parse(pageUrl)?.host || pageUrl;
     const binding = useWorkspaceBinding();
     const uiProjectId = binding?.uiProjectId;
@@ -170,6 +185,21 @@ function HostedBrowserViewer({
         [load]
     );
 
+    const changePage = (action: PageChange) => {
+        if (
+            action.action === 'viewport' &&
+            action.viewport &&
+            !hostedBrowserViewportSchema.safeParse(action.viewport).success
+        ) {
+            toast.error({ message: m.desktop_connections_the_screenshot_is_too_large_try_a_smaller_viewport() });
+            return;
+        }
+        setLoading(true);
+        setRequested(pageUrl);
+        if (action.action !== 'viewport') setDraft(null);
+        viewer.current?.send(action);
+    };
+
     useEffect(() => {
         if (!request) return;
         const current = createViewer(
@@ -185,6 +215,11 @@ function HostedBrowserViewer({
                 setError(
                     error instanceof TransportError ? error.message : m.desktop_connections_couldn_t_load_this_page()
                 );
+            },
+            () => {
+                setLoading(false);
+                setToolbarUnavailable(true);
+                toast.error({ message: m.desktop_hosted_browser_update_required() });
             }
         );
         viewer.current = current;
@@ -232,17 +267,15 @@ function HostedBrowserViewer({
                 )}
             </TabStrip>
             <div className={styles.toolbar}>
-                <Button
-                    variant="filling"
-                    color="secondary"
-                    size="sm"
-                    iconOnly
-                    aria-label="Reload"
-                    isDisabled={!request || !requested || loading}
-                    onPress={() => open(frame?.url ?? requested)}
-                >
-                    <Refresh />
-                </Button>
+                <BrowserNavigationButtons
+                    back={!loading && controls?.canGoBack ? () => changePage({ action: 'back' }) : undefined}
+                    forward={!loading && controls?.canGoForward ? () => changePage({ action: 'forward' }) : undefined}
+                    reload={
+                        request && requested && !loading
+                            ? () => (controls ? changePage({ action: 'reload' }) : open(pageUrl))
+                            : undefined
+                    }
+                />
                 <div className={styles.addressContainer}>
                     <Input
                         type="text"
@@ -257,6 +290,14 @@ function HostedBrowserViewer({
                         onSubmit={() => open(address)}
                     />
                 </div>
+                <PanelHeader.Actions>
+                    <ViewportButton
+                        hasPage={!!controls && !loading}
+                        viewport={frame?.controls?.viewport ?? undefined}
+                        area={HOSTED_BROWSER_AUTO_SIZE}
+                        send={({ viewport }) => changePage({ action: 'viewport', viewport })}
+                    />
+                </PanelHeader.Actions>
             </div>
             <div className={`${styles.page} ${styles.hostedPage}`}>
                 {request &&
@@ -282,7 +323,7 @@ function HostedBrowserViewer({
                         {error ?? m.desktop_connections_couldn_t_open_a_browser_tab()}
                     </div>
                 )}
-                {loading && <PanelLoadingState />}
+                {loading && !frame && <PanelLoadingState />}
                 {frame && (
                     <div className={styles.hostedViewport}>
                         <img
@@ -291,11 +332,12 @@ function HostedBrowserViewer({
                             alt={m.desktop_connections_browser_preview()}
                             draggable={false}
                             onClick={event => {
-                                if (event.button !== 0) return;
+                                if (loading || event.button !== 0) return;
                                 const point = positionInFrame(event.currentTarget, event.clientX, event.clientY);
                                 if (point) viewer.current?.send({ action: 'click', ...point });
                             }}
                             onWheel={event => {
+                                if (loading) return;
                                 const point = positionInFrame(event.currentTarget, event.clientX, event.clientY);
                                 const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 600 : 1;
                                 const deltaY = boundedScroll(event.deltaY * scale);

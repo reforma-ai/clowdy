@@ -180,7 +180,7 @@ On a Linux device, Clowdy looks for Chrome or Chromium when it opens a page. If 
 
 The executable must be able to start with its Chromium sandbox enabled under the account that runs the daemon. Containers need a policy that permits the browser's sandbox. Set `CLOWDY_HOSTED_BROWSER` in `~/.config/clowdy/server.env` to specify an absolute executable path. Restart the daemon to apply that override. A remote connection needs a daemon and Cloud relay that support the preview and setup workspace operations.
 
-As the machine owner, open **Browser** on a worktree served by that device and enter a URL. The hosted tab opens `localhost` on the Linux device. It supports navigation, clicks and scrolling in a temporary profile, which is discarded when the viewer closes. Text entry inside the page, saved tabs and agent actions are outside this preview.
+As the machine owner, open **Browser** on a worktree served by that device and enter a URL. The hosted tab opens `localhost` on the Linux device. Back and Forward use Chromium's history and Reload refreshes the current page. The device-size picker applies emulation on the device. Auto uses the preview's 800 × 600 viewport. The temporary profile is discarded when the viewer closes. Text entry inside the page, saved tabs and agent actions are outside this preview.
 
 ## Agents on the server
 

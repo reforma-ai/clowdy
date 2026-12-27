@@ -4728,5 +4728,6 @@
     "desktop_space_folder_hidden_notice": "Папка «{name}» скрыта на {device}. Вернуть её можно через кнопку скрытых папок внизу.",
     "desktop_space_all_folders_hidden": "Все папки скрыты",
     "desktop_space_open_archived_chats": "Открыть архив чатов",
-    "desktop_daemon_update_device_required": "Обнови Clowdy на этом устройстве, чтобы использовать эту функцию"
+    "desktop_daemon_update_device_required": "Обнови Clowdy на этом устройстве, чтобы использовать эту функцию",
+    "desktop_hosted_browser_update_required": "Обнови Clowdy на сервере и устройстве, чтобы использовать эти кнопки браузера"
 }

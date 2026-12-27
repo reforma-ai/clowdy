@@ -4583,5 +4583,6 @@
     "desktop_space_folder_hidden_notice": "{name} is hidden on {device}. You can show it again from Hidden folders below.",
     "desktop_space_all_folders_hidden": "All folders are hidden",
     "desktop_space_open_archived_chats": "Open archived chats",
-    "desktop_daemon_update_device_required": "Update Clowdy on this device to use this feature"
+    "desktop_daemon_update_device_required": "Update Clowdy on this device to use this feature",
+    "desktop_hosted_browser_update_required": "Update the Clowdy server and device to use these browser controls"
 }
