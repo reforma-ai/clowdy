@@ -158,7 +158,8 @@ export function checkGitWrite(
     if (run.code === 0) return;
 
     // A filename in an overwrite error may contain words that look like a signing failure.
-    const overwrite = action === 'merge' ? mergeOverwriteFailure(run.stderr) : undefined;
+    // Pull and update also run `git merge`, so parse overwrite paths regardless of the caller's action label.
+    const overwrite = mergeOverwriteFailure(run.stderr);
     if (overwrite)
         throw conflict(overwrite.message, { hint, overwrittenFiles: overwrite.files } satisfies GitErrorDetails);
 
