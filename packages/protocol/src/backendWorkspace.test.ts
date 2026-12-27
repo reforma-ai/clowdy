@@ -1197,6 +1197,10 @@ describe('supportsWorkspace', () => {
         expect(supportsWorkspace(health)).toBe(true);
     });
 
+    test('still works with a device of revision 1', () => {
+        expect(supportsWorkspace({ ok: true, workspace: { operations: coreOps, revision: 1 } })).toBe(true);
+    });
+
     test('checks extra required operations against advertised workspace capabilities', () => {
         const health = {
             ok: true,

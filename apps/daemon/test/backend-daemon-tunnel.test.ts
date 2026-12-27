@@ -749,6 +749,25 @@ test('BackendDaemonTunnel errors response stream on mid-stream worker error inst
             () => {}
         );
         expect([health.status, await health.json()]).toEqual([409, { error: 'incompatible' }]);
+        // A worker from before contract revision 2 is not sent a command it would drop.
+        peer.data.operations = ['snapshot', 'workspace-command'];
+        const refused = await tunnel.request(
+            f.client.token,
+            f.machine.id,
+            new Request('http://127.0.0.1/v1/commands', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ type: 'settings.setWorktreeStart', requestId: 'req_1', value: 'base' }),
+            }),
+            'commands',
+            '',
+            () => {}
+        );
+        expect([refused.status, await refused.json()]).toMatchObject([
+            501,
+            { requestId: 'req_1', error: { details: { reason: 'unsupported' } } },
+        ]);
+        peer.data.operations = ['snapshot'];
         const reqPromise = tunnel.request(
             f.client.token,
             f.machine.id,

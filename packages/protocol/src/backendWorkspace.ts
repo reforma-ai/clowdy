@@ -94,12 +94,14 @@ const pairs$ = z.array(z.strictObject({ from: named$, to: named$ })).max(MAX_BAC
 const jsonRecord$ = z.record(z.string(), z.unknown());
 
 export type WorkspaceCommandPolicy =
-    | { readonly access: 'owner' }
-    | { readonly access: 'member' }
+    | { readonly access: 'owner' | 'member'; readonly since?: number }
     | { readonly access: 'local-only'; readonly reason: string };
 
 const OWNER_COMMAND = { access: 'owner' } as const;
 const MEMBER_COMMAND = { access: 'member' } as const;
+/** Admitted since contract revision 2: the worker of an older device does not know them. */
+const OWNER_COMMAND_2 = { access: 'owner', since: 2 } as const;
+const MEMBER_COMMAND_2 = { access: 'member', since: 2 } as const;
 const localOnlyCommand = (reason: string) => ({ access: 'local-only', reason }) as const;
 
 const RETIRED_TASKS_REASON = 'Tasks are managed by the collaboration backend';
@@ -112,7 +114,7 @@ export const BACKEND_WORKSPACE_COMMAND_POLICY = {
     // Projects
     'project.add': OWNER_COMMAND,
     'project.update': OWNER_COMMAND,
-    'project.updateFolder': OWNER_COMMAND,
+    'project.updateFolder': OWNER_COMMAND_2,
     'project.delete': localOnlyCommand('Deleting a Space stays on this device; copies on other devices remain local'),
     'project.reorder': OWNER_COMMAND,
 
@@ -124,14 +126,14 @@ export const BACKEND_WORKSPACE_COMMAND_POLICY = {
 
     // Chats
     'chat.create': MEMBER_COMMAND,
-    'chat.promote': MEMBER_COMMAND,
+    'chat.promote': MEMBER_COMMAND_2,
     'chat.move': MEMBER_COMMAND,
     'chat.moveToNewWorktree': MEMBER_COMMAND,
     'chat.rename': MEMBER_COMMAND,
     'chat.setMode': MEMBER_COMMAND,
     'chat.setAutopilot': MEMBER_COMMAND,
     'chat.setModel': MEMBER_COMMAND,
-    'chat.compact': MEMBER_COMMAND,
+    'chat.compact': MEMBER_COMMAND_2,
     'chat.setArchived': MEMBER_COMMAND,
     'chat.delete': MEMBER_COMMAND,
     'chat.send': MEMBER_COMMAND,
@@ -187,13 +189,13 @@ export const BACKEND_WORKSPACE_COMMAND_POLICY = {
     'agents.setChatTitleProvider': OWNER_COMMAND,
 
     // Settings
-    'settings.setDelegation': OWNER_COMMAND,
-    'settings.setWorkflowConcurrency': OWNER_COMMAND,
-    'settings.setThreadLimit': OWNER_COMMAND,
-    'settings.setBranchPrefix': OWNER_COMMAND,
-    'settings.setMemory': OWNER_COMMAND,
-    'settings.setWorktreeStart': OWNER_COMMAND,
-    'settings.setAutopilotProfiles': OWNER_COMMAND,
+    'settings.setDelegation': OWNER_COMMAND_2,
+    'settings.setWorkflowConcurrency': OWNER_COMMAND_2,
+    'settings.setThreadLimit': OWNER_COMMAND_2,
+    'settings.setBranchPrefix': OWNER_COMMAND_2,
+    'settings.setMemory': OWNER_COMMAND_2,
+    'settings.setWorktreeStart': OWNER_COMMAND_2,
+    'settings.setAutopilotProfiles': OWNER_COMMAND_2,
 
     // Skills
     'skills.setEnabled': OWNER_COMMAND,
@@ -209,6 +211,19 @@ export const BACKEND_WORKSPACE_COMMAND_TYPES = (
 )
     .filter(([, policy]) => policy.access !== 'local-only')
     .map(([type]) => type) as readonly CommandType[];
+
+/** The contract revision (`WORKSPACE_CONTRACT_REVISION`) a device needs to take this command. */
+export function workspaceCommandRevision(command: {
+    type?: unknown;
+    backend?: unknown;
+    removeWorkspace?: unknown;
+}): number {
+    if (command.type === 'project.add' && command.backend !== undefined) return 2;
+    if (command.type === 'chat.delete' && command.removeWorkspace) return 2;
+    if (typeof command.type !== 'string' || !Object.hasOwn(BACKEND_WORKSPACE_COMMAND_POLICY, command.type)) return 0;
+    const policy: WorkspaceCommandPolicy = BACKEND_WORKSPACE_COMMAND_POLICY[command.type as CommandType];
+    return policy.access === 'local-only' ? 0 : (policy.since ?? 0);
+}
 
 const workspaceCommandSchema = commandSchema.refine(command => {
     const policy = BACKEND_WORKSPACE_COMMAND_POLICY[command.type];

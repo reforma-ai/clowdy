@@ -6,6 +6,7 @@ import {
     isBackendWorkspaceLiveOperation,
     validateBackendWorkspaceJsonBody,
     WORKSPACE_INCOMPATIBLE_ERROR,
+    workspaceCommandRevision,
 } from '@clowdy/protocol';
 
 import { BackendError } from '../errors';
@@ -221,6 +222,26 @@ export class TunnelRequestProxy {
                             requestId?: string;
                             backend?: { backendId: string; spaceId: string };
                         };
+                        // The worker of an older device would drop it without saying why.
+                        if ((peer.data.workspaceRevision ?? 0) < workspaceCommandRevision(parsedCommand)) {
+                            const p = this.finish(requestId);
+                            if (p) {
+                                p.download.end();
+                                p.resolve(
+                                    Response.json(
+                                        daemonFailureEnvelope(
+                                            'unavailable',
+                                            'This daemon request body is not supported',
+                                            undefined,
+                                            { reason: 'unsupported' },
+                                            parsedCommand.requestId ?? ''
+                                        ),
+                                        { status: 501 }
+                                    )
+                                );
+                            }
+                            return;
+                        }
                         if (parsedCommand.type === 'project.add' && parsedCommand.backend) {
                             linkedProjectAdd = {
                                 requestId: parsedCommand.requestId ?? '',
