@@ -49,10 +49,10 @@ import {
     type SharedSpacesResult,
     sharedConnectionGone,
 } from '../features/backends/sharedSpaceDirectory';
+import { followSpaceNames } from '../features/backends/spaceNames';
 import { goneFolderIds, portableGitUrl, syncLocalSpaceFolders } from '../features/backends/spaceSync';
 import { BackendTaskSource, isTaskCommand } from '../features/backends/taskSource';
 import { gitAutoSyncOf } from '../features/changes/gitAutoSync';
-import { followSpaceNames } from '../features/backends/spaceNames';
 import { keepEqual } from '../features/changes/keepEqual';
 import { currentPullRequestAttribution } from '../features/changes/sourceControlPreferences';
 import { branchPrefix } from '../features/chats/branchPrefix';

@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { TransportError } from '../../daemon/transport';
 import { RootStore, RootStoreProvider, type SettingsPage } from '../../stores';
@@ -32,7 +33,7 @@ beforeEach(async () => {
     const started = backends.start(
         mockBackends([CLOUD_IN], {
             'GET /v1/machines': () => ok([machine({ id: 'm_server', name: 'Server', workspace: { access: 'owner' } })]),
-            'GET /v1/spaces': ok([]),
+            'GET /v1/spaces': ok([{ id: 'space_site', teamId: 'team', name: 'Website' }]),
             'GET /v1/teams': ok([]),
         }),
         mac
@@ -87,6 +88,19 @@ async function choose(name: string, option: string) {
         [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.textContent === option)!
     );
 }
+
+it('names the device that has the folders of a Space this computer has not', async () => {
+    const getRootSnapshot = server.getRootSnapshot.bind(server);
+    server.getRootSnapshot = async () => ({
+        ...(await getRootSnapshot()),
+        spaceLinks: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_cloud', spaceId: 'space_site' }],
+    });
+    await root.refreshSharedSpaces(true);
+    await open('projects');
+    expect(container.textContent).toContain('Folders not set up on this computer');
+    await act(async () => void (await root.openEnrolledDaemon({ connectionId: 'cloud', machineId: 'm_server' })));
+    await vi.waitFor(() => expect(container.textContent).toContain('Folders on Server'));
+});
 
 describe('the settings of a device', () => {
     it('keeps the sleep mode and the database of the chosen device on its own page', async () => {

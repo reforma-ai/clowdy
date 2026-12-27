@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
+import * as m from '@clowdy/i18n/messages';
 import { NO_PROJECT_ICON } from '@clowdy/protocol';
 import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
@@ -566,7 +567,7 @@ describe('ProjectsPage project', () => {
     });
 
     /** Settings on the page of a cloud Space that has a folder here, with the read of the account that the page makes left to the test. */
-    async function openCloudSpace({ isKnown }: { isKnown: boolean }) {
+    async function openCloudSpace({ isKnown, role = 'admin' }: { isKnown: boolean; role?: 'admin' | 'member' }) {
         const worker = {
             memberships: [
                 { backendId: 'backend_team', url: 'https://backend.example:8443', machineId: 'm_mac', pinnedCa: false },
@@ -578,7 +579,8 @@ describe('ProjectsPage project', () => {
         });
         const bridge = fixtureBackends();
         const request = bridge.request.bind(bridge);
-        const team = { id: 'team_design', name: 'Design team', role: 'admin' };
+        const team = { id: 'team_design', name: 'Design team', role };
+        const updates: unknown[] = [];
         bridge.request = (async call =>
             call.path === '/v1/teams' ? { ok: true, status: 200, body: [team] } : request(call)) as typeof request;
         const backends = new Backends();
@@ -600,7 +602,11 @@ describe('ProjectsPage project', () => {
                 },
                 onSignedOut: vi.fn(),
                 onAccountChange: vi.fn(),
-                request: (() => account.promise) as unknown as WebAuthBridge['request'],
+                request: (async (path: string, body?: unknown) => {
+                    if (path !== 'spaces/update') return account.promise;
+                    updates.push(body);
+                    return {};
+                }) as unknown as WebAuthBridge['request'],
             },
         });
         await store.load();
@@ -627,7 +633,7 @@ describe('ProjectsPage project', () => {
                 })
             );
 
-        return { answer, stop: started.stop };
+        return { answer, updates, stop: started.stop };
     }
 
     it('draws the whole page of a cloud Space at once when the window knows the account', async () => {
@@ -643,6 +649,27 @@ describe('ProjectsPage project', () => {
         await answer();
 
         expect(container.textContent).toBe(text);
+        stop();
+    });
+
+    it('renames a Space of the account in the account, also where its folders are', async () => {
+        const { answer, updates, stop } = await openCloudSpace({ isKnown: true });
+        await answer();
+        const input = labelled<HTMLInputElement>(container, 'input', 'Name')!;
+        type(input, 'Shop');
+        await act(async () => input.blur());
+        await flush();
+
+        expect(updates).toEqual([{ teamId: 'team_design', spaceId: 'space_site', name: 'Shop' }]);
+        stop();
+    });
+
+    it('shows a member of the organization the name of a Space without a field to change it', async () => {
+        const { answer, stop } = await openCloudSpace({ isKnown: true, role: 'member' });
+        await answer();
+
+        expect(labelled(container, 'input', 'Name')).toBeNull();
+        expect(container.textContent).toContain(m.desktop_settings_copy_name());
         stop();
     });
 
