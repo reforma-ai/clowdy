@@ -313,7 +313,9 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             return runTerminalOperation(terminals, project, command, signal, onStart);
         };
         const hostedBrowserSetup = new HostedBrowserSetupService({ operationRunner });
-        const hostedBrowser = new HostedBrowser(signal => hostedBrowserSetup.executable(signal));
+        const hostedBrowser = new HostedBrowser(signal => hostedBrowserSetup.executable(signal), {
+            useSystemUser: process.env.CLOWDY_HOSTED_BROWSER === undefined,
+        });
         const models =
             options.models ??
             new ModelCatalog({
