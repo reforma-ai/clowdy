@@ -30,7 +30,7 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
     'daemon/usePlaceTransport.ts': [1, 'Outside a place, the default device.'],
     'features/agents/AgentList.tsx': [
         8,
-        'Rows say which device they are on, except this computer. A draft with no chosen device starts here.',
+        'This computer keeps its unlabelled sidebar group and stays visible while other devices are paused.',
     ],
     'features/agents/DraftChat.tsx': [1, 'The device select is hidden when this computer is the only choice.'],
     'features/agents/DraftMachineSelect.tsx': [

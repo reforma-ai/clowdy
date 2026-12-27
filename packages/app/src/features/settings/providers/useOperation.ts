@@ -28,7 +28,7 @@ interface Operation {
 export function useOperation(subject: Subject & { maintenance?: AgentMaintenance }, source?: WatchSource) {
     const root = useRootStore();
     const transport = useTargetTransport();
-    const scope = transport ?? root;
+    const scope = transport;
     const [showUpdate, setShowUpdate] = useState(false);
     const [operation, setOperation] = useState<Operation>();
     const operationId = useRef(0);
