@@ -1,0 +1,272 @@
+import { folderNames, mainFolder } from '@clowdy/protocol';
+
+import { parseEnrolledDaemonId } from '../../bridge/daemons';
+import { deviceOrder } from '../backends/deviceOrder';
+import { isRunActive } from '../chats/chatRun';
+import {
+    agentsWorkingInside,
+    asksThePerson,
+    chatDotTone,
+    groupFolderOf,
+    isActiveThread,
+    nativeAgentsByRoot,
+    orchestratorOf,
+    type ThreadsActivity,
+    visibleChats,
+} from './agentTree';
+
+import type { Chat, FolderId, ProjectFolder, Run } from '@clowdy/protocol';
+import type { StatusTone } from '../../shared';
+import type { ProjectState, ProjectUi, RootStore } from '../../stores';
+import type { DaemonMachineChoice, DaemonProjectBinding } from '../../stores/RootStore';
+
+const NO_RUNS: readonly Run[] = [];
+const TONE_PRIORITY: readonly StatusTone[] = ['accent', 'danger', 'success', 'warning', 'neutral'];
+
+export interface HiddenFolderChat {
+    chat: Chat;
+    run: Run | undefined;
+    threads: ThreadsActivity | undefined;
+    agentsInside: number;
+    unread: boolean;
+    tone: StatusTone | undefined;
+    isLive: boolean;
+}
+
+export interface HiddenFolderItem {
+    folder: ProjectFolder;
+    name: string;
+    keys: string[];
+    chats: HiddenFolderChat[];
+}
+
+export interface HiddenDeviceSection {
+    daemonId: string;
+    machineName: string;
+    isLocal: boolean;
+    platform: string | undefined;
+    binding: DaemonProjectBinding & { state: ProjectState };
+    folders: HiddenFolderItem[];
+}
+
+/** Keys identifying a folder on a device: its local `FolderId` and any matching backend `BackendFolder.id`. */
+export function folderHiddenKeys(
+    spaceProject: ProjectState | undefined,
+    folders: readonly ProjectFolder[],
+    folderId: FolderId
+): string[] {
+    const keys: string[] = [folderId];
+    const sourceFolders = spaceProject?.source?.folders;
+    if (sourceFolders && sourceFolders.size > 0) {
+        const index = folders.findIndex(folder => folder.id === folderId);
+        if (index >= 0) {
+            const name = folderNames(folders)[index];
+            const matches = name ? [...sourceFolders.values()].filter(candidate => candidate.name === name) : [];
+            if (matches.length === 1) keys.push(matches[0]!.id);
+        }
+    }
+    return keys;
+}
+
+/** Sorts device bindings: local first, then by `deviceOrder`, then machine choice order, then name. */
+export function sortBindingsByDevice<
+    T extends { daemonId: string; machineId?: string; backendId?: string; isLocal: boolean; name?: string },
+>(
+    root: Pick<RootStore, 'daemonLabel' | 'deviceOrderKeys'>,
+    bindings: readonly T[],
+    machineChoices?: readonly DaemonMachineChoice[]
+): T[] {
+    const choiceRank = new Map((machineChoices ?? []).map((choice, index) => [choice.daemonId, index]));
+    const orderKeysOf = (item: { daemonId: string; machineId?: string; backendId?: string }) =>
+        typeof root.deviceOrderKeys === 'function'
+            ? root.deviceOrderKeys(item)
+            : (item.machineId ?? parseEnrolledDaemonId(item.daemonId)?.machineId ?? item.daemonId);
+
+    return [...bindings].sort((a, b) => {
+        if (a.isLocal !== b.isLocal) return a.isLocal ? -1 : 1;
+        const oa = deviceOrder.rankOf(orderKeysOf(a));
+        const ob = deviceOrder.rankOf(orderKeysOf(b));
+        if (oa !== undefined && ob !== undefined && oa !== ob) return oa - ob;
+        if (oa !== undefined && ob === undefined) return -1;
+        if (oa === undefined && ob !== undefined) return 1;
+        const ra = choiceRank.get(a.daemonId);
+        const rb = choiceRank.get(b.daemonId);
+        if (ra !== undefined && rb !== undefined && ra !== rb) return ra - rb;
+        if (ra !== undefined && rb === undefined) return -1;
+        if (ra === undefined && rb !== undefined) return 1;
+        const nameA = a.name ?? (typeof root.daemonLabel === 'function' ? root.daemonLabel(a.daemonId) : a.daemonId);
+        const nameB = b.name ?? (typeof root.daemonLabel === 'function' ? root.daemonLabel(b.daemonId) : b.daemonId);
+        return nameA.localeCompare(nameB) || a.daemonId.localeCompare(b.daemonId);
+    });
+}
+
+export type LoadedProjectBinding = DaemonProjectBinding & { state: ProjectState };
+
+/** Filters loaded non-backend bindings (excluding removed devices) and sorts them by device order. */
+export function loadedProjectBindings(
+    root: Pick<RootStore, 'daemonLabel' | 'deviceOrderKeys' | 'isRemovedDevice'>,
+    bindings: readonly DaemonProjectBinding[],
+    machineChoices?: readonly DaemonMachineChoice[]
+): LoadedProjectBinding[] {
+    const rawBindings = bindings.filter((binding): binding is LoadedProjectBinding =>
+        Boolean(
+            binding.state &&
+                !binding.state.backendOnly &&
+                (binding.isLocal || binding.state.status === 'ready') &&
+                !root.isRemovedDevice?.(binding.daemonId)
+        )
+    );
+    return sortBindingsByDevice(root, rawBindings, machineChoices);
+}
+
+/** Computes a chat's active run, thread rollup, unread completion state, and status dot tone. */
+export function chatActivityOf({
+    chat,
+    state,
+    agentsOf,
+    ui,
+    chatCompletions,
+}: {
+    chat: Chat;
+    state: ProjectState;
+    agentsOf: (target: Chat) => readonly Run[];
+    ui: ProjectUi;
+    chatCompletions: Parameters<ProjectUi['hasUnreadChatCompletion']>[2];
+}): HiddenFolderChat {
+    const run = orchestratorOf(chat, state.runs);
+    const below = state.threadsBelow(chat.id);
+    const agentsInside = agentsWorkingInside(chat, below, state.runs, agentsOf);
+    const threads: ThreadsActivity | undefined = below.some(
+        thread => thread.archivedAt === undefined && asksThePerson(thread, state.runs)
+    )
+        ? 'asking'
+        : agentsInside > 0 ||
+            chat.workPending === true ||
+            below.some(thread => thread.archivedAt === undefined && thread.workPending === true)
+          ? 'working'
+          : undefined;
+    const unread = ui.hasUnreadChatCompletion(chat, run, chatCompletions);
+    const tone = chatDotTone(run, threads, false, unread);
+    const isLive =
+        run?.status === 'running' ||
+        below.some(
+            thread => thread.archivedAt === undefined && orchestratorOf(thread, state.runs)?.status === 'running'
+        ) ||
+        agentsOf(chat).some(
+            agent => agent.archivedAt === undefined && isRunActive(agent) && agent.status === 'running'
+        );
+    return { chat, run, threads, agentsInside, unread, tone, isLive };
+}
+
+function higherTone(current: StatusTone | undefined, candidate: StatusTone | undefined): StatusTone | undefined {
+    if (!candidate) return current;
+    if (!current) return candidate;
+    return TONE_PRIORITY.indexOf(candidate) < TONE_PRIORITY.indexOf(current) ? candidate : current;
+}
+
+/** Collects hidden folders grouped by device along with their chats and rolled-up activity dot tone. */
+export function collectHiddenFolders({
+    root,
+    spaceProject,
+    ui,
+    bindings,
+    machineChoices,
+}: {
+    root: RootStore;
+    spaceProject: ProjectState;
+    ui: ProjectUi;
+    bindings?: readonly DaemonProjectBinding[];
+    machineChoices?: readonly DaemonMachineChoice[];
+}): {
+    sections: HiddenDeviceSection[];
+    activityTone: StatusTone | undefined;
+    activityLive: boolean;
+    totalFolders: number;
+} {
+    if (spaceProject.project.personal || typeof root.isFolderHidden !== 'function') {
+        return { sections: [], activityTone: undefined, activityLive: false, totalFolders: 0 };
+    }
+
+    const primaryId = root.daemons?.primaryId ?? 'local';
+    const fallbackBinding: DaemonProjectBinding = {
+        daemonId: primaryId,
+        isLocal: !root.cloudOnly && root.transport?.isLocal !== false,
+        status: 'connected',
+        transport: root.transport,
+        project: spaceProject.project,
+        state: spaceProject,
+    };
+    const loadedBindings = loadedProjectBindings(
+        root,
+        bindings && bindings.length > 0 ? bindings : [fallbackBinding],
+        machineChoices
+    );
+
+    const sections: HiddenDeviceSection[] = [];
+    let activityTone: StatusTone | undefined;
+    let activityLive = false;
+    let totalFolders = 0;
+
+    for (const binding of loadedBindings) {
+        const bState = binding.state;
+        const bFolders = bState.project.folders;
+        const names = folderNames(bFolders);
+        const hiddenEntries: { folder: ProjectFolder; name: string; keys: string[]; chats: HiddenFolderChat[] }[] = [];
+        const hiddenById = new Map<FolderId, HiddenFolderItem>();
+
+        bFolders.forEach((folder, index) => {
+            const keys = folderHiddenKeys(spaceProject, bFolders, folder.id);
+            if (!root.isFolderHidden(spaceProject.id, binding.daemonId, keys)) return;
+            const item: HiddenFolderItem = {
+                folder,
+                name: names[index] ?? folder.path,
+                keys,
+                chats: [],
+            };
+            hiddenEntries.push(item);
+            hiddenById.set(folder.id, item);
+        });
+
+        if (hiddenEntries.length === 0) continue;
+
+        const bChats = visibleChats([...bState.chats.values()], ui.chatOrder);
+        const agentsByRoot = nativeAgentsByRoot(bState.runs.values());
+        const agentsOf = (target: Chat): readonly Run[] =>
+            (target.orchestratorRunId !== undefined && agentsByRoot.get(target.orchestratorRunId)) || NO_RUNS;
+        const chatCompletions =
+            typeof root.activity?.chatCompletionsForDaemon === 'function'
+                ? root.activity.chatCompletionsForDaemon(binding.daemonId)
+                : root.activity?.chatCompletions;
+
+        for (const chat of bChats) {
+            const folderId = groupFolderOf(bState.chats, bFolders, chat.id) ?? mainFolder(bState.project)?.id;
+            const target = folderId ? hiddenById.get(folderId) : undefined;
+            if (!target) continue;
+
+            const activity = chatActivityOf({
+                chat,
+                state: bState,
+                agentsOf,
+                ui,
+                chatCompletions,
+            });
+
+            activityTone = higherTone(activityTone, activity.tone);
+            if (activity.isLive) activityLive = true;
+
+            target.chats.push(activity);
+        }
+
+        totalFolders += hiddenEntries.length;
+        sections.push({
+            daemonId: binding.daemonId,
+            machineName: typeof root.daemonLabel === 'function' ? root.daemonLabel(binding.daemonId) : binding.daemonId,
+            isLocal: binding.isLocal,
+            platform: typeof root.daemonPlatform === 'function' ? root.daemonPlatform(binding.daemonId) : undefined,
+            binding,
+            folders: hiddenEntries,
+        });
+    }
+
+    return { sections, activityTone, activityLive, totalFolders };
+}

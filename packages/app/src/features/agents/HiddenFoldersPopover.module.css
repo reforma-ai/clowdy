@@ -1,0 +1,87 @@
+@reference '@clowdy/styles/rulesets';
+
+.trigger {
+    position: relative;
+}
+
+.triggerIcon {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--spacing-14);
+    height: var(--spacing-14);
+}
+
+.activityDot {
+    position: absolute;
+    top: calc(var(--spacing-xxs) * -1);
+    right: calc(var(--spacing-xxs) * -1);
+    box-shadow: 0 0 0 var(--spacing-1) var(--color-surface);
+}
+
+.list {
+    max-height: 360px;
+    scrollbar-width: none;
+}
+
+.deviceHeader {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-4);
+    min-width: 0;
+}
+
+.deviceIcon {
+    flex-shrink: 0;
+}
+
+.deviceName {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.folderRow {
+    font-weight: 500;
+}
+
+.chatRow {
+    padding-inline-start: calc(var(--spacing-8) + var(--spacing-20));
+}
+
+.title {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.unhideButton {
+    opacity: 0.72;
+    transition: opacity var(--transition-duration-fast);
+}
+
+.folderRow:is(:hover, :focus-within, [data-hovered], [data-focus-visible]) .unhideButton,
+.unhideButton:is(:hover, :focus-visible) {
+    opacity: 1;
+}
+
+.chatStatus {
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    width: var(--spacing-24);
+    height: var(--spacing-24);
+}
+
+.chatStatus > [data-tone]:not([data-work-progress]) {
+    width: var(--spacing-6);
+    height: var(--spacing-6);
+}
+
+.chatStatus:has([data-work-progress]) {
+    width: auto;
+    min-width: var(--spacing-24);
+}

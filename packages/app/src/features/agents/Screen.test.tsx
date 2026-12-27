@@ -1073,6 +1073,7 @@ describe('grouped by folder', () => {
                 'Open in Files',
                 'Open in Terminal',
                 'Open in…',
+                'Hide folder',
             ]);
             expect(item('Open in Files').getAttribute('aria-disabled')).toBe('true');
             expect(item('Open in Terminal').getAttribute('aria-disabled')).toBe('true');

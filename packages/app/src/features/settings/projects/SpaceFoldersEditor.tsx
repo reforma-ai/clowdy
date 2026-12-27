@@ -7,7 +7,7 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Laptop, Server } from '@clowdy/icons/14';
+import { EyeOff, Laptop, Server } from '@clowdy/icons/14';
 import { folderNames } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
@@ -250,6 +250,9 @@ export const SpaceFoldersEditor = observer(function SpaceFoldersEditor({
                 <FolderEditorSession
                     key={JSON.stringify([scope?.account, scope?.spaceId, daemonId, Boolean(connection)])}
                     root={root}
+                    spaceProjectId={initial.id}
+                    isPersonal={Boolean(initial.personal)}
+                    daemonId={daemonId || root.resolveDaemonId({ projectId: initial.id })}
                     project={project}
                     info={targetInfo}
                     transport={scope ? (transport ?? root.transport) : root.transportFor({ projectId: initial.id })}
@@ -278,6 +281,9 @@ export const SpaceFoldersEditor = observer(function SpaceFoldersEditor({
 
 const FolderEditorSession = observer(function FolderEditorSession({
     root,
+    spaceProjectId,
+    isPersonal,
+    daemonId,
     project,
     info,
     transport,
@@ -287,6 +293,9 @@ const FolderEditorSession = observer(function FolderEditorSession({
     create,
 }: {
     root: RootStore;
+    spaceProjectId: ProjectId;
+    isPersonal: boolean;
+    daemonId: string;
     project?: Project;
     info?: ProjectInfo;
     transport: Transport;
@@ -449,15 +458,29 @@ const FolderEditorSession = observer(function FolderEditorSession({
                 }
             />
         ) : undefined;
+    const rowKeyOf = (entry: (typeof entries)[number]) => entry.row?.folder.id ?? entry.view?.folder.id ?? entry.path;
+    const folderKeysOf = (entry: (typeof entries)[number]) =>
+        [entry.view?.folder.id, entry.row?.folder.id].filter((id): id is string => Boolean(id));
+    const hiddenRowKeys = new Set(
+        entries
+            .filter(entry => {
+                if (isPersonal || typeof root.isFolderHidden !== 'function') return false;
+                const keys = folderKeysOf(entry);
+                return keys.length > 0 && root.isFolderHidden(spaceProjectId, daemonId, keys);
+            })
+            .map(rowKeyOf)
+    );
     return (
         <PlaceTransportProvider value={transport}>
             <FolderList
                 isBusy={pending || setup?.busy}
                 items={entries}
-                getKey={entry => entry.row?.folder.id ?? entry.view?.folder.id ?? entry.path}
+                getKey={rowKeyOf}
                 getSpaceFolderId={entry => entry.row?.folder.id}
                 getPath={entry => entry.path}
                 getName={entry => entry.name}
+                renderIcon={entry => (hiddenRowKeys.has(rowKeyOf(entry)) ? <EyeOff /> : undefined)}
+                isHidden={entry => hiddenRowKeys.has(rowKeyOf(entry))}
                 renderStatus={entry => entry.status}
                 renderDetails={entry => <SpaceFolderProblem entry={entry} />}
                 renderActions={(entry, remove) => {
@@ -465,6 +488,9 @@ const FolderEditorSession = observer(function FolderEditorSession({
                     const onPick = pickerOf(entry);
                     const agentsWork = Boolean(view?.isMain && (info?.activeRuns ?? 0) > 0);
                     const isBusy = pending || Boolean(setup?.busy);
+                    const folderKeys = folderKeysOf(entry);
+                    const hidden = hiddenRowKeys.has(rowKeyOf(entry));
+                    const canHide = !isPersonal && folderKeys.length > 0 && typeof root.setFolderHidden === 'function';
                     // A folder that is not in the account's list is moved on this computer alone, which needs no connection to the account.
                     const isBlocked =
                         isBusy ||
@@ -499,6 +525,12 @@ const FolderEditorSession = observer(function FolderEditorSession({
                                     onCloneFromGit={onCloneFromGit}
                                     pickBlocked={agentsWork ? m.desktop_space_folders_agents_working() : undefined}
                                     isDisabled={isBlocked}
+                                    isHidden={hidden}
+                                    onToggleHidden={
+                                        canHide
+                                            ? () => root.setFolderHidden(spaceProjectId, daemonId, folderKeys, !hidden)
+                                            : undefined
+                                    }
                                     onRename={
                                         view && edit && !edit.personal
                                             ? () =>

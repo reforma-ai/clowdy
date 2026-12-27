@@ -24,6 +24,10 @@ export interface FolderListProps<T> {
     getPath: (item: T) => string;
     /** What stands in place of a folder's path: what it needs, for one that is not ready. */
     renderStatus?: (item: T) => ReactNode;
+    /** Replaces the default folder icon for a row. */
+    renderIcon?: (item: T) => ReactNode;
+    /** Marks a row as hidden on the active device. */
+    isHidden?: (item: T) => boolean;
     getSpaceFolderId?: (item: T) => string | undefined;
     /** The short name `folderNames` gives it among the folders: the row's title, and what a screen reader hears while it is dragged. */
     getName: (item: T) => string;
@@ -66,6 +70,8 @@ export function FolderList<T>({
     getKey,
     getPath,
     renderStatus,
+    renderIcon,
+    isHidden,
     getSpaceFolderId,
     getName,
     renderDetails,
@@ -119,6 +125,8 @@ export function FolderList<T>({
                 removeBusy={isBusy}
                 name={getName(item)}
                 path={getPath(item)}
+                icon={renderIcon?.(item)}
+                isHidden={isHidden?.(item)}
                 status={renderStatus?.(item)}
                 spaceFolderId={getSpaceFolderId?.(item)}
                 onRemove={renderActions ? undefined : removeRow}

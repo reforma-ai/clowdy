@@ -1,4 +1,8 @@
+import { Button } from '@clowdy/components/Button';
 import { Panel } from '@clowdy/components/Panel';
+import * as m from '@clowdy/i18n/messages';
+import { Archive } from '@clowdy/icons/14';
+import { observer } from 'mobx-react-lite';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { attachHorizontalSwipe } from '../../gestures/horizontalSwipe';
@@ -8,8 +12,10 @@ import { ProjectProvider, useProjectState, useProjectUi, useRootStore } from '..
 import { isFolderMissing } from '../settings/projects/projectView';
 import { AgentList } from './AgentList';
 import { resolveSelection, visibleChats } from './agentTree';
+import { HiddenFoldersButton } from './HiddenFoldersPopover';
 import { ProjectDots } from './ProjectDots';
 import styles from './ProjectSidebar.module.css';
+import { archivedChatsOf, SpaceArchivePopover } from './SpaceMenu';
 import { spaceSwitcher } from './spaceSwitcherPreference';
 import { type SidebarWorktrees, useSidebarWorktrees } from './useSidebarWorktrees';
 
@@ -326,7 +332,63 @@ export function ProjectSidebar({
                     {panel(next, 1)}
                 </div>
             </div>
-            {spaceSwitcher.mode === 'selector' && <ProjectDots />}
+            <div className={styles.footer} data-sidebar-footer>
+                <div className={styles.footerStart}>
+                    <HiddenFoldersButton />
+                </div>
+                <div className={styles.footerCenter}>{spaceSwitcher.mode === 'selector' && <ProjectDots />}</div>
+                <div className={styles.footerEnd}>
+                    <ArchivedChatsButton />
+                </div>
+            </div>
         </Panel>
     );
 }
+
+const ArchivedChatsButton = observer(function ArchivedChatsButton() {
+    const root = useRootStore();
+    const current = useProjectState();
+    const [archiveOpen, setArchiveOpen] = useState(false);
+    const archiveButton = useRef<HTMLButtonElement>(null);
+
+    const activeState =
+        (typeof root.activePlaceBinding === 'function' ? root.activePlaceBinding(current.id)?.state : undefined) ??
+        (current.backendOnly
+            ? root.projectBindings?.(current.id).find(binding => binding.state && !binding.state.backendOnly)?.state
+            : current) ??
+        current;
+    const canShowArchive = Boolean(activeState && !activeState.backendOnly);
+    const archivedChats = canShowArchive ? archivedChatsOf(activeState) : [];
+
+    useEffect(() => {
+        setArchiveOpen(false);
+    }, [current.id]);
+
+    return (
+        <>
+            <Button
+                ref={archiveButton}
+                iconOnly
+                size="xs"
+                variant="filling"
+                color="secondary"
+                aria-label={m.desktop_space_open_archived_chats()}
+                tooltip={m.desktop_settings_copy_archived_chats()}
+                isDisabled={!canShowArchive}
+                data-archived-chats-trigger
+                data-open={archiveOpen || undefined}
+                onPress={() => setArchiveOpen(open => !open)}
+            >
+                <Archive aria-hidden="true" />
+            </Button>
+            <SpaceArchivePopover
+                projectState={canShowArchive ? activeState : undefined}
+                chats={archivedChats}
+                triggerRef={archiveButton}
+                isOpen={archiveOpen}
+                onOpenChange={setArchiveOpen}
+                placement="top end"
+            />
+        </>
+    );
+});

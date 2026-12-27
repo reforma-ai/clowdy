@@ -4550,5 +4550,11 @@
     "desktop_settings_info_panel_last_run_description": "Archivos modificados en el último turno del agente",
     "desktop_settings_info_panel_changed_files_description": "Commits y cambios sin confirmar en la rama",
     "desktop_settings_info_panel_commands_description": "Servidores de vista previa, comandos y enlaces",
-    "desktop_settings_info_panel_context_description": "Uso de contexto y duración al pie del panel"
+    "desktop_settings_info_panel_context_description": "Uso de contexto y duración al pie del panel",
+    "desktop_space_folder_hide": "Ocultar carpeta",
+    "desktop_space_folder_show": "Mostrar carpeta",
+    "desktop_space_hidden_folders": "Carpetas ocultas",
+    "desktop_space_folder_hidden_notice": "{name} está oculta en {device}. Puedes volver a mostrarla desde Carpetas ocultas abajo.",
+    "desktop_space_all_folders_hidden": "Todas las carpetas están ocultas",
+    "desktop_space_open_archived_chats": "Abrir chats archivados"
 }

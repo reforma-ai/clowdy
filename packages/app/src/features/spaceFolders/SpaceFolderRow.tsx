@@ -1,11 +1,12 @@
 import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
-import { Menu, MenuItem, MenuSeparator, MenuTrigger } from '@clowdy/components/List';
+import { Menu, MenuItem, MenuSection, MenuSeparator, MenuTrigger } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
+import { SwitchIndicator } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/12';
-import { ArrowUpRight, Close, Copy, Edit, Folder, More } from '@clowdy/icons/14';
+import { ArrowUpRight, Close, Copy, Edit, EyeOff, Folder, More } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
 
@@ -330,6 +331,8 @@ function CopyItem({ path, onChoose }: { path: string; onChoose: () => void }) {
 interface SpaceFolderMenuProps extends Omit<SpaceFolderActionProps, 'onCancel'> {
     /** Why the folder cannot be moved now. */
     pickBlocked?: string;
+    isHidden?: boolean;
+    onToggleHidden?: () => void;
     onRename?: () => void;
     onRemove?: () => void;
     isRemoveDisabled?: boolean;
@@ -337,13 +340,13 @@ interface SpaceFolderMenuProps extends Omit<SpaceFolderActionProps, 'onCancel'> 
 
 /** What a folder can have done to it at any time. The menu stands in every row, so nothing in the list moves under the pointer. */
 export function SpaceFolderMenu(props: SpaceFolderMenuProps) {
-    const { entry, onPick, onCloneFromGit, onRename, onRemove } = props;
+    const { entry, onPick, onCloneFromGit, onToggleHidden, onRename, onRemove } = props;
     const { name, view } = entry;
     // Programs of this computer open the folders on it, also the ones that still wait for their files.
     const isRemote = isRemoteDaemon(useOptionalPlaceTransport());
     const openPath = view && !view.missing && canOpenPaths() && !isRemote ? view.folder.path : undefined;
     const canPick = onPick && (onCloneFromGit || !asksForPlace(entry));
-    if (!onRename && !canPick && !openPath && !view?.remote?.href && !onRemove) return null;
+    if (!onRename && !canPick && !openPath && !view?.remote?.href && !onToggleHidden && !onRemove) return null;
 
     return (
         <MenuTrigger>
@@ -371,6 +374,8 @@ function SpaceFolderMenuItems({
     openPath,
     pickBlocked,
     isDisabled,
+    isHidden = false,
+    onToggleHidden,
     onRename,
     onRemove,
     isRemoveDisabled,
@@ -385,9 +390,15 @@ function SpaceFolderMenuItems({
               effects: openEffects,
           }).filter(action => action.program)
         : [];
+    const hasTopItems = Boolean(onRename || onPick || actions.length > 0 || site);
 
     return (
-        <Menu aria-label={m.desktop_space_folders_more({ name: entry.name })} size="sm">
+        <Menu
+            aria-label={m.desktop_space_folders_more({ name: entry.name })}
+            size="sm"
+            selectionAppearance="control"
+            dependencies={[isHidden]}
+        >
             {onRename && <MenuItem id="rename" icon={<Edit />} text={m.common_rename()} onAction={onRename} />}
             {onPick && (
                 <MenuItem
@@ -417,15 +428,37 @@ function SpaceFolderMenuItems({
                     rel="noreferrer"
                 />
             )}
+            {onToggleHidden && (
+                <>
+                    {hasTopItems && <MenuSeparator />}
+                    <MenuSection
+                        aria-label={m.desktop_space_folder_hide()}
+                        selectionMode="multiple"
+                        selectedKeys={isHidden ? ['hide'] : []}
+                        onSelectionChange={() => onToggleHidden()}
+                    >
+                        <MenuItem
+                            id="hide"
+                            icon={<EyeOff />}
+                            text={m.desktop_space_folder_hide()}
+                            shouldCloseOnSelect={false}
+                            endAffix={<SwitchIndicator size="sm" isSelected={isHidden} />}
+                        />
+                    </MenuSection>
+                </>
+            )}
             {onRemove && (
-                <MenuItem
-                    id="remove"
-                    icon={<Close />}
-                    text={m.desktop_workspace_remove()}
-                    isDanger
-                    isDisabled={isRemoveDisabled}
-                    onAction={onRemove}
-                />
+                <>
+                    {!onToggleHidden && hasTopItems && <MenuSeparator />}
+                    <MenuItem
+                        id="remove"
+                        icon={<Close />}
+                        text={m.desktop_workspace_remove()}
+                        isDanger
+                        isDisabled={isRemoveDisabled}
+                        onAction={onRemove}
+                    />
+                </>
             )}
         </Menu>
     );

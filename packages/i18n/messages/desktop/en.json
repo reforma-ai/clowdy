@@ -4548,5 +4548,11 @@
     "desktop_settings_info_panel_last_run_description": "Files changed in the latest agent turn",
     "desktop_settings_info_panel_changed_files_description": "Commits and uncommitted files on the branch",
     "desktop_settings_info_panel_commands_description": "Preview servers, commands, and links",
-    "desktop_settings_info_panel_context_description": "Token fill and run duration at the bottom of the panel"
+    "desktop_settings_info_panel_context_description": "Token fill and run duration at the bottom of the panel",
+    "desktop_space_folder_hide": "Hide folder",
+    "desktop_space_folder_show": "Show folder",
+    "desktop_space_hidden_folders": "Hidden folders",
+    "desktop_space_folder_hidden_notice": "{name} is hidden on {device}. You can show it again from Hidden folders below.",
+    "desktop_space_all_folders_hidden": "All folders are hidden",
+    "desktop_space_open_archived_chats": "Open archived chats"
 }
