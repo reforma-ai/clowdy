@@ -1,14 +1,12 @@
-import { Button } from '@clowdy/components/Button';
-import { Card } from '@clowdy/components/Card';
-import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
+import { Github } from '@clowdy/icons/logo';
 import { reaction } from 'mobx';
-import { useEffect, useId } from 'react';
+import { useEffect } from 'react';
 
 import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { useRootStore } from '../../stores';
 import { openDeviceSettings } from '../settings/openDeviceSettings';
-import styles from './GitHubSetup.module.css';
+import { ForgeSetupCard } from './ForgeSetupCard';
 import { gitFactsOf } from './gitFacts';
 
 import type { GitHubSetup as GitHubSetupState } from '@clowdy/protocol';
@@ -25,7 +23,6 @@ const readiness = (setup: GitHubSetupState | undefined): string | undefined =>
 export function GitHubSetup({ facts }: { facts: PlaceFacts }) {
     const root = useRootStore();
     const transport = useOptionalPlaceTransport() ?? root.transport;
-    const statusId = useId();
     const status =
         facts.access === 'no_gh'
             ? m.desktop_workspace_github_cli_is_not_installed()
@@ -52,37 +49,16 @@ export function GitHubSetup({ facts }: { facts: PlaceFacts }) {
     );
 
     return (
-        <Card
-            variant="bordered"
-            size="sm"
-            padding="md"
-            className={styles.group}
-            gap="sm"
-            align="start"
-            role="group"
-            aria-label={m.desktop_workspace_github_cli_setup()}
-        >
-            <Text id={statusId} variant="xs" color="secondary" role="status">
-                {status}
-            </Text>
-            <Button
-                size="sm"
-                variant="bordered"
-                color="secondary"
-                aria-describedby={statusId}
-                onPress={() => openDeviceSettings(root, 'source-control', transport)}
-            >
-                {m.desktop_github_setup()}
-            </Button>
-            <Button
-                size="sm"
-                variant="bordered"
-                color="secondary"
-                isDisabled={facts.pullRequest.loading}
-                onPress={() => gitFactsOf(transport).refresh(key)}
-            >
-                {m.desktop_github_recheck()}
-            </Button>
-        </Card>
+        <ForgeSetupCard
+            ariaLabel={m.desktop_workspace_github_cli_setup()}
+            icon={<Github size={16} />}
+            title={status}
+            description={m.desktop_github_required_for_pull_requests()}
+            setupLabel={m.desktop_github_setup()}
+            recheckLabel={m.desktop_github_recheck()}
+            recheckPending={facts.pullRequest.loading}
+            onSetup={() => openDeviceSettings(root, 'source-control', transport)}
+            onRecheck={() => gitFactsOf(transport).refresh(key)}
+        />
     );
 }

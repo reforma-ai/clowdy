@@ -1,15 +1,13 @@
-import { Button } from '@clowdy/components/Button';
-import { Card } from '@clowdy/components/Card';
-import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
+import { Gitlab } from '@clowdy/icons/logo';
 import { reaction } from 'mobx';
-import { useEffect, useId } from 'react';
+import { useEffect } from 'react';
 
 import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { useRootStore } from '../../stores';
 import { gitLabHostName } from '../settings/gitlab/gitLabView';
 import { openDeviceSettings } from '../settings/openDeviceSettings';
-import styles from './GitHubSetup.module.css';
+import { ForgeSetupCard } from './ForgeSetupCard';
 import { gitFactsOf } from './gitFacts';
 
 import type { GitLabSetup as GitLabSetupState } from '@clowdy/protocol';
@@ -37,7 +35,6 @@ export function GitLabSetup({ facts }: { facts: PlaceFacts }) {
     const root = useRootStore();
     const transport = useOptionalPlaceTransport() ?? root.transport;
     const gitlab = root.gitlabFor(transport);
-    const statusId = useId();
     const { key } = facts;
 
     useEffect(() => {
@@ -58,37 +55,16 @@ export function GitLabSetup({ facts }: { facts: PlaceFacts }) {
     );
 
     return (
-        <Card
-            variant="bordered"
-            size="sm"
-            padding="md"
-            className={styles.group}
-            gap="sm"
-            align="start"
-            role="group"
-            aria-label={m.desktop_workspace_gitlab_cli_setup()}
-        >
-            <Text id={statusId} variant="xs" color="secondary" role="status">
-                {gitLabSetupStatus(facts)}
-            </Text>
-            <Button
-                size="sm"
-                variant="bordered"
-                color="secondary"
-                aria-describedby={statusId}
-                onPress={() => openDeviceSettings(root, 'source-control', transport)}
-            >
-                {m.desktop_gitlab_setup()}
-            </Button>
-            <Button
-                size="sm"
-                variant="bordered"
-                color="secondary"
-                isDisabled={facts.pullRequest.loading}
-                onPress={() => gitFactsOf(transport).refresh(key)}
-            >
-                {m.desktop_gitlab_recheck()}
-            </Button>
-        </Card>
+        <ForgeSetupCard
+            ariaLabel={m.desktop_workspace_gitlab_cli_setup()}
+            icon={<Gitlab size={16} />}
+            title={gitLabSetupStatus(facts)}
+            description={m.desktop_gitlab_required_for_merge_requests()}
+            setupLabel={m.desktop_gitlab_setup()}
+            recheckLabel={m.desktop_gitlab_recheck()}
+            recheckPending={facts.pullRequest.loading}
+            onSetup={() => openDeviceSettings(root, 'source-control', transport)}
+            onRecheck={() => gitFactsOf(transport).refresh(key)}
+        />
     );
 }

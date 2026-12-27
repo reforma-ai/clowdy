@@ -7,3 +7,42 @@
     max-width: 100%;
     min-width: 0;
 }
+
+.header {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--spacing-8);
+}
+
+.icon {
+    flex-shrink: 0;
+    display: inline-flex;
+    color: var(--color-secondary-muted-text);
+    margin-top: 1px;
+}
+
+.copy {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-2);
+    min-width: 0;
+}
+
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--spacing-4);
+}
+
+.setup {
+    --clowdy-button-padding-inline: var(--spacing-8);
+    padding-inline: var(--spacing-8);
+}
+
+.recheck {
+    --clowdy-button-padding-inline: var(--spacing-6);
+    padding-inline: var(--spacing-6);
+    --clowdy-button-color: var(--color-secondary-muted-text);
+    --clowdy-button-color--hover: var(--color-text);
+}
