@@ -6,10 +6,11 @@ import { Switch } from '@clowdy/components/Switch';
 import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
 import * as m from '@clowdy/i18n/messages';
 import { LAST_USED, type QueuedMessageMode } from '@clowdy/protocol';
-import { type ReactNode, useEffect } from 'react';
+import { useEffect } from 'react';
 
 import { hotkeys } from '../../hotkeys/registry';
 import { useAgents, useRootStore } from '../../stores';
+import { daemonRefreshAgents, useTargetTransport } from '../../stores/daemonScope';
 import { CHAT_LIST_OPTIONS } from '../agents/chatListPreferences';
 import { busyEnter } from '../chats/busyEnter';
 import {
@@ -28,8 +29,8 @@ import { autopilotLevelOf, NewChatChoices } from './NewChatChoices';
 import { ChatTitlesRow } from './providers/ChatTitlesRow';
 import { providerAgents } from './providers/providerView';
 import { ReadFailed } from './ReadFailed';
+import { DeviceSettingsSection } from './SettingsDaemonScope';
 import { SharedAgentSwitch } from './SharedAgentSwitch';
-import { SleepSettings } from './SleepSettings';
 
 /** The other way of sending, which the row's description names: Cmd+Enter on macOS, Ctrl+Enter elsewhere. */
 const OTHER_KEY = hotkeys.platform === 'darwin' ? '⌘ Enter' : 'Ctrl+Enter';
@@ -104,36 +105,10 @@ const VISIBILITY: { id: BannerVisibility; label: string }[] = [
 
 /**
  * Settings > Chat: how the message box sends, whether a swipe over a message replies to it, what a new chat starts with where its project follows the app,
- * how sleep behaves during agent work, which status blocks of a chat stand above the message box (the summary holds them all), and how the Agents list looks, on this computer.
+ * which status blocks of a chat stand above the message box (the summary holds them all), and how the Agents list looks, on this computer. What the daemon of a device
+ * decides for its chats is apart, under the device it is for.
  */
 export function ChatPage() {
-    const { agents, status, error, refresh } = useAgents();
-    const root = useRootStore();
-    useEffect(() => {
-        void root.refreshAgents();
-    }, [root]);
-    const providers = providerAgents(agents);
-    const agentDependentRow = (title: string, render: () => ReactNode) =>
-        agents.length > 0 ? (
-            render()
-        ) : status === 'failed' ? (
-            <SettingsLayout.Row
-                title={title}
-                footer={
-                    <ReadFailed message={`The agents could not be loaded. ${error}`} onRetry={() => void refresh()} />
-                }
-            />
-        ) : (
-            <SettingsLayout.Row
-                title={title}
-                description={
-                    status === 'loading'
-                        ? m.desktop_settings_providers_looking()
-                        : m.desktop_settings_providers_not_listed()
-                }
-            />
-        );
-
     return (
         <SettingsLayout.Page description={m.desktop_settings_copy_choose_how_chats_look_and_behave()}>
             <SettingsLayout.Section title={m.desktop_settings_copy_messages()} searchId="chat.messages">
@@ -171,12 +146,6 @@ export function ChatPage() {
                             onChange={enabled => swipeToReply.setEnabled(enabled)}
                         />
                     </SettingsLayout.Row>
-                    <SharedAgentSwitch
-                        id="promptSuggestions"
-                        searchId="chat.prompt-suggestions"
-                        title={m.desktop_settings_copy_suggest_next_messages()}
-                        description={m.desktop_settings_copy_let_supported_agents_suggest_your_next_message_in_new_sessions()}
-                    />
                     <SettingsLayout.Row
                         searchId="chat.recaps"
                         title={m.desktop_settings_copy_show_recaps()}
@@ -257,11 +226,7 @@ export function ChatPage() {
                 mode={newChatDefaults.autopilotLevel ?? newChatDefaults.mode ?? LAST_USED}
                 onEngineChange={next => newChatDefaults.setEngine(next === LAST_USED ? undefined : next)}
                 onModeChange={next => newChatDefaults.setAutopilotLevel(autopilotLevelOf(next))}
-            >
-                {agentDependentRow(m.desktop_settings_copy_title_provider(), () => (
-                    <ChatTitlesRow agents={providers} isDisabled={status === 'loading'} />
-                ))}
-            </NewChatChoices>
+            />
 
             <SettingsLayout.Section title={m.desktop_settings_copy_agents_list()} searchId="chat.agents-list">
                 <SettingsLayout.Card divided>
@@ -272,12 +237,47 @@ export function ChatPage() {
                     ))}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
-            <SettingsLayout.Section title={m.desktop_settings_copy_archived_chats()}>
-                <SettingsLayout.Card>
-                    <ArchiveRetentionRow />
-                </SettingsLayout.Card>
-            </SettingsLayout.Section>
-            <SleepSettings />
+            <DeviceSettingsSection>
+                <DeviceChatRows />
+            </DeviceSettingsSection>
         </SettingsLayout.Page>
+    );
+}
+
+/** What the daemon of the chosen device does for its chats: it names them, suggests the next message and deletes the archived ones. */
+function DeviceChatRows() {
+    const root = useRootStore();
+    const transport = useTargetTransport();
+    const { agents, status, error, refresh } = useAgents();
+    useEffect(() => {
+        void daemonRefreshAgents(root, transport);
+    }, [root, transport]);
+
+    return (
+        <>
+            {agents.length > 0 ? (
+                <ChatTitlesRow agents={providerAgents(agents)} isDisabled={status === 'loading'} />
+            ) : (
+                <SettingsLayout.Row
+                    searchId="chat.title-provider"
+                    title={m.desktop_settings_copy_title_provider()}
+                    description={
+                        status === 'loading'
+                            ? m.desktop_settings_providers_looking()
+                            : status === 'ready'
+                              ? m.desktop_settings_providers_not_listed()
+                              : undefined
+                    }
+                    footer={status === 'failed' && <ReadFailed message={error} onRetry={() => void refresh()} />}
+                />
+            )}
+            <SharedAgentSwitch
+                id="promptSuggestions"
+                searchId="chat.prompt-suggestions"
+                title={m.desktop_settings_copy_suggest_next_messages()}
+                description={m.desktop_settings_copy_let_supported_agents_suggest_your_next_message_in_new_sessions()}
+            />
+            <ArchiveRetentionRow />
+        </>
     );
 }

@@ -29,7 +29,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { type SettingsPage, useRootStore } from '../../stores';
 import { MachinesPage } from '../backends';
 import { backends } from '../backends/backendsStore';
-import { isConnected, isThisComputer } from '../backends/backendsView';
 import { BrowserSettings } from '../browser/BrowserSettings';
 import { canClearBrowsingData } from '../browser/ClearBrowsingDataDialog';
 import { notificationPreferences } from '../notifications/notificationPreferences';
@@ -308,7 +307,7 @@ function SettingsPageStackReset({ pageId }: { pageId: SettingsPage }) {
 /** The main action of a page, drawn at the end of the title's line. */
 function headerAction(page: SettingsPage, showAddSpace: boolean): ReactNode {
     if (page === 'projects' && showAddSpace) return <AddProjectButton />;
-    if (MACHINE_SCOPED_SETTINGS_PAGES.has(page)) return <MachineHeaderSelect />;
+    if (page === 'source-control' || MACHINE_SCOPED_SETTINGS_PAGES.has(page)) return <MachineHeaderSelect />;
 
     return undefined;
 }
@@ -349,12 +348,6 @@ export const SettingsWindow = observer(function SettingsWindow() {
     const scopedTransport = selectedSettingsTransport(root);
     const scopedAgents = scopedTransport ? root.agentsFor({ transport: scopedTransport }).agents : [];
     const cloud = backends.activeRemote;
-    const cloudConnected = Boolean(cloud && isConnected(cloud));
-    const cloudDirectory = cloud ? backends.directories.get(cloud.id) : undefined;
-    const cloudMachine =
-        cloud && cloudConnected
-            ? cloudDirectory?.machines.find(item => isThisComputer(item, cloud.backendId, backends.worker.memberships))
-            : undefined;
     const indicator = notificationPreferences.effectiveIndicator(notificationPreferences.resolvedCapabilities());
     const searchResults = searchQuery.trim()
         ? searchSettings(
@@ -367,7 +360,6 @@ export const SettingsWindow = observer(function SettingsWindow() {
               {
                   cloudOnly: root.cloudOnly,
                   hasRemoteAccess: Boolean(backends.bridge && cloud),
-                  hasKeepAwake: Boolean(backends.bridge && cloudMachine?.controllerRequired),
                   hasRemoteDevices: Boolean(!root.cloudOnly && window.desktop?.backends?.setRemoteDevicesPaused),
                   hasReleaseChannel: Boolean(window.desktop?.setReleaseChannel),
                   canClearBrowsingData: canClearBrowsingData(),

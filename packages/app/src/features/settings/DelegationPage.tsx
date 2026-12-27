@@ -26,6 +26,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { displayError, i18nDaemon } from '../../shared/i18nDaemon';
 import { useAgents, useRootStore } from '../../stores';
+import { daemonCommand, useTargetTransport } from '../../stores/daemonScope';
 import { ModelPicker, type PickerProvider } from '../chats/ModelPicker';
 import { legalEffort, levelLabel, modelRow } from '../chats/modelSelection';
 import { useModelChoice } from '../chats/useModelChoice';
@@ -370,6 +371,7 @@ function RoleContext({
 
 export const DelegationPage = observer(function DelegationPage() {
     const root = useRootStore();
+    const transport = useTargetTransport();
     const { status, agents } = useAgents();
     const models = useModelChoice({ chat: undefined, made: undefined, run: undefined });
     const [settings, setSettings] = useState<DelegationSettings>();
@@ -387,7 +389,7 @@ export const DelegationPage = observer(function DelegationPage() {
 
     useEffect(() => {
         let live = true;
-        void root.transport
+        void transport
             .getRootSnapshot()
             .then(snapshot => {
                 if (live) {
@@ -404,7 +406,7 @@ export const DelegationPage = observer(function DelegationPage() {
         return () => {
             live = false;
         };
-    }, [root]);
+    }, [transport]);
 
     useEffect(() => {
         if (!settings) return;
@@ -424,14 +426,14 @@ export const DelegationPage = observer(function DelegationPage() {
         setSettings(next);
         pending.current = pending.current
             .then(async () => {
-                const result = await root.command({ type: 'settings.setDelegation', settings: next });
+                const result = await daemonCommand(root, transport, { type: 'settings.setDelegation', settings: next });
                 if (result.ok) {
                     confirmed.current = next;
                     return;
                 }
                 toast.error({ message: displayError(result.error) });
                 if (current.current === next) {
-                    const snapshot = await root.transport.getRootSnapshot().catch(() => undefined);
+                    const snapshot = await transport.getRootSnapshot().catch(() => undefined);
                     if (current.current === next) {
                         current.current = snapshot?.delegation ?? confirmed.current;
                         confirmed.current = current.current;
@@ -448,12 +450,12 @@ export const DelegationPage = observer(function DelegationPage() {
         if (!Number.isSafeInteger(value) || value < 1 || savingLimitsRef.current.has(key)) return;
         savingLimitsRef.current.add(key);
         setSavingLimits(new Set(savingLimitsRef.current));
-        const result = await root.command({ type: 'settings.setThreadLimit', key, value });
+        const result = await daemonCommand(root, transport, { type: 'settings.setThreadLimit', key, value });
         if (result.ok) {
             setLimits(previous => previous && { ...previous, [key]: value });
         } else {
             toast.error({ message: displayError(result.error) });
-            const snapshot = await root.transport.getRootSnapshot().catch(() => undefined);
+            const snapshot = await transport.getRootSnapshot().catch(() => undefined);
             if (snapshot?.threadLimits) {
                 const confirmed = snapshot.threadLimits[key];
                 setLimits(previous => previous && { ...previous, [key]: confirmed });
@@ -468,11 +470,11 @@ export const DelegationPage = observer(function DelegationPage() {
         savingWorkflowRef.current = true;
         setSavingWorkflowLimit(true);
         try {
-            const result = await root.command({ type: 'settings.setWorkflowConcurrency', value });
+            const result = await daemonCommand(root, transport, { type: 'settings.setWorkflowConcurrency', value });
             if (result.ok) setWorkflowLimit(value);
             else {
                 toast.error({ message: displayError(result.error) });
-                const snapshot = await root.transport.getRootSnapshot().catch(() => undefined);
+                const snapshot = await transport.getRootSnapshot().catch(() => undefined);
                 if (snapshot?.workflowMaxConcurrentAgents !== undefined)
                     setWorkflowLimit(snapshot.workflowMaxConcurrentAgents);
             }

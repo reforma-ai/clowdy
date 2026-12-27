@@ -50,11 +50,8 @@ afterEach(() => {
     container.remove();
     store.dispose();
 });
-/** The section of the page that chooses who writes chat titles. */
-const chatTitles = () =>
-    [...container.querySelectorAll('section')].find(
-        section => section.querySelector('h2')?.textContent === 'New chats'
-    )!;
+/** The row of the page that chooses who writes chat titles. */
+const chatTitles = () => container.querySelector('[data-settings-search-id="chat.title-provider"]')!;
 const chatTitleSelect = () =>
     [...chatTitles().querySelectorAll<HTMLSelectElement>('select')].find(select =>
         [...select.options].some(option => option.value === '$first-words')
@@ -69,7 +66,7 @@ const chooseChatTitles = (value: string) =>
     });
 
 describe('the chat titles row', () => {
-    it('is the first thing on the page, one sentence with no period, and starts on the first words of the message', async () => {
+    it('is one sentence with no period, and starts on the first words of the message', async () => {
         await start();
 
         expect(chatTitles().textContent).toContain(
@@ -216,7 +213,7 @@ describe('the chat titles row', () => {
         await start(base);
 
         expect(chatTitles().textContent).toContain('Title provider');
-        expect(chatTitles().textContent).toContain('The agents could not be loaded. Daemon down');
+        expect(chatTitles().textContent).toContain('Daemon down');
         expect(chatTitleSelect()).toBeUndefined();
 
         down = false;

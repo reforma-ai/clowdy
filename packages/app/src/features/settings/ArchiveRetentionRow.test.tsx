@@ -20,7 +20,7 @@ const transport = vi.hoisted(() => ({
     previewArchiveRetention: vi.fn(),
 }));
 const toasts = vi.hoisted(() => ({ error: vi.fn() }));
-vi.mock('../../stores', () => ({ useRootStore: () => ({ transport }) }));
+vi.mock('../../stores/daemonScope', () => ({ useTargetTransport: () => transport }));
 vi.mock('@clowdy/components/modals', () => ({ openConfirmModal: vi.fn() }));
 vi.mock('@clowdy/components/Toast', () => ({ toast: toasts }));
 

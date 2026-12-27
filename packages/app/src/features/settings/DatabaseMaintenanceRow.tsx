@@ -6,7 +6,9 @@ import * as m from '@clowdy/i18n/messages';
 import { errorMessage } from '@clowdy/lib';
 import { useCallback, useEffect, useState } from 'react';
 
-import { useRootStore } from '../../stores';
+import { isUnknownRequest } from '../../daemon/transport';
+import { useTargetTransport } from '../../stores/daemonScope';
+import { settingReadError } from './settingReadError';
 
 import type { DatabaseInfo, DatabaseSize } from '@clowdy/protocol';
 
@@ -35,8 +37,8 @@ export function pauseSeconds(info: DatabaseInfo): number {
     return Math.max(5, Math.ceil(((info.usedBytes / 1e9) * SECONDS_PER_GB) / 5) * 5);
 }
 
-function descriptionOf(info: DatabaseInfo | undefined, failed: boolean): string {
-    if (failed) return m.desktop_settings_database_size_failed();
+function descriptionOf(info: DatabaseInfo | undefined, failure: string | undefined): string {
+    if (failure) return failure;
     if (!info) return m.desktop_settings_database_size_pending();
 
     const parts = [
@@ -53,14 +55,16 @@ function descriptionOf(info: DatabaseInfo | undefined, failed: boolean): string 
 }
 
 /**
- * Settings > About > Maintenance > Database: how much disk the daemon's database takes (the file and its WAL, and the free pages in it) and the button that compacts it. Compacting
+ * Settings > Devices, the row "Database" of the chosen device: how much disk the daemon's database takes (the file and its WAL, and the free pages in it) and the button that compacts it. Compacting
  * rewrites the file, so the daemon answers nothing for as long as it takes and agents must be idle: the button waits for them, the dialog says what to expect, and the daemon
- * refuses a start that is too late (agents began meanwhile, not enough disk) with its own reason. It is a row only: `AboutPage` puts it in the Maintenance card.
+ * refuses a start that is too late (agents began meanwhile, not enough disk) with its own reason. It is a row only: `MachinesPage` puts it among the device settings.
  */
 export function DatabaseMaintenanceRow() {
-    const { transport } = useRootStore();
+    const transport = useTargetTransport();
     const [info, setInfo] = useState<DatabaseInfo>();
-    const [failed, setFailed] = useState(false);
+    const [failure, setFailure] = useState<string>();
+    /** The device is too old to know the request, so reading again would not help. */
+    const [unsupported, setUnsupported] = useState(false);
     const [busy, setBusy] = useState(false);
 
     const read = useCallback(async (): Promise<DatabaseInfo | undefined> => {
@@ -68,32 +72,20 @@ export function DatabaseMaintenanceRow() {
             const next = await transport.getDatabaseInfo();
 
             setInfo(next);
-            setFailed(false);
+            setFailure(undefined);
 
             return next;
-        } catch {
-            setFailed(true);
+        } catch (error) {
+            setFailure(settingReadError(error, m.desktop_settings_database_size_failed()));
+            setUnsupported(isUnknownRequest(error));
 
             return undefined;
         }
     }, [transport]);
 
     useEffect(() => {
-        let cancelled = false;
-
-        void transport.getDatabaseInfo().then(
-            next => {
-                if (!cancelled) setInfo(next);
-            },
-            () => {
-                if (!cancelled) setFailed(true);
-            }
-        );
-
-        return () => {
-            cancelled = true;
-        };
-    }, [transport]);
+        void read();
+    }, [read]);
 
     async function compact() {
         setBusy(true);
@@ -116,8 +108,8 @@ export function DatabaseMaintenanceRow() {
                     seconds: Math.max(1, Math.round(result.durationMs / 1000)),
                 }),
             });
-        } catch (failure) {
-            toast.error({ title: m.desktop_settings_database_compact_failed(), message: errorMessage(failure) });
+        } catch (error) {
+            toast.error({ title: m.desktop_settings_database_compact_failed(), message: errorMessage(error) });
         } finally {
             progress.close();
             setBusy(false);
@@ -155,15 +147,15 @@ export function DatabaseMaintenanceRow() {
 
     return (
         <SettingsLayout.Row
-            searchId="about.database"
+            searchId="machines.database"
             title={m.desktop_settings_extra_database()}
-            description={descriptionOf(info, failed)}
+            description={descriptionOf(info, failure)}
         >
             <Button
                 variant="filling"
                 color="secondary"
                 size="sm"
-                isDisabled={(!info && !failed) || busy || (info?.activeRuns ?? 0) > 0}
+                isDisabled={(!info && !failure) || unsupported || busy || (info?.activeRuns ?? 0) > 0}
                 aria-busy={busy || undefined}
                 onPress={() => void ask()}
             >

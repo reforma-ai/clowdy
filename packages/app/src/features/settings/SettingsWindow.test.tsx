@@ -417,16 +417,11 @@ describe('Settings', () => {
 
         const toggle = named<HTMLInputElement>(container, 'input', 'Sync after commit and merge')!;
 
-        expect(new SourceControlPreferences().autoSync).toBe(true);
         expect(toggle.checked).toBe(true);
 
-        try {
-            await press(toggle);
-            expect(toggle.checked).toBe(false);
-            expect(new SourceControlPreferences(window.localStorage).autoSync).toBe(false);
-        } finally {
-            act(() => sourceControlPreferences.setAutoSync(true));
-        }
+        await press(toggle);
+        expect(toggle.checked).toBe(false);
+        expect(await store.transport.getGitAutoSync()).toEqual({ enabled: false });
     });
 
     it('enables Smart mode by default and remembers when it is turned off', async () => {
@@ -447,8 +442,8 @@ describe('Settings', () => {
         }
     });
 
-    it('offers the sleep mode in Chat and saves each choice', async () => {
-        store.ui.openSettings('chat');
+    it('offers the sleep mode in Devices and saves each choice', async () => {
+        store.ui.openSettings('machines');
         await draw();
 
         const select = () => named(container, 'button', 'Sleep mode');
@@ -470,7 +465,7 @@ describe('Settings', () => {
         act(() => store.ui.showSettingsPage('appearance'));
         await draw();
         expect(select()).toBeNull();
-        act(() => store.ui.showSettingsPage('chat'));
+        act(() => store.ui.showSettingsPage('machines'));
         await draw();
         expect(select()?.textContent).toBe('Allow sleep');
     });
@@ -594,19 +589,19 @@ describe('Settings', () => {
             item.textContent?.includes('Sleep mode')
         );
         expect(sleepOption).toBeDefined();
-        expect(sleepOption?.textContent).toContain('Chat');
+        expect(sleepOption?.textContent).toContain(m.desktop_machines());
 
         await press(sleepOption);
         await act(async () => {
             await new Promise(resolve => setTimeout(resolve, 60));
         });
 
-        expect(store.ui.settingsPage).toBe('chat');
-        expect(titleOf()).toBe('Chat');
+        expect(store.ui.settingsPage).toBe('machines');
+        expect(titleOf()).toBe(m.desktop_machines());
         expect(searchInput.value).toBe('sleep');
         expect(
             container
-                .querySelector('[data-settings-search-id="chat.sleep-mode"]')
+                .querySelector('[data-settings-search-id="machines.sleep-mode"]')
                 ?.hasAttribute('data-settings-search-highlight')
         ).toBe(true);
 

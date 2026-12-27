@@ -4,8 +4,8 @@ import { makeAutoObservable, observable, runInAction } from 'mobx';
 
 import { type Transport, TransportError } from '../../daemon/transport';
 import { branchOf, commitBlock, syncBlock } from './changesActions';
+import { type AutoSyncTransport, gitAutoSyncOf } from './gitAutoSync';
 import { placeRef } from './gitFacts';
-import { sourceControlPreferences } from './sourceControlPreferences';
 
 import type { GitChangedFile, GitCommitResult, GitSyncProgress } from '@clowdy/protocol';
 import type { PlaceChanges } from './PlaceChanges';
@@ -22,7 +22,7 @@ export interface CommitFailure {
 }
 
 /** What the box asks of the transport. */
-export type CommitTransport = Pick<Transport, 'commitGit' | 'generateGitMessage'>;
+export type CommitTransport = Pick<Transport, 'commitGit' | 'generateGitMessage'> & AutoSyncTransport;
 
 /**
  * What the commit box holds for one place: which of its uncommitted files are ticked, the text of the message, and what the last commit or request for a message came to. It is kept for
@@ -220,7 +220,7 @@ export class CommitDraft {
     }
 
     get syncsByDefault(): boolean {
-        return sourceControlPreferences.autoSync && this.syncBlock === undefined;
+        return gitAutoSyncOf(this.transport).enabled === true && this.syncBlock === undefined;
     }
 
     dismissFailure(): void {

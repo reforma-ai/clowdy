@@ -28,6 +28,7 @@ import { RUNNING_WORDS, SYNC_WORDS } from './changesActions';
 import { confirmAbortMerge } from './confirmAbortMerge';
 import { forgeWords } from './forgeWords';
 import { showGitFailure } from './GitFailureDialog';
+import { gitAutoSyncOf } from './gitAutoSync';
 import { type GitPlaceKey, gitFactsOf, type PlaceFacts, placeRef } from './gitFacts';
 import { type RemoteActions, remoteActionsOf } from './RemoteActions';
 import { enqueueRepoAction } from './repoQueue';
@@ -313,7 +314,7 @@ const BranchMergeDialog = observer(function BranchMergeDialog({
     const pickerAnchor = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null);
     const [pickerOpen, setPickerOpen] = useState(false);
 
-    const autoSync = sourceControlPreferences.autoSync;
+    const autoSync = gitAutoSyncOf(transport).enabled === true;
     const smartMode = sourceControlPreferences.smartMode;
     const includeOrigin = direction === 'from' && hasOrigin;
     const fetchOrigin = includeOrigin && smartMode;

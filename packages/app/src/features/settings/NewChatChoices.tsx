@@ -8,7 +8,6 @@ import { useAgents } from '../../stores';
 import { isUsableProvider, providerAgents } from './providers/providerView';
 
 import type { AutopilotLevel, ChatMode } from '@clowdy/protocol';
-import type { ReactNode } from 'react';
 
 const LEVELS: ReadonlyArray<{ id: AutopilotLevel; label: () => string }> = [
     { id: 'off', label: () => m.desktop_autopilot_manual() },
@@ -23,14 +22,13 @@ export interface NewChatChoicesProps {
     mode: string;
     onEngineChange: (next: string) => void;
     onModeChange: (next: string) => void;
-    children?: ReactNode;
 }
 
 /**
  * The New chats section, in Settings > Chat: the agent a new chat starts
  * with and its Autopilot preset. "Last used" starts it where the last chat left off on this computer; a chat can still choose for itself.
  */
-export function NewChatChoices({ engine, mode, onEngineChange, onModeChange, children }: NewChatChoicesProps) {
+export function NewChatChoices({ engine, mode, onEngineChange, onModeChange }: NewChatChoicesProps) {
     const { agents } = useAgents();
     const providers = providerAgents(agents);
     const agentChoices = [
@@ -86,7 +84,6 @@ export function NewChatChoices({ engine, mode, onEngineChange, onModeChange, chi
                         {choice => <ListBoxItem id={choice.id} text={choice.label} />}
                     </Select>
                 </SettingsLayout.Row>
-                {children}
             </SettingsLayout.Card>
         </SettingsLayout.Section>
     );

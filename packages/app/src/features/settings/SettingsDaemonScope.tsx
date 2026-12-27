@@ -11,10 +11,10 @@ import { DevicePicker } from '../backends/DevicePicker';
 import { connectedTransport, deviceChoices, useDevice } from '../backends/useDevice';
 import { ReadFailed } from './ReadFailed';
 
-/** Global settings pages whose state belongs to the daemon of the device chosen in the header. */
+/** Global settings pages whose whole state belongs to the daemon of the device chosen in the header. A page with preferences of this window as well scopes its own part. */
 export const MACHINE_SCOPED_SETTINGS_PAGES: ReadonlySet<SettingsPage> = new Set([
-    'source-control',
     'providers',
+    'delegation',
     'skills',
     'mcp',
 ]);
@@ -37,7 +37,14 @@ export function selectedSettingsTransport(root: RootStore) {
 }
 
 /** Binds a page of Settings to the chosen device, and shows how far its connection is until it answers. */
-export const SettingsDaemonScope = observer(function SettingsDaemonScope({ children }: { children: ReactNode }) {
+export const SettingsDaemonScope = observer(function SettingsDaemonScope({
+    children,
+    isPart,
+}: {
+    children: ReactNode;
+    /** The scope is a part of a page whose other settings stay while the device cannot be reached, and not the whole of it. */
+    isPart?: boolean;
+}) {
     const root = useRootStore();
     const { devices, chosenId, isDefault } = settingsDevice(root);
     const device = useDevice(root, chosenId);
@@ -55,26 +62,40 @@ export const SettingsDaemonScope = observer(function SettingsDaemonScope({ child
         );
     }
 
-    return (
-        <SettingsLayout.Page>
-            {device.status === 'none' ? (
-                <SettingsLayout.EmptyCard
-                    label={m.desktop_settings_no_device()}
-                    action={
-                        <Button color="contrast" size="sm" onPress={() => root.ui.showSettingsPage('machines')}>
-                            {m.desktop_connections_connect_machine()}
-                        </Button>
-                    }
-                />
-            ) : device.status === 'failed' ? (
-                <ReadFailed message={device.error} onRetry={device.retry} />
-            ) : (
-                <PanelLoadingState
-                    label={m.desktop_connections_connecting_to_v0({
-                        v0: devices.find(({ daemonId }) => daemonId === chosenId)?.name ?? '',
-                    })}
-                />
-            )}
-        </SettingsLayout.Page>
-    );
+    const state =
+        device.status === 'none' ? (
+            <SettingsLayout.EmptyCard
+                label={m.desktop_settings_no_device()}
+                action={
+                    <Button color="contrast" size="sm" onPress={() => root.ui.showSettingsPage('machines')}>
+                        {m.desktop_connections_connect_machine()}
+                    </Button>
+                }
+            />
+        ) : device.status === 'failed' ? (
+            <ReadFailed message={device.error} onRetry={device.retry} />
+        ) : (
+            <PanelLoadingState
+                label={m.desktop_connections_connecting_to_v0({
+                    v0: devices.find(({ daemonId }) => daemonId === chosenId)?.name ?? '',
+                })}
+            />
+        );
+
+    return isPart ? state : <SettingsLayout.Page>{state}</SettingsLayout.Page>;
 });
+
+/** The rows of a page that belong to a device, apart from the preferences of this window and under the picker of the device they act on. */
+export function DeviceSettingsSection({ children }: { children: ReactNode }) {
+    return (
+        <SettingsLayout.Section
+            title={m.desktop_settings_device_section()}
+            description={m.desktop_settings_device_section_description()}
+            action={<MachineHeaderSelect />}
+        >
+            <SettingsDaemonScope isPart>
+                <SettingsLayout.Card divided>{children}</SettingsLayout.Card>
+            </SettingsDaemonScope>
+        </SettingsLayout.Section>
+    );
+}

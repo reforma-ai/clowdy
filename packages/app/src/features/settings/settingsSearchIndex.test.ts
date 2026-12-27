@@ -17,14 +17,17 @@ describe('settingsSearchIndex', () => {
     });
 
     it('finds settings across pages with parent page subtitles and ranks label matches first', () => {
-        const sleepResults = searchSettings('sleep', SAMPLE_PAGES);
+        const sleepResults = searchSettings('sleep', [
+            ...SAMPLE_PAGES,
+            { id: 'machines', label: 'Cloud & Devices', group: 'Workspace' },
+        ]);
 
         expect(sleepResults[0]).toMatchObject({
-            id: 'chat.sleep-mode',
+            id: 'machines.sleep-mode',
             label: 'Sleep mode',
-            subtitle: 'Chat',
-            pageId: 'chat',
-            targetId: 'chat.sleep-mode',
+            subtitle: 'Cloud & Devices',
+            pageId: 'machines',
+            targetId: 'machines.sleep-mode',
         });
 
         const themeResults = searchSettings('color theme', SAMPLE_PAGES);
@@ -101,8 +104,9 @@ describe('settingsSearchIndex', () => {
         const threads = searchSettings('active threads', allPages);
         expect(threads.some(item => item.id === 'delegation.maxActiveThreads')).toBe(true);
 
-        const keepAwake = searchSettings('keep', allPages, [], { cloudOnly: false, hasKeepAwake: true });
-        expect(keepAwake.some(item => item.id === 'machines.keep-awake')).toBe(true);
+        // The web version has devices to keep awake and databases to compact too.
+        const awake = searchSettings('awake', allPages, [], { cloudOnly: true });
+        expect(awake.some(item => item.id === 'machines.sleep-mode')).toBe(true);
 
         const noRemoteDevices = searchSettings('remote devices', allPages, [], { hasRemoteDevices: false });
         expect(noRemoteDevices.some(item => item.id === 'machines.remote-devices')).toBe(false);

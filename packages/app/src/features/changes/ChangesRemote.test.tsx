@@ -25,6 +25,7 @@ import { openBranchMergeDialog } from './BranchMergeDialog';
 import { branchSwitchOf } from './BranchSwitch';
 import { branchPullRequestsOf } from './branchPullRequests';
 import { ChangesSidebar } from './ChangesSidebar';
+import { gitAutoSyncOf } from './gitAutoSync';
 import { type GitPlaceKey, gitFactsOf } from './gitFacts';
 import { placeChangesOf } from './PlaceChanges';
 import { remoteActionsOf } from './RemoteActions';
@@ -150,6 +151,9 @@ async function pressRequest(label: string) {
 }
 
 /** The sidebar of the chat in a worktree (or of the checkout, with `key`) on the fixtures, `tweak` having its say about them first. */
+/** The choice of the device whose folder is shown. */
+const setAutoSync = (enabled: boolean) => act(() => gitAutoSyncOf(transport).save(enabled));
+
 async function start({
     tweak,
     gitWrites,
@@ -265,7 +269,6 @@ afterEach(async () => {
     container.remove();
     stop?.();
     store.dispose();
-    sourceControlPreferences.setAutoSync(true);
     sourceControlPreferences.setSmartMode(true);
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -968,8 +971,8 @@ describe('the sync button in the sidebar', () => {
     });
 
     it('leaves the update local when automatic sync is off', async () => {
-        sourceControlPreferences.setAutoSync(false);
         await start({ gitWrites: { clean: true, remote: 'level' } });
+        await setAutoSync(false);
         const sync = vi.spyOn(transport, 'syncGit');
 
         expect(syncButton().getAttribute('aria-label')).toBe(updateLabel);
@@ -1841,8 +1844,8 @@ describe('merging branches from the sync menu', () => {
     });
 
     it('offers explicit Sync after an outgoing merge with automatic sync off', async () => {
-        sourceControlPreferences.setAutoSync(false);
         await start({ gitWrites: { clean: true, remote: 'level' }, branches: ['remote'] });
+        await setAutoSync(false);
         const success = vi.spyOn(toast, 'success');
         const sync = vi.spyOn(transport, 'syncGit');
         await open('Merge into branch…');

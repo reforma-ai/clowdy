@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
+import { Separator } from '@clowdy/components/Separator';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
@@ -13,36 +14,35 @@ import { useEffect, useRef, useState } from 'react';
 import { displayError, i18nDaemon } from '../../shared/i18nDaemon';
 import { useAgents, useRootStore } from '../../stores';
 import { daemonCommand, useTargetTransport } from '../../stores/daemonScope';
+import { gitAutoSyncOf } from '../changes/gitAutoSync';
 import {
     currentPullRequestAttribution,
-    saveGitAutoSync,
     savePullRequestAttribution,
     sourceControlPreferences,
-    syncGitAutoSync,
 } from '../changes/sourceControlPreferences';
 import { GitHubSection } from './github/GitHubSection';
 import { GitLabSection } from './gitlab/GitLabSection';
 import { isUsableProvider } from './providers/providerView';
+import { SettingsDaemonScope } from './SettingsDaemonScope';
+import { settingReadError } from './settingReadError';
 import { SshKeySection } from './sshKey/SshKeyCard';
 import { WorktreeDefaultsCard } from './WorktreeDefaultsCard';
+import { WorktreeStartRow } from './WorktreeStartRow';
 
 import type { CommitMessageProvider } from '@clowdy/protocol';
 
-export const SourceControlPage = observer(function SourceControlPage() {
+/** What the daemon of the chosen device keeps: its sign-ins, how it writes commits, and where it starts worktrees. */
+const DeviceSourceControl = observer(function DeviceSourceControl() {
     const root = useRootStore();
     const transport = useTargetTransport();
     const { agents, status, refresh } = useAgents();
     const [saving, setSaving] = useState(false);
     const [attribution, setAttribution] = useState<boolean>();
     const [attributionError, setAttributionError] = useState(false);
-    const isLocalDaemon = transport === root.transport;
-    const [remoteAutoSync, setRemoteAutoSync] = useState<boolean>();
+    const autoSync = gitAutoSyncOf(transport);
     const [savingAttribution, setSavingAttribution] = useState(false);
-    const [savingAutoSync, setSavingAutoSync] = useState(false);
     const attributionEpoch = useRef(0);
     const savingAttributionRef = useRef(false);
-    const autoSyncEpoch = useRef(0);
-    const savingAutoSyncRef = useRef(false);
     const selected = commitMessageAgent(agents);
     const options = [
         { id: '$off', label: 'Off', provider: null },
@@ -72,30 +72,15 @@ export const SourceControlPage = observer(function SourceControlPage() {
                         setAttributionError(true);
                 }
             );
-            if (!savingAutoSyncRef.current) {
-                const syncEpoch = autoSyncEpoch.current;
-                if (isLocalDaemon) {
-                    void syncGitAutoSync(transport).catch(() => undefined);
-                } else {
-                    void transport.getGitAutoSync().then(
-                        ({ enabled }) => {
-                            if (active && !savingAutoSyncRef.current && syncEpoch === autoSyncEpoch.current) {
-                                setRemoteAutoSync(enabled);
-                            }
-                        },
-                        () => undefined
-                    );
-                }
-            }
+            void autoSync.read();
         };
-        if (!isLocalDaemon) setRemoteAutoSync(undefined);
         load();
         window.addEventListener('focus', load);
         return () => {
             active = false;
             window.removeEventListener('focus', load);
         };
-    }, [isLocalDaemon, transport]);
+    }, [autoSync, transport]);
 
     async function selectAttribution(enabled: boolean) {
         const epoch = ++attributionEpoch.current;
@@ -119,36 +104,10 @@ export const SourceControlPage = observer(function SourceControlPage() {
     }
 
     async function toggleAutoSync(enabled: boolean) {
-        const previous = isLocalDaemon ? sourceControlPreferences.autoSync : (remoteAutoSync ?? true);
-        const epoch = ++autoSyncEpoch.current;
-        savingAutoSyncRef.current = true;
-        setSavingAutoSync(true);
-        if (isLocalDaemon) {
-            sourceControlPreferences.applyAutoSync(enabled);
-        } else {
-            setRemoteAutoSync(enabled);
-        }
         try {
-            if (isLocalDaemon) {
-                await saveGitAutoSync(transport, enabled);
-            } else {
-                const saved = await transport.setGitAutoSync(enabled);
-                if (epoch === autoSyncEpoch.current) setRemoteAutoSync(saved.enabled);
-            }
-        } catch {
-            if (epoch === autoSyncEpoch.current) {
-                if (isLocalDaemon) {
-                    sourceControlPreferences.applyAutoSync(previous);
-                } else {
-                    setRemoteAutoSync(previous);
-                }
-                toast.error({ message: m.desktop_settings_auto_sync_save_failed() });
-            }
-        } finally {
-            if (epoch === autoSyncEpoch.current) {
-                savingAutoSyncRef.current = false;
-                setSavingAutoSync(false);
-            }
+            await autoSync.save(enabled);
+        } catch (error) {
+            toast.error({ title: m.desktop_settings_auto_sync_save_failed(), message: displayError(error) });
         }
     }
 
@@ -163,7 +122,7 @@ export const SourceControlPage = observer(function SourceControlPage() {
     }
 
     return (
-        <SettingsLayout.Page>
+        <>
             <GitHubSection />
             <GitLabSection />
             <SshKeySection />
@@ -261,15 +220,44 @@ export const SourceControlPage = observer(function SourceControlPage() {
                     <SettingsLayout.Row
                         searchId="source-control.auto-sync"
                         title={m.desktop_settings_extra_sync_after_commit_and_merge()}
-                        description={m.desktop_git_sync_after_branch_actions()}
+                        description={
+                            autoSync.enabled === undefined && autoSync.error
+                                ? settingReadError(autoSync.error, m.desktop_settings_auto_sync_read_failed())
+                                : m.desktop_git_sync_after_branch_actions()
+                        }
                     >
                         <Switch
                             size="sm"
-                            isDisabled={savingAutoSync || (!isLocalDaemon && remoteAutoSync === undefined)}
-                            isSelected={isLocalDaemon ? sourceControlPreferences.autoSync : (remoteAutoSync ?? false)}
+                            isDisabled={autoSync.saving || autoSync.enabled === undefined}
+                            isSelected={autoSync.enabled ?? false}
                             onChange={enabled => void toggleAutoSync(enabled)}
                         />
                     </SettingsLayout.Row>
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
+            <SettingsLayout.Section title={m.desktop_settings_worktrees()}>
+                <SettingsLayout.Card>
+                    <WorktreeStartRow />
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
+        </>
+    );
+});
+
+/** Settings > Source control: what belongs to the chosen device, and below it the preferences of this window, which hold for every device. */
+export const SourceControlPage = observer(function SourceControlPage() {
+    return (
+        <SettingsLayout.Page>
+            <SettingsDaemonScope isPart>
+                <DeviceSourceControl />
+            </SettingsDaemonScope>
+            <Separator spacing={0} />
+            <SettingsLayout.Section
+                title={m.desktop_settings_window_section()}
+                description={m.desktop_settings_window_section_description()}
+            >
+                <WorktreeDefaultsCard />
+                <SettingsLayout.Card>
                     <SettingsLayout.Row
                         searchId="source-control.smart-mode"
                         title={m.desktop_git_smart_mode()}
@@ -282,9 +270,6 @@ export const SourceControlPage = observer(function SourceControlPage() {
                         />
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
-            </SettingsLayout.Section>
-            <SettingsLayout.Section title={m.desktop_settings_worktrees()}>
-                <WorktreeDefaultsCard />
             </SettingsLayout.Section>
             <SettingsLayout.Section title={m.desktop_settings_extra_diffs()} searchId="source-control.diffs">
                 <SettingsLayout.Card>

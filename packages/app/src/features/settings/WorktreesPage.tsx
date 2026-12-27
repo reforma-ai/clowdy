@@ -8,7 +8,9 @@ import { observer } from 'mobx-react-lite';
 import { ProjectIcon } from '../../shared/ProjectIcon';
 import { useRootStore } from '../../stores';
 import { FolderWorktreesList } from '../worktrees';
+import { DeviceSettingsSection } from './SettingsDaemonScope';
 import { WorktreeDefaultsCard } from './WorktreeDefaultsCard';
+import { WorktreeStartRow } from './WorktreeStartRow';
 
 export const WorktreesPage = observer(function WorktreesPage({
     headerTarget,
@@ -46,6 +48,10 @@ export const WorktreesPage = observer(function WorktreesPage({
             description={m.desktop_settings_extra_set_worktree_defaults_and_manage_checkouts_by_space()}
         >
             <WorktreeDefaultsCard />
+
+            <DeviceSettingsSection>
+                <WorktreeStartRow />
+            </DeviceSettingsSection>
 
             <Separator spacing={0} />
 

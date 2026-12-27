@@ -8,7 +8,8 @@ import { errorMessage } from '@clowdy/lib';
 import { ARCHIVE_RETENTION_DAYS } from '@clowdy/protocol';
 import { useEffect, useState } from 'react';
 
-import { useRootStore } from '../../stores';
+import { useTargetTransport } from '../../stores/daemonScope';
+import { settingReadError } from './settingReadError';
 
 import type { ArchiveRetention } from '@clowdy/protocol';
 
@@ -35,17 +36,17 @@ function deletionNotice(chats: number, days: number): string {
 }
 
 /**
- * Settings > Chat > Archived chats, the row "Delete archived chats": when the daemon deletes archived chats for good. The daemon owns the choice and sweeps by it, so the select
+ * Settings > Chat, the row "Delete archived chats" of the chosen device: when its daemon deletes archived chats for good. The daemon owns the choice and sweeps by it, so the select
  * shows what it reports. Never saves at once. Any other choice first asks the daemon how many chats it would delete now: none saves at once, some ask the person first.
- * It is a row only: `ChatPage` puts it in the Archived chats card.
+ * It is a row only: `ChatPage` puts it among the device settings.
  */
 export function ArchiveRetentionRow() {
-    const { transport } = useRootStore();
+    const transport = useTargetTransport();
     const [value, setValue] = useState<ArchiveRetention>();
     /** What the daemon stored is no choice it knows: it deletes nothing, shows Never, and the next choice replaces it. */
     const [unreadable, setUnreadable] = useState(false);
     const [busy, setBusy] = useState(false);
-    const [error, setError] = useState(false);
+    const [error, setError] = useState<string>();
 
     useEffect(() => {
         let cancelled = false;
@@ -55,8 +56,8 @@ export function ArchiveRetentionRow() {
                 setValue(settings.value);
                 setUnreadable(settings.unreadable === true);
             },
-            () => {
-                if (!cancelled) setError(true);
+            failure => {
+                if (!cancelled) setError(settingReadError(failure, m.desktop_settings_archive_setting_load_failed()));
             }
         );
         return () => {
@@ -116,11 +117,10 @@ export function ArchiveRetentionRow() {
             searchId="chat.archive-retention"
             title={m.desktop_settings_extra_delete_archived_chats()}
             description={
-                error
-                    ? m.desktop_settings_archive_setting_load_failed()
-                    : unreadable
-                      ? m.desktop_settings_archive_unreadable_option()
-                      : m.desktop_settings_archive_retention_desc()
+                error ??
+                (unreadable
+                    ? m.desktop_settings_archive_unreadable_option()
+                    : m.desktop_settings_archive_retention_desc())
             }
         >
             <Select
