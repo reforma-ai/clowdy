@@ -9,14 +9,13 @@ import {
 } from '@clowdy/components/List';
 import { Popover, PopoverScroll } from '@clowdy/components/Popover';
 import * as m from '@clowdy/i18n/messages';
-import { Eye, EyeOff, Folder, Server } from '@clowdy/icons/14';
-import { OsWindows } from '@clowdy/icons/assets';
-import { Apple } from '@clowdy/icons/logo';
+import { Eye, EyeOff, Folder } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
 import { StatusDot } from '../../shared';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { DeviceIcon } from '../backends/DeviceIcon';
 import { ChatIcon, ChatStatus } from './ChatIcon';
 import { chatListPreferences } from './chatListPreferences';
 import styles from './HiddenFoldersPopover.module.css';
@@ -218,8 +217,6 @@ const HiddenFoldersList = observer(function HiddenFoldersList({
                 onAction={key => handleAction(String(key))}
             >
                 {sections.map(section => {
-                    const DeviceIcon =
-                        section.platform === 'darwin' ? Apple : section.platform === 'windows' ? OsWindows : Server;
                     if (!showDeviceHeaders) return renderFolderRows(section);
                     return (
                         <GridListSection
@@ -229,7 +226,7 @@ const HiddenFoldersList = observer(function HiddenFoldersList({
                         >
                             <GridListHeader>
                                 <span className={styles.deviceHeader}>
-                                    <DeviceIcon size={12} className={styles.deviceIcon} aria-hidden="true" />
+                                    <DeviceIcon daemonId={section.daemonId} size={12} className={styles.deviceIcon} />
                                     <span className={styles.deviceName}>{section.machineName}</span>
                                 </span>
                             </GridListHeader>

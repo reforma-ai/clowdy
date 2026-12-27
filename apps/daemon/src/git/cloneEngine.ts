@@ -10,7 +10,7 @@ import { type GitHubAppAuth, GitHubAppError } from '../github/appAuth';
 import { type GitLabCloneAccess, GLAB_HELPER_ENV } from '../gitlab/cloneAccess';
 import { runProgram } from '../process/run';
 import { printedLines } from './commit';
-import { isGitHubComRemote, parseRemote } from './githubRemote';
+import { isGitHubComRemote, parseRemote, sshAddressOf, webAddressOf } from './githubRemote';
 import { checkGitWrite, runGitWrite } from './remote';
 
 import type { GitErrorDetails, GitHubRepo } from '@clowdy/protocol';
@@ -320,7 +320,8 @@ function withFailureDetails(
  * applies non-interactive SSH host-key trust (`accept-new`), honors explicit GitHub App mode,
  * and falls back on GitHub auth/SSH failures to GitHub App (recording `'app'` mode), signed-in
  * `gh` HTTPS, or anonymous public HTTPS when allowed. A repository on a GitLab host falls back to signed-in
- * `glab` HTTPS, then to anonymous public HTTPS.
+ * `glab` HTTPS, then to anonymous public HTTPS. Outside GitHub, a web address git has no password for is tried last
+ * over SSH, with the key of the account.
  */
 export async function cloneWithFallbacks({
     address,
@@ -394,8 +395,8 @@ export async function cloneWithFallbacks({
         primary.run.error !== 'stopped' &&
         (kind === 'git_auth_failed' || kind === 'ssh_host_key_failed');
 
-    /** Clones `url` over HTTPS and nothing else. `config` is git's for this run, `kept` is the clone's and stays in the repository. */
-    const cloneOverHttps = async (
+    /** Clones `url` in place of what failed. `config` is git's for this run, `kept` is the clone's and stays in the repository. */
+    const cloneInstead = async (
         url: string,
         env: Record<string, string>,
         config: string[],
@@ -417,7 +418,7 @@ export async function cloneWithFallbacks({
                 url,
                 destination,
             ],
-            httpsEnv(env),
+            env,
             signal,
             timeoutMs,
             {
@@ -430,6 +431,9 @@ export async function cloneWithFallbacks({
         if (signal.aborted) throw unavailable('The clone was cancelled');
         return run.code === 0 && run.error === undefined;
     };
+    /** `cloneInstead` over HTTPS and nothing else. */
+    const cloneOverHttps = (url: string, env: Record<string, string>, config: string[], kept: string[] = []) =>
+        cloneInstead(url, httpsEnv(env), config, kept);
     const cloneAnonymously = (url: string) =>
         cloneOverHttps(
             url,
@@ -437,6 +441,33 @@ export async function cloneWithFallbacks({
             ['-c', 'credential.helper=', '-c', 'http.lowSpeedLimit=1', '-c', 'http.lowSpeedTime=10'],
             ['--config', `remote.origin.pushurl=${address}`]
         );
+
+    /**
+     * Clones from `ssh` in place of `web`, which stays the address of origin: a Space knows its repository by it. Later pulls and pushes go over SSH too. A server that does not answer there
+     * is given up on soon, and one whose own key changed is an error of its own, which no key of the account helps with.
+     */
+    const cloneOverSsh = async (ssh: string, web: string): Promise<boolean> => {
+        const probe = await runGitWrite(
+            cwd,
+            ['-c', 'protocol.ext.allow=never', 'ls-remote', '--quiet', '--', ssh, 'HEAD'],
+            sshEnv,
+            signal,
+            FALLBACK_HTTP_TIMEOUT_MS
+        );
+        if (signal.aborted) throw unavailable('The clone was cancelled');
+        if (probe.code !== 0 || probe.error !== undefined) {
+            const problem = classifyCloneFailure(probe, probe.stderr, probe.stdout);
+            if (problem !== 'ssh_host_key_changed' && problem !== 'ssh_host_key_failed') return false;
+            try {
+                checkGitWrite(probe, environment, 'clone', 'clone the repository');
+            } catch (error) {
+                throw withFailureDetails(error, problem, remote) ?? error;
+            }
+        }
+
+        const instead = `url.${ssh}.insteadOf=${web}`;
+        return cloneInstead(web, { ...sshEnv, GIT_ALLOW_PROTOCOL: 'ssh' }, ['-c', instead], ['--config', instead]);
+    };
 
     let pendingGrantError: unknown;
     if (mayFallBack && githubRepo && fallbacks) {
@@ -526,6 +557,15 @@ export async function cloneWithFallbacks({
             }
         }
     }
+
+    // Git has no password for a web address, but the server may know the SSH key of this account.
+    const ssh =
+        kind === 'git_auth_failed' && mayFallBack && !githubRepo && remote && /^https?:/i.test(address)
+            ? sshAddressOf(remote)
+            : undefined;
+    // A credential that did not work is not kept, and the whole name with `.git` keeps the rewrite off a repository whose name only starts the same.
+    if (ssh && remote && (await cloneOverSsh(ssh, webAddressOf(remote, /^http:/i.test(address) ? 'http' : 'https'))))
+        return;
 
     if (pendingGrantError) throw pendingGrantError;
 

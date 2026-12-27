@@ -551,6 +551,8 @@ export type GitPullRequestInfo =
           requestDestination?: { name: string; commit?: string; protection?: 'protected' | 'unprotected' };
           /** All effective origin push URLs name the same GitLab project as its fetch URL: the app may push before it opens GitLab's form or creates the merge request. */
           gitLabCreate?: true;
+          /** `origin` is on a site of `gitSiteOf`, and all its effective push URLs name the same repository: the app may push before it opens the site's form. */
+          siteCreate?: true;
           /** `origin` is on a GitLab host (GitLab.com or a self-managed host the user added): the pull request is a merge request, read through `glab`. Absent: GitHub. */
           provider?: 'gitlab';
           /**

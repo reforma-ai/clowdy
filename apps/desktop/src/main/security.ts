@@ -2,6 +2,7 @@ import { WINDOW_MATERIAL_ARGUMENT } from '../shared/bridge';
 import { PREFERRED_BROWSER_TARGET } from '../shared/browser';
 
 import type {
+    App,
     BrowserWindowConstructorOptions,
     CustomScheme,
     Session,
@@ -18,6 +19,16 @@ const WINDOWS_MICA_BUILD = 22621;
 export const APP_SCHEME = 'app';
 export const APP_HOST = 'clowdy';
 export const APP_ORIGIN = `${APP_SCHEME}://${APP_HOST}`;
+
+/** Apply before any renderer starts. DNS hints bypass session proxies and a child can miss per-view arguments. */
+export function disableSpeculativeDns(commandLine: Pick<App['commandLine'], 'appendSwitch' | 'getSwitchValue'>): void {
+    const key = 'dnsPrefetchingEnabled';
+    const settings = commandLine
+        .getSwitchValue('blink-settings')
+        .split(',')
+        .filter(setting => setting.trim() && setting.split('=')[0].trim() !== key);
+    commandLine.appendSwitch('blink-settings', [...settings, `${key}=false`].join(','));
+}
 
 /** App actions always open outside; links in user content may use the browser panel. */
 export function routeAppLink(

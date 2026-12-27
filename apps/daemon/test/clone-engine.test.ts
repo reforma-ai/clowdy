@@ -357,16 +357,17 @@ withScripts('GitClone fallbacks on GitLab', () => {
     test.each([
         ['a private repository without a login', 'git@gitlab.com:acme/app.git', 'gitlab.com', 2],
         ['a host that is not GitLab', 'git@bitbucket.org:acme/app.git', 'bitbucket.org', 1],
-        ['an address over plain http', 'http://gitlab.com/acme/app.git', 'gitlab.com', 1],
+        // One more is the try over SSH, which a web address gets.
+        ['an address over plain http', 'http://gitlab.com/acme/app.git', 'gitlab.com', 2],
         [
             'a web address with a port, which glab has no login for',
             'https://gitlab.com:8443/acme/app.git',
             'gitlab.com:8443',
-            1,
+            2,
         ],
     ])('names the repository when nothing worked: %s', async (_what, url, host, calls) => {
         const fake = gitLabGit('https://nowhere.example/x.git', 'never');
-        const glab = host === 'gitlab.com' && calls === 2 ? undefined : '/x/glab';
+        const glab = url.startsWith('git@gitlab.com') ? undefined : '/x/glab';
 
         const caught = await cloneWith(fake, url, accessOf(glab, ['gitlab.com']).access).catch(error => error);
 
@@ -410,6 +411,103 @@ withScripts('GitClone fallbacks on GitLab', () => {
 
         await expect(clone).rejects.toMatchObject({ code: 'unavailable' });
         expect(existsSync(join(fake.dir, 'clone'))).toBe(false);
+    });
+});
+
+withScripts('GitClone fallback to SSH', () => {
+    /** A git that has no password for the web, and gets `ssh` when the server knows the key. */
+    const sshGit = (ssh: string) => {
+        const origin = makeBareOrigin();
+        return makeFakeGitEnv(
+            [
+                'for dest; do :; done',
+                'printf \'%s\\n\' "$*" >> "$LOG"',
+                'eval "WEB=\\${$(($# - 1))}"',
+                'case " $* " in',
+                `  *" ls-remote --quiet -- ${ssh} HEAD "*) exit 0 ;;`,
+                `  *" -c url.${ssh}.insteadOf="*)`,
+                `    exec env -u GIT_ALLOW_PROTOCOL "$REAL_GIT" clone --quiet --config "url.${origin}.insteadOf=$WEB" -- "$WEB" "$dest" ;;`,
+                'esac',
+                'echo "fatal: could not read Username for \'https://x\': terminal prompts disabled" >&2',
+                'exit 128',
+            ].join('\n')
+        );
+    };
+    const cloneWith = (fake: ReturnType<typeof makeFakeGitEnv>, url: string) =>
+        new GitClone({
+            projectsDir: fake.dir,
+            environment: new WriteEnvironment({ env: () => fake.env, home: fake.home }),
+        }).clone({ url, path: join(fake.dir, 'clone') }, () => undefined, new AbortController().signal);
+
+    test.each([
+        [
+            'https://dev:s3cret-token@bitbucket.org/acme/app',
+            'git@ssh.bitbucket.org:acme/app.git',
+            'https://bitbucket.org/acme/app.git',
+        ],
+        [
+            'https://git.acme.dev:8443/team/tools/app.git',
+            'git@git.acme.dev:team/tools/app.git',
+            'https://git.acme.dev:8443/team/tools/app.git',
+        ],
+        [
+            'https://dev.azure.com/acme/My%20Site/_git/app',
+            'git@ssh.dev.azure.com:v3/acme/My%20Site/app',
+            'https://dev.azure.com/acme/My%20Site/_git/app',
+        ],
+        [
+            'https://dev.azure.com/acme/_git/app',
+            'git@ssh.dev.azure.com:v3/acme/app/app',
+            'https://dev.azure.com/acme/_git/app',
+        ],
+    ])(
+        'clones %s with the SSH key and keeps its web address for origin, with no credential',
+        async (url, ssh, origin) => {
+            const fake = sshGit(ssh);
+
+            const result = await cloneWith(fake, url);
+
+            expect(git(result, 'config', '--local', '--get', 'remote.origin.url')).toBe(origin);
+            expect(readFileSync(join(result, '.git', 'config'), 'utf8')).not.toContain('s3cret');
+            expect(readFileSync(fake.log, 'utf8').trim().split('\n').at(-1)).toContain(
+                `--config url.${ssh}.insteadOf=${origin} -- ${origin}`
+            );
+        }
+    );
+
+    test('says what git said of the web address when the server knows no key', async () => {
+        const fake = sshGit('git@nowhere.example:x/y.git');
+
+        await expect(cloneWith(fake, 'https://codeberg.org/acme/app.git')).rejects.toMatchObject({
+            details: {
+                reason: 'git_auth_failed',
+                repository: { host: 'codeberg.org', owner: 'acme', name: 'app' },
+            },
+        });
+    });
+
+    test('says that the key of the server itself changed, which no key of the account helps with', async () => {
+        const fake = makeFakeGitEnv(
+            [
+                'case " $* " in',
+                '  *" ls-remote "*) echo "Host key verification failed." >&2; exit 128 ;;',
+                'esac',
+                'echo "fatal: could not read Username for \'https://x\': terminal prompts disabled" >&2',
+                'exit 128',
+            ].join('\n')
+        );
+
+        await expect(cloneWith(fake, 'https://codeberg.org/acme/app.git')).rejects.toMatchObject({
+            details: { reason: 'ssh_host_key_failed', repository: { host: 'codeberg.org' } },
+        });
+    });
+
+    test('does not try SSH for a repository on GitHub, which has its own sign-in', async () => {
+        const fake = sshGit('git@github.com:acme/app.git');
+
+        await expect(cloneWith(fake, 'https://github.com/acme/app.git')).rejects.toMatchObject({
+            details: { reason: 'git_auth_failed' },
+        });
     });
 });
 

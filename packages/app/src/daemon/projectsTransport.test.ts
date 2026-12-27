@@ -1875,6 +1875,10 @@ describe('HttpTransport git writes', () => {
         await read.transport.installGitLab();
         await read.transport.startGitLabSignIn('gitlab.com');
         await read.transport.cancelGitLabSignIn();
+        await read.transport.getSshKey();
+        await read.transport.getSshKey('rsa');
+        await read.transport.createSshKey();
+        await read.transport.createSshKey('rsa');
 
         expect(read.sent.map(request => [request.url, request.method ?? 'GET', request.body])).toEqual([
             ['http://127.0.0.1:4310/v1/gitlab', 'GET', undefined],
@@ -1884,6 +1888,10 @@ describe('HttpTransport git writes', () => {
             ['http://127.0.0.1:4310/v1/gitlab/install', 'POST', {}],
             ['http://127.0.0.1:4310/v1/gitlab/sign-in', 'POST', { host: 'gitlab.com' }],
             ['http://127.0.0.1:4310/v1/gitlab/sign-in/cancel', 'POST', {}],
+            ['http://127.0.0.1:4310/v1/ssh-key', 'GET', undefined],
+            ['http://127.0.0.1:4310/v1/ssh-key?type=rsa', 'GET', undefined],
+            ['http://127.0.0.1:4310/v1/ssh-key', 'POST', {}],
+            ['http://127.0.0.1:4310/v1/ssh-key', 'POST', { type: 'rsa' }],
         ]);
     });
 

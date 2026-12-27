@@ -2,8 +2,9 @@ import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
 import { Spinner } from '@clowdy/components/Spinner';
 import * as m from '@clowdy/i18n/messages';
-import { Check, Laptop, Server } from '@clowdy/icons/14';
+import { Check } from '@clowdy/icons/14';
 
+import { DeviceIcon } from '../backends/DeviceIcon';
 import { thisComputerName } from '../remote/remoteView';
 import { ChipTrigger } from './ChipTrigger';
 
@@ -46,15 +47,7 @@ export function DraftMachineSelect({
     const displayedLabel = choiceLabel(displayed);
     const trigger = (
         <ChipTrigger
-            icon={
-                isEnsuring ? (
-                    <Spinner size="xxs" aria-hidden="true" />
-                ) : displayed.isLocal ? (
-                    <Laptop aria-hidden="true" />
-                ) : (
-                    <Server aria-hidden="true" />
-                )
-            }
+            icon={isEnsuring ? <Spinner size="xxs" aria-hidden="true" /> : <DeviceIcon daemonId={displayed.daemonId} />}
             label={displayedLabel}
             aria-label={isEnsuring ? m.desktop_connecting_name({ name: displayedLabel }) : `Machine: ${displayedLabel}`}
             isDisabled={disabled}
@@ -103,7 +96,7 @@ export function DraftMachineSelect({
                                 key={choice.daemonId}
                                 id={choice.daemonId}
                                 text={choiceLabel(choice)}
-                                icon={choice.isLocal ? <Laptop /> : <Server />}
+                                icon={<DeviceIcon daemonId={choice.daemonId} />}
                                 isDisabled={unavailable}
                                 endAffix={
                                     choiceEnsuring ? (

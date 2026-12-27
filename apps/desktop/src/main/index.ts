@@ -97,6 +97,7 @@ import {
     APP_SCHEME,
     appScheme,
     captionSymbolColor,
+    disableSpeculativeDns,
     hasLaunchSwitches,
     isTrustedUrl,
     lockNavigation,
@@ -107,6 +108,8 @@ import {
 } from './security';
 import { createSpeechService, microphoneAccess } from './speech';
 import { zoomBounds } from './zoomBounds';
+
+disableSpeculativeDns(app.commandLine);
 
 /**
  * The renderer's files, served from `app://clowdy` in every run, so a development run has the same origin, the same

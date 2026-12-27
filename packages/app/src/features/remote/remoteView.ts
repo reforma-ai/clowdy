@@ -29,6 +29,11 @@ export function addressOf({ host, user, port }: Pick<RemoteEnvironment, 'host' |
     return `${user ? `${user}@` : ''}${name}:${port ?? 22}`;
 }
 
+/** The Linux distribution of an SSH device: what it says while it is connected, else what it said last. */
+export function sshDistroOf(environment: RemoteEnvironment, status: RemoteStatus): string | undefined {
+    return (status.state === 'connected' ? status.distro : undefined) ?? environment.distro;
+}
+
 /**
  * What the person runs on the server to see that it runs. The full path, since the install puts the script in `~/.local/bin`, which a shell that was open before may not have on its
  * `PATH` yet (a new login has it).

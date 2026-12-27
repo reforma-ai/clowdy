@@ -1979,6 +1979,8 @@ describe('GET /v1/projects/info', () => {
         mkdirSync(plain);
         h.ok('project.update', { projectId: bare.id, folders: [{ id: folderIds(bare.id)[0] }, { path: plain }] });
         git(repo.path, 'remote', 'add', 'origin', 'git@github.com:acme/app.git');
+        // Where git goes for it is not what the repository is called.
+        git(repo.path, 'config', 'url.git@elsewhere.example:x/y.git.insteadOf', 'git@github.com:acme/app.git');
         rmSync(gone.path, { recursive: true, force: true });
         h.ok('chat.create', { projectId: repo.id });
         h.ok('chat.create', { projectId: repo.id });
@@ -2113,7 +2115,7 @@ describe('GET /v1/projects/info', () => {
             const bin = tempDir('slow-git');
             const path = process.env.PATH;
 
-            writeFileSync(join(bin, 'git'), `#!/bin/sh\n[ "$1" = remote ] && sleep 0.3\nexec '${REAL_GIT}' "$@"\n`, {
+            writeFileSync(join(bin, 'git'), `#!/bin/sh\n[ "$1" = config ] && sleep 0.3\nexec '${REAL_GIT}' "$@"\n`, {
                 mode: 0o755,
             });
             process.env.PATH = `${bin}:${path}`;

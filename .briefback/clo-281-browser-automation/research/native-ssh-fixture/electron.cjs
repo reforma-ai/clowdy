@@ -3,15 +3,15 @@ const { execFileSync } = require('node:child_process');
 const { randomUUID, X509Certificate } = require('node:crypto');
 const { lookup } = require('node:dns/promises');
 const { readFileSync } = require('node:fs');
-const { createServer: createHttpServer } = require('node:http');
-const { createConnection, createServer } = require('node:net');
+const { createServer: createHttpServer, request } = require('node:http');
 const path = require('node:path');
 const { app, BrowserWindow, session } = require('electron');
 
 const root = process.env.CLO932_DIR;
 assert(root && path.isAbsolute(root));
-const { BrowserViews, installBrowserPermissions } = require(path.join(root, 'views.cjs'));
+const { BrowserViews, disableSpeculativeDns, installBrowserPermissions } = require(path.join(root, 'views.cjs'));
 const { BrowserAgent } = require(path.join(root, 'agent.cjs'));
+const { openSshBrowserProxy } = require(path.join(root, 'proxy.cjs'));
 const name = process.env.CLO932_NAME;
 const port = Number(process.env.CLO932_HTTP);
 const tlsPort = Number(process.env.CLO932_TLS);
@@ -19,6 +19,8 @@ const origin = `http://localhost:${port}`;
 const page = `${origin}/page`;
 
 app.setPath('userData', path.join(root, 'profile'));
+app.commandLine.appendSwitch('site-per-process');
+disableSpeculativeDns(app.commandLine);
 app.on('window-all-closed', () => {});
 setTimeout(() => {
     console.error('Electron fixture timed out');
@@ -47,26 +49,41 @@ async function makeViews(partition) {
 }
 
 async function remoteSession(label) {
-    const socksPath = path.join(root, `socks-${label}`);
-    // Hold the browser-facing port for this run, including after OpenSSH's listener disappears.
-    const relay = createServer(client => {
-        const upstream = createConnection(socksPath);
-        client.on('error', () => upstream.destroy());
-        upstream.on('error', () => client.destroy());
-        upstream.on('close', () => client.destroy());
-        client.on('close', () => upstream.destroy());
-        client.pipe(upstream).pipe(client);
-    });
-    const relayPort = await listen(relay);
+    const lifetime = new AbortController();
+    const proxy = await openSshBrowserProxy(path.join(root, `socks-${label}`), lifetime.signal);
     const partition = session.fromPartition(`persist:fixture-peer-${label}`);
+    app.on('login', (event, contents, _details, auth, callback) => {
+        if (contents && contents.session !== partition) return;
+        const credentials = proxy.authenticate(auth);
+        if (!credentials) return;
+        event.preventDefault();
+        callback(credentials.username, credentials.password);
+    });
     await partition.setProxy({
         mode: 'fixed_servers',
-        proxyRules: `socks5://127.0.0.1:${relayPort}`,
+        proxyRules: `127.0.0.1:${proxy.port}`,
         proxyBypassRules: '<-loopback>',
     });
     await partition.forceReloadProxyConfig();
-    assert.equal(await partition.resolveProxy(page), `SOCKS5 127.0.0.1:${relayPort}`);
-    return partition;
+    await partition.closeAllConnections();
+    const expected = `PROXY 127.0.0.1:${proxy.port}`;
+    assert.deepEqual(await Promise.all([partition.resolveProxy(page), partition.resolveProxy('https://browser-route.invalid/')]), [expected, expected]);
+    return { partition, lifetime, proxy };
+}
+
+function proxyRequest(port, url, headers = {}, body) {
+    return new Promise((resolve, reject) => {
+        const req = request({ host: '127.0.0.1', port, path: url, method: body === undefined ? 'GET' : 'POST', headers: { Host: new URL(url).host, ...headers } }, response => {
+            response.setEncoding('utf8');
+            let data = '';
+            response.on('data', chunk => { data += chunk; });
+            response.on('end', () => resolve({ status: response.statusCode, body: data }));
+            response.on('error', reject);
+        });
+        req.setTimeout(3000, () => req.destroy(new Error('Proxy request timed out')));
+        req.on('error', reject);
+        req.end(body);
+    });
 }
 
 function execute(contents, script) {
@@ -84,18 +101,58 @@ async function daemonMarker(label) {
     return response.text();
 }
 
-async function checkDnsPrefetch(localTab, remoteTab) {
+function insertDnsHint(target, name) {
+    const hints = `<meta http-equiv="x-dns-prefetch-control" content="on"><link rel="dns-prefetch" href="//${name}">`;
+    return target.executeJavaScript(`document.head.insertAdjacentHTML('beforeend', ${JSON.stringify(hints)})`);
+}
+
+async function checkDnsPrefetch(localTab, views) {
+    const remoteTab = openTab(views);
+    await remoteTab.loadURL(page);
     const netLog = remoteTab.session.netLog;
     const file = path.join(root, 'dns-netlog.json');
     const nonce = randomUUID();
+    const ordinary = `ordinary-${nonce}.invalid`;
     const direct = `direct-${nonce}.invalid`;
     const remote = `remote-${nonce}.invalid`;
+    const frame = `frame-${nonce}.invalid`;
+    const header = `header-${nonce}.invalid`;
+    const child = `child-${nonce}.invalid`;
+    const frameUrl = `http://remote-a.test:${port}/dns-hint?host=${header}`;
+    const childUrl = `http://remote-a.test:${port}/dns-hint?host=${child}`;
     await netLog.startLogging(file);
     try {
-        for (const [tab, name] of [[localTab, direct], [remoteTab, remote]]) {
-            const hints = `<meta http-equiv="x-dns-prefetch-control" content="on"><link rel="dns-prefetch" href="//${name}">`;
-            await execute(tab, `document.head.insertAdjacentHTML('beforeend', ${JSON.stringify(hints)})`);
-        }
+        await localTab.session.resolveHost(ordinary, { queryType: 'A', source: 'dns' }).catch(() => undefined);
+        await insertDnsHint(localTab, direct);
+        await insertDnsHint(remoteTab, remote);
+        await execute(remoteTab, `new Promise(resolve => {
+            const frame = document.createElement('iframe');
+            frame.onload = resolve;
+            frame.src = ${JSON.stringify(frameUrl)};
+            document.body.append(frame);
+        })`);
+        const childFrame = remoteTab.mainFrame.frames.find(frame => frame.url === frameUrl);
+        assert(childFrame, 'expected the cross-site frame');
+        assert.notEqual(childFrame.processId, remoteTab.mainFrame.processId);
+        assert.equal(await childFrame.executeJavaScript('document.title'), 'DNS hint fixture');
+        await insertDnsHint(childFrame, frame);
+
+        const childLoaded = new Promise(resolve => {
+            app.once('web-contents-created', (_event, contents) => {
+                contents.once('did-finish-load', () => resolve(contents));
+            });
+        });
+        await remoteTab.executeJavaScript(`(() => {
+            const link = document.createElement('a');
+            link.href = ${JSON.stringify(childUrl)};
+            link.target = '_blank';
+            document.body.append(link);
+            link.click();
+        })()`, true);
+        const childTab = await childLoaded;
+        assert.equal(childTab.session, remoteTab.session);
+        assert.equal(childTab.getTitle(), 'DNS hint fixture');
+        assert(views.state().tabs.some(tab => tab.url === childUrl), 'expected a native child tab');
         await new Promise(resolve => setTimeout(resolve, 2500));
     } finally {
         await netLog.stopLogging();
@@ -103,9 +160,9 @@ async function checkDnsPrefetch(localTab, remoteTab) {
     const log = JSON.parse(readFileSync(file, 'utf8'));
     const query = log.constants.logEventTypes.DNS_TRANSACTION_QUERY;
     const hasQuery = name => log.events.some(event => event.type === query && JSON.stringify(event.params ?? {}).includes(name));
-    assert(hasQuery(direct), 'DNS containment check is inconclusive: the Desktop control did not record a DNS query');
-    assert(!hasQuery(remote), 'The proxied page caused a Desktop DNS prefetch query');
-    console.log('PASS no Desktop DNS prefetch query for the proxied page');
+    assert(hasQuery(ordinary), 'the local session did not record an ordinary DNS lookup');
+    assert.deepEqual([direct, remote, frame, header, child].filter(hasQuery), [], 'a page caused a Desktop DNS prefetch query');
+    console.log('PASS no speculative DNS from local or routed pages, with ordinary Desktop DNS still active');
 }
 
 async function run() {
@@ -133,7 +190,18 @@ async function run() {
     assert(hitsBeforeRemote > 0);
     console.log('PASS desktop tab reaches desktop localhost at the same URL and port');
 
-    const a = await remoteSession('a');
+    const aRoute = await remoteSession('a');
+    const a = aRoute.partition;
+    const aPort = aRoute.proxy.port;
+    assert.equal((await proxyRequest(aPort, page)).status, 407);
+    console.log('PASS unauthenticated local requests are denied by the browser proxy');
+    const auth = aRoute.proxy.authenticate({ isProxy: true, host: '127.0.0.1', port: aPort, scheme: 'basic', realm: 'clowdy-remote' });
+    assert(auth);
+    const body = await proxyRequest(aPort, `${origin}/echo`, {
+        'Proxy-Authorization': `Basic ${Buffer.from(`${auth.username}:${auth.password}`).toString('base64')}`,
+        'Transfer-Encoding': 'chunked',
+    }, 'chunked-request');
+    assert.deepEqual(body, { status: 200, body: 'chunked-request' });
     const aViews = await makeViews(a);
     const agent = new BrowserAgent(() => {});
     const action = input => agent.execute({
@@ -144,6 +212,7 @@ async function run() {
     const aTab = aViews.agentTab('fixture', opened.tabId, false, false, true).contents;
     assert.equal(aTab.getTitle(), 'remote-a');
     assert.equal(await execute(aTab, 'window.subresourceMarker'), 'remote-a');
+    assert.equal(await execute(aTab, "fetch('/proxy-header').then(response => response.text())"), 'false');
     assert.equal(aViews.controlVisible, false);
     assert.equal(aViews.agentVisible(opened.tabId, 'fixture'), false);
     const observed = await action({ type: 'observe', full: true });
@@ -153,7 +222,7 @@ async function run() {
     assert.equal(await execute(aTab, 'document.querySelector("button").dataset.clicked'), 'yes');
     console.log('PASS remote A localhost and real BrowserAgent observe/click on the same native tab with the panel hidden');
 
-    if (process.env.CLOWDY_CHECK_BROWSER_DNS_PREFETCH === '1') await checkDnsPrefetch(localTab, aTab);
+    if (process.env.CLOWDY_CHECK_BROWSER_DNS_PREFETCH === '1') await checkDnsPrefetch(localTab, aViews);
 
     assert.deepEqual(await a.cookies.get({ url: origin, name: 'desktop_profile' }), []);
     await a.cookies.set({ url: origin, name: 'remote_profile', value: 'a' });
@@ -162,7 +231,11 @@ async function run() {
     console.log('PASS same-origin cookies isolated between desktop and remote A');
 
     const routes = await execute(aTab, `(async () => {
-        window.marker = async () => (await fetch('/marker', { cache: 'no-store' })).text();
+        window.marker = async () => {
+            const response = await fetch('/marker', { cache: 'no-store' });
+            if (!response.ok) throw new Error('Marker route unavailable');
+            return response.text();
+        };
         window.fromWorker = (worker, path = '/marker') => new Promise(resolve => {
             worker.onmessage = event => resolve(event.data);
             worker.postMessage(path);
@@ -226,7 +299,7 @@ async function run() {
     assert.equal(seen, process.env.CLO932_PEER_IP);
     console.log(`PASS Docker DNS name reached a separate egress endpoint, which saw the SSH host bridge address ${seen}`);
 
-    const b = await remoteSession('b');
+    const { partition: b } = await remoteSession('b');
     const bTab = openTab(await makeViews(b));
     assert.deepEqual(await b.cookies.get({ url: origin, name: 'remote_profile' }), []);
     await bTab.loadURL(page);
@@ -235,7 +308,8 @@ async function run() {
     assert.deepEqual(await Promise.all([daemonMarker('a'), daemonMarker('b')]), ['remote-a', 'remote-b']);
     console.log('PASS both forwards stay with their original peers after the A alias is retargeted to B');
 
-    execFileSync('docker', ['kill', `${name}-a`], { timeout: 10_000, stdio: 'pipe' });
+    aRoute.lifetime.abort();
+    assert.equal((await proxyRequest(aPort, page)).status, 503);
     const failed = await execute(aTab, `(async () => ({
         fetch: await marker().catch(() => 'blocked'),
         dedicated: await fromWorker(dedicated),
@@ -248,13 +322,18 @@ async function run() {
         fetch: 'blocked', dedicated: 'blocked', shared: 'blocked', service: 'blocked',
         existingWebSocket: 1006, newWebSocket: 'blocked',
     });
-    await assert.rejects(namedTab.loadURL(`${page}?disconnect=1`), /ERR_(SOCKS|PROXY|CONNECTION|EMPTY)/);
+    const status = new Promise(resolve => namedTab.once('did-navigate', (_event, _url, code) => resolve(code)));
+    await namedTab.loadURL(`${page}?disconnect=1`);
+    assert.equal(await status, 503);
+    assert.equal(await daemonMarker('a'), 'remote-a', 'proxy revocation must not depend on SSH having exited');
+    console.log('PASS revoking A closes its WebSocket and denies further requests at the same proxy port');
+
+    execFileSync('docker', ['kill', `${name}-a`], { timeout: 10_000, stdio: 'pipe' });
     await bTab.loadURL(`${page}?other=1`);
     assert.equal(bTab.getTitle(), 'remote-b');
     await assert.rejects(daemonMarker('a'), TypeError);
     assert.equal(await daemonMarker('b'), 'remote-b');
     assert.deepEqual(desktopHits.slice(hitsBeforeRemote), [], 'unexpected requests reached Desktop');
-    console.log('PASS killing A closes the live WebSocket and blocks new navigation, fetch, worker and WebSocket traffic');
     console.log('PASS B remains reachable and the desktop listener receives zero remote-fixture requests');
 
     agent.end('fixture-lease');

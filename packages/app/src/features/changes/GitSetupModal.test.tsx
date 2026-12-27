@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FIXTURE_GITLAB_SELF_HOST } from '../../daemon/fixtureGitLabSetup';
+import { FIXTURE_RSA_KEY, FIXTURE_SSH_KEY } from '../../daemon/fixtureSshKey';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { TransportError } from '../../daemon/transport';
 import { RootStore } from '../../stores';
@@ -14,6 +15,8 @@ import { type SpaceFolderEntry, SpaceFolderProblem } from '../spaceFolders/Space
 import { SpaceFolderSetup } from '../spaceFolders/SpaceFolderSetup';
 import { spaceClones } from '../spaceFolders/spaceClones';
 import { openGitSetupModal } from './GitSetupModal';
+
+import type { FixtureSshKeyScript } from '../../daemon/fixtureSshKey';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -242,10 +245,11 @@ describe('GitSetupModal & spaceClones recovery', () => {
         const text = () => Modal.opened.at(-1)?.windowEl?.textContent ?? '';
         const open = async (
             gitLab: 'no_glab' | 'not_signed_in' | undefined,
-            options: { host?: string; url?: string }
+            options: { host?: string; url?: string; owner?: string; reason?: string },
+            sshKey?: FixtureSshKeyScript
         ) => {
             root.dispose();
-            root = new RootStore(new FixtureTransport({ gitLab }), { storage });
+            root = new RootStore(new FixtureTransport({ gitLab, sshKey }), { storage });
             await root.load();
             await act(async () => {
                 openGitSetupModal({
@@ -256,8 +260,10 @@ describe('GitSetupModal & spaceClones recovery', () => {
                     failure: {
                         message: 'Permission denied (publickey).',
                         details: {
-                            reason: 'git_auth_failed',
-                            ...(options.host && { repository: { host: options.host, owner: 'acme', name: 'app' } }),
+                            reason: options.reason ?? 'git_auth_failed',
+                            ...(options.host && {
+                                repository: { host: options.host, owner: options.owner ?? 'acme', name: 'app' },
+                            }),
                         },
                     },
                     onRetry: vi.fn(),
@@ -299,6 +305,86 @@ describe('GitSetupModal & spaceClones recovery', () => {
 
             expect(text()).toContain(m.desktop_git_setup_modal_site_description({ site }));
             expect(text()).not.toMatch(/GitLab|GitHub/);
+        });
+
+        const named = (label: string) => buttonNamed(Modal.opened.at(-1)!.windowEl!, label);
+
+        it('creates a key for Bitbucket and opens the page to add it on', async () => {
+            await open(undefined, { host: 'bitbucket.org' });
+            await vi.waitFor(() => expect(text()).toContain(m.desktop_ssh_key_none()));
+            expect(named(m.desktop_open_name({ name: 'Bitbucket' }))).toBeUndefined();
+
+            await press(named(m.desktop_ssh_key_create())!);
+
+            await vi.waitFor(() => expect(text()).toContain(FIXTURE_SSH_KEY));
+            expect(text()).toContain(m.desktop_ssh_key_add_to_site({ site: 'Bitbucket' }));
+            expect(named(m.desktop_ssh_key_copy())).toBeDefined();
+            expect(named(m.desktop_ssh_key_create())).toBeUndefined();
+            expect(named(m.desktop_open_name({ name: 'Bitbucket' }))?.getAttribute('href')).toBe(
+                'https://bitbucket.org/account/settings/ssh-keys/'
+            );
+        });
+
+        it('asks for an RSA key for Azure DevOps, also when there is another', async () => {
+            await open(undefined, { host: 'dev.azure.com', owner: 'acme/site/_git' }, 'ready');
+            await vi.waitFor(() => expect(text()).toContain(m.desktop_ssh_key_none()));
+
+            await press(named(m.desktop_ssh_key_create())!);
+
+            await vi.waitFor(() => expect(text()).toContain(FIXTURE_RSA_KEY));
+            expect(named(m.desktop_open_name({ name: 'Azure DevOps' }))?.getAttribute('href')).toBe(
+                'https://dev.azure.com/acme/_usersSettings/keys'
+            );
+        });
+
+        it.each([
+            ['locked', () => m.desktop_ssh_key_locked()],
+            ['no_ssh', () => m.desktop_ssh_key_no_openssh()],
+            ['old', () => m.desktop_ssh_key_update_clowdy()],
+        ] as const)('says what is in the way of a key: %s', async (script, words) => {
+            await open(undefined, { host: 'codeberg.org' }, script);
+
+            await vi.waitFor(() => expect(text()).toContain(words()));
+            expect(named(m.desktop_ssh_key_create())).toBeUndefined();
+        });
+
+        it('keeps the key it creates when the window gets the focus back meanwhile', async () => {
+            await open(undefined, { host: 'codeberg.org' });
+            await vi.waitFor(() => expect(named(m.desktop_ssh_key_create())).toBeDefined());
+            const create = root.transport.createSshKey.bind(root.transport);
+            const read = vi.spyOn(root.transport, 'getSshKey');
+            let finish = () => {};
+            vi.spyOn(root.transport, 'createSshKey').mockImplementationOnce(async type => {
+                await new Promise<void>(resolve => (finish = resolve));
+                return create(type);
+            });
+
+            await press(named(m.desktop_ssh_key_create())!);
+            await act(async () => void window.dispatchEvent(new Event('focus')));
+            expect(read).not.toHaveBeenCalled();
+            await act(async () => finish());
+
+            await vi.waitFor(() => expect(text()).toContain(FIXTURE_SSH_KEY));
+        });
+
+        it('keeps a refusal to create a key in a toast, with the button ready again', async () => {
+            await open(undefined, { host: 'codeberg.org' });
+            await vi.waitFor(() => expect(named(m.desktop_ssh_key_create())).toBeDefined());
+            vi.spyOn(root.transport, 'createSshKey').mockRejectedValueOnce(
+                new TransportError('The file is taken', 409)
+            );
+
+            await press(named(m.desktop_ssh_key_create())!);
+
+            await vi.waitFor(() => expect(toasts.error).toHaveBeenCalledWith({ message: 'The file is taken' }));
+            expect(named(m.desktop_ssh_key_create())).toBeDefined();
+        });
+
+        it('offers no key when the server showed another host key', async () => {
+            await open(undefined, { host: 'bitbucket.org', reason: 'ssh_host_key_failed' });
+
+            expect(text()).toContain(m.desktop_git_setup_modal_site_host_key_description({ site: 'Bitbucket' }));
+            expect(text()).not.toContain(m.desktop_ssh_key_none());
         });
 
         it('says it cannot sign in to an unknown host, until it is added as a GitLab host', async () => {

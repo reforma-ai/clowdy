@@ -124,6 +124,9 @@ import type {
     ServerStartRequest,
     SkillCatalog,
     SleepMode,
+    SshKeyRequest,
+    SshKeySetup,
+    SshKeyType,
     StreamItem,
     SyncedComposerDraft,
     SyncedComposerDraftInput,
@@ -988,6 +991,14 @@ export class HttpTransport implements Transport {
     async removeGitLabHost(host: string): Promise<GitLabSetup> {
         const route = `${ROUTES.gitlabHosts}?${new URLSearchParams({ host })}`;
         return this.#rpc('DELETE', route);
+    }
+
+    getSshKey(type?: SshKeyType): Promise<SshKeySetup> {
+        return this.#read(type ? `${ROUTES.sshKey}?${new URLSearchParams({ type })}` : ROUTES.sshKey);
+    }
+
+    createSshKey(type?: SshKeyType): Promise<SshKeySetup> {
+        return this.#write(ROUTES.sshKey, { ...(type && { type }) } satisfies SshKeyRequest);
     }
 
     getGitLabAccount(host: string): Promise<GitLabAccountResult> {

@@ -87,6 +87,8 @@ import type {
     ServerList,
     SkillCatalog,
     SleepMode,
+    SshKeySetup,
+    SshKeyType,
     StreamItem,
     SyncedComposerDraft,
     SyncedComposerDraftInput,
@@ -391,6 +393,10 @@ export interface Transport {
     addGitLabHost: (host: string) => Promise<GitLabSetup>;
     /** Removes a self-managed GitLab host (`DELETE /v1/gitlab/hosts?host=`) and answers the setup after it. 400 for GitLab.com. */
     removeGitLabHost: (host: string) => Promise<GitLabSetup>;
+    /** The SSH key git signs in with on the daemon's machine (`GET /v1/ssh-key`), of the type a server asks for. Rejects with 404 on a daemon from before keys were shown. */
+    getSshKey: (type?: SshKeyType) => Promise<SshKeySetup>;
+    /** Creates the key when there is none (`POST /v1/ssh-key`) and answers what is there then. Never replaces a key. */
+    createSshKey: (type?: SshKeyType) => Promise<SshKeySetup>;
     /**
      * Who `glab` is signed in as on a GitLab host and the groups they can create projects in (`GET git/gitlab/account?host=`), for the dialog that publishes a repository. `no_gh` (no `glab`)
      * and `not_signed_in` are answers, not failures. Rejects with a `TransportError` when `glab` cannot be asked.
@@ -841,5 +847,12 @@ export class TransportError extends Error {
         this.outcome = failure?.outcome;
     }
 }
+
+/** What the relay, and a machine behind it, answer to a request they are too old to know. It is an ordinary refusal, told apart by its words alone. */
+const UNKNOWN_REQUEST = /^This (?:daemon request is not supported|machine does not support this daemon request)$/;
+
+/** Whether a device refused a request because its Clowdy, or the relay to it, is from before the request. */
+export const isUnknownRequest = (error: unknown): boolean =>
+    error instanceof TransportError && (error.status === 501 || UNKNOWN_REQUEST.test(error.message));
 
 export type { GitHubRepositoryAccessMode };

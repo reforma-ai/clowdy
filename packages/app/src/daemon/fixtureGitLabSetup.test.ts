@@ -58,7 +58,7 @@ describe('the GitLab machine each page script sets up', () => {
             gitlab: 'no_glab',
             forge: 'gitlab_self',
         });
-        expect(fixtureOptions('?fixtures=static&gitlab=bogus&forge=bitbucket')).toEqual({ timeline: false });
+        expect(fixtureOptions('?fixtures=static&gitlab=bogus&forge=gitea')).toEqual({ timeline: false });
     });
 });
 

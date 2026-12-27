@@ -1545,7 +1545,7 @@ describe('cloudOnly workspace UI', () => {
         });
 
         const onlineHeader = container.querySelector('[data-device-header="enrolled:cloud:mach_online"]');
-        expect(onlineHeader?.getAttribute('data-device-platform')).toBe('linux');
+        expect(onlineHeader?.querySelector('svg')?.getAttribute('viewBox')).toBe('80 32 352 416');
         expect(onlineHeader?.querySelector('[data-status]')).toBeNull();
         expect(container.querySelector('[data-device-header="enrolled:cloud:mach_offline_mac"]')).toBeNull();
     });

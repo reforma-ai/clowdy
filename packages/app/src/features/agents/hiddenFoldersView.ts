@@ -44,7 +44,6 @@ export interface HiddenDeviceSection {
     daemonId: string;
     machineName: string;
     isLocal: boolean;
-    platform: string | undefined;
     binding: DaemonProjectBinding & { state: ProjectState };
     folders: HiddenFolderItem[];
 }
@@ -262,7 +261,6 @@ export function collectHiddenFolders({
             daemonId: binding.daemonId,
             machineName: typeof root.daemonLabel === 'function' ? root.daemonLabel(binding.daemonId) : binding.daemonId,
             isLocal: binding.isLocal,
-            platform: typeof root.daemonPlatform === 'function' ? root.daemonPlatform(binding.daemonId) : undefined,
             binding,
             folders: hiddenEntries,
         });

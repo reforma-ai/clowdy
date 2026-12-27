@@ -49,6 +49,7 @@ const LOCAL_ONLY_ROUTES = new Set<string>([
     'GET ^\\/v1\\/backend-worker\\/client-trust\\/([^/]+)$',
     'POST ^\\/v1\\/backend-worker\\/client-trust\\/([^/]+)\\/code$',
     'POST ^\\/v1\\/backend-worker\\/client-trust\\/([^/]+)\\/confirm-desktop$',
+    'POST ^\\/v1\\/backend-worker\\/links\\/verify$',
     'POST ^\\/v1\\/backend-worker\\/map-folder$',
     'POST ^\\/v1\\/backend-worker\\/pair$',
     'DELETE ^\\/v1\\/backend-worker\\/memberships\\/([^/]+)$',

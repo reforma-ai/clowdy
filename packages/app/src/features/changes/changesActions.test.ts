@@ -17,6 +17,7 @@ import {
     RUNNING_WORDS,
     remoteActions,
     remoteNotice,
+    sitePullRequestLink,
     syncBlock,
     syncButton,
     updateFromBase,
@@ -604,6 +605,46 @@ describe('canCreatePullRequest', () => {
         expect(canCreatePullRequest(status({ head: { kind: 'unborn', name: 'feature' } }, null))).toBe(false);
         expect(canCreatePullRequest(status({ merging: { conflicts: 1 } }))).toBe(false);
         expect(canCreatePullRequest(status({ rebasing: true }))).toBe(false);
+    });
+});
+
+describe('sitePullRequestLink', () => {
+    const feature = status(
+        {
+            head: { kind: 'branch', name: 'feature/a+b', commit: 'c1' } as never,
+            base: { ...READY, name: 'origin/release/v2' },
+        },
+        { name: 'origin/feature/a+b' }
+    );
+    const noBase = status(
+        { head: { kind: 'branch', name: 'feature/x', commit: 'c1' } as never, base: { state: 'no_base' } },
+        { name: 'origin/feature/x' }
+    );
+
+    it.each([
+        [
+            { host: 'bitbucket.org', owner: 'acme', name: 'app' },
+            'https://bitbucket.org/acme/app/pull-requests/new?source=feature%2Fa%2Bb&dest=release%2Fv2',
+            'https://bitbucket.org/acme/app/pull-requests/new?source=feature%2Fx&t=1',
+        ],
+        [
+            { host: 'codeberg.org', owner: 'acme', name: 'app' },
+            'https://codeberg.org/acme/app/compare/release/v2...feature/a%2Bb',
+            'https://codeberg.org/acme/app/compare/feature/x',
+        ],
+        [
+            { host: 'dev.azure.com', owner: 'acme/site/_git', name: 'app' },
+            'https://dev.azure.com/acme/site/_git/app/pullrequestcreate?sourceRef=feature%2Fa%2Bb&targetRef=release%2Fv2',
+            'https://dev.azure.com/acme/site/_git/app/pullrequestcreate?sourceRef=feature%2Fx',
+        ],
+    ])('opens the form of $host', (repo, withBase, withoutBase) => {
+        expect(sitePullRequestLink(feature, repo)).toBe(withBase);
+        expect(sitePullRequestLink(noBase, repo)).toBe(withoutBase);
+    });
+
+    it('knows no form of another host', () => {
+        expect(sitePullRequestLink(feature, { host: 'git.acme.dev', owner: 'acme', name: 'app' })).toBeUndefined();
+        expect(sitePullRequestLink(feature, { host: 'constructor', owner: 'acme', name: 'app' })).toBeUndefined();
     });
 });
 

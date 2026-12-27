@@ -23,6 +23,7 @@ import {
 import { GitHubSection } from './github/GitHubSection';
 import { GitLabSection } from './gitlab/GitLabSection';
 import { isUsableProvider } from './providers/providerView';
+import { SshKeySection } from './sshKey/SshKeyCard';
 import { WorktreeDefaultsCard } from './WorktreeDefaultsCard';
 
 import type { CommitMessageProvider } from '@clowdy/protocol';
@@ -165,6 +166,7 @@ export const SourceControlPage = observer(function SourceControlPage() {
         <SettingsLayout.Page>
             <GitHubSection />
             <GitLabSection />
+            <SshKeySection />
             <SettingsLayout.Section
                 searchId="source-control.commit-messages"
                 title={m.desktop_settings_extra_commit_messages_and_pull_requests()}

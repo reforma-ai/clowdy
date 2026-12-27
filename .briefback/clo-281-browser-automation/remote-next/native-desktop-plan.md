@@ -8,6 +8,7 @@
 - Start with the SSH-backed path. Desktop renders the page. Use the same authenticated connection for reaching the selected daemon and forwarding browser traffic. Preserve the user's existing SSH aliases, jumps, and authentication choices.
 - Keep a separate profile per verified device. On route loss or revocation, reject new connections and close active streams. A profile for one device must never carry traffic for another device or use Desktop networking as a fallback.
 - The parts of CLO-544 for agent admission and takeover depend on real browser containment. Devices reached only through the backend relay and the standalone web viewer need their own transport design and coverage.
+- Support native Desktop rendering with remote network egress and a device-hosted browser for the web. Prioritize small verified native slices. Keep the existing Browser panel in both clients. Browser-scoped agent commands can address the tab through its controller. System-level computer use can only operate the display of the machine that runs it.
 
 ## 1. Prove both forwards on one SSH connection
 
@@ -24,13 +25,15 @@ The current SSH connection resolves the host in `apps/desktop/src/main/remote/co
 
 **Task:** CLO-935. **Depends on:** CLO-934.
 
+- [x] Authenticate the browser-facing proxy and revoke its pending and open streams while retaining its port. CLO-973 covers the HTTP proxy and its connection to the SSH carrier's private Unix SOCKS socket. The existing fixture exercises it under `BrowserViews`.
+- [x] Suppress speculative DNS before Desktop starts Chromium renderers. Per-view settings did not reach a fresh child renderer. CLO-979 (`647f1cb53`) verifies that the process-level setting covers the routed page, its cross-site frame, and the child tab while ordinary Desktop DNS remains active.
 - [ ] Bind the route to the adopted connection generation and the authorized device in main. `RemoteConnection` and `BackendService` own the connection lifetime and machine binding. Keep route endpoints and credentials out of the renderer bridge.
 - [ ] Bind `BrowserViews` and restored tabs to the selected device on every entry point. The current app sends project selection through `packages/app/src/features/browser/BrowserLinks.tsx`; the side panel derives worktree routing with `panelPlaceTarget`. Use the existing Browser surface for readiness and errors. Scope permissions, data, and traffic to the selected isolated session.
 - [ ] Check that Chromium can only use the selected route. Test page and worker requests, remote DNS, loopback, WebRTC, QUIC, disconnect with live connections, stale routes and advertised proxy port replacement. Check persisted cookies and switching the same project between two devices and Desktop. The unchanged Windows SSH path requires equivalent tests before a Windows browser route is enabled.
 
 **Verify:** Focused main-process and panel selection tests, then a disposable Electron/SSH fixture that opens the existing Browser tab through the actual main-process binding. Use a controlled egress endpoint and measure relevant TCP, UDP and DNS activity outside the profile as well as the successful tunneled requests.
 
-**Blocker:** The fixed SOCKS profile accepted normal web requests through SSH but issued a speculative DNS query from Desktop. The opt-in test linked above reproduces this in the pinned Electron build. Resolve the network boundary before exposing this route to a user or agent.
+**Blocker:** Chromium still attempted a Desktop DNS query for WebRTC over TCP with its non-proxied UDP policy. A response policy blocked that path in ordinary documents, but Chromium terminated a renderer that used WebRTC from a service-worker-generated document. Establish a boundary below the page policy before exposing this route to a user or agent. See [containment experiments](../research/native-ssh-prototype.md#proxy-implementation-and-containment-checks).
 
 ## 3. Admit remote agent actions
 
@@ -40,3 +43,10 @@ The current SSH connection resolves the host in `apps/desktop/src/main/remote/co
 - [ ] Verify hidden-panel operation through the real daemon, user takeover while input is outstanding, and revocation on disconnect or worktree change. Old commands and completions cannot update a replacement session.
 
 **Verify:** Focused desktop and daemon browser suites and a disposable two-device end-to-end run through the real control socket.
+
+## 4. Prove a device-hosted browser for the web
+
+**Task:** CLO-980. This experiment can run independently of native routing.
+
+- [x] In a disposable Linux device with no display, navigate Chromium to its own `localhost`, capture and acknowledge a tab frame, and send input to the same tab. Reattach a viewer and confirm it sees the updated page.
+- [x] [Record the proof and remaining integration scope](../research/remote-browser-runtime.md#headless-linux-fixture). The server owns the runtime and the tab. An authenticated viewer and an integration with the existing Browser panel are future product work.

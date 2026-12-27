@@ -705,7 +705,7 @@ describe('Enrolled machines in one Space', () => {
             expect(container.querySelector('[data-device-header="local"]')).toBeNull();
             const remoteHeader = container.querySelector('[data-device-header="enrolled:team:machine_build"]');
             expect(remoteHeader?.textContent).toContain('Build box');
-            expect(remoteHeader?.getAttribute('data-device-platform')).toBe('linux');
+            expect(remoteHeader?.querySelector('svg')?.getAttribute('viewBox')).toBe('80 32 352 416');
             if (layout === 'simple') {
                 const remoteSection = container.querySelector('[data-device-section="enrolled:team:machine_build"]');
                 expect(remoteSection?.textContent).toContain('Remote deploy check');
