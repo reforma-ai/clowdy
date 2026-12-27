@@ -1,5 +1,5 @@
 import * as m from '@clowdy/i18n/messages';
-import { folderNames } from '@clowdy/protocol';
+import { AZURE_DEVOPS, BITBUCKET_ORG, CODEBERG_ORG, folderNames, siteWebAddress } from '@clowdy/protocol';
 
 import type {
     FolderSettings,
@@ -18,7 +18,8 @@ export interface RemoteLink {
 }
 
 /** `host/owner/repo` on the web, for a host that has a dot in its name (a bare host name is more likely to be a machine than a site). */
-function webAddress(host: string, path: string): RemoteLink | undefined {
+function webAddress(givenHost: string, givenPath: string): RemoteLink | undefined {
+    const { host, path } = siteWebAddress(givenHost, givenPath.replace(/\.git$/, ''));
     const repository = path.replace(/^\/+|\/+$/g, '').replace(/\.git$/, '');
 
     if (!host.includes('.') || !repository || /\s/.test(repository)) return undefined;
@@ -29,8 +30,9 @@ function webAddress(host: string, path: string): RemoteLink | undefined {
 const SITES: Record<string, string> = {
     'github.com': 'GitHub',
     'gitlab.com': 'GitLab',
-    'bitbucket.org': 'Bitbucket',
-    'codeberg.org': 'Codeberg',
+    [BITBUCKET_ORG]: 'Bitbucket',
+    [CODEBERG_ORG]: 'Codeberg',
+    [AZURE_DEVOPS]: 'Azure DevOps',
 };
 
 /** The site a repository link opens, for its button: `GitHub` for github.com, the host itself for a site Clowdy has no name for. */

@@ -3028,6 +3028,40 @@ describe('Pull request actions in Sync', () => {
         ]);
     });
 
+    it('publishes before opening the form of Bitbucket, straight from the menu', async () => {
+        await start({
+            tweak: data => {
+                data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'none' };
+                data.git[CAR_RENTAL] = { ...data.git[CAR_RENTAL], remoteUrl: 'git@ssh.bitbucket.org:acme/app.git' };
+            },
+        });
+        const info = {
+            isRepository: true as const,
+            access: 'unsupported' as const,
+            repo: { host: 'bitbucket.org', owner: 'acme', name: 'app' },
+        };
+        const answer = vi.spyOn(transport, 'getGitPullRequest').mockResolvedValue(info);
+        const show = (value: typeof info & { siteCreate?: true }) =>
+            act(() =>
+                runInAction(() => {
+                    model.facts.pullRequest.value = value;
+                })
+            );
+        // Not before the daemon has said where a push goes.
+        show(info);
+        expect(await requestAction('Create PR on Bitbucket')).toBeUndefined();
+        await press(dropdown());
+
+        show({ ...info, siteCreate: true });
+        answer.mockResolvedValue({ ...info, siteCreate: true });
+        const push = vi.spyOn(transport, 'pushGit');
+        await pressRequest('Create PR on Bitbucket');
+        await settle();
+
+        expect(push).toHaveBeenCalledTimes(1);
+        expect(opened).toEqual(['https://bitbucket.org/acme/app/pull-requests/new?source=clowdy%2Fab12cd34&dest=main']);
+    });
+
     it('does not open the browser after a push failure', async () => {
         await start({
             tweak: data => {

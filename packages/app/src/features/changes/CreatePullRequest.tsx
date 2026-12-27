@@ -17,10 +17,12 @@ import {
     gitHubPullRequestLink,
     gitLabMergeRequestLink,
     pullRequestPushState,
+    sitePullRequestLink,
 } from './changesActions';
 import { forgeWords } from './forgeWords';
 import { showGitFailure } from './GitFailureDialog';
 import { gitFactsOf, placeRef } from './gitFacts';
+import { siteOf } from './gitSites';
 import { currentPullRequestAttribution } from './sourceControlPreferences';
 import { useRemoteActions } from './useRemoteActions';
 
@@ -40,13 +42,14 @@ function sameRepository(left: GitHubRepo | undefined, right: GitHubRepo | undefi
     );
 }
 
-type Kind = 'generated' | 'github' | 'gitlab';
+type Kind = 'generated' | 'github' | 'gitlab' | 'site';
 
 /**
  * Whether the daemon verified that the app may push to origin before this kind of creation: `gitLabCreate` for GitLab's form and for a merge request the daemon creates on a GitLab
- * host, `gitHubCreate` for the rest.
+ * host, `siteCreate` for the form of a site with no sign-in here, `gitHubCreate` for the rest.
  */
 function mayPush(info: Extract<GitPullRequestInfo, { isRepository: true }> | undefined, kind: Kind): boolean {
+    if (kind === 'site') return info?.siteCreate === true;
     const onGitLab = kind === 'gitlab' || (kind === 'generated' && info?.provider === 'gitlab');
 
     return (onGitLab ? info?.gitLabCreate : info?.gitHubCreate) === true;
@@ -134,8 +137,12 @@ export function usePullRequestCreation({
     const provider = info?.provider;
     const gitlab = provider === 'gitlab';
     const words = forgeWords(provider);
-    const openingSite = gitlab ? m.desktop_workspace_opening_gitlab() : `Opening ${words.site}`;
+    const site = siteOf(facts.repo);
+    const openingSite = gitlab
+        ? m.desktop_workspace_opening_gitlab()
+        : m.desktop_git_opening_site({ site: site?.name ?? words.site });
     const gitLabLink = gitLabMergeRequestLink(status, facts.repo, provider);
+    const siteLink = sitePullRequestLink(status, facts.repo);
     const verifyingFacts =
         facts.status.stale || facts.status.loading || facts.pullRequest.stale || facts.pullRequest.loading;
 
@@ -154,7 +161,9 @@ export function usePullRequestCreation({
             (kind === 'github' &&
                 (facts.github?.gitHubCreate !== true || gitHubPullRequestLink(initial, facts.repo) !== link)) ||
             (kind === 'gitlab' &&
-                (facts.github?.gitLabCreate !== true || gitLabMergeRequestLink(initial, facts.repo, provider) !== link))
+                (facts.github?.gitLabCreate !== true ||
+                    gitLabMergeRequestLink(initial, facts.repo, provider) !== link)) ||
+            (kind === 'site' && (!mayPush(facts.github, kind) || sitePullRequestLink(initial, facts.repo) !== link))
         )
             return;
         const { name: branch, commit } = initial.head;
@@ -231,7 +240,9 @@ export function usePullRequestCreation({
                 (kind === 'generated' && afterPush && !mayPush(destination, 'generated')) ||
                 (kind === 'gitlab' &&
                     (destination.gitLabCreate !== true ||
-                        gitLabMergeRequestLink(current, destination.repo, destination.provider) !== link))
+                        gitLabMergeRequestLink(current, destination.repo, destination.provider) !== link)) ||
+                (kind === 'site' &&
+                    (!mayPush(destination, kind) || sitePullRequestLink(current, destination.repo) !== link))
             ) {
                 throw changed;
             }
@@ -317,12 +328,17 @@ export function usePullRequestCreation({
         !!gitLabLink &&
         facts.github?.gitLabCreate === true &&
         (facts.access === 'unsupported' || (gitlab && facts.access !== 'ready'));
-    const browserKind = gitlabFallback || gitlab ? 'gitlab' : 'github';
-    const site = browserKind === 'gitlab' ? 'GitLab' : 'GitHub';
-    const browserLabel = inline
-        ? m.desktop_git_request_create_at({ request: words.short, site })
-        : m.desktop_open_in_named({ name: site });
-    const browserLink = browserKind === 'gitlab' ? gitLabLink : gitHubPullRequestLink(status, facts.repo);
+    const browserKind = site ? 'site' : gitlabFallback || gitlab ? 'gitlab' : 'github';
+    const siteName = site?.name ?? (browserKind === 'gitlab' ? 'GitLab' : 'GitHub');
+    const browserLabel =
+        inline || site
+            ? m.desktop_git_request_create_at({ request: words.short, site: siteName })
+            : m.desktop_open_in_named({ name: siteName });
+    const browserLink = site
+        ? siteLink
+        : browserKind === 'gitlab'
+          ? gitLabLink
+          : gitHubPullRequestLink(status, facts.repo);
     const browserAvailable =
         gitlabFallback || (!!browserLink && mayPush(facts.github, browserKind) && facts.pullRequest.settled);
     const browserDisabled = accessSwitching || remote.busy || verifyingFacts;
@@ -355,7 +371,7 @@ export function usePullRequestCreation({
             ? m.desktop_workspace_pushing_origin()
             : m.desktop_git_request_creating({ request: words.short });
     const ProviderIcon = browserKind === 'gitlab' ? Gitlab : Github;
-    const menuLabel = browserKind === 'gitlab' ? site : m.desktop_workspace_create_pull_request();
+    const menuLabel = browserKind === 'gitlab' ? siteName : m.desktop_workspace_create_pull_request();
     const generateOrStop = () => {
         if (creation.request) {
             runInAction(() => {
@@ -389,11 +405,13 @@ export function usePullRequestCreation({
                 : undefined,
         ProviderIcon,
         menuLabel,
+        /** The form in the browser is all there is, so it needs no menu of its own. */
+        single: site !== undefined,
     };
 }
 
 export function CreatePullRequest({
-    actions: { generation, browser, ProviderIcon, menuLabel },
+    actions: { generation, browser, ProviderIcon, menuLabel, single },
     inline,
     onAction,
 }: {
@@ -403,6 +421,11 @@ export function CreatePullRequest({
 }) {
     if (!generation && !browser) return null;
 
+    // The rows of a menu of their own tell it; in the menu around them they have to say so themselves.
+    const runBrowser = () => {
+        browser?.run();
+        if (single) onAction?.();
+    };
     const rows = (
         <>
             {generation && (
@@ -431,13 +454,13 @@ export function CreatePullRequest({
                     icon={<ArrowUpRight aria-hidden="true" />}
                     description={browser.progress}
                     isDisabled={browser.disabled}
-                    onAction={browser.run}
+                    onAction={runBrowser}
                 />
             )}
         </>
     );
 
-    if (inline) return rows;
+    if (inline || single) return rows;
 
     return (
         <SubmenuTrigger>

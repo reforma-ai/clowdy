@@ -2,7 +2,7 @@ import * as m from '@clowdy/i18n/messages';
 import { reaction } from 'mobx';
 import { useEffect } from 'react';
 
-import { TransportError } from '../../daemon/transport';
+import { isUnknownRequest, TransportError } from '../../daemon/transport';
 import { openBrowseFolderDialog } from '../../shell/BrowseFolderDialog';
 import { reasonOf } from '../../shell/cloneJob';
 import { isConnected } from '../backends/backendsView';
@@ -104,17 +104,12 @@ export function folderPicker(setup: SpaceFolderSetup, picked: (path: string) => 
     return undefined;
 }
 
-/** What the relay, and a machine behind it, answer to a request they are too old to know. It is an ordinary refusal, told apart by its words alone. */
-const UNKNOWN_REQUEST = /^This (?:daemon request is not supported|machine does not support this daemon request)$/;
-
 /** Why the folders of a Space could not get their places on a device. */
 export function placementFailure(root: RootStore, error: unknown, daemonId = root.daemons.primaryId): string {
     if (daemonId !== root.daemons.primaryId && error instanceof TransportError) {
         const device = root.daemonLabel(daemonId);
-        if (UNKNOWN_REQUEST.test(error.message)) return m.desktop_space_folders_update_device({ device });
+        if (isUnknownRequest(error)) return m.desktop_space_folders_update_device({ device });
         switch (error.status) {
-            case 501:
-                return m.desktop_space_folders_update_device({ device });
             case 502:
             case 503:
             case 504:

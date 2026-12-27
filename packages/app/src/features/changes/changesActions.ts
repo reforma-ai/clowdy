@@ -2,6 +2,7 @@ import { formatRelativeTime, getLocale } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
 
 import { baseDisplayName } from './baseName';
+import { siteOf } from './gitSites';
 
 import type {
     GitBase,
@@ -608,6 +609,18 @@ export function gitHubPullRequestLink(status: GitStatus | undefined, repo: GitHu
     const base = githubBaseName(status.base);
     if ('name' in status.base && status.base.name && !base) return undefined;
     return `https://github.com/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/compare/${base ? `${encodeURIComponent(base)}...` : ''}${encodeURIComponent(status.head.name)}?quick_pull=1`;
+}
+
+/** Open the form of a site Clowdy reads no pull requests of (`gitSites`), with the comparison base when known. */
+export function sitePullRequestLink(status: GitStatus | undefined, repo: GitHubRepo | undefined): string | undefined {
+    const site = siteOf(repo);
+    if (!site || !repo || status?.isRepository !== true || status.head.kind !== 'branch') return undefined;
+
+    if (!canCreatePullRequest(status)) return undefined;
+
+    const base = githubBaseName(status.base);
+    if ('name' in status.base && status.base.name && !base) return undefined;
+    return site.pullRequestUrl(repo, status.head.name, base);
 }
 
 /** What a commit goes to: the branch checked out (`detached HEAD` for none), and whether it is the branch the work is compared with, which is where a commit goes straight to the base. */

@@ -383,6 +383,14 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         keywords: 'glab cli merge request',
     },
     {
+        id: 'source-control.ssh-key',
+        pageId: 'source-control',
+        targetId: 'source-control.ssh-key',
+        label: m.desktop_ssh_key,
+        description: m.desktop_ssh_key_section_description,
+        keywords: 'bitbucket codeberg azure devops gitea public key id_ed25519 id_rsa openssh',
+    },
+    {
         id: 'source-control.git-text-provider',
         pageId: 'source-control',
         targetId: 'source-control.git-text-provider',

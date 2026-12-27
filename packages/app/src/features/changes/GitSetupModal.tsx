@@ -18,7 +18,9 @@ import { GitHubCards } from '../settings/github/GitHubSection';
 import { GitLabCards } from '../settings/gitlab/GitLabSection';
 import { gitLabHostName, gitLabHostOfSetup } from '../settings/gitlab/gitLabView';
 import { remoteLink, siteName } from '../settings/projects/projectView';
+import { SshKeyCard } from '../settings/sshKey/SshKeyCard';
 import { presentCloneError } from '../spaceFolders/cloneErrorCopy';
+import { siteOf } from './gitSites';
 
 import type { Transport } from '../../daemon/transport';
 import type { CloneFailure } from '../../shell/cloneJob';
@@ -37,7 +39,7 @@ export interface GitSetupModalOptions {
 type Presented = ReturnType<typeof presentCloneError>;
 
 /**
- * Whose access the clone needs, by its hostname: a GitLab host's, a server's that may be a GitLab nobody added yet, or one `glab` can't help with (Bitbucket, an address with a port or over plain http). GitHub's when nothing names another
+ * Whose access the clone needs, by its hostname: a GitLab host's, a server's that may be a GitLab nobody added yet, or one `glab` can't help with (Bitbucket, an address with a port or over plain http), which takes the SSH key of the machine. GitHub's when nothing names another
  * host.
  */
 type Forge = { kind: 'github' } | { kind: 'gitlab' | 'unknown' | 'site'; host: string };
@@ -71,8 +73,10 @@ function forgeOf(
 
 function setupDescription(presented: Presented | undefined, forge: Forge): string {
     if (forge.kind !== 'github' && presented?.setupProblem !== 'git_not_installed') {
-        if (forge.kind === 'site')
-            return m.desktop_git_setup_modal_site_description({ site: siteName(`https://${forge.host}`) });
+        const site = siteName(`https://${forge.host}`);
+        if (forge.kind !== 'gitlab' && presented?.setupProblem === 'ssh_host_key_failed')
+            return m.desktop_git_setup_modal_site_host_key_description({ site });
+        if (forge.kind === 'site') return m.desktop_git_setup_modal_site_description({ site });
         const host = gitLabHostName(forge.host);
         if (forge.kind === 'unknown') return m.desktop_git_setup_modal_unknown_host_description({ host });
         return presented?.setupProblem === 'ssh_host_key_failed'
@@ -96,6 +100,16 @@ function setupDescription(presented: Presented | undefined, forge: Forge): strin
     }
 }
 
+/** Where the key goes: the site's own page of keys when Clowdy knows the site, else the host by name. */
+function keySiteOf(presented: Presented | undefined, { host }: { host: string }) {
+    const repo = presented?.repository ?? { host, owner: '', name: '' };
+    const site = siteOf(repo);
+    // Azure's page is one of the organization, which only the repository names.
+    const keysUrl = site && (site.id !== 'azure' || repo.owner) ? site.keysUrl(repo) : undefined;
+
+    return { name: site?.name ?? host, keysUrl, keyType: site?.keyType };
+}
+
 const GitSetupModalBody = observer(function GitSetupModalBody({
     root,
     transport,
@@ -110,6 +124,11 @@ const GitSetupModalBody = observer(function GitSetupModalBody({
     const forge = forgeOf(root, transport, presented, url);
     // Git itself is installed from the GitHub CLI's card.
     const showsGitHub = forge.kind === 'github' || presented?.setupProblem === 'git_not_installed';
+    // A key does not help with a server whose own key changed.
+    const showsSshKey =
+        !showsGitHub &&
+        (forge.kind === 'site' || forge.kind === 'unknown') &&
+        presented?.setupProblem !== 'ssh_host_key_failed';
     const session = root?.sessionForTransport(transport);
     const resolvedDevice = deviceName ?? (session ? root?.daemonLabel(session.daemonId) : undefined);
     const title = resolvedDevice
@@ -139,7 +158,7 @@ const GitSetupModalBody = observer(function GitSetupModalBody({
                 </>
             }
         >
-            {(showsGitHub || forge.kind !== 'site') && (
+            {(showsGitHub || forge.kind !== 'site' || showsSshKey) && (
                 <Box gap="md">
                     {access?.github === 'grant_required' && (
                         <Alert color="warning">
@@ -165,7 +184,10 @@ const GitSetupModalBody = observer(function GitSetupModalBody({
                         </Alert>
                     )}
                     {root && !showsGitHub ? (
-                        <GitLabCards host={forge.host} />
+                        <>
+                            {forge.kind !== 'site' && <GitLabCards host={forge.host} />}
+                            {showsSshKey && <SshKeyCard site={keySiteOf(presented, forge)} />}
+                        </>
                     ) : root ? (
                         <GitHubCards />
                     ) : (

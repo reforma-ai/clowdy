@@ -12,6 +12,15 @@ import {
     workspacePatch,
 } from './projectView';
 
+describe('remoteLink of a site with another name for ssh', () => {
+    it.each([
+        ['git@ssh.bitbucket.org:acme/app.git', 'https://bitbucket.org/acme/app'],
+        ['git@ssh.dev.azure.com:v3/acme/site/app', 'https://dev.azure.com/acme/site/_git/app'],
+    ])('links %s to its page', (remote, href) => {
+        expect(remoteLink(remote)?.href).toBe(href);
+    });
+});
+
 describe('siteName', () => {
     it('names the sites it knows and gives the host of the others', () => {
         expect(siteName('https://github.com/acme/app')).toBe('GitHub');
