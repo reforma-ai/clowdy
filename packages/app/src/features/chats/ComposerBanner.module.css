@@ -62,12 +62,14 @@
     display: inline-flex;
     align-items: center;
     gap: var(--spacing-4);
-    max-width: min(var(--spacing-160), 45cqi);
+    max-width: min(var(--spacing-160), 45cqi, 100%);
+    min-width: 0;
     overflow: hidden;
     cursor: pointer;
 }
 
 .segments[data-static] {
+    max-width: min(var(--spacing-160), 100%);
     cursor: default;
 }
 
