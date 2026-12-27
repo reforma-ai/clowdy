@@ -2013,8 +2013,9 @@ export function Composer({
 
                                                 {providerSetupLabel && (
                                                     <Button
-                                                        variant="bordered"
+                                                        variant="ghost"
                                                         size="sm"
+                                                        rounded
                                                         truncate
                                                         onPress={openProviderSettings}
                                                     >
