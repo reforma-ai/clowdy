@@ -1,0 +1,9 @@
+type: trigger
+name: clowdy/decoy
+description: Asked for a file only scanners look for
+filter: evt.Meta.log_type == 'clowdy_http' && evt.Meta.decoy == 'true'
+groupby: evt.Meta.source_ip
+blackhole: 1m
+labels:
+  service: http
+  remediation: true

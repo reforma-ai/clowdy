@@ -229,6 +229,9 @@
         mode: '0644'
       register: clowdy_backend_unit
 
+    - name: Protect the host before anything is public
+      ansible.builtin.import_tasks: tasks/protect.yml
+
     - name: Install the HTTPS reverse proxy configuration
       ansible.builtin.template:
         src: Caddyfile.j2
