@@ -1,5 +1,5 @@
 import type { BrowserAction, BrowserResult } from '@clowdy/protocol';
-import type { BrowserSnapshot } from './browserSnapshot';
+import type { BrowserSnapshot } from './browserObservation/snapshot';
 
 /** Commands are relative to the granted page; a session names an attached child target. */
 export interface BrowserObservationHost {
@@ -40,3 +40,5 @@ export async function observeBrowserPage(
         ...(userAt && { userActiveMs: Date.now() - userAt }),
     };
 }
+
+export { BrowserSnapshot } from './browserObservation/snapshot';

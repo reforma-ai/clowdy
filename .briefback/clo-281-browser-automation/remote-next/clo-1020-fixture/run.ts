@@ -14,10 +14,11 @@ async function run(command: string[], env = process.env) {
 }
 try {
     for (const [name, file] of Object.entries({
-        agent: 'browserAgent', observation: 'browserPageObservation', snapshot: 'browserSnapshot',
+        agent: 'apps/desktop/src/main/browser/browserAgent.ts',
+        observation: 'packages/lib/src/browserObservation.ts', snapshot: 'packages/lib/src/browserObservation.ts',
     })) {
         const built = await Bun.build({
-            entrypoints: [path.join(root, `apps/desktop/src/main/browser/${file}.ts`)],
+            entrypoints: [path.join(root, file)],
             outdir: directory, naming: `${name}.cjs`, target: 'node', format: 'cjs', external: ['electron'],
         });
         if (!built.success) throw new AggregateError(built.logs, `Could not build ${name}`);

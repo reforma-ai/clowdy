@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { BrowserSnapshot, observeBrowserPage } from '@clowdy/lib/browserObservation';
 import { BROWSER_ERROR, browserCallTitleSchema } from '@clowdy/protocol';
 import { ClipboardItem, clipboard } from 'electron';
 
@@ -9,10 +10,8 @@ import { resolveBrowserElement, visiblePoint } from './browserElement';
 import { BrowserFrameInventory } from './browserFrameInventory';
 import { INPUT_ACK_TIMEOUT_MS, inputAcknowledgement, keyEvent } from './browserInput';
 import { navigateBrowser } from './browserNavigation';
-import { observeBrowserPage } from './browserPageObservation';
 import { captureBrowserScreenshot } from './browserScreenshot';
 import { SELECT_TEXT_FUNCTION } from './browserSelectText';
-import { BrowserSnapshot } from './browserSnapshot';
 
 import type { BrowserActionRequest, BrowserContext, BrowserResult } from '@clowdy/protocol';
 import type { WebContents } from 'electron';

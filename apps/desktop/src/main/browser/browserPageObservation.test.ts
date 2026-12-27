@@ -1,9 +1,8 @@
+import { BrowserSnapshot, observeBrowserPage } from '@clowdy/lib/browserObservation';
 import { BROWSER_ERROR } from '@clowdy/protocol';
 import { expect, it, vi } from 'vitest';
 
 import recorded from '../../../scripts/fixtures/browser-observation/recorded.json';
-import { observeBrowserPage } from './browserPageObservation';
-import { BrowserSnapshot } from './browserSnapshot';
 
 it('reports user activity that happens while reading the page', async () => {
     let userAt = 0;
