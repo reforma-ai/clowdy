@@ -44,7 +44,7 @@ export type ToastOptions = {
     contrast?: boolean;
 };
 
-/** What a toast is about, as a mark. A host with rounded toasts shows it in the place of the line (`data-toast-icon`). An error has no cross: beside the close button it would look like another one. */
+/** What a toast is about, as an icon in the tile at its start. An error has no cross: beside the close button it would look like another one. */
 const TYPE_ICONS: Partial<Record<NonNullable<ToastOptions['type']>, ComponentType<SVGProps<SVGSVGElement>>>> = {
     info: Info,
     accent: AttentionCircle,
@@ -239,19 +239,18 @@ export const ToastRegion = observer(function ToastRegion({
                                 }}
                             />
                         )}
-                        <div className={styles.body} data-toast-body="">
-                            <div className={styles.line} data-toast-line="" aria-hidden />
+                        <div className={styles.body}>
                             {TypeIcon && (
-                                <span className={styles.typeIcon} data-toast-icon="" aria-hidden>
-                                    <TypeIcon width={16} height={16} />
+                                <span className={styles.mark} data-toast-icon="" aria-hidden>
+                                    <TypeIcon />
                                 </span>
                             )}
                             {t.content.spinner && (
-                                <span className={styles.spinner} data-toast-spinner="">
+                                <span className={styles.mark} data-toast-spinner="">
                                     <Spinner size="xs" aria-hidden="true" />
                                 </span>
                             )}
-                            <div className={styles.content} data-toast-content="">
+                            <div className={styles.content}>
                                 <AriaToastContent>
                                     {t.content.status && <ToastStatusContent status={t.content.status} />}
                                     <Show when={t.content.title != null}>
