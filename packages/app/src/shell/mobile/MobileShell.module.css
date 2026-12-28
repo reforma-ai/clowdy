@@ -162,6 +162,11 @@
     height: var(--view-bar-height);
 }
 
+/* Level with the line of the title: its own height and the room over and under it. */
+.page:has(:global([data-conversation-header])) > :is(.toList, .toTools) {
+    height: calc(1.875rem + 2 * var(--spacing-md));
+}
+
 .toList {
     left: 0;
 }

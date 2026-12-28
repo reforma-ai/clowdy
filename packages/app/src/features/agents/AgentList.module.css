@@ -98,17 +98,6 @@
     pointer-events: auto;
 }
 
-.pullRequests[data-pr-state='open'] svg {
-    color: var(--color-success-text);
-}
-.pullRequests[data-pr-state='merged'] svg {
-    color: var(--color-accent-text);
-}
-
-.pullRequests[data-stale] {
-    opacity: var(--opacity-inactive);
-}
-
 .archiveStatus,
 .pullRequests {
     display: grid;

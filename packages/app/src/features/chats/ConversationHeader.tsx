@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { useRunLabel } from '../../shared';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { ChatCheckoutBadge } from '../agents/ChatCheckoutBadge';
 import { openChat, openRun } from './archiveChat';
 import { ChatMenu } from './ChatMenu';
 import styles from './ConversationHeader.module.css';
@@ -35,7 +36,8 @@ export interface ConversationHeaderProps {
  * The header over every conversation, made of the chats' own titles, in the column of the messages (not at the page's edge) and in the type of a heading of a card (`heading-5`), with no border. A chat shows its title; a thread the path down to it (`Chat › Thread`); a native sub-agent the path of
  * its chat and then its own name, with the sub-agents it runs inside between them. Every part but the last opens that page; the last is the page itself. A long path folds its
  * middle into `…`, which opens it out, and titles truncate. It has no status of the run: the stream, the box and the list's dots say it. A sub-agent's own part is what it was asked to do (`runLabel`), so there is no line for it under the path. Stop, the model and the mode are in the message box, not here.
- * After the title of a chat is the `⋯` with the menu its row in the list has: on a phone the list is out of sight and its rows have no hover.
+ * After the title of a chat is the `⋯` with the menu its row in the list has: on a phone the list is out of sight and its rows have no hover. For the same reason a phone has the
+ * pull request or the commits of the chat's checkout at the end of the line.
  */
 export function ConversationHeader({
     chat,
@@ -157,6 +159,7 @@ export function ConversationHeader({
                             <span className={styles.jumpLabel}>{m.desktop_conversation_jump_to_last_prompt()}</span>
                         </Button>
                     )}
+                    {root.ui.compact && own && <ChatCheckoutBadge chat={own} />}
                 </div>
             </ContentColumn>
         </header>
