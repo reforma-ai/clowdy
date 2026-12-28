@@ -97,12 +97,6 @@
     gap: var(--spacing-xl);
 }
 
-/* Providers under each other, with a hairline between them. */
-.provider + .provider {
-    padding-top: var(--spacing-lg);
-    border-top: 1px solid var(--color-secondary-muted-border);
-}
-
 .who {
     display: flex;
     align-items: center;

@@ -529,7 +529,10 @@ export function Composer({
         onModelPick: start?.onModelPick,
     });
     useReportComposerEngine(
-        editMode || simplified ? undefined : (chat?.id ?? newChatDraftKey(start?.projectId)),
+        // The window knows a new chat by the space in its sidebar, whose ID on another device is a different one.
+        editMode || simplified
+            ? undefined
+            : (chat?.id ?? newChatDraftKey(start?.draftScopeProjectId ?? start?.projectId)),
         model.choice?.engine
     );
     const attach = useComposerFiles(

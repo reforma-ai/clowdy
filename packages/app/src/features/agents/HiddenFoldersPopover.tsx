@@ -25,8 +25,8 @@ const FOLDER_PREFIX = '@hidden-folder:';
 const CHAT_PREFIX = '@hidden-chat:';
 const LIST_WIDTH = 280;
 
-/** Bottom-left trigger + popover listing hidden folders grouped by device, with unhide buttons and open chats inside. */
-export const HiddenFoldersButton = observer(function HiddenFoldersButton() {
+/** Trigger at the bottom of the list (at its end, or on a phone after the archive) + popover listing hidden folders grouped by device, with unhide buttons and open chats inside. */
+export const HiddenFoldersButton = observer(function HiddenFoldersButton({ size = 'sm' }: { size?: 'sm' | 'md' }) {
     const root = useRootStore();
     const spaceProject = useProjectState();
     const ui = useProjectUi();
@@ -75,7 +75,7 @@ export const HiddenFoldersButton = observer(function HiddenFoldersButton() {
             <Button
                 ref={triggerRef}
                 iconOnly
-                size="sm"
+                size={size}
                 variant="filling"
                 color="secondary"
                 className={styles.trigger}
@@ -101,7 +101,7 @@ export const HiddenFoldersButton = observer(function HiddenFoldersButton() {
                 triggerRef={triggerRef}
                 isOpen={isOpen}
                 onOpenChange={setIsOpen}
-                placement="top end"
+                placement={size === 'md' ? 'top start' : 'top end'}
                 spacing="xs"
                 width={LIST_WIDTH}
             >

@@ -13,16 +13,21 @@ export interface SidebarHeadingProps {
     children?: ReactNode;
     /** The column's own padding goes here, so the heading lines up with what is below it. */
     className?: string;
-    compact?: boolean;
     /** The heading's own element, for a popover that is as wide as the column. */
     ref?: Ref<HTMLDivElement>;
 }
 
 /** The title of a screen's left column (the project select above the chats), with its buttons at the right edge: the title of Tasks' header, without the toolbar. */
-export function SidebarHeading({ title, children, className, compact, ref }: SidebarHeadingProps) {
+export function SidebarHeading({ title, children, className, ref }: SidebarHeadingProps) {
     return (
-        <div ref={ref} className={cn(styles.heading, className)} data-compact={compact || undefined}>
-            {typeof title === 'string' ? <Text variant={SCREEN_TITLE}>{title}</Text> : title}
+        <div ref={ref} className={cn(styles.heading, className)}>
+            {typeof title === 'string' ? (
+                <Text variant={SCREEN_TITLE} truncate>
+                    {title}
+                </Text>
+            ) : (
+                title
+            )}
             {children && <div className={styles.actions}>{children}</div>}
         </div>
     );

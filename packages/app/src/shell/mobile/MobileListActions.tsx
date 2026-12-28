@@ -6,6 +6,7 @@ import { observer } from 'mobx-react-lite';
 import { useRootStore } from '../../stores';
 import { SearchButton } from '../SearchButton';
 
+/** Search and Settings, under the list of chats on a phone, in a thumb's reach. */
 export const MobileListActions = observer(function MobileListActions() {
     const root = useRootStore();
 
@@ -17,7 +18,6 @@ export const MobileListActions = observer(function MobileListActions() {
                 size="md"
                 iconOnly
                 aria-label={m.desktop_settings_command_open_settings()}
-                data-mobile-list-settings
                 onPress={() => root.ui.openSettings()}
             >
                 <Settings aria-hidden />

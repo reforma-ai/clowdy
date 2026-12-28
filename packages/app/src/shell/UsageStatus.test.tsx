@@ -978,7 +978,7 @@ describe('the badge in the header of a chat', () => {
         });
     const chatBadges = () => [...container.querySelectorAll<HTMLElement>('button')];
 
-    it('is of the provider the chat runs on, and opens its limits with the others under them', async () => {
+    it('is of the provider the chat runs on, and opens its limits alone', async () => {
         await start(agentsWith());
         await drawFor('codex');
 
@@ -990,27 +990,27 @@ describe('the badge in the header of a chat', () => {
         await vi.waitFor(() => expect(dialog()).not.toBeNull());
         expect([...dialog()!.querySelectorAll('section')].map(element => element.getAttribute('aria-label'))).toEqual([
             'Codex',
-            'Claude Code',
-            'Cursor',
         ]);
-        // One button reads them all.
-        expect(dialog()!.querySelectorAll('button[aria-label="Refresh usage"]')).toHaveLength(1);
     });
 
-    it('is the mark alone for a provider with no limits, and still opens the others', async () => {
+    it('follows the provider that is picked', async () => {
+        await start(agentsWith());
+        await drawFor('codex');
+        await drawFor('claude');
+
+        expect(chatBadges()).toHaveLength(1);
+        expect(chatBadges()[0]?.getAttribute('aria-label')).toContain('Claude Code usage');
+    });
+
+    it('is absent for a provider with no limits, and before one is known', async () => {
         await start(
             agentsWith(providers => {
                 providers.codex.usage = undefined;
             })
         );
         await drawFor('codex');
-
-        expect(chatBadges()[0]?.textContent).toBe('');
-        await press(chatBadges()[0]);
-        await vi.waitFor(() => expect(dialog()).not.toBeNull());
-        expect([...dialog()!.querySelectorAll('section')].map(element => element.getAttribute('aria-label'))).toEqual([
-            'Claude Code',
-            'Cursor',
-        ]);
+        expect(chatBadges()).toHaveLength(0);
+        await drawFor(undefined);
+        expect(chatBadges()).toHaveLength(0);
     });
 });

@@ -1,8 +1,11 @@
 .indicator {
+    /* How much of the dot at the back shows. It grows with the text, as the dots do. */
+    --indicator-step: 0.1875rem;
+
     position: relative;
     display: inline-block;
     flex-shrink: 0;
-    width: calc(var(--spacing-sm) + 3px);
+    width: calc(var(--spacing-sm) + var(--indicator-step));
     height: var(--spacing-sm);
 }
 
@@ -20,7 +23,11 @@
 
 .back {
     left: 0;
-    mask-image: radial-gradient(circle 4px at calc(50% + 3px) 50%, transparent 99%, black 100%);
+    mask-image: radial-gradient(
+        circle calc(var(--spacing-sm) / 2) at calc(50% + var(--indicator-step)) 50%,
+        transparent 99%,
+        black 100%
+    );
 }
 
 .front {
