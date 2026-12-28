@@ -70,7 +70,7 @@ export interface AutopilotConfigureDialogOptions {
 }
 
 const LEVELS: readonly AutopilotLevel[] = ['off', 'safe', 'full'];
-const TRIAGE_KEYS = ['conflicts', 'ci', 'bots', 'humans', 'autoReply'] as const;
+const TRIAGE_KEYS = ['conflicts', 'bots', 'humans', 'autoReply'] as const;
 
 const PERMISSION_ICONS = {
     ask: Shield,
@@ -501,7 +501,6 @@ function AutopilotConfigureContent({
                                                 const nextTriage: AutopilotTriagePolicy = {
                                                     ...triage,
                                                     conflicts: selected.has('conflicts'),
-                                                    ci: selected.has('ci'),
                                                     bots: selected.has('bots'),
                                                     humans: selected.has('humans'),
                                                     autoReply:
@@ -526,13 +525,6 @@ function AutopilotConfigureContent({
                                                 icon={<Merge aria-hidden="true" />}
                                                 endAffix={<SwitchIndicator isSelected={triage.conflicts} />}
                                                 text={m.desktop_autopilot_triage_conflicts_action()}
-                                            />
-                                            <MenuItem
-                                                id="ci"
-                                                shouldCloseOnSelect={false}
-                                                icon={<TerminalSquare aria-hidden="true" />}
-                                                endAffix={<SwitchIndicator isSelected={triage.ci} />}
-                                                text={m.desktop_autopilot_triage_ci_action()}
                                             />
                                             <MenuItem
                                                 id="bots"

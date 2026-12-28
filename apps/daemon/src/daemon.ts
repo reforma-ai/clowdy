@@ -35,6 +35,7 @@ import { AgentRegistry } from './engine/acp/registry';
 import { FilesService } from './files/service';
 import { FsService } from './fs/service';
 import { GitBranchMerge } from './git/branchMerge';
+import { CiReader } from './git/ciRuns';
 import { GitClone } from './git/clone';
 import { isPublicGitHubRepository } from './git/cloneEngine';
 import { GitWrites } from './git/commit';
@@ -82,6 +83,7 @@ import { ProvidersService } from './providers/service';
 import { type ArchiveRetentionOptions, ArchiveRetentionService } from './retention';
 import { Autopilot } from './runs/autopilot';
 import { ChatTitles } from './runs/chatTitles';
+import { CiRuns, type CiSource } from './runs/ciRuns';
 import { ChatCompletions } from './runs/completion';
 import { RunDriver } from './runs/driver';
 import { ThreadNotices } from './runs/notices';
@@ -172,6 +174,8 @@ export interface DaemonOptions {
     archiveRetention?: ArchiveRetentionOptions | false;
     worktreeCleanup?: WorktreeCleanupOptions | false;
     /** Replaces or disables background PR triage polling (tests pass a fake provider or `false`). */
+    /** Reads CI in place of GitHub and GitLab; `false` leaves the timer that follows it off. */
+    ciRuns?: CiSource | false;
     prTriage?: { triageProvider?: PullRequestTriageProvider; pollIntervalMs?: number; maxCycles?: number } | false;
     /** Called once the daemon has stopped because a client asked (`POST /v1/shutdown`); the entry point exits the process here. */
     onShutdown?: () => void;
@@ -265,6 +269,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             directory: join(config.dataDir, 'github-git'),
         });
         let gitRemote: GitRemote | undefined;
+        let ciRuns: CiRuns | undefined;
         let browserAdmission = options.browserAdmission;
         const driver = new RunDriver({
             beforeLaunch: runId => hostedExecutions.begin(runId),
@@ -288,6 +293,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                                 : undefined),
                         gitNetwork,
                         gitRemote,
+                        ciRuns,
                         mcp,
                         runs,
                         threads,
@@ -405,8 +411,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             const route = await gitNetwork.route({ cwd: place.path, remote: 'origin' }, inheritedEnv());
             return route !== undefined && githubModes.read(route.owner, route.name) === 'app';
         };
-        const pullRequests =
-            options.pullRequests ?? new PullRequests({ github: githubApp, native: nativePullRequests, useApp });
+        const forges = new PullRequests({ github: githubApp, native: nativePullRequests, useApp });
+        const pullRequests = options.pullRequests ?? forges;
         const prTriage = new PrTriageService({
             store,
             runs,
@@ -418,6 +424,17 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             pullRequests,
             dataDir: config.dataDir,
             ...(options.prTriage !== false && options.prTriage ? options.prTriage : {}),
+        });
+        ciRuns = new CiRuns({
+            store,
+            runs,
+            driver,
+            queue,
+            attachments,
+            agents,
+            autopilot,
+            source: options.ciRuns || new CiReader(forges),
+            dataDir: config.dataDir,
         });
         const previousOrchestratorStatus = runs.onOrchestratorStatus;
         runs.onOrchestratorStatus = run => {
@@ -484,6 +501,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             queue,
             autopilot,
             prTriage,
+            ciRuns,
             threads,
             workflows,
             files,
@@ -586,6 +604,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 notices.stop();
                 autopilot.stop();
                 prTriage.stop();
+                ciRuns?.stop();
                 completions.stop();
                 unsubscribePower?.();
                 power.stop();
@@ -681,6 +700,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         if (options.archiveRetention !== false) archiveRetention.start();
         if (options.worktreeCleanup !== false) worktreeCleanup.start();
         if (options.prTriage !== false) prTriage.start();
+        if (options.ciRuns !== false) ciRuns.start();
         // Not on the start path: the first sweep waits, and each chunk yields to the event loop.
         eventLog.start();
         deleteRemovedTrees(store);

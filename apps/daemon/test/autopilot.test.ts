@@ -894,7 +894,6 @@ describe('granular Autopilot policies', () => {
                 triage: {
                     enabled: true,
                     conflicts: true,
-                    ci: true,
                     bots: true,
                     humans: true,
                     autoReply: true,
@@ -981,7 +980,7 @@ describe('granular Autopilot policies', () => {
             },
         });
         expect(fullAutoMergePrompt).toContain('merge when ready: enabled');
-        expect(fullAutoMergePrompt).toContain('merge it yourself and watch what the merge starts');
+        expect(fullAutoMergePrompt).toContain('merge it yourself and follow what the merge starts');
         expect(fullPrompt).not.toContain('merge it yourself');
 
         const localOnlyPrompt = systemPrompt(
@@ -1236,7 +1235,6 @@ describe('granular Autopilot policies', () => {
                         triage: {
                             enabled: true,
                             conflicts: true,
-                            ci: true,
                             bots: true,
                             humans: false,
                             autoReply: true,
@@ -1315,7 +1313,6 @@ describe('granular Autopilot policies', () => {
                         triage: {
                             enabled: true,
                             conflicts: true,
-                            ci: true,
                             bots: true,
                             humans: true,
                             autoReply: true,
@@ -1332,7 +1329,6 @@ describe('granular Autopilot policies', () => {
                 triage: {
                     enabled: true,
                     conflicts: true,
-                    ci: true,
                     bots: true,
                     humans: true,
                     autoReply: true,

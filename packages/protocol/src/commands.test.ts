@@ -1034,7 +1034,6 @@ describe('autopilot policies', () => {
                 triage: {
                     enabled: true,
                     conflicts: true,
-                    ci: true,
                     bots: true,
                     humans: true,
                     comments: 'all',
@@ -1138,7 +1137,6 @@ describe('autopilot policies', () => {
             triage: {
                 enabled: false,
                 conflicts: false,
-                ci: false,
                 bots: false,
                 humans: false,
                 comments: 'bots',
@@ -1151,7 +1149,6 @@ describe('autopilot policies', () => {
             triage: {
                 enabled: true,
                 conflicts: true,
-                ci: true,
                 bots: true,
                 humans: false,
                 comments: 'bots',
@@ -1164,7 +1161,6 @@ describe('autopilot policies', () => {
             triage: {
                 enabled: true,
                 conflicts: true,
-                ci: true,
                 bots: true,
                 humans: true,
                 comments: 'all',
@@ -1217,7 +1213,6 @@ describe('autopilot policies', () => {
                 triage: {
                     enabled: true,
                     conflicts: true,
-                    ci: true,
                     bots: true,
                     humans: false,
                     autoReply: false,
@@ -1283,7 +1278,6 @@ describe('autopilot policies', () => {
         ).toEqual({
             enabled: true,
             conflicts: true,
-            ci: true,
             bots: true,
             humans: false,
             comments: 'bots',

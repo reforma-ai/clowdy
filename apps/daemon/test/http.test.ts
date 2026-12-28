@@ -182,6 +182,7 @@ describe('auth', () => {
             ALTER TABLE chats DROP COLUMN autopilot_policy;
             DROP TABLE chat_pull_requests;
             DROP TABLE chat_outputs;
+            DROP TABLE chat_ci_runs;
             DROP TABLE activity_events;
             DROP TABLE activity_collection;
             DROP TABLE chat_read_meta;

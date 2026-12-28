@@ -482,7 +482,7 @@ describe('AutopilotToggle', () => {
         const fullTriageMenu = [...document.body.querySelectorAll('[role="menu"]')].at(-1)!;
         expect(fullTriageMenu.textContent).toContain('Auto-reply to comments');
         const fullTriageItems = [...fullTriageMenu.querySelectorAll('[role="menuitemcheckbox"]')];
-        expect(fullTriageItems).toHaveLength(5);
+        expect(fullTriageItems).toHaveLength(4);
         expect(fullTriageItems.every(item => item.querySelector('svg') !== null)).toBe(true);
         await act(async () => {
             fullTriageMenu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));

@@ -73,14 +73,14 @@ export interface EvaluateTriageInput {
 export type TriageDecision =
     | { action: 'stop' }
     | { action: 'skip' }
-    | { action: 'noop' }
+    /** `fingerprint` is kept when what the agent was told no longer holds. */
+    | { action: 'noop'; fingerprint?: string }
     | { action: 'pause'; reason: string; fingerprint: string }
     | { action: 'wake'; fingerprint: string; nextCycles: number; prompt: string };
 
 interface ParsedFingerprint {
     headCommit: string;
     conflicts: boolean;
-    failingChecks: string[];
     comments: string[];
     /** The agent was told that this commit is ready to merge. */
     ready: boolean;
@@ -93,7 +93,6 @@ function parseTriageFingerprint(raw: string | undefined): ParsedFingerprint | un
         return {
             headCommit: typeof parsed.headCommit === 'string' ? parsed.headCommit : '',
             conflicts: Boolean(parsed.conflicts),
-            failingChecks: Array.isArray(parsed.failingChecks) ? parsed.failingChecks.map(String) : [],
             comments: Array.isArray(parsed.comments) ? parsed.comments.map(String) : [],
             ready: parsed.ready === true,
         };
@@ -139,7 +138,6 @@ export function triageFingerprintOf(
     return JSON.stringify({
         headCommit: details.headCommit ?? '',
         conflicts: details.mergeable === 'conflicting',
-        failingChecks: [...details.failingChecks].sort(),
         comments: filteredComments.map(comment => `${comment.id}:${comment.updatedAt}`).sort(),
         ready,
     } satisfies ParsedFingerprint);
@@ -159,9 +157,6 @@ export function buildTriagePrompt(input: {
         `PR triage detected updates on ${link.url} (PR #${details.number}, branch ${details.head || link.branch || 'unknown'} -> ${details.base || 'base'}):`,
     ];
 
-    if (triage.ci && details.failingChecks.length > 0) {
-        lines.push(`- Failing CI checks: ${details.failingChecks.join(', ')}`);
-    }
     if (triage.conflicts && details.mergeable === 'conflicting') {
         lines.push('- Merge conflicts: branch conflicts with its base branch; resolve conflicts cleanly and push.');
     }
@@ -206,7 +201,7 @@ export function buildMergePrompt(link: ChatPullRequestLink, details: PullRequest
         'Merge when ready is on for this chat, which is the user’s permission to merge this PR. Clowdy does not merge it: do it yourself, then see it through (orchestrate/references/git.md, Merging a pull request).',
         '1. Read the PR and its comments as they are now, and hold the merge if one asks for it. Make sure the checks you expect have run, and wait for any that have not started. If it holds commits you do not know, review them and correct the description before you merge.',
         `2. Merge it the way the project’s rules say, pinned to the commit you checked: \`${command}\` (or \`--squash\`, \`--rebase\`). Never bypass branch protection or a required approval. If the merge is refused, report why and stop.`,
-        '3. Find what the merge started (workflow runs of the merge commit, deployments, releases, published packages) and watch it to the end before you finish your turn. Investigate a failure and fix it with a new PR, or report it.',
+        '3. Find what the merge started (workflow runs of the merge commit, deployments, releases, published packages) and hand its workflow runs to `clowdy chat ci-follow <run url>`: you get a message when each one ends. Investigate a failure and fix it with a new PR, or report it.',
         '4. Do the project’s other steps after a merge. When a release needs another PR, such as the version PR of Changesets, link it with `chat_pr_link` and take it through the same steps. Leave a step that is the user’s to them and say so.',
         'Finish with what was merged, what ran after it and how it ended.',
     ].join('\n');
@@ -256,8 +251,6 @@ export function evaluatePullRequestTriage(input: EvaluateTriageInput): TriageDec
     const rawHasConflicts = details.mergeable === 'conflicting';
     const rawHasFailingChecks = details.failingChecks.length > 0;
     const hasConflicts = triage.conflicts && rawHasConflicts;
-    const sortedFailing = triage.ci ? [...details.failingChecks].sort() : [];
-    const hasFailingChecks = sortedFailing.length > 0;
     const commentKeys = filteredComments.map(comment => `${comment.id}:${comment.updatedAt}`).sort();
     const unresolvedComments = filteredComments.filter(comment => comment.unresolved);
     const headCommit = details.headCommit ?? '';
@@ -265,25 +258,16 @@ export function evaluatePullRequestTriage(input: EvaluateTriageInput): TriageDec
     const toldReady =
         prev?.ready === true && prev.headCommit === headCommit && !rawHasConflicts && !rawHasFailingChecks;
     const fingerprint = triageFingerprintOf(
-        {
-            ...details,
-            mergeable: hasConflicts ? 'conflicting' : 'mergeable',
-            failingChecks: sortedFailing,
-        },
+        { ...details, mergeable: hasConflicts ? 'conflicting' : 'mergeable' },
         filteredComments,
         toldReady
     );
 
-    const checksOrConflictsChanged =
-        (hasFailingChecks || hasConflicts) &&
-        (!prev ||
-            headCommit !== prev.headCommit ||
-            hasConflicts !== prev.conflicts ||
-            JSON.stringify(sortedFailing) !== JSON.stringify(prev.failingChecks));
+    const conflictsChanged = hasConflicts && (!prev || headCommit !== prev.headCommit || !prev.conflicts);
     const commentsChanged =
         commentKeys.length > 0 && (!prev || JSON.stringify(commentKeys) !== JSON.stringify(prev.comments));
 
-    if (checksOrConflictsChanged || commentsChanged) {
+    if (conflictsChanged || commentsChanged) {
         const cycles = link.triageCycles ?? 0;
         if (cycles >= maxCycles) {
             return {
@@ -331,13 +315,15 @@ export function evaluatePullRequestTriage(input: EvaluateTriageInput): TriageDec
         };
     }
 
-    return { action: 'noop' };
+    // A check that broke a commit the agent was told is ready: once it passes again, the agent is told again.
+    return prev?.ready && !toldReady ? { action: 'noop', fingerprint } : { action: 'noop' };
 }
 
 /**
  * Background PR triage poller for root chats with `delivery.mode === 'pr'` and triage or merge when ready on.
  * Polls linked PRs periodically and wakes chats under `MAX_TRIAGE_CYCLES`: to fix what the PR needs, and, with merge
- * when ready, once for a commit that can be merged. It changes nothing on the PR itself.
+ * when ready, once for a commit that can be merged. It changes nothing on the PR itself. The PR's checks are followed by `CiRuns`:
+ * here they only say whether it can be merged.
  */
 export class PrTriageService {
     readonly #intervalMs: number;
@@ -491,6 +477,13 @@ export class PrTriageService {
                 return;
             }
 
+            if (decision.action === 'noop') {
+                if (decision.fingerprint) {
+                    updateChatPullRequestTriage(store.db, freshLink.id, { fingerprint: decision.fingerprint });
+                }
+                return;
+            }
+
             if (decision.action === 'pause') {
                 if (freshLink.triagePausedReason === decision.reason) return;
                 updateChatPullRequestTriage(store.db, freshLink.id, {
@@ -532,24 +525,30 @@ export class PrTriageService {
         if (run && !isTerminalRunStatus(run.status)) return true;
         if (queueOf(chat).length > 0 || chat.queuePaused !== undefined) return true;
 
-        const threadsWorking =
-            listChildChats(store.db, chat.id).some(thread => {
-                const threadRun = thread.orchestratorRunId ? getRun(store.db, thread.orchestratorRunId) : undefined;
-                return !threadRun || !isTerminalRunStatus(threadRun.status);
-            }) || countWorkflowRuns(store.db, { originChatId: chat.id, states: ['queued', 'running'] }) > 0;
-        if (threadsWorking) return true;
-
-        if (!this.deps.dataDir) return false;
-        const worker = workerStoreFor(this.deps.dataDir);
-        const link = worker.linkOf(chat.projectId);
-        if (!link) return false;
-        const actor = getChatOwner(store.db, chat.id)?.userId ?? '';
-        const board = worker.taskBoard(link.membership.backendId, link.spaceId, actor);
-        if (!board) return false;
-        const blockedLabelIds = new Set(board.labels.filter(isBlockedLabel).map(label => label.id));
-        const linked = new Set(worker.localTasks(link.membership.backendId, chat.id, link.spaceId));
-        return board.tasks.some(
-            task => linked.has(task.id) && task.archivedAt === null && task.labelIds.some(id => blockedLabelIds.has(id))
-        );
+        return hasOtherWork(this.deps, chat);
     }
+}
+
+/** Whether others work for the chat, or one of its tasks waits for the person: a message of ours would get in the way. */
+export function hasOtherWork(deps: Pick<MessageDeps, 'store' | 'dataDir'>, chat: Chat): boolean {
+    const { store } = deps;
+    const threadsWorking =
+        listChildChats(store.db, chat.id).some(thread => {
+            const threadRun = thread.orchestratorRunId ? getRun(store.db, thread.orchestratorRunId) : undefined;
+            return !threadRun || !isTerminalRunStatus(threadRun.status);
+        }) || countWorkflowRuns(store.db, { originChatId: chat.id, states: ['queued', 'running'] }) > 0;
+    if (threadsWorking) return true;
+
+    if (!deps.dataDir) return false;
+    const worker = workerStoreFor(deps.dataDir);
+    const link = worker.linkOf(chat.projectId);
+    if (!link) return false;
+    const actor = getChatOwner(store.db, chat.id)?.userId ?? '';
+    const board = worker.taskBoard(link.membership.backendId, link.spaceId, actor);
+    if (!board) return false;
+    const blockedLabelIds = new Set(board.labels.filter(isBlockedLabel).map(label => label.id));
+    const linked = new Set(worker.localTasks(link.membership.backendId, chat.id, link.spaceId));
+    return board.tasks.some(
+        task => linked.has(task.id) && task.archivedAt === null && task.labelIds.some(id => blockedLabelIds.has(id))
+    );
 }

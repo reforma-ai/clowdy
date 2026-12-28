@@ -1543,6 +1543,8 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         expect([...commands.keys()].sort()).toEqual([
             'board_list',
             'board_post',
+            'chat_ci_follow',
+            'chat_ci_unfollow',
             'chat_field',
             'chat_find',
             'chat_output_add',

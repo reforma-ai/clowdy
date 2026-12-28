@@ -54,6 +54,7 @@ import type { Place } from '../domain/places';
 import type { GitLabMergeRequests } from '../gitlab/mergeRequests';
 import type { RunResult } from '../process/run';
 import type { Store } from '../store';
+import type { CiForges, GitHubActionsApi } from './ciRuns';
 import type { Json } from './pullRequestRollup';
 
 type Env = Record<string, string | undefined>;
@@ -78,6 +79,9 @@ const READ_TIMEOUT_MS = 30_000;
 
 /** The most `gh` prints of a read: past it the answer is cut and cannot be read (about 20 pull requests with 100 checks of 300 characters each is 600 KB). */
 const READ_MAX_CHARS = 2 * 1024 * 1024;
+
+/** The most of a job's log that is read. */
+const LOG_MAX_CHARS = 16 * 1024 * 1024;
 
 /** How many pull requests of one branch are read: a branch name that was used again and again has more, and the newest are what counts. */
 const PULL_REQUESTS_READ = 20;
@@ -316,7 +320,7 @@ async function movedPast(cwd: string, headCommit: string): Promise<boolean> {
  * is signed in for a host (a minute; a no is kept for a few seconds), and the answer for a branch (a few seconds, by host, repository, branch and the commit the place is
  * at). The address of `origin` is read to get the host, the owner and the name, and goes no further.
  */
-export class PullRequests {
+export class PullRequests implements CiForges {
     readonly #env: () => Env;
     readonly #fallbackPaths?: readonly string[];
     readonly #presence: TtlCache<string | undefined>;
@@ -851,7 +855,7 @@ export class PullRequests {
     }
 
     /** `gh`, run with the daemon's environment and nothing more, away from any repository. */
-    #run(gh: string, args: string[], timeoutMs: number, maxChars?: number): Promise<RunResult> {
+    #run(gh: string, args: string[], timeoutMs: number, maxChars?: number, input?: string): Promise<RunResult> {
         const env = Object.fromEntries(
             Object.entries(this.#env()).filter((entry): entry is [string, string] => entry[1] !== undefined)
         );
@@ -861,6 +865,7 @@ export class PullRequests {
             cwd: tmpdir(),
             timeoutMs,
             ...(maxChars !== undefined && { maxChars }),
+            ...(input !== undefined && { input }),
             signal: this.#stopper.signal,
         });
     }
@@ -1089,6 +1094,74 @@ export class PullRequests {
         const prNode = asObject(asObject(data?.repository)?.pullRequest);
         const viewerLogin = asString(asObject(data?.viewer)?.login);
         return parseGitHubPullRequestTriageNode(prNode, viewerLogin);
+    }
+
+    /** GitHub's API of a repository through `gh`, for its CI (`CiForges`). */
+    async withActionsApi<T>(
+        _place: Place | undefined,
+        repo: GitHubRepo,
+        run: (api: GitHubActionsApi) => Promise<T>
+    ): Promise<T> {
+        const access = await this.#accessTo(repo.host);
+
+        if (access.kind === 'no_gh') throw unavailable('GitHub CLI (gh) is not on this computer');
+        if (access.kind !== 'ready') throw unavailable(`GitHub CLI (gh) is not signed in to ${repo.host}`);
+
+        const ask = async (args: string[], maxChars: number, input?: string) => {
+            const result = await this.#run(
+                access.gh,
+                ['api', '--hostname', repo.host, ...args],
+                READ_TIMEOUT_MS,
+                maxChars,
+                input
+            );
+            const failed = unanswered(result, 'GitHub');
+
+            if (failed) throw failed;
+            return result;
+        };
+
+        return run({
+            call: async (method, path, body) => {
+                const result = await ask(
+                    ['--method', method, path.slice(1), ...(body ? ['--input', '-'] : [])],
+                    READ_MAX_CHARS,
+                    body && JSON.stringify(body)
+                );
+                const status = result.code === 0 ? 200 : Number(/HTTP (\d{3})/.exec(result.stderr)?.[1] ?? 500);
+
+                return {
+                    status,
+                    body: bodyOf(result.stdout),
+                    rateLimited: result.code !== 0 && RATE_LIMITED.test(result.stderr),
+                };
+            },
+            text: async path => {
+                // A log has color codes, which `gh` prints only when told to; an older one prints them anyway and does not know the flag.
+                let result = await ask([path.slice(1), '--allow-escape-sequences'], LOG_MAX_CHARS);
+
+                if (result.code !== 0 && /unknown flag/i.test(result.stderr)) {
+                    result = await ask([path.slice(1)], LOG_MAX_CHARS);
+                }
+
+                return result.code === 0 ? result.stdout : undefined;
+            },
+        });
+    }
+
+    async pullRequestRepo(
+        place: Place | undefined,
+        link: PullRequestAddress
+    ): Promise<{ repo: GitHubRepo; gitlab: boolean } | undefined> {
+        const repo = await this.#resolveTriage(place, link);
+
+        return repo && { repo, gitlab: this.#gitlabOf(repo) !== undefined };
+    }
+
+    async mergeRequestNode(repo: GitHubRepo, number: number): Promise<unknown> {
+        const gitlab = this.#gitlabOf(repo);
+
+        return gitlab && (await gitlab.access(repo)) === 'ready' ? gitlab.node(repo, number) : undefined;
     }
 
     /** The title of a pull request by its number, or nothing when the site cannot be asked. */
