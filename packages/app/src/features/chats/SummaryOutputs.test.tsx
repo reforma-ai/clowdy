@@ -12,17 +12,10 @@ import { overrideTransport } from '../../daemon/testing';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { openReference } from '../tasks/taskNav';
 import { infoPanelPreferences } from './infoPanelPreferences';
-import { chatOutputEntries, SummaryOutputs, withLocalFolders } from './SummaryOutputs';
+import { chatOutputEntries, displayReferenceIn, SummaryOutputs } from './SummaryOutputs';
 import { ComposerBannerVariantContext } from './summaryContext';
 
-import type {
-    BackendFolder,
-    ChatImageOutput,
-    ChatOutput,
-    ChatPullRequestItem,
-    ChatTaskLink,
-    TaskReference,
-} from '@clowdy/protocol';
+import type { ChatImageOutput, ChatOutput, ChatPullRequestItem, ChatTaskLink, TaskReference } from '@clowdy/protocol';
 import type { Transport } from '../../daemon/transport';
 
 vi.mock('@clowdy/components/Toast', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
@@ -50,20 +43,20 @@ describe('chatOutputEntries', () => {
         const entries = chatOutputEntries(
             [own(plan)],
             [
-                { key: 'CLO-1', references: [plan, report] },
-                { key: 'CLO-2', references: [report] },
+                { id: 't1', key: 'CLO-1', title: 'First task', references: [plan, report] },
+                { id: 't2', key: 'CLO-2', title: 'Second task', references: [report] },
             ],
             () => false
         );
 
-        expect(entries.map(({ reference, origin, own: held }) => [reference, origin, held !== undefined])).toEqual([
+        expect(entries.map(({ reference, task, own: held }) => [reference, task?.key, held !== undefined])).toEqual([
             [plan, undefined, true],
             [report, 'CLO-1', false],
         ]);
     });
 
     it('leaves out a pull request of a task only when Source control lists it', () => {
-        const tasks = [{ key: 'CLO-1', references: [request] }];
+        const tasks = [{ id: 't1', key: 'CLO-1', title: 'First task', references: [request] }];
 
         expect(chatOutputEntries([], tasks, url => url === 'https://github.com/acme/app/pull/7')).toEqual([]);
         expect(chatOutputEntries([], tasks, () => false)).toHaveLength(1);
@@ -84,27 +77,15 @@ describe('chatOutputEntries', () => {
     });
 });
 
-describe('withLocalFolders', () => {
+describe('displayReferenceIn', () => {
     it('gives the files of backend tasks the same folder of this device, and keeps one it does not have', () => {
-        const backend = [
-            { id: 'bf_app', name: 'app', git: null },
-            { id: 'bf_docs', name: 'docs', git: null },
-        ] as BackendFolder[];
-        const [task] = withLocalFolders(
-            [
-                {
-                    references: [
-                        { folderId: 'bf_app', path: 'docs/plan.md' },
-                        { folderId: 'bf_docs', path: 'a.md' },
-                        report,
-                    ],
-                },
-            ],
-            backend,
-            [{ id: 'fld', path: '/work/app' }]
-        );
+        const folders = new Map([['bf_app', { id: 'fld', path: '/work/app' }]]);
+        const display = displayReferenceIn('fld', folders);
 
-        expect(task!.references).toEqual([plan, { folderId: 'bf_docs', path: 'a.md' }, report]);
+        expect(display({ folderId: 'bf_app', path: 'docs/plan.md' })).toEqual(plan);
+        expect(display({ folderId: 'default', path: 'docs/plan.md' })).toEqual(plan);
+        expect(display({ folderId: 'bf_docs', path: 'a.md' })).toEqual({ folderId: 'bf_docs', path: 'a.md' });
+        expect(display(report)).toBe(report);
     });
 });
 
@@ -172,6 +153,29 @@ describe('SummaryOutputs', () => {
         const button = container.querySelector<HTMLElement>('button[aria-label="Remove output README.md"]')!;
         await act(async () => button.click());
         expect(texts()).toEqual(['Checkout preview', 'refund-tests.mdWrite the refund tests']);
+    });
+
+    it('opens the owning task when its key is pressed and the file when the row is pressed', async () => {
+        await draw('c-6');
+        const project = root.selectedProject!;
+        const task = project.tasks.get('t-24')!;
+        const reference = { folderId: 'fld_car_rental', path: '.briefback/weekend-pricing/plan.md' };
+        await act(async () =>
+            runInAction(() => {
+                project.tasks.set(task.id, { ...task, references: [reference] });
+                project.chatTaskLinks.set('test', { chatId: 'c-6', taskId: task.id, createdAt: 0 } as ChatTaskLink);
+            })
+        );
+        const button = [...container.querySelectorAll('button')].find(button => button.textContent === task.key)!;
+        await act(async () => button.click());
+        const ui = root.projectUi(project.id);
+        expect(ui.taskId).toBe(task.id);
+        expect(ui.sidePanelTab).toBe('tasks');
+        expect(openReference).not.toHaveBeenCalled();
+
+        const row = button.closest<HTMLElement>('[role="row"]')!;
+        await act(async () => row.click());
+        expect(vi.mocked(openReference).mock.calls[0]![2]).toEqual(reference);
     });
 
     it('keeps an output that could not be taken off and says so', async () => {
@@ -347,7 +351,12 @@ describe('SummaryOutputs', () => {
         // Unreadable WebP falls back to openReference.
         await act(async () => (rows()[1] as HTMLElement).click());
         await vi.waitFor(() =>
-            expect(vi.mocked(openReference)).toHaveBeenCalledWith(root, root.selectedProject, missing.output)
+            expect(vi.mocked(openReference)).toHaveBeenCalledWith(
+                root,
+                root.selectedProject,
+                missing.output,
+                expect.objectContaining({ place: { folder: { id: 'fld_car_rental', path: '/Users/dev/car-rental' } } })
+            )
         );
     });
 });

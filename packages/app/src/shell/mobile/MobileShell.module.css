@@ -92,10 +92,21 @@
     inset: 0;
     border: 0;
     background-color: var(--color-modal-overlay);
+    /* It comes and goes with the list, as far as the list is out. */
+    transition: opacity var(--view-slide) cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.scrim[inert] {
+    opacity: 0;
+    pointer-events: none;
+}
+
+.track[data-dragging] .scrim {
+    transition: none;
 }
 
 /* The pictures of a switch of space are drawn above the page, so the shade over the chat has one too, or the chat would shine through it (`base.css`). */
-:global(html[data-space-switch]) .scrim {
+:global(html[data-space-switch]) .scrim:not([inert]) {
     view-transition-name: chat-scrim;
 }
 
@@ -212,7 +223,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .track {
+    .track,
+    .scrim {
         transition: none;
     }
 }

@@ -71,6 +71,7 @@ export const MobileShell = observer(function MobileShell() {
     const [slot, setSlot] = useState<HTMLElement | null>(null);
     const track = useRef<HTMLDivElement>(null);
     const list = useRef<HTMLElement>(null);
+    const shade = useRef<HTMLButtonElement>(null);
     const ready = root.phase === 'ready';
     const view: MobileView = ready && ui.chatListOpen ? 'list' : ready && open ? 'tools' : 'chat';
 
@@ -85,6 +86,7 @@ export const MobileShell = observer(function MobileShell() {
     };
     const dragging = useViewSwipe(track, {
         view,
+        shade,
         has: next => ready && (next !== 'tools' || available),
         offsetOf: of =>
             of === 'list' ? (list.current?.offsetWidth ?? 0) : of === 'tools' ? -(track.current?.offsetWidth ?? 0) : 0,
@@ -133,14 +135,14 @@ export const MobileShell = observer(function MobileShell() {
                         </ColumnSlotContext>
                     </div>
                 </main>
-                {view === 'list' && (
-                    <button
-                        type="button"
-                        className={styles.scrim}
-                        aria-label={m.desktop_conversation_chat()}
-                        onClick={() => show('chat')}
-                    />
-                )}
+                <button
+                    ref={shade}
+                    type="button"
+                    className={styles.scrim}
+                    aria-label={m.desktop_conversation_chat()}
+                    inert={view !== 'list'}
+                    onClick={() => show('chat')}
+                />
 
                 <section className={styles.tools} aria-label={m.desktop_conversation_tools()} inert={view !== 'tools'}>
                     {drawsTools && (

@@ -43,6 +43,17 @@
     color: var(--color-secondary-muted-text);
 }
 
+.task {
+    @ruleset typography-text-xs;
+    min-height: var(--spacing-24);
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+}
+
+.row:has(.task) {
+    --clowdy-listbox-item-end-inset: var(--clowdy-listbox-item-padding-inline);
+}
+
 /* The remove button takes the place of the origin while the row is hovered or focused, so both stand in one cell at the row's end. */
 .end {
     display: grid;
