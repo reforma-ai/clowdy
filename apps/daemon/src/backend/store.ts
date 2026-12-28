@@ -43,6 +43,7 @@ import {
     resetUserCredential,
     setUserDisabledState,
 } from './store/users';
+import { BackendTextQuota } from './textQuota';
 
 import type {
     BackendAuditAction,
@@ -69,27 +70,37 @@ export interface BackendBootstrap {
     team: BackendTeam;
 }
 
+/** What one Organization may store and how many machines one account may have; nothing is limited without them. */
+export interface BackendStoreLimits {
+    attachmentQuota?: BackendAttachmentQuotaOptions;
+    textLimitBytes?: number | null;
+    machineLimit?: number | null;
+}
+
 /** A new database, deliberately unrelated to the execution daemon's database. */
 export class BackendStore {
     readonly access: BackendAccess;
     readonly attachmentQuota: BackendAttachmentQuota;
+    readonly textQuota: BackendTextQuota;
+    readonly machineLimit: number | null;
 
     private constructor(
         readonly db: BackendDatabase,
         readonly backendId: string,
         readonly directory: string,
-        attachmentQuota?: BackendAttachmentQuotaOptions,
+        limits: BackendStoreLimits,
         readonly upgradeBackup?: string
     ) {
         this.access = new BackendAccess();
-        this.attachmentQuota = new BackendAttachmentQuota(directory, attachmentQuota);
+        this.attachmentQuota = new BackendAttachmentQuota(directory, limits.attachmentQuota);
+        this.textQuota = new BackendTextQuota(limits.textLimitBytes);
+        this.machineLimit = limits.machineLimit ?? null;
     }
 
     static async open(
         database: BackendDatabase,
-        options: {
+        options: BackendStoreLimits & {
             directory?: string;
-            attachmentQuota?: BackendAttachmentQuotaOptions;
             upgradeBackup?: string;
         } = {}
     ): Promise<BackendStore> {
@@ -100,21 +111,10 @@ export class BackendStore {
             await tx.execute('INSERT INTO identity VALUES ($1)', [id]);
             return id;
         });
-        return new BackendStore(
-            database,
-            backendId,
-            options.directory ?? '',
-            options.attachmentQuota,
-            options.upgradeBackup
-        );
+        return new BackendStore(database, backendId, options.directory ?? '', options, options.upgradeBackup);
     }
 
-    static async openSqlite(
-        directory: string,
-        options: {
-            attachmentQuota?: BackendAttachmentQuotaOptions;
-        } = {}
-    ): Promise<BackendStore> {
+    static async openSqlite(directory: string, options: BackendStoreLimits = {}): Promise<BackendStore> {
         const opened = openBackendSqlite(directory);
         opened.db.close();
         const database = new SqliteBackendDatabase(join(directory, 'backend.sqlite'));

@@ -1,11 +1,13 @@
 import { Button } from '@clowdy/components/Button';
 import { Menu, MenuHeader, MenuItem, MenuSection, MenuSeparator, MenuTrigger } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
+import * as m from '@clowdy/i18n/messages';
 import { Check, ChevronDown } from '@clowdy/icons/12';
-import { Business, HomeFilled } from '@clowdy/icons/14';
-import { Settings } from '@clowdy/icons/16';
+import { Plus, Settings } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 
+import { openCreateOrganizationDialog } from '../features/settings/organization/createOrganization';
+import { OrganizationIcon } from '../shared/OrganizationIcon';
 import { useRootStore } from '../stores';
 import styles from './OrganizationSwitcher.module.css';
 
@@ -22,18 +24,19 @@ export const OrganizationSwitcher = observer(function OrganizationSwitcher() {
 
     return (
         <MenuTrigger>
-            <Button variant="filling" size="sm" className={styles.trigger} aria-label={`Organization: ${active.name}`}>
-                {active.personal ? (
-                    <HomeFilled aria-hidden width={13} height={13} />
-                ) : (
-                    <Business aria-hidden width={14} height={14} />
-                )}
+            <Button
+                variant="filling"
+                size="sm"
+                className={styles.trigger}
+                aria-label={m.web_organization_label({ name: active.name })}
+            >
+                <OrganizationIcon organization={active} />
                 <span className={styles.label}>{active.name}</span>
                 <ChevronDown aria-hidden width={10} height={10} />
             </Button>
             <Popover placement="bottom start" width={236}>
                 <Menu
-                    aria-label="Organizations"
+                    aria-label={m.web_organizations()}
                     size="sm"
                     onAction={key => {
                         const action = String(key);
@@ -41,33 +44,30 @@ export const OrganizationSwitcher = observer(function OrganizationSwitcher() {
                             root.ui.openOrganizationSettings(active.id, 'organization', null);
                             return;
                         }
+                        if (action === '__create__') {
+                            openCreateOrganizationDialog(root, created => root.setActiveOrganization(created.id));
+                            return;
+                        }
                         root.setActiveOrganization(action);
                     }}
                 >
                     <MenuSection>
-                        <MenuHeader>Organizations</MenuHeader>
+                        <MenuHeader>{m.web_organizations()}</MenuHeader>
                         {root.organizations.map(org => (
                             <MenuItem
                                 key={org.id}
                                 id={org.id}
                                 text={org.name}
-                                icon={
-                                    org.personal ? (
-                                        <HomeFilled width={14} height={14} />
-                                    ) : (
-                                        <Business width={14} height={14} />
-                                    )
-                                }
+                                icon={<OrganizationIcon organization={org} />}
                                 endAffix={org.id === active.id ? <Check /> : undefined}
                             />
                         ))}
                     </MenuSection>
                     <MenuSeparator />
-                    <MenuItem
-                        id="__settings__"
-                        text="Organization settings"
-                        icon={<Settings width={14} height={14} />}
-                    />
+                    <MenuItem id="__settings__" text={m.web_organization_settings()} icon={<Settings />} />
+                    {root.webAuth?.capabilities.canCreateOrganization && (
+                        <MenuItem id="__create__" text={m.desktop_space_create_organization()} icon={<Plus />} />
+                    )}
                 </Menu>
             </Popover>
         </MenuTrigger>

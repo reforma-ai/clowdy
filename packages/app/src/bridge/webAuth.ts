@@ -31,6 +31,8 @@ export interface WebAuthCapabilities {
 export interface WebAuthBridge {
     readonly session: WebAuthSession;
     readonly capabilities: WebAuthCapabilities;
+    /** Address of the web version, which opens invitation links. Absent in the web version itself, where it is the page's own origin. */
+    readonly webUrl?: string;
     request: <T = unknown>(path: string, body?: object) => Promise<T>;
     onSignedOut: () => void;
     onAccountChange: () => void;

@@ -65,6 +65,16 @@ export const TASK_SCHEMA = `
     ${TASK_EVENTS_SCHEMA}
 `;
 
+/** Indexes that let the text of one Organization be measured without reading everyone else's rows. */
+export const TASK_INDEX_SCHEMA = `
+    CREATE INDEX IF NOT EXISTS space_folders_space ON space_folders(spaceId);
+    CREATE INDEX IF NOT EXISTS spaces_team ON spaces(teamId);
+    CREATE INDEX IF NOT EXISTS task_claims_task ON task_claims(taskId);
+    CREATE INDEX IF NOT EXISTS task_comments_task ON task_comments(taskId);
+    CREATE INDEX IF NOT EXISTS task_locations_task ON task_locations(taskId);
+    CREATE INDEX IF NOT EXISTS task_statuses_space ON task_statuses(spaceId);
+`;
+
 export const ATTACHMENT_DELETION_SCHEMA = `
     CREATE TABLE IF NOT EXISTS task_attachment_deletions (
         id TEXT PRIMARY KEY,

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 import { databaseNumber } from './database';
 import { BackendError } from './errors';
+import { readLimit } from './limitOptions';
 
 import type { BackendTransaction } from './database';
 
@@ -25,17 +26,9 @@ export function readBackendAttachmentQuota(
     env: NodeJS.ProcessEnv,
     publicCloud: boolean
 ): BackendAttachmentQuotaOptions {
-    const read = (key: string, fallback: number) => {
-        const value = env[key];
-        if (value === undefined) return fallback;
-        const bytes = Number(value);
-        if (!/^\d+$/.test(value) || !Number.isSafeInteger(bytes))
-            throw new Error(`${key} must be a nonnegative integer in bytes`);
-        return bytes;
-    };
     return {
-        limitBytes: read('CLOWDY_BACKEND_ATTACHMENT_QUOTA_BYTES', publicCloud ? GIB : 0) || null,
-        reserveBytes: read('CLOWDY_BACKEND_ATTACHMENT_RESERVE_BYTES', publicCloud ? 5 * GIB : 0),
+        limitBytes: readLimit(env, 'CLOWDY_BACKEND_ATTACHMENT_QUOTA_BYTES', publicCloud ? GIB : 0) || null,
+        reserveBytes: readLimit(env, 'CLOWDY_BACKEND_ATTACHMENT_RESERVE_BYTES', publicCloud ? 5 * GIB : 0),
     };
 }
 

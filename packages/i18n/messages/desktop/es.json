@@ -2882,6 +2882,7 @@
     "desktop_settings_task_retention_confirm_empty": "Ninguna tarea archivada ha alcanzado este plazo. Las tareas y sus archivos adjuntos se eliminarán definitivamente al alcanzarlo.",
     "desktop_settings_task_retention_confirm_action": "Activar la eliminación automática",
     "desktop_settings_task_storage_title": "Almacenamiento de archivos adjuntos de la organización",
+    "desktop_settings_text_storage_title": "Almacenamiento de tareas de la organización",
     "desktop_settings_task_storage_gib": "{amount} GiB",
     "desktop_settings_task_storage_usage": "{used} de {limit} en uso en todos los espacios",
     "desktop_settings_archive_retention_days": "Después de {days} días",
@@ -4623,5 +4624,7 @@
     "desktop_hosted_browser_update_required": "Actualiza Clowdy en el servidor y el dispositivo para usar estos controles del navegador",
     "desktop_recheck": "Volver a comprobar",
     "desktop_github_required_for_pull_requests": "Necesario para pull requests",
-    "desktop_gitlab_required_for_merge_requests": "Necesario para merge requests"
+    "desktop_gitlab_required_for_merge_requests": "Necesario para merge requests",
+    "desktop_space_in_organization_description": "La organización a la que pertenece este Space",
+    "desktop_space_other_group": "Otros Spaces"
 }

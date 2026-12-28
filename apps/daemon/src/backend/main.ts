@@ -17,6 +17,7 @@ import { acquireLock } from '../instance';
 import { readBackendAttachmentQuota } from './attachmentQuota';
 import { PostgresBackendDatabase } from './database';
 import { configuredGitHubIssuer } from './githubExecution';
+import { readBackendLimits } from './limitOptions';
 import { createBackendMailer } from './mail';
 import { readBackendTLS } from './network';
 import { migratePostgres } from './postgres/schema';
@@ -25,17 +26,13 @@ import { startBackend } from './server';
 import { BackendStore } from './store';
 import { loadBackendWeb } from './web';
 
-import type { BackendAttachmentQuotaOptions } from './attachmentQuota';
+import type { BackendStoreLimits } from './store';
 
 /** Set by `scripts/bundle.ts`: the version of the app bundle this backend was built into; absent when run from the sources. */
 declare const __CLOWDY_BUNDLE_VERSION__: string | undefined;
 const bundleVersion = typeof __CLOWDY_BUNDLE_VERSION__ === 'string' ? __CLOWDY_BUNDLE_VERSION__ : undefined;
 
-async function openPostgresStore(
-    url: string,
-    directory: string,
-    attachmentQuota: BackendAttachmentQuotaOptions | undefined
-): Promise<BackendStore> {
+async function openPostgresStore(url: string, directory: string, limits: BackendStoreLimits): Promise<BackendStore> {
     const protocol = URL.parse(url)?.protocol;
     if (protocol !== 'postgres:' && protocol !== 'postgresql:')
         throw new Error('CLOWDY_BACKEND_POSTGRES_URL must be a PostgreSQL URL');
@@ -50,7 +47,7 @@ async function openPostgresStore(
 
         const database = new PostgresBackendDatabase(url);
         try {
-            return await BackendStore.open(database, { directory, attachmentQuota });
+            return await BackendStore.open(database, { directory, ...limits });
         } catch (error) {
             await database.close();
             throw error;
@@ -88,14 +85,13 @@ try {
     const web = loadBackendWeb(resolve(webDirectory || join(import.meta.dir, '..', 'web')));
     if (webDirectory && !web) throw new Error('CLOWDY_BACKEND_WEB_DIR has no index.html');
     const publicAuth = readBackendPublicAuth(process.env, { web: !!web });
-    const attachmentQuota = readBackendAttachmentQuota(
-        process.env,
-        publicAuth.registration || publicAuth.publicOrigin === DEFAULT_CLOUD_BACKEND_URL
-    );
+    const publicCloud = publicAuth.registration || publicAuth.publicOrigin === DEFAULT_CLOUD_BACKEND_URL;
+    const { requestLimits, ...storeLimits } = readBackendLimits(process.env, publicCloud);
+    const limits = { attachmentQuota: readBackendAttachmentQuota(process.env, publicCloud), ...storeLimits };
     const opened =
         postgresUrl === undefined
-            ? await BackendStore.openSqlite(directory, { attachmentQuota })
-            : await openPostgresStore(postgresUrl, directory, attachmentQuota);
+            ? await BackendStore.openSqlite(directory, limits)
+            : await openPostgresStore(postgresUrl, directory, limits);
     store = opened;
     await opened.db.write(tx =>
         opened.bootstrap(tx, bootstrap => {
@@ -170,6 +166,7 @@ try {
         ...(cert && key && { tls: readBackendTLS(cert, key) }),
         allowedHosts,
         trustProxy,
+        requestLimits,
         githubIssuer: configuredGitHubIssuer(store),
         web,
         publicAuth: { config: publicAuth, ...(mailer && { mailer }) },

@@ -329,7 +329,7 @@ const WEB_AUTH_SETTINGS_PAGES = new Set<SettingsPage>(['account', 'organization'
  */
 export const SettingsWindow = observer(function SettingsWindow() {
     const root = useRootStore();
-    const { ui, projects: localProjects, sharedSpaces } = root;
+    const { ui, projects: localProjects, allSharedSpaces: sharedSpaces } = root;
     const [searchQuery, setSearchQuery] = useState('');
     const [headerTarget, setHeaderTarget] = useState<HTMLDivElement | null>(null);
     const [footerTarget, setFooterTarget] = useState<HTMLDivElement | null>(null);

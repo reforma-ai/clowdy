@@ -119,7 +119,7 @@ import type {
     WorkspaceId,
     WorktreeStart,
 } from '@clowdy/protocol';
-import type { BackendWorkspaceBinding, BackendWorkspaceStatus } from '../bridge/backends';
+import type { BackendConnection, BackendWorkspaceBinding, BackendWorkspaceStatus } from '../bridge/backends';
 import type { WebAuthBridge } from '../bridge/webAuth';
 import type { DaemonEntryStatus } from '../daemon/registry';
 import type { PlaceTransportTarget } from '../daemon/usePlaceTransport';
@@ -494,6 +494,15 @@ export class RootStore {
         return undefined;
     }
 
+    /** The connection to the account an organization is in, to tell apart those of two accounts. */
+    connectionOfOrganization(id: string): BackendConnection | undefined {
+        void this.organizations;
+        for (const { connection, organizations } of this.#sharedReads.values()) {
+            if (organizations.some(org => org.id === id)) return connection;
+        }
+        return undefined;
+    }
+
     get navigationProjects(): Project[] {
         const shared = this.sharedSpaces.map(choice => this.sharedProject(choice));
         if (this.organizations.length < 2 || !this.activeOrganizationId) {
@@ -501,14 +510,25 @@ export class RootStore {
         }
         const activeOrg = this.activeOrganization;
         const scopedLocal = this.projects.filter(project => {
-            const link = this.#ownLink(project.id);
-            if (link) {
-                const space = this.allBackendSpaces.get(`${link.backendId}:${link.spaceId}`);
-                if (space) return space.teamId === this.activeOrganizationId;
-            }
+            const teamId = this.#teamIdOf(project.id);
+            if (teamId !== undefined) return teamId === this.activeOrganizationId;
             return Boolean(activeOrg?.personal) || !this.organizations.some(org => org.personal);
         });
         return this.inSpaceOrder([...scopedLocal, ...shared]);
+    }
+
+    /** The organization the Space belongs to in the account. Absent for a Space that is only on this device, and before its account was read. */
+    #teamIdOf(projectId: ProjectId): string | undefined {
+        const shared = this.allSharedSpaces.find(choice => keyOf(choice) === projectId);
+        if (shared) return shared.space.teamId;
+        const link = this.#ownLink(projectId);
+        return link && this.allBackendSpaces.get(`${link.backendId}:${link.spaceId}`)?.teamId;
+    }
+
+    /** The organization a Space is listed under: its own, or the personal one for a Space that is in none, as `navigationProjects` shows them. */
+    organizationOf(projectId: ProjectId): BackendBrowserOrganization | undefined {
+        const teamId = this.#teamIdOf(projectId);
+        return this.organizations.find(org => (teamId === undefined ? org.personal : org.id === teamId));
     }
 
     /**

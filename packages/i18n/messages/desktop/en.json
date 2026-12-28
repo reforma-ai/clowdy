@@ -2881,6 +2881,7 @@
     "desktop_settings_task_retention_confirm_empty": "No archived tasks currently meet this age limit. Tasks and their attachments will be permanently deleted when they reach it.",
     "desktop_settings_task_retention_confirm_action": "Enable automatic deletion",
     "desktop_settings_task_storage_title": "Organization attachment storage",
+    "desktop_settings_text_storage_title": "Organization task storage",
     "desktop_settings_task_storage_gib": "{amount} GiB",
     "desktop_settings_task_storage_usage": "{used} of {limit} used across all Spaces",
     "desktop_settings_archive_retention_days": "After {days} days",
@@ -4621,5 +4622,7 @@
     "desktop_hosted_browser_update_required": "Update the Clowdy server and device to use these browser controls",
     "desktop_recheck": "Recheck",
     "desktop_github_required_for_pull_requests": "Required for pull requests",
-    "desktop_gitlab_required_for_merge_requests": "Required for merge requests"
+    "desktop_gitlab_required_for_merge_requests": "Required for merge requests",
+    "desktop_space_in_organization_description": "The organization this Space belongs to",
+    "desktop_space_other_group": "Other Spaces"
 }

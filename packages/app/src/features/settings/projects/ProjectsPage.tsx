@@ -25,7 +25,8 @@ import type { Project, ProjectInfo } from '@clowdy/protocol';
 import type { RootStore } from '../../../stores';
 
 /**
- * Settings > Spaces: one list of every Space of the user in their own order, which they drag, and the page of the one that is open over it.
+ * Settings > Spaces: every Space of the user in their own order, which they drag, under the organization each is in when the user has several, and the page of the one that is open
+ * over it. It shows all of them whatever organization the window is on.
  */
 export const ProjectsPage = observer(function ProjectsPage() {
     const root = useRootStore();
@@ -44,7 +45,6 @@ export const ProjectsPage = observer(function ProjectsPage() {
         const targetSpaceId = root.ui.settingsOrganizationSpaceId;
         if (!targetSpaceId) return;
         const match =
-            root.sharedSpaces.find(choice => choice.space.id === targetSpaceId) ??
             root.allSharedSpaces.find(choice => choice.space.id === targetSpaceId) ??
             (directory && cloudConnection
                 ? (() => {
@@ -56,18 +56,10 @@ export const ProjectsPage = observer(function ProjectsPage() {
             root.ui.setSettingsOrganizationSpace(null);
             root.ui.openProjectSettings(keyOf(match), match.space.name);
         }
-    }, [
-        root.ui,
-        root.ui.settingsOrganizationSpaceId,
-        root.sharedSpaces,
-        root.allSharedSpaces,
-        directory,
-        cloudConnection,
-    ]);
+    }, [root.ui, root.ui.settingsOrganizationSpaceId, root.allSharedSpaces, directory, cloudConnection]);
 
     const openId = root.ui.settingsProjectId;
     const cloudChoices = [
-        ...root.sharedSpaces,
         ...root.allSharedSpaces,
         ...(directory && cloudConnection
             ? directory.spaces.map(space => ({ connection: cloudConnection, space }))
@@ -104,22 +96,36 @@ export const ProjectsPage = observer(function ProjectsPage() {
     const pageKey = selected && openId ? openId : undefined;
 
     const remotes = (root.backends?.connected ?? []).filter(connection => !connection.ssh);
-    const sharedNote = ({ connection, space }: SharedSpace) => {
-        const teams = root.backends?.directories.get(connection.id)?.teams ?? directory?.organizations ?? [];
-        return [
-            teams.length > 1 && !space.personal && teams.find(team => team.id === space.teamId)?.name,
-            remotes.length > 1 && connectionName(connection),
-            whereNotHere(root, keyOf({ connection, space })),
-        ]
+    const isGrouped = root.organizations.length > 1;
+    // With several accounts connected, a Space says which one it is in, unless the heading of its organization does.
+    const isAccountNoted = (choice: SharedSpace) =>
+        remotes.length > 1 && !(isGrouped && root.organizationOf(keyOf(choice)));
+    const sharedNote = (choice: SharedSpace) =>
+        [isAccountNoted(choice) && connectionName(choice.connection), whereNotHere(root, keyOf(choice))]
             .filter(Boolean)
             .join(', ');
-    };
     // Read here and not in a row's render: the list draws the rows, and it does not follow the stores.
-    const shared = new Map(root.sharedSpaces.map(choice => [root.sharedProject(choice), sharedNote(choice)]));
+    const shared = new Map(root.allSharedSpaces.map(choice => [root.sharedProject(choice), sharedNote(choice)]));
     const spaces = root.inSpaceOrder([...root.projects, ...shared.keys()]);
     const row = (project: Project) => (
         <SpaceRow key={project.id} project={project} info={info.get(project.id)} sharedNote={shared.get(project)} />
     );
+    const list = (label: string, shown: readonly Project[]) => (
+        <div className={styles.list}>
+            {shown.filter(project => project.personal).map(row)}
+            <SortableList
+                aria-label={label}
+                items={shown.filter(project => !project.personal)}
+                getKey={project => project.id}
+                getTextValue={project => project.name}
+                getDragHandleOptions={() => ({ variant: 'surface', edgeOffset: '10' })}
+                onChange={moved => void reorderSpaces(root, withMoved(spaces, moved))}
+            >
+                {row}
+            </SortableList>
+        </div>
+    );
+    const groups = isGrouped ? spaceGroups(root, spaces, remotes.length > 1) : undefined;
 
     return (
         <>
@@ -141,29 +147,61 @@ export const ProjectsPage = observer(function ProjectsPage() {
                 )}
             </SettingsLayout.Pane>
             <SettingsLayout.Page description={m.desktop_settings_extra_organize_related_work_and_repositories()}>
-                <div className={styles.list}>
-                    {spaces.length === 0 && (
-                        <SettingsLayout.EmptyCard
-                            label={m.desktop_settings_extra_no_spaces_yet()}
-                            action={<AddProjectButton />}
-                        />
-                    )}
-                    {spaces.filter(project => project.personal).map(row)}
-                    <SortableList
-                        aria-label="Spaces"
-                        items={spaces.filter(project => !project.personal)}
-                        getKey={project => project.id}
-                        getTextValue={project => project.name}
-                        getDragHandleOptions={() => ({ variant: 'surface', edgeOffset: '10' })}
-                        onChange={projects => void reorderSpaces(root, projects)}
-                    >
-                        {row}
-                    </SortableList>
-                </div>
+                {spaces.length === 0 ? (
+                    <SettingsLayout.EmptyCard
+                        label={m.desktop_settings_extra_no_spaces_yet()}
+                        action={<AddProjectButton />}
+                    />
+                ) : groups ? (
+                    groups.map(({ id, name, account, spaces: shown }) => (
+                        <SettingsLayout.Section key={id} title={name} description={account}>
+                            {shown.length > 0 ? (
+                                list(account ? `${name}, ${account}` : name, shown)
+                            ) : (
+                                <SettingsLayout.EmptyCard label={m.web_this_organization_has_no_spaces_yet()} />
+                            )}
+                        </SettingsLayout.Section>
+                    ))
+                ) : (
+                    list(m.desktop_conversation_spaces(), spaces)
+                )}
             </SettingsLayout.Page>
         </>
     );
 });
+
+interface SpaceGroup {
+    id: string;
+    name: string;
+    /** The account the organization is in, when several are connected: two of them can have organizations of one name. */
+    account?: string;
+    spaces: Project[];
+}
+
+/** The Spaces under the organization each is in, and those that are in none of them last. */
+function spaceGroups(root: RootStore, spaces: readonly Project[], withAccount: boolean): SpaceGroup[] {
+    const spacesOf = (id: string | undefined) => spaces.filter(project => root.organizationOf(project.id)?.id === id);
+    const others = spacesOf(undefined);
+    const accountOf = (id: string) => {
+        const connection = withAccount ? root.connectionOfOrganization(id) : undefined;
+        return connection && connectionName(connection);
+    };
+
+    return [
+        ...root.organizations.map(({ id, name }) => ({ id, name, account: accountOf(id), spaces: spacesOf(id) })),
+        ...(others.length > 0 ? [{ id: 'other', name: m.desktop_space_other_group(), spaces: others }] : []),
+    ];
+}
+
+/** The order of all Spaces after those of one group changed places: the group keeps the places it had among the others. */
+function withMoved(spaces: readonly Project[], moved: readonly Project[]): Project[] {
+    const ids = new Set(moved.map(project => project.id));
+    const next = moved.values();
+
+    return spaces
+        .filter(project => !project.personal)
+        .map(project => (ids.has(project.id) ? (next.next().value ?? project) : project));
+}
 
 /** For a Space this computer has no folders of: the connected devices that have them, or that they are not here, which the web version has no computer to say of. */
 function whereNotHere(root: RootStore, spaceKey: string): string | false {
