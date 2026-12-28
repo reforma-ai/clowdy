@@ -358,7 +358,6 @@
     "web_retry_saving_email_language": "Reintentar guardar el idioma de los correos",
     "web_organizations": "Organizaciones",
     "web_organization_settings": "Ajustes de la organización",
-    "web_organization_picker": "Organización que gestionar",
     "web_invite_email_hint": "Opcional. La invitación también aparece en su barra lateral de Clowdy.",
     "web_confirm_removal": "Confirmar eliminación",
     "web_no_spaces_in_organization": "No hay Spaces en {organization}",

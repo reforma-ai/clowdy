@@ -1,13 +1,11 @@
 import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
-import { ListBoxItem } from '@clowdy/components/List';
-import { Select } from '@clowdy/components/Select';
+import { GridList, GridListItem } from '@clowdy/components/List';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { Plus } from '@clowdy/icons/14';
+import { ChevronRight } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
-import { createPortal } from 'react-dom';
 
 import { OrganizationIcon } from '../../../shared/OrganizationIcon';
 import { ProjectIcon } from '../../../shared/ProjectIcon';
@@ -16,24 +14,24 @@ import { keyOf } from '../../backends/sharedSpaceDirectory';
 import { openCreateOrganizationDialog } from './createOrganization';
 import styles from './Organization.module.css';
 import { OrganizationPeople } from './OrganizationPeople';
-import { useOrganizationDirectory } from './useDirectory';
 
-import type { BackendBrowserOrganization, BackendSpace } from '@clowdy/protocol';
+import type { BackendSpace } from '@clowdy/protocol';
+import type { useOrganizationDirectory } from './useDirectory';
 
-/** Settings > Organization: what one organization is, who is in it and its Spaces. The one it shows is chosen in the header and leaves the window on its own. */
 export const OrganizationPage = observer(function OrganizationPage({
-    headerTarget,
+    directory,
 }: {
-    headerTarget?: HTMLElement | null;
+    directory: ReturnType<typeof useOrganizationDirectory>;
 }) {
     const root = useRootStore();
     const webAuth = root.webAuth;
-    const { data, organization, requestedMissing, error, reload, add } = useOrganizationDirectory(webAuth);
+    const { data, organization, requestedMissing, error, reload, add } = directory;
+    const openId = root.ui.settingsOrganizationId ?? undefined;
 
     if (!webAuth) return null;
 
     if (!data) {
-        return (
+        const status = (
             <SettingsLayout.Page>
                 {error ? (
                     <div className={styles.state}>
@@ -51,6 +49,7 @@ export const OrganizationPage = observer(function OrganizationPage({
                 )}
             </SettingsLayout.Page>
         );
+        return openId ? <SettingsLayout.Pane paneKey={openId}>{status}</SettingsLayout.Pane> : status;
     }
 
     const isAdmin = organization?.role === 'admin';
@@ -64,124 +63,86 @@ export const OrganizationPage = observer(function OrganizationPage({
               })
         : undefined;
 
+    const loadError = error && (
+        <Text role="alert" color="danger">
+            {error}
+        </Text>
+    );
     return (
-        <SettingsLayout.Page>
-            {headerTarget &&
-                createPortal(
-                    <OrganizationPicker
-                        organizations={data.organizations}
-                        chosen={organization}
-                        onChoose={id => root.ui.setSettingsOrganization(id)}
-                        onCreate={create}
-                    />,
-                    headerTarget
-                )}
-            {error && (
-                <Text role="alert" color="danger">
-                    {error}
-                </Text>
-            )}
-            {requestedMissing && (
-                <Text role="alert" color="danger">
-                    {m.web_you_no_longer_have_access_to_this_organization()}
-                </Text>
-            )}
-            {organization ? (
-                <>
-                    <SettingsLayout.Card>
-                        <SettingsLayout.Row
-                            icon={
-                                <span className={styles.mark}>
-                                    <OrganizationIcon organization={organization} />
-                                </span>
-                            }
-                            title={
-                                <span className={styles.name}>
-                                    {organization.name}
-                                    {!organization.personal && (
-                                        <Chip size="xs" shape="pill" tone={isAdmin ? 'accent' : 'neutral'}>
-                                            {isAdmin ? m.web_administrator() : m.web_member()}
-                                        </Chip>
-                                    )}
-                                </span>
-                            }
-                            description={
-                                organization.personal
-                                    ? m.desktop_personal_organization_people_note()
-                                    : isAdmin
-                                      ? undefined
-                                      : m.web_only_organization_administrators_can_manage_people()
-                            }
-                        />
-                    </SettingsLayout.Card>
-                    {isAdmin && !organization.personal && (
-                        <OrganizationPeople
-                            key={organization.id}
-                            webAuth={webAuth}
-                            teamId={organization.id}
-                            spaces={spaces}
-                            onAccessChange={() => reload(true)}
-                        />
+        <>
+            <SettingsLayout.Pane paneKey={openId}>
+                <SettingsLayout.Page
+                    description={
+                        organization &&
+                        !organization.personal && (
+                            <Chip size="xs" shape="pill" tone={isAdmin ? 'accent' : 'neutral'}>
+                                {isAdmin ? m.web_administrator() : m.web_member()}
+                            </Chip>
+                        )
+                    }
+                >
+                    {loadError}
+                    {requestedMissing && (
+                        <Text role="alert" color="danger">
+                            {m.web_you_no_longer_have_access_to_this_organization()}
+                        </Text>
                     )}
-                    <OrganizationSpaces spaces={spaces} canManage={isAdmin} />
-                </>
-            ) : (
-                <SettingsLayout.EmptyCard
-                    label={m.web_ask_an_organization_administrator_for_an_invitation_to_join_your_team()}
-                />
-            )}
-        </SettingsLayout.Page>
+                    {organization && (
+                        <>
+                            {isAdmin && !organization.personal ? (
+                                <OrganizationPeople
+                                    key={organization.id}
+                                    webAuth={webAuth}
+                                    teamId={organization.id}
+                                    spaces={spaces}
+                                    onAccessChange={() => reload(true)}
+                                />
+                            ) : (
+                                <SettingsLayout.Section title={m.web_people()}>
+                                    <SettingsLayout.EmptyCard
+                                        label={
+                                            organization.personal
+                                                ? m.desktop_personal_organization_people_note()
+                                                : m.web_only_organization_administrators_can_manage_people()
+                                        }
+                                    />
+                                </SettingsLayout.Section>
+                            )}
+                            <OrganizationSpaces spaces={spaces} canManage={isAdmin} />
+                        </>
+                    )}
+                </SettingsLayout.Page>
+            </SettingsLayout.Pane>
+            <SettingsLayout.Page>
+                {!openId && loadError}
+                {data.organizations.length ? (
+                    <GridList aria-label={m.web_organizations()} size="md" items={data.organizations}>
+                        {item => (
+                            <GridListItem
+                                id={item.id}
+                                text={item.name}
+                                icon={<OrganizationIcon organization={item} />}
+                                endAffix={<ChevronRight />}
+                                onAction={() => root.ui.setSettingsOrganization(item.id)}
+                            />
+                        )}
+                    </GridList>
+                ) : (
+                    <SettingsLayout.EmptyCard
+                        label={m.web_ask_an_organization_administrator_for_an_invitation_to_join_your_team()}
+                    />
+                )}
+                {create && (
+                    <div>
+                        <Button variant="filled" color="contrast" size="sm" onPress={create}>
+                            {m.web_create_organization()}
+                        </Button>
+                    </div>
+                )}
+            </SettingsLayout.Page>
+        </>
     );
 });
-
-function OrganizationPicker({
-    organizations,
-    chosen,
-    onChoose,
-    onCreate,
-}: {
-    organizations: readonly BackendBrowserOrganization[];
-    chosen: BackendBrowserOrganization | undefined;
-    onChoose: (id: string) => void;
-    onCreate: (() => void) | undefined;
-}) {
-    if (organizations.length < 2 || !chosen) {
-        return (
-            onCreate && (
-                <Button variant="bordered" size="sm" onPress={onCreate}>
-                    {m.web_create_organization()}
-                </Button>
-            )
-        );
-    }
-
-    return (
-        <Select
-            aria-label={m.web_organization_picker()}
-            className={styles.picker}
-            popoverClassName={styles.pickerList}
-            size="sm"
-            placement="bottom end"
-            icon={<OrganizationIcon organization={chosen} />}
-            valueDisplay="text"
-            selectedKey={chosen.id}
-            items={organizations}
-            onSelectionChange={(key: unknown) => {
-                if (typeof key === 'string') onChoose(key);
-            }}
-            action={onCreate && { text: m.desktop_space_create_organization(), icon: <Plus />, onAction: onCreate }}
-        >
-            {organization => (
-                <ListBoxItem
-                    id={organization.id}
-                    text={organization.name}
-                    textValue={organization.name}
-                    icon={<OrganizationIcon organization={organization} />}
-                />
-            )}
-        </Select>
-    );
-}
 
 const OrganizationSpaces = observer(function OrganizationSpaces({
     spaces,

@@ -1331,7 +1331,6 @@ export class RootStore {
         if (backendId && organizationId) {
             writeStored(this.#storage, `${SELECTED_ORG_PREFIX}${backendId}`, organizationId);
         }
-        if (this.ui.settingsOpen) this.ui.setSettingsOrganization(organizationId, true);
         if (
             !this.selectedProjectId ||
             !this.navigationProjects.some(project => project.id === this.selectedProjectId)
