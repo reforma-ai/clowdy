@@ -2334,11 +2334,8 @@ export class RootStore {
         const write = transport.saveProjectWorktreeNames;
         if (!write) return;
 
-        this.ui.worktreeNames.sync(
-            this.worktreeNamesScope(projectId, daemonId),
-            document,
-            update => write.call(transport, projectId, update),
-            !this.cloudOnly
+        this.ui.worktreeNames.sync(this.worktreeNamesScope(projectId, daemonId), document, update =>
+            write.call(transport, projectId, update)
         );
     }
 

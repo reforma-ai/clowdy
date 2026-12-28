@@ -2143,7 +2143,7 @@ export interface ProjectUiOrderInput {
 export interface WorktreeName {
     keys: string[];
     name: string;
-    /** Revision of an explicit rename or clear. Imported names have no edit revision. */
+    /** Revision of the last explicit rename or clear. */
     editedRevision?: number;
 }
 
@@ -2153,8 +2153,7 @@ export interface WorktreeNamesDocument {
     revision: number;
 }
 
-/** Omit a name to extend existing aliases. An import fills gaps while preserving saved names and clears. */
+/** Omit a name to extend existing aliases. An empty name clears the saved name. */
 export interface WorktreeNamesUpdate {
     names: { keys: string[]; name?: string }[];
-    import?: boolean;
 }

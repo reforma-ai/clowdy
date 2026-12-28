@@ -1,4 +1,4 @@
-import { applyWorktreeNames, preferredWorktreeName, worktreeNamesUpdateSchema } from '@clowdy/protocol';
+import { applyWorktreeNames, preferredWorktreeName } from '@clowdy/protocol';
 import { type IObservableValue, observable, runInAction } from 'mobx';
 
 import { type KeyValueStorage, readStored, writeStored } from './storage';
@@ -6,10 +6,8 @@ import { type KeyValueStorage, readStored, writeStored } from './storage';
 import type { WorktreeName, WorktreeNamesDocument, WorktreeNamesUpdate } from '@clowdy/protocol';
 
 interface DeviceNames {
-    document: WorktreeNamesDocument;
+    revision: number;
     write: (update: WorktreeNamesUpdate) => Promise<WorktreeNamesDocument>;
-    importing: boolean;
-    legacy?: WorktreeNamesUpdate;
     aliasUpdates: Set<string>;
 }
 
@@ -28,43 +26,14 @@ export class WorktreeNames {
         return saved?.name ? saved : undefined;
     }
 
-    sync(scope: string, document: WorktreeNamesDocument, write: DeviceNames['write'], importLegacy: boolean): void {
-        const importedKey = `clowdy:worktree-names-imported:${scope}`;
+    sync(scope: string, document: WorktreeNamesDocument, write: DeviceNames['write']): void {
         let device = this.#devices.get(scope);
         if (!device) {
-            const existing =
-                importLegacy && readStored(this.storage, importedKey) !== true
-                    ? this.#read(scope)?.filter(
-                          name => worktreeNamesUpdateSchema.shape.names.element.safeParse(name).success
-                      )
-                    : undefined;
-            device = {
-                document: { names: [], revision: -1 },
-                write,
-                importing: false,
-                legacy: existing && existing.length ? { names: existing, import: true } : undefined,
-                aliasUpdates: new Set(),
-            };
+            device = { revision: -1, write, aliasUpdates: new Set() };
             this.#devices.set(scope, device);
         }
         device.write = write;
         this.#apply(scope, device, document);
-
-        if (device.importing || !device.legacy) return;
-
-        device.importing = true;
-        const target = device;
-        void write(device.legacy)
-            .then(saved => {
-                if (this.#devices.get(scope) !== target) return;
-                target.legacy = undefined;
-                writeStored(this.storage, importedKey, true);
-                this.#apply(scope, target, saved);
-            })
-            .catch(() => undefined)
-            .finally(() => {
-                target.importing = false;
-            });
     }
 
     disconnect(scope: string): void {
@@ -118,10 +87,9 @@ export class WorktreeNames {
     }
 
     #apply(scope: string, device: DeviceNames, document: WorktreeNamesDocument): void {
-        if (this.#devices.get(scope) !== device || document.revision <= device.document.revision) return;
-        device.document = document;
-        const names = device.legacy ? applyWorktreeNames(document.names, device.legacy) : document.names;
-        runInAction(() => this.#names(scope).set(names));
+        if (this.#devices.get(scope) !== device || document.revision <= device.revision) return;
+        device.revision = document.revision;
+        runInAction(() => this.#names(scope).set(document.names));
     }
 
     #names(scope: string): IObservableValue<WorktreeName[]> {

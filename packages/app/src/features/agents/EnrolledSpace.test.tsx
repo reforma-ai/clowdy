@@ -576,7 +576,7 @@ describe('Enrolled machines in one Space', () => {
         }
     });
 
-    it('imports existing desktop worktree names and shows updates in the web header', async () => {
+    it('shows explicitly saved worktree names in the web header without copying old local names', async () => {
         const nativeId = 'prj_remote';
         const daemonId = 'enrolled:team:machine_build';
         const path = '/home/build/site-dev';
@@ -584,10 +584,7 @@ describe('Enrolled machines in one Space', () => {
         const localScope = JSON.stringify([nativeId, 'local']);
         const webScope = JSON.stringify(['backend_team', 'space_site', 'machine_build']);
         const storage = (scope: string, name: string): KeyValueStorage => {
-            const names = [
-                { name, keys: [key] },
-                { name: 'x'.repeat(4097), keys: ['oversized'] },
-            ];
+            const names = [{ name, keys: [key] }];
             const data = new Map([[`clowdy:worktree-names:${scope}`, JSON.stringify(names)]]);
             return { getItem: key => data.get(key) ?? null, setItem: (key, value) => void data.set(key, value) };
         };
@@ -601,7 +598,7 @@ describe('Enrolled machines in one Space', () => {
             storage: storage(webScope, 'Old browser name'),
         });
         const desktop = new RootStore(overrideTransport(remoteTransport, { isLocal: true }), {
-            storage: storage(localScope, 'Dev'),
+            storage: storage(localScope, 'Old desktop name'),
         });
         const started = backends.start(bridge);
         try {
@@ -663,6 +660,10 @@ describe('Enrolled machines in one Space', () => {
                 await desktop.load();
                 await desktop.projectState(nativeId)?.load();
             });
+            expect(desktop.ui.worktreeNames.find(localScope, [key])).toBeUndefined();
+            expect(row()?.textContent).toContain('kachurun/dev');
+
+            await act(async () => desktop.ui.worktreeNames.save(localScope, [key], 'Dev'));
             await vi.waitFor(() => expect(row()?.textContent).toContain('Dev'));
             expect(row()?.querySelector('[title="Dev"]')).toBeNull();
 
