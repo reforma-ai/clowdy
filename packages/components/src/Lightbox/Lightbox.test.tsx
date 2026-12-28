@@ -332,6 +332,80 @@ describe('Lightbox', () => {
         });
     });
 
+    describe('with a finger', () => {
+        const overlay = () => stage().closest<HTMLElement>('[data-modal-overlay]')!;
+        const pullOf = () => overlay().style.getPropertyValue('--lightbox-pull');
+
+        async function touch(type: 'touchstart' | 'touchmove' | 'touchend', points: [number, number][]) {
+            const event = new Event(type, { bubbles: true, cancelable: true });
+
+            Object.assign(event, { touches: points.map(([clientX, clientY]) => ({ clientX, clientY })) });
+            await act(async () => void image().dispatchEvent(event));
+
+            return event;
+        }
+
+        async function pull(...points: [number, number][]) {
+            await touch('touchstart', [[100, 100]]);
+            for (const point of points) await touch('touchmove', [point]);
+        }
+
+        async function renderOpen() {
+            const onOpenChange = vi.fn();
+
+            act(() => root.render(<Lightbox src={GALLERY[0]!.src} alt="Preview" isOpen onOpenChange={onOpenChange} />));
+            await nextFrame();
+            fire('load');
+
+            return onOpenChange;
+        }
+
+        it('follows a pull down over the image and closes when it is long enough', async () => {
+            const onOpenChange = await renderOpen();
+
+            await pull([102, 110], [102, 190]);
+            expect(pullOf()).toBe('80px');
+
+            await touch('touchend', []);
+            await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+        });
+
+        it('goes back after a short pull, or one that was taken back', async () => {
+            const onOpenChange = await renderOpen();
+
+            await pull([100, 110], [100, 140]);
+            await touch('touchend', []);
+            await pull([100, 110], [100, 200], [100, 120]);
+            await touch('touchend', []);
+
+            expect(pullOf()).toBe('');
+            expect(Modal.opened.every(modal => !modal.isClosing)).toBe(true);
+            expect(onOpenChange).not.toHaveBeenCalled();
+        });
+
+        it('leaves alone a sideways or upward move, a second finger and a scrolled image', async () => {
+            await renderOpen();
+
+            await pull([180, 120], [180, 300]);
+            expect(pullOf()).toBe('');
+
+            await pull([100, 60], [100, 300]);
+            expect(pullOf()).toBe('');
+
+            await pull([100, 110], [100, 160]);
+            await touch('touchstart', [
+                [100, 160],
+                [200, 160],
+            ]);
+            expect(pullOf()).toBe('');
+
+            await touch('touchend', []);
+            overlay().scrollTop = 40;
+            await pull([100, 110], [100, 200]);
+            expect(pullOf()).toBe('');
+        });
+    });
+
     it('shows the title under the image and offers a close button', async () => {
         act(() => {
             root.render(<Lightbox src="https://cdn.test/a.png" alt="Preview" label="Heritage print shop" isOpen />);
