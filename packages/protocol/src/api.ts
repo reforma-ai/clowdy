@@ -217,6 +217,7 @@ export interface RunPromptSuggestion {
  * PUT /v1/projects/:id/new-chat-drafts/:draftId -> SyncedNewChatDraft (upserts per-actor new-chat draft)
  * DELETE /v1/projects/:id/new-chat-drafts/:draftId -> { ok: true; deleted: boolean } (deletes per-actor new-chat draft)
  * PUT /v1/projects/:id/ui-order            -> ProjectUiOrder (upserts per-actor sidebar worktree and chat order)
+ * PUT /v1/projects/:id/worktree-names      -> WorktreeNamesDocument (merges per-actor worktree display names)
  * GET  /v1/projects/:id/icon              -> the icon found in the project's main folder (a favicon, an app icon: SVG, PNG or ICO, at most
  *                                            512 KB), with its media type; `not_found` when there is none, and for the personal space. The
  *                                            icon the person uploaded is `ProjectSettings.icon`, which the app shows first
@@ -371,6 +372,7 @@ export const ROUTES = {
     projectNewChatDraft: (projectId: string, draftId: string) =>
         `/v1/projects/${encodeURIComponent(projectId)}/new-chat-drafts/${encodeURIComponent(draftId)}`,
     projectUiOrder: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/ui-order`,
+    projectWorktreeNames: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/worktree-names`,
     projectIcon: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/icon`,
     projectFs: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/fs`,
     terminals: '/v1/terminals',

@@ -16,6 +16,7 @@ import {
     hostedBrowserTargetRequestSchema,
     MAX_ATTACHMENT_BYTES,
     MAX_BROWSER_COMMENTS,
+    MAX_WORKTREE_NAMES_BYTES,
     mainFolder,
     PROTOCOL_VERSION,
     parseArchiveRetention,
@@ -28,6 +29,7 @@ import {
     SSH_KEY_TYPES,
     syncedComposerDraftInputSchema,
     syncedNewChatDraftInputSchema,
+    worktreeNamesUpdateSchema,
 } from '@clowdy/protocol';
 import { z } from 'zod';
 
@@ -66,6 +68,7 @@ import {
     upsertComposerDraft,
     upsertNewChatDraft,
     upsertProjectUiOrder,
+    upsertWorktreeNames,
 } from '../db/clientState';
 import { getRun } from '../db/runs';
 import { getToolImage } from '../db/toolImages';
@@ -2127,6 +2130,15 @@ export function createRoutes(context: RouteContext): Route[] {
             handle: async (request, _url, [id]) => {
                 const body = await readJson(request, projectUiOrderInputSchema);
                 return json(upsertProjectUiOrder(store, id, body, actorOf(request)));
+            },
+        },
+        {
+            method: 'PUT',
+            pattern: /^\/v1\/projects\/([^/]+)\/worktree-names$/,
+            maxBody: MAX_WORKTREE_NAMES_BYTES,
+            handle: async (request, _url, [id]) => {
+                const body = await readJson(request, worktreeNamesUpdateSchema, MAX_WORKTREE_NAMES_BYTES);
+                return json(upsertWorktreeNames(store, id, body, actorOf(request)));
             },
         },
         {

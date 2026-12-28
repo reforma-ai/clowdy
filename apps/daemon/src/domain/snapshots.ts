@@ -18,6 +18,7 @@ import {
 import { listChats } from '../db/chats';
 import {
     getProjectUiOrder,
+    getWorktreeNames,
     listActorActivityComposerDrafts,
     listActorActivityNewChatDrafts,
     listActorChatReadStates,
@@ -172,6 +173,7 @@ export function projectSnapshot(
             composerDrafts: listProjectComposerDrafts(store.db, projectId, actor),
             newChatDrafts: listProjectNewChatDrafts(store.db, projectId, actor),
             ...(uiOrder && { uiOrder }),
+            worktreeNames: getWorktreeNames(store.db, projectId, actor),
         };
     });
 }

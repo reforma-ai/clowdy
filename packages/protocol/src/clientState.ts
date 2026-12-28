@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_MESSAGE } from './api';
 
-import type { SyncedComposerDoc, SyncedComposerNode } from './domain';
+import type { SyncedComposerDoc, SyncedComposerNode, WorktreeName, WorktreeNamesUpdate } from './domain';
 
 /** Maximum nesting depth of a synced composer JSON document. */
 export const MAX_COMPOSER_DOC_DEPTH = 32;
@@ -14,6 +14,8 @@ export const MAX_COMPOSER_DRAFT_KEY_LENGTH = 512;
 export const MAX_CHAT_READ_ENTRIES = 5_000;
 /** Maximum entries in synced worktree/chat order arrays and creation maps. */
 export const MAX_UI_ORDER_ITEMS = 5_000;
+/** Maximum encoded size of an update or the saved names in one project document. */
+export const MAX_WORKTREE_NAMES_BYTES = 1024 * 1024;
 
 const COMPOSER_NODE_KEYS = new Set(['type', 'attrs', 'content', 'marks', 'text']);
 const COMPOSER_MARK_KEYS = new Set(['type', 'attrs']);
@@ -229,3 +231,66 @@ export const projectUiOrderInputSchema = z.strictObject({
     worktreeMoves: z.array(z.string().min(1).max(4096)).max(MAX_UI_ORDER_ITEMS),
     chatOrder: z.array(z.string().regex(SAFE_ID_PATTERN)).max(MAX_UI_ORDER_ITEMS),
 });
+
+export const worktreeNamesUpdateSchema = z.strictObject({
+    names: z
+        .array(
+            z.strictObject({
+                keys: z.array(z.string().min(1).max(4096)).min(1).max(16),
+                name: z.string().max(4096).optional(),
+            })
+        )
+        .max(5000),
+    import: z.boolean().optional(),
+});
+
+/** Prefer the latest explicit edit when a worktree's paths have separate entries. */
+export function preferredWorktreeName(names: Iterable<WorktreeName>): WorktreeName | undefined {
+    let selected: WorktreeName | undefined;
+    for (const name of names) {
+        if (!selected || (name.editedRevision ?? 0) > (selected.editedRevision ?? 0)) selected = name;
+    }
+    return selected;
+}
+
+/** Merge entries that share a path. Imports and alias discovery preserve names already on the device. */
+export function applyWorktreeNames(
+    names: readonly WorktreeName[],
+    update: WorktreeNamesUpdate,
+    revision?: number
+): WorktreeName[] {
+    const entries = new Set(names);
+    const byKey = new Map(names.flatMap(entry => entry.keys.map(key => [key, entry] as const)));
+
+    for (const change of update.names) {
+        if (change.keys.length === 0) continue;
+        const matches = new Set(
+            change.keys.map(key => byKey.get(key)).filter((entry): entry is WorktreeName => entry !== undefined)
+        );
+        const saved = preferredWorktreeName(matches);
+        const replacement = change.name?.trim();
+        const preserveName = update.import || replacement === undefined;
+        const name = (preserveName ? saved?.name : undefined) ?? replacement;
+        if (name === undefined || (update.import && !saved && name === '')) continue;
+        // A legacy import cannot join conflicting entries. Live path aliases can use their latest explicit edit.
+        if (
+            preserveName &&
+            (update.import || saved?.editedRevision === undefined) &&
+            [...matches].some(entry => entry.name !== name)
+        )
+            continue;
+        if (matches.size === 1 && saved?.name === name && change.keys.every(key => byKey.get(key) === saved)) continue;
+
+        const keys = new Set(change.keys);
+        for (const match of matches) {
+            entries.delete(match);
+            for (const key of match.keys) keys.add(key);
+        }
+        const editedRevision = preserveName ? saved?.editedRevision : revision;
+        const entry = { keys: [...keys], name, ...(editedRevision !== undefined && { editedRevision }) };
+        entries.add(entry);
+        for (const key of keys) byKey.set(key, entry);
+    }
+
+    return [...entries];
+}

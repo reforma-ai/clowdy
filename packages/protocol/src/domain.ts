@@ -2138,3 +2138,23 @@ export interface ProjectUiOrderInput {
     worktreeMoves: string[];
     chatOrder: ChatId[];
 }
+
+/** One worktree's display name and its known path aliases. An empty name records a clear. */
+export interface WorktreeName {
+    keys: string[];
+    name: string;
+    /** Revision of an explicit rename or clear. Imported names have no edit revision. */
+    editedRevision?: number;
+}
+
+/** Per-actor worktree names for one project. */
+export interface WorktreeNamesDocument {
+    names: WorktreeName[];
+    revision: number;
+}
+
+/** Omit a name to extend existing aliases. An import fills gaps while preserving saved names and clears. */
+export interface WorktreeNamesUpdate {
+    names: { keys: string[]; name?: string }[];
+    import?: boolean;
+}

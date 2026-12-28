@@ -936,6 +936,7 @@ describe('client state sync routes and bodies', () => {
         ['PUT', '/v1/projects/prj_1/new-chat-drafts/drf_1', 'new-chat-draft-put'],
         ['DELETE', '/v1/projects/prj_1/new-chat-drafts/drf_1', 'new-chat-draft-delete'],
         ['PUT', '/v1/projects/prj_1/ui-order', 'project-ui-order-put'],
+        ['PUT', '/v1/projects/prj_1/worktree-names', 'project-worktree-names-put'],
     ] as const)('admits non-owner-only %s %s as %s', (method, target, operation) => {
         expect(classifyBackendWorkspaceRoute(method, target, 'http')).toEqual({
             operation,
@@ -944,6 +945,22 @@ describe('client state sync routes and bodies', () => {
             target,
         });
         expect(BACKEND_WORKSPACE_LIVE_OPERATIONS).toContain(operation);
+    });
+
+    test('validates a worktree name update before it reaches the worker', () => {
+        const route = 'project-worktree-names-put';
+        const payload = {
+            import: true,
+            names: [{ keys: ['/worktrees/one', '/alias/one'], name: '' }, { keys: ['/worktrees/two'] }],
+        };
+        expect(JSON.parse(parseBackendWorkspaceBody(route, JSON.stringify(payload))!)).toEqual(payload);
+        expect(parseBackendWorkspaceBody(route, '{"names":[{"keys":[],"name":"Name"}]}')).toBeNull();
+        expect(
+            parseBackendWorkspaceBody(route, '{"names":[{"keys":["/other"],"name":"Name","projectId":"prj_2"}]}')
+        ).toBeNull();
+        expect(
+            parseBackendWorkspaceBody(route, JSON.stringify({ names: [{ keys: ['/other'], name: 'a'.repeat(4097) }] }))
+        ).toBeNull();
     });
 
     test.each([

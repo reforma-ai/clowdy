@@ -128,6 +128,7 @@ export const INTERACTIVE_ROUTES: readonly Admitted[] = [
     write('PUT', `/v1/projects/${ID}/new-chat-drafts/${ID}`),
     write('DELETE', `/v1/projects/${ID}/new-chat-drafts/${ID}`),
     write('PUT', `/v1/projects/${ID}/ui-order`),
+    write('PUT', `/v1/projects/${ID}/worktree-names`),
     read(`/v1/projects/${ID}/annotation-capture-pins/${ID}`),
     write('PUT', `/v1/projects/${ID}/annotation-capture-pins/${ID}`),
     write('DELETE', `/v1/projects/${ID}/annotation-capture-pins/${ID}`),
