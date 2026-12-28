@@ -200,6 +200,10 @@ const SAMPLE_COMMANDS: { [K in CommandType]: Extract<CommandInput, { type: K }> 
     'agents.setSharedSetting': { type: 'agents.setSharedSetting', id: 'subagents', enabled: true },
     'agents.setCommitMessageProvider': { type: 'agents.setCommitMessageProvider', provider: 'claude' },
     'agents.setChatTitleProvider': { type: 'agents.setChatTitleProvider', provider: 'claude' },
+    'agents.setImageGeneration': {
+        type: 'agents.setImageGeneration',
+        choice: { mode: 'automatic', fallback: null },
+    },
     'agents.setPermission': { type: 'agents.setPermission', preset: 'ask' },
     'settings.setDelegation': { type: 'settings.setDelegation', settings: { preferParentProvider: true } },
     'settings.setWorkflowConcurrency': { type: 'settings.setWorkflowConcurrency', value: 4 },

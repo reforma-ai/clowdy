@@ -384,4 +384,61 @@ describe('Lightbox', () => {
             expect(onOpenImagesChange).toHaveBeenLastCalledWith([]);
         });
     });
+
+    describe('with lazy gallery items', () => {
+        it('steps by id, notifies onSelect, shows spinner until src arrives, and displays error state', async () => {
+            const onSelect = vi.fn();
+            const lazy: LightboxImage[] = [
+                { id: 'img-1', src: 'https://cdn.test/1.png', alt: 'First' },
+                { id: 'img-2', alt: 'Second' },
+                { id: 'img-3', alt: 'Third', error: "Couldn't load image" },
+            ];
+
+            act(() => {
+                root.render(
+                    <Lightbox
+                        id="img-1"
+                        src="https://cdn.test/1.png"
+                        alt="First"
+                        isOpen
+                        gallery={lazy}
+                        onSelect={onSelect}
+                    />
+                );
+            });
+            await nextFrame();
+
+            expect(onSelect).toHaveBeenCalledWith(lazy[0], 0);
+
+            pressKey('ArrowRight');
+            expect(onSelect).toHaveBeenCalledWith(lazy[1], 1);
+            expect(stage().dataset.status).toBe('loading');
+            expect(spinner()).not.toBeNull();
+
+            // Updating src for the active id renders the image without losing selection.
+            const updated: LightboxImage[] = [
+                lazy[0]!,
+                { id: 'img-2', src: 'https://cdn.test/2.png', alt: 'Second' },
+                lazy[2]!,
+            ];
+            act(() => {
+                root.render(
+                    <Lightbox
+                        id="img-1"
+                        src="https://cdn.test/1.png"
+                        alt="First"
+                        isOpen
+                        gallery={updated}
+                        onSelect={onSelect}
+                    />
+                );
+            });
+            await nextFrame();
+            expect(image().src).toBe('https://cdn.test/2.png');
+
+            pressKey('ArrowRight');
+            expect(stage().dataset.status).toBe('error');
+            expect(stage().textContent).toContain("Couldn't load image");
+        });
+    });
 });

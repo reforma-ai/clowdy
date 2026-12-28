@@ -1827,6 +1827,7 @@
     "desktop_settings_delegation_allow_workflows": "Разрешить workflows",
     "desktop_settings_delegation_allow_chats": "Разрешить работу с другими чатами",
     "desktop_settings_delegation_allow_coordination": "Разрешить доску и блокировки",
+    "desktop_settings_delegation_allow_images": "Разрешить генерацию изображений",
     "desktop_settings_delegation_allow_browser": "Разрешить браузер и управление компьютером",
     "desktop_settings_delegation_allow_git": "Разрешить команды Worktree и Git",
     "desktop_settings_delegation_unsupported_context": "Агенты пока не поддерживают эту настройку и загрузят обычный контекст",
@@ -4744,5 +4745,50 @@
     "desktop_hosted_browser_update_required": "Обнови Clowdy на сервере и устройстве, чтобы использовать эти кнопки браузера",
     "desktop_recheck": "Проверить снова",
     "desktop_github_required_for_pull_requests": "Нужно для pull request",
-    "desktop_gitlab_required_for_merge_requests": "Нужно для merge request"
+    "desktop_gitlab_required_for_merge_requests": "Нужно для merge request",
+    "desktop_settings_image_provider": "Провайдер изображений",
+    "desktop_settings_image_provider_description": "Запросы от агентов без инструмента для изображений идут этому провайдеру и расходуют его лимиты. Агенты со своим инструментом используют свой.",
+    "desktop_settings_image_automatic": "Автоматически",
+    "desktop_settings_image_off": "Выкл",
+    "desktop_settings_image_fallback": "Резервный провайдер",
+    "desktop_settings_image_fallback_description": "Используется, если выбранный провайдер недоступен, исчерпал лимит или вернул ошибку",
+    "desktop_settings_image_provider_unavailable": "{problem}, поэтому агенты без своего инструмента не смогут создавать изображения",
+    "desktop_settings_image_provider_uses_fallback": "{problem}, поэтому вместо него используется {fallback}",
+    "desktop_settings_image_fallback_unavailable": "{problem}, поэтому его нельзя использовать как резервный",
+    "desktop_conversation_generating_images": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Создание изображения",
+                "category=few": "Создание {count} изображений",
+                "category=*": "Создание {count} изображений"
+            }
+        }
+    ],
+    "desktop_conversation_generated_images": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Создано {count} изображение",
+                "category=few": "Создано {count} изображения",
+                "category=*": "Создано {count} изображений"
+            }
+        }
+    ],
+    "desktop_conversation_image_generation_failed": "Не удалось создать изображение",
+    "desktop_conversation_image_fallback_from": "Резерв вместо {provider}",
+    "desktop_tool_group_image_generate": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "создал {count} изображение",
+                "category=few": "создал {count} изображения",
+                "category=*": "создал {count} изображений"
+            }
+        }
+    ],
+    "desktop_output_image_load_failed": "Не удалось загрузить изображение"
 }

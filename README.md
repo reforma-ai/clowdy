@@ -118,7 +118,9 @@ Set when the agent asks you to make a decision, which reviews to run and how to 
 
 **Steer or queue — your choice.** Keep writing while an agent is working. Steer sends new instructions as soon as the agent can receive them; Queue lets it finish its current turn before starting the next. Queue several follow-ups, reorder or edit them, or send one early. Choose your preferred behavior in Settings → Chat and use Cmd+Enter on macOS or Ctrl+Enter on Windows for the other option.
 
-**Outputs in one place** (awaiting integration): The Info panel lists the files, folders and links a chat, its threads and its tasks produced, so a plan, report or preview is one click away.
+**Outputs in one place** (awaiting integration): The Info panel lists the files, folders, links and generated images a chat, its threads and its tasks produced, so a plan, report, image preview or link is one click away.
+
+**Image generation from any agent** (awaiting integration): Agents without an image tool of their own can generate and edit images through Codex, Antigravity or Cursor. Choose the image provider and an optional fallback in Settings → Chat. Generated images appear as native cards in the conversation and open in the gallery preview from Outputs.
 
 **Live work progress** (awaiting integration): When an agent reports a structured checklist, the Info panel shows every step above Tasks and Agents, the message box can show the same panel based on Settings → Chat, and chat rows plus the activity menu wrap their status dot in a progress pill with a step-list card on hover. Short requests without a checklist show the regular working indicator.
 

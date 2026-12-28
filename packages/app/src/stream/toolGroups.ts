@@ -103,6 +103,12 @@ const CLOWDY_TOPICS: Record<string, { fallback: ClowdyClause; operations: Record
             cleanup: m.desktop_tool_group_computer_cleanup,
         },
     },
+    image: {
+        fallback: m.desktop_tool_group_image_generate,
+        operations: {
+            generate: m.desktop_tool_group_image_generate,
+        },
+    },
 };
 
 function clowdyClause(call: ToolBody): ClowdyClause | undefined {

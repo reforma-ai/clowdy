@@ -674,3 +674,87 @@ it('puts browser calls and other consecutive tools in one group', () => {
     );
     expect(shape(blocks)).toEqual(['user', 'tools(6)']);
 });
+
+describe('clowdy image generate shell row suppression', () => {
+    const shell = (at: number, command: string, state: 'running' | 'done' | 'error' = 'done', error?: string) =>
+        item(
+            {
+                kind: 'tool',
+                name: 'Bash',
+                toolCallId: `sh-${at}`,
+                state,
+                input: { command },
+                ...(error && { error }),
+            },
+            at
+        );
+    const card = (at: number, state: 'running' | 'done' | 'error' = 'done', error?: string) =>
+        item(
+            {
+                kind: 'tool',
+                name: 'image_generation',
+                toolCallId: `img-${at}`,
+                state,
+                input: { prompt: 'A cat', count: 1 },
+                ...(error && { error }),
+            },
+            at
+        );
+
+    it('hides the shell row beside an image_generation card while running, done, or failed with a card', () => {
+        const running = streamBlocks(
+            [user(0), shell(1, 'clowdy image generate "A cat"', 'running'), card(2, 'running')],
+            true
+        );
+        expect(shape(running)).toEqual(['user', 'tool']);
+        expect((running[1] as Extract<(typeof running)[number], { kind: 'item' }>).item.body).toMatchObject({
+            name: 'image_generation',
+        });
+
+        const done = streamBlocks([user(0), shell(1, 'clowdy image generate "A cat"', 'done'), card(2, 'done')], false);
+        expect(shape(done)).toEqual(['user', 'tool']);
+
+        const failedWithCard = streamBlocks(
+            [
+                user(0),
+                shell(1, 'clowdy image generate "A cat"', 'error', 'Limit reached'),
+                card(2, 'error', 'Limit reached'),
+            ],
+            true
+        );
+        expect(shape(failedWithCard)).toEqual(['user', 'tool']);
+        expect(
+            (failedWithCard[1] as Extract<(typeof failedWithCard)[number], { kind: 'item' }>).item.body
+        ).toMatchObject({
+            name: 'image_generation',
+        });
+    });
+
+    it('keeps a failed clowdy image generate command visible when no image card shows the failure', () => {
+        const noCard = streamBlocks([user(0), shell(1, 'clowdy image generate "A cat"', 'error', 'Off')], true);
+        expect(shape(noCard)).toEqual(['user', 'tool']);
+        expect((noCard[1] as Extract<(typeof noCard)[number], { kind: 'item' }>).item.body).toMatchObject({
+            name: 'Bash',
+        });
+
+        // A succeeded card from an earlier call in the same turn must not hide a later unpaired failure.
+        const mixed = streamBlocks(
+            [
+                user(0),
+                shell(1, 'clowdy image generate "A cat"', 'done'),
+                card(2, 'done'),
+                shell(3, 'clowdy image generate --bad', 'error', 'Unknown option'),
+            ],
+            true
+        );
+        expect(shape(mixed)).toEqual(['user', 'tool', 'tool']);
+        expect((mixed[2] as Extract<(typeof mixed)[number], { kind: 'item' }>).item.body).toMatchObject({
+            name: 'Bash',
+        });
+    });
+
+    it('keeps clowdy image generate --help visible', () => {
+        const help = streamBlocks([user(0), shell(1, 'clowdy image generate --help', 'done'), card(2, 'done')], true);
+        expect(shape(help)).toEqual(['user', 'tool', 'tool']);
+    });
+});
