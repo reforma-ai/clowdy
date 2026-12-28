@@ -354,3 +354,42 @@ it('keeps the toast of a state up with words that follow it, until the state is 
     await act(async () => root.unmount());
     element.remove();
 });
+
+it('leaves on a swipe up from the top of the screen, and stays after a short one or at the bottom', async () => {
+    const element = document.createElement('div');
+    document.body.append(element);
+    const root = createRoot(element);
+    await act(async () => root.render(<ToastRegion />));
+    const shown = () =>
+        [...document.querySelectorAll<HTMLElement>('[data-toast]')].find(node => node.textContent === 'Swipe up');
+    const swipeUp = async (distance: number, top: number) => {
+        const card = shown()!;
+        card.setPointerCapture = vi.fn();
+        card.getBoundingClientRect = () => new DOMRect(0, top, 200, 36);
+        const send = (type: string, clientY: number) =>
+            card.dispatchEvent(
+                new PointerEvent(type, { pointerType: 'touch', pointerId: 1, clientX: 50, clientY, bubbles: true })
+            );
+
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        await act(async () => {
+            send('pointerdown', 100);
+            send('pointermove', 100 - distance);
+            send('pointerup', 100 - distance);
+            vi.advanceTimersByTime(500);
+        });
+        vi.useRealTimers();
+    };
+
+    await act(async () => void toast.info({ title: 'Swipe up', timeout: 0 }));
+    await swipeUp(12, 10);
+    expect(shown()?.style.transform).toBe('');
+
+    await swipeUp(60, window.innerHeight - 50);
+    expect(shown()?.style.transform).toBe('');
+
+    await swipeUp(60, 10);
+    expect(shown()).toBeUndefined();
+    await act(async () => root.unmount());
+    element.remove();
+});
