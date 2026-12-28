@@ -110,18 +110,18 @@
     view-transition-name: chat-scrim;
 }
 
-.listBar {
+/* An empty or unavailable Space can open the list without a chat list heading. */
+.fallbackActions {
     display: flex;
     flex: none;
-    flex-direction: column;
-    padding-inline: var(--spacing-8);
-}
-
-.listTools {
-    display: flex;
     align-items: center;
     justify-content: flex-end;
-    height: var(--view-bar-height);
+    gap: var(--spacing-xs);
+    padding: var(--spacing-md);
+}
+
+.list:has(.slot :global([data-mobile-list-settings])) .fallbackActions {
+    display: none;
 }
 
 .slot {
@@ -184,7 +184,7 @@
 }
 
 /* The icon buttons of the top bars fill the finger's room. */
-:is(.toList, .toTools, .listTools) > button[data-size] {
+:is(.toList, .toTools) > button[data-size] {
     --clowdy-button-size: var(--spacing-40);
 }
 

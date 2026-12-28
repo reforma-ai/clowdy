@@ -2,7 +2,6 @@ import { Button } from '@clowdy/components/Button';
 import * as m from '@clowdy/i18n/messages';
 import { useAppLocale } from '@clowdy/i18n/react';
 import { Message } from '@clowdy/icons/14';
-import { Settings } from '@clowdy/icons/16';
 import { observer } from 'mobx-react-lite';
 import { createContext, use, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -15,9 +14,9 @@ import { ActivityIndicator } from '../../shared/ActivityIndicator';
 import { RailItem } from '../../shared/RailItem';
 import { useRootStore } from '../../stores';
 import { Outlet } from '../Outlet';
-import { SearchButton } from '../SearchButton';
 import { ShellOverlays } from '../ShellOverlays';
 import { useShellServices } from '../useShellServices';
+import { MobileListActions } from './MobileListActions';
 import styles from './MobileShell.module.css';
 import { type MobileView, useViewSwipe } from './useViewSwipe';
 
@@ -102,23 +101,12 @@ export const MobileShell = observer(function MobileShell() {
                     aria-label={m.desktop_settings_copy_chats()}
                     inert={view !== 'list'}
                 >
-                    {ready && (
-                        <header className={styles.listBar}>
-                            <div className={styles.listTools}>
-                                {root.projectScreenReady && root.hasActivePlace && <SearchButton />}
-                                <Button
-                                    variant="filling"
-                                    size="sm"
-                                    iconOnly
-                                    aria-label={m.desktop_settings_command_open_settings()}
-                                    onPress={() => ui.openSettings()}
-                                >
-                                    <Settings aria-hidden />
-                                </Button>
-                            </div>
-                        </header>
-                    )}
                     <div ref={setSlot} className={styles.slot} />
+                    {ready && (
+                        <div className={styles.fallbackActions}>
+                            <MobileListActions />
+                        </div>
+                    )}
                 </aside>
 
                 <main className={styles.chat} inert={view !== 'chat'}>
