@@ -29,11 +29,23 @@ import { clipboard } from 'electron';
 
 import recorded from '../../../scripts/fixtures/browser-observation/recorded.json';
 import { BrowserAgent } from './browserAgent';
+import { TabEmulation } from './browserEmulation';
 import { SELECT_TEXT_FUNCTION } from './browserSelectText';
+import { TabDebugger } from './tabDebugger';
 
 import type { BrowserActionRequest } from '@clowdy/protocol';
 import type { WebContents } from 'electron';
 import type { BrowserViews } from './browser';
+
+const mockDebuggers = new WeakMap<object, TabDebugger>();
+function tabDebuggerFor(contents: unknown): TabDebugger {
+    let session = mockDebuggers.get(contents as object);
+    if (!session) {
+        session = new TabDebugger(contents as WebContents);
+        mockDebuggers.set(contents as object, session);
+    }
+    return session;
+}
 
 const request = <A extends BrowserActionRequest['action']>(action: A): BrowserActionRequest & { action: A } => ({
     type: 'action',
@@ -95,6 +107,7 @@ it('pastes into the controlled tab and records markers without handing off', asy
     });
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentTabIsBlank: () => true,
         agentVisible: () => true,
         agentChanged: () => {},
@@ -158,6 +171,7 @@ it('does not navigate when dialog interception cannot be enabled', async () => {
     });
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => {},
     } as unknown as BrowserViews;
@@ -211,6 +225,7 @@ it('probes only an incomplete origin context and rotates its token on navigation
     });
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => {},
     } as unknown as BrowserViews;
@@ -248,6 +263,7 @@ it('tracks and clears titles only on the matching live lease across pause and re
     });
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => {},
     } as unknown as BrowserViews;
@@ -303,6 +319,7 @@ it('probes a selected local file without returning its path', async () => {
     });
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => {},
     } as unknown as BrowserViews;
@@ -348,6 +365,7 @@ it('revokes a selected file after a same-url document replacement without a navi
     });
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => {},
     } as unknown as BrowserViews;
@@ -389,6 +407,7 @@ it('revokes a selected file when its frame changes before its first probe', asyn
     });
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => {},
     } as unknown as BrowserViews;
@@ -445,6 +464,7 @@ it.each([
     });
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => {},
     } as unknown as BrowserViews;
@@ -505,6 +525,7 @@ it('keeps a tab isolated when frame inventory cleanup is uncertain', async () =>
     });
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => {},
     } as unknown as BrowserViews;
@@ -556,6 +577,7 @@ it('keeps a dialog isolated when pending resource cleanup becomes uncertain', as
     });
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => {},
     } as unknown as BrowserViews;
@@ -604,6 +626,7 @@ it('dispatches a hover on a controlled page', async () => {
     });
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => {},
     } as unknown as BrowserViews;
@@ -638,6 +661,7 @@ it('reports a malformed dialog event and permits dismissal only', async () => {
     });
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => {},
     } as unknown as BrowserViews;
@@ -681,6 +705,7 @@ it('keeps an unresolved dialog isolated until dismissal is retried successfully'
     });
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => {},
     } as unknown as BrowserViews;
@@ -734,6 +759,7 @@ it('preserves the handed-off tab after frame inventory cleanup', async () => {
     });
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => undefined,
     } as unknown as BrowserViews;
@@ -775,6 +801,7 @@ it('resumes a previous chat page without navigating it again', async () => {
     });
     const view = {
         agentTab: vi.fn(() => ({ id: 'tab', contents })),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => undefined,
     } as unknown as BrowserViews;
@@ -833,6 +860,10 @@ it('keeps separate owned tab identities across switching without navigating or c
             if (!tabs.has(id)) tabs.set(id, create(id));
             return { id, contents: tabs.get(id) };
         },
+        tabDebugger: (id: string) => {
+            const found = tabs.get(id);
+            return found ? tabDebuggerFor(found) : undefined;
+        },
         agentVisible: () => true,
         agentChanged: () => {},
     } as unknown as BrowserViews;
@@ -889,6 +920,7 @@ it('navigates a selected blank tab only while its owned document is still blank'
     });
     const view = {
         agentTab: () => ({ id: 'blank-tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentTabIsBlank: () => url === 'about:blank',
         agentVisible: () => true,
         agentChanged: () => {},
@@ -959,6 +991,7 @@ it('closes only a chat-created tab and isolates a cancelled close until refusal 
     });
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => {},
         closeAgentTab: close,
@@ -1027,6 +1060,7 @@ it('refuses to close a pre-existing user page', async () => {
     const close = vi.fn();
     const view = {
         agentTab: () => ({ id: 'user-tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => {},
         closeAgentTab: close,
@@ -1068,6 +1102,7 @@ it.each(['unchanged', 'frame replaced', 'document reloaded', 'different file'])(
         });
         const view = {
             agentTab: () => ({ id: 'tab', contents }),
+            tabDebugger: () => tabDebuggerFor(contents),
             agentVisible: () => true,
             agentChanged: () => {},
         } as unknown as BrowserViews;
@@ -1109,6 +1144,7 @@ it('keeps a handed-off tab isolated when debugger detach fails', async () => {
     });
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => {},
     } as unknown as BrowserViews;
@@ -1151,6 +1187,7 @@ it('keeps a handed-off tab isolated when the renderer is lost during cleanup', a
     });
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => {},
     } as unknown as BrowserViews;
@@ -1196,6 +1233,7 @@ it('ignores duplicate retries while a dialog dismissal is pending', async () => 
     });
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => {},
     } as unknown as BrowserViews;
@@ -1233,6 +1271,7 @@ it('retains log entries that exceed the result text limit', async () => {
     });
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => {},
     } as unknown as BrowserViews;
@@ -1288,6 +1327,7 @@ it('pauses an in-flight click and releases before detaching at end', async () =>
     };
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => undefined,
     } as unknown as BrowserViews;
@@ -1345,6 +1385,7 @@ it('closes the page promptly if release fails while the press is still pending',
     };
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => undefined,
     } as unknown as BrowserViews;
@@ -1450,6 +1491,7 @@ it.each([
         };
         const view = {
             agentTab: () => ({ id: 'tab', contents }),
+            tabDebugger: () => tabDebuggerFor(contents),
             agentVisible: () => true,
             agentChanged: () => undefined,
         } as unknown as BrowserViews;
@@ -1500,6 +1542,7 @@ it('closes the page when a drag release fails', async () => {
     };
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => undefined,
     } as unknown as BrowserViews;
@@ -1543,6 +1586,7 @@ it('rejects a native drag without interception and releases the pointer', async 
     };
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => undefined,
     } as unknown as BrowserViews;
@@ -1625,6 +1669,7 @@ it.each(['secure', 'unsupported', 'ambiguous', 'interrupted'] as const)(
         };
         const view = {
             agentTab: () => ({ id: 'tab', contents }),
+            tabDebugger: () => tabDebuggerFor(contents),
             agentVisible: () => true,
             agentChanged: () => undefined,
         } as unknown as BrowserViews;
@@ -1724,6 +1769,7 @@ it.each([
     };
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => undefined,
     } as unknown as BrowserViews;
@@ -1788,6 +1834,7 @@ it('ends the lease if the debugger cannot release an action object group', async
     };
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => undefined,
     } as unknown as BrowserViews;
@@ -1861,6 +1908,7 @@ it('keeps the lease when navigation destroys a child debugger session during an 
     };
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => undefined,
     } as unknown as BrowserViews;
@@ -1927,6 +1975,7 @@ it('keeps a stalled element action guarded until it settles after Stop', async (
         };
         const view = {
             agentTab: () => ({ id: 'tab', contents }),
+            tabDebugger: () => tabDebuggerFor(contents),
             agentVisible: () => true,
             agentChanged: () => undefined,
         } as unknown as BrowserViews;
@@ -2009,6 +2058,10 @@ async function stalledActionFixture(kind: 'open' | 'hover') {
     };
     const view = {
         agentTab: (_space: string, existing?: string) => tabs.find(tab => tab.id === existing) ?? create(),
+        tabDebugger: (id: string) => {
+            const found = tabs.find(tab => tab.id === id);
+            return found ? tabDebuggerFor(found.contents) : undefined;
+        },
         agentVisible: () => true,
         agentChanged: () => undefined,
     } as unknown as BrowserViews;
@@ -2094,6 +2147,7 @@ it.each([
     };
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => undefined,
     } as unknown as BrowserViews;
@@ -2135,6 +2189,7 @@ it('removes pending history-navigation listeners when control ends', async () =>
     });
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => undefined,
     } as unknown as BrowserViews;
@@ -2178,6 +2233,7 @@ it('keeps the lease busy until an asynchronous capture finishes', async () => {
     };
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => undefined,
     } as unknown as BrowserViews;
@@ -2226,6 +2282,7 @@ it('captures a bounded full-page image and rejects oversized pages', async () =>
     };
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => undefined,
     } as unknown as BrowserViews;
@@ -2285,6 +2342,7 @@ it.each(['mousePressed', 'mouseReleased'] as const)(
             };
             const view = {
                 agentTab: () => ({ id: 'tab', contents }),
+                tabDebugger: () => tabDebuggerFor(contents),
                 agentVisible: () => true,
                 agentChanged: () => undefined,
             } as unknown as BrowserViews;
@@ -2333,6 +2391,7 @@ it('reads and finds controls through the browser action interface', async () => 
     };
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => undefined,
     } as unknown as BrowserViews;
@@ -2387,55 +2446,62 @@ function sizedTab(scale = 1, zoom = 1) {
         getZoomFactor: () => zoom,
         capturePage: vi.fn(async () => ({ toPNG: () => Buffer.from('image') })),
     });
-    let viewport: { width: number; height: number; mobile: boolean; deviceScaleFactor: number } | undefined;
+    const session = new TabDebugger(contents as unknown as WebContents);
+    const emulation = new TabEmulation(contents as unknown as WebContents, session);
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => session,
         agentVisible: () => true,
         agentChanged: () => {},
-        // The tab's own session is attached while a size is set: it makes room, then comes back.
-        lendDebugger: () => {
-            if (attached) debug.detach();
-            calls.push('lend');
-        },
-        restoreEmulation: () => {
-            calls.push('restore');
-        },
         agentInputScale: () => scale,
-        agentSetViewport: (_id: string, next: typeof viewport) => {
-            viewport = next;
+        agentSetViewport: (
+            _id: string,
+            next: { width: number; height: number; mobile: boolean; deviceScaleFactor: number } | undefined
+        ) => {
+            emulation.set(next, scale);
             calls.push(next ? `set ${next.width}x${next.height}` : 'reset');
         },
-        agentViewport: () => ({
-            ...(viewport && { viewport }),
-            width: viewport?.width ?? 700,
-            height: viewport?.height ?? 500,
-            deviceScaleFactor: viewport?.deviceScaleFactor ?? 2,
-        }),
+        agentViewport: () => {
+            const viewport = emulation.viewport;
+            return {
+                ...(viewport && { viewport }),
+                width: viewport?.width ?? 700,
+                height: viewport?.height ?? 500,
+                deviceScaleFactor: viewport?.deviceScaleFactor ?? 2,
+            };
+        },
     } as unknown as BrowserViews;
-    return { view, contents, calls, sent, setCaptureData: (data: string) => (captureData = data) };
+    return { view, contents, session, emulation, calls, sent, setCaptureData: (data: string) => (captureData = data) };
 }
 
-it('makes room for its debugger on a tab drawn at a size, and gives the tab its own session back', async () => {
-    const { view, calls } = sizedTab();
+it('shares one debugger session with TabEmulation so a tab’s size survives an agent’s arrival and departure', async () => {
+    const { view, calls, emulation, contents } = sizedTab();
+    emulation.set({ width: 402, height: 874, mobile: true, deviceScaleFactor: 3 }, 1);
+    expect(calls).toEqual(['attach']);
     const agent = new BrowserAgent(() => {});
     await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
-    expect(calls).toEqual(['lend', 'attach', 'restore']);
+    // Agent reuses the shared session with no detach or re-attach.
+    expect(calls).toEqual(['attach']);
+    expect(emulation.viewport).toEqual({ width: 402, height: 874, mobile: true, deviceScaleFactor: 3 });
     agent.end('l');
-    // The size went with the session that carried it: the tab takes the debugger back and sets it again.
-    expect(calls).toEqual(['lend', 'attach', 'restore', 'detach', 'restore']);
+    // Leaving the lease keeps the shared session attached for the tab's emulated size.
+    expect(calls).toEqual(['attach']);
+    expect(contents.debugger.isAttached()).toBe(true);
+    expect(emulation.viewport).toEqual({ width: 402, height: 874, mobile: true, deviceScaleFactor: 3 });
+    emulation.set(undefined, 1);
+    expect(calls).toEqual(['attach', 'detach']);
+    expect(contents.debugger.isAttached()).toBe(false);
 });
 
-it('gives the tab its session back when the debugger cannot be attached', async () => {
-    const { view, calls, contents } = sizedTab();
-    // Something that is not the tab's own session holds the debugger: lending does not free it.
+it('refuses to attach when an unknown external debugger holds the tab', async () => {
+    const { view, contents } = sizedTab();
+    // Something outside TabDebugger attached directly to the WebContents debugger.
     contents.debugger.attach();
-    (view as unknown as { lendDebugger: () => void }).lendDebugger = () => {
-        calls.push('lend');
-    };
-    calls.length = 0;
     const agent = new BrowserAgent(() => {});
-    await expect(agent.execute(request({ type: 'open', url: 'https://example.test' }), view)).rejects.toThrow();
-    expect(calls.at(-1)).toBe('restore');
+    await expect(agent.execute(request({ type: 'open', url: 'https://example.test' }), view)).rejects.toThrow(
+        BROWSER_ERROR.debuggerUnavailable
+    );
+    expect(contents.debugger.isAttached()).toBe(true);
 });
 
 it('sets, reads and resets the size the page is drawn at', async () => {
@@ -2655,6 +2721,7 @@ it('preserves the previous owner attachment when a cross-chat takeover fails val
     });
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => tabDebuggerFor(contents),
         agentVisible: () => true,
         agentChanged: () => {},
     } as unknown as BrowserViews;

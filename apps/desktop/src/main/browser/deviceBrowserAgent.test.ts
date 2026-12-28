@@ -11,9 +11,10 @@ import { clipboard } from 'electron';
 
 import { DeviceBrowserAgent } from './deviceBrowserAgent';
 import { DeviceBrowsers } from './deviceBrowsers';
+import { TabDebugger } from './tabDebugger';
 
 import type { BrowserActionRequest } from '@clowdy/protocol';
-import type { BrowserWindow, Session } from 'electron';
+import type { BrowserWindow, Session, WebContents } from 'electron';
 import type { BrowserCommand } from '../../shared/browser';
 import type { BrowserRouteState } from '../backends/service';
 import type { BrowserViews } from './browser';
@@ -53,11 +54,17 @@ function fakePage(url: string) {
 
 /** The tabs of one generation, as far as the executor and the manager use them. */
 function fakeViews(daemonId: string) {
-    const tabs: { id: string; space: string; page: ReturnType<typeof fakePage> }[] = [];
+    const tabs: { id: string; space: string; page: ReturnType<typeof fakePage>; debugger: TabDebugger }[] = [];
     let space: string | null = null;
     const selected = new Map<string | null, string>();
     const add = (owner: string, url: string) => {
-        const tab = { id: `${daemonId}-${tabs.length}`, space: owner, page: fakePage(url) };
+        const page = fakePage(url);
+        const tab = {
+            id: `${daemonId}-${tabs.length}`,
+            space: owner,
+            page,
+            debugger: new TabDebugger(page as unknown as WebContents),
+        };
         tabs.push(tab);
         selected.set(owner, tab.id);
         return tab;
@@ -86,6 +93,9 @@ function fakeViews(daemonId: string) {
             if (attachSelected && !tab) throw new Error(BROWSER_ERROR.noSelectedPage);
             const { id: tabId, page } = tab ?? add(owner, 'about:blank');
             return { id: tabId, contents: page };
+        },
+        tabDebugger(id: string) {
+            return tabs.find(item => item.id === id)?.debugger;
         },
         agentVisible() {
             return this.visible;
