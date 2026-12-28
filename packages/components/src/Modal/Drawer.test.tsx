@@ -121,6 +121,35 @@ describe('Modal compact drawers', () => {
         expect(modal.overlay.isConnected).toBe(true);
         expect(modal.windowEl!.style.getPropertyValue('--drawer-drag')).toBe('');
     });
+    it('closes on a tap of the handle, but not on the click that ends a short pull', async () => {
+        const modal = Modal.create({ animate: false, component: <input /> });
+        await settle();
+        const handle = modal.windowEl!.querySelector('[data-modal-drawer-handle]')!;
+        // A pointer's click counts its presses; a key's click has none.
+        const click = () => handle.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+        await act(async () => {
+            drag(modal, 30);
+            click();
+        });
+        expect(modal.overlay.isConnected).toBe(true);
+        await act(async () => {
+            drag(modal, 0);
+            click();
+        });
+        expect(modal.overlay.isConnected).toBe(false);
+    });
+    it('closes on a pull but not on a tap of the handle when outside clicks are off', async () => {
+        const modal = Modal.create({ animate: false, clickOut: false, component: <input /> });
+        await settle();
+        const handle = modal.windowEl!.querySelector('[data-modal-drawer-handle]')!;
+        await act(async () => {
+            drag(modal, 0);
+            handle.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+        });
+        expect(modal.overlay.isConnected).toBe(true);
+        await act(async () => drag(modal, 80));
+        expect(modal.overlay.isConnected).toBe(false);
+    });
     it('asks before discarding unsaved content on a drag', async () => {
         const modal = Modal.create({ animate: false, component: <input /> });
         await settle();

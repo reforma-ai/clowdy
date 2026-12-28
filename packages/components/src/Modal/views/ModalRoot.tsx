@@ -118,8 +118,8 @@ export const ModalRoot = observer(({ modal }: ModalRootProps) => {
             data-modal-drawer={modal.isDrawer || undefined}
             className={clsx(
                 overlayStyles.overlay,
-                options.overlay && overlayStyles.on,
-                options.shadow && overlayStyles.shadow,
+                (options.overlay || modal.isDrawer) && overlayStyles.on,
+                (options.shadow || modal.isDrawer) && overlayStyles.shadow,
                 options.scrollable === 'overlay' && overlayStyles.scrollableContent,
                 options.overlayClass,
                 themeClass
