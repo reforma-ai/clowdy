@@ -1736,6 +1736,7 @@ describe('AgentRegistry', () => {
             agent: { command: process.execPath, args: ['x', '--bun', pinned('codex')] },
         });
         expect(resolved.ok && resolved.agent.env).toMatchObject({ CODEX_PATH: codex, npm_config_omit: 'optional' });
+        expect(resolved.ok && resolved.agent.withoutQuestionTool?.({})).toHaveProperty('CODEX_CONFIG');
     });
 
     test('Pi uses the discovered executable and offers no unsupported approval preset', async () => {
