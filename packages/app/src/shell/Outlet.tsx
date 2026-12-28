@@ -9,6 +9,7 @@ import { WebClientConfirmation } from '../features/backends/ClientTrustNotice';
 import { spaceFolderSetupConnection } from '../features/spaceFolders/SpaceFolders';
 import { ScreenLoader } from '../shared';
 import { useRootStore } from '../stores';
+import { deviceStatusLabel } from './deviceStatusLabel';
 import { NoProject } from './NoProject';
 import { Unreachable } from './Unreachable';
 
@@ -44,6 +45,10 @@ export const Outlet = observer(function Outlet() {
                 onRetry={() => (window.desktop ? location.reload() : void root.load())}
             />
         );
+
+    if (root.isWebInitialLoading) {
+        return <ScreenLoader label={deviceStatusLabel(root, project?.id) ?? m.desktop_connecting_to_devices()} />;
+    }
 
     const store = root.backends;
     if (store && root.needsWebClientConfirmation) {

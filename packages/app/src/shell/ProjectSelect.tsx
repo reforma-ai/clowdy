@@ -67,7 +67,7 @@ function SettingsButton({
  * Settings > Projects (shown on hover), and a card beside the menu, level with the row the pointer or the keyboard is on, with that project's name, keys and folders, then
  * "Manage projects…", which opens the list there, where a project is added.
  */
-export function ProjectSelect() {
+export function ProjectSelect({ compact = false }: { compact?: boolean }) {
     const root = useRootStore();
     const project = useOptionalProjectState();
     const [isOpen, setIsOpen] = useState(false);
@@ -122,8 +122,14 @@ export function ProjectSelect() {
 
     return (
         <MenuTrigger isOpen={isOpen} onOpenChange={setIsOpen}>
-            <Button variant="filling" size="sm" className={styles.trigger} aria-label={m.desktop_settings_space_one()}>
-                {selected ? <ProjectIcon project={selected} /> : <Folder />}
+            <Button
+                variant="filling"
+                size="sm"
+                className={styles.trigger}
+                contentClassName={compact ? styles.compactContent : undefined}
+                aria-label={m.desktop_settings_space_one()}
+            >
+                <span className={styles.icon}>{selected ? <ProjectIcon project={selected} /> : <Folder />}</span>
                 <Text variant={SCREEN_TITLE} truncate>
                     {selected?.name ?? m.desktop_settings_space_none()}
                 </Text>

@@ -17,6 +17,21 @@
     min-width: 0;
 }
 
+.compactContent {
+    gap: var(--spacing-xs);
+}
+
+.icon {
+    display: contents;
+}
+
+@media (max-width: 360px) {
+    /* Keep the name and chooser visible beside the three touch targets. */
+    .compactContent .icon {
+        display: none;
+    }
+}
+
 .affix {
     position: relative;
     display: inline-flex;

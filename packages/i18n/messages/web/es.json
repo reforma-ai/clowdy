@@ -349,7 +349,7 @@
     "web_days": "{count} días",
     "web_delegation_default": "Predeterminado: {value}",
     "web_delegation_value": "Workflows: {state}. Reducir el uso de modelos al {reduce}% de la cuota, excluirlos al {stop}%.",
-    "web_expires": "Caduca el {time}",
+    "web_expires": "Caduca",
     "web_revoke_session": "Cerrar {kind} ({expiry})",
     "web_until": "hasta el {time}",
     "web_or": "o",

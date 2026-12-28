@@ -1,5 +1,4 @@
 import { Button } from '@clowdy/components/Button';
-import { Chip } from '@clowdy/components/Chip';
 import { GridList, GridListItem } from '@clowdy/components/List';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Slot } from '@clowdy/components/Slot';
@@ -73,16 +72,7 @@ export const OrganizationPage = observer(function OrganizationPage({
     return (
         <>
             <SettingsLayout.Pane paneKey={openId}>
-                <SettingsLayout.Page
-                    description={
-                        organization &&
-                        !organization.personal && (
-                            <Chip size="xs" shape="pill" tone={isAdmin ? 'accent' : 'neutral'}>
-                                {isAdmin ? m.web_administrator() : m.web_member()}
-                            </Chip>
-                        )
-                    }
-                >
+                <SettingsLayout.Page>
                     {loadError}
                     {requestedMissing && (
                         <Text role="alert" color="danger">

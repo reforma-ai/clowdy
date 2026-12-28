@@ -50,6 +50,7 @@ import { undoStack } from '../../hotkeys/undo';
 import { SidebarHeading, useRunLabel } from '../../shared';
 import { displayError } from '../../shared/i18nDaemon';
 import { useFileDragHover } from '../../shared/useFileDragHover';
+import { MobileListActions } from '../../shell/mobile/MobileListActions';
 import { ProjectSelect } from '../../shell/ProjectSelect';
 import { ProjectProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { canDiscardNewChatDraft, type NewChatDraft } from '../../stores/NewChatDrafts';
@@ -233,6 +234,7 @@ export function AgentList({
     preview?: boolean;
 }) {
     const root = useRootStore();
+    const { compact } = root.ui;
     useDraftRevision();
     useDraftFilesRevision();
     useReplyQuotesRevision();
@@ -1789,10 +1791,18 @@ export function AgentList({
     return (
         <div className={styles.list}>
             <SidebarHeading
-                title={spaceSwitcher.modeIn(root.ui) !== 'rail' ? <ProjectSelect /> : project.project.name}
+                title={
+                    spaceSwitcher.modeIn(root.ui) !== 'rail' ? (
+                        <ProjectSelect compact={compact} />
+                    ) : (
+                        project.project.name
+                    )
+                }
                 className={styles.heading}
+                compact={compact}
             >
-                <ProjectMenu />
+                {compact && <MobileListActions />}
+                <ProjectMenu size={compact ? 'md' : 'sm'} />
             </SidebarHeading>
 
             <PanelContent contentClass={styles.content}>

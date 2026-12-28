@@ -1,4 +1,4 @@
-/* The row is as tall as its buttons (30px) and the title is centred on them, as Tasks' title is on its toolbar, so the two stand on one line with or without buttons. */
+/* The row is as tall as its buttons and the title is centred on them, as Tasks' title is on its toolbar. */
 .heading {
     display: flex;
     flex: none;
@@ -18,4 +18,9 @@
     align-items: center;
     gap: var(--spacing-xs);
     margin-inline-end: calc(var(--reach) * -1);
+}
+
+.heading[data-compact],
+.heading[data-compact] .actions {
+    gap: 0;
 }

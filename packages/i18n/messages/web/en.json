@@ -349,7 +349,7 @@
     "web_days": "{count} days",
     "web_delegation_default": "Default: {value}",
     "web_delegation_value": "Workflows {state}, reduce at {reduce}%, stop at {stop}%",
-    "web_expires": "Expires {time}",
+    "web_expires": "Expires",
     "web_revoke_session": "Revoke {kind} {expiry}",
     "web_until": "until {time}",
     "web_or": "or",

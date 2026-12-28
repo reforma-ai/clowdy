@@ -353,7 +353,7 @@
     "web_days": "{count} дней",
     "web_delegation_default": "По умолчанию: {value}",
     "web_delegation_value": "Workflows: {state}. Реже выбирать модели при {reduce}% лимита, исключать при {stop}%.",
-    "web_expires": "Истекает {time}",
+    "web_expires": "Действует до",
     "web_revoke_session": "Отозвать {kind} {expiry}",
     "web_until": "до {time}",
     "web_or": "или",

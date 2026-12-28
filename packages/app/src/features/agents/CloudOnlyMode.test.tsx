@@ -787,11 +787,15 @@ describe('cloudOnly workspace UI', () => {
             await root.selectedProject?.load();
         });
 
-        // Phase 2: Space is already known, so Shell renders the sidebar immediately with the toast
-        // while waiting for the machine directory instead of blocking the whole screen.
+        // Phase 2: Space is known, waiting for the machine directory -> centered loader stays on Connecting to your devices
+        // without flashing an empty sidebar, Activity unavailable, or a corner toast.
         expect(root.phase).toBe('ready');
-        expect(deviceStatusText()).toBe(m.desktop_connecting_to_devices());
-        expect(container.querySelector('[data-project-sidebar]')).not.toBeNull();
+        expect(root.isWebInitialLoading).toBe(true);
+        expect(root.activity.status).toBe('loading');
+        expect(deviceStatusText()).toBeUndefined();
+        expect(container.textContent).toContain(m.desktop_connecting_to_devices());
+        expect(container.textContent).not.toContain(m.desktop_settings_activity_unavailable());
+        expect(container.querySelector('[data-project-sidebar]')).toBeNull();
         expect(container.textContent).not.toContain(m.desktop_first_device_title());
 
         await act(async () => {
@@ -799,8 +803,8 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        // Phase 3: Machine directory arrived, project snapshot loading -> the toast names Studio Mac
-        // (no empty device section header yet) while the editor is already usable.
+        // Phase 3: Machine directory arrived, project snapshot loading -> centered loader names Studio Mac
+        // instead of showing a corner toast or an empty workspace before the first device is ready.
         expect(snapshotSpy).toHaveBeenCalled();
         expect({
             selectedId: root.selectedProjectId,
@@ -824,12 +828,10 @@ describe('cloudOnly workspace UI', () => {
             ],
         });
         expect(root.hasActivePlace).toBe(false);
+        expect(root.isWebInitialLoading).toBe(true);
         expect(container.querySelector('[data-device-section="enrolled:cloud:mach_1"]')).toBeNull();
-        expect(deviceStatusText()).toBe(m.desktop_syncing_name({ name: 'Studio Mac' }));
-        expect(
-            container.querySelector(`[contenteditable="true"][aria-label="${m.desktop_conversation_message()}"]`)
-        ).not.toBeNull();
-        expect(root.selectedProjectUi?.draft).toBe(false);
+        expect(deviceStatusText()).toBeUndefined();
+        expect(container.textContent).toContain(m.desktop_syncing_name({ name: 'Studio Mac' }));
         expect(container.textContent).not.toContain(m.desktop_loading_chats_from_device({ machine: 'Studio Mac' }));
         expect(container.textContent).not.toContain(m.desktop_conversation_no_chats());
 
@@ -1749,10 +1751,11 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        // Once mach_mac's root snapshot resolves and its project snapshot loads, the toast names it
-        // (never full-screen Loading chats from … or false No chats).
+        // Once mach_mac's root snapshot resolves and its project snapshot loads, the centered loader names it
+        // (never showing a corner toast or false No chats before the first device is ready).
         expect(container.querySelector('[data-device-section="enrolled:cloud:mach_mac"]')).toBeNull();
-        expect(deviceStatusText()).toBe(m.desktop_syncing_name({ name: 'kachurun-macbook-pro' }));
+        expect(deviceStatusText()).toBeUndefined();
+        expect(container.textContent).toContain(m.desktop_syncing_name({ name: 'kachurun-macbook-pro' }));
         expect(container.textContent).not.toContain(
             m.desktop_loading_chats_from_device({ machine: 'kachurun-macbook-pro' })
         );
@@ -1887,7 +1890,8 @@ describe('cloudOnly workspace UI', () => {
 
         // mach_docker finished with no link, while mach_mac is still loading its root snapshot.
         expect(root.isSpaceDevicesLoading(root.selectedProjectId!)).toBe(true);
-        expect(deviceStatusText()).toBe(m.desktop_syncing_name({ name: 'kachurun-macbook-pro' }));
+        expect(deviceStatusText()).toBeUndefined();
+        expect(container.textContent).toContain(m.desktop_syncing_name({ name: 'kachurun-macbook-pro' }));
         expect(ensureCalls).toEqual([]);
 
         await act(async () => {
@@ -2118,16 +2122,14 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        // The toast names the first device in the stable order while the editor is usable.
-        expect(deviceStatusText()).toBe(m.desktop_syncing_name({ name: 'Fast Mac' }));
+        // Before any device is ready, the centered loader names the first syncing device without a corner toast.
+        expect(deviceStatusText()).toBeUndefined();
+        expect(container.textContent).toContain(m.desktop_syncing_name({ name: 'Fast Mac' }));
         expect(container.querySelector('[data-device-section="enrolled:cloud:mach_fast"]')).toBeNull();
         expect(container.querySelector('[data-device-section="enrolled:cloud:mach_slow"]')).toBeNull();
-        expect(
-            container.querySelector(`[contenteditable="true"][aria-label="${m.desktop_conversation_message()}"]`)
-        ).not.toBeNull();
         expect(container.textContent).not.toContain(m.desktop_conversation_no_chats());
 
-        // Fast Mac finishes -> its chats appear immediately while the toast moves on to Slow Linux.
+        // Fast Mac finishes -> its chats appear immediately while the corner toast moves on to Slow Linux.
         await act(async () => {
             releaseFastProject();
             await new Promise(resolve => setTimeout(resolve, 25));
@@ -2171,6 +2173,21 @@ describe('cloudOnly workspace UI', () => {
             releaseProject = resolve;
         });
 
+        const readyTransport = new FixtureTransport();
+        const readyRootSnap = await readyTransport.getRootSnapshot();
+        const readyProjectId = readyRootSnap.projects.find(p => !p.personal)!.id;
+        const readyBaseSnap = await readyTransport.getProjectSnapshot(readyProjectId);
+        const readyProjectSnap = {
+            ...readyBaseSnap,
+            chats: [],
+            runs: [],
+        };
+        vi.spyOn(readyTransport, 'getRootSnapshot').mockResolvedValue({
+            ...readyRootSnap,
+            spaceLinks: [{ projectId: readyProjectId, backendId: 'backend_cloud', spaceId: 'spc_1' }],
+        });
+        vi.spyOn(readyTransport, 'getProjectSnapshot').mockResolvedValue(readyProjectSnap);
+
         const remoteTransport = new FixtureTransport();
         const remoteRootSnap = await remoteTransport.getRootSnapshot();
         const remoteProjectId = remoteRootSnap.projects.find(p => !p.personal)!.id;
@@ -2195,8 +2212,8 @@ describe('cloudOnly workspace UI', () => {
             '/v1/spaces': [{ id: 'spc_1', name: 'Cloud App', teamId: 'team_1', createdAt: 1 }],
             '/v1/machines': [
                 {
-                    id: 'mach_1',
-                    name: 'Studio Mac',
+                    id: 'mach_ready',
+                    name: 'Fast Mac',
                     platform: 'darwin',
                     ownerUserId: 'usr_1',
                     online: true,
@@ -2204,10 +2221,21 @@ describe('cloudOnly workspace UI', () => {
                     createdAt: 1,
                     workspace: { access: 'owner' },
                 },
+                {
+                    id: 'mach_1',
+                    name: 'Studio Mac',
+                    platform: 'darwin',
+                    ownerUserId: 'usr_1',
+                    online: true,
+                    spaceIds: ['spc_1'],
+                    createdAt: 2,
+                    workspace: { access: 'owner' },
+                },
             ],
             '/v1/spaces/spc_1/tasks': { revision: 1, statuses: [], tasks: [], labels: [], links: [] },
             '/v1/spaces/spc_1/folders': [],
             '/v1/spaces/spc_1/assignees': [],
+            '/v1/machines/mach_ready/daemon/v1/health': { ok: true },
             '/v1/machines/mach_1/daemon/v1/health': { ok: true },
         };
 
@@ -2224,13 +2252,14 @@ describe('cloudOnly workspace UI', () => {
             fetch: fetchMock,
         });
 
-        // 1. Default landing: typing while Studio Mac is loading opens the draft without remounting Composer
+        // 1. With Fast Mac already ready, typing while Studio Mac is still loading opens the draft without remounting Composer
         // and preserves the draft once Studio Mac's existing chats finish loading.
         root = new RootStore(createUnavailableTransport('Local daemon is unavailable', false), {
             storage: memoryStorage(),
             backends,
             ensureWorkspace: bridge.ensureWorkspace,
-            createEnrolledTransport: () => remoteTransport,
+            createEnrolledTransport: binding =>
+                binding.daemonId.endsWith(':mach_ready') ? readyTransport : remoteTransport,
             cloudOnly: true,
         });
         root.watchLinks();
@@ -2304,7 +2333,8 @@ describe('cloudOnly workspace UI', () => {
             storage,
             backends,
             ensureWorkspace: bridge.ensureWorkspace,
-            createEnrolledTransport: () => remoteTransport,
+            createEnrolledTransport: binding =>
+                binding.daemonId.endsWith(':mach_ready') ? readyTransport : remoteTransport,
             cloudOnly: true,
         });
         root.watchLinks();
@@ -2338,6 +2368,153 @@ describe('cloudOnly workspace UI', () => {
 
         expect(deviceStatusText()).toBeUndefined();
         expect(container.textContent).toContain(remoteProjectSnap.chats[0]!.title);
+    });
+
+    it('shows the centered loader instead of Remote device is offline or Activity unavailable when reloading a remembered chat before devices load', async () => {
+        act(() => reactRoot.unmount());
+        container.remove();
+        root.dispose();
+        backends.start(undefined, undefined);
+
+        container = document.createElement('div');
+        document.body.append(container);
+        reactRoot = createRoot(container);
+        backends = new Backends();
+
+        let releaseSpaces!: () => void;
+        const spacesGate = new Promise<void>(resolve => {
+            releaseSpaces = resolve;
+        });
+        let releaseMachines!: () => void;
+        const machinesGate = new Promise<void>(resolve => {
+            releaseMachines = resolve;
+        });
+        let releaseProjectSnapshot!: () => void;
+        const projectGate = new Promise<void>(resolve => {
+            releaseProjectSnapshot = resolve;
+        });
+
+        const remoteTransport = new FixtureTransport();
+        const remoteRootSnap = await remoteTransport.getRootSnapshot();
+        const remoteProjectId = remoteRootSnap.projects.find(p => !p.personal)!.id;
+        const remoteProjectSnap = await remoteTransport.getProjectSnapshot(remoteProjectId);
+        const savedChat = remoteProjectSnap.chats[0]!;
+        vi.spyOn(remoteTransport, 'getRootSnapshot').mockResolvedValue({
+            ...remoteRootSnap,
+            spaceLinks: [{ projectId: remoteProjectId, backendId: 'backend_cloud', spaceId: 'spc_1' }],
+        });
+        vi.spyOn(remoteTransport, 'getProjectSnapshot').mockImplementation(async () => {
+            await projectGate;
+            return remoteProjectSnap;
+        });
+
+        const routes: Record<string, unknown> = {
+            '/v1/identity': {
+                backendId: 'backend_cloud',
+                protocol: 1,
+                principal: { backendId: 'backend_cloud', kind: 'client', userId: 'usr_1' },
+                user: { id: 'usr_1', name: 'Ada', disabled: false },
+            },
+            '/v1/teams': [{ id: 'team_1', name: 'Core', role: 'owner', createdAt: 1 }],
+            '/v1/spaces/spc_1/tasks': { revision: 1, statuses: [], tasks: [], labels: [], links: [] },
+            '/v1/spaces/spc_1/folders': [],
+            '/v1/spaces/spc_1/assignees': [],
+            '/v1/machines/mach_1/daemon/v1/health': { ok: true },
+        };
+
+        const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+            const url = new URL(String(input));
+            if (url.pathname === '/v1/spaces') {
+                await spacesGate;
+                return Response.json([{ id: 'spc_1', name: 'Cloud App', teamId: 'team_1', createdAt: 1 }]);
+            }
+            if (url.pathname === '/v1/machines') {
+                await machinesGate;
+                return Response.json([
+                    {
+                        id: 'mach_1',
+                        name: 'Studio Mac',
+                        platform: 'darwin',
+                        ownerUserId: 'usr_1',
+                        online: true,
+                        spaceIds: ['spc_1'],
+                        createdAt: 1,
+                        workspace: { access: 'owner' },
+                    },
+                ]);
+            }
+            const body = routes[url.pathname];
+            if (body !== undefined) return Response.json(body);
+            return Response.json({ error: 'not_found' }, { status: 404 });
+        }) as unknown as typeof fetch;
+
+        const { bridge } = createWebBackendsBridge({
+            origin: 'https://cloud.clowdy.app',
+            getToken: () => 'live-token',
+            fetch: fetchMock,
+        });
+
+        const storage = memoryStorage();
+        const spaceProjectId = JSON.stringify(['cloud', 'backend_cloud', 'usr_1', 'spc_1']);
+        storage.setItem(`clowdy:ui:${spaceProjectId}`, JSON.stringify({ chatId: savedChat.id }));
+
+        root = new RootStore(createUnavailableTransport('Local daemon is unavailable', false), {
+            storage,
+            backends,
+            ensureWorkspace: bridge.ensureWorkspace,
+            createEnrolledTransport: () => remoteTransport,
+            cloudOnly: true,
+        });
+        root.watchLinks();
+        const backendsStarted = backends.start(bridge, undefined);
+        const loadPromise = root.load();
+
+        await act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Shell />
+                </RootStoreProvider>
+            );
+        });
+        await backendsStarted.loaded;
+        void backends.refresh();
+
+        expect(container.textContent).toContain(m.desktop_loading_spaces());
+        expect(deviceStatusText()).toBeUndefined();
+
+        await act(async () => {
+            releaseSpaces();
+            await loadPromise;
+            await root.selectedProject?.load();
+        });
+
+        expect(root.isWebInitialLoading).toBe(true);
+        expect(root.activity.status).toBe('loading');
+        expect(deviceStatusText()).toBeUndefined();
+        expect(container.textContent).toContain(m.desktop_connecting_to_devices());
+        expect(container.textContent).not.toContain('Remote device is offline');
+        expect(container.textContent).not.toContain(m.desktop_settings_activity_unavailable());
+
+        await act(async () => {
+            releaseMachines();
+            await new Promise(resolve => setTimeout(resolve, 25));
+        });
+
+        expect(root.isWebInitialLoading).toBe(true);
+        expect(deviceStatusText()).toBeUndefined();
+        expect(container.textContent).toContain(m.desktop_syncing_name({ name: 'Studio Mac' }));
+        expect(container.textContent).not.toContain('Remote device is offline');
+        expect(container.textContent).not.toContain(m.desktop_settings_activity_unavailable());
+
+        await act(async () => {
+            releaseProjectSnapshot();
+            await new Promise(resolve => setTimeout(resolve, 25));
+        });
+
+        expect(root.isWebInitialLoading).toBe(false);
+        expect(root.activity.status).toBe('ready');
+        expect(deviceStatusText()).toBeUndefined();
+        expect(container.textContent).toContain(savedChat.title);
     });
 
     it('keeps device order stable across the title band pill and loaded sections when slower device finishes first', async () => {
@@ -2612,7 +2789,8 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        expect(deviceStatusText()).toBe(m.desktop_syncing_name({ name: 'Macbook Pro' }));
+        expect(deviceStatusText()).toBeUndefined();
+        expect(container.textContent).toContain(m.desktop_syncing_name({ name: 'Macbook Pro' }));
 
         await act(async () => {
             releaseFirst();
