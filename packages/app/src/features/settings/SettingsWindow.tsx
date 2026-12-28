@@ -48,6 +48,7 @@ import { OrganizationPage } from './organization/OrganizationPage';
 import { useOrganizationDirectory } from './organization/useDirectory';
 import { AddProjectButton, ProjectsPage } from './projects';
 import { ProvidersPage } from './providers';
+import { SecurityPage } from './SecurityPage';
 import {
     MACHINE_SCOPED_SETTINGS_PAGES,
     MachineHeaderSelect,
@@ -56,7 +57,6 @@ import {
 } from './SettingsDaemonScope';
 import { ShortcutsPage } from './ShortcutsPage';
 import { SourceControlPage } from './SourceControlPage';
-import { SystemAccessPage } from './SystemAccessPage';
 import { buildDynamicSettingsEntries, searchSettings } from './settingsSearchIndex';
 import { SkillsSection } from './skills';
 import { WorktreesPage } from './WorktreesPage';
@@ -273,13 +273,13 @@ const PAGES: readonly PageView[] = [
         render: () => <McpSection />,
     },
     {
-        id: 'system-access',
+        id: 'security',
         get label() {
-            return m.desktop_system_access();
+            return m.desktop_security();
         },
         group: 'Clowdy',
         icon: <Lock />,
-        render: () => <SystemAccessPage />,
+        render: () => <SecurityPage />,
     },
     {
         id: 'about',
@@ -324,7 +324,7 @@ const WEB_EXCLUDED_SETTINGS_PAGES = new Set<SettingsPage>([
     'dictation',
     'browser',
     'computer-use',
-    'system-access',
+    'security',
     'about',
 ]);
 
@@ -372,7 +372,7 @@ export const SettingsWindow = observer(function SettingsWindow() {
                   cloudOnly: root.cloudOnly,
                   hasRemoteAccess: Boolean(backends.bridge && cloud),
                   hasRemoteDevices: Boolean(!root.cloudOnly && window.desktop?.backends?.setRemoteDevicesPaused),
-                  hasSshKeys: Boolean(!root.cloudOnly && !root.remoteDevicesPaused && window.desktop?.sshKeys),
+                  hasSshKeys: Boolean(!root.cloudOnly && window.desktop?.sshKeys),
                   hasReleaseChannel: Boolean(window.desktop?.setReleaseChannel),
                   canClearBrowsingData: canClearBrowsingData(),
                   hasComputerUse: Boolean(window.desktop?.platform === 'darwin' && window.desktop.computerAccess),

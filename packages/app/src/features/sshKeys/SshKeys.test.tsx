@@ -3,16 +3,16 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { backends } from '../backends/backendsStore';
 import { fixtureSshKeys } from './fixtureSshKeys';
 import { SshApprovals } from './SshApprovals';
-import { SshKeysDialog } from './SshKeysDialog';
-import { SshKeysRow } from './SshKeysRow';
+import { SshKeysSettings } from './SshKeysSettings';
 import { sshKeySharing } from './sshKeySharing';
 
 import type { BackendMachineView } from '@clowdy/protocol';
 import type { BackendConnection } from '../../bridge/backends';
 
-const connection = { id: 'team', user: { id: 'max', name: 'Max' } } as BackendConnection;
+const connection = { id: 'team', status: 'connected', user: { id: 'max', name: 'Max' } } as BackendConnection;
 const machine = (id: string, change: Partial<BackendMachineView> = {}): BackendMachineView => ({
     id,
     name: id,
@@ -37,6 +37,9 @@ afterEach(() => {
     act(() => root.unmount());
     stop();
     vi.useRealTimers();
+    vi.restoreAllMocks();
+    backends.connections = [];
+    backends.directories.clear();
     document.body.replaceChildren();
 });
 
@@ -100,23 +103,30 @@ it('switches on for every device, and names own Linux ones that need an update',
         machine('asleep', { online: false }),
         machine('mac', { platform: 'darwin' }),
         machine('of-a-colleague', { ownerUserId: 'other' }),
-    ].map(item => ({ connection, machine: item }));
-    await act(async () => root.render(<SshKeysRow machines={machines} />));
+    ];
+    backends.connections = [connection];
+    backends.directories.set(connection.id, { machines } as never);
+    await act(async () => root.render(<SshKeysSettings />));
     await act(async () => undefined);
     const switches = [...document.querySelectorAll<HTMLInputElement>('input[role=switch]')];
+    // The keys come once the switch is on.
     expect(switches).toHaveLength(1);
     expect(document.body.textContent).not.toContain('Update Clowdy');
     await press(switches[0]!);
     expect(update).toHaveBeenCalledWith({ type: 'enabled', enabled: true });
-    expect(document.body.textContent).toMatch(/Update Clowdy[^:]*: old$/m);
+    expect(document.body.textContent).toMatch(/Update Clowdy[^:]*: old(?!,)/);
+    expect(document.body.textContent).toContain('Secretive, ECDSA');
 });
 
 it('hides a key and forgets a kept answer', async () => {
     const { update } = await start('?sshKeys=on');
     await act(async () => sshKeySharing.refresh());
-    await act(async () => root.render(<SshKeysDialog />));
+    await act(async () => root.render(<SshKeysSettings />));
     expect(document.body.textContent).toContain('Secretive, ECDSA');
-    await press(document.querySelector<HTMLInputElement>('input[role=switch]')!);
+    const row = [...document.querySelectorAll('label, div')].findLast(
+        element => element.textContent?.startsWith('Production') && element.querySelector('input[role=switch]')
+    )!;
+    await press(row.querySelector<HTMLInputElement>('input[role=switch]')!);
     expect(update).toHaveBeenCalledWith({ type: 'key', fingerprint: 'SHA256:a', shared: false });
     expect(document.body.textContent).toContain('root on backup.example.com');
     await press(button('Forget'));

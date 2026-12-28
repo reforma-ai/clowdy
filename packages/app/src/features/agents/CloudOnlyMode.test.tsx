@@ -309,7 +309,7 @@ describe('cloudOnly workspace UI', () => {
         expect(sidebarText).toContain('Spaces');
         expect(sidebarText).toContain('Cloud & Devices');
         expect(sidebarText).not.toContain('Dictation');
-        expect(sidebarText).not.toContain('System access');
+        expect(sidebarText).not.toContain('Security');
 
         await act(async () => {
             root.ui.showSettingsPage('machines');

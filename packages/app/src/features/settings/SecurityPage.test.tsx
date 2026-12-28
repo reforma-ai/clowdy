@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { SystemAccessPage } from './SystemAccessPage';
+import { SecurityPage } from './SecurityPage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -22,7 +22,7 @@ it('shows macOS access and opens the selected settings pane without requesting a
     const element = document.createElement('div');
     document.body.append(element);
     const root = createRoot(element);
-    await act(async () => root.render(<SystemAccessPage />));
+    await act(async () => root.render(<SecurityPage />));
     expect(element.querySelector('[data-tone=success]')?.textContent).toBe('Allowed');
     expect([...element.querySelectorAll('[data-tone=neutral]')].map(chip => chip.textContent)).toEqual([
         'Unknown',
@@ -44,7 +44,7 @@ it('does not show macOS permission states on Windows', async () => {
     const element = document.createElement('div');
     document.body.append(element);
     const root = createRoot(element);
-    await act(async () => root.render(<SystemAccessPage />));
+    await act(async () => root.render(<SecurityPage />));
     expect(element.querySelectorAll('button')).toHaveLength(0);
     await act(async () => root.unmount());
 });
@@ -54,7 +54,7 @@ it('does not offer settings actions in an older shell without the bridge', async
     const element = document.createElement('div');
     document.body.append(element);
     const root = createRoot(element);
-    await act(async () => root.render(<SystemAccessPage />));
+    await act(async () => root.render(<SecurityPage />));
     expect([...element.querySelectorAll('button')].every(button => button.disabled)).toBe(true);
     await act(async () => root.unmount());
 });
@@ -75,7 +75,7 @@ it('shows an unreadable window as a control issue rather than a permission denia
     const element = document.createElement('div');
     document.body.append(element);
     const root = createRoot(element);
-    await act(async () => root.render(<SystemAccessPage />));
+    await act(async () => root.render(<SecurityPage />));
     expect(element.textContent).toContain('An app window could not be read');
     expect(element.textContent).not.toContain('permission denied');
     await act(async () => root.unmount());
@@ -98,7 +98,7 @@ it('offers the relevant settings pane after a reported screen access issue', asy
     const element = document.createElement('div');
     document.body.append(element);
     const root = createRoot(element);
-    await act(async () => root.render(<SystemAccessPage />));
+    await act(async () => root.render(<SecurityPage />));
     expect(element.querySelector('[data-tone=danger]')?.textContent).toBe('Denied');
     const button = element.querySelector<HTMLButtonElement>('button[aria-label="Open system settings"]')!;
     await act(async () => button.click());

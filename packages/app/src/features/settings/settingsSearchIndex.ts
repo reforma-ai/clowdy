@@ -680,15 +680,6 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         when: context => context.hasRemoteDevices !== false,
     },
     {
-        id: 'machines.ssh-keys',
-        pageId: 'machines',
-        targetId: 'machines.ssh-keys',
-        label: m.desktop_ssh_share,
-        description: m.desktop_ssh_share_description,
-        keywords: 'secretive 1password yubikey agent forward sign touch id',
-        when: context => context.hasSshKeys === true,
-    },
-    {
         id: 'machines.sleep-mode',
         pageId: 'machines',
         targetId: 'machines.sleep-mode',
@@ -891,10 +882,19 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         label: m.desktop_settings_copy_provider_config_files,
     },
 
-    // System Access
+    // Security
+    {
+        id: 'security.ssh-keys',
+        pageId: 'security',
+        targetId: 'security.ssh-keys',
+        label: m.desktop_ssh_share,
+        description: m.desktop_ssh_share_description,
+        keywords: 'secretive 1password yubikey agent forward sign touch id',
+        when: context => context.hasSshKeys === true,
+    },
     {
         id: 'system-access.accessibility',
-        pageId: 'system-access',
+        pageId: 'security',
         targetId: 'system-access.accessibility',
         label: m.desktop_settings_copy_accessibility,
         description: m.desktop_settings_extra_lets_computer_control_interact_with_apps,
@@ -902,7 +902,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
     },
     {
         id: 'system-access.screen',
-        pageId: 'system-access',
+        pageId: 'security',
         targetId: 'system-access.screen',
         label: m.desktop_settings_copy_screen_recording,
         description: m.desktop_settings_extra_lets_computer_control_capture_screenshots,
@@ -910,7 +910,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
     },
     {
         id: 'system-access.microphone',
-        pageId: 'system-access',
+        pageId: 'security',
         targetId: 'system-access.microphone',
         label: m.desktop_settings_copy_microphone,
         description: m.desktop_settings_extra_lets_voice_dictation_record_audio_on_this_computer,
@@ -918,14 +918,14 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
     },
     {
         id: 'system-access.notifications',
-        pageId: 'system-access',
+        pageId: 'security',
         targetId: 'system-access.notifications',
         label: m.desktop_notifications,
         when: context => context.isDarwin !== false,
     },
     {
         id: 'system-access.disk',
-        pageId: 'system-access',
+        pageId: 'security',
         targetId: 'system-access.disk',
         label: m.desktop_settings_copy_full_disk_access,
         description: m.desktop_settings_extra_may_be_needed_to_import_safari_data,

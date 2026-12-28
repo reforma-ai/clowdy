@@ -82,7 +82,7 @@ describe('the Settings window', () => {
             'Skills',
             'Memory',
             'MCPs',
-            'System Access',
+            'Security',
             'About',
         ]);
         expect(windowEl()?.querySelector('nav [aria-current="page"]')?.textContent).toBe('Shortcuts');

@@ -24,7 +24,6 @@ import { thisComputerInSentence, thisComputerName } from '../remote/remoteView';
 import { DatabaseMaintenanceRow } from '../settings/DatabaseMaintenanceRow';
 import { DeviceSettingsSection } from '../settings/SettingsDaemonScope';
 import { SleepModeRow } from '../settings/SleepModeRow';
-import { SshKeysRow } from '../sshKeys/SshKeysRow';
 import styles from './Backends.module.css';
 import { CloudSection } from './BackendsPage';
 import {
@@ -616,7 +615,6 @@ export const MachinesPage = observer(function MachinesPage() {
                                         onChange={enabled => void toggleRemoteDevices(enabled)}
                                     />
                                 </SettingsLayout.Row>
-                                {!remoteDevicesPaused && <SshKeysRow machines={remoteMachines} />}
                             </SettingsLayout.Card>
                         ) : undefined
                     }

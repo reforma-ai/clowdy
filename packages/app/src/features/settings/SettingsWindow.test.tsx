@@ -237,7 +237,7 @@ describe('Settings', () => {
             'Skills',
             'Memory',
             'MCPs',
-            'System Access',
+            'Security',
             'About',
         ]);
         expect(sidebarPages()).toHaveLength(SETTINGS_PAGES.length);
@@ -250,10 +250,10 @@ describe('Settings', () => {
         expect(text.indexOf('General')).toBeLessThan(text.indexOf('Appearance'));
         expect(text.indexOf('Workspace')).toBeLessThan(text.indexOf('Spaces'));
         expect(text.indexOf('Agents')).toBeLessThan(text.indexOf('Providers'));
-        // Clowdy follows Agents and contains System Access before About.
+        // Clowdy follows Agents and contains Security before About.
         expect(text.indexOf('MCPs')).toBeLessThan(text.lastIndexOf('Clowdy'));
-        expect(text.lastIndexOf('Clowdy')).toBeLessThan(text.indexOf('System Access'));
-        expect(text.indexOf('System Access')).toBeLessThan(text.indexOf('About'));
+        expect(text.lastIndexOf('Clowdy')).toBeLessThan(text.indexOf('Security'));
+        expect(text.indexOf('Security')).toBeLessThan(text.indexOf('About'));
     });
 
     it('shows the Shortcuts page, titled in the path, when the store points at it, as `?` does', async () => {

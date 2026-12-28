@@ -49,7 +49,6 @@ export const SETTINGS_PAGES = [
     'chat',
     'dictation',
     'notifications',
-    'system-access',
     'files',
     'browser',
     'computer-use',
@@ -63,6 +62,7 @@ export const SETTINGS_PAGES = [
     'skills',
     'memory',
     'mcp',
+    'security',
     'about',
 ] as const;
 

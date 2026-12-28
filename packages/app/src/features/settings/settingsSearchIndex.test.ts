@@ -42,7 +42,7 @@ describe('settingsSearchIndex', () => {
 
     it('filters out settings whose page is not in visiblePages', () => {
         const results = searchSettings('accessibility', SAMPLE_PAGES);
-        expect(results.some(item => item.pageId === 'system-access')).toBe(false);
+        expect(results.some(item => item.pageId === 'security')).toBe(false);
     });
 
     it('includes dynamic shortcuts, provider agents, and spaces', () => {

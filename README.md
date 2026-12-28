@@ -209,7 +209,7 @@ Each device keeps its own agents, memory, worktree and storage settings. Choose 
 
 The web version works on a phone too (awaiting integration): swipe with two fingers, or use the buttons at the top, to move between your chats, the open chat and its tools. Review and commit changes, manage tasks and read files. Terminal, Browser and Ask need a larger screen.
 
-A Linux device connected through Cloud can log in to your servers and sign commits with the SSH keys of your Mac, without having them (awaiting integration). The keys stay in Secretive, 1Password, your SSH agent or `~/.ssh`, and your Mac asks you before it signs. Switch it on with **SSH keys from this Mac** in Settings → Cloud & Devices.
+A Linux device connected through Cloud can log in to your servers and sign commits with the SSH keys of your Mac, without having them (awaiting integration). The keys stay in Secretive, 1Password, your SSH agent or `~/.ssh`, and your Mac asks you before it signs. Switch it on under **SSH keys from this Mac** in Settings → Security.
 
 In **Settings → Cloud & Devices**, turn off **Connect to remote devices** to pause outgoing device connections on this desktop and keep your saved devices for later.
 
