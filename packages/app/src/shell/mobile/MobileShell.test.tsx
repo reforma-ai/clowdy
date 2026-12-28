@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { spaceSwitcher } from '../../features/agents/spaceSwitcherPreference';
 import { editDraftKey } from '../../features/chats/composerDrafts';
 import { filesOf, setFiles } from '../../features/chats/composerFiles';
 import { RootStore, RootStoreProvider } from '../../stores';
@@ -179,6 +180,19 @@ describe('MobileShell', () => {
             expect(view()).toBe('list');
             field.remove();
         });
+    });
+
+    it('has the menu and the dots of the spaces in the list, whatever the wide shell has', async () => {
+        const dots = () => container.querySelectorAll('aside [data-sidebar-footer] [data-project-dot]');
+
+        for (const mode of ['rail', 'tabs'] as const) {
+            spaceSwitcher.setMode(mode);
+            await resize(false);
+            expect(dots()).toHaveLength(0);
+            await resize(true);
+            expect(dots()).toHaveLength(store.projects.length);
+            expect(container.querySelector('aside [aria-haspopup]')).not.toBeNull();
+        }
     });
 
     it('comes back to the chat when one is chosen in the list', async () => {

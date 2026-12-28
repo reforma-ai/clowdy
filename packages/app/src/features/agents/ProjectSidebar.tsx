@@ -322,7 +322,9 @@ export function ProjectSidebar({ children, covered }: { children: ReactNode; cov
                 <div className={styles.footerStart}>
                     <ArchivedChatsButton />
                 </div>
-                <div className={styles.footerCenter}>{spaceSwitcher.mode === 'selector' && <ProjectDots />}</div>
+                <div className={styles.footerCenter}>
+                    {spaceSwitcher.modeIn(root.ui) === 'selector' && <ProjectDots />}
+                </div>
                 <div className={styles.footerEnd}>
                     <HiddenFoldersButton />
                 </div>

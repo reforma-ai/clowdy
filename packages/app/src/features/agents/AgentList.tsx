@@ -1912,7 +1912,7 @@ export function AgentList({
     return (
         <div className={styles.list}>
             <SidebarHeading
-                title={spaceSwitcher.mode !== 'rail' ? <ProjectSelect /> : project.project.name}
+                title={spaceSwitcher.modeIn(root.ui) !== 'rail' ? <ProjectSelect /> : project.project.name}
                 className={styles.heading}
             >
                 <ProjectMenu />

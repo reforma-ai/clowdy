@@ -1,5 +1,5 @@
 import * as m from '@clowdy/i18n/messages';
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 import { ProjectCard } from '../../shell/ProjectCard';
 import { slotOfProject } from '../../shell/projectSwitch';
@@ -14,6 +14,18 @@ export function ProjectDots() {
     const [row, setRow] = useState<HTMLElement | null>(null);
 
     const list = root.shownProjects ?? root.projects;
+    const selected = root.selectedProjectId;
+
+    // More dots than fit scroll sideways: the one of the space on show stays in sight.
+    useLayoutEffect(() => {
+        const strip = nav.current;
+        const dot = strip?.querySelector('[aria-current]');
+        if (!strip || !dot || strip.scrollWidth <= strip.clientWidth) return;
+
+        const bounds = strip.getBoundingClientRect();
+        const { left, width } = dot.getBoundingClientRect();
+        strip.scrollLeft += left + width / 2 - (bounds.left + bounds.width / 2);
+    }, [selected, list.length]);
 
     if (list.length < 2) return null;
 
@@ -52,7 +64,7 @@ export function ProjectDots() {
                         data-project-dot={candidate.id}
                         data-hovered={row?.dataset.projectDot === candidate.id || undefined}
                         aria-label={candidate.name}
-                        aria-current={candidate.id === root.selectedProjectId ? 'true' : undefined}
+                        aria-current={candidate.id === selected ? 'true' : undefined}
                         onClick={() => root.selectProject(candidate.id)}
                     >
                         <span />

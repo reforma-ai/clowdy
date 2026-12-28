@@ -1,8 +1,9 @@
 .dots {
     display: flex;
     justify-content: safe center;
-    flex-shrink: 0;
+    min-width: 0;
     overflow-x: auto;
+    scrollbar-width: none;
     padding: 0 var(--spacing-2);
 }
 
@@ -37,6 +38,18 @@
 .dot[data-hovered] span {
     width: 14px;
     opacity: 1;
+}
+
+/* Larger for a finger. */
+@media (pointer: coarse) {
+    .dot {
+        padding-inline: var(--spacing-6);
+    }
+
+    .dot span {
+        width: 8px;
+        height: 8px;
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {
