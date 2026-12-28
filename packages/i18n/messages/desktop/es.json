@@ -2371,7 +2371,7 @@
     "desktop_workspace_no_commits_yet_text": "Aún no hay commits",
     "desktop_workspace_rebase_in_progress_text": "Rebase en curso",
     "desktop_workspace_merge_in_progress_text": "Fusión en curso",
-    "desktop_workspace_resolve_conflicts_first_text": "Primero resuelve los conflictos",
+    "desktop_workspace_resolve_conflicts_text": "Resuelve los conflictos",
     "desktop_workspace_check_out_a_branch_before_syncing_text": "Cambia a una rama antes de sincronizar",
     "desktop_workspace_make_your_first_commit_before_syncing_text": "Crea el primer commit antes de sincronizar",
     "desktop_workspace_complete_or_abort_the_merge_first_text": "Primero completa o cancela la fusión",
