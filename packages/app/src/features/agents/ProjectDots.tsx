@@ -14,6 +14,7 @@ export function ProjectDots() {
     const [row, setRow] = useState<HTMLElement | null>(null);
 
     const list = root.shownProjects ?? root.projects;
+    const groupStarts = new Set(root.shownProjectGroups.slice(1).map(group => group.projects[0]?.id));
     const selected = root.selectedProjectId;
 
     // More dots than fit scroll sideways: the one of the space on show stays in sight.
@@ -55,22 +56,21 @@ export function ProjectDots() {
                 if (!event.currentTarget.contains(event.relatedTarget)) setRow(null);
             }}
         >
-            {[...list.filter(candidate => candidate.personal), ...list.filter(candidate => !candidate.personal)].map(
-                candidate => (
-                    <button
-                        key={candidate.id}
-                        type="button"
-                        className={styles.dot}
-                        data-project-dot={candidate.id}
-                        data-hovered={row?.dataset.projectDot === candidate.id || undefined}
-                        aria-label={candidate.name}
-                        aria-current={candidate.id === selected ? 'true' : undefined}
-                        onClick={() => root.selectProject(candidate.id)}
-                    >
-                        <span />
-                    </button>
-                )
-            )}
+            {list.map(candidate => (
+                <button
+                    key={candidate.id}
+                    type="button"
+                    className={styles.dot}
+                    data-project-dot={candidate.id}
+                    data-organization-start={groupStarts.has(candidate.id) || undefined}
+                    data-hovered={row?.dataset.projectDot === candidate.id || undefined}
+                    aria-label={candidate.name}
+                    aria-current={candidate.id === selected ? 'true' : undefined}
+                    onClick={() => root.selectProject(candidate.id)}
+                >
+                    <span />
+                </button>
+            ))}
             {project && row && nav.current && (
                 <ProjectCard
                     project={project}

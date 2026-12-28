@@ -23,12 +23,14 @@ function movesInside(target: EventTarget | null): boolean {
 /**
  * Slides between the views with two fingers, since one finger already replies to a message, switches the space and scrolls wide content. One finger does what is left of that:
  * to the right from the left half of the chat it opens the list, and to the left over the chat beside the list it closes it. The track follows the fingers and the view changes
- * when they let go; the stylesheet moves it the rest of the way. Returns whether the fingers hold the track now.
+ * when they let go; the stylesheet moves it the rest of the way. The shade over the chat darkens as far as the list is out. Returns whether the fingers hold the track now.
  */
 export function useViewSwipe(
     track: RefObject<HTMLElement | null>,
     options: {
         view: MobileView;
+        /** What darkens the chat beside the list. */
+        shade: RefObject<HTMLElement | null>;
         /** The view can be gone to. */
         has: (view: MobileView) => boolean;
         /** How far the track is from the chat with a view on show, in pixels. */
@@ -53,8 +55,16 @@ export function useViewSwipe(
         };
         const spanTo = (view: MobileView) =>
             Math.abs(latest.current.offsetOf(view) - latest.current.offsetOf(latest.current.view));
+        const place = (offset: number) => {
+            const { shade, offsetOf } = latest.current;
+            node.style.transform = `translateX(${offset}px)`;
+            // On the shade itself: a variable on the track would restyle everything in the views at every step.
+            if (shade.current)
+                shade.current.style.opacity = String(Math.max(0, Math.min(1, offset / offsetOf('list') || 0)));
+        };
         const letGo = () => {
             node.style.transform = '';
+            if (latest.current.shade.current) latest.current.shade.current.style.opacity = '';
             setDragging(false);
         };
 
@@ -69,7 +79,7 @@ export function useViewSwipe(
                     const next = neighbor(x);
                     const span = next ? spanTo(next) : 0;
                     const shown = next ? Math.max(-span, Math.min(span, x)) : x * RESISTANCE;
-                    node.style.transform = `translateX(${latest.current.offsetOf(latest.current.view) + shown}px)`;
+                    place(latest.current.offsetOf(latest.current.view) + shown);
                 },
                 release: (x, velocity) => {
                     const next = neighbor(x);

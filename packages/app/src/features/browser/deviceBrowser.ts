@@ -19,6 +19,9 @@ export function deviceBrowser(target: DeviceBrowserTarget): PanelBrowser | undef
     if (!browser || !device) return undefined;
     return {
         command: command => device.command(target, command),
+        annotation: command => device.annotation(target, command),
+        onAnnotationResult: listener =>
+            device.onAnnotationResult((from, result) => isTarget(from, target) && listener(result)),
         freeze: () => device.freeze(target),
         onState: listener => device.onState((from, state) => isTarget(from, target) && listener(state)),
         onFocusAddress: browser.onFocusAddress,

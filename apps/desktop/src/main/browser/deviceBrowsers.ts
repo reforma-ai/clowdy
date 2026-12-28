@@ -11,6 +11,11 @@ import type {
     DeviceBrowserStatus,
     DeviceBrowserTarget,
 } from '../../shared/browser';
+import type {
+    BrowserAnnotationCommand,
+    BrowserAnnotationEvent,
+    BrowserAnnotationResult,
+} from '../../shared/browserAnnotation';
 import type { BrowsingDataChoice } from '../../shared/browsingData';
 import type { BrowserRouteState, DeviceBrowserRoute } from '../backends/service';
 import type { BrowserViews } from './browser';
@@ -22,6 +27,7 @@ const MAX_LIVE_DEVICES = 4;
 type Views = Pick<
     BrowserViews,
     | 'execute'
+    | 'annotation'
     | 'state'
     | 'snapshot'
     | 'restore'
@@ -44,8 +50,15 @@ export interface DeviceRouteProvider {
 export interface DeviceBrowsersDeps<V extends Views = BrowserViews> {
     routes: DeviceRouteProvider;
     openProfile(proxy: DeviceBrowserRoute['proxy']): Promise<DeviceBrowserProfile>;
-    createViews(window: BrowserWindow, session: Session, daemonId: string, notify: (state: BrowserState) => void): V;
+    createViews(
+        window: BrowserWindow,
+        session: Session,
+        daemonId: string,
+        notify: (state: BrowserState) => void,
+        notifyAnnotation: (event: BrowserAnnotationEvent) => void
+    ): V;
     publish(window: BrowserWindow, target: DeviceBrowserTarget, state: BrowserState): void;
+    publishAnnotation?(window: BrowserWindow, target: DeviceBrowserTarget, event: BrowserAnnotationEvent): void;
     routeChanged(window: BrowserWindow, target: DeviceBrowserTarget): void;
 }
 
@@ -244,6 +257,16 @@ export class DeviceBrowsers<V extends Views = BrowserViews> {
         return this.#shown(window, target)?.live === live && !this.#isShowingSaved(entry) ? image : null;
     }
 
+    async annotation(
+        window: BrowserWindow,
+        target: DeviceBrowserTarget,
+        command: BrowserAnnotationCommand
+    ): Promise<BrowserAnnotationResult> {
+        const entry = this.#shown(window, target);
+        if (!entry || !this.#canAnnotate(entry, entry.live)) return { active: false };
+        return entry.live.views.annotation(command);
+    }
+
     /** A connection changed: a panel that waits for its device may ask again. */
     routesChanged(): void {
         for (const entry of this.#entries) {
@@ -335,6 +358,15 @@ export class DeviceBrowsers<V extends Views = BrowserViews> {
         return entry.savedSelection.has(entry.space);
     }
 
+    #canAnnotate(entry: Entry<V>, live: Live<V> | undefined): live is Live<V> {
+        return (
+            live !== undefined &&
+            !live.ended.aborted &&
+            this.deps.routes.deviceKey(entry.daemonId) === live.deviceKey &&
+            !this.#isShowingSaved(entry)
+        );
+    }
+
     #show(entry: Entry<V>, space: string): void {
         entry.shownAt = ++this.#shows;
         entry.waiting = false;
@@ -400,11 +432,25 @@ export class DeviceBrowsers<V extends Views = BrowserViews> {
                 restoredSelected[space] = toRestore.findIndex(tab => tab.id === id);
             }
 
-            const created = this.deps.createViews(window, profile.session, daemonId, next => {
-                if (entry.live?.views === created && (next.space === undefined || next.space === entry.space)) {
-                    this.#publish(entry, this.#mergeState(entry, next));
+            const created = this.deps.createViews(
+                window,
+                profile.session,
+                daemonId,
+                next => {
+                    if (entry.live?.views === created && (next.space === undefined || next.space === entry.space)) {
+                        this.#publish(entry, this.#mergeState(entry, next));
+                    }
+                },
+                event => {
+                    const target = { daemonId, space: entry.space };
+                    if (
+                        entry.live?.views === created &&
+                        this.#shown(window, target) === entry &&
+                        this.#canAnnotate(entry, entry.live)
+                    )
+                        this.deps.publishAnnotation?.(window, target, event);
                 }
-            });
+            );
             views = created;
             const live: Live<V> = {
                 controller,

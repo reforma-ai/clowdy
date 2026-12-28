@@ -504,6 +504,12 @@ export class RootStore {
         return undefined;
     }
 
+    /** Every accessible Space, including those outside the active organization. */
+    get allNavigationProjects(): Project[] {
+        return [...this.projects, ...this.allSharedSpaces.map(choice => this.sharedProject(choice))];
+    }
+
+    /** The Spaces used by actions and defaults scoped to the active organization. */
     get navigationProjects(): Project[] {
         const shared = this.sharedSpaces.map(choice => this.sharedProject(choice));
         if (this.organizations.length < 2 || !this.activeOrganizationId) {
@@ -526,7 +532,7 @@ export class RootStore {
         return link && this.allBackendSpaces.get(`${link.backendId}:${link.spaceId}`)?.teamId;
     }
 
-    /** The organization a Space is listed under: its own, or the personal one for a Space that is in none, as `navigationProjects` shows them. */
+    /** The organization a Space is listed under: its own, or the personal one for a Space that is in none. */
     organizationOf(projectId: ProjectId): BackendBrowserOrganization | undefined {
         const teamId = this.#teamIdOf(projectId);
         return this.organizations.find(org => (teamId === undefined ? org.personal : org.id === teamId));
@@ -672,12 +678,46 @@ export class RootStore {
         }
     }
 
-    /** The Spaces the window lists: without those hidden on this device, except the one that is open. */
+    /** The same organization groups and saved Space order are used by every switcher. */
+    get shownProjectGroups(): { organization?: BackendBrowserOrganization; projects: Project[] }[] {
+        const projects = this.#visibleProjects(this.inSpaceOrder(this.allNavigationProjects));
+        if (projects.length === 0) return [];
+        if (this.organizations.length < 2) return [{ projects }];
+
+        const projectsByOrganization = new Map<string | undefined, Project[]>();
+        for (const project of projects) {
+            const id = this.organizationOf(project.id)?.id;
+            const group = projectsByOrganization.get(id);
+            if (group) group.push(project);
+            else projectsByOrganization.set(id, [project]);
+        }
+
+        const organizations = [
+            ...this.organizations.filter(organization => organization.personal),
+            ...this.organizations.filter(organization => !organization.personal),
+        ];
+        const groups = organizations.flatMap(organization => {
+            const projects = projectsByOrganization.get(organization.id);
+            return projects ? [{ organization, projects }] : [];
+        });
+        const unassigned = projectsByOrganization.get(undefined);
+        if (!unassigned) return groups;
+        return unassigned.some(project => project.personal)
+            ? [{ projects: unassigned }, ...groups]
+            : [...groups, { projects: unassigned }];
+    }
+
     get shownProjects(): Project[] {
-        const shown = this.navigationProjects.filter(
-            project => project.id === this.selectedProjectId || !this.isSpaceHidden(project)
-        );
-        return shown.length > 0 ? shown : this.navigationProjects;
+        return this.shownProjectGroups.flatMap(group => group.projects);
+    }
+
+    get shownOrganizationProjects(): Project[] {
+        return this.#visibleProjects(this.navigationProjects);
+    }
+
+    #visibleProjects(projects: Project[]): Project[] {
+        const shown = projects.filter(project => project.id === this.selectedProjectId || !this.isSpaceHidden(project));
+        return shown.length > 0 ? shown : projects;
     }
 
     isSpaceHidden(project: Pick<Project, 'id' | 'personal'>): boolean {
@@ -696,7 +736,8 @@ export class RootStore {
         if (!hidden || this.selectedProjectId !== project.id) return;
         const next =
             this.navigationProjects.find(other => other.id !== project.id && !this.isSpaceHidden(other)) ??
-            this.projects.find(other => other.personal);
+            this.projects.find(other => other.personal) ??
+            this.shownProjects.find(other => other.id !== project.id && !this.isSpaceHidden(other));
         if (next) this.selectProject(next.id);
     }
 
@@ -1209,7 +1250,7 @@ export class RootStore {
                 return;
             }
             this.selectedProjectId = null;
-            const first = this.shownProjects[0];
+            const first = this.shownOrganizationProjects[0];
             if (first) this.selectProject(first.id, { instant: true });
         }
     }
@@ -1321,7 +1362,7 @@ export class RootStore {
         return (
             this.projects.find(
                 project => inOrganization.has(project.id) && !project.personal && !this.isSpaceHidden(project)
-            ) ?? this.shownProjects[0]
+            ) ?? this.shownOrganizationProjects[0]
         );
     }
 
@@ -1338,7 +1379,7 @@ export class RootStore {
         ) {
             this.selectedProjectId = null;
             this.pendingSelection = null;
-            const first = this.shownProjects[0];
+            const first = this.shownOrganizationProjects[0];
             if (first) this.selectProject(first.id, { instant: true });
         }
     }
@@ -1576,12 +1617,14 @@ export class RootStore {
         this.#unavailableSession.agentsError = m.desktop_the_daemon_cannot_be_reached();
         this.daemons.setEnrolledPaused(this.remoteDevicesPaused);
         this.browserSettings = new BrowserSettingsStore(transport, storage, { forcedDisabled: this.cloudOnly });
+        // Web opens the selected device's preview without a primary daemon or its browser settings.
+        const browserTabEnabled = () => this.cloudOnly || this.browserSettings.enabled;
         this.memory = new MemorySettingsStore(backends);
         this.ui = new UiStore(
             storage,
             initialUi,
             projectId => this.projectState(projectId)?.tasks,
-            () => this.browserSettings.enabled,
+            browserTabEnabled,
             {
                 placeKey: (projectId, ui) => {
                     const project = this.activePlaceBinding(projectId)?.state ?? this.projectState(projectId);
@@ -1740,11 +1783,9 @@ export class RootStore {
         this.history = new NavHistory(this);
         // The rail, its keys and the panel's order settings list the tabs of `panelOrder`, which has no Browser tab while the built-in browser is off.
         this.#disposeCallbacks.add(
-            reaction(
-                () => this.browserSettings.enabled,
-                enabled => panelOrder.setHidden(enabled ? [] : ['browser']),
-                { fireImmediately: true }
-            )
+            reaction(browserTabEnabled, enabled => panelOrder.setHidden(enabled ? [] : ['browser']), {
+                fireImmediately: true,
+            })
         );
         // The model starts the selected conversation before secondary reads, including when no ChatView is mounted yet.
         this.#disposeCallbacks.add(
@@ -3197,7 +3238,7 @@ export class RootStore {
         if (!state) {
             const uiProjectId = this.uiProjectIdFor(projectId);
             if (
-                !this.navigationProjects.some(candidate => candidate.id === uiProjectId) &&
+                !this.allNavigationProjects.some(candidate => candidate.id === uiProjectId) &&
                 (this.organizations.length >= 2 || projectId.startsWith('['))
             )
                 return undefined;

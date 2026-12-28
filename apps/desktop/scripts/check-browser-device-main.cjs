@@ -39,7 +39,10 @@ function site(name) {
         else if (req.url === '/file') {
             res.setHeader('content-disposition', 'attachment; filename=x.txt');
             res.end('x');
-        } else res.end(`<title>${name}</title><link rel="icon" href="/icon.png"><input id="field">`);
+        } else
+            res.end(
+                `<title>${name}</title><link rel="icon" href="/icon.png"><input id="field"><button>Comment target</button>`
+            );
     });
     server.on('upgrade', (req, socket) => {
         seen.push('ws');
@@ -81,6 +84,7 @@ async function check() {
         devices[name] = { seen, port: await listen(server), hosts: [], routes: [], state: 'available' };
     }
     const published = [];
+    const annotations = [];
     const browsers = new DeviceBrowsers({
         routes: {
             state: id => devices[id].state,
@@ -115,12 +119,22 @@ async function check() {
             },
         },
         openProfile: openDeviceBrowserProfile,
-        createViews: (window, session, daemonId, notify) =>
-            new BrowserViews(window, session, notify, { routed: { daemonId } }),
+        createViews: (window, session, daemonId, notify, notifyAnnotation) =>
+            new BrowserViews(window, session, notify, { routed: { daemonId }, notifyAnnotation }),
         publish: (_window, target, state) => published.push({ target, state }),
+        publishAnnotation: (_window, target, event) => annotations.push({ target, event }),
         routeChanged: () => undefined,
     });
-    const window = new BrowserWindow({ show: false, width: 900, height: 700, webPreferences: { sandbox: true } });
+    const window = new BrowserWindow({
+        show: false,
+        x: -3000,
+        width: 900,
+        height: 700,
+        focusable: false,
+        webPreferences: { sandbox: true, backgroundThrottling: false },
+    });
+    window.setOpacity(0);
+    window.setIgnoreMouseEvents(true);
     const own = new Set(webContents.getAllWebContents().map(contents => contents.id));
     const pages = () => webContents.getAllWebContents().filter(contents => !own.has(contents.id));
     const url = `http://localhost:${port}/`;
@@ -137,6 +151,37 @@ async function check() {
     step('localhost opens on the device, with the WebRTC policy set');
 
     const run = (contents, code) => contents.executeJavaScript(code, true);
+    window.showInactive();
+    await waitFor(() => window.webContents.mainFrame.visibilityState === 'visible', 'annotation window paints');
+    const { selectedId: tabId } = await browsers.command(window, a, {
+        type: 'bounds',
+        bounds: { x: 0, y: 0, width: 600, height: 400 },
+    });
+    const comment = { tabId, owner: 'draft-a', sessionId: 'session-a', type: 'start' };
+    assert.deepEqual(await browsers.annotation(window, a, comment), { active: true });
+    const { x, y } = await run(
+        page,
+        `(() => {
+        const rect = document.querySelector('button').getBoundingClientRect();
+        return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) };
+    })()`
+    );
+    // Drive the native view's input handler without focusing the user's Desktop.
+    const input = { x, y, button: 'left', clickCount: 1 };
+    page.emit('before-mouse-event', { preventDefault() {} }, { ...input, type: 'mouseDown' });
+    page.emit('before-mouse-event', { preventDefault() {} }, { ...input, type: 'mouseUp' });
+    await waitFor(() => annotations.some(({ event }) => event.result.selection), 'device annotation is captured');
+    const { target: captureTarget, event: capture } = annotations.find(({ event }) => event.result.selection);
+    assert.deepEqual(
+        [captureTarget, capture.tabId, capture.owner, capture.sessionId],
+        [a, tabId, 'draft-a', 'session-a']
+    );
+    assert.equal(capture.result.selection.target.kind, 'element');
+    assert.equal(capture.result.selection.page.url, url);
+    assert.match(capture.result.selection.image, /^data:image\/png;base64,iVBORw0KGgo/);
+    await browsers.annotation(window, a, { ...comment, type: 'stop' });
+    window.hide();
+    step('a real page on the proxy captures a marked screenshot for the correct device tab and draft');
     assert.equal(await run(page, "fetch('/from-page').then(r => r.text())"), 'a');
     assert.equal(
         await run(page, 'new Promise(r => { new WebSocket(`ws://${location.host}/`).onmessage = e => r(e.data) })'),
@@ -202,6 +247,7 @@ async function check() {
     const other = pages().find(contents => contents.getTitle() === 'b');
     assert.notEqual(other.session, page.session);
     await assert.rejects(browsers.command(window, a, { type: 'reload' }));
+    assert.deepEqual(await browsers.annotation(window, a, comment), { active: false });
     assert.equal(await browsers.open(window, a), 'native');
     assert.equal(await run(page, "document.querySelector('#field').value"), 'typed');
     assert.equal(devices.a.routes.length, 1);

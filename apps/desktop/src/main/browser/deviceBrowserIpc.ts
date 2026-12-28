@@ -5,6 +5,7 @@ import { parseEnrolledDaemonId } from '../../shared/daemons';
 import { isTrustedUrl } from '../security';
 import { zoomBounds } from '../zoomBounds';
 import { browserUrl } from './browserAddressPolicy';
+import { parseAnnotationCommand } from './browserAnnotationController';
 import { parseBrowserCommand } from './browserCommands';
 
 import type { BrowserCommand, DeviceBrowserTarget } from '../../shared/browser';
@@ -100,5 +101,8 @@ export function registerDeviceBrowserIpc(
     });
     ipcMain.handle(IPC_CHANNELS.deviceBrowserFreeze, (event, target: unknown) =>
         browsers.freeze(windowOf(event), parseDeviceBrowserTarget(target))
+    );
+    ipcMain.handle(IPC_CHANNELS.deviceBrowserAnnotation, (event, target: unknown, input: unknown) =>
+        browsers.annotation(windowOf(event), parseDeviceBrowserTarget(target), parseAnnotationCommand(input))
     );
 }

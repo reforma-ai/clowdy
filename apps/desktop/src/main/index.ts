@@ -186,6 +186,11 @@ const closingBrowserWindows = new Set<number>();
 const browsers = new Map<number, BrowserViews>();
 /** Tabs that browse through other devices. Kept apart from `browsers`, which is what the agent, the previews and the saved session read. */
 let deviceBrowsers: DeviceBrowsers | undefined;
+
+function browserViewsOf(window: BrowserWindow): BrowserViews[] {
+    const local = browsers.get(window.id);
+    return [...(local ? [local] : []), ...(deviceBrowsers?.viewsOf(window) ?? [])];
+}
 let remoteBrowserControllers: RemoteBrowserControllers | undefined;
 const browserActiveChats = new Map<number, string>();
 const browserInitializations = new Map<number, Promise<BrowserViews>>();
@@ -602,7 +607,8 @@ function start(): void {
             const window = BrowserWindow.fromWebContents(event.sender);
             if (!window) throw new Error('Browser window unavailable');
             if ((browserActiveChats.get(window.id) ?? null) !== chatId)
-                browsers.get(window.id)?.activeAnnotationChatChanged(chatId as string | null);
+                for (const browser of browserViewsOf(window))
+                    browser.activeAnnotationChatChanged(chatId as string | null);
             if (typeof chatId === 'string') browserActiveChats.set(window.id, chatId);
             else browserActiveChats.delete(window.id);
         });
@@ -919,9 +925,13 @@ function start(): void {
                 open: (daemonId, signal) => backends.openBrowserRoute(daemonId, signal),
             },
             openProfile: openDeviceBrowserProfile,
-            createViews: (window, partition, daemonId, notify) =>
-                new BrowserViews(window, partition, notify, { routed: { daemonId } }),
+            createViews: (window, partition, daemonId, notify, notifyAnnotation) =>
+                new BrowserViews(window, partition, notify, { routed: { daemonId }, notifyAnnotation }),
             publish: (window, target, state) => window.webContents.send(IPC_CHANNELS.deviceBrowserState, target, state),
+            publishAnnotation: (window, target, event) => {
+                if (!window.isDestroyed() && !window.webContents.isDestroyed())
+                    window.webContents.send(IPC_CHANNELS.deviceBrowserAnnotationResult, target, event);
+            },
             routeChanged: (window, target) => {
                 if (!window.isDestroyed()) window.webContents.send(IPC_CHANNELS.deviceBrowserRouteChanged, target);
             },
@@ -1379,7 +1389,9 @@ function openWindow(): BrowserWindow {
     }
     attachContextMenu(window);
     attachRendererRecovery(window);
-    const releaseSpace = () => browsers.get(window.id)?.annotationSpaceReleased();
+    const releaseSpace = () => {
+        for (const browser of browserViewsOf(window)) browser.annotationSpaceReleased();
+    };
     attachAskOverlay(window);
     attachAnnotationSurface(window, releaseSpace);
     window.on('blur', releaseSpace);
@@ -1390,7 +1402,7 @@ function openWindow(): BrowserWindow {
                 !input.meta &&
                 !input.control &&
                 !input.alt &&
-                browsers.get(window.id)?.annotationSpaceFromWindow()
+                browserViewsOf(window).some(browser => browser.annotationSpaceFromWindow())
             )
                 event.preventDefault();
         }

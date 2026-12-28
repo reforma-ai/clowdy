@@ -150,6 +150,25 @@ describe('MobileShell', () => {
             expect(view()).toBe('chat');
         });
 
+        it('darkens the chat as far as the list is out, until the finger lets go', async () => {
+            const shade = track().querySelector<HTMLElement>(
+                `:scope > button[aria-label="${m.desktop_conversation_chat()}"]`
+            )!;
+            const steps: number[] = [];
+            const note = () => void steps.push(Number(shade.style.opacity));
+            expect(shade.inert).toBe(true);
+
+            container.addEventListener('touchmove', note);
+            await swipe(40, 240, { count: 1 });
+            container.removeEventListener('touchmove', note);
+
+            expect(steps[0]).toBeGreaterThan(0);
+            expect(steps[1]).toBeGreaterThan(steps[0]!);
+            expect(steps[1]).toBeLessThan(1);
+            expect(shade.style.opacity).toBe('');
+            expect(shade.inert).toBe(false);
+        });
+
         it('leaves the right half, a swipe to the left and the tools alone', async () => {
             await swipe(160, 300, { count: 1 });
             expect(view()).toBe('chat');

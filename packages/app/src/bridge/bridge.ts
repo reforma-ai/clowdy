@@ -59,6 +59,8 @@ export const IPC_CHANNELS = {
     browserImport: 'desktop:browser-import',
     deviceBrowserOpen: 'desktop:device-browser-open',
     deviceBrowserCommand: 'desktop:device-browser-command',
+    deviceBrowserAnnotation: 'desktop:device-browser-annotation',
+    deviceBrowserAnnotationResult: 'desktop:device-browser-annotation-result',
     deviceBrowserFreeze: 'desktop:device-browser-freeze',
     deviceBrowserState: 'desktop:device-browser-state',
     deviceBrowserRouteChanged: 'desktop:device-browser-route-changed',

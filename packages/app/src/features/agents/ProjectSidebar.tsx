@@ -21,14 +21,8 @@ import { type SpaceBindingsData, useSpaceBindingsData } from './useSpaceBindings
 import type { ReactNode } from 'react';
 import type { ProjectState, RootStore } from '../../stores';
 
-function orderedProjects(root: RootStore) {
-    const list = root.shownProjects ?? root.projects;
-    return [...list.filter(project => project.personal), ...list.filter(project => !project.personal)];
-}
-
-/** The personal space comes first, then the others in their order. */
 function neighborsOf(root: RootStore, id: string | null | undefined) {
-    const ordered = orderedProjects(root);
+    const ordered = root.shownProjects ?? root.projects;
     const index = ordered.findIndex(project => project.id === id);
     return {
         previous: index < 0 ? undefined : ordered[index - 1]?.id,

@@ -32,7 +32,7 @@ import { stepZoomPercent, zoomKeyStep, zoomLevel, zoomPercent } from './browserZ
 
 import type { BrowserWindow, Session, WebContents } from 'electron';
 import type { BrowserBounds, BrowserCommand, BrowserState, BrowserTabState } from '../../shared/browser';
-import type { BrowserAnnotationCommand } from '../../shared/browserAnnotation';
+import type { BrowserAnnotationCommand, BrowserAnnotationEvent } from '../../shared/browserAnnotation';
 import type { BrowserViewport } from '../../shared/browserDevices';
 import type { ControlledPageCallbacks } from './browserControlledPages';
 import type { SavedBrowserSession } from './browserSessionStore';
@@ -497,15 +497,16 @@ export class BrowserViews {
         window: BrowserWindow,
         session: Session,
         notify: (state: BrowserState) => void,
-        options: { routed?: RoutedViews } = {}
+        options: { routed?: RoutedViews; notifyAnnotation?: (event: BrowserAnnotationEvent) => void } = {}
     ) {
         this.#window = window;
         this.#routed = options.routed;
         this.#annotations = new BrowserAnnotationController(
-            event => {
-                if (!window.isDestroyed() && !window.webContents.isDestroyed())
-                    window.webContents.send(IPC_CHANNELS.browserAnnotationResult, event);
-            },
+            options.notifyAnnotation ??
+                (event => {
+                    if (!window.isDestroyed() && !window.webContents.isDestroyed())
+                        window.webContents.send(IPC_CHANNELS.browserAnnotationResult, event);
+                }),
             () => nativeTheme.shouldUseDarkColors
         );
         this.#session = session;
@@ -729,8 +730,7 @@ export class BrowserViews {
             tab.container.setVisible(!!rect);
             if (visible && !this.agentState?.(tab.id)) pageVisible = true;
         }
-        // The surface belongs to the window's local pages; routed ones have no annotations.
-        if (!this.#routed) setAnnotationSurfacePageVisible(this.#window, pageVisible);
+        setAnnotationSurfacePageVisible(this.#window, this, pageVisible);
         this.#notifyVisibilityWaiters();
     }
 
@@ -1625,6 +1625,7 @@ export class BrowserViews {
         this.#closedTabs.length = 0;
         this.#userClosing.clear();
         this.#annotations.stop();
+        setAnnotationSurfacePageVisible(this.#window, this, false);
         this.#closingAll = true;
         for (const tab of this.#tabs.splice(0)) {
             this.#releaseBackgroundTab(tab);

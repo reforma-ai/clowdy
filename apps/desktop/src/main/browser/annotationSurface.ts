@@ -27,7 +27,7 @@ type Entry = {
     offscreen?: boolean;
     releaseSpace?: () => void;
 };
-const entries = new Map<number, { editor: Entry; footer: Entry }>();
+const entries = new Map<number, { editor: Entry; footer: Entry; visibleBrowsers: Set<object> }>();
 const children = new Map<number, Entry>();
 let warmOptions: { preload: string; offscreen: boolean } | undefined;
 
@@ -108,8 +108,8 @@ export function attachAnnotationSurface(parent: BrowserWindow, releaseSpace?: En
         releaseSpace,
         pageVisible: true,
     });
-    const slots = { editor: make('editor'), footer: make('footer') };
-    const all = Object.values(slots);
+    const slots = { editor: make('editor'), footer: make('footer'), visibleBrowsers: new Set<object>() };
+    const all = [slots.editor, slots.footer];
     const contentsId = parent.webContents.id;
     entries.set(contentsId, slots);
     const refresh = () => all.forEach(update);
@@ -139,19 +139,23 @@ export function attachAnnotationSurface(parent: BrowserWindow, releaseSpace?: En
     });
 }
 
-export function setAnnotationSurfacePageVisible(parent: BrowserWindow, visible: boolean) {
+export function setAnnotationSurfacePageVisible(parent: BrowserWindow, browser: object, visible: boolean) {
     if (parent.isDestroyed() || !parent.webContents) return;
     const slots = entries.get(parent.webContents.id);
-    if (visible && slots && warmOptions && !slots.editor.view) {
+    if (!slots) return;
+    // A hidden set of tabs must not hide the editor of whichever browser is on screen.
+    if (visible) slots.visibleBrowsers.add(browser);
+    else slots.visibleBrowsers.delete(browser);
+    const pageVisible = slots.visibleBrowsers.size > 0;
+    if (pageVisible && warmOptions && !slots.editor.view) {
         void create(slots.editor, warmOptions.preload, warmOptions.offscreen).catch(() => undefined);
     }
-    if (slots)
-        for (const entry of Object.values(slots)) {
-            if (entry.pageVisible !== visible) {
-                entry.pageVisible = visible;
-                update(entry);
-            }
+    for (const entry of [slots.editor, slots.footer]) {
+        if (entry.pageVisible !== pageVisible) {
+            entry.pageVisible = pageVisible;
+            update(entry);
         }
+    }
 }
 
 async function create(entry: Entry, preload: string, offscreen = false) {
@@ -248,7 +252,7 @@ export function registerAnnotationSurfaceIpc(
             if (!slots || !trusted(event) || typeof id !== 'string' || id.length > 100)
                 throw new Error('Untrusted sender');
             if (model === null) {
-                for (const entry of Object.values(slots)) if (entry.model?.id === id) clear(entry);
+                for (const entry of [slots.editor, slots.footer]) if (entry.model?.id === id) clear(entry);
                 return;
             }
             const entry = model.footer ? slots.footer : slots.editor;
