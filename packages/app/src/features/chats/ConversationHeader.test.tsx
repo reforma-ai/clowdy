@@ -1,9 +1,15 @@
 // @vitest-environment happy-dom
+import { runInAction } from 'mobx';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createFixtureData, FIXTURE_PROJECT_ID, type FixtureData } from '../../daemon/fixtureData';
+import {
+    createFixtureData,
+    FIXTURE_PROJECT_ID,
+    type FixtureData,
+    withFixtureWorkspace,
+} from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { ConversationHeader } from './ConversationHeader';
@@ -98,6 +104,53 @@ describe('ConversationHeader, a chat', () => {
             expect(container.querySelector('button[aria-label="Chat summary"]')).toBeNull();
             expect(container.textContent).toBe(chatOf(id).title);
         }
+    });
+});
+
+describe('ConversationHeader, the checkout of the chat', () => {
+    const mark = () => container.querySelector('[data-pr-state], [data-comparison-ahead]');
+
+    // The one of the test page never answers, and without one everything is in view.
+    beforeEach(() => vi.stubGlobal('IntersectionObserver', undefined));
+    afterEach(() => vi.unstubAllGlobals());
+
+    const openPhone = async (worktree: 'open' | 'none') => {
+        await open(data => {
+            withFixtureWorkspace(data);
+            data.pullRequests['/Users/dev/car-rental'] = { checkout: 'none', worktree };
+        });
+        runInAction(() => (store.ui.compact = true));
+    };
+
+    it('has the pull request of its worktree on a phone', async () => {
+        await openPhone('open');
+        await draw(chatOf('c-9'));
+
+        await vi.waitFor(async () => {
+            // A new object for the chat draws the badge again.
+            await draw({ ...chatOf('c-9') });
+            expect(mark()?.getAttribute('data-pr-state')).toBe('open');
+        });
+    });
+
+    it('has the commits of its worktree when it has no pull request', async () => {
+        await openPhone('none');
+        await draw(chatOf('c-9'));
+
+        await vi.waitFor(() => expect(mark()?.hasAttribute('data-comparison-ahead')).toBe(true));
+        expect(mark()?.tagName).toBe('BUTTON');
+    });
+
+    it('has neither beside a list that says it, nor for a checkout with nothing of its own', async () => {
+        await openPhone('open');
+        await draw(chatOf('c-1'));
+        await act(async () => new Promise(done => setTimeout(done, 50)));
+        expect(mark()).toBeNull();
+
+        runInAction(() => (store.ui.compact = false));
+        await draw(chatOf('c-9'));
+        await act(async () => new Promise(done => setTimeout(done, 50)));
+        expect(mark()).toBeNull();
     });
 });
 

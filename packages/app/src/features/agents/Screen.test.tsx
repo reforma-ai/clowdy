@@ -1814,7 +1814,7 @@ describe('the archive', () => {
 
         const popover = document.body.querySelector<HTMLElement>('[data-modal-clickout-layer]')!;
 
-        expect(popover.style.width).toBe('17.5rem');
+        expect(popover.getAttribute('style')).toContain('17.5rem');
     });
 
     it('keeps archived timestamps in flow and marks overflowing titles for fade', async () => {

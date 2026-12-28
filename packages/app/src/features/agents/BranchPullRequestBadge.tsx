@@ -10,6 +10,7 @@ import { type BranchPullRequestKey, useBranchPullRequests } from '../changes/bra
 import { CommitCountBadge } from '../changes/CommitCountBadge';
 import { useNearViewport } from '../changes/useNearViewport';
 import { openEffects } from '../openWith';
+import styles from './BranchPullRequestBadge.module.css';
 import { ComparisonAheadMenu, type ComparisonAheadMenuTarget } from './ComparisonAheadMenu';
 
 import type { WorktreeInfo } from '@clowdy/protocol';
@@ -31,7 +32,7 @@ export function BranchPullRequestBadge({
     crossWorktree: boolean;
     /** Show alongside row actions when another status takes its idle position. */
     hoverOnly?: boolean;
-    /** The room the row gives it, and the colours of its states (`data-pr-state`, `data-stale`). */
+    /** The room the row gives it. */
     className?: string;
     worktree?: BranchComparison;
     aheadMenu?: ComparisonAheadMenuTarget;
@@ -149,7 +150,7 @@ export function BranchPullRequestBadge({
                 size="xs"
                 iconOnly
                 preventFocusOnPress
-                className={className}
+                className={`${styles.pullRequest} ${className ?? ''}`}
                 data-hover-only={hoverOnly || undefined}
                 data-pr-state={state}
                 data-stale={fact?.stale || undefined}

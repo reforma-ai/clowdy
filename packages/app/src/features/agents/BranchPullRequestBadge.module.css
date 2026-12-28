@@ -1,0 +1,12 @@
+/* The colours of the pull request's states, the same wherever the badge stands. */
+.pullRequest[data-pr-state='open'] svg {
+    color: var(--color-success-text);
+}
+
+.pullRequest[data-pr-state='merged'] svg {
+    color: var(--color-accent-text);
+}
+
+.pullRequest[data-stale] {
+    opacity: var(--opacity-inactive);
+}
