@@ -26,10 +26,14 @@ export interface ReferenceView {
     opens: boolean;
 }
 
-/** What a row says of a file, folder or link that a task or a chat holds. A space with several folders says which folder a path is in. */
-export function referenceView(reference: TaskReference, folders: readonly ProjectFolder[]): ReferenceView {
+/** What a row says of a file, folder or link that a task or a chat holds. `titleOf` gives the title a pull request has on its site (`usePullRequestTitles`). A space with several folders says which folder a path is in. */
+export function referenceView(
+    reference: TaskReference,
+    folders: readonly ProjectFolder[],
+    titleOf?: (url: string) => string | undefined
+): ReferenceView {
     if (isUrlReference(reference)) {
-        const { href, isPullRequest, name, description } = linkView(reference);
+        const { href, isPullRequest, name, description } = linkView(reference, titleOf?.(reference.url));
 
         return {
             name,

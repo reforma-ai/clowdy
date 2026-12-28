@@ -103,7 +103,8 @@ export interface Services {
     /** The preview servers of a project's places: the dev servers its launch files list, run as terminals. */
     servers: ServerService;
     /** The pull request of a place's branch, read through the person's `gh`. */
-    pullRequests: Pick<PullRequests, 'read' | 'readHistory' | 'archiveHistory' | 'baseHint' | 'forget' | 'stop'>;
+    pullRequests: Pick<PullRequests, 'read' | 'readHistory' | 'archiveHistory' | 'baseHint' | 'forget' | 'stop'> &
+        Partial<Pick<PullRequests, 'readTitle'>>;
     createPullRequests: CreatePullRequests;
     /** What the daemon writes to a person's repository: the commit of the files they ticked. */
     gitWrites: GitWrites;

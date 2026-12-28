@@ -29,7 +29,9 @@ import { isGitHubComRemote, parseRemote, remoteAccess } from './githubRemote';
 import { readHeadFast } from './privateIndex';
 import { asObject, asString, assemblePullRequest, choosePullRequest, readPullRequest } from './pullRequestRollup';
 import {
+    GITHUB_TITLE_QUERY,
     GITHUB_TRIAGE_QUERY,
+    type PullRequestAddress,
     type PullRequestTriageDetails,
     parseGitHubPullRequestTriageNode,
     parseGitLabMergeRequestTriage,
@@ -1059,7 +1061,7 @@ export class PullRequests {
         return assemblePullRequest(chosen);
     }
 
-    async #resolveTriage(place: Place | undefined, link: ChatPullRequestLink): Promise<GitHubRepo | undefined> {
+    async #resolveTriage(place: Place | undefined, link: PullRequestAddress): Promise<GitHubRepo | undefined> {
         const holds = (candidate: GitHubRepo) => this.#gitlab?.holds(candidate) ?? false;
         const initial = await resolveTriageRepo(place, link, holds);
         if (initial && (initial.host === 'github.com' || this.#gitlab?.isRegistered(initial))) return initial;
@@ -1083,6 +1085,26 @@ export class PullRequests {
             return raw ? parseGitLabMergeRequestTriage(raw.detail, raw.notes) : undefined;
         }
 
+        const data = await this.#askByNumber(repo, link.number, GITHUB_TRIAGE_QUERY);
+        const prNode = asObject(asObject(data?.repository)?.pullRequest);
+        const viewerLogin = asString(asObject(data?.viewer)?.login);
+        return parseGitHubPullRequestTriageNode(prNode, viewerLogin);
+    }
+
+    /** The title of a pull request by its number, or nothing when the site cannot be asked. */
+    async readTitle(place: Place, link: PullRequestAddress): Promise<string | undefined> {
+        const repo = await this.#resolveTriage(place, link);
+        if (!repo) return undefined;
+
+        const gitlab = this.#gitlabOf(repo);
+        if (gitlab) return (await gitlab.access(repo)) === 'ready' ? gitlab.title(repo, link.number) : undefined;
+
+        const data = await this.#askByNumber(repo, link.number, GITHUB_TITLE_QUERY);
+        return asString(asObject(asObject(data?.repository)?.pullRequest)?.title);
+    }
+
+    /** One GraphQL read of a pull request by its number through `gh`: the answer's `data`, or nothing when `gh` is not there or not signed in. */
+    async #askByNumber(repo: GitHubRepo, number: number, query: string): Promise<Json | undefined> {
         const access = await this.#accessTo(repo.host);
         if (access.kind !== 'ready') return undefined;
 
@@ -1096,13 +1118,13 @@ export class PullRequests {
                 '--method',
                 'POST',
                 '-f',
-                `query=${GITHUB_TRIAGE_QUERY}`,
+                `query=${query}`,
                 '-f',
                 `owner=${repo.owner}`,
                 '-f',
                 `name=${repo.name}`,
                 '-F',
-                `number=${link.number}`,
+                `number=${number}`,
             ],
             READ_TIMEOUT_MS,
             READ_MAX_CHARS
@@ -1115,10 +1137,6 @@ export class PullRequests {
             if (!failure.signedIn) this.forgetLogin(repo.host);
             throw unavailable(failure.signedIn ? failure.message : 'GitHub CLI is not signed in');
         }
-        const body = bodyOf(run.stdout);
-        const data = asObject(body?.data);
-        const prNode = asObject(asObject(data?.repository)?.pullRequest);
-        const viewerLogin = asString(asObject(data?.viewer)?.login);
-        return parseGitHubPullRequestTriageNode(prNode, viewerLogin);
+        return asObject(bodyOf(run.stdout)?.data);
     }
 }

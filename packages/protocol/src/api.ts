@@ -148,6 +148,7 @@ export interface RunPromptSuggestion {
  *                                            request of its branch with its checks, or none). The four are described in `git.ts`
  * GET  /v1/projects/:id/git/pull-requests?folderId=&branch= -> GitBranchPullRequests (open and draft pull requests and recent history from a source branch, independent of its current tip or checkout, with optional view=badge for a single PR).
  *                                            The last complete answer is kept on disk and marked stale when GitHub cannot be read.
+ * GET  /v1/projects/:id/git/pull-request-title?url= -> { title?: string } (the title of a pull or merge request by its address, when it is of a repository of the space's folders and the site can be asked).
  * POST /v1/projects/:id/git/pull-requests/archive -> GitBranchPullRequests (body GitPullRequestArchiveRequest: locally archive a merged or closed pull request, or restore it).
  *                                            Shared by every chat on the branch; changes no GitHub state.
  * GET  /v1/projects/:id/git/viewed?folderId=&workspaceId=&scope= -> GitViewedMark[] (the files the person marked as viewed in a scope of the place, each with the revision it had
@@ -304,6 +305,8 @@ export const ROUTES = {
     projectGitPullRequest: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/pull-request`,
     projectGitPullRequestCreate: (projectId: string) =>
         `/v1/projects/${encodeURIComponent(projectId)}/git/pull-request/create`,
+    projectGitPullRequestTitle: (projectId: string) =>
+        `/v1/projects/${encodeURIComponent(projectId)}/git/pull-request-title`,
     projectGitPullRequests: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/pull-requests`,
     projectGitPullRequestArchive: (projectId: string) =>
         `/v1/projects/${encodeURIComponent(projectId)}/git/pull-requests/archive`,
