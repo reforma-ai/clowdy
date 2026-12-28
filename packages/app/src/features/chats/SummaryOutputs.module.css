@@ -44,9 +44,6 @@
 }
 
 .taskFilter {
-    --clowdy-checkbox-size: var(--spacing-12);
-    --clowdy-checkbox-gap: var(--spacing-xs);
-
     flex-direction: row-reverse;
     min-height: var(--spacing-24);
 }
