@@ -9,12 +9,14 @@ import { ArrowUp, More } from '@clowdy/icons/14';
 import { useEffect, useRef, useState } from 'react';
 
 import { useRunLabel } from '../../shared';
+import { ChatUsageStatus } from '../../shell/UsageStatus';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { ChatCheckoutBadge } from '../agents/ChatCheckoutBadge';
 import { openChat, openRun } from './archiveChat';
 import { ChatMenu } from './ChatMenu';
 import styles from './ConversationHeader.module.css';
 import { perform } from './commands';
+import { composerEngine } from './composerEngine';
 import { conversationHeaderPath, foldedPath, type HeaderTarget } from './conversationHeaderPath';
 import { useConversationPromptJump } from './conversationPromptJump';
 import { useChatActions } from './useChatActions';
@@ -37,7 +39,7 @@ export interface ConversationHeaderProps {
  * its chat and then its own name, with the sub-agents it runs inside between them. Every part but the last opens that page; the last is the page itself. A long path folds its
  * middle into `…`, which opens it out, and titles truncate. It has no status of the run: the stream, the box and the list's dots say it. A sub-agent's own part is what it was asked to do (`runLabel`), so there is no line for it under the path. Stop, the model and the mode are in the message box, not here.
  * After the title of a chat is the `⋯` with the menu its row in the list has: on a phone the list is out of sight and its rows have no hover. For the same reason a phone has the
- * pull request or the commits of the chat's checkout at the end of the line.
+ * pull request or the commits of the chat's checkout at the end of the line, and after them the limits of the provider it runs on, which a wide window has in its title band.
  */
 export function ConversationHeader({
     chat,
@@ -160,6 +162,11 @@ export function ConversationHeader({
                         </Button>
                     )}
                     {root.ui.compact && own && <ChatCheckoutBadge chat={own} />}
+                    {root.ui.compact && (
+                        <ChatUsageStatus
+                            engine={subagent?.engine ?? (chat && (composerEngine(chat.id) ?? chat.engine))}
+                        />
+                    )}
                 </div>
             </ContentColumn>
         </header>

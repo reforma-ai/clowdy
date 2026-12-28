@@ -7,6 +7,8 @@ import { createContext, use, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { ClientTrustNotice } from '../../features/backends/ClientTrustNotice';
+import { newChatDraftKey } from '../../features/chats/composerDrafts';
+import { composerEngine } from '../../features/chats/composerEngine';
 import { ActivePlaceProvider, PanelTabItems, SidePanelContent, useSidePanel } from '../../features/sidePanel';
 import { PanelIcon } from '../../features/sidePanel/PanelIcon';
 import { ScreenLayoutContext } from '../../shared';
@@ -15,6 +17,7 @@ import { RailItem } from '../../shared/RailItem';
 import { useRootStore } from '../../stores';
 import { Outlet } from '../Outlet';
 import { ShellOverlays } from '../ShellOverlays';
+import { ChatUsageStatus } from '../UsageStatus';
 import { useShellServices } from '../useShellServices';
 import { MobileListActions } from './MobileListActions';
 import styles from './MobileShell.module.css';
@@ -168,7 +171,9 @@ const ChatBar = observer(function ChatBar({
     hasTools: boolean;
     onShow: (view: MobileView) => void;
 }) {
-    const { activity } = useRootStore();
+    const { activity, selectedProjectId } = useRootStore();
+    // The page of a new chat has no title, so the limits of the provider picked there stand in the bar itself.
+    const draftEngine = selectedProjectId ? composerEngine(newChatDraftKey(selectedProjectId)) : undefined;
     const spaces = activity.status === 'ready' ? activity.spaces : [];
 
     return (
@@ -191,6 +196,11 @@ const ChatBar = observer(function ChatBar({
                     />
                 </span>
             </div>
+            {draftEngine && (
+                <div className={styles.usage}>
+                    <ChatUsageStatus engine={draftEngine} />
+                </div>
+            )}
             {hasTools && (
                 <div className={styles.toTools}>
                     <Button
