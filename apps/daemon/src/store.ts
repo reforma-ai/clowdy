@@ -80,6 +80,7 @@ function resolveEventOwner(
         case 'newChatDraft.upserted':
         case 'newChatDraft.deleted':
         case 'projectOrder.upserted':
+        case 'worktreeNames.upserted':
             return { scoped: true, owner: explicitOwner };
         case 'notice':
             return ownerScoped ? { scoped: true, owner: explicitOwner } : { scoped: false };

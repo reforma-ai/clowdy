@@ -2,6 +2,7 @@ import { MemoryFileSystem } from '@clowdy/file-manager/memory';
 import {
     ACTIVE_RUN_STATUSES,
     activeWorkPlanRunIds,
+    applyWorktreeNames,
     branchNameProblem,
     branchPrefixOf,
     branchPrefixProblem,
@@ -35,6 +36,7 @@ import {
     syncedComposerDocHasContent,
     syncedComposerDocText,
     turnScopeTrees,
+    worktreeNamesUpdateSchema,
     writesCommitMessages,
 } from '@clowdy/protocol';
 
@@ -231,6 +233,8 @@ import type {
     WorkerSpaceFolderPlaceRequest,
     WorkerSpaceFolderPlaceResult,
     WorkspaceId,
+    WorktreeNamesDocument,
+    WorktreeNamesUpdate,
 } from '@clowdy/protocol';
 import type { FixtureGitHubSetupOptions } from './fixtureGitHubSetup';
 import type { FixtureGitLabScript } from './fixtureGitLabSetup';
@@ -469,6 +473,7 @@ export class FixtureTransport implements Transport {
     readonly #composerDrafts = new Map<string, SyncedComposerDraft>();
     readonly #newChatDrafts = new Map<string, SyncedNewChatDraft>();
     readonly #uiOrders = new Map<ProjectId, ProjectUiOrder>();
+    readonly #worktreeNames = new Map<ProjectId, WorktreeNamesDocument>();
 
     constructor({
         data = createFixtureData(),
@@ -864,6 +869,22 @@ export class FixtureTransport implements Transport {
         };
         this.#uiOrders.set(projectId, saved);
         this.#emit(projectId, { type: 'projectOrder.upserted', uiOrder: structuredClone(saved) });
+        return structuredClone(saved);
+    }
+
+    async saveProjectWorktreeNames(projectId: ProjectId, update: WorktreeNamesUpdate): Promise<WorktreeNamesDocument> {
+        this.#project(projectId);
+        const parsed = worktreeNamesUpdateSchema.safeParse(update);
+        if (!parsed.success) throw new TransportError('Invalid worktree names', 400);
+
+        const current = this.#worktreeNames.get(projectId) ?? { names: [], revision: 0 };
+        const names = applyWorktreeNames(current.names, parsed.data, current.revision + 1);
+        if (names.length === current.names.length && names.every((name, index) => name === current.names[index]))
+            return structuredClone(current);
+
+        const saved = { names, revision: current.revision + 1 };
+        this.#worktreeNames.set(projectId, saved);
+        this.#emit(projectId, { type: 'worktreeNames.upserted', worktreeNames: structuredClone(saved) });
         return structuredClone(saved);
     }
 
@@ -2455,6 +2476,7 @@ export class FixtureTransport implements Transport {
                 newChatDrafts: [...this.#newChatDrafts.values()].filter(draft => draft.projectId === projectId),
             }),
             ...(this.#uiOrders.has(projectId) && { uiOrder: structuredClone(this.#uiOrders.get(projectId)!) }),
+            worktreeNames: this.#worktreeNames.get(projectId) ?? { names: [], revision: 0 },
         });
     }
 

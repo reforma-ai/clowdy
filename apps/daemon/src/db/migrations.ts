@@ -1409,4 +1409,18 @@ export const MIGRATIONS: Migration[] = [
             `);
         },
     },
+    {
+        version: 81,
+        up(db) {
+            db.run(`
+                CREATE TABLE project_worktree_names (
+                    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                    actor_key TEXT NOT NULL,
+                    names TEXT NOT NULL,
+                    revision INTEGER NOT NULL,
+                    PRIMARY KEY (project_id, actor_key)
+                );
+            `);
+        },
+    },
 ];

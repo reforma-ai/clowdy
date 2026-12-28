@@ -44,8 +44,9 @@
 }
 
 .taskFilter {
-    --clowdy-checkbox-size: var(--spacing-12);
-    --clowdy-checkbox-gap: var(--spacing-xs);
+    --clowdy-checkbox-bg--selected: var(--color-secondary-muted-light);
+    --clowdy-checkbox-border--selected: var(--color-secondary-muted-border-hover);
+    --clowdy-checkbox-icon-color--selected: var(--color-secondary-muted-content);
 
     flex-direction: row-reverse;
     min-height: var(--spacing-24);

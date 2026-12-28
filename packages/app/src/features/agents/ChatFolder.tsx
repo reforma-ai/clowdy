@@ -13,7 +13,7 @@ import { ChipTrigger } from './ChipTrigger';
 import { MoveChatWorktreeItem } from './MoveChatWorktreeItem';
 import { openNewChatIn } from './openNewChat';
 import { PlaceTooltip } from './PlaceTooltip';
-import { worktreeKey, worktreeNameScope } from './worktreeCards';
+import { worktreeKey } from './worktreeCards';
 
 import type { Chat, ChatWorkspace, FolderWorktrees, ProjectFolder } from '@clowdy/protocol';
 
@@ -53,7 +53,7 @@ export function ChatFolder({
     const path = workspace?.path ?? folder.path;
     const repair = useFolderRepair(folder, gone && workspace === undefined);
     const daemonId = binding?.daemonId ?? root.resolveDaemonId({ projectId: project.id });
-    const nameScope = worktreeNameScope(project.id, daemonId, binding?.isLocal === false ? binding.space : undefined);
+    const nameScope = root.worktreeNamesScope(project.id, daemonId);
     const worktreePath = workspace && worktreeGroup?.worktrees.find(tree => tree.workspaceId === workspace.id)?.path;
     const worktreeName = workspace
         ? root.ui.worktreeNames.find(nameScope, [

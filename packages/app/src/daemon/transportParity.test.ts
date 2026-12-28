@@ -408,6 +408,7 @@ const ADMITTED_HTTP_METHODS: Record<string, (t: TestHttpTransport) => Promise<un
             worktreeMoves: [],
             chatOrder: [],
         }),
+    saveProjectWorktreeNames: t => t.saveProjectWorktreeNames('prj_1', { names: [{ keys: ['path'], name: 'Dev' }] }),
     getDatabaseInfo: t => t.getDatabaseInfo(),
     compactDatabase: t => t.compactDatabase(),
     getHealth: t => t.getHealth(),

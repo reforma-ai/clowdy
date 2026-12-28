@@ -9,6 +9,7 @@ const HARMLESS_ROUTES = [
     /^\/v1\/projects\/[^/]+\/composer-drafts$/,
     /^\/v1\/projects\/[^/]+\/new-chat-drafts\/[^/]+$/,
     /^\/v1\/projects\/[^/]+\/ui-order$/,
+    /^\/v1\/projects\/[^/]+\/worktree-names$/,
     /^\/v1\/projects\/[^/]+\/annotation-draft-state$/,
     /^\/v1\/projects\/[^/]+\/annotation-drafts$/,
     /^\/v1\/projects\/[^/]+\/annotation-capture-pins\/[^/]+$/,

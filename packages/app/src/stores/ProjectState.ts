@@ -447,6 +447,7 @@ export class ProjectState implements TaskHost {
             case 'newChatDraft.upserted':
             case 'newChatDraft.deleted':
             case 'projectOrder.upserted':
+            case 'worktreeNames.upserted':
             case 'notice':
                 break;
         }

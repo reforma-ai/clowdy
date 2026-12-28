@@ -6,15 +6,17 @@ import styles from './Checkbox.module.css';
 
 import type { ReactNode } from 'react';
 
-export type CheckboxSize = 'sm' | 'md' | 'lg';
+export type CheckboxSize = 'xs' | 'sm' | 'md' | 'lg';
 
 const CHECK_ICON: Record<CheckboxSize, ReactNode> = {
+    xs: <CheckXsmall />,
     sm: <CheckXsmall />,
     md: <CheckSmall />,
     lg: <Check />,
 };
 
 const MIXED_ICON: Record<CheckboxSize, ReactNode> = {
+    xs: <MixedCheckXsmalll />,
     sm: <MixedCheckXsmalll />,
     md: <MixedCheckSmall />,
     lg: <MixedCheck />,

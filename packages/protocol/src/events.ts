@@ -29,6 +29,7 @@ import type {
     WorkflowCall,
     WorkflowRun,
     WorkflowRunId,
+    WorktreeNamesDocument,
     WorktreeStart,
 } from './domain';
 import type { MessageDescriptor } from './messages';
@@ -148,6 +149,8 @@ export type EventData =
     | { type: 'newChatDraft.deleted'; draftId: string }
     /** Per-actor sidebar worktree and root chat order for the event's `projectId`. */
     | { type: 'projectOrder.upserted'; uiOrder: ProjectUiOrder }
+    /** Per-actor worktree names for the event's `projectId`. Carries the full document. */
+    | { type: 'worktreeNames.upserted'; worktreeNames: WorktreeNamesDocument }
     | { type: 'notice'; level: 'info' | 'warn' | 'error'; text: string; textMessage?: MessageDescriptor };
 
 export type EventType = EventData['type'];
@@ -180,6 +183,8 @@ export interface ProjectSnapshot {
     newChatDrafts?: SyncedNewChatDraft[];
     /** Per-actor synced sidebar worktree and root chat order for this project; absent until saved once. */
     uiOrder?: ProjectUiOrder;
+    /** Per-actor worktree names for this project; absent on older daemons. */
+    worktreeNames?: WorktreeNamesDocument;
 }
 
 export interface RootSnapshot {

@@ -8,7 +8,7 @@ import { executeCommandAsync } from '../src/commands';
 import { projectSnapshot, rootSnapshot } from '../src/domain/snapshots';
 import { admitInteractive, describeInteractiveRoute } from '../src/http/interactive-socket';
 import { startServer } from '../src/http/server';
-import { cleanTempDirs, makeRepo, startHarness, tempDir } from './helpers';
+import { cleanTempDirs, makeRepo, restartHarness, startHarness, tempDir } from './helpers';
 
 import type {
     ChatReadState,
@@ -16,6 +16,8 @@ import type {
     SyncedComposerDoc,
     SyncedComposerDraft,
     SyncedNewChatDraft,
+    WorktreeNamesDocument,
+    WorktreeNamesUpdate,
 } from '@clowdy/protocol';
 import type { Harness } from './helpers';
 
@@ -436,7 +438,118 @@ describe('client state sync (Stage 1)', () => {
         expect(events.filter(e => e.data.type === 'newChatDraft.deleted')).toHaveLength(1);
     });
 
-    test('isolates read state, drafts, UI order, snapshots, and events strictly per actor in a shared space', async () => {
+    test('merges worktree path aliases and keeps renames and clears through a restart and stale import', async () => {
+        const h = await startHarness();
+        cleanup.push(() => h.stop());
+
+        const repo = makeRepo(tempDir('worktree-names-sync'), 'repo');
+        const { project } = h.ok('project.add', { name: 'Worktree Names', folders: [repo] });
+        const path = ROUTES.projectWorktreeNames(project.id);
+        const save = (harness: Harness, body: WorktreeNamesUpdate) =>
+            sendJson(harness, 'PUT', path, LOCAL_OWNER_ACTOR, body);
+        const cursor = h.store.headCursor();
+
+        expect(projectSnapshot(h.store, project.id).worktreeNames).toEqual({ names: [], revision: 0 });
+        expect(await save(h, { names: [{ keys: ['/worktrees/unknown'] }] })).toEqual({
+            status: 200,
+            data: { names: [], revision: 0 },
+        });
+        expect(await save(h, { names: [{ keys: [], name: 'Invalid' }] })).toMatchObject({ status: 400 });
+
+        const renamed = { keys: ['/worktrees/one'], name: 'First name' };
+        const cleared = { keys: ['/worktrees/two'], name: '' };
+        const other = { keys: ['/worktrees/three'], name: 'Other window' };
+        expect(await save(h, { names: [renamed, cleared] })).toEqual({
+            status: 200,
+            data: {
+                names: [
+                    { ...renamed, editedRevision: 1 },
+                    { ...cleared, editedRevision: 1 },
+                ],
+                revision: 1,
+            },
+        });
+
+        const alias = { keys: ['/worktrees/one', '/alias/one'] };
+        const writes = await Promise.all([save(h, { names: [alias] }), save(h, { names: [other] })]);
+        expect(writes.map(write => write.status)).toEqual([200, 200]);
+        const rename = await save(h, { names: [{ keys: ['/alias/one'], name: ' Renamed on device ' }] });
+        expect(rename).toEqual({
+            status: 200,
+            data: {
+                names: expect.arrayContaining([
+                    { ...other, editedRevision: expect.any(Number) },
+                    { ...cleared, editedRevision: 1 },
+                    { keys: ['/alias/one', '/worktrees/one'], name: 'Renamed on device', editedRevision: 4 },
+                ]),
+                revision: 4,
+            },
+        });
+        const renamedDocument = rename.data as WorktreeNamesDocument;
+        expect(h.store.eventsAfter(cursor, project.id, 100).map(event => event.data)).toEqual([
+            { type: 'worktreeNames.upserted', worktreeNames: renamedDocument },
+        ]);
+
+        await h.stop();
+        const restarted = await restartHarness(h);
+        cleanup.push(() => restarted.stop());
+        expect(projectSnapshot(restarted.store, project.id).worktreeNames).toEqual(renamedDocument);
+
+        const imported = { keys: ['/worktrees/four'], name: 'From storage' };
+        const migration = {
+            import: true,
+            names: [
+                { keys: ['/worktrees/one', '/worktrees/two'], name: 'Stale shared alias' },
+                { keys: ['/worktrees/one'], name: 'Stale name' },
+                { keys: ['/worktrees/two', '/alias/two'], name: 'Cleared on device' },
+                imported,
+            ],
+        };
+        const result = await save(restarted, migration);
+        expect(result).toEqual({
+            status: 200,
+            data: {
+                names: expect.arrayContaining([
+                    { ...cleared, keys: ['/worktrees/two', '/alias/two'], editedRevision: 1 },
+                    { keys: ['/alias/one', '/worktrees/one'], name: 'Renamed on device', editedRevision: 4 },
+                    { ...other, editedRevision: expect.any(Number) },
+                    imported,
+                ]),
+                revision: 5,
+            },
+        });
+        expect(await save(restarted, migration)).toEqual(result);
+        expect(projectSnapshot(restarted.store, project.id).worktreeNames).toEqual(
+            result.data as WorktreeNamesDocument
+        );
+
+        const lateAlias = '/late/two';
+        const newAlias = '/new/two';
+        const learnAlias = (alias: string) => save(restarted, { names: [{ keys: ['/worktrees/two', alias] }] });
+        await save(restarted, { import: true, names: [{ keys: [lateAlias], name: 'Stale legacy name' }] });
+        expect(await learnAlias(lateAlias)).toMatchObject({
+            data: {
+                names: expect.arrayContaining([
+                    { keys: ['/worktrees/two', lateAlias, '/alias/two'], name: '', editedRevision: 1 },
+                ]),
+            },
+        });
+
+        await save(restarted, { names: [{ keys: [newAlias], name: 'Latest rename' }] });
+        expect(await learnAlias(newAlias)).toMatchObject({
+            data: {
+                names: expect.arrayContaining([
+                    {
+                        keys: ['/worktrees/two', newAlias, lateAlias, '/alias/two'],
+                        name: 'Latest rename',
+                        editedRevision: 8,
+                    },
+                ]),
+            },
+        });
+    });
+
+    test('isolates read state, drafts, UI order, worktree names, snapshots, and events per actor in a shared space', async () => {
         const h = await startHarness();
         cleanup.push(() => h.stop());
 
@@ -499,6 +612,13 @@ describe('client state sync (Stage 1)', () => {
             worktreeMoves: [],
             chatOrder: [bobChat],
         });
+        const ownerNames = { names: [{ keys: ['/same/path'], name: 'Owner name' }] };
+        const bobNames = { names: [{ keys: ['/same/path'], name: 'Bob name' }] };
+        const ownerDocument = { names: [{ ...ownerNames.names[0]!, editedRevision: 1 }], revision: 1 };
+        const bobDocument = { names: [{ ...bobNames.names[0]!, editedRevision: 1 }], revision: 1 };
+        const namesPath = ROUTES.projectWorktreeNames(shared.id);
+        expect(await sendJson(h, 'PUT', namesPath, LOCAL_OWNER_ACTOR, ownerNames)).toMatchObject({ status: 200 });
+        expect(await sendJson(h, 'PUT', namesPath, bob, bobNames)).toMatchObject({ status: 200 });
 
         // Cross-actor mutations on another actor's chat or unauthorized project are rejected with 404.
         expect(
@@ -508,6 +628,9 @@ describe('client state sync (Stage 1)', () => {
                 })
             ).status
         ).toBe(404);
+        expect(await sendJson(h, 'PUT', ROUTES.projectWorktreeNames(priv.id), bob, bobNames)).toMatchObject({
+            status: 404,
+        });
         expect(
             (
                 await sendJson(h, 'PUT', ROUTES.projectComposerDraft(shared.id, ownerChat), bob, {
@@ -557,6 +680,10 @@ describe('client state sync (Stage 1)', () => {
         ]);
         expect(projectSnapshot(h.store, shared.id, bob).uiOrder?.worktreeOrder).toEqual(['@worktree:bob']);
         expect(projectSnapshot(h.store, shared.id, carol).uiOrder).toBeUndefined();
+        expect(projectSnapshot(h.store, shared.id, LOCAL_OWNER_ACTOR).worktreeNames).toEqual(ownerDocument);
+        expect(projectSnapshot(h.store, shared.id, bob).worktreeNames).toEqual(bobDocument);
+        expect(projectSnapshot(h.store, shared.id, carol).worktreeNames).toEqual({ names: [], revision: 0 });
+        expect(projectSnapshot(h.store, priv.id).worktreeNames).toEqual({ names: [], revision: 0 });
 
         // Owner-scoped event feed delivers each actor's events only to that actor and advances Carol's cursor past them.
         const ownerEvents = h.store.eventsAfter(startCursor, shared.id, 100, LOCAL_OWNER_ACTOR);
@@ -568,13 +695,23 @@ describe('client state sync (Stage 1)', () => {
             'composerDraft.upserted',
             'newChatDraft.upserted',
             'projectOrder.upserted',
+            'worktreeNames.upserted',
         ]);
         expect(bobEvents.map(e => e.data.type)).toEqual([
             'chatRead.upserted',
             'composerDraft.upserted',
             'newChatDraft.upserted',
             'projectOrder.upserted',
+            'worktreeNames.upserted',
         ]);
+        expect(ownerEvents.at(-1)?.data).toEqual({
+            type: 'worktreeNames.upserted',
+            worktreeNames: ownerDocument,
+        });
+        expect(bobEvents.at(-1)?.data).toEqual({
+            type: 'worktreeNames.upserted',
+            worktreeNames: bobDocument,
+        });
         expect(carolBatch.rows).toEqual([]);
         expect(carolBatch.nextCursor).toBe(h.store.headCursor());
     });
@@ -615,6 +752,11 @@ describe('client state sync (Stage 1)', () => {
             worktreeMoves: [],
             chatOrder: [chat1, chat2],
         });
+        expect(
+            await sendJson(h, 'PUT', ROUTES.projectWorktreeNames(project.id), LOCAL_OWNER_ACTOR, {
+                names: [{ keys: ['/worktrees/one'], name: 'Name' }],
+            })
+        ).toMatchObject({ status: 200 });
 
         // Deleting chat1 removes its read state and composer/question drafts while keeping chat2.
         h.ok('chat.delete', { chatId: chat1 });
@@ -624,7 +766,7 @@ describe('client state sync (Stage 1)', () => {
         });
         expect(projectSnapshot(h.store, project.id).composerDrafts).toEqual([]);
 
-        // Removing the project cascades all remaining rows across all 5 tables.
+        // Removing the project cascades all remaining rows.
         h.ok('project.delete', { projectId: project.id });
         for (const table of [
             'chat_read_meta',
@@ -632,6 +774,7 @@ describe('client state sync (Stage 1)', () => {
             'composer_drafts',
             'new_chat_drafts',
             'project_ui_order',
+            'project_worktree_names',
         ]) {
             const count = (
                 h.store.db.query(`SELECT COUNT(*) AS n FROM ${table} WHERE project_id = ?`).get(project.id) as {
@@ -763,6 +906,7 @@ describe('client state sync (Stage 1)', () => {
             'interactive',
         ]);
         expect(admitInteractive('PUT', '/v1/projects/prj_1/ui-order')).toEqual(['control', 'interactive']);
+        expect(admitInteractive('PUT', '/v1/projects/prj_1/worktree-names')).toEqual(['control', 'interactive']);
         expect(admitInteractive('GET', '/v1/projects/prj_1/chat-read')).toBeUndefined();
         expect(describeInteractiveRoute('PUT', '/v1/projects/prj_1/new-chat-drafts/drf_1')).toBe(
             '/v1/projects/:id/new-chat-drafts/:id'

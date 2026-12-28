@@ -124,6 +124,21 @@
    SIZES
    ============================================ */
 
+    .root[data-size='xs'] {
+        --clowdy-checkbox-size: var(--spacing-12);
+        --clowdy-checkbox-radius: var(--radius-xs);
+        --clowdy-checkbox-gap: var(--spacing-xs);
+    }
+
+    .root[data-size='xs'] .label {
+        @ruleset typography-text-xs;
+    }
+
+    .root[data-size='xs'] .icon > svg {
+        width: var(--spacing-8);
+        height: var(--spacing-8);
+    }
+
     .root[data-size='sm'] {
         --clowdy-checkbox-size: var(--spacing-16);
         --clowdy-checkbox-radius: var(--radius-xs);

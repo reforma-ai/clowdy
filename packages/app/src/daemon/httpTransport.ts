@@ -162,6 +162,8 @@ import type {
     WorkerSpaceFolderPlaceRequest,
     WorkerSpaceFolderPlaceResult,
     WorkspaceId,
+    WorktreeNamesDocument,
+    WorktreeNamesUpdate,
 } from '@clowdy/protocol';
 import type { TerminalStream, TerminalStreamHandlers } from './terminalStream';
 
@@ -1908,6 +1910,10 @@ export class HttpTransport implements Transport {
     async saveProjectUiOrder(projectId: ProjectId, order: ProjectUiOrderInput): Promise<ProjectUiOrder> {
         const route = ROUTES.projectUiOrder(projectId);
         return this.#rpc('PUT', route, { body: order });
+    }
+
+    async saveProjectWorktreeNames(projectId: ProjectId, update: WorktreeNamesUpdate): Promise<WorktreeNamesDocument> {
+        return this.#rpc('PUT', ROUTES.projectWorktreeNames(projectId), { body: update });
     }
 
     getDatabaseInfo: Transport['getDatabaseInfo'] = this.#endpoint('getDatabaseInfo');

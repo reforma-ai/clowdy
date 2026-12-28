@@ -12,9 +12,11 @@ import { BROWSER_TUNNEL_OPERATION, BROWSER_TUNNEL_PATH } from './browserTunnel';
 import {
     chatIdFromComposerDraftKey,
     chatReadUpdateSchema,
+    MAX_WORKTREE_NAMES_BYTES,
     projectUiOrderInputSchema,
     syncedComposerDraftInputSchema,
     syncedNewChatDraftInputSchema,
+    worktreeNamesUpdateSchema,
 } from './clientState';
 import { type CommandType, commandSchema } from './commands';
 import { MAX_FS_QUERY_LENGTH } from './fs';
@@ -739,6 +741,13 @@ const OPERATION_SPECS = [
         method: 'PUT',
         path: `${P}/ui-order`,
         bodySchema: projectUiOrderInputSchema,
+    }),
+    defineOp({
+        operation: 'project-worktree-names-put',
+        method: 'PUT',
+        path: `${P}/worktree-names`,
+        bodySchema: worktreeNamesUpdateSchema,
+        maxBodyBytes: MAX_WORKTREE_NAMES_BYTES,
     }),
 
     // --- Local Git operations (accessible to both machine owner and granted member) ---
