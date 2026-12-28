@@ -375,6 +375,7 @@
     "desktop_conversation_option_preview_run_short": "Запустить",
     "desktop_conversation_previous_option": "Предыдущий вариант",
     "desktop_conversation_next_option": "Следующий вариант",
+    "desktop_conversation_option_number_of_total": "Вариант {number} из {total}",
     "desktop_conversation_choose_this_option": "Выбрать этот вариант",
     "desktop_conversation_recommended_option": "Рекомендуемый вариант",
     "desktop_conversation_remove": "Убрать",

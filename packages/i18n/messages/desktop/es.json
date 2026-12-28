@@ -370,6 +370,7 @@
     "desktop_conversation_option_preview_run_short": "Ejecutar",
     "desktop_conversation_previous_option": "Opción anterior",
     "desktop_conversation_next_option": "Siguiente opción",
+    "desktop_conversation_option_number_of_total": "Opción {number} de {total}",
     "desktop_conversation_choose_this_option": "Elegir esta opción",
     "desktop_conversation_recommended_option": "Opción recomendada",
     "desktop_conversation_remove": "Quitar",

@@ -154,7 +154,6 @@ export function OptionPreviewDialog({
                             <div className={styles.steps}>
                                 <Button
                                     size="sm"
-                                    variant="filling"
                                     iconOnly
                                     aria-label={m.desktop_conversation_previous_option()}
                                     tooltip={m.desktop_conversation_previous_option()}
@@ -164,7 +163,6 @@ export function OptionPreviewDialog({
                                 </Button>
                                 <Button
                                     size="sm"
-                                    variant="filling"
                                     iconOnly
                                     aria-label={m.desktop_conversation_next_option()}
                                     tooltip={m.desktop_conversation_next_option()}
@@ -172,8 +170,11 @@ export function OptionPreviewDialog({
                                 >
                                     <ChevronRight />
                                 </Button>
-                                <Text variant="xs" color="secondary" aria-live="polite">
-                                    {options.indexOf(option) + 1} / {options.length}
+                                <Text variant="sm" className={styles.position} color="secondary" aria-live="polite">
+                                    {m.desktop_conversation_option_number_of_total({
+                                        number: options.indexOf(option) + 1,
+                                        total: options.length,
+                                    })}
                                 </Text>
                             </div>
                         )}
