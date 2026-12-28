@@ -71,7 +71,7 @@ export const MobileShell = observer(function MobileShell() {
     const track = useRef<HTMLDivElement>(null);
     const list = useRef<HTMLElement>(null);
     const shade = useRef<HTMLButtonElement>(null);
-    const ready = root.phase === 'ready';
+    const ready = root.phase === 'ready' && !root.isWebInitialLoading;
     const view: MobileView = ready && ui.chatListOpen ? 'list' : ready && open ? 'tools' : 'chat';
 
     useShellServices();

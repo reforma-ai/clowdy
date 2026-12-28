@@ -406,6 +406,8 @@ export class RootStore {
     #remoteDevicesRevision = 0;
     /** `unreachable` when the first snapshot could not be fetched. */
     private webPhase: RootPhase = 'loading';
+    private webBootSettled = false;
+    private watchLinksActive = false;
     private webLoadErrorData: unknown = '';
     get phase(): RootPhase {
         return this.primarySession?.phase ?? this.webPhase;
@@ -1665,6 +1667,11 @@ export class RootStore {
                 connected: (daemonId = this.daemons.primaryId) =>
                     this.daemons.entryOf(daemonId)?.status === 'connected' &&
                     this.daemons.sessions.get(daemonId)?.syncStatus === 'connected',
+                loading: () =>
+                    this.cloudOnly &&
+                    (this.phase === 'loading' ||
+                        this.isWebInitialLoading ||
+                        (this.selectedProjectId ? this.isSpaceDevicesLoading(this.selectedProjectId) : false)),
                 isRemovedDevice: daemonId => this.isRemovedDevice(daemonId),
                 isLocalDaemon: daemonId => {
                     if (!this.primarySession) return false;
@@ -1805,6 +1812,17 @@ export class RootStore {
                 { fireImmediately: true, equals: (a, b) => a?.streams === b?.streams && a?.runId === b?.runId }
             )
         );
+        if (this.cloudOnly) {
+            this.#disposeCallbacks.add(
+                reaction(
+                    () => this.#isWebBootPending,
+                    pending => {
+                        if (!pending && this.phase === 'ready') this.webBootSettled = true;
+                    },
+                    { fireImmediately: true }
+                )
+            );
+        }
         // Hydrate the active Space's deferred backend task board (and active peer place's source when hosting chats) once Tasks is open or the open chat stream settles.
         this.#disposeCallbacks.add(
             reaction(
@@ -1917,6 +1935,71 @@ export class RootStore {
             if (machine.online && this.isEnrolledDaemonConnecting(enrolledDaemonId(conn.id, machine.id))) return true;
         }
         return false;
+    }
+
+    #hasUnstartedOnlineSpaceMachine(uiProjectId: ProjectId): boolean {
+        const canAutoOpen =
+            this.#hasEnrolledFactory || (typeof window !== 'undefined' && Boolean(window.desktop?.backends));
+        if (!this.watchLinksActive || this.remoteDevicesPaused || !canAutoOpen) return false;
+        const space = this.spaceForUiProject(uiProjectId);
+        const conn = space && this.#backends?.connected.find(candidate => candidate.backendId === space.backendId);
+        if (!conn || !this.#backends?.directories.get(conn.id)) return false;
+        return this.#otherMachines(conn).some(machine => {
+            if (!machine.online) return false;
+            const daemonId = enrolledDaemonId(conn.id, machine.id);
+            return !this.enrolled.has(daemonId) && !this.daemons.entryOf(daemonId);
+        });
+    }
+
+    get #isWebBootPending(): boolean {
+        if (!this.cloudOnly) return false;
+        if (this.phase === 'loading') return true;
+        if (this.phase !== 'ready') return false;
+        if (this.needsWebClientConfirmation || this.remoteDevicesPaused) return false;
+        const project = this.selectedProject;
+        if (!project) {
+            if (this.pendingRemoteSelection?.status === 'connecting') return true;
+            const conn = this.#backends?.activeRemote;
+            if (conn && isConnected(conn) && !this.#backends?.directories.get(conn.id)) return true;
+            return false;
+        }
+        const bindings = this.projectBindings(project.id);
+        if (
+            bindings.some(
+                binding =>
+                    !this.isRemovedDevice(binding.daemonId) &&
+                    binding.status === 'connected' &&
+                    binding.state?.status === 'ready'
+            )
+        ) {
+            return false;
+        }
+        if (this.isSpaceDevicesLoading(project.id) || this.#hasUnstartedOnlineSpaceMachine(project.id)) return true;
+        if (
+            bindings.some(
+                binding =>
+                    !this.isRemovedDevice(binding.daemonId) &&
+                    (binding.status === 'connecting' ||
+                        (binding.status === 'connected' && (!binding.state || binding.state.status === 'loading')))
+            )
+        ) {
+            return true;
+        }
+        if (
+            this.spaceMachineChoices(project.id).some(
+                choice =>
+                    choice.status === 'connecting' ||
+                    (choice.online && this.isEnrolledDaemonConnecting(choice.daemonId))
+            )
+        ) {
+            return true;
+        }
+        return false;
+    }
+
+    /** True on initial Web load/reload until the first device in the Space becomes ready or devices settle. */
+    get isWebInitialLoading(): boolean {
+        return this.cloudOnly && !this.webBootSettled && this.#isWebBootPending;
     }
 
     /**
@@ -3077,7 +3160,8 @@ export class RootStore {
         const ui = this.ui.forProject(uiProjectId);
         if (ui.checkout || ui.draft) return ui.checkout?.daemonId ?? ui.draftDaemonId ?? undefined;
         if (!ui.chatId && !ui.runId) return undefined;
-        return this.resolveDaemonId({ projectId: uiProjectId, chatId: ui.chatId, runId: ui.runId });
+        const resolved = this.resolveDaemonId({ projectId: uiProjectId, chatId: ui.chatId, runId: ui.runId });
+        return resolved === UNRESOLVED_DAEMON_ID ? undefined : resolved;
     }
 
     /** Finds and prepares the daemon project for a Space, keeping one machine selection rule for chats and tasks. */
@@ -3181,6 +3265,7 @@ export class RootStore {
         if (!this.primarySession) {
             runInAction(() => {
                 this.phase = 'loading';
+                this.webBootSettled = false;
                 this.projects = [];
                 this.activity.applySnapshot({ chatCompletions: true, chats: [], runs: [] }, [], 0);
                 this.loadError = '';
@@ -3192,8 +3277,8 @@ export class RootStore {
             if (this.disposed) return;
             runInAction(() => {
                 this.phase = 'ready';
+                this.#settleSelection();
             });
-            this.#settleSelection();
             return;
         }
 
@@ -3561,10 +3646,11 @@ export class RootStore {
         const backends = this.#backends;
 
         if (!backends) return () => undefined;
+        this.watchLinksActive = true;
         let sharedSignature: unknown;
         let sharedLive: unknown;
 
-        return reaction(
+        const stop = reaction(
             () => [
                 this.#folderPublishingReady,
                 this.#sessions().map(session => [
@@ -3629,6 +3715,10 @@ export class RootStore {
             },
             { fireImmediately: true, equals: sameStructure }
         );
+        return () => {
+            this.watchLinksActive = false;
+            stop();
+        };
     }
 
     /** The project that holds the task or the label a task command names, when it has a backend source. */

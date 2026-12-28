@@ -34,13 +34,14 @@ export const Shell = observer(function Shell() {
     useWindowFitsHalf();
     useShellServices();
 
-    const reserveRails = !root.cloudOnly && root.phase !== 'ready';
+    const shellReady = root.phase === 'ready' && !root.isWebInitialLoading;
+    const reserveRails = !root.cloudOnly && !shellReady;
     const showLeadingRail = panel.railShown && hasLeadingRail;
 
     return (
         <div className={styles.shell} data-side-rail-shown={panel.railShown || undefined}>
             <div className={styles.window} data-side-rail-compact={!railLabels.shown || undefined}>
-                {(!root.cloudOnly || root.phase === 'ready') && <TitleBand showMascot={mascotInTitleBand} />}
+                {(!root.cloudOnly || shellReady) && <TitleBand showMascot={mascotInTitleBand} />}
                 <div className={styles.body} data-leading-rail={showLeadingRail || undefined}>
                     {showLeadingRail && (
                         <div className={styles.leadingRail}>
@@ -51,7 +52,7 @@ export const Shell = observer(function Shell() {
                         <main
                             className={cn(
                                 styles.outlet,
-                                root.phase !== 'ready' && styles.bare,
+                                !shellReady && styles.bare,
                                 panel.open && styles.beside,
                                 panel.expanded && styles.covered
                             )}

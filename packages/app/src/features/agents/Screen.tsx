@@ -10,6 +10,7 @@ import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import { ScreenLayout, ScreenLoader } from '../../shared';
 import { ProjectSelect } from '../../shell/ProjectSelect';
 import { ProjectProvider, ProjectUiProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { type DaemonMachineChoice, type DaemonProjectBinding, UNRESOLVED_DAEMON_ID } from '../../stores/RootStore';
 import { WorkspaceBindingProvider, workspaceBinding } from '../../stores/WorkspaceBinding';
 import { connectionName, isConnected } from '../backends/backendsView';
 import { portableGitUrl } from '../backends/spaceSync';
@@ -35,10 +36,10 @@ import { ProjectSidebar } from './ProjectSidebar';
 import { RunDetail } from './RunDetail';
 import styles from './Screen.module.css';
 import { spaceSwitcher } from './spaceSwitcherPreference';
+import { isTerminalStatus } from './syncingDevices';
 import { useSpaceBindingsData } from './useSpaceBindingsData';
 
 import type { FolderId, ProjectFolder } from '@clowdy/protocol';
-import type { DaemonMachineChoice, DaemonProjectBinding } from '../../stores/RootStore';
 
 /**
  * Agents: the list of chats on the left, each with its threads below it, and beside it the selected one: a chat (a thread is one) with its
@@ -79,11 +80,12 @@ export function Screen() {
 
     const activeBinding = root.activePlaceBinding(spaceProject.id);
     const requestedDaemonId = root.requestedDaemonId(spaceProject.id);
+    const resolvedRequestedDaemonId = requestedDaemonId === UNRESOLVED_DAEMON_ID ? undefined : requestedDaemonId;
     const requestedUnavailableDaemonId = activeBinding
         ? activeBinding.status !== 'connected'
             ? activeBinding.daemonId
             : undefined
-        : requestedDaemonId;
+        : resolvedRequestedDaemonId;
     const activeProject = activeBinding?.state ?? (requestedUnavailableDaemonId ? undefined : spaceProject);
     const activeTransport =
         activeBinding?.transport ??
@@ -549,7 +551,7 @@ export function Screen() {
               ? ({
                     daemonId: requestedUnavailableDaemonId,
                     isLocal: false,
-                    status: unavailableEntry?.status ?? 'offline',
+                    status: unavailableEntry?.status ?? (devicesLoading ? 'connecting' : 'offline'),
                     error: unavailableEntry?.error,
                 } as const)
               : undefined;
@@ -575,7 +577,8 @@ export function Screen() {
         unavailableBinding &&
             (unavailableBinding.status === 'connecting' ||
                 ensuringMachine === unavailableBinding.daemonId ||
-                root.isEnrolledDaemonConnecting(unavailableBinding.daemonId))
+                root.isEnrolledDaemonConnecting(unavailableBinding.daemonId) ||
+                (devicesLoading && !isTerminalStatus(unavailableEntry?.status)))
     );
     const requestedChatOrRun = !ui.draft && (ui.chatId !== null || ui.runId !== null);
     const foundRequested =
