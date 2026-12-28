@@ -39,7 +39,7 @@ body:has([data-side-rail-shown]) {
     --clowdy-toast-max-width: max(0px, calc(100vw - var(--clowdy-toast-right) - var(--spacing-12)));
 }
 
-/* On a phone a toast is a pill in the middle of the top, as wide as its text, under the bar of the view: the bar's buttons and the message box stay free. The newest is the highest. */
+/* On a phone a toast is a round plate in the middle of the top, as wide as its text, under the bar of the view: the bar's buttons and the message box stay free. The newest is the highest. */
 body:has([data-mobile-shell]) [data-toast-region] {
     top: calc(env(safe-area-inset-top) + var(--spacing-48));
     bottom: auto;
@@ -51,11 +51,20 @@ body:has([data-mobile-shell]) [data-toast-region] {
 }
 
 body:has([data-mobile-shell]) [data-toast] {
-    border-radius: var(--spacing-24);
+    border-radius: var(--spacing-20);
     corner-shape: round;
-    padding: var(--spacing-xs) var(--spacing-md);
+    padding: var(--spacing-xs) var(--spacing-sm);
     pointer-events: auto;
     animation-name: toast-drop;
+}
+
+/* A straight line has nothing to run along in a round corner: an icon in its color says what the toast is about. */
+body:has([data-mobile-shell]) [data-toast-line] {
+    display: none;
+}
+
+body:has([data-mobile-shell]) [data-toast-icon] {
+    display: flex;
 }
 
 /* A bar of progress needs a length; words take their own. */

@@ -141,10 +141,18 @@
         align-self: stretch;
         border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
         corner-shape: superellipse(var(--squircle-value));
+        background: var(--toast-type-color);
     }
 
     .toast[data-type='default'] .line {
         display: none;
+    }
+
+    /* The line says the same; a host that has no place for the line shows this. */
+    .typeIcon {
+        display: none;
+        flex-shrink: 0;
+        color: var(--toast-type-color);
     }
 
     .toast[data-focus-visible] {
@@ -215,26 +223,26 @@
     }
 
     /* ============================================
-   TYPE VARIANTS (line color only)
+   TYPE VARIANTS (the color of the line and the icon)
    ============================================ */
 
-    .toast[data-type='info'] .line {
-        background: var(--color-primary);
+    .toast[data-type='info'] {
+        --toast-type-color: var(--color-primary);
     }
 
-    .toast[data-type='accent'] .line {
-        background: var(--color-accent);
+    .toast[data-type='accent'] {
+        --toast-type-color: var(--color-accent);
     }
 
-    .toast[data-type='warning'] .line {
-        background: var(--color-warning);
+    .toast[data-type='warning'] {
+        --toast-type-color: var(--color-warning);
     }
 
-    .toast[data-type='success'] .line {
-        background: var(--color-success);
+    .toast[data-type='success'] {
+        --toast-type-color: var(--color-success);
     }
 
-    .toast[data-type='error'] .line {
-        background: var(--color-danger);
+    .toast[data-type='error'] {
+        --toast-type-color: var(--color-danger);
     }
 }
