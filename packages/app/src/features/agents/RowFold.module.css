@@ -54,6 +54,11 @@
         color: var(--color-secondary-muted-text);
     }
 
+    /* It has the height of the row already, and more would take the presses of the row above. */
+    .fold > button::before {
+        content: none;
+    }
+
     .fold svg {
         position: absolute;
         top: 50%;

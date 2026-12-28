@@ -390,6 +390,10 @@
         color: var(--color-secondary-muted-text);
     }
 
+    .groupToggle::before {
+        content: none;
+    }
+
     .groupToggle svg {
         position: absolute;
         top: 50%;

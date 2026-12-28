@@ -130,12 +130,12 @@
         );
     }
 
-    /* A finger needs more room than the smallest buttons draw: they take presses from above and below too. */
+    /* A finger needs more room than the smallest buttons draw, up to the height of a list row and no further: the next row has presses of its own. */
     @media (pointer: coarse) {
         .button[data-icon-only]:is([data-size='xs'], [data-size='sm'])::before {
             content: '';
             position: absolute;
-            inset: calc(-1 * var(--spacing-8)) calc(-1 * var(--spacing-2));
+            inset: calc(-1 * var(--spacing-4)) calc(-1 * var(--spacing-2));
         }
     }
 
