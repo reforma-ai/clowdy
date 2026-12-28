@@ -63,6 +63,14 @@
     min-height: var(--spacing-24);
 }
 
+.reasoningTitle {
+    display: flex;
+    align-items: baseline;
+    gap: var(--spacing-md);
+    min-width: 0;
+    white-space: nowrap;
+}
+
 .fastButton {
     flex: none;
     margin-inline-start: auto;
@@ -75,11 +83,6 @@
 
 .reasoning[data-disabled] {
     opacity: 0.4;
-}
-
-.effortText {
-    @ruleset typography-text-sm;
-    color: var(--color-secondary-muted-text);
 }
 
 /* ---------------------------------- The list ---------------------------------- */
