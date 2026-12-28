@@ -1323,6 +1323,22 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         expect((await shell('clowdy task archive REP-1 --no-cancel')).code).toBe(1);
     });
 
+    test('adds and removes chat outputs by a path relative to the shell', async () => {
+        const { json, shell } = await setup();
+        const outputs = async () =>
+            (await json('clowdy chat output-list')).outputs.map(({ output }: { output: string }) => output);
+
+        expect((await shell('mkdir -p apps/web && cd apps/web && clowdy chat output-add docs/plan.md')).code).toBe(0);
+        expect((await shell("clowdy chat output-add '[Report](https://example.com/a)'")).code).toBe(0);
+        expect((await shell('clowdy chat output-add /etc/hosts')).code).toBe(1);
+        expect(await outputs()).toEqual(['apps/web/docs/plan.md', '[Report](https://example.com/a)']);
+
+        expect((await shell('cd apps && clowdy chat output-remove web/docs/plan.md')).code).toBe(0);
+        const [{ id }] = (await json('clowdy chat output-list')).outputs;
+        expect((await shell(`clowdy chat output-remove ${id}`)).code).toBe(0);
+        expect(await outputs()).toEqual([]);
+    });
+
     test('attaches files by a path relative to the shell, lists them in task get and detaches one by name', async () => {
         const { json, shell } = await setup();
 
@@ -1529,6 +1545,9 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             'board_post',
             'chat_field',
             'chat_find',
+            'chat_output_add',
+            'chat_output_list',
+            'chat_output_remove',
             'chat_pr_link',
             'chat_pr_unlink',
             'chat_read',

@@ -29,7 +29,7 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
     'daemon/transport.ts': [2, 'Declares the fields.'],
     'daemon/usePlaceTransport.ts': [1, 'Outside a place, the default device.'],
     'features/agents/AgentList.tsx': [
-        8,
+        4,
         'This computer keeps its unlabelled sidebar group and stays visible while other devices are paused.',
     ],
     'features/agents/ChatFolder.tsx': [1, 'Worktree names on another device are kept by its Space in the account.'],
@@ -51,6 +51,7 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
     ],
     'features/agents/draftDeviceTarget.ts': [1, 'A missing folder is placed by the person on this computer.'],
     'features/agents/hiddenFoldersView.ts': [7, 'This computer comes first and has no header.'],
+    'features/agents/syncingDevices.ts': [5, 'This computer comes first, and the title band names only the others.'],
     'features/agents/worktreeCards.ts': [
         3,
         'Carries the answer to the card header, and keys worktree names by the machine in the ID of a device.',
@@ -94,6 +95,10 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
     'features/tasks/commands.ts': [1, 'A Space on another device may have to be opened there first.'],
     'root.ts': [2, "Opens the connection to this computer's daemon and to the others."],
     'shared/homeFolder.ts': [1, 'The home folder known before the first answer is the one of this computer.'],
+    'shell/DeviceStatusPill.tsx': [
+        2,
+        'Names the other devices that are connecting; this computer out of reach has a message of its own.',
+    ],
     'stores/ActivityStore.ts': [18, 'Whose notifications and read marks a call without a device means.'],
     'stores/RootStore.ts': [
         96,

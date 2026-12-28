@@ -729,7 +729,7 @@ describe('the sync button in the sidebar', () => {
         }
     );
 
-    it('shows Resolve conflicts first on Sync without a yellow warning or tooltip when merging has conflicts', async () => {
+    it('shows Resolve conflicts first on Sync with danger tone and attention icon when merging has conflicts', async () => {
         await start({ gitWrites: { remote: 'level' } });
         act(() =>
             runInAction(() => {
@@ -739,8 +739,10 @@ describe('the sync button in the sidebar', () => {
         );
 
         expect(syncKind()).toBe('blocked');
+        expect(syncButton().closest('[data-sync]')?.getAttribute('data-sync-tone')).toBe('danger');
         expect(syncButton().disabled).toBe(true);
         expect(syncCopy()).toBe('SyncResolve conflicts first');
+        expect(syncButton().querySelector('svg')).not.toBeNull();
         expect(syncDetail()).toBe('Resolve conflicts first');
         expect(sidebar().textContent).not.toContain('Merge has conflicts');
         await act(async () => {

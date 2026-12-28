@@ -49,6 +49,8 @@ function memoryStorage() {
 
 describe('cloudOnly workspace UI', () => {
     let container: HTMLDivElement;
+    /** What the title band's pill says, or `undefined` while it is absent. */
+    const devicePill = () => container.querySelector('[data-device-pill]')?.textContent;
     let reactRoot: Root;
     let root: RootStore;
     let backends: Backends;
@@ -745,13 +747,11 @@ describe('cloudOnly workspace UI', () => {
             await root.selectedProject?.load();
         });
 
-        // Phase 2: Space is already known, so Shell renders the sidebar immediately with Syncing with devices
+        // Phase 2: Space is already known, so Shell renders the sidebar immediately with the pill in the title band
         // while waiting for the machine directory instead of blocking the whole screen.
         expect(root.phase).toBe('ready');
-        expect(container.querySelector('[data-syncing-devices]')?.textContent).toContain(
-            m.desktop_syncing_with_devices()
-        );
-        expect(container.textContent).not.toContain(m.desktop_connecting_to_devices());
+        expect(devicePill()).toBe(m.desktop_connecting_to_devices());
+        expect(container.querySelector('[data-project-sidebar]')).not.toBeNull();
         expect(container.textContent).not.toContain(m.desktop_first_device_title());
 
         await act(async () => {
@@ -759,8 +759,8 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        // Phase 3: Machine directory arrived, project snapshot loading -> sidebar shows Studio Mac inside the unified
-        // Syncing with devices checklist (no empty device section header yet) while the editor is already usable.
+        // Phase 3: Machine directory arrived, project snapshot loading -> the pill names Studio Mac
+        // (no empty device section header yet) while the editor is already usable.
         expect(snapshotSpy).toHaveBeenCalled();
         expect({
             selectedId: root.selectedProjectId,
@@ -785,9 +785,7 @@ describe('cloudOnly workspace UI', () => {
         });
         expect(root.hasActivePlace).toBe(false);
         expect(container.querySelector('[data-device-section="enrolled:cloud:mach_1"]')).toBeNull();
-        const syncRow = container.querySelector('[data-sync-device="enrolled:cloud:mach_1"]');
-        expect(syncRow?.getAttribute('data-sync-state')).toBe('loading');
-        expect(syncRow?.textContent).toContain('Studio Mac');
+        expect(devicePill()).toBe(m.desktop_syncing_name({ name: 'Studio Mac' }));
         expect(
             container.querySelector(`[contenteditable="true"][aria-label="${m.desktop_conversation_message()}"]`)
         ).not.toBeNull();
@@ -800,10 +798,10 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        // Phase 4: Snapshot ready -> Syncing with devices clears, chats appear under Studio Mac, and DraftChat did not hijack.
+        // Phase 4: Snapshot ready -> the pill clears, chats appear under Studio Mac, and DraftChat did not hijack.
         expect(root.hasActivePlace).toBe(true);
         expect(root.selectedProjectUi?.draft).toBe(false);
-        expect(container.querySelector('[data-syncing-devices]')).toBeNull();
+        expect(devicePill()).toBeUndefined();
         expect(container.querySelector('[data-device-section="enrolled:cloud:mach_1"]')?.textContent).toContain(
             remoteProjectSnap.chats[0]!.title
         );
@@ -1699,12 +1697,10 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        // Once mach_mac's root snapshot resolves and its project snapshot loads, sidebar shows it inside
-        // Syncing with devices (never full-screen Loading chats from … or false No chats).
+        // Once mach_mac's root snapshot resolves and its project snapshot loads, the pill names it
+        // (never full-screen Loading chats from … or false No chats).
         expect(container.querySelector('[data-device-section="enrolled:cloud:mach_mac"]')).toBeNull();
-        expect(
-            container.querySelector('[data-sync-device="enrolled:cloud:mach_mac"]')?.getAttribute('data-sync-state')
-        ).toBe('loading');
+        expect(devicePill()).toBe(m.desktop_syncing_name({ name: 'kachurun-macbook-pro' }));
         expect(container.textContent).not.toContain(
             m.desktop_loading_chats_from_device({ machine: 'kachurun-macbook-pro' })
         );
@@ -1716,7 +1712,7 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        expect(container.querySelector('[data-syncing-devices]')).toBeNull();
+        expect(devicePill()).toBeUndefined();
         expect(container.textContent).toContain(macProjectSnap.chats[0]!.title);
         expect(ensureCalls).toEqual([]);
         expect(root.daemons.entryOf('enrolled:cloud:mach_docker')?.status).not.toBe('offline');
@@ -1839,13 +1835,7 @@ describe('cloudOnly workspace UI', () => {
 
         // mach_docker finished with no link, while mach_mac is still loading its root snapshot.
         expect(root.isSpaceDevicesLoading(root.selectedProjectId!)).toBe(true);
-        expect(container.querySelector('[data-syncing-devices]')).not.toBeNull();
-        expect(
-            container.querySelector('[data-sync-device="enrolled:cloud:mach_mac"]')?.getAttribute('data-sync-state')
-        ).toBe('loading');
-        expect(
-            container.querySelector('[data-sync-device="enrolled:cloud:mach_docker"]')?.getAttribute('data-sync-state')
-        ).toBe('done');
+        expect(devicePill()).toBe(m.desktop_syncing_name({ name: 'kachurun-macbook-pro' }));
         expect(ensureCalls).toEqual([]);
 
         await act(async () => {
@@ -2076,23 +2066,8 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        // Both devices show inside the single Syncing with devices block in stable order while the editor is usable.
-        const initialSyncDevices = [...container.querySelectorAll<HTMLElement>('[data-sync-device]')].map(el => [
-            el.dataset.syncDevice,
-            el.dataset.syncState,
-        ]);
-        expect(initialSyncDevices).toEqual([
-            ['enrolled:cloud:mach_fast', 'loading'],
-            ['enrolled:cloud:mach_slow', 'loading'],
-        ]);
-        const syncCard = container.querySelector('[data-syncing-devices]');
-        const chatGrid = container.querySelector(`[aria-label="${m.desktop_conversation_agents()}"]`);
-        expect(syncCard).not.toBeNull();
-        expect(chatGrid).not.toBeNull();
-        expect(chatGrid!.compareDocumentPosition(syncCard!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-        expect(syncCard!.querySelectorAll('[role="status"]')).toHaveLength(2);
-        expect(syncCard!.querySelectorAll('[data-sync-device] [role="status"]')).toHaveLength(2);
-        expect(syncCard!.querySelector('[data-sync-device] [role="status"]')?.getAttribute('data-size')).toBe('unset');
+        // The pill in the title band names the first device in the stable order while the editor is usable.
+        expect(devicePill()).toBe(m.desktop_syncing_name({ name: 'Fast Mac' }));
         expect(container.querySelector('[data-device-section="enrolled:cloud:mach_fast"]')).toBeNull();
         expect(container.querySelector('[data-device-section="enrolled:cloud:mach_slow"]')).toBeNull();
         expect(
@@ -2100,18 +2075,13 @@ describe('cloudOnly workspace UI', () => {
         ).not.toBeNull();
         expect(container.textContent).not.toContain(m.desktop_conversation_no_chats());
 
-        // Fast Mac finishes -> its chats appear immediately while Syncing with devices marks Fast Mac done and keeps Slow Linux loading.
+        // Fast Mac finishes -> its chats appear immediately while the pill moves on to Slow Linux.
         await act(async () => {
             releaseFastProject();
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        expect(
-            container.querySelector('[data-sync-device="enrolled:cloud:mach_fast"]')?.getAttribute('data-sync-state')
-        ).toBe('done');
-        expect(
-            container.querySelector('[data-sync-device="enrolled:cloud:mach_slow"]')?.getAttribute('data-sync-state')
-        ).toBe('loading');
+        expect(devicePill()).toBe(m.desktop_syncing_name({ name: 'Slow Linux' }));
         expect(container.querySelector('[data-device-section="enrolled:cloud:mach_fast"]')?.textContent).toContain(
             'Fast Mac thread'
         );
@@ -2124,7 +2094,7 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        expect(container.querySelector('[data-syncing-devices]')).toBeNull();
+        expect(devicePill()).toBeUndefined();
         expect(
             container.querySelector('[data-device-section="enrolled:cloud:mach_slow"] [data-chat-move-place]')
         ).not.toBeNull();
@@ -2303,9 +2273,7 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        expect(
-            container.querySelector('[data-sync-device="enrolled:cloud:mach_1"]')?.getAttribute('data-sync-state')
-        ).toBe('loading');
+        expect(devicePill()).toBe(m.desktop_syncing_name({ name: 'Studio Mac' }));
         expect(container.querySelector('section')?.textContent).toContain(m.desktop_loading_chat());
         expect(container.querySelector('section')?.textContent).not.toContain(
             m.desktop_loading_chats_from_device({ machine: 'Studio Mac' })
@@ -2316,11 +2284,11 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        expect(container.querySelector('[data-syncing-devices]')).toBeNull();
+        expect(devicePill()).toBeUndefined();
         expect(container.textContent).toContain(remoteProjectSnap.chats[0]!.title);
     });
 
-    it('keeps device order stable across Syncing with devices and loaded sections when slower device finishes first', async () => {
+    it('keeps device order stable across the title band pill and loaded sections when slower device finishes first', async () => {
         act(() => reactRoot.unmount());
         container.remove();
         root.dispose();
@@ -2449,27 +2417,19 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        // Second device finishes first -> sync list keeps Alpha before Beta.
+        // Second device finishes first -> the pill stays on Alpha.
         await act(async () => {
             releaseSecondProject();
             await new Promise(resolve => setTimeout(resolve, 25));
         });
-        expect(
-            [...container.querySelectorAll<HTMLElement>('[data-sync-device]')].map(el => [
-                el.dataset.syncDevice,
-                el.dataset.syncState,
-            ])
-        ).toEqual([
-            ['enrolled:cloud:mach_alpha', 'loading'],
-            ['enrolled:cloud:mach_beta', 'done'],
-        ]);
+        expect(devicePill()).toBe(m.desktop_syncing_name({ name: 'Alpha Mac' }));
 
         // First device finishes second -> loaded sections also stay Alpha before Beta.
         await act(async () => {
             releaseFirstProject();
             await new Promise(resolve => setTimeout(resolve, 25));
         });
-        expect(container.querySelector('[data-syncing-devices]')).toBeNull();
+        expect(devicePill()).toBeUndefined();
         expect(
             [...container.querySelectorAll<HTMLElement>('[data-device-section]')].map(el => el.dataset.deviceSection)
         ).toEqual(['enrolled:cloud:mach_alpha', 'enrolled:cloud:mach_beta']);
@@ -2600,9 +2560,7 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        expect(
-            [...container.querySelectorAll<HTMLElement>('[data-sync-device]')].map(el => el.dataset.syncDevice)
-        ).toEqual(['enrolled:cloud:mach_mac', 'enrolled:cloud:mach_docker']);
+        expect(devicePill()).toBe(m.desktop_syncing_name({ name: 'Macbook Pro' }));
 
         await act(async () => {
             releaseFirst();

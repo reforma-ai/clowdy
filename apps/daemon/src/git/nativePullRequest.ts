@@ -1121,29 +1121,4 @@ export class PullRequests {
         const viewerLogin = asString(asObject(data?.viewer)?.login);
         return parseGitHubPullRequestTriageNode(prNode, viewerLogin);
     }
-
-    /** Merges a clean open PR/MR without bypassing repository protection rules. */
-    async mergePullRequest(place: Place | undefined, link: ChatPullRequestLink): Promise<void> {
-        const repo = await this.#resolveTriage(place, link);
-        if (!repo) throw unavailable("Couldn't identify the PR repository");
-
-        const gitlab = this.#gitlabOf(repo);
-        if (gitlab) {
-            await gitlab.merge(repo, link.number);
-            return;
-        }
-
-        const access = await this.#accessTo(repo.host);
-        if (access.kind !== 'ready') throw unavailable('GitHub CLI is not ready');
-
-        const run = await this.#run(access.gh, ['pr', 'merge', link.url, '--merge'], READ_TIMEOUT_MS, READ_MAX_CHARS);
-        const answered = unanswered(run, 'GitHub');
-        if (answered) throw answered;
-
-        if (run.code !== 0) {
-            const failure = failureOf(run, "Couldn't merge the PR");
-            if (!failure.signedIn) this.forgetLogin(repo.host);
-            throw unavailable(failure.signedIn ? failure.message : 'GitHub CLI is not signed in');
-        }
-    }
 }

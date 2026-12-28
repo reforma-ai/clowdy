@@ -48,6 +48,7 @@ describe('info panel preferences', () => {
             'changes',
             'commands',
             'workProgress',
+            'outputs',
             'changedFiles',
             'lastRun',
         ]);

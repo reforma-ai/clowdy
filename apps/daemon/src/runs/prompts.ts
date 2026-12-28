@@ -293,7 +293,7 @@ function deliveryPolicyLines(policy: AutopilotPolicy, autoSync: boolean): string
                     ? 'If that target branch is protected on the remote (or is the repository’s protected base branch), do not merge into it locally — keep the commit on your branch and note that the target branch is protected.'
                     : policy.level === 'safe'
                       ? 'If that target branch is protected on the remote (or is the repository’s protected base branch), do not merge into it locally — instead push your branch and open a pull request targeting it (do not merge the PR yourself), and link it with `chat_pr_link`.'
-                      : 'If that target branch is protected on the remote (or is the repository’s protected base branch), do not merge into it locally — instead push your branch, open a pull request targeting it, and link it with `chat_pr_link` (auto-merge when ready if repository rules allow).';
+                      : 'If that target branch is protected on the remote (or is the repository’s protected base branch), do not merge into it locally — instead push your branch, open a pull request targeting it, and link it with `chat_pr_link` (when it is ready and repository rules allow, merge it yourself and watch what the merge starts to the end).';
             return [
                 `Delivery policy — Merge into target branch: ${checkPhrase}, deliver to the main checkout’s active working branch. ${protectedFallback} Otherwise, merge your worktree branch into it locally (never alter uncommitted changes there, and stop if conflicts or dirty files prevent a clean merge) and do not open a pull request unless asked.`,
             ];
@@ -318,6 +318,11 @@ function deliveryPolicyLines(policy: AutopilotPolicy, autoSync: boolean): string
             } else {
                 lines.push(
                     `PR triage disabled; merge when ready is ${triage.mergeWhenReady ? 'enabled' : 'disabled — do not merge pull requests on your own unless the user explicitly asks'}.`
+                );
+            }
+            if (triage.mergeWhenReady) {
+                lines.push(
+                    'Merge when ready: Clowdy never merges the PR itself. It messages you when a linked PR looks ready; then merge it yourself and watch what the merge starts (CI, deployments, releases, follow-up release PRs) to the end (orchestrate/references/git.md, Merging a pull request).'
                 );
             }
             return lines;
@@ -378,6 +383,38 @@ function autopilotPolicyLines(
     }
 
     return lines;
+}
+
+/** What the policy lines of the system prompt depend on that the person can change for a chat, to tell whether the agent still knows the current ones. */
+export function autopilotPolicyKey(mode: ChatMode, policy: AutopilotPolicy, autoSync: boolean): string {
+    const { level, grill, tests, review, delivery } = clampAutopilotPolicyForLevel(
+        mode === 'default' ? { ...policy, level: 'off' } : policy
+    );
+    return JSON.stringify({
+        level,
+        grill,
+        tests: tests !== false,
+        review: [review.code, review.visual],
+        delivery: delivery.mode,
+        ...(delivery.mode === 'pr' && { triage: resolveAutopilotTriage(delivery.triage) }),
+        autoSync,
+    });
+}
+
+/** Tells the agent the policy lines again: a session that goes on keeps the system prompt it started with, so a changed mode never reached it. */
+export function autopilotPolicyChanged(
+    mode: ChatMode,
+    policy: AutopilotPolicy,
+    autoSync: boolean,
+    nativeSubagents: boolean
+): string {
+    return clowdyTagged(
+        'instruction',
+        [
+            'These are the current settings of this chat, which the user may have changed since your last turn. They replace the Autopilot, testing, review and delivery lines of your system prompt:',
+            ...autopilotPolicyLines(policy, mode, autoSync, nativeSubagents),
+        ].join('\n')
+    );
 }
 
 /**

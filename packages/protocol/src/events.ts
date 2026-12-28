@@ -64,6 +64,8 @@ export type EventData =
     | { type: 'chat.deleted'; chatId: string; runIds: string[] }
     /** Pull requests linked to `chatId` (or discovered from its descendant threads) changed. */
     | { type: 'chat.pullRequests.changed'; chatId: ChatId }
+    /** The outputs of the top-level chat `chatId` (`ChatOutput`), its own or a thread's, changed. */
+    | { type: 'chat.outputs.changed'; chatId: ChatId }
     /**
      * A task was made or changed. One carrying `archivedAt` is in the archive and a client takes it off the board (a task archived with what is inside it
      * gets one event each); the event of a task that came back has no `archivedAt`.

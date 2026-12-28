@@ -6,7 +6,7 @@ import { getDelegationSnapshot, setDelegationSnapshot } from '../db/appSettings'
 import { upsertChat } from '../db/chats';
 import { itemRef, latestForkItemId, listItemsWithRefs } from '../db/items';
 import { effectiveAutopilotProfiles } from '../db/projects';
-import { countRunsWithRole, getRunWork, setRunWork, upsertRun } from '../db/runs';
+import { countRunsWithRole, getRunWork, setRunWork, toldPolicyAfterCut, upsertRun } from '../db/runs';
 import { choiceOf, DEFAULT_CHAT_TITLE, requireChat } from '../domain/chats';
 import { copyItems, streamItem } from '../domain/items';
 import { assertChatAvailable, beginChatChange } from '../domain/workspaces';
@@ -183,7 +183,8 @@ export async function prepareFork(services: ForkDeps, chatId: string, itemId?: s
         const snapshot = thread ? thread.snapshot : getDelegationSnapshot(store.db, source.id);
         if (snapshot) setDelegationSnapshot(store.db, chatId, snapshot);
         upsertRun(store.db, run);
-        setRunWork(store.db, runId, { cwd: getRunWork(store.db, plan.run.id).cwd });
+        const { cwd, toldPolicy } = getRunWork(store.db, plan.run.id);
+        setRunWork(store.db, runId, { cwd, toldPolicy: toldPolicyAfterCut(toldPolicy) });
         store.emit(run.projectId, { type: 'run.upserted', run });
 
         const annotationIds = stored.flatMap(({ item }) =>

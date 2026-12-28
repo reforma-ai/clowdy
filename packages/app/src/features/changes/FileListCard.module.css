@@ -1,6 +1,6 @@
 @reference '@clowdy/styles/rulesets';
 
-/* The files of a discard confirmation: a filled card in the dialog's text column, one row per file, scrolled when it is taller than the dialog allows. */
+/* The files of a dialog: a filled card in its text column, one row per file, scrolled when it is taller than the dialog allows. */
 .files {
     /* Ten names and the count of the rest fit; a short window scrolls them. */
     max-height: min(20rem, 50vh);

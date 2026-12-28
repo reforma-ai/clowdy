@@ -1,8 +1,15 @@
 import * as m from '@clowdy/i18n/messages';
+import { ARCHIVE_RETENTION_DAYS } from '@clowdy/protocol';
 
 import { groupHelpEntries } from '../../hotkeys/helpEntries';
 import { shortcutEntries } from '../../shell/keymap';
+import { CHAT_LIST_OPTIONS } from '../agents/chatListPreferences';
+import { SOUND_OPTIONS } from '../notifications/notificationPreferences';
 import { thisComputerInSentence } from '../remote/remoteView';
+import { SIDE_PANEL_TAB_LABELS } from '../sidePanel/commands';
+import { colors, shapes } from '../sidePanel/mascotAppearance';
+import { PANEL_MEMORY_OPTIONS } from '../sidePanel/panelMemoryPreference';
+import { isUsableProvider } from './providers/providerView';
 
 import type { SettingsSearchResult, SettingsStackItem } from '@clowdy/components/SettingsLayout';
 import type { AgentInfo } from '@clowdy/protocol';
@@ -32,6 +39,7 @@ export interface SettingsSearchEntry {
     pageId: SettingsPage;
     label: () => string;
     description?: () => string;
+    options?: () => readonly string[];
     targetId?: string;
     stack?: () => readonly SettingsStackItem[];
     keywords?: string;
@@ -46,6 +54,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'appearance.language',
         label: m.desktop_language,
         description: m.desktop_language_description,
+        options: () => [m.desktop_language_system(), 'English', 'Español', 'Русский'],
         keywords: 'locale english spanish russian',
     },
     {
@@ -54,6 +63,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'appearance.color-theme',
         label: m.desktop_color_theme,
         description: m.desktop_preferred_theme,
+        options: () => [m.desktop_light(), m.desktop_dark(), m.desktop_system()],
         keywords: 'dark light system mode theme',
     },
     {
@@ -62,6 +72,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'appearance.space-switcher',
         label: m.desktop_settings_copy_space_switcher,
         description: m.desktop_switch_spaces,
+        options: () => [m.desktop_top_tabs(), m.desktop_side_rail(), m.desktop_paginator()],
         keywords: 'tabs rail paginator',
     },
     {
@@ -70,6 +81,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'appearance.side-rails',
         label: m.desktop_side_rails,
         description: m.desktop_settings_copy_choose_how_icons_and_labels_appear_in_the_side_rails,
+        options: () => [m.desktop_settings_rail_normal(), m.desktop_settings_rail_compact()],
         keywords: 'compact labels icons',
     },
     {
@@ -80,11 +92,51 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         keywords: 'shape color corner',
     },
     {
+        id: 'appearance.mascot-shape',
+        pageId: 'appearance',
+        targetId: 'appearance.mascot-shape',
+        label: m.desktop_settings_copy_shape,
+        options: () => Object.keys(shapes),
+        keywords: 'mascot corner',
+    },
+    {
+        id: 'appearance.mascot-color',
+        pageId: 'appearance',
+        targetId: 'appearance.mascot-color',
+        label: m.desktop_settings_copy_color,
+        options: () => Object.keys(colors),
+        keywords: 'mascot swatch corner',
+    },
+    {
         id: 'appearance.side-panel',
         pageId: 'appearance',
         targetId: 'appearance.side-panel',
         label: m.desktop_settings_copy_side_panel,
-        keywords: 'right panel tab order info files changes terminal',
+        options: () => Object.values(SIDE_PANEL_TAB_LABELS),
+        keywords: 'right panel tab order',
+    },
+    {
+        id: 'appearance.remember-panel-tab',
+        pageId: 'appearance',
+        targetId: 'appearance.remember-panel-tab',
+        label: m.desktop_settings_copy_remember_right_panel_tab,
+        description: m.desktop_settings_copy_choose_where_clowdy_remembers_which_right_panel_tab_is_open,
+        options: () => PANEL_MEMORY_OPTIONS.map(option => option.label),
+    },
+    {
+        id: 'appearance.always-show-chat-info',
+        pageId: 'appearance',
+        targetId: 'appearance.always-show-chat-info',
+        label: m.desktop_settings_copy_always_show_chat_info,
+        description: m.desktop_settings_copy_show_chat_info_when_no_other_side_panel_is_open,
+    },
+    {
+        id: 'appearance.close-panel-with-last-tab',
+        pageId: 'appearance',
+        targetId: 'appearance.close-panel-with-last-tab',
+        label: m.desktop_settings_copy_close_panel_with_last_tab,
+        description:
+            m.desktop_settings_copy_close_the_side_panel_when_you_close_its_last_file_terminal_browser_tab_or_ask_chat,
     },
 
     // Chat
@@ -93,6 +145,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         pageId: 'chat',
         targetId: 'chat.busy-enter',
         label: m.desktop_settings_copy_send_a_message_while_the_agent_is_working,
+        options: () => [m.desktop_settings_copy_steer(), m.desktop_settings_copy_queue()],
         keywords: 'steer queue enter',
     },
     {
@@ -128,6 +181,14 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         pageId: 'chat',
         targetId: 'chat.above-composer',
         label: m.desktop_settings_copy_above_the_composer,
+        options: () => [
+            m.desktop_settings_chat_show_running(),
+            m.desktop_settings_chat_show_tasks(),
+            m.desktop_settings_chat_show_work_progress(),
+            m.desktop_settings_copy_when_info_is_closed(),
+            m.desktop_settings_copy_always(),
+            m.desktop_settings_copy_hide(),
+        ],
         keywords: 'running agents changes tasks banner',
     },
     {
@@ -136,7 +197,26 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'chat.info-panel',
         label: m.desktop_settings_info_panel,
         description: m.desktop_settings_info_panel_hint,
+        options: () => [
+            m.desktop_settings_copy_always_show_chat_info(),
+            m.desktop_conversation_context_usage(),
+            m.desktop_workspace_source_control(),
+            m.desktop_conversation_work_progress(),
+            m.desktop_conversation_tasks(),
+            m.desktop_workspace_outputs(),
+            m.desktop_conversation_agents(),
+            m.desktop_run_last(),
+            m.desktop_conversation_changed_files(),
+            m.desktop_conversation_commands_and_links(),
+        ],
         keywords: 'info panel sections order visibility context always show chat info',
+    },
+    {
+        id: 'chat.context-usage',
+        pageId: 'chat',
+        targetId: 'chat.context-usage',
+        label: m.desktop_conversation_context_usage,
+        description: m.desktop_settings_info_panel_context_description,
     },
     {
         id: 'chat.new-chats',
@@ -152,7 +232,23 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         label: m.desktop_settings_extra_agent,
         description:
             m.desktop_settings_extra_the_agent_a_new_chat_starts_with_last_used_keeps_the_one_you_picked_in_your_previous_chat,
+        options: () => [m.desktop_last_used()],
         keywords: 'default provider model autopilot',
+    },
+    {
+        id: 'chat.default-mode',
+        pageId: 'chat',
+        targetId: 'chat.default-mode',
+        label: m.desktop_conversation_autopilot,
+        description:
+            m.desktop_settings_extra_whether_a_new_chat_decides_on_its_own_last_used_keeps_the_choice_of_your_previous_chat,
+        options: () => [
+            m.desktop_last_used(),
+            m.desktop_autopilot_manual(),
+            m.desktop_autopilot_safe(),
+            m.desktop_autopilot_full(),
+        ],
+        keywords: 'default mode preset',
     },
     {
         id: 'chat.title-provider',
@@ -161,18 +257,33 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         label: m.desktop_settings_copy_title_provider,
         description:
             m.desktop_settings_extra_the_first_message_of_a_chat_that_its_agent_does_not_name_itself_is_sent_to_this_provider_to_write_a_short_title,
+        options: () => [m.desktop_settings_chat_first_words()],
     },
     {
         id: 'chat.agents-list',
         pageId: 'chat',
         targetId: 'chat.agents-list',
         label: m.desktop_settings_copy_agents_list,
+        options: () => CHAT_LIST_OPTIONS.map(option => option.title),
     },
+    ...CHAT_LIST_OPTIONS.map(
+        (option): SettingsSearchEntry => ({
+            id: `chat.agents-list.${option.id}`,
+            pageId: 'chat',
+            targetId: `chat.agents-list.${option.id}`,
+            label: () => option.title,
+            description: () => option.description,
+        })
+    ),
     {
         id: 'chat.archive-retention',
         pageId: 'chat',
         targetId: 'chat.archive-retention',
         label: m.desktop_settings_extra_delete_archived_chats,
+        options: () => [
+            m.desktop_settings_copy_never(),
+            ...ARCHIVE_RETENTION_DAYS.map(days => m.desktop_settings_archive_retention_days({ days })),
+        ],
         keywords: 'archive retention cleanup',
     },
 
@@ -200,6 +311,15 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'notifications.show-activity',
         label: m.desktop_settings_extra_show_activity,
         description: m.desktop_settings_extra_show_running_agents_and_unread_chats,
+        options: () => [
+            m.desktop_settings_activity_automatic(),
+            m.desktop_settings_copy_hidden(),
+            m.desktop_settings_copy_in_the_app_header(),
+            m.desktop_settings_copy_in_menu_bar(),
+            m.desktop_settings_copy_in_system_tray(),
+            m.desktop_settings_copy_next_to_the_notch(),
+            m.desktop_settings_copy_dynamic_island(),
+        ],
         keywords: 'notch dynamic island indicator',
     },
     {
@@ -216,6 +336,12 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'notifications.notify-about',
         label: m.desktop_settings_extra_notify_me_about,
         description: m.desktop_settings_extra_choose_which_chat_events_play_sounds_and_show_notifications,
+        options: () => [
+            m.desktop_settings_copy_chats(),
+            m.desktop_settings_copy_chats_and_threads(),
+            m.desktop_settings_copy_chats_needing_attention(),
+            m.desktop_settings_copy_none(),
+        ],
     },
     {
         id: 'notifications.open-chat',
@@ -223,12 +349,23 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'notifications.open-chat',
         label: m.desktop_settings_extra_in_the_open_chat,
         description: m.desktop_settings_extra_what_happens_when_the_chat_is_open_and_the_window_is_focused,
+        options: () => [
+            m.desktop_settings_copy_sound_and_notification(),
+            m.desktop_settings_copy_sound_only(),
+            m.desktop_settings_copy_notification_only(),
+            m.desktop_settings_copy_disabled(),
+        ],
     },
     {
         id: 'notifications.show-as',
         pageId: 'notifications',
         targetId: 'notifications.show-as',
         label: m.desktop_settings_extra_show_notifications_as,
+        options: () => [
+            m.desktop_settings_copy_system_notification(),
+            m.desktop_settings_copy_in_app_toast(),
+            m.desktop_settings_copy_island_notification(),
+        ],
         keywords: 'toast banner system alert',
     },
     {
@@ -245,7 +382,24 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'notifications.sounds',
         label: m.desktop_settings_copy_sounds,
         description: m.desktop_settings_extra_sounds_follow_your_choices_in_notify_me_about_and_in_the_open_chat,
+        options: () => SOUND_OPTIONS.map(option => option.label),
         keywords: 'audio chime alert',
+    },
+    {
+        id: 'notifications.completion-sound',
+        pageId: 'notifications',
+        targetId: 'notifications.completion-sound',
+        label: m.desktop_settings_extra_chat_completed,
+        options: () => SOUND_OPTIONS.map(option => option.label),
+        keywords: 'sound audio',
+    },
+    {
+        id: 'notifications.attention-sound',
+        pageId: 'notifications',
+        targetId: 'notifications.attention-sound',
+        label: m.desktop_settings_extra_attention_needed,
+        options: () => SOUND_OPTIONS.map(option => option.label),
+        keywords: 'sound audio',
     },
 
     // Files
@@ -296,6 +450,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'browser.site-access',
         label: m.desktop_connections_site_access,
         description: m.desktop_connections_choose_when_agents_need_approval_to_use_a_site,
+        options: () => [m.desktop_connections_ask_once_per_site(), m.desktop_connections_allow_all_sites()],
     },
     {
         id: 'browser.web-links',
@@ -303,6 +458,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'browser.web-links',
         label: m.desktop_connections_web_links,
         description: m.desktop_connections_where_links_to_websites_in_chats_and_terminals_open,
+        options: () => [m.desktop_connections_clowdy_browser(), m.desktop_connections_system_browser()],
     },
     {
         id: 'browser.local-links',
@@ -310,6 +466,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'browser.local-links',
         label: m.desktop_connections_local_development_links,
         description: m.desktop_connections_where_links_to_localhost_and_other_servers_on_this_computer_open,
+        options: () => [m.desktop_connections_clowdy_browser(), m.desktop_connections_system_browser()],
         keywords: 'localhost',
     },
     {
@@ -448,6 +605,11 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'worktrees.new-chat-worktree',
         label: m.desktop_settings_extra_new_chat_worktree,
         description: m.desktop_settings_extra_where_the_new_chat_button_and_shortcut_start_a_chat,
+        options: () => [
+            m.desktop_settings_worktree_current_chat(),
+            m.desktop_settings_worktree_folder_checkout(),
+            m.desktop_settings_worktree_chat_new(),
+        ],
     },
     {
         id: 'worktrees.start-from',
@@ -455,6 +617,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'worktrees.start-from',
         label: m.desktop_settings_copy_start_from,
         description: m.desktop_settings_extra_branch_for_new_worktrees_including_those_created_by_agents,
+        options: () => [m.desktop_settings_worktree_default_checkout(), m.desktop_settings_copy_base_branch()],
         keywords: 'base branch',
     },
     {
@@ -503,6 +666,11 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'machines.sleep-mode',
         label: m.desktop_settings_copy_sleep_mode,
         description: m.desktop_settings_sleep_prevent_desc,
+        options: () => [
+            m.desktop_settings_copy_allow_sleep(),
+            m.desktop_settings_copy_keep_awake_while_agents_work(),
+            m.desktop_settings_copy_always_keep_awake(),
+        ],
         keywords: 'awake caffeinate power',
     },
     {
@@ -652,6 +820,14 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         description: m.desktop_settings_copy_changes_apply_to_new_agent_sessions,
     },
     {
+        id: 'skills.recommended',
+        pageId: 'skills',
+        targetId: 'skills.recommended',
+        label: m.desktop_settings_copy_recommended_skills,
+        description: m.desktop_briefback_desc,
+        options: () => ['Briefback'],
+    },
+    {
         id: 'skills.custom',
         pageId: 'skills',
         targetId: 'skills.custom',
@@ -756,6 +932,12 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         pageId: 'about',
         targetId: 'about.updates',
         label: m.desktop_settings_copy_updates,
+        options: () => [
+            m.desktop_settings_extra_clowdy_app(),
+            m.desktop_settings_about_daemon(),
+            m.desktop_settings_copy_update_ready(),
+            m.desktop_settings_copy_daemon_update(),
+        ],
         keywords: 'version check update',
     },
     {
@@ -764,6 +946,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'about.release-channel',
         label: m.desktop_settings_release_channel,
         description: m.desktop_settings_release_channel_description,
+        options: () => ['Stable', 'Dev'],
         keywords: 'stable dev',
         when: context => context.hasReleaseChannel !== false,
     },
@@ -801,6 +984,30 @@ export function buildDynamicSettingsEntries({
     }
 
     if (agents) {
+        const usableAgents = agents.filter(isUsableProvider);
+        if (usableAgents.length > 0) {
+            dynamic.push({
+                id: 'chat.default-agent',
+                pageId: 'chat',
+                label: m.desktop_settings_extra_agent,
+                options: () => usableAgents.map(agent => agent.name),
+            });
+            dynamic.push({
+                id: 'source-control.git-text-provider',
+                pageId: 'source-control',
+                label: m.desktop_settings_extra_git_text_provider,
+                options: () => usableAgents.map(agent => agent.name),
+            });
+        }
+        const titleAgents = usableAgents.filter(agent => agent.chatTitles);
+        if (titleAgents.length > 0) {
+            dynamic.push({
+                id: 'chat.title-provider',
+                pageId: 'chat',
+                label: m.desktop_settings_copy_title_provider,
+                options: () => titleAgents.map(agent => agent.name),
+            });
+        }
         for (const agent of agents) {
             dynamic.push({
                 id: `provider.${agent.id}`,
@@ -855,8 +1062,23 @@ export function searchSettings(
         keywords: page.group,
     }));
 
+    const staticIds = new Set(STATIC_ENTRIES.map(entry => entry.id));
+    const optionOverrides = new Map<string, string[]>();
+    const extraDynamic: SettingsSearchEntry[] = [];
+
+    for (const entry of dynamicEntries) {
+        if (staticIds.has(entry.id)) {
+            const extra = entry.options?.();
+            if (extra?.length) {
+                optionOverrides.set(entry.id, [...(optionOverrides.get(entry.id) ?? []), ...extra]);
+            }
+        } else {
+            extraDynamic.push(entry);
+        }
+    }
+
     const scored: Array<{ result: SettingsSearchResult; score: number; pageRank: number; order: number }> = [];
-    const allEntries = [...pageEntries, ...STATIC_ENTRIES, ...dynamicEntries];
+    const allEntries = [...pageEntries, ...STATIC_ENTRIES, ...extraDynamic];
 
     for (const [order, entry] of allEntries.entries()) {
         const page = pageById.get(entry.pageId);
@@ -870,15 +1092,22 @@ export function searchSettings(
         const pageLabelLower = page.label.toLowerCase();
         const descriptionLower = entry.description?.().toLowerCase() ?? '';
         const keywordsLower = entry.keywords?.toLowerCase() ?? '';
-        const haystack = `${labelLower} ${pageLabelLower} ${descriptionLower} ${keywordsLower}`;
+        const optionLabels = [...(entry.options?.() ?? []), ...(optionOverrides.get(entry.id) ?? [])];
+        const optionsLower = optionLabels.map(option => option.toLowerCase()).join(' ');
+        const haystack = `${labelLower} ${pageLabelLower} ${descriptionLower} ${keywordsLower} ${optionsLower}`;
 
         if (!tokens.every(token => haystack.includes(token))) {
             continue;
         }
 
+        const matchedOption = optionLabels.find(option => {
+            const lower = option.toLowerCase();
+            return tokens.every(token => lower.includes(token));
+        });
+
         const stack = entry.stack?.();
         const isPageEntry = !entry.targetId && !stack;
-        let score = 4;
+        let score = 5;
 
         if (labelLower.startsWith(normalized)) {
             score = 0;
@@ -886,15 +1115,21 @@ export function searchSettings(
             score = 1;
         } else if (tokens.every(token => labelLower.includes(token))) {
             score = 2;
-        } else if (pageLabelLower.includes(normalized)) {
+        } else if (matchedOption) {
             score = 3;
+        } else if (pageLabelLower.includes(normalized)) {
+            score = 4;
         }
 
         scored.push({
             result: {
                 id: entry.id,
                 label,
-                subtitle: isPageEntry ? (page.group ?? page.label) : page.label,
+                subtitle: isPageEntry
+                    ? (page.group ?? page.label)
+                    : score === 3 && matchedOption
+                      ? `${page.label}: ${matchedOption}`
+                      : page.label,
                 pageId: entry.pageId,
                 icon: page.icon,
                 targetId: entry.targetId,

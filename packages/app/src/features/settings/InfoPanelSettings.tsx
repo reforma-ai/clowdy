@@ -4,7 +4,7 @@ import { SortableList } from '@clowdy/components/SortableList';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { Checkbox, Commit, Plan, Robot2, Server, Version } from '@clowdy/icons/14';
+import { Box as BoxIcon, Checkbox, Commit, Plan, Robot2, Server, Version } from '@clowdy/icons/14';
 import { History } from '@clowdy/icons/16';
 import { observer } from 'mobx-react-lite';
 
@@ -43,6 +43,16 @@ const INFO_BLOCK_META: Record<
             return m.desktop_settings_info_panel_tasks_description();
         },
         icon: Checkbox,
+        size: 14,
+    },
+    outputs: {
+        get title() {
+            return m.desktop_workspace_outputs();
+        },
+        get description() {
+            return m.desktop_settings_info_panel_outputs_description();
+        },
+        icon: BoxIcon,
         size: 14,
     },
     agents: {
@@ -129,6 +139,7 @@ export const InfoPanelSettings = observer(function InfoPanelSettings() {
                     />
                 </SettingsLayout.Row>
                 <SettingsLayout.Row
+                    searchId="chat.context-usage"
                     title={m.desktop_conversation_context_usage()}
                     description={m.desktop_settings_info_panel_context_description()}
                 >

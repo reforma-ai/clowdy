@@ -249,11 +249,12 @@ describe('the empty tab card', () => {
         expect(editShortcuts()).not.toBeNull();
     });
 
-    it('opens the existing launch file directly from Edit', async () => {
+    it('opens the existing launch file directly from the icon-only edit button', async () => {
         await setup({ states: ['stopped', 'stopped'] });
         await render(<Card />);
         await advance(0);
 
+        expect(editShortcuts()?.textContent).toBe('');
         await press(editShortcuts());
 
         expect(vi.mocked(openInFiles).mock.calls.map(call => call[3])).toEqual(['.clowdy/launch.json']);

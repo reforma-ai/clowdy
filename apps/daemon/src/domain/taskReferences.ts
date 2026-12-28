@@ -102,7 +102,7 @@ function settleReference(reference: TaskReference): TaskReference {
 }
 
 /** What a settled reference names, whatever the title of a URL is. */
-const keyOf = (reference: TaskReference) =>
+export const keyOf = (reference: TaskReference) =>
     reference.kind === 'url' ? `url\n${reference.url}` : `file\n${reference.folderId}\n${reference.path}`;
 
 const titleOf = (reference: TaskReference) => (reference.kind === 'url' ? reference.title : undefined);

@@ -165,6 +165,28 @@ async function threeTurns(gates?: Map<number, ReturnType<typeof latch>>) {
 }
 
 describe('chat.edit', () => {
+    test('tells the changed settings of the chat again when the cut dropped the turn that told them', async () => {
+        const { h, engine, chat, read, turn } = await setup();
+        const notice = 'These are the current settings of this chat';
+        const last = () => engine.turns.at(-1)!.prompt;
+        await turn('One');
+        h.ok('chat.setAutopilot', { chatId: chat.id, policy: defaultAutopilotPolicy('full') });
+        const runId = await turn('Two');
+        expect(last()).toContain(notice);
+        await turn('Three');
+        expect(last()).not.toContain(notice);
+
+        const two = (await read()).find(item => textOf(item) === 'Two')!;
+        const turns = engine.turns.length;
+        expect((await edit(h, chat.id, two.id, 'Two again')).ok).toBe(true);
+        await waitFor(
+            () => engine.turns.length === turns + 1 && h.run(runId).status === 'succeeded',
+            'the edited turn'
+        );
+        expect(last()).toContain('Two again');
+        expect(last()).toContain(notice);
+    });
+
     test('keeps the reply reference on an edited message', async () => {
         const { h, chat, turn, read } = await setup();
         const reply = { chatId: 'source-chat', itemId: 'source-item', role: 'assistant', text: 'Original' };
