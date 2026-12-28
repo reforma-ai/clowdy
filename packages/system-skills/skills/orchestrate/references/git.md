@@ -26,9 +26,9 @@ Follow the same steps when the user asks for a merge once.
 Never sit in a turn watching CI (`gh run watch`, `gh pr checks --watch`, a sleep loop). Clowdy reads it for you, shows the user its live progress in the chat, and messages you with the result and the failed log lines when it ends:
 
 - **A workflow run** you started or wait for (a release, a deploy, the runs of a merge commit): `clowdy chat ci-follow <run url or id> --title "Release 1.4.0"`. It is read at once, so a mistake shows immediately.
-- **The checks of a linked pull request** are shown without asking, and under Autopilot you are told how they end. After a push whose result you need, say so with `clowdy chat ci-follow <pull request url>`: it works with Autopilot off too, and also tells you when no checks started.
+- **The checks of a linked pull request** are shown without asking, and under Autopilot you are told how they end. After a push whose result you need, say so with `clowdy chat ci-follow <pull request url>`: it works with Autopilot off too, and also tells you when no checks started or the pull request was merged or closed meanwhile.
 
-Then do other ready work or end the turn, telling the user what you wait for. A final result comes back from the command itself and brings no message. After you start failed jobs again with `gh run rerun`, follow the run again. `clowdy chat ci-unfollow <run or pull request>` stops it when the result no longer matters.
+Then do other ready work or end the turn, telling the user what you wait for. A final result comes back from the command itself and brings no message. After you start failed jobs again with `gh run rerun`, follow the run again. `clowdy chat ci-unfollow <run or pull request>` ends your wait when the result no longer matters. The checks of a linked pull request stay on the chat, and Autopilot still tells you of them, until you unlink it.
 
 ## Linking and failures
 

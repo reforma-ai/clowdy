@@ -228,6 +228,47 @@ describe('the checks of a pull request', () => {
         expect(two).toMatchObject({ state: 'failed', runIds: [7, 8], failedRunIds: [7] });
     });
 
+    test('counts a workflow for each event it runs for, and a check that waits as the newest', () => {
+        const on = (event: string, id: number, conclusion: string, started: number) => ({
+            ...check(id, 'test', 'CI', id, conclusion, started),
+            checkSuite: { workflowRun: { databaseId: id, event, workflow: { name: 'CI' } } },
+        });
+        const both = parsePullRequestChecks(
+            pullRequest([on('push', 1, 'FAILURE', 1), on('pull_request', 2, 'SUCCESS', 9)])
+        );
+        expect(both).toMatchObject({ state: 'failed', failedRunIds: [1] });
+        expect(both?.jobs.map(job => job.name)).toEqual(['test (push)', 'test (pull_request)']);
+
+        const queued = { ...check(3, 'test', 'CI', 7, '', 1), status: 'QUEUED', startedAt: null, completedAt: null };
+        const again = parsePullRequestChecks(pullRequest([queued, check(1, 'test', 'CI', 7, 'FAILURE', 1)]));
+        expect(again).toMatchObject({ state: 'waiting', startedAt: 0 });
+        expect(again?.jobs).toHaveLength(1);
+    });
+
+    test('takes the word of GitHub on checks that are more than it reads', () => {
+        const more = (state: string, hasNextPage = true) =>
+            parsePullRequestChecks({
+                ...pullRequest([]),
+                commits: {
+                    nodes: [
+                        {
+                            commit: {
+                                statusCheckRollup: {
+                                    state,
+                                    contexts: { pageInfo: { hasNextPage }, nodes: [check(1, 'a', 'CI', 7, 'SUCCESS')] },
+                                },
+                            },
+                        },
+                    ],
+                },
+            })?.state;
+
+        expect(more('FAILURE')).toBe('failed');
+        expect(more('PENDING')).toBe('running');
+        expect(more('SUCCESS')).toBe('passed');
+        expect(more('FAILURE', false)).toBe('passed');
+    });
+
     test('takes the checks of other services, and opens only web addresses', () => {
         const run = parsePullRequestChecks(
             pullRequest([
@@ -246,7 +287,8 @@ describe('the checks of a pull request', () => {
     });
 
     test('says nothing without checks, and that a merged one is closed', () => {
-        expect(parsePullRequestChecks(pullRequest([]))).toBeUndefined();
+        expect(parsePullRequestChecks(pullRequest([]))).toMatchObject({ state: 'waiting', jobs: [], commit: 'abc' });
+        expect(parsePullRequestChecks(undefined)).toBeUndefined();
         expect(parsePullRequestChecks(pullRequest([], { state: 'MERGED' }))?.closed).toBe(true);
     });
 

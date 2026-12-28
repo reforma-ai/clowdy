@@ -8,16 +8,15 @@ export interface CiWatch {
     run?: { repo: GitHubRepo; id: number };
     /** The name the agent gave it. */
     title?: string;
-    /** The chat whose agent asked to follow it and is not told yet how it ended, and when it asked. */
-    askedBy?: string;
-    askedAt?: number;
+    /** The chats whose agents asked to follow it and are not told yet how it ended, and when they asked. */
+    asks?: { chatId: string; at: number }[];
     /** When what was read last changed. */
     changedAt: number;
     /** The result (`resultOf`) its agent was told. */
     told?: string;
     /** The result the person saw and wrote after: it is no longer shown. */
     seen?: string;
-    /** How many failures of these checks woke the agent since the person wrote. */
+    /** How many times in a row these checks did not pass and an agent was told, since the person wrote. */
     wakes?: number;
     /** The result that a re-run replaces, and when it was asked for: GitHub goes on giving it for a moment. */
     rerun?: { of: string; at: number };
