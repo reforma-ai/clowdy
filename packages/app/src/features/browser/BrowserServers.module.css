@@ -20,7 +20,7 @@
     width: min(100%, 420px);
     flex-shrink: 0;
     margin: auto;
-    padding: var(--spacing-8);
+    padding: var(--spacing-4);
     border: 1px solid var(--color-surface-border);
     border-radius: calc(var(--radius-xl) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
@@ -48,7 +48,19 @@
 }
 
 .section + .recent {
+    padding-block-start: var(--spacing-4);
     border-block-start: 1px solid var(--color-surface-border);
+}
+
+/* The capitals of a heading stand as far from the top of the card as from its left edge: the 4px of the card and these 8px, with no room of the line on top of them. */
+.header,
+.recentHeading {
+    padding: var(--spacing-8);
+}
+
+.header > h2,
+.recentHeading {
+    text-box: trim-both cap alphabetic;
 }
 
 .header {
@@ -57,11 +69,12 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--spacing-8);
-    padding: var(--spacing-8) var(--spacing-8) var(--spacing-4);
 }
 
-.recentHeading {
-    padding: var(--spacing-8);
+/* The button is taller than the heading and reaches out of its line, so the heading alone makes the height. Its middle is over the middle of the 30px buttons of the rows. */
+.header > .edit {
+    margin-block: calc(-1 * var(--spacing-8));
+    margin-inline-end: calc((var(--spacing-30) - var(--spacing-24)) / 2);
 }
 
 .list {
@@ -91,6 +104,7 @@
     flex-direction: column;
     align-items: flex-start;
     gap: var(--spacing-4);
+    margin: 0 var(--spacing-4) var(--spacing-4);
     padding: var(--spacing-12);
     border: 1px solid var(--color-secondary-border);
     border-radius: var(--radius-lg);
