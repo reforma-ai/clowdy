@@ -14,11 +14,10 @@ const state = vi.hoisted(() => ({
     store: {
         selectProject: vi.fn((_id: string, options: { after: () => void }) => options.after()),
         ui: { closeSettings: vi.fn(), forProject: vi.fn(() => ({ openDraftId: state.openDraftId })) },
-        projects: [
+        activityProjects: [
             { id: 'one', name: 'Clowdy' },
             { id: 'two', name: 'Reforma' },
         ],
-        navigationProjects: undefined as Array<{ id: string; name: string }> | undefined,
         activity: {
             status: 'ready',
             total: 3,
@@ -67,7 +66,6 @@ beforeEach(() => {
     state.store.activity.unreadTotal = 0;
     state.store.activity.attentionTotal = 0;
     state.store.activity.draftTotal = 0;
-    state.store.navigationProjects = undefined;
     state.openDraftId.mockClear();
     state.store.selectProject.mockClear();
     state.store.activity.runs.clear();
@@ -284,27 +282,18 @@ describe('agent activity in the title band', () => {
         expect(document.activeElement?.textContent).toContain('Research');
     });
 
-    it('lists shared spaces from navigationProjects when local projects is empty', async () => {
-        const originalProjects = state.store.projects;
-        state.store.projects = [];
-        state.store.navigationProjects = originalProjects;
-        try {
-            await act(async () => root.render(<ActivityStatus />));
-            await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
+    it('lists all Spaces with entries in the activity menu', async () => {
+        await act(async () => root.render(<ActivityStatus />));
+        await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
 
-            const sections = [...document.body.querySelectorAll<HTMLElement>('section')];
-            expect(sections.map(section => section.getAttribute('aria-label'))).toEqual(['Clowdy', 'Reforma']);
-            expect(document.body.querySelectorAll('[role="menuitem"]')).toHaveLength(3);
-        } finally {
-            state.store.projects = originalProjects;
-            state.store.navigationProjects = undefined;
-        }
+        const sections = [...document.body.querySelectorAll<HTMLElement>('section')];
+        expect(sections.map(section => section.getAttribute('aria-label'))).toEqual(['Clowdy', 'Reforma']);
+        expect(document.body.querySelectorAll('[role="menuitem"]')).toHaveLength(3);
     });
 
     it('shows the empty placeholder when counts are nonzero but no visible spaces have entries', async () => {
-        const originalProjects = state.store.projects;
-        state.store.projects = [];
-        state.store.navigationProjects = [];
+        const originalProjects = state.store.activityProjects;
+        state.store.activityProjects = [];
         try {
             await act(async () => root.render(<ActivityStatus />));
             await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
@@ -312,8 +301,7 @@ describe('agent activity in the title band', () => {
             const items = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
             expect(items.map(item => item.textContent)).toEqual(['No activity']);
         } finally {
-            state.store.projects = originalProjects;
-            state.store.navigationProjects = undefined;
+            state.store.activityProjects = originalProjects;
         }
     });
 

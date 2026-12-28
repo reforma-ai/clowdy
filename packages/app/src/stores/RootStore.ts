@@ -510,6 +510,11 @@ export class RootStore {
         return [...this.projects, ...this.allSharedSpaces.map(choice => this.sharedProject(choice))];
     }
 
+    /** Activity follows all accessible Spaces in saved order, including those hidden from the switcher. */
+    get activityProjects(): Project[] {
+        return this.inSpaceOrder(this.allNavigationProjects);
+    }
+
     /** The Spaces used by actions and defaults scoped to the active organization. */
     get navigationProjects(): Project[] {
         const shared = this.sharedSpaces.map(choice => this.sharedProject(choice));
@@ -1651,7 +1656,7 @@ export class RootStore {
         );
         this.activity = new ActivityStore(
             {
-                projects: () => this.navigationProjects,
+                projects: () => this.activityProjects,
                 projectUi: projectId => this.projectUi(projectId),
                 projectState: projectId => this.projectState(projectId),
                 uiProjectId: projectId => this.uiProjectIdFor(projectId),

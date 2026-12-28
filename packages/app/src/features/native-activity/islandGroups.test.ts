@@ -18,7 +18,7 @@ const running = { status: 'running' };
 function rootWith(spaces: Record<string, ActivityEntry[]>, runs: Record<string, object> = {}, icon?: string) {
     const projects = Object.keys(spaces).map(id => ({ id, name: `Space ${id}` }));
     return {
-        projects,
+        activityProjects: projects,
         sharedSpaces: [],
         projectIcons: { src: () => icon },
         activity: {
