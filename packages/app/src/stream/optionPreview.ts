@@ -21,16 +21,37 @@ export function asciiPreview(preview: string): string | undefined {
     return undefined;
 }
 
+/** The height a preview's frame is measured at, which is also what `100vh` in it means. */
+export const PREVIEW_VIEWPORT = 360;
+
+/** Elements that load something, or hold a page of their own. The frame's policy does not cover the hints of a `<link>` (`preconnect`, `dns-prefetch`). */
+const LOADERS = 'link, meta, base, script, iframe, frame, object, embed, template';
+
+/** An agent's HTML without what could reach the network by itself. A stored preview may come from a daemon that did not check it, so this does not rely on the tool. */
+function inertHtml(html: string): string {
+    const { body } = new DOMParser().parseFromString(html, 'text/html');
+
+    for (const element of body.querySelectorAll(LOADERS)) element.remove();
+    // Nothing in the frame can be pressed, and a browser may look up the host of a link it only shows.
+    for (const link of body.querySelectorAll('a, area')) link.removeAttribute('href');
+
+    // The frame is as tall as its content, so a height taken from the frame would grow with it.
+    return body.innerHTML.replace(
+        /(\d*\.?\d+)[dls]?vh\b/gi,
+        (_, share) => `${(Number(share) * PREVIEW_VIEWPORT) / 100}px`
+    );
+}
+
 /** The page of the frame an HTML preview is drawn in: the app's colours, and a policy that loads nothing. */
 export function htmlPreviewPage(html: string, colors: readonly (readonly [string, string])[], dark: boolean): string {
     const variables = colors.map(([name, value]) => `${name}:${value}`).join(';');
 
     return [
-        '<!doctype html><html><head><meta charset="utf-8">',
+        '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="x-dns-prefetch-control" content="off">',
         `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">`,
         `<style>:root{color-scheme:${dark ? 'dark' : 'light'};${variables}}`,
         '*{box-sizing:border-box}',
         'body{display:flow-root;margin:0;color:var(--text);font:14px/1.4 system-ui,sans-serif}</style></head>',
-        `<body>${html}</body></html>`,
+        `<body>${inertHtml(html)}</body></html>`,
     ].join('');
 }

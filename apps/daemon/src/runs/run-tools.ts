@@ -39,6 +39,9 @@ function previewProblem(preview: string): string | undefined {
     if (/<(?:script|style)\b/i.test(preview)) {
         return 'preview must not contain <script> or <style> tags; use inline style attributes';
     }
+    if (/<(?:link|meta|base|iframe|object|embed)\b/i.test(preview)) {
+        return 'preview must not load or embed anything (no <link>, <meta>, <base>, <iframe>, <object> or <embed>)';
+    }
     return undefined;
 }
 

@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef } from 'react';
 
 import { Markdown } from './Markdown';
 import styles from './OptionPreviews.module.css';
-import { asciiPreview, htmlPreviewPage, PREVIEW_COLORS } from './optionPreview';
+import { asciiPreview, htmlPreviewPage, PREVIEW_COLORS, PREVIEW_VIEWPORT } from './optionPreview';
 
 import type { NormalizedOption } from './questionModel';
 
@@ -71,17 +71,26 @@ function HtmlPreview({ label, html }: { label: string; html: string }) {
         if (!element) return;
 
         let pending = 0;
-        // The content cannot change by itself (no scripts), so its size depends on the page and on the width of the frame alone.
+        let fitted = 0;
+        // The content cannot change by itself (no scripts), so its height depends on the page and on the width of the frame alone.
         const fit = () => {
             const content = element.contentDocument;
             if (!content?.body) return;
-            // A mockup wider than the card scrolls in its place instead of being cut.
             element.style.minWidth = '';
+            element.style.height = `${PREVIEW_VIEWPORT}px`;
+            // A mockup wider than the card scrolls in its place instead of being cut.
             const { scrollWidth, clientWidth } = content.documentElement;
             if (scrollWidth > clientWidth) element.style.minWidth = `${scrollWidth}px`;
-            element.style.height = `${Math.ceil(content.body.getBoundingClientRect().height)}px`;
+            // Positioned elements take no room in the body, so the lowest edge counts too.
+            let height = content.body.getBoundingClientRect().bottom;
+            for (const child of content.body.querySelectorAll('*')) {
+                height = Math.max(height, child.getBoundingClientRect().bottom);
+            }
+            element.style.height = `${Math.ceil(height)}px`;
+            fitted = element.clientWidth;
         };
         const observer = new ResizeObserver(() => {
+            if (element.clientWidth === fitted) return;
             cancelAnimationFrame(pending);
             pending = requestAnimationFrame(fit);
         });

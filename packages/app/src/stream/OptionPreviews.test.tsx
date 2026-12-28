@@ -47,16 +47,38 @@ const fire = (target: Element, type: string, init: PointerEventInit = {}) =>
         target.dispatchEvent(new PointerEvent(type, { bubbles: true, ...init }));
     });
 
+/** Longer than the pointer has to rest on an option. */
+const rest = () => act(async () => new Promise(resolve => setTimeout(resolve, 150)));
+
 describe('the previews of a question', () => {
+    it('keeps the preview while the pointer crosses other options on its way to it', async () => {
+        await act(async () => root.render(<QuestionPanel question={question()} onAnswer={vi.fn()} />));
+        await fire(row('top'), 'pointerover');
+        await fire(container.querySelector('[data-slot="option-previews"]')!, 'pointerover');
+        await rest();
+        expect(shown()).toBe('Preview of At the side');
+    });
+
+    it('follows an option picked with its number', async () => {
+        await act(async () => root.render(<QuestionPanel question={question()} onAnswer={vi.fn()} />));
+        await act(async () => row('side').focus());
+        await act(async () => {
+            row('side').dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true }));
+        });
+        expect(shown()).toBe('Preview of At the top');
+    });
+
     it('shows the recommended option, then the one pointed at, then the picked one', async () => {
         await act(async () => root.render(<QuestionPanel question={question()} onAnswer={vi.fn()} />));
         expect(shown()).toBe('Preview of At the side');
 
         await fire(row('top'), 'pointerover');
+        await rest();
         expect(shown()).toBe('Preview of At the top');
 
         // An option without a preview has nothing to show in the place.
         await fire(row('none'), 'pointerover');
+        await rest();
         expect(shown()).toBe('Preview of At the side');
 
         await act(async () => row('top').click());
@@ -84,7 +106,14 @@ describe('the previews of a question', () => {
 
         expect(frame.getAttribute('sandbox')).toBe('allow-same-origin');
         expect(frame.hasAttribute('inert')).toBe(true);
-        expect(htmlPreviewPage('<b>x</b>', [['--text', 'red']], true)).toContain("default-src 'none'");
+
+        const page = htmlPreviewPage(
+            '<div style="min-height:50vh"><link rel="preconnect" href="http://x.test"><a href="http://y.test">y</a><iframe srcdoc="z"></iframe></div>',
+            [['--text', 'red']],
+            true
+        );
+        expect(page).toContain("default-src 'none'");
+        expect(page).toContain('<body><div style="min-height:180px"><a>y</a></div></body>');
     });
 });
 

@@ -179,6 +179,9 @@ function AnsweredFiles({ attachments }: { attachments: readonly Attachment[] }) 
     );
 }
 
+/** How long the pointer rests on an option before its preview is shown. */
+const POINT_DELAY_MS = 100;
+
 function QuestionOptionsCard({
     question,
     title,
@@ -228,10 +231,15 @@ function QuestionOptionsCard({
         previewed.findLast(option => selectedKeys.has(option.id)) ??
         previewed.find(option => option.recommended) ??
         previewed[0];
-    const pointAt = (event: { target: EventTarget }) => {
-        const id = (event.target as Element).closest?.('[data-option-id]')?.getAttribute('data-option-id');
-        if (id) setPointedId(id);
+    const pointing = useRef<number>(undefined);
+    useEffect(() => () => clearTimeout(pointing.current), []);
+    const pointAt = (id: string | undefined, delay = 0) => {
+        clearTimeout(pointing.current);
+        if (delay === 0) setPointedId(id);
+        else pointing.current = window.setTimeout(() => setPointedId(id), delay);
     };
+    const optionOf = (target: EventTarget) =>
+        (target as Element).closest('[data-option-id]')?.getAttribute('data-option-id') ?? undefined;
 
     // The words of an option can be selected, to carry a piece of one into the person's own answer. While a row is pressed the library keeps text from being
     // selected, so a press on the words does not reach the row, and a click that left nothing selected picks it instead.
@@ -304,6 +312,7 @@ function QuestionOptionsCard({
         if (option) {
             event.preventDefault();
             pickOption(option.id);
+            pointAt(option.id);
         }
     };
 
@@ -314,11 +323,19 @@ function QuestionOptionsCard({
                 role="group"
                 aria-label={title}
                 onKeyDownCapture={handleKeyDown}
-                onPointerOver={pointAt}
-                onPointerLeave={() => setPointedId(undefined)}
-                onFocusCapture={pointAt}
+                onPointerOver={event => {
+                    const id = optionOf(event.target);
+                    // Rows the pointer only crosses on its way to the previews, to scroll one, do not switch them.
+                    if (id) pointAt(id, POINT_DELAY_MS);
+                    else clearTimeout(pointing.current);
+                }}
+                onPointerLeave={() => pointAt(undefined)}
+                onFocusCapture={event => {
+                    const id = optionOf(event.target);
+                    if (id) pointAt(id);
+                }}
                 onBlurCapture={event => {
-                    if (!event.currentTarget.contains(event.relatedTarget)) setPointedId(undefined);
+                    if (!event.currentTarget.contains(event.relatedTarget)) pointAt(undefined);
                 }}
             >
                 {/* An answered question is read again for its answer: the previews come back with the options that were not picked. */}
