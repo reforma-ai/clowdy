@@ -86,8 +86,8 @@
     }
 }
 
-.chatRow:not(:is(:hover, [data-hovered], [data-focus-visible], :has(:focus-visible))) .draftAction,
-.chatRow:is(:hover, [data-hovered], [data-focus-visible], :has(:focus-visible))
+.chatRow:not(:is(:hover, [data-hovered], [data-focus-visible], :has(:focus-visible), [data-selected])) .draftAction,
+.chatRow:is(:hover, [data-hovered], [data-focus-visible], :has(:focus-visible), [data-selected])
     .draftActions:has(.draftAction)
     .archiveStatus {
     visibility: hidden;
@@ -120,7 +120,9 @@
 }
 
 /* Keep hidden tooltip anchors measurable while freeing the title's space. A sub-agent that can be archived has the same end as a chat's row. */
-:is(.chatRow, .archivable):not(:is(:hover, :focus-within, [data-hovered], [data-open], [data-renaming])) {
+:is(.chatRow, .archivable):not(
+    :is(:hover, :focus-within, [data-hovered], [data-open], [data-renaming], [data-selected])
+) {
     & .rowAction {
         visibility: hidden;
         pointer-events: none;
@@ -142,7 +144,7 @@
 }
 
 /* A row's activity dot keeps the idle position; the place or PR is available beside the actions. */
-.chatRow:not(:is(:hover, :focus-within, [data-hovered], [data-open])) .pullRequests[data-hover-only] {
+.chatRow:not(:is(:hover, :focus-within, [data-hovered], [data-open], [data-selected])) .pullRequests[data-hover-only] {
     display: none;
 }
 
