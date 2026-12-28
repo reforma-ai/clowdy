@@ -70,10 +70,10 @@ body:has([data-mobile-shell]) [data-toast]:not(:has([role='progressbar'])) {
     }
 }
 
-/* The page is drawn for a mouse, close and small. On a phone everything in `rem` is larger: the text is 15px, and what a finger presses grows with it. */
+/* The page is drawn for a mouse, close and small. On a phone everything in `rem` is larger: the text is 16px, and what a finger presses grows with it. */
 @media (max-width: 767px) and (pointer: coarse), (pointer: coarse) and (max-height: 500px) {
     html {
-        font-size: 115%;
+        font-size: 125%;
     }
 }
 

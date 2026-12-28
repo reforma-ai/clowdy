@@ -39,35 +39,35 @@
     /* Headings */
     [data-streamdown='heading-1'] {
         margin: var(--spacing-lg) 0 var(--spacing-md);
-        font-size: calc(22px * var(--streamdown-font-factor, 1));
+        font-size: calc(1.375rem * var(--streamdown-font-factor, 1));
         font-weight: 600;
         line-height: 1.182;
     }
 
     [data-streamdown='heading-2'] {
         margin: var(--spacing-lg) 0 var(--spacing-md);
-        font-size: calc(20px * var(--streamdown-font-factor, 1));
+        font-size: calc(1.25rem * var(--streamdown-font-factor, 1));
         font-weight: 600;
         line-height: 1.2;
     }
 
     [data-streamdown='heading-3'] {
         margin: var(--spacing-lg) 0 var(--spacing-md);
-        font-size: calc(18px * var(--streamdown-font-factor, 1));
+        font-size: calc(1.125rem * var(--streamdown-font-factor, 1));
         font-weight: 600;
         line-height: 1.222;
     }
 
     [data-streamdown='heading-4'] {
         margin: var(--spacing-lg) 0 var(--spacing-md);
-        font-size: calc(16px * var(--streamdown-font-factor, 1));
+        font-size: calc(1rem * var(--streamdown-font-factor, 1));
         font-weight: 600;
         line-height: 1.25;
     }
 
     [data-streamdown='heading-5'] {
         margin: var(--spacing-md) 0 var(--spacing-sm);
-        font-size: calc(15px * var(--streamdown-font-factor, 1));
+        font-size: calc(0.9375rem * var(--streamdown-font-factor, 1));
         font-weight: 600;
         line-height: 1.333;
     }
@@ -75,7 +75,7 @@
     /* Token `heading-6` is `--text-sm`; keep sixth level at least body size so it still reads as a heading. */
     [data-streamdown='heading-6'] {
         margin: var(--spacing-sm) 0 var(--spacing-xs);
-        font-size: calc(14px * var(--streamdown-font-factor, 1));
+        font-size: calc(0.875rem * var(--streamdown-font-factor, 1));
         font-weight: 600;
         line-height: 1.286;
     }

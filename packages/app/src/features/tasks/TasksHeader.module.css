@@ -67,6 +67,13 @@
         display: none;
     }
 }
+/* A phone: the title keeps its room beside the buttons. */
+@container tasks (max-width: 400px) {
+    .header,
+    .toolbar {
+        gap: var(--spacing-xs);
+    }
+}
 .header > :last-child {
     margin-left: auto;
     flex-shrink: 0;

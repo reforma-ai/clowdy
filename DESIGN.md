@@ -229,7 +229,7 @@ A phone is `COMPACT_SCREEN_QUERY` in `@clowdy/lib/compactScreen`: a screen under
 - The chat list always has the pager layout of Spaces, whatever Settings say: its title is the menu of them, a swipe over the list goes to the next one, and the dots at the bottom show where it is.
 - The tools are Info, Changes, Tasks, Files and Docs, in a bar at the bottom with Chat first. Files and Docs are view only. Ask `ui.hasPanelTab(tab)` before offering a tool, so nothing leads to one that is not there.
 - A feature does not ask for the screen size. What differs lives in the shell and the layout components: `ScreenLayout`, `SplitView` (one column at a time), `Modal` (a bottom drawer, unless `compact: 'window'`, as the image preview is) and `SettingsLayout` (the list, then the page with Back).
-- The root size is 115% on a phone, so everything in `rem` is larger: text, spacing, controls and icons. Code that lays out by numbers takes them through `remPixels` (`@clowdy/lib/css-units`).
+- The root size is 125% on a phone, so everything in `rem` is larger: text, spacing, controls and icons. Code that lays out by numbers takes them through `remPixels` (`@clowdy/lib/css-units`).
 - The web page does not zoom under two fingers (`apps/web/src/index.html` and `base.css`): they slide the views.
 - Fields have 16px text in Safari on iOS, below which it zooms into them. Other browsers keep the size of the text around them.
 - An action shown on hover is always shown on `(hover: none)`, or has another way there. A chevron that takes the place of an icon stands beside it. Hover cards ignore a finger and open for `:focus-visible` only.
