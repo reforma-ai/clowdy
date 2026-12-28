@@ -1,8 +1,10 @@
 import { GridList, GridListItem, RowActionButton, RowControls } from '@clowdy/components/List';
 import * as m from '@clowdy/i18n/messages';
 import { Close } from '@clowdy/icons/14';
+import { observer } from 'mobx-react-lite';
 
 import { InlineRetry, RESULT_ICONS, Section } from './DetailSections';
+import { usePullRequestTitles } from './pullRequestTitles';
 import styles from './ReferencesSection.module.css';
 import { referenceView } from './referenceView';
 import { isUrlReference, referenceKey } from './taskReferences';
@@ -46,7 +48,7 @@ interface OutputRow {
  * The task's outputs: the files, folders and links it holds, then the documents and builds its runs produced. A press opens one, and a reference has a button to take
  * it off. A space with several folders says which folder a path is in. Agents add outputs, so there is no Add, and a task with none has no section.
  */
-export function ReferencesSection({
+export const ReferencesSection = observer(function ReferencesSection({
     references,
     folders,
     artifacts = [],
@@ -56,8 +58,9 @@ export function ReferencesSection({
     onRemove,
     canOpenFiles = true,
 }: ReferencesSectionProps) {
+    const titleOf = usePullRequestTitles(references);
     const referenceRow = (reference: TaskReference): OutputRow => {
-        const { opens, ...view } = referenceView(reference, folders);
+        const { opens, ...view } = referenceView(reference, folders, titleOf);
 
         return {
             ...view,
@@ -119,4 +122,4 @@ export function ReferencesSection({
             {onRetryArtifacts && <InlineRetry message={m.desktop_task_outputs_failed()} onRetry={onRetryArtifacts} />}
         </Section>
     );
-}
+});

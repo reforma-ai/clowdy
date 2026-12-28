@@ -299,6 +299,11 @@ export class GitLabMergeRequests {
         return { detail, notes: notes ?? [] };
     }
 
+    /** The title of a merge request by its number. */
+    async title(repo: GitHubRepo, iid: number): Promise<string | undefined> {
+        return asString(asObject(await this.#api(repo, [`projects/${projectId(repo)}/merge_requests/${iid}`]))?.title);
+    }
+
     /**
      * One `glab api` call on the repository's host: GitLab's JSON answer, `undefined` when the login is no good, and for an `optional` read `null` when GitLab refused it for any
      * other reason. Any other failure is `unavailable` with words of our own.

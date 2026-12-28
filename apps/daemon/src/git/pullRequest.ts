@@ -27,7 +27,9 @@ import { isGitHubComRemote, parseRemote, remoteAccess } from './githubRemote';
 import { readHeadFast } from './privateIndex';
 import { asObject, asString, assemblePullRequest, choosePullRequest, readPullRequest } from './pullRequestRollup';
 import {
+    GITHUB_TITLE_QUERY,
     GITHUB_TRIAGE_QUERY,
+    type PullRequestAddress,
     type PullRequestTriageDetails,
     parseGitHubPullRequestTriageNode,
     resolveTriageRepo,
@@ -71,6 +73,9 @@ const HISTORY_READ_CONCURRENCY = 4;
 /** The pull request of a branch with its checks is read for every place a window shows: a few at a time, so a window with many places does not start a crowd of requests. */
 const FIND_CONCURRENCY = 4;
 const HISTORY_TTL_MS = 30_000;
+/** How long the title of a pull request is kept: it rarely changes. One that could not be read is asked again sooner. */
+const TITLE_TTL_MS = 5 * 60_000;
+const TITLE_MISS_TTL_MS = 30_000;
 
 /** The read of a branch's pull requests with their checks and the repository's default branch. The `$`-names are variables, so no value is part of the text. */
 const QUERY = [
@@ -236,6 +241,7 @@ export class PullRequests {
     readonly #answers: TtlCache<GitPullRequestInfo>;
     readonly #forgeBranches: ForgeBranchReads;
     readonly #historyAnswers: TtlCache<GitBranchPullRequests>;
+    readonly #titles: TtlCache<string | undefined>;
     readonly #historySlots = new Slots(HISTORY_READ_CONCURRENCY);
     readonly #badgeSlots = new Slots(HISTORY_READ_CONCURRENCY);
     readonly #findSlots = new Slots(FIND_CONCURRENCY);
@@ -251,6 +257,7 @@ export class PullRequests {
         this.#answers = new TtlCache({ limit: keep, now });
         this.#forgeBranches = new ForgeBranchReads(now, keep);
         this.#historyAnswers = new TtlCache({ limit: keep, now });
+        this.#titles = new TtlCache({ limit: keep, now });
         this.#hints = new TtlCache({ limit: keep, now });
     }
 
@@ -270,6 +277,7 @@ export class PullRequests {
         this.#answers.clear();
         this.#forgeBranches.clear();
         this.#historyAnswers.clear();
+        this.#titles.clear();
         this.#hints.clear();
     }
 
@@ -692,6 +700,31 @@ export class PullRequests {
         if (!chosen || (chosen.state !== 'OPEN' && (await movedPast(cwd, chosen.headCommit)))) return undefined;
 
         return assemblePullRequest(chosen);
+    }
+
+    /** The title of a pull request by its address, with the credential the repository is read with, or nothing when it cannot be told. */
+    readTitle(place: Place, link: PullRequestAddress): Promise<string | undefined> {
+        return this.#titles.get(link.url, async () => {
+            const title = await this.#findTitle(place, link).catch(() => undefined);
+            return { value: title, keepMs: title ? TITLE_TTL_MS : TITLE_MISS_TTL_MS };
+        });
+    }
+
+    async #findTitle(place: Place, link: PullRequestAddress): Promise<string | undefined> {
+        if (this.options.native && !(await this.options.useApp!(place)))
+            return this.options.native.readTitle(place, link);
+
+        const repo = await resolveTriageRepo(place, link);
+        if (!repo || hostAccess(repo)) return undefined;
+
+        return this.#api.repository(repo.owner, repo.name, async call => {
+            const { data } = await graphql(call, GITHUB_TITLE_QUERY, {
+                owner: repo.owner,
+                name: repo.name,
+                number: link.number,
+            });
+            return asString(asObject(asObject(data?.repository)?.pullRequest)?.title);
+        });
     }
 
     async readTriageDetails(

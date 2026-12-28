@@ -572,6 +572,8 @@ export interface Transport {
         destination?: string,
         destinationFresh?: boolean
     ) => Promise<GitPullRequestInfo>;
+    /** The title of a pull or merge request by its address, or none when it is not of a repository of the space or cannot be read. */
+    getPullRequestTitle: (projectId: ProjectId, url: string) => Promise<{ title?: string }>;
     /** The pull requests of a named source branch, whether or not the local branch or its checkout exists. */
     getGitBranchPullRequests: (
         projectId: ProjectId,

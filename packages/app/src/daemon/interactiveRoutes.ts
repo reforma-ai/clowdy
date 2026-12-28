@@ -28,14 +28,14 @@ const HTTP_ONLY: readonly RegExp[] = [
 export function isGitPlaceRead(method: string, pathname: string): boolean {
     return (
         method === 'GET' &&
-        /^\/v1\/projects\/[^/]+\/git\/(?:status|history|changes|file|viewed|branches|pull-requests?|github-access)$/.test(
+        /^\/v1\/projects\/[^/]+\/git\/(?:status|history|changes|file|viewed|branches|pull-request(?:s|-title)?|github-access)$/.test(
             pathname
         )
     );
 }
 
 /** Remote provider reads must not occupy the local Git execution permits. */
-const REMOTE_GIT_READ = /\/(?:pull-requests?|github-access)$/;
+const REMOTE_GIT_READ = /\/(?:pull-request(?:s|-title)?|github-access)$/;
 
 const METHODS: readonly string[] = ['GET', 'POST', 'PUT', 'DELETE'] satisfies InteractiveMethod[];
 

@@ -62,6 +62,24 @@ withStandIns('a site with no CLI', () => {
     });
 });
 
+withStandIns('the title of a merge request', () => {
+    test('is read by its number through glab', async () => {
+        const machine = new GitLabStandIn();
+        const { place } = repoOn('git@gitlab.com:team/app.git');
+        machine.signIn('gitlab.com', 'max');
+        machine.reply('gitlab.com', 'projects/team%2Fapp/merge_requests/3', { iid: 3, title: 'fix: round prices' });
+
+        expect(
+            await machine.pullRequests.readTitle(place, {
+                url: 'https://gitlab.com/team/app/-/merge_requests/3',
+                repo: 'team/app',
+                number: 3,
+                provider: 'gitlab',
+            })
+        ).toBe('fix: round prices');
+    });
+});
+
 withStandIns('authenticated host discovery before Changes', () => {
     test('recognizes multiple authenticated hosts despite another failing, and refresh removes stale discoveries', async () => {
         const machine = new GitLabStandIn();

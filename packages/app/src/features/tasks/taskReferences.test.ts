@@ -33,7 +33,8 @@ describe('what a reference says of itself', () => {
 });
 
 describe('what a link says', () => {
-    const view = (url: string, title?: string) => linkView({ kind: 'url', url, title });
+    const view = (url: string, title?: string, requestTitle?: string) =>
+        linkView({ kind: 'url', url, title }, requestTitle);
 
     it('is a pull request by its address, named by its repository and number', () => {
         for (const [url, name] of [
@@ -47,13 +48,16 @@ describe('what a link says', () => {
 
     it('puts its title first, and where it leads after it', () => {
         expect(view('https://github.com/acme/app/pull/12', 'Fix')).toMatchObject({
-            name: 'Fix',
-            description: 'acme/app #12 (github.com)',
+            name: '#12 Fix',
+            description: 'acme/app (github.com)',
         });
         expect(view('https://evil.example/acme/app/pull/12', 'Fix')).toMatchObject({
-            name: 'Fix',
-            description: 'acme/app #12 (evil.example)',
+            name: '#12 Fix',
+            description: 'acme/app (evil.example)',
         });
+        expect(view('https://gitlab.com/acme/app/-/merge_requests/3', 'Fix', 'fix: round prices').name).toBe(
+            '!3 fix: round prices'
+        );
         expect(view('https://www.example.com/docs/', 'Docs')).toMatchObject({
             isPullRequest: false,
             name: 'Docs',

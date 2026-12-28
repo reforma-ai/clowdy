@@ -9,6 +9,7 @@ import { observer } from 'mobx-react-lite';
 import { useProjectState, useRootStore } from '../../stores';
 import { resolveBackendFolderId } from '../backends/spaceSync';
 import { useChatPullRequests } from '../changes/chatPullRequests';
+import { usePullRequestTitles } from '../tasks/pullRequestTitles';
 import { referenceView } from '../tasks/referenceView';
 import { openReference } from '../tasks/taskNav';
 import { isUrlReference, referenceKey } from '../tasks/taskReferences';
@@ -102,6 +103,8 @@ export const SummaryOutputs = observer(function SummaryOutputs({ chat }: { chat:
         id => project.chats.get(id)?.title
     );
 
+    const titleOf = usePullRequestTitles(entries.map(({ reference }) => reference));
+
     if (entries.length === 0) return null;
 
     const open = async (reference: TaskReference) => {
@@ -118,7 +121,11 @@ export const SummaryOutputs = observer(function SummaryOutputs({ chat }: { chat:
                             !isUrlReference(reference) &&
                             !folders.some(folder => folder.id === reference.folderId) &&
                             project.referenceFolders.some(folder => folder.id === reference.folderId);
-                        const view = referenceView(reference, isElsewhere ? project.referenceFolders : folders);
+                        const view = referenceView(
+                            reference,
+                            isElsewhere ? project.referenceFolders : folders,
+                            titleOf
+                        );
                         const { name, icon, hint } = view;
                         const opens = view.opens && !isElsewhere;
 
