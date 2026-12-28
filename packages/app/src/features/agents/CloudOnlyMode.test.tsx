@@ -29,6 +29,7 @@ import { deviceOrder } from '../backends/deviceOrder';
 import { keyOf } from '../backends/sharedSpaceDirectory';
 import { createWebBackendsBridge } from '../backends/webBackends';
 import { draftOf, hasDraftWords, newChatDraftKey } from '../chats/composerDrafts';
+import { composerEngine } from '../chats/composerEngine';
 import { buttonNamed, press, settle, type } from '../remote/testing';
 import { SettingsWindow } from '../settings/SettingsWindow';
 import { spaceSwitcher } from './spaceSwitcherPreference';
@@ -2300,6 +2301,8 @@ describe('cloudOnly workspace UI', () => {
         expect(fieldAfter).toBe(fieldBefore);
         expect(root.selectedProjectUi?.draft).toBe(true);
         expect(hasDraftWords(draftOf(newChatDraftKey(root.selectedProjectId!)))).toBe(false);
+        // The bar of a phone reads the picked provider by the space of the account, not by the project of the device.
+        expect(composerEngine(newChatDraftKey(root.selectedProjectId!))).toBeDefined();
 
         await act(async () => {
             releaseProject();

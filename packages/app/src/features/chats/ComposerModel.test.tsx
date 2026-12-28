@@ -64,6 +64,8 @@ interface Page {
     answer?: (input: CommandInput) => CommandResult;
     /** The project of the new-chat page (default `p`). */
     projectId?: string;
+    /** Its space in the sidebar, when the device has another ID for it. */
+    draftScopeProjectId?: string;
     daemonId?: string;
     /** What the project asks a new chat to start with. */
     defaults?: { engine?: string; mode?: ChatMode };
@@ -119,6 +121,7 @@ async function mount(page: Page = {}, options: ModelStoreOptions = {}) {
                             run={undefined}
                             start={{
                                 projectId: current.projectId ?? 'p',
+                                draftScopeProjectId: current.draftScopeProjectId,
                                 onStarted: chatId => started.push(chatId),
                                 defaults: current.defaults,
                                 initialModel: current.initialModel,
@@ -429,6 +432,13 @@ describe('where a new chat starts', () => {
         await openPicker();
         await pickModel('GPT-6.2 Sol', 'Codex');
         expect(composerEngine(newChatDraftKey('p'))).toBe('codex');
+    });
+
+    it('names the space of the sidebar for it when the device has another ID for the space', async () => {
+        await mount({ defaults: { engine: 'claude' }, projectId: 'p-device', draftScopeProjectId: 'p' });
+
+        expect(composerEngine(newChatDraftKey('p'))).toBe('claude');
+        expect(composerEngine(newChatDraftKey('p-device'))).toBeUndefined();
     });
 
     it('starts on the provider that was picked last when its project asks for none', async () => {
