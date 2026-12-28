@@ -27,7 +27,10 @@ export function RowControls({
 
         ownEvents[name] = (event: SyntheticEvent) => {
             handler?.(event);
-            event.stopPropagation();
+
+            // React Aria hears the release on the document, and without it the press of a finger on the button is lost. So the event goes on, and only the row does not hear it.
+            if (name === 'onPointerUp') event.isPropagationStopped = () => true;
+            else event.stopPropagation();
         };
     }
 

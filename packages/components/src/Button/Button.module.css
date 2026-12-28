@@ -130,6 +130,15 @@
         );
     }
 
+    /* A finger needs more room than the smallest buttons draw: they take presses from above and below too. */
+    @media (pointer: coarse) {
+        .button[data-icon-only]:is([data-size='xs'], [data-size='sm'])::before {
+            content: '';
+            position: absolute;
+            inset: calc(-1 * var(--spacing-8)) calc(-1 * var(--spacing-2));
+        }
+    }
+
     .button[data-icon-only] {
         padding: 0;
         /* Square hit targets use a press scale. */
