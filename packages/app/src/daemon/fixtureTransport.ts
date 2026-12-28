@@ -164,6 +164,7 @@ import type {
     GitMessage,
     GitPublishRequest,
     GitPublishResult,
+    GitPullRequest,
     GitPullRequestArchiveRequest,
     GitPullRequestCreateTarget,
     GitPullRequestInfo,
@@ -1979,13 +1980,18 @@ export class FixtureTransport implements Transport {
 
         if (!pr) return structuredClone(answer);
 
+        return structuredClone({ ...answer, pullRequest: { ...pr, checks: this.#knownCi(pr).checks } });
+    }
+
+    /** The CI of a pull request that an answer names, the same for every answer after it. */
+    #knownCi(pr: GitPullRequest): { ci: CiRun; checks: GitChecks } {
         const known = this.#pullRequestCi.get(pr.url) ?? {
             ci: fixturePullRequestCi(pr, Date.now()),
             checks: pr.checks,
         };
         this.#pullRequestCi.set(pr.url, known);
 
-        return structuredClone({ ...answer, pullRequest: { ...pr, checks: known.checks } });
+        return known;
     }
 
     async getPullRequestCi(_projectId: ProjectId, url: string): Promise<{ ci?: CiRun }> {
@@ -2028,6 +2034,7 @@ export class FixtureTransport implements Transport {
         if (!answer.isRepository) return { branch, access: 'no_remote', pullRequests: [] };
 
         const { access, repo, pullRequest, provider } = answer;
+        if (pullRequest) this.#knownCi(pullRequest);
         const explicit = this.#data.branchPullRequests?.[folder.path]?.[branch];
         const history = explicit ?? (pullRequest ? [pullRequest] : []);
         const pullRequests =

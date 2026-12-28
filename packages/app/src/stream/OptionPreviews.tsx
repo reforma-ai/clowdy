@@ -1,123 +1,386 @@
-import { For } from '@clowdy/components/For';
+import { Button } from '@clowdy/components/Button';
 import { useDarkTheme } from '@clowdy/components/hooks';
+import { Dialog } from '@clowdy/components/Modal';
+import { DialogLayout } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
+import { Expand, Play } from '@clowdy/icons/12';
+import { ChevronLeft, ChevronRight } from '@clowdy/icons/14';
 import { isHtmlPreview } from '@clowdy/protocol';
-import { useEffect, useMemo, useRef } from 'react';
+import { PREVIEW_FRAME_PATH, PREVIEW_FRAME_SANDBOX } from '@clowdy/protocol/previewFrame';
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Markdown } from './Markdown';
 import styles from './OptionPreviews.module.css';
-import { asciiPreview, htmlPreviewPage, PREVIEW_COLORS, PREVIEW_VIEWPORT } from './optionPreview';
+import {
+    asciiPreview,
+    DIALOG_KEYS,
+    hasClasses,
+    htmlPreviewPage,
+    lowestEdge,
+    PREVIEW_COLORS,
+    THUMBNAIL_VIEWPORT,
+} from './optionPreview';
 
+import type { LiveMessage } from './optionPreview';
 import type { NormalizedOption } from './questionModel';
 
-/**
- * The previews of a question's options in one place: the option `shownId` names is seen, the others keep their room, so the place is as tall as the
- * tallest of them and nothing moves while the person goes from one option to another.
- */
-export function OptionPreviews({
-    options,
-    shownId,
-}: {
-    options: readonly (NormalizedOption & { preview: string })[];
-    shownId: string;
-}) {
+export type PreviewedOption = NormalizedOption & { preview: string };
+
+/** The width an HTML preview is laid out at before it is made smaller to fit its card; `ask_user` names it for the agent. */
+const HTML_WIDTH = 480;
+/** The same for Markdown, whose text would be too small from there. A drawing is as wide as its lines. */
+const TEXT_WIDTH = 360;
+/** How much of the window's height the large view takes at most. */
+const LARGE_SHARE = 0.7;
+
+/** The picture of an option in its card: the whole preview made smaller, cut at the bottom when it is long. A press on it is the card's own. */
+export function OptionPreview({ option, onOpen }: { option: PreviewedOption; onOpen: () => void }) {
+    const { label, preview } = option;
+    const view = useRef<HTMLDivElement>(null);
+    const stage = useRef<HTMLDivElement>(null);
+    const fit = useCallback(() => {
+        if (view.current && stage.current) fitThumbnail(view.current, stage.current);
+    }, []);
+
+    useFitToWidth(view, fit);
+
     return (
-        <div className={styles.previews} data-slot="option-previews">
-            <For each={options}>
-                {option => (
-                    <div
-                        key={option.id}
-                        className={styles.preview}
-                        role="group"
-                        aria-label={m.desktop_conversation_option_preview({ label: option.label })}
-                        data-shown={option.id === shownId ? '' : undefined}
-                    >
-                        <Text variant="xs" color="secondary" className={styles.caption}>
-                            {option.label}
-                        </Text>
-                        <OptionPreview label={option.label} preview={option.preview} />
-                    </div>
-                )}
-            </For>
+        <div className={styles.plate} data-slot="option-preview">
+            <div ref={view} className={styles.view}>
+                <div ref={stage} className={styles.stage} inert>
+                    <PreviewContent label={label} preview={preview} viewport={THUMBNAIL_VIEWPORT} onLoad={fit} />
+                </div>
+            </div>
+            {isHtmlPreview(preview) ? (
+                <Button
+                    type="button"
+                    size="xs"
+                    variant="bordered"
+                    className={styles.open}
+                    aria-label={m.desktop_conversation_option_preview_run({ label })}
+                    onPress={onOpen}
+                >
+                    <Play />
+                    {m.desktop_conversation_option_preview_run_short()}
+                </Button>
+            ) : (
+                <Button
+                    type="button"
+                    size="xs"
+                    variant="bordered"
+                    iconOnly
+                    className={styles.open}
+                    aria-label={m.desktop_conversation_option_preview_open({ label })}
+                    tooltip={m.desktop_conversation_option_preview_open_short()}
+                    onPress={onOpen}
+                >
+                    <Expand />
+                </Button>
+            )}
         </div>
     );
 }
 
-function OptionPreview({ label, preview }: { label: string; preview: string }) {
-    if (isHtmlPreview(preview)) return <HtmlPreview label={label} html={preview} />;
+/** A preview at the width of the window, where a mockup runs; the arrows go through the options. */
+export function OptionPreviewDialog({
+    options,
+    openId,
+    onOpenChange,
+    onChoose,
+}: {
+    options: readonly PreviewedOption[];
+    openId?: string;
+    onOpenChange: (id: string | undefined) => void;
+    /** Absent when the question is over. */
+    onChoose?: (id: string) => void;
+}) {
+    const index = options.findIndex(option => option.id === openId);
+    const isOpen = index >= 0;
+    // The dialog keeps its content while it goes away.
+    const last = useRef(options[0]);
+    if (isOpen) last.current = options[index];
+    const option = last.current;
 
+    const step = (by: number) => onOpenChange(options[(index + by + options.length) % options.length]?.id);
+    const stepRef = useRef(step);
+    stepRef.current = step;
+    const closeRef = useRef(() => onOpenChange(undefined));
+    closeRef.current = () => onOpenChange(undefined);
+
+    useEffect(() => {
+        if (!isOpen) return;
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+            // The dialog hears Escape only from inside, and the focus is lost with a mockup that had it (another theme draws a new one).
+            if (event.key === 'Escape' && event.target === document.body) {
+                event.stopPropagation();
+                closeRef.current();
+                return;
+            }
+            const by = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
+            if (by === 0) return;
+            event.preventDefault();
+            event.stopPropagation();
+            stepRef.current(by);
+        };
+        document.addEventListener('keydown', onKeyDown, true);
+        return () => document.removeEventListener('keydown', onKeyDown, true);
+    }, [isOpen]);
+
+    if (!option) return null;
+
+    return (
+        <Dialog
+            name="option-preview"
+            width={1120}
+            isOpen={isOpen}
+            onOpenChange={open => {
+                if (!open) onOpenChange(undefined);
+            }}
+            closeButton
+            closeOnEscape
+            clickOut
+        >
+            <DialogLayout
+                title={option.label}
+                description={option.description}
+                actions={
+                    <>
+                        {options.length > 1 && (
+                            <div className={styles.steps}>
+                                <Button
+                                    size="sm"
+                                    variant="filling"
+                                    iconOnly
+                                    aria-label={m.desktop_conversation_previous_option()}
+                                    tooltip={m.desktop_conversation_previous_option()}
+                                    onPress={() => step(-1)}
+                                >
+                                    <ChevronLeft />
+                                </Button>
+                                <Button
+                                    size="sm"
+                                    variant="filling"
+                                    iconOnly
+                                    aria-label={m.desktop_conversation_next_option()}
+                                    tooltip={m.desktop_conversation_next_option()}
+                                    onPress={() => step(1)}
+                                >
+                                    <ChevronRight />
+                                </Button>
+                                <Text variant="xs" color="secondary" aria-live="polite">
+                                    {options.indexOf(option) + 1} / {options.length}
+                                </Text>
+                            </div>
+                        )}
+                        {onChoose && (
+                            <Button
+                                size="sm"
+                                color="primary"
+                                onPress={() => {
+                                    onChoose(option.id);
+                                    onOpenChange(undefined);
+                                }}
+                            >
+                                {m.desktop_conversation_choose_this_option()}
+                            </Button>
+                        )}
+                    </>
+                }
+            >
+                <div tabIndex={-1} className={styles.mockup} data-slot="option-preview-large">
+                    <LargePreview key={option.id} option={option} />
+                </div>
+            </DialogLayout>
+        </Dialog>
+    );
+}
+
+function LargePreview({ option }: { option: PreviewedOption }) {
+    const [viewport] = useState(() => Math.round(window.innerHeight * LARGE_SHARE));
+
+    if (isHtmlPreview(option.preview))
+        return <LiveMockup label={option.label} preview={option.preview} viewport={viewport} />;
+
+    return (
+        <div className={styles.large} style={{ maxHeight: viewport }}>
+            <TextPreview preview={option.preview} />
+        </div>
+    );
+}
+
+/**
+ * An agent's HTML with its scripts, cut off from the app: the frame has an origin of its own and no network (`@clowdy/protocol/previewFrame`). This window cannot look into it,
+ * so the page says how tall it is.
+ */
+function LiveMockup({ label, preview, viewport }: { label: string; preview: string; viewport: number }) {
+    const frame = useRef<HTMLIFrameElement>(null);
+    const [height, setHeight] = useState<number>();
+    const page = usePreviewPage(preview, viewport, true);
+    const sent = useRef<string>(undefined);
+
+    useEffect(() => {
+        const onMessage = (event: MessageEvent<LiveMessage | null>) => {
+            const element = frame.current;
+            if (!element || event.source !== element.contentWindow) return;
+            const { previewHeight, previewKey } = event.data ?? {};
+            if (typeof previewHeight === 'number') setHeight(Math.min(Math.max(previewHeight, 0), viewport));
+            // The frame is inside the dialog, which listens for its keys there.
+            if (previewKey && DIALOG_KEYS.includes(previewKey)) {
+                // An arrow takes this frame away, and the focus must not go with it.
+                element.closest<HTMLElement>('[data-slot="option-preview-large"]')?.focus({ preventScroll: true });
+                element.dispatchEvent(
+                    new KeyboardEvent('keydown', { key: previewKey, bubbles: true, cancelable: true })
+                );
+            }
+        };
+        window.addEventListener('message', onMessage);
+        return () => window.removeEventListener('message', onMessage);
+    }, [viewport]);
+
+    if (page === undefined) return null;
+
+    return (
+        <iframe
+            // The page takes a mockup once: another theme needs a new one.
+            key={page}
+            ref={frame}
+            className={styles.live}
+            data-ready={height !== undefined || undefined}
+            style={{ height: height ?? viewport }}
+            title={m.desktop_conversation_option_preview({ label })}
+            sandbox={PREVIEW_FRAME_SANDBOX}
+            src={PREVIEW_FRAME_PATH}
+            onLoad={event => {
+                // Writing the mockup into the page loads it again.
+                if (sent.current === page) return;
+                sent.current = page;
+                event.currentTarget.contentWindow?.postMessage(page, '*');
+            }}
+        />
+    );
+}
+
+interface ContentProps {
+    label: string;
+    preview: string;
+    /** What `100vh` means in an HTML preview. */
+    viewport: number;
+    /** An HTML preview is laid out and can be measured. */
+    onLoad: () => void;
+}
+
+function PreviewContent({ label, preview, viewport, onLoad }: ContentProps) {
+    if (isHtmlPreview(preview))
+        return <HtmlPicture label={label} preview={preview} viewport={viewport} onLoad={onLoad} />;
+
+    return <TextPreview preview={preview} />;
+}
+
+function TextPreview({ preview }: { preview: string }) {
     const ascii = asciiPreview(preview);
     if (ascii !== undefined) return <pre className={styles.ascii}>{ascii}</pre>;
 
     return <Markdown text={preview} />;
 }
 
-/** The lowest edge of what is seen of an element: its own, or that of a descendant it does not clip. */
-function lowestEdge(element: Element): number {
-    const own = element.getBoundingClientRect().bottom;
-    const view = element.ownerDocument.defaultView;
-    if (element !== element.ownerDocument.body && view?.getComputedStyle(element).overflowY !== 'visible') return own;
-
-    return Math.max(own, ...[...element.children].map(lowestEdge));
-}
-
 /**
- * An agent's HTML in a frame of its own: no scripts (`sandbox`), nothing from the network (the page's own policy), no presses or focus (`inert`).
+ * An agent's HTML as it looks before anything is pressed, in a frame of its own: no scripts (`sandbox`) and nothing from the network (the page's own policy).
  * `allow-same-origin` only lets this window measure the content; without `allow-scripts` the content cannot use it.
  */
-function HtmlPreview({ label, html }: { label: string; html: string }) {
-    const frame = useRef<HTMLIFrameElement>(null);
+function HtmlPicture({ label, preview, viewport, onLoad }: ContentProps) {
+    const page = usePreviewPage(preview, viewport);
+
+    if (page === undefined) return null;
+
+    return (
+        <iframe
+            className={styles.frame}
+            title={m.desktop_conversation_option_preview({ label })}
+            sandbox="allow-same-origin"
+            srcDoc={page}
+            onLoad={onLoad}
+        />
+    );
+}
+
+/** The page of an HTML preview in the app's theme; `undefined` until the rules of its classes are there. */
+function usePreviewPage(preview: string, viewport: number, live = false): string | undefined {
     const dark = useDarkTheme();
-    const page = useMemo(() => {
+    const css = usePreviewCss(preview);
+
+    return useMemo(() => {
+        if (css === undefined) return undefined;
         const tokens = getComputedStyle(document.documentElement);
         const colors = PREVIEW_COLORS.map(([name, token]) => [name, tokens.getPropertyValue(token).trim()] as const);
-        return htmlPreviewPage(html, colors, dark);
-    }, [html, dark]);
+        return htmlPreviewPage(preview, { colors, dark, css, viewport, live });
+    }, [preview, dark, css, viewport, live]);
+}
+
+/** The rules of the classes in an HTML preview; `undefined` until they are there, so that it is not seen without them. */
+function usePreviewCss(html: string): string | undefined {
+    const styled = hasClasses(html);
+    const [css, setCss] = useState<string>();
 
     useEffect(() => {
-        const element = frame.current;
-        if (!element) return;
+        if (!styled) return;
+        let current = true;
+        import('./previewTailwind')
+            .then(({ previewCss }) => previewCss(html))
+            .catch(() => '')
+            .then(rules => {
+                if (current) setCss(rules);
+            });
+        return () => {
+            current = false;
+        };
+    }, [html, styled]);
 
+    return styled ? css : '';
+}
+
+/** Runs `fit` when the element gets its width and each time that changes; a height is the result of a fit, so it starts none. */
+function useFitToWidth(view: RefObject<HTMLElement | null>, fit: () => void) {
+    useEffect(() => {
+        const element = view.current;
+        if (!element) return;
         let pending = 0;
         let fitted = 0;
-        // The content cannot change by itself (no scripts), so its height depends on the page and on the width of the frame alone.
-        const fit = () => {
-            const content = element.contentDocument;
-            if (!content?.body) return;
-            element.style.minWidth = '';
-            element.style.height = `${PREVIEW_VIEWPORT}px`;
-            // A mockup wider than the card scrolls in its place instead of being cut.
-            const { scrollWidth, clientWidth } = content.documentElement;
-            if (scrollWidth > clientWidth) element.style.minWidth = `${scrollWidth}px`;
-            // Positioned elements take no room in the body, so the lowest edge counts too.
-            element.style.height = `${Math.ceil(lowestEdge(content.body))}px`;
-            fitted = element.clientWidth;
-        };
         const observer = new ResizeObserver(() => {
-            if (element.clientWidth === fitted) return;
+            const { clientWidth } = element;
+            if (clientWidth === fitted) return;
+            fitted = clientWidth;
             cancelAnimationFrame(pending);
             pending = requestAnimationFrame(fit);
         });
 
         observer.observe(element);
-        element.addEventListener('load', fit);
         return () => {
-            element.removeEventListener('load', fit);
             cancelAnimationFrame(pending);
             observer.disconnect();
         };
-    }, []);
+    }, [view, fit]);
+}
 
-    return (
-        <iframe
-            ref={frame}
-            className={styles.frame}
-            title={m.desktop_conversation_option_preview({ label })}
-            sandbox="allow-same-origin"
-            srcDoc={page}
-            tabIndex={-1}
-            inert
-        />
-    );
+/** Lays the preview out at its own width, wider when it needs more, and makes it as small as the card is. */
+function fitThumbnail(view: HTMLElement, stage: HTMLElement) {
+    const room = view.clientWidth;
+    const frame = stage.querySelector('iframe');
+    const body = frame?.contentDocument?.body;
+    if (room === 0 || (frame && !body)) return;
+
+    const drawing = stage.firstElementChild?.tagName === 'PRE';
+    let width = Math.max(room, frame ? HTML_WIDTH : drawing ? 0 : TEXT_WIDTH);
+    stage.style.width = `${width}px`;
+    if (frame) frame.style.height = `${THUMBNAIL_VIEWPORT}px`;
+    width = Math.max(width, body ? body.ownerDocument.documentElement.scrollWidth : stage.scrollWidth);
+    stage.style.width = `${width}px`;
+    if (frame && body) frame.style.height = `${Math.ceil(lowestEdge(body))}px`;
+
+    const scale = room / width;
+    const height = Math.ceil(stage.offsetHeight * scale);
+    stage.style.transform = `scale(${scale})`;
+    view.style.setProperty('--preview-height', `${height}px`);
+    view.toggleAttribute('data-cut', height > view.clientHeight);
 }

@@ -19,6 +19,14 @@
     @ruleset typography-text-sm;
 }
 
+/* A card to read, with a head: 12px on every side. */
+.card[data-wide] {
+    width: min(21rem, calc(100vw - var(--spacing-24)));
+    gap: var(--spacing-12);
+    padding: var(--spacing-12);
+    overflow-y: auto;
+}
+
 @keyframes appear {
     from {
         opacity: 0;

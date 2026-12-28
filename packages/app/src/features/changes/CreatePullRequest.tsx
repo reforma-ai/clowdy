@@ -184,9 +184,7 @@ export function usePullRequestCreation({
         const progress = toast.progress({
             title: progressLabel,
             icon: request ? AiStar : ArrowUpRight,
-            total: 1,
             initialValue: null,
-            format: () => progressLabel,
         });
         runInAction(() => {
             facts.creatingPullRequest = true;

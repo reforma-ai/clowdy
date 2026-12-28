@@ -311,9 +311,7 @@ const ReadRemoval = observer(function ReadRemoval({
                 const progress = toast.progress({
                     title: m.desktop_worktree_removing_label({ name: label }),
                     icon: Trash,
-                    total: 1,
                     initialValue: null,
-                    format: () => m.desktop_worktree_removing_label({ name: label }),
                 });
                 void removeWorktree(target, read, choice, deleteOrigin ? origin : undefined)
                     .then(() =>

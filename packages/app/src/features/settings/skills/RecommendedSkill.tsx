@@ -145,9 +145,7 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
                 const progress = toast.progress({
                     title: m.desktop_installing_briefback(),
                     icon: Download,
-                    total: 1,
                     initialValue: null,
-                    format: () => m.desktop_conversation_working(),
                 });
                 let success = false;
                 void (async () => {

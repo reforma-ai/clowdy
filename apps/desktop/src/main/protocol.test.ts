@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { PREVIEW_FRAME_PATH } from '@clowdy/protocol/previewFrame';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import { sha256 } from './bundleManifest';
@@ -50,6 +51,17 @@ describe('createProtocolHandler', () => {
         expect((await get(handler, '/assets/app.js')).status).toBe(404);
         expect((await get(handler, '/assets/extra.js')).status).toBe(404);
     });
+});
+
+test("the page an agent's mockup runs in is cut off from the app and the network", async () => {
+    const response = await createProtocolHandler('/nowhere')(new Request(`${APP_ORIGIN}${PREVIEW_FRAME_PATH}`));
+    const policy = response.headers.get('content-security-policy')!.split('; ');
+
+    expect(response.status).toBe(200);
+    expect(policy).toContain("default-src 'none'");
+    expect(policy).toContain("frame-ancestors 'self'");
+    expect(policy.find(part => part.startsWith('sandbox'))).toBe('sandbox allow-scripts allow-forms');
+    expect(policy.join()).not.toContain('http');
 });
 
 describe('CONTENT_SECURITY_POLICY', () => {

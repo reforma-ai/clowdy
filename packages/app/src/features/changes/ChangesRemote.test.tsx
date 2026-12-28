@@ -1941,20 +1941,14 @@ describe('merging branches from the sync menu', () => {
         await press(button('Merge'));
         await settle();
         expect(dialog()).toBeNull();
-        expect(progress).toHaveBeenNthCalledWith(
-            1,
-            expect.objectContaining({ icon: MergeInto, initialValue: null, shimmerTitle: true })
-        );
+        expect(progress).toHaveBeenNthCalledWith(1, expect.objectContaining({ icon: MergeInto, initialValue: null }));
         expect(progress.mock.calls[0]?.[0].cancel).toBeUndefined();
         expect(merge.mock.calls.filter(call => call[2].action === 'merge')).toHaveLength(1);
         await open('Merge into branch…');
         await press(button('Merge'));
         await settle();
         expect(dialog()).toBeNull();
-        expect(progress).toHaveBeenNthCalledWith(
-            2,
-            expect.objectContaining({ icon: MergeInto, initialValue: null, shimmerTitle: true })
-        );
+        expect(progress).toHaveBeenNthCalledWith(2, expect.objectContaining({ icon: MergeInto, initialValue: null }));
         expect(merge.mock.calls.filter(call => call[2].action === 'merge')).toHaveLength(1);
         await act(async () => releaseMerge.resolve());
         await settle();

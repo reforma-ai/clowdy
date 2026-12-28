@@ -13,14 +13,25 @@ import { ChevronDown } from '@clowdy/icons/8';
 import { Edit } from '@clowdy/icons/12';
 import { CircleCheck, Plus, ChevronDown as StepChevronDown, ChevronUp as StepChevronUp } from '@clowdy/icons/14';
 import { SendBold } from '@clowdy/icons/16';
-import { use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { cn } from '@clowdy/lib';
+import {
+    type CSSProperties,
+    use,
+    useCallback,
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+    useSyncExternalStore,
+} from 'react';
 import { Focusable } from 'react-aria-components';
 import { flushSync } from 'react-dom';
 
 import { isPicture } from '../shared/pictures';
 import { AskOptionMarker } from './AskOptionMarker';
 import { Markdown } from './Markdown';
-import { OptionPreviews } from './OptionPreviews';
+import { OptionPreview, OptionPreviewDialog, type PreviewedOption } from './OptionPreviews';
 import { OwnAnswerContext } from './ownAnswerContext';
 import { personMarkdown } from './personMarkdown';
 import styles from './QuestionPanel.module.css';
@@ -179,8 +190,10 @@ function AnsweredFiles({ attachments }: { attachments: readonly Attachment[] }) 
     );
 }
 
-/** How long the pointer rests on an option before its preview is shown. */
-const POINT_DELAY_MS = 100;
+/** Cards stand up to three in a row, four as two by two; a narrow place takes fewer (`.optionCards`). */
+function cardColumns(count: number): CSSProperties {
+    return { '--option-columns': count === 4 ? 2 : Math.min(count, 3) } as CSSProperties;
+}
 
 function QuestionOptionsCard({
     question,
@@ -220,26 +233,13 @@ function QuestionOptionsCard({
     const hasUnpickedOptions = answered && question.options.some(option => !selectedKeys.has(option.id));
     const showOwn = !answered || customSelected;
 
-    // The option under the pointer or the focus, until it leaves the card.
-    const [pointedId, setPointedId] = useState<string>();
     const previewed = useMemo(
-        () => question.options.filter((option): option is NormalizedOption & { preview: string } => !!option.preview),
+        () => question.options.filter((option): option is PreviewedOption => !!option.preview),
         [question.options]
     );
-    const shownPreview =
-        previewed.find(option => option.id === pointedId) ??
-        previewed.findLast(option => selectedKeys.has(option.id)) ??
-        previewed.find(option => option.recommended) ??
-        previewed[0];
-    const pointing = useRef<number>(undefined);
-    useEffect(() => () => clearTimeout(pointing.current), []);
-    const pointAt = (id: string | undefined, delay = 0) => {
-        clearTimeout(pointing.current);
-        if (delay === 0) setPointedId(id);
-        else pointing.current = window.setTimeout(() => setPointedId(id), delay);
-    };
-    const optionOf = (target: EventTarget) =>
-        (target as Element).closest('[data-option-id]')?.getAttribute('data-option-id') ?? undefined;
+    // An answered question is read again for its answer: the previews come back with the options that were not picked.
+    const asCards = previewed.length > 0 && (!answered || showUnpicked);
+    const [openPreviewId, setOpenPreviewId] = useState<string>();
 
     // The words of an option can be selected, to carry a piece of one into the person's own answer. While a row is pressed the library keeps text from being
     // selected, so a press on the words does not reach the row, and a click that left nothing selected picks it instead.
@@ -312,41 +312,19 @@ function QuestionOptionsCard({
         if (option) {
             event.preventDefault();
             pickOption(option.id);
-            pointAt(option.id);
         }
     };
 
     const card = (
         <Show when={visibleOptions.length > 0 || showOwn}>
-            <div
-                className={styles.card}
-                role="group"
-                aria-label={title}
-                onKeyDownCapture={handleKeyDown}
-                onPointerOver={event => {
-                    const id = optionOf(event.target);
-                    // Rows the pointer only crosses on its way to the previews, to scroll one, do not switch them.
-                    if (id) pointAt(id, POINT_DELAY_MS);
-                    else clearTimeout(pointing.current);
-                }}
-                onPointerLeave={() => pointAt(undefined)}
-                onFocusCapture={event => {
-                    const id = optionOf(event.target);
-                    if (id) pointAt(id);
-                }}
-                onBlurCapture={event => {
-                    if (!event.currentTarget.contains(event.relatedTarget)) pointAt(undefined);
-                }}
-            >
-                {/* An answered question is read again for its answer: the previews come back with the options that were not picked. */}
-                {shownPreview && (!answered || showUnpicked) && (
-                    <OptionPreviews options={previewed} shownId={shownPreview.id} />
-                )}
+            <div className={styles.card} role="group" aria-label={title} onKeyDownCapture={handleKeyDown}>
                 <Show when={visibleOptions.length > 0}>
                     <GridList
-                        className={styles.optionList}
+                        className={cn(styles.optionList, asCards && styles.optionCards)}
+                        style={asCards ? cardColumns(question.options.length) : undefined}
                         aria-label={title}
                         size="md"
+                        layout={asCards ? 'grid' : 'stack'}
                         interactive={!answered}
                         selectionMode={multiSelect ? 'multiple' : 'single'}
                         disallowEmptySelection={!multiSelect && !customSelected}
@@ -367,6 +345,17 @@ function QuestionOptionsCard({
                                     data-answered={answered ? '' : undefined}
                                     data-option-id={option.id}
                                 >
+                                    {asCards && option.preview && (
+                                        <Box slot="startAffix" className={styles.optionPreview}>
+                                            <OptionPreview
+                                                option={option as PreviewedOption}
+                                                onOpen={() => {
+                                                    onInteract?.();
+                                                    setOpenPreviewId(option.id);
+                                                }}
+                                            />
+                                        </Box>
+                                    )}
                                     <Text slot="icon" variant="sm" className={styles.optionIcon} aria-hidden>
                                         <AskOptionMarker number={number} multiSelect={multiSelect} />
                                     </Text>
@@ -465,11 +454,34 @@ function QuestionOptionsCard({
         </Show>
     );
 
-    if (!hasUnpickedOptions) return card;
+    const previews = previewed.length > 0 && (
+        <OptionPreviewDialog
+            options={previewed}
+            openId={openPreviewId}
+            onOpenChange={setOpenPreviewId}
+            onChoose={
+                answered
+                    ? undefined
+                    : id => {
+                          onInteract?.();
+                          if (!selectedKeys.has(id)) pickOption(id);
+                      }
+            }
+        />
+    );
+
+    if (!hasUnpickedOptions)
+        return (
+            <>
+                {card}
+                {previews}
+            </>
+        );
 
     return (
         <div className={styles.answeredStack}>
             {card}
+            {previews}
             <Button
                 type="button"
                 variant="inline"

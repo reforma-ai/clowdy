@@ -1,0 +1,21 @@
+.status {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-4);
+    flex-shrink: 0;
+    color: var(--color-secondary-muted-text);
+    font-size: calc(var(--text-xs) - var(--spacing-1));
+    font-weight: 500;
+}
+
+.status[data-state='open'] {
+    color: var(--color-success-text);
+}
+
+.status[data-state='merged'] {
+    color: var(--color-accent-text);
+}
+
+.status[data-state='closed'] {
+    color: var(--color-danger-text);
+}

@@ -64,7 +64,7 @@ test('loads built apps/web bundle and serves authenticated SPA, /v1/* apiToken, 
     const csp = indexRes.headers.get('content-security-policy') ?? '';
     expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval'");
     expect(csp).toContain("style-src 'self' 'unsafe-inline'");
-    expect(csp).toContain('frame-src blob:');
+    expect(csp).toContain("frame-src 'self' blob:");
     const html = await indexRes.text();
     const scriptMatch = /src="(\/assets\/[^"]+\.js)"/.exec(html);
     expect(scriptMatch).not.toBeNull();

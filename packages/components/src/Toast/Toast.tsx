@@ -65,9 +65,9 @@ interface ToastStatus {
 }
 
 interface ToastProgress {
-    total: number;
+    total?: number;
     format?: (value: number | null) => string;
-    shimmerTitle?: boolean;
+    phase?: () => string;
     subscribe: (listener: () => void) => () => void;
     getSnapshot: () => { value: number | null };
 }
@@ -80,26 +80,16 @@ const ToastProgressContent = observer(function ToastProgressContent({
     title?: string;
 }) {
     const { value } = useSyncExternalStore(progress.subscribe, progress.getSnapshot);
-    const formatted = progress.format?.(value);
-    if (progress.shimmerTitle) {
-        return (
-            <Text slot="title">
-                <Shimmer className={styles.shimmerTitle}>{formatted ?? title ?? m.common_progress()}</Shimmer>
-            </Text>
-        );
-    }
+    const { total } = progress;
+    const label = progress.phase?.() ?? title ?? m.common_progress();
+    const measured = total !== undefined && value !== null;
     const description =
-        formatted ?? (value === null ? undefined : m.common_items_processed({ count: value, total: progress.total }));
+        progress.format?.(value) ?? (measured ? m.common_items_processed({ count: value, total }) : undefined);
     return (
         <>
-            {description !== undefined && description !== title && <Text slot="description">{description}</Text>}
-            <ProgressBar
-                className={styles.progress}
-                aria-label={title ?? m.common_progress()}
-                value={value ?? undefined}
-                isIndeterminate={value === null}
-                maxValue={progress.total}
-            />
+            <Text slot="title">{measured ? label : <Shimmer className={styles.shimmerTitle}>{label}</Shimmer>}</Text>
+            {description && description !== label && <Text slot="description">{description}</Text>}
+            {measured && <ProgressBar className={styles.progress} aria-label={label} value={value} maxValue={total} />}
         </>
     );
 });
@@ -231,12 +221,11 @@ export const ToastRegion = observer(function ToastRegion({
             {({ toast: t }) => {
                 const { action, progress } = t.content;
                 const Icon = t.content.icon ?? (progress ? Oclock : TYPE_ICONS[t.content.type ?? 'default']);
-                const progressContent = progress && (
+                const title = progress ? (
                     <ToastProgressContent progress={progress} title={t.content.title} />
+                ) : (
+                    t.content.title != null && <Text slot="title">{t.content.title}</Text>
                 );
-                const title = progress?.shimmerTitle
-                    ? progressContent
-                    : t.content.title != null && <Text slot="title">{t.content.title}</Text>;
                 const actionByTitle = Boolean(title) && action?.placement === 'title';
                 const actionButton = action && (
                     <Button
@@ -260,7 +249,7 @@ export const ToastRegion = observer(function ToastRegion({
                         data-type={t.content.type ?? 'default'}
                         data-contrast={t.content.contrast === false ? 'false' : undefined}
                         data-toast-status={t.content.status ? '' : undefined}
-                        data-toast-shimmer={progress?.shimmerTitle || undefined}
+                        data-toast-progress={Boolean(progress) || undefined}
                     >
                         {t.content.press && (
                             <button
@@ -311,7 +300,6 @@ export const ToastRegion = observer(function ToastRegion({
                                             )}
                                         </Text>
                                     </Show>
-                                    {!progress?.shimmerTitle && progressContent}
                                 </AriaToastContent>
                             </div>
                         </div>
@@ -375,19 +363,20 @@ export const toast = {
         total,
         icon,
         format,
+        phase,
         cancel,
-        initialValue = 0,
-        shimmerTitle,
+        initialValue = total === undefined ? null : 0,
     }: {
         title: string;
-        total: number;
+        /** The total for measured progress. Omit it for work without a measurable total. */
+        total?: number;
         /** The operation shown in the leading tile. */
         icon?: ToastIcon;
         format?: (value: number | null) => string;
+        /** The current phase, when it should replace the title. Reevaluated on update. */
+        phase?: () => string;
         cancel?: { label: string; onPress: () => void };
         initialValue?: number | null;
-        /** For work with no known total, shimmer the current phase (from `format`, or `title`) in place of the bar. */
-        shimmerTitle?: boolean;
     }) => {
         let snapshot: { value: number | null } = { value: initialValue };
         const listeners = new Set<() => void>();
@@ -399,7 +388,7 @@ export const toast = {
             progress: {
                 total,
                 format,
-                shimmerTitle,
+                phase,
                 subscribe: listener => {
                     listeners.add(listener);
                     return () => void listeners.delete(listener);

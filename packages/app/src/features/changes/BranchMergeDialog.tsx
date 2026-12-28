@@ -659,10 +659,8 @@ const BranchMergeDialog = observer(function BranchMergeDialog({
         const progress = toast.progress({
             title: phase,
             icon: strategy === 'rebase' ? MergeBase : MergeInto,
-            total: 1,
             initialValue: null,
-            shimmerTitle: true,
-            format: () => phase,
+            phase: () => phase,
         });
         const gitFacts = gitFactsOf(transport);
         const release = gitFacts.observe(placeKey);

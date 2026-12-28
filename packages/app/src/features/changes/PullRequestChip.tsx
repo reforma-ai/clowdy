@@ -4,7 +4,7 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { Close } from '@clowdy/icons/12';
-import { CircleCheck, CircleMinus, CircleWarning, MergeCancel, MergeInto } from '@clowdy/icons/14';
+import { CircleCheck, CircleMinus, CircleWarning } from '@clowdy/icons/14';
 import { Github, Gitlab } from '@clowdy/icons/logo';
 
 import { areChecksRunning, hasChecks } from '../ciRuns/ciRun';
@@ -12,6 +12,7 @@ import { openEffects } from '../openWith';
 import { forgeWords, pullRequestNumber } from './forgeWords';
 import { PULL_REQUEST_STATE_LABEL } from './gitSummary';
 import styles from './PullRequestChip.module.css';
+import { PullRequestStatus } from './PullRequestStatus';
 
 import type { GitChecks, GitPullRequestSummary } from '@clowdy/protocol';
 
@@ -94,7 +95,6 @@ export function PullRequestChip({
     onShowChecks: (button: Element) => void;
     onUnlink?: () => void;
 }) {
-    const StatusIcon = pr.state === 'closed' ? MergeCancel : MergeInto;
     const words = forgeWords(provider);
     const number = pullRequestNumber(pr.number, provider);
     const hasEndAffix = hasChecks(pr.checks) || onUnlink !== undefined;
@@ -162,14 +162,7 @@ export function PullRequestChip({
                 </Text>
                 <Text variant="xs" color="secondary" className={styles.metadata}>
                     {number}
-                    <span
-                        className={styles.status}
-                        data-state={statusUnknown ? undefined : pr.state}
-                        title={statusNote}
-                    >
-                        {!statusUnknown && <StatusIcon size={10} data-state={pr.state} aria-hidden="true" />}
-                        {statusUnknown ? statusNote : PULL_REQUEST_STATE_LABEL[pr.state]}
-                    </span>
+                    <PullRequestStatus state={statusUnknown ? undefined : pr.state} note={statusNote} />
                     {sourceLabel && (
                         <span className={styles.source} title={sourceLabel}>
                             {sourceLabel}

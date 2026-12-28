@@ -104,7 +104,6 @@ export class CloneJob {
             : toast.progress({
                   title: m.desktop_settings_clone_pending(),
                   icon: GitFolder,
-                  total: 100,
                   initialValue: null,
                   format: () => {
                       const { label, percent } = this.#progress;
@@ -124,7 +123,7 @@ export class CloneJob {
                     if (next.movedTo) this.movedTo = next.movedTo;
 
                     this.#progress = { label: next.label, ...(percent !== undefined && { percent }) };
-                    progress?.update(percent ?? null);
+                    progress?.update(null);
 
                     for (const listener of this.#listeners) listener();
                 },

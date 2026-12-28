@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { messageWithFiles } from '../attachments/message';
 import { withResultFiles } from '../engine/tool-result';
+import { withIcons } from './preview-icons';
 import { formatAutoAnswerNote } from './service';
 import { defineTool } from './tool-kit';
 
@@ -28,16 +29,16 @@ function normalizeOptionLabel(label: string, recommended?: boolean): { label: st
     };
 }
 
-const PREVIEW_LIMIT = 16_000;
+const PREVIEW_LIMIT = 40_000;
 
-/** What an HTML preview may not hold: it is a fragment drawn with inline styles in a frame without scripts. */
+/** What an HTML preview may not hold: it is a fragment run in a frame without a network. */
 function previewProblem(preview: string): string | undefined {
     if (!isHtmlPreview(preview)) return undefined;
     if (/<(?:!doctype|html|head|body)\b/i.test(preview)) {
         return 'preview must be an HTML fragment, not a full document (no <html>, <head>, <body> or <!DOCTYPE>)';
     }
-    if (/<(?:script|style)\b/i.test(preview)) {
-        return 'preview must not contain <script> or <style> tags; use inline style attributes';
+    if (/<script\b[^>]*\ssrc\s*=/i.test(preview)) {
+        return 'preview cannot load a script; write it inline in a <script> tag';
     }
     if (/<(?:link|meta|base|iframe|object|embed)\b/i.test(preview)) {
         return 'preview must not load or embed anything (no <link>, <meta>, <base>, <iframe>, <object> or <embed>)';
@@ -69,7 +70,7 @@ const optionSchema = z.object({
         })
         .optional()
         .describe(
-            'What this option looks like, shown above the options while the user points at it. For layouts, mockups and code worth comparing by eye; leave it out for yes/no and text-only choices. Give it to every option of the question, with the same content and size where possible. Either an HTML fragment that starts with a tag (inline style attributes only; no scripts, <style>, links or remote files; about 640px wide; use var(--text), var(--muted), var(--border), var(--surface), var(--fill), var(--accent), var(--accent-text) so it fits light and dark themes), or Markdown with ASCII art or code in a fenced block (up to 80 columns)'
+            'What this option looks like, drawn as a picture in its card; the cards stand side by side, and it opens at the width of the window, where an HTML mockup runs and can be tried. For layouts, mockups and code worth comparing by eye; leave it out for yes/no and text-only choices. Give it to every option of the question, with the same content and size where possible. Either an HTML fragment that starts with a tag, or Markdown with ASCII art or code in a fenced block. HTML: style it with Tailwind v4 classes (hover:, focus:, group-hover:, peer-checked: and md: work; dark: follows the theme) or inline style attributes. For colours that fit the light and dark theme use text, muted, border, surface, fill, accent and accent-text, as classes (bg-surface, text-muted, bg-accent text-accent-text) or variables (var(--surface)). Icons: <i data-lucide="search" class="size-4"></i> with any Lucide name. A mockup worth trying can work: inline <script> with plain JavaScript (tabs, dialogs, menus, steps) runs once it is opened, without storage or network; the card shows only the HTML as it is before any script, so put the first state in the HTML. No remote files, libraries or full documents; for a photo use a plain block. It is laid out 480px wide and made smaller to fit the card, so draw few, large elements'
         ),
 });
 
@@ -129,6 +130,16 @@ const askUserSchema = z
         }
     });
 
+type OptionInput = z.infer<typeof optionSchema>;
+
+/** The HTML previews that have a place for an icon, with it drawn. */
+async function previewsWithIcons(options: readonly OptionInput[]): Promise<Map<OptionInput, string>> {
+    const drawn = options.filter(option => option.preview?.includes('data-lucide') && isHtmlPreview(option.preview));
+    const previews = await withIcons(drawn.map(option => option.preview!));
+
+    return new Map(drawn.map((option, index) => [option, previews[index]!]));
+}
+
 function resolveSingleOption(question: QuestionEntry, raw: string): string {
     if (question.multiSelect) return raw;
     return question.options.find(candidate => candidate.id === raw)?.label ?? raw;
@@ -141,6 +152,7 @@ export function askUserTool({ runs, pauseQuestion, directQuestionDefault }: Tool
         'Asks all independent questions in one card and waits for the answers. Ask dependent questions in a later call. Offer concrete options, mark your recommendation with recommended: true, and set multiSelect when several options can apply. When the options differ in how they look, put a mockup of each in its preview, not in the description. Decide routine matters yourself.',
         askUserSchema,
         async (input, signal, directQuestion) => {
+            const previews = await previewsWithIcons(input.questions.flatMap(question => question.options));
             const normalized: QuestionEntry[] = input.questions.map(question => ({
                 id: question.id,
                 ...(question.label && { label: question.label }),
@@ -155,7 +167,7 @@ export function askUserTool({ runs, pauseQuestion, directQuestionDefault }: Tool
                         label: normalizedOption.label,
                         ...(description && { description }),
                         ...(normalizedOption.recommended && { recommended: true }),
-                        ...(option.preview?.trim() && { preview: option.preview }),
+                        ...(option.preview?.trim() && { preview: previews.get(option) ?? option.preview }),
                     };
                 }),
             }));

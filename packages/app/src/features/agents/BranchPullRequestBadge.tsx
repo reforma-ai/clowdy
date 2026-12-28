@@ -3,11 +3,16 @@ import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
 import { MergeInto, WorktreeFolder } from '@clowdy/icons/14';
+import { parsePullRequestUrl } from '@clowdy/protocol';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { HoverCard } from '../../shared/HoverCard';
 import { baseDisplayName } from '../changes/baseName';
 import { type BranchPullRequestKey, useBranchPullRequests } from '../changes/branchPullRequests';
 import { CommitCountBadge } from '../changes/CommitCountBadge';
+import { pullRequestNumber } from '../changes/forgeWords';
+import { PULL_REQUEST_STATE_LABEL } from '../changes/gitSummary';
+import { PullRequestPreview } from '../changes/PullRequestPreview';
 import { useNearViewport } from '../changes/useNearViewport';
 import { openEffects } from '../openWith';
 import styles from './BranchPullRequestBadge.module.css';
@@ -126,20 +131,12 @@ export function BranchPullRequestBadge({
         );
 
     const state = target.state;
-    const summary = `${state === 'open' ? 'Open' : state === 'draft' ? 'Draft' : 'Merged'} PR #${target.number}`;
-    const prLabel = `${summary}${fact?.stale ? ' (last known)' : ''}`;
-    const label = crossWorktree
-        ? `${m.desktop_conversation_thread_works_in_a_different_worktree()}\n${prLabel}`
-        : prLabel;
-    const tooltip = crossWorktree ? (
-        <>
-            {m.desktop_conversation_thread_works_in_a_different_worktree()}
-            <br />
-            {prLabel}
-        </>
-    ) : (
-        prLabel
-    );
+    // One that was just made is known before the branch's list, which says the site.
+    const provider =
+        fact?.value?.provider ?? (parsePullRequestUrl(target.url)?.provider === 'gitlab' ? 'gitlab' : undefined);
+    const summary = `${PULL_REQUEST_STATE_LABEL[state]} ${pullRequestNumber(target.number, provider)}`;
+    const prLabel = fact?.stale ? `${summary}, ${m.desktop_git_request_last_known_status()}` : summary;
+    const placeNote = crossWorktree ? m.desktop_conversation_thread_works_in_a_different_worktree() : undefined;
 
     return (
         <>
@@ -154,11 +151,21 @@ export function BranchPullRequestBadge({
                 data-hover-only={hoverOnly || undefined}
                 data-pr-state={state}
                 data-stale={fact?.stale || undefined}
-                aria-label={label}
-                tooltip={tooltip}
+                aria-label={placeNote ? `${placeNote}\n${prLabel}` : prLabel}
                 onPress={() => openEffects.openUrl(target.url)}
             >
                 <MergeInto size={12} aria-hidden="true" />
+                {branchKey && (
+                    <HoverCard rowSelector="[data-pr-state]" placement="right" wide closeOnPress>
+                        <PullRequestPreview
+                            projectId={branchKey.projectId}
+                            pr={target}
+                            provider={provider}
+                            stale={fact?.stale}
+                            note={placeNote}
+                        />
+                    </HoverCard>
+                )}
             </Button>
         </>
     );

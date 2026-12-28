@@ -1743,6 +1743,7 @@ export function AgentList({
                             }
                             isOpen={menuOpenId === chat.id}
                             onOpenChange={open => setMenuOpenId(open ? chat.id : null)}
+                            transport={ownerBinding.transport}
                             branchKey={
                                 card &&
                                 (chat.workspace
@@ -2082,6 +2083,7 @@ function RowEnd({
     status,
     isOpen,
     onOpenChange,
+    transport,
     branchKey,
     showPullRequests,
     crossWorktree,
@@ -2092,6 +2094,8 @@ function RowEnd({
     status: ReactNode;
     isOpen: boolean;
     onOpenChange: (isOpen: boolean) => void;
+    /** The device the chat is on. */
+    transport: Transport;
     branchKey?: BranchPullRequestKey;
     showPullRequests: boolean;
     crossWorktree: boolean;
@@ -2120,13 +2124,15 @@ function RowEnd({
                         onPress={() => actions.archive(chat)}
                     />
                 )}
-                <BranchPullRequestBadge
-                    className={styles.pullRequests}
-                    branchKey={branchKey}
-                    visible
-                    hoverOnly={!showPullRequests}
-                    crossWorktree={crossWorktree}
-                />
+                <PlaceTransportProvider value={transport}>
+                    <BranchPullRequestBadge
+                        className={styles.pullRequests}
+                        branchKey={branchKey}
+                        visible
+                        hoverOnly={!showPullRequests}
+                        crossWorktree={crossWorktree}
+                    />
+                </PlaceTransportProvider>
             </RowControls>
             {status}
         </span>

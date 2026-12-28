@@ -132,3 +132,13 @@ test('a backend without a web folder serves no page', async () => {
     expect((await get('/')).status).toBe(426);
     expect((await get('/', { headers: { origin: 'http://127.0.0.1' } })).status).toBe(403);
 });
+
+test('the page a mockup runs in has a policy of its own, with scripts and no origin or network', async () => {
+    const { get } = await backend(loadBackendWeb(pages()));
+    const page = await get('/preview-frame');
+    const policy = page.headers.get('content-security-policy') ?? '';
+    expect(page.status).toBe(200);
+    expect(policy).toContain("default-src 'none'");
+    expect(policy).toContain("frame-ancestors 'self'");
+    expect(policy).toEndWith('sandbox allow-scripts allow-forms');
+});

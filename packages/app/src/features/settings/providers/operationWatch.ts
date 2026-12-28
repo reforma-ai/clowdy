@@ -50,7 +50,6 @@ function progress(watch: Watch, agent: Pick<Subject, 'name'>) {
         watch.progress = toast.progress({
             title: agent.name,
             icon: watch.action === 'install' ? Download : Refresh,
-            total: 1,
             initialValue: null,
             format: () => (watch.action === 'install' ? 'Installing…' : 'Updating…'),
         });

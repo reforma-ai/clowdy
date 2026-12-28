@@ -384,27 +384,29 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
                             />
                         </span>
                     )}
-                    {card.main && cardAvailable && daemonConnected && secondaryReady ? (
-                        <FolderCheckoutBadge
-                            key={JSON.stringify([card.daemonId, project.id, card.folder.id, card.folder.path])}
-                            branchKey={branchKey}
-                            className={styles.pullRequests}
-                            projectId={project.id}
-                            folder={card.folder}
-                            transport={cardTransport}
-                            worktree={card.actual}
-                            aheadMenu={aheadMenu}
-                        />
-                    ) : (
-                        <BranchPullRequestBadge
-                            branchKey={currentBranchKey}
-                            className={styles.pullRequests}
-                            visible
-                            crossWorktree={false}
-                            worktree={currentWorktree}
-                            aheadMenu={aheadMenu}
-                        />
-                    )}
+                    <PlaceTransportProvider value={cardTransport}>
+                        {card.main && cardAvailable && daemonConnected && secondaryReady ? (
+                            <FolderCheckoutBadge
+                                key={JSON.stringify([card.daemonId, project.id, card.folder.id, card.folder.path])}
+                                branchKey={branchKey}
+                                className={styles.pullRequests}
+                                projectId={project.id}
+                                folder={card.folder}
+                                transport={cardTransport}
+                                worktree={card.actual}
+                                aheadMenu={aheadMenu}
+                            />
+                        ) : (
+                            <BranchPullRequestBadge
+                                branchKey={currentBranchKey}
+                                className={styles.pullRequests}
+                                visible
+                                crossWorktree={false}
+                                worktree={currentWorktree}
+                                aheadMenu={aheadMenu}
+                            />
+                        )}
+                    </PlaceTransportProvider>
                 </RowControls>
             }
         />

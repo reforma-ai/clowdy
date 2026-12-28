@@ -126,7 +126,6 @@ export async function openDeleteBranch(
                     const progress = toast.progress({
                         title: localizedMessages.desktop_settings_branch_delete_pending({ branch: display }),
                         icon: Trash,
-                        total: 1,
                         initialValue: null,
                         format: () =>
                             choice.origin && preview.localCommit

@@ -2968,7 +2968,7 @@ describe('a chat that works in a worktree', () => {
                 fact.stale = true;
             })
         );
-        expect(badge(cardKey)?.getAttribute('aria-label')).toContain('last known');
+        expect(badge(cardKey)?.getAttribute('aria-label')).toContain('Last known status');
         await act(async () =>
             runInAction(() => {
                 fact.stale = false;
