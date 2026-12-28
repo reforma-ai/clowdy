@@ -1,8 +1,8 @@
 import { FileIcon } from '@clowdy/components/FileIcon';
 import * as m from '@clowdy/i18n/messages';
-import { ArrowUpRight, MergeInto } from '@clowdy/icons/14';
 import { folderNames } from '@clowdy/protocol';
 
+import { LinkIcon } from './LinkIcon';
 import {
     isFolderReference,
     isUrlReference,
@@ -34,7 +34,7 @@ export function referenceView(reference: TaskReference, folders: readonly Projec
         return {
             name,
             description,
-            icon: isPullRequest ? <MergeInto aria-hidden="true" /> : <ArrowUpRight aria-hidden="true" />,
+            icon: <LinkIcon href={href} isPullRequest={isPullRequest} />,
             hint: href ?? m.desktop_output_link_unavailable(),
             opens: href !== undefined,
         };
