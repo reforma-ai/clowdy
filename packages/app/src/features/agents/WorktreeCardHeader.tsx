@@ -286,9 +286,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
                     {name && (
                         <>
                             <span className={styles.worktreeDivider} aria-hidden="true" />
-                            <span className={`${styles.title} ${styles.worktreeBranch}`} title={name}>
-                                {name}
-                            </span>
+                            <span className={`${styles.title} ${styles.worktreeBranch}`}>{name}</span>
                         </>
                     )}
                 </span>
