@@ -73,7 +73,7 @@ export function ComposerBannerList({
     if (variant === 'popover')
         return (
             <CollapsibleMotionContent>
-                <div className={styles.listRows}>
+                <div className={styles.listRows} data-variant={variant}>
                     {header && <div className={styles.listNote}>{header}</div>}
                     {list}
                 </div>

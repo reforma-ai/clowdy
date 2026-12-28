@@ -9,7 +9,7 @@ import { Dialog } from 'react-aria-components';
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectUi } from '../../stores';
 import { appendTextIntoComposer, useHasComposer } from '../chats/composerBridge';
-import { CiLinkButton, CiRunDetails, CiStateIcon, ciSummary } from './CiRunDetails';
+import { CiLinkButton, CiRunDetails, CiRunSummary, CiStateIcon } from './CiRunDetails';
 import { fixRequest } from './ciRun';
 import { cardViewOf, rememberCardView } from './ciRunMemory';
 import styles from './PullRequestCiPopover.module.css';
@@ -19,7 +19,8 @@ import { usePullRequestCi } from './usePullRequestCi';
 import type { ProjectId } from '@clowdy/protocol';
 import type { RefObject } from 'react';
 
-const WIDTH = 360;
+/** As wide as the row it opens under, within what the names of the jobs need and what they can use. */
+const WIDTH = 'clamp(17.5rem, var(--trigger-width), 22.5rem)';
 
 export interface PullRequestCiPopoverProps {
     projectId: ProjectId;
@@ -29,7 +30,7 @@ export interface PullRequestCiPopoverProps {
     onClose: () => void;
 }
 
-/** The CI of a pull request, opened from the counter in its row. It is read only while the popover is open. */
+/** The CI of a pull request, opened from the counter in its row, which `triggerRef` is. It is read only while the popover is open. */
 export function PullRequestCiPopover({ triggerRef, onClose, ...ci }: PullRequestCiPopoverProps) {
     return (
         <Popover
@@ -37,10 +38,9 @@ export function PullRequestCiPopover({ triggerRef, onClose, ...ci }: PullRequest
             isOpen
             onOpenChange={open => !open && onClose()}
             placement="bottom end"
-            // Clear of the row the counter is in, which is taller than the counter.
-            offset={14}
+            offset={4}
             spacing="none"
-            width={WIDTH}
+            style={{ width: WIDTH, maxWidth: WIDTH }}
         >
             <Dialog className={styles.dialog} aria-label={m.desktop_ci_checks_of({ title: ci.title })}>
                 <PullRequestCi {...ci} onClose={onClose} />
@@ -77,13 +77,10 @@ const PullRequestCi = observer(function PullRequestCi({
             <div className={styles.header}>
                 {run && <CiStateIcon state={run.state} />}
                 <Text variant="xs" weight="medium" truncate className={styles.title} title={title}>
-                    {title}
+                    {/* The row above has the title. */}
+                    {run?.afterMerge ? m.desktop_ci_after_merge() : title}
                 </Text>
-                {run && (
-                    <Text variant="xs" color={run.state === 'failed' ? 'danger' : 'secondary'}>
-                        {ciSummary(run)}
-                    </Text>
-                )}
+                {run && <CiRunSummary run={run} withoutMerge />}
                 <CiLinkButton url={url} title={title} isPullRequest />
             </div>
             {run ? (

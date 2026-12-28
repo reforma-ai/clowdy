@@ -33,7 +33,7 @@
 }
 
 .barsInset {
-    padding: var(--spacing-xxs) calc(var(--spacing-xs) + var(--spacing-md)) var(--spacing-sm);
+    padding: var(--spacing-xxs) calc(var(--spacing-xs) + var(--spacing-md)) var(--spacing-xs);
 }
 
 .bar {
@@ -61,17 +61,24 @@
     background-color: var(--color-danger);
 }
 
-/* Eight rows with their gaps. More scroll. */
+/* Eight rows of two lines with their gaps. More scroll. */
 .viewport {
     flex: 0 1 auto;
     min-height: 0;
-    max-height: min(50vh, calc(8 * var(--spacing-30) + 9 * var(--spacing-xxs)));
+    max-height: min(
+        50vh,
+        calc(8 * (var(--spacing-30) + var(--spacing-xxs) + var(--leading-xs)) + 9 * var(--spacing-xxs))
+    );
 }
 
 /* The marks stand on the header's column, whose button has a border of 1px. The hover plate is 4px inside the card. */
 .jobs {
     --clowdy-listbox-item-padding-inline: calc(var(--spacing-md) + 1px);
     --clowdy-listbox-item-padding: var(--spacing-xs) var(--clowdy-listbox-item-padding-inline);
+
+    --clowdy-listbox-item-copy-gap: var(--spacing-xxs);
+    /* The first of two lines stands as in a row that has one. */
+    --clowdy-listbox-item-stacked-padding-block: calc((var(--spacing-30) - var(--leading-sm)) / 2);
 
     padding: 0 var(--spacing-xs);
 }
@@ -81,6 +88,15 @@
     align-items: center;
     gap: var(--spacing-sm);
     min-width: 0;
+}
+
+/* On the middle of the first line. */
+.twoLines :is(.stateIcon, .end) {
+    margin-top: calc((var(--leading-sm) - var(--spacing-14)) / 2);
+}
+
+.note {
+    display: block;
 }
 
 .jobName {
@@ -99,12 +115,13 @@
     list-style: none;
 }
 
+/* The mark and the time are level with the name, also when a second line follows. */
 .listItem {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: var(--spacing-sm);
     min-width: 0;
-    min-height: var(--spacing-20);
+    padding-block: calc((var(--spacing-20) - var(--leading-xs)) / 2);
 }
 
 .stateWord {
@@ -112,14 +129,11 @@
 }
 
 .listWords {
+    display: flex;
     flex: 1;
-}
-
-/* A long name leaves it room for a word or two. */
-.note {
-    flex-shrink: 4;
-    min-width: min(var(--spacing-96), 40%);
-    line-height: inherit;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+    min-width: 0;
 }
 
 .end {
@@ -198,4 +212,8 @@
 
 .foot {
     height: var(--spacing-xs);
+}
+
+.afterMerge {
+    margin-inline-end: var(--spacing-2);
 }

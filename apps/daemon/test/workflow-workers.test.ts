@@ -347,6 +347,7 @@ describe('a text call', () => {
 
         expect(turn?.prompt).toBe(withAttribution(`Workflow "${NAME}", call #0.\n\nReview the parser`));
         expect(turn?.systemPrompt).toContain(workerIntro({ name: NAME, index: 0, structured: false }));
+        expect(turn?.systemPrompt).not.toContain('clowdy chat output-add');
         expect(turn?.systemPrompt).toContain(project.path);
         // None of the skills an orchestrator or a thread starts from, and none of the paragraphs about tasks, chats, threads and asking.
         expect(turn?.systemPrompt).not.toContain('clowdy:orchestrate');

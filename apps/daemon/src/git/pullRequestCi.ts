@@ -141,8 +141,9 @@ export class PullRequestCi {
         const closed = pr.state === 'merged' || pr.state === 'closed';
         const isOfCommit = last !== undefined && (pr.headCommit === undefined || last.commit === pr.headCommit);
         const isCurrent = isOfCommit && (last.closed === true) === closed;
-        // Nothing more is expected of a pull request that is merged or closed.
-        const maxAgeMs = !isCurrent ? 0 : closed && isCiFinished(last.state) ? Number.POSITIVE_INFINITY : ROW_AGE_MS;
+        // Nothing more is expected of a pull request that is closed, or whose merge has started all its runs.
+        const isFinal = closed && !last?.settling && last !== undefined && isCiFinished(last.state);
+        const maxAgeMs = !isCurrent ? 0 : isFinal ? Number.POSITIVE_INFINITY : ROW_AGE_MS;
         const reading = await within(
             ROW_WAIT_MS,
             this.read(place, link, { maxAgeMs }).catch(() => undefined)

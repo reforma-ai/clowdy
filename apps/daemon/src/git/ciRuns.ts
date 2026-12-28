@@ -58,8 +58,12 @@ export interface CiSnapshot {
     plan?: PlannedJob[];
     /** The pull requests of the repository that the run is for. */
     pullRequests?: number[];
-    /** The pull request is merged or closed: its checks no longer matter to the chat. */
+    /** The pull request is merged or closed: the checks it had no longer matter to the chat. */
     closed?: boolean;
+    /** The jobs are those that the merge of the pull request started: of which commit, and when it was merged (0 when it is not known). `commit` stays the last one of the pull request. */
+    merge?: { commit: string; at: number };
+    /** It was merged a moment ago or the runs of the merge just ended: others may still start. */
+    settling?: true;
     /** The jobs that a GitLab pipeline stopped at because somebody has to start them. */
     byHand?: string[];
     /** The commit has more checks than were read. */
@@ -80,6 +84,14 @@ export interface ActiveRun {
     commit?: string;
 }
 
+/** How long after a merge its first runs are expected, and how long after they end others that wait for them. */
+const MERGE_SETTLES_MS = 10 * 60_000;
+const NEXT_RUN_MS = 2 * 60_000;
+
+/** Whether runs of a merge may still start. */
+export const isSettling = (mergedAt: number | undefined, finishedAt: number | undefined, now: number): boolean =>
+    now - (mergedAt ?? 0) < MERGE_SETTLES_MS || now - (finishedAt ?? 0) < NEXT_RUN_MS;
+
 const MAX_STEPS = 50;
 /** Logs read in one go: the rest follows with the next read. */
 const MAX_LOGS = 5;
@@ -90,15 +102,17 @@ const MAX_LINE_READ = 2000;
 export const GITHUB_CHECKS_QUERY = [
     'query($owner: String!, $name: String!, $number: Int!) {',
     'repository(owner: $owner, name: $name) { pullRequest(number: $number) {',
-    'number title url state headRefOid',
-    `commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: ${MAX_GIT_CHECKS}) { pageInfo { hasNextPage } nodes {`,
+    'number title url state headRefOid mergedAt',
+    'commits(last: 1) { nodes { commit { ...checks } } }',
+    'mergeCommit { oid ...checks }',
+    '} } }',
+    `fragment checks on Commit { statusCheckRollup { state contexts(first: ${MAX_GIT_CHECKS}) { pageInfo { hasNextPage } nodes {`,
     '__typename',
     '... on CheckRun { databaseId name status conclusion startedAt completedAt detailsUrl',
     'checkSuite { workflowRun { databaseId event workflow { name } } }',
     `steps(first: ${MAX_STEPS}) { nodes { name status conclusion startedAt completedAt } } }`,
     '... on StatusContext { context state targetUrl createdAt }',
-    '} } } } } }',
-    '} } }',
+    '} } } }',
 ].join(' ');
 
 export const asArray = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
@@ -148,7 +162,14 @@ export function resultOf(snapshot: CiSnapshot): string | undefined {
     // Once somebody starts the job that a pipeline stopped at, its end is another result.
     const byHand = snapshot.byHand ? ['by hand', ...snapshot.byHand] : [];
 
-    return [snapshot.commit ?? '', snapshot.attempt ?? '', snapshot.state, ...failed.sort(), ...byHand].join(':');
+    return [
+        // A branch that was moved forward has one commit before and after the merge.
+        snapshot.merge ? `merge ${snapshot.merge.commit}` : (snapshot.commit ?? ''),
+        snapshot.attempt ?? '',
+        snapshot.state,
+        ...failed.sort(),
+        ...byHand,
+    ].join(':');
 }
 
 /** A finished snapshot whose failed jobs were just started again: they wait, until a read brings what became of them. */
@@ -178,6 +199,8 @@ export const ciRunOf = (snapshot: CiSnapshot): CiRun => ({
     ...(snapshot.finishedAt !== undefined && { finishedAt: snapshot.finishedAt }),
     jobs: snapshot.jobs,
     ...(isCiFinished(snapshot.state) && snapshot.failedRunIds.length > 0 && { canRerun: true }),
+    ...(snapshot.merge && { afterMerge: true }),
+    ...(snapshot.settling && { settling: true }),
 });
 
 /** The checks of a pull request as counts. Everything that counts them does it here, so no two places can differ. */
@@ -436,14 +459,65 @@ export function parseWorkflowRun(rawRun: unknown, rawJobs: unknown): CiSnapshot 
 const overallOfUnfinished = (own: CiState, jobs: readonly CiJob[]): CiState =>
     own === 'running' || jobs.some(job => job.state !== 'waiting') ? 'running' : 'waiting';
 
-/** The checks of a pull request's last commit: no jobs while it has none. Nothing when the answer is of no pull request. */
-export function parsePullRequestChecks(node: unknown): CiSnapshot | undefined {
+/**
+ * The events whose workflows a merge may start, itself or through the runs it started. Those of others, such as a clock or a comment, run on the last commit of the branch and have
+ * nothing to do with it, and those of a merge queue ran before it.
+ */
+const EVENTS_OF_MERGE = new Set([
+    'push',
+    'workflow_run',
+    'workflow_dispatch',
+    'check_run',
+    'check_suite',
+    'status',
+    'deployment',
+    'deployment_status',
+    'dynamic',
+]);
+
+/**
+ * The checks of a pull request's last commit: no jobs while it has none. Once it is merged and its merge has checks, those. Nothing when the answer is of no pull request.
+ */
+export function parsePullRequestChecks(node: unknown, now = Date.now()): CiSnapshot | undefined {
     const pr = asObject(node);
     const url = webUrl(pr?.url);
 
     if (!pr || !url || typeof pr.number !== 'number') return undefined;
 
-    const commit = asObject(asObject(asArray(asObject(pr.commits)?.nodes)[0])?.commit);
+    const own = asObject(asObject(asArray(asObject(pr.commits)?.nodes)[0])?.commit);
+    const merge = pr.state === 'MERGED' ? asObject(pr.mergeCommit) : undefined;
+    const mergeCommit = asString(merge?.oid);
+    const mergedAt = timeOf(pr.mergedAt);
+    // A branch that was moved forward has one commit for both, and nothing tells their checks apart.
+    const ofMerge =
+        mergeCommit && mergeCommit !== pr.headRefOid
+            ? checksOfCommit(merge, event => event === undefined || EVENTS_OF_MERGE.has(event))
+            : undefined;
+    const afterMerge = ofMerge !== undefined && ofMerge.jobs.length > 0;
+    const checks = afterMerge ? ofMerge : checksOfCommit(own);
+    const settling = pr.state === 'MERGED' && isSettling(mergedAt, ofMerge?.finishedAt, now);
+
+    return {
+        title: `#${pr.number} ${asString(pr.title) ?? ''}`.trim(),
+        url,
+        ...checks,
+        ...(asString(pr.headRefOid) && { commit: asString(pr.headRefOid) }),
+        ...(pr.state !== 'OPEN' && { closed: true }),
+        ...(afterMerge && mergeCommit && { merge: { commit: mergeCommit, at: mergedAt ?? 0 } }),
+        ...(settling && { settling }),
+    };
+}
+
+type CommitChecks = Pick<
+    CiSnapshot,
+    'state' | 'startedAt' | 'finishedAt' | 'jobs' | 'runIds' | 'failedRunIds' | 'truncated'
+>;
+
+/** The checks of a commit, or those of them that `counts` takes by the event that started their workflow. */
+function checksOfCommit(
+    commit: Record<string, unknown> | undefined,
+    counts: (event: string | undefined) => boolean = () => true
+): CommitChecks {
     const rollup = asObject(commit?.statusCheckRollup);
     const contexts = asObject(rollup?.contexts);
     const found = new Map<string, { job: CiJob; at: number; workflow?: string; event?: string; runId?: number }>();
@@ -459,6 +533,9 @@ export function parsePullRequestChecks(node: unknown): CiSnapshot | undefined {
         const workflow = asString(asObject(run?.workflow)?.name);
         const state = isStatus ? statusState(asString(check.state)) : ciStateOf(check.status, check.conclusion);
         const event = asString(run?.event);
+
+        if (!counts(event)) continue;
+
         // One that has no start yet is the newest: it waits for a machine.
         const at = timeOf(check.startedAt ?? check.createdAt) ?? (isCiFinished(state) ? 0 : Number.POSITIVE_INFINITY);
         // A workflow that runs for a push and for the pull request has its jobs twice, and both count.
@@ -494,7 +571,6 @@ export function parsePullRequestChecks(node: unknown): CiSnapshot | undefined {
 
         return { ...job, name: manyWorkflows && workflow ? `${workflow} / ${name}` : name };
     });
-    const closed = pr.state !== 'OPEN';
     const listed = jobs.length > 0 ? overallState(jobs) : 'waiting';
     const truncated = asObject(contexts?.pageInfo)?.hasNextPage === true;
     const state = truncated ? worseOf(listed, asString(rollup?.state)) : listed;
@@ -504,16 +580,12 @@ export function parsePullRequestChecks(node: unknown): CiSnapshot | undefined {
     const runIds = (among: typeof checks) => [...new Set(among.flatMap(check => check.runId ?? []))];
 
     return {
-        title: `#${pr.number} ${asString(pr.title) ?? ''}`.trim(),
-        url,
         state,
         startedAt: starts.length > 0 ? Math.min(...starts) : 0,
         ...(finishedAt !== undefined && { finishedAt }),
         jobs,
-        ...(asString(pr.headRefOid) && { commit: asString(pr.headRefOid) }),
         runIds: runIds(checks),
         failedRunIds: runIds(checks.filter(({ job }) => job.state === 'failed' || job.state === 'cancelled')),
-        ...(closed && { closed }),
         ...(truncated && { truncated }),
     };
 }
@@ -629,7 +701,7 @@ export class CiReader {
 
             // Checks that GitHub does not show are left out of the answer, which would then look like none or like passed ones.
             if (!snapshot || errors.length > 0) throw unavailable("The pull request couldn't be read");
-            if (!snapshot.closed) await this.#addFailures(api, repo, snapshot, known);
+            if (!snapshot.closed || snapshot.merge) await this.#addFailures(api, repo, snapshot, known);
 
             return snapshot;
         });

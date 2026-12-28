@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import {
     CiReader,
     checksOf,
+    ciRunOf,
     ciStateOf,
     failureExcerpt,
     overallState,
@@ -290,6 +291,40 @@ describe('the checks of a pull request', () => {
         expect(parsePullRequestChecks(pullRequest([]))).toMatchObject({ state: 'waiting', jobs: [], commit: 'abc' });
         expect(parsePullRequestChecks(undefined)).toBeUndefined();
         expect(parsePullRequestChecks(pullRequest([], { state: 'MERGED' }))?.closed).toBe(true);
+    });
+
+    describe('of a merged one', () => {
+        const mergedAt = '2026-01-01T00:00:00Z';
+        const now = Date.parse(mergedAt);
+        const on = (event: string, id: number, conclusion = 'SUCCESS') => ({
+            ...check(id, event, 'CI', id, conclusion),
+            checkSuite: { workflowRun: { databaseId: id, event, workflow: { name: 'CI' } } },
+        });
+        const merged = (nodes: unknown[], later = 0, oid = 'merge') =>
+            parsePullRequestChecks(
+                pullRequest([on('pull_request', 1)], {
+                    state: 'MERGED',
+                    mergedAt,
+                    mergeCommit: { oid, statusCheckRollup: { contexts: { nodes } } },
+                }),
+                now + later
+            );
+
+        test('are the ones its merge started, without those that only ran on the same commit', () => {
+            const run = merged([on('schedule', 2, 'FAILURE'), on('pull_request', 3, 'FAILURE'), on('push', 4)]);
+
+            expect(run).toMatchObject({ closed: true, state: 'passed', commit: 'abc', runIds: [4] });
+            expect(run?.merge).toEqual({ commit: 'merge', at: now });
+            expect(ciRunOf(run!)).toMatchObject({ afterMerge: true });
+        });
+
+        test('are its own until the merge starts some, which is expected for a while', () => {
+            expect(merged([])).toMatchObject({ runIds: [1], settling: true });
+            expect(merged([])?.merge).toBeUndefined();
+            expect(merged([], 11 * 60_000)?.settling).toBeUndefined();
+            // The branch was moved forward to the last commit of the pull request.
+            expect(merged([on('push', 4)], 0, 'abc')?.merge).toBeUndefined();
+        });
     });
 });
 

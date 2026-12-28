@@ -68,6 +68,10 @@ const MERGE_SETTLE_MS = 150_000;
 const NO_CHECKS_MS = 3 * MINUTE;
 /** Autopilot does not hold a chat's open tasks for CI that has shown nothing new for this long. */
 const STALE_MS = 6 * 60 * MINUTE;
+/** The runs of a merge that ended longer ago than this when they are first read are old news to a chat. */
+const NEWS_MS = 60 * MINUTE;
+/** How long the runs of a merge are waited for. What was read says so too, but stays as it is when it cannot be read any more. */
+const MERGE_WAIT_MS = 10 * MINUTE;
 const MAX_BACKOFF_MS = 5 * MINUTE;
 /** Failed reads in a row before CI is given up: over an hour with the pauses between them. */
 const MAX_FAILED_READS = 20;
@@ -140,21 +144,44 @@ const toCiRun = (record: CiRunRecord, snapshot: CiSnapshot): ChatCiRun => ({
     ...(record.watch.title && { title: record.watch.title }),
 });
 
-const isShown = ({ snapshot, watch }: CiRunRecord): boolean =>
+/** When anything last happened to what was read, as far as this chat knows. */
+const lastChange = (watch: CiWatch): number => Math.max(watch.changedAt, watch.lookedAt ?? 0);
+
+/** Of a pull request that is merged, a chat shows what the merge started. A run that never ends, such as a deploy that nobody approves, does not stay for good. */
+const isOver = ({ closed, merge, state }: CiSnapshot, watch: CiWatch, now: number): boolean =>
+    closed === true &&
+    (!merge ||
+        watch.old === true ||
+        (!isCiFinished(state) && now - Math.max(merge.at, lastChange(watch)) > IDLE_AFTER_MS));
+
+const isShown = ({ snapshot, watch }: CiRunRecord, now: number): boolean =>
     snapshot !== undefined &&
-    !snapshot.closed &&
+    !isOver(snapshot, watch, now) &&
     !isEmpty({ snapshot, watch }) &&
     (watch.seen === undefined || watch.seen !== resultOf(snapshot));
 
 /** The CI a chat shows: what its whole thread tree follows for a top-level chat, its own for a thread. A finished one goes when the person writes. */
-export function chatCiRuns(store: Store, chatId: string): ChatCiRun[] {
+export function chatCiRuns(store: Store, chatId: string, now = Date.now()): ChatCiRun[] {
     const chat = requireChat(store, chatId);
     const root = rootChatOf(store, chat);
+    const shown = listCiRuns(store.db, root.id).filter(
+        record => isShown(record, now) && (chat.id === root.id || record.sourceChatId === chat.id)
+    );
+    const followed = followedRuns(shown);
 
-    return listCiRuns(store.db, root.id)
-        .filter(record => isShown(record) && (chat.id === root.id || record.sourceChatId === chat.id))
-        .map(record => toCiRun(record, record.snapshot!));
+    return (
+        shown
+            // An agent that merged may follow the runs of the merge itself: those have their cards.
+            .filter(({ snapshot }) => !snapshot?.merge || !isFollowed(snapshot, followed))
+            .map(record => toCiRun(record, record.snapshot!))
+    );
 }
+
+const followedRuns = (records: readonly CiRunRecord[]): ReadonlySet<number> =>
+    new Set(records.flatMap(({ watch, snapshot }) => (watch.run ? (snapshot?.runIds ?? []) : [])));
+
+const isFollowed = ({ runIds }: CiSnapshot, followed: ReadonlySet<number>): boolean =>
+    runIds.length > 0 && runIds.every(id => followed.has(id));
 
 /**
  * What the agent is told when CI ended. The person sees one line in its place. `failures` counts how often in a row the checks of the pull request did not pass, and `asked` says that the
@@ -372,7 +399,7 @@ export class CiRuns {
                     continue;
                 }
 
-                changed ||= isShown(record);
+                changed ||= isShown(record, this.#now());
 
                 // A run that ended and was told of has nothing more to say.
                 if (record.watch.run && record.watch.told === result) deleteCiRun(store.db, record.id);
@@ -644,6 +671,8 @@ export class CiRuns {
 
     /** The next run of a workflow takes the place of the one that ended, once everybody knows how. */
     #replaceEnded(held: readonly CiRunRecord[], record: CiRunRecord, repo: GitHubRepo, snapshot: CiSnapshot): void {
+        const followed = followedRuns(held);
+
         for (const other of held) {
             if (
                 other.id !== record.id &&
@@ -655,11 +684,18 @@ export class CiRuns {
                 other.watch.told === resultOf(other.snapshot)
             ) {
                 deleteCiRun(this.deps.store.db, other.id);
+
+                // The card of the merge that started it does not come back for it.
+                for (const { id, snapshot: ofMerge } of held) {
+                    if (ofMerge?.merge && isCiFinished(ofMerge.state) && isFollowed(ofMerge, followed)) {
+                        this.#markWatch(id, { seen: resultOf(ofMerge) });
+                    }
+                }
             }
         }
     }
 
-    /** The linked pull request that a run is one of the checks of. */
+    /** The linked pull request that a run is one of the checks of. One that is merged has none to follow any more: a run of its merge is followed by itself. */
     #linkOfRun(root: Chat, repo: GitHubRepo, snapshot: CiSnapshot): ChatPullRequestLink | undefined {
         const host = hostOf(snapshot.url);
 
@@ -667,6 +703,7 @@ export class CiRuns {
             link =>
                 hostOf(link.url) === host &&
                 link.repo?.toLowerCase() === `${repo.owner}/${repo.name}`.toLowerCase() &&
+                !this.#recordOfLink(link)?.snapshot?.merge &&
                 (snapshot.pullRequests?.includes(link.number) ||
                     // The pipeline of a branch may be the one of its merge request, and does not say so.
                     (link.provider === 'gitlab' &&
@@ -799,7 +836,7 @@ export class CiRuns {
             // Somebody only looked at it: a chat that is left alone shows it too, and its agent is not woken.
             const rests = this.#wakingPaceOf(chat, link, known) === undefined;
 
-            this.#apply(known.id, snapshot, rests);
+            this.#apply(known.id, snapshot, rests, this.#oldMerge(snapshot, known));
             if (!rests && !isCiFinished(snapshot.state)) this.#hurry(link.id);
 
             return;
@@ -807,16 +844,46 @@ export class CiRuns {
 
         const fresh = this.#recordOf(link);
         // What ended before the chat had the pull request is old news.
-        const old = snapshot.closed || (isCiFinished(snapshot.state) && (snapshot.finishedAt ?? 0) < link.createdAt);
+        const old =
+            (snapshot.closed && !snapshot.merge) ||
+            (isCiFinished(snapshot.state) && (snapshot.finishedAt ?? 0) < link.createdAt);
 
         store.tx(() => {
             saveCiRun(store.db, {
                 ...fresh,
                 snapshot,
-                watch: { ...fresh.watch, ...(old && { told: resultOf(snapshot), seen: resultOf(snapshot) }) },
+                watch: {
+                    ...fresh.watch,
+                    ...(old && { told: resultOf(snapshot), seen: resultOf(snapshot) }),
+                    ...this.#oldMerge(snapshot, undefined),
+                },
             });
             this.#emit(fresh.projectId, fresh.chatId);
         });
+    }
+
+    /**
+     * What to remember of the runs of a merge that are no news to the chat: long after the merge none begins to show, such as one somebody started by hand on the same commit, and those
+     * that are first read when they ended a while ago count as seen.
+     */
+    #oldMerge(snapshot: CiSnapshot, known: CiRunRecord | undefined): Partial<CiWatch> {
+        const { merge } = snapshot;
+
+        // What already shows goes on to its end.
+        if (!merge || (known?.snapshot?.merge && isShown(known, this.#now()))) return {};
+        if (this.#now() - merge.at > IDLE_AFTER_MS) return { old: true };
+
+        const isFirst = known?.snapshot?.merge?.commit !== merge.commit;
+        const ended = isCiFinished(snapshot.state) && this.#now() - (snapshot.finishedAt ?? 0) > NEWS_MS;
+
+        return isFirst && ended ? { seen: resultOf(snapshot) } : {};
+    }
+
+    #markWatch(id: string, more: Partial<CiWatch>): void {
+        const { db } = this.deps.store;
+        const record = getCiRun(db, id);
+
+        if (record) saveCiRun(db, { ...record, watch: { ...record.watch, ...more } });
     }
 
     /** Reads again soon: the checks go on, which this chat may have expected to hear of later. */
@@ -830,6 +897,15 @@ export class CiRuns {
     #paceOfLink(chat: Chat, link: ChatPullRequestLink, record: CiRunRecord | undefined): number | undefined {
         const pace = this.#wakingPaceOf(chat, link, record);
         const { snapshot, watch } = record ?? {};
+
+        if (watch && snapshot?.closed && !watch.old) {
+            const quiet = this.#now() - lastChange(watch);
+
+            if (snapshot.settling && quiet < MERGE_WAIT_MS) return ACTIVE_MS;
+            if (snapshot.merge && !isCiFinished(snapshot.state) && quiet < IDLE_AFTER_MS) {
+                return this.#paceOf(lastChange(watch));
+            }
+        }
 
         if (pace !== undefined || !record || !snapshot || snapshot.closed || isEmpty(record)) return pace;
 
@@ -887,7 +963,7 @@ export class CiRuns {
     }
 
     /** `quiet` is for a chat that is left alone: its card changes, and nothing else follows from it. */
-    #apply(id: string, snapshot: CiSnapshot, quiet = false): void {
+    #apply(id: string, snapshot: CiSnapshot, quiet = false, more: Partial<CiWatch> = {}): void {
         const { store } = this.deps;
 
         if (this.#stopped) return;
@@ -911,10 +987,11 @@ export class CiRuns {
                 watch: {
                     ...watch,
                     ...(changed && !quiet && { changedAt: this.#now() }),
+                    ...(quiet && isCiFinished(snapshot.state) && { told: resultOf(snapshot) }),
                     ...(quiet &&
-                        (isCiFinished(snapshot.state)
-                            ? { told: resultOf(snapshot) }
-                            : changed && { lookedAt: this.#now() })),
+                        changed &&
+                        (!isCiFinished(snapshot.state) || snapshot.settling) && { lookedAt: this.#now() }),
+                    ...more,
                 },
             });
             this.#emit(record.projectId, record.chatId);

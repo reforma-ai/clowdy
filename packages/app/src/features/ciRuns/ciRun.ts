@@ -73,4 +73,4 @@ export function failureDetails(run: CiRun): string {
 
 /** What the agent is asked when the person wants CI fixed: from the card in the chat and from the row of the pull request. */
 export const fixRequest = (run: CiRun): string =>
-    `${m.desktop_ci_fix_request({ title: run.title })}\n${run.url}\n\n${failureDetails(run)}`.trim();
+    `${run.afterMerge ? m.desktop_ci_fix_request_after_merge({ title: run.title }) : m.desktop_ci_fix_request({ title: run.title })}\n${run.url}\n\n${failureDetails(run)}`.trim();

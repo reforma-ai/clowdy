@@ -31,7 +31,7 @@ Your last message each turn is your report. The daemon delivers it to your paren
   - there was nothing to do (it exists already, the premise is wrong): `Nothing to do:` and why.
 - Your parent reads that line first and decides from it, so it states the outcome, not that you finished. Do not label it (no "Verdict", no "Status").
 - Then tell the rest as you would a colleague, in a few sentences with no labels: what you ran and what it showed, which files you changed (by path), and what is left (what is not done, a risk, a fork you could not decide, what you need and from whom). Leave "what is left" out when nothing is.
-- Keep your report concise. Put substantial material in a file (a check report or research note) and give its path. When the user will want to open it too, add it to the chat with `clowdy chat output-add <path>`.
+- Keep your report concise. Put substantial material in a file (a check report or research note) and give its path.
 - Work that ends with a CI run: hand it to `clowdy chat ci-follow <run or pull request url>` instead of watching it, and end the turn with a report that says you wait for it. You are woken when it ends and report the result then.
 - Failed and blocked are reports too: say exactly what failed, or what you need and from whom. Never report done what you did not check.
 

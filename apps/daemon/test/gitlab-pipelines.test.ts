@@ -363,6 +363,43 @@ describe('GitLabPipelines', () => {
         expect(asked).not.toContain(trace);
     });
 
+    test('takes the pipeline that the merge of a merge request started, with its log and a re-run', async () => {
+        const readWith = (commits: Record<string, unknown>, sha: string) =>
+            pipelinesOf(
+                {
+                    [`${PROJECT}/merge_requests/3`]: mergeRequest({
+                        state: 'merged',
+                        merged_at: new Date().toISOString(),
+                        target_branch: 'release/1.0',
+                        head_pipeline: { id: 6, project_id: 1, sha: 'abc', ref: 'fix' },
+                        ...commits,
+                    }),
+                    [`${PROJECT}/pipelines?sha=${sha}&ref=release%2F1.0&per_page=20`]: [
+                        { id: 8, source: 'schedule' },
+                        { id: 7, source: 'push' },
+                    ],
+                    ...pipelineAt(PROJECT, rawPipeline({ status: 'failed' }), failed),
+                },
+                { [trace]: LOG }
+            ).reader.readMergeRequest(repo, 3);
+
+        const run = await readWith({ merge_commit_sha: 'merge', squash_commit_sha: 'squash' }, 'merge');
+        expect(run).toMatchObject({
+            title: '#3 Fix login',
+            commit: 'abc',
+            closed: true,
+            settling: true,
+            state: 'failed',
+            failedRunIds: [7],
+            merge: { commit: 'merge' },
+        });
+        expect(run.jobs[0]?.failure?.[0]).toBe('FAIL b.test.ts');
+
+        // Without a merge commit the branch was moved forward.
+        expect((await readWith({ squash_commit_sha: 'squash' }, 'squash')).merge?.commit).toBe('squash');
+        expect((await readWith({ merge_commit_sha: null }, 'abc')).merge?.commit).toBe('abc');
+    });
+
     test('finds the pipeline of a branch only while it goes on', async () => {
         const path = `${PROJECT}/pipelines?ref=release%2F1.0&per_page=1`;
 

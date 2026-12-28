@@ -33,6 +33,10 @@ export interface CiRun {
     jobs: CiJob[];
     /** Its failed jobs can be started again from here (`ROUTES.projectChatCiRerun`, `ROUTES.projectGitPullRequestCiRerun`). */
     canRerun?: boolean;
+    /** The pull request is merged, and these are the runs that its merge started, not the checks it had before. */
+    afterMerge?: true;
+    /** It was merged a moment ago or its runs just ended, so others may still start: read it again soon. */
+    settling?: true;
 }
 
 /**

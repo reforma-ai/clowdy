@@ -6,7 +6,7 @@ import { Github, Gitlab } from '@clowdy/icons/logo';
 import { isCiFinished } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 
-import { CiFailure, ciSummary, JobBars, JobList } from '../ciRuns/CiRunDetails';
+import { CiFailure, CiRunSummary, JobBars, JobList } from '../ciRuns/CiRunDetails';
 import { failedJobs, orderedJobs } from '../ciRuns/ciRun';
 import { usePullRequestCi } from '../ciRuns/usePullRequestCi';
 import { pullRequestNumber } from './forgeWords';
@@ -42,7 +42,7 @@ export const PullRequestPreview = observer(function PullRequestPreview({
 
     return (
         <>
-            <div className={styles.header}>
+            <div className={styles.header} data-line={jobs.length === 0 || undefined}>
                 <Site size={14} className={styles.site} aria-hidden="true" />
                 <div className={styles.copy}>
                     <Text variant="sm" weight="medium" className={styles.title}>
@@ -51,15 +51,7 @@ export const PullRequestPreview = observer(function PullRequestPreview({
                     <Text variant="xs" color="secondary" className={styles.metadata}>
                         {number}
                         <PullRequestStatus state={pr.state} />
-                        {run && !hasNoChecks && (
-                            <Text
-                                variant="xs"
-                                color={run.state === 'failed' ? 'danger' : 'secondary'}
-                                className={styles.summary}
-                            >
-                                {ciSummary(run)}
-                            </Text>
-                        )}
+                        {run && !hasNoChecks && <CiRunSummary run={run} className={styles.summary} />}
                     </Text>
                     {(stale || (run && failed)) && (
                         <Text variant="xs" color="secondary">

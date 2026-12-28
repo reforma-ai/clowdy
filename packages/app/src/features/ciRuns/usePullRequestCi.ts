@@ -21,7 +21,8 @@ export function usePullRequestCi(
     const store = pullRequestCiOf(transport);
     const revision = store.revisionOf(url);
     const run = store.runOf(url);
-    const goesOn = run !== undefined && !isCiFinished(run.state);
+    // After a merge its runs are still to start.
+    const goesOn = run !== undefined && (!isCiFinished(run.state) || run.settling === true);
     const [failed, setFailed] = useState(false);
     const latest = useRef(0);
 

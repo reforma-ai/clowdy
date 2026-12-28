@@ -1,10 +1,9 @@
 import { Collapsible, CollapsibleMotionContent, CollapsibleTrigger } from '@clowdy/components/Collapsible';
-import { Text } from '@clowdy/components/Text';
 import { useState } from 'react';
 
 import { ComposerBanner, ComposerBannerHeader } from '../chats/ComposerBanner';
 import styles from './CiRunCard.module.css';
-import { CiLinkButton, CiRunDetails, CiStateIcon, ciSummary } from './CiRunDetails';
+import { CiLinkButton, CiRunDetails, CiRunSummary, CiStateIcon } from './CiRunDetails';
 import { cardViewOf, rememberCardView } from './ciRunMemory';
 
 import type { ChatCiRun } from '@clowdy/protocol';
@@ -41,11 +40,7 @@ export function CiRunCard({
                                 <ComposerBannerHeader
                                     icon={<CiStateIcon state={run.state} />}
                                     expanded={state.isExpanded}
-                                    summary={
-                                        <Text variant="xs" color={run.state === 'failed' ? 'danger' : 'secondary'}>
-                                            {ciSummary(run)}
-                                        </Text>
-                                    }
+                                    summary={<CiRunSummary run={run} />}
                                     action={
                                         <CiLinkButton
                                             url={run.url}
