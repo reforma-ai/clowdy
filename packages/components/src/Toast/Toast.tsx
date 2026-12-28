@@ -29,6 +29,8 @@ export type ToastOptions = {
     /** Where the toast comes from, such as a space with its icon, written after the message as plain text. */
     source?: { label: string; icon?: ReactNode };
     progress?: ToastProgress;
+    /** Words that change while the toast is up, in the place of the title (`toast.status`). */
+    status?: ToastStatus;
     /** Shows ongoing work beside the toast text. */
     spinner?: boolean;
     cancel?: { label: string; onPress: () => void };
@@ -50,6 +52,11 @@ const TYPE_ICONS: Partial<Record<NonNullable<ToastOptions['type']>, ComponentTyp
     success: Completed,
     error: AttentionCircle,
 };
+
+interface ToastStatus {
+    subscribe: (listener: () => void) => () => void;
+    getSnapshot: () => string;
+}
 
 interface ToastProgress {
     total: number;
@@ -84,6 +91,10 @@ const ToastProgressContent = observer(function ToastProgressContent({
         </>
     );
 });
+
+function ToastStatusContent({ status }: { status: ToastStatus }) {
+    return <Text slot="title">{useSyncExternalStore(status.subscribe, status.getSnapshot)}</Text>;
+}
 
 const queue = new AriaToastQueue<ToastOptions>();
 
@@ -199,6 +210,7 @@ export const ToastRegion = observer(function ToastRegion({
                         wheelInversion={wheelInversion}
                         data-type={t.content.type ?? 'default'}
                         data-contrast={t.content.contrast === false ? 'false' : undefined}
+                        data-toast-status={t.content.status ? '' : undefined}
                     >
                         {t.content.press && (
                             <button
@@ -211,16 +223,21 @@ export const ToastRegion = observer(function ToastRegion({
                                 }}
                             />
                         )}
-                        <div className={styles.body}>
+                        <div className={styles.body} data-toast-body="">
                             <div className={styles.line} data-toast-line="" aria-hidden />
                             {TypeIcon && (
                                 <span className={styles.typeIcon} data-toast-icon="" aria-hidden>
                                     <TypeIcon width={16} height={16} />
                                 </span>
                             )}
-                            {t.content.spinner && <Spinner size="xs" aria-hidden="true" />}
-                            <div className={styles.content}>
+                            {t.content.spinner && (
+                                <span className={styles.spinner} data-toast-spinner="">
+                                    <Spinner size="xs" aria-hidden="true" />
+                                </span>
+                            )}
+                            <div className={styles.content} data-toast-content="">
                                 <AriaToastContent>
+                                    {t.content.status && <ToastStatusContent status={t.content.status} />}
                                     <Show when={t.content.title != null}>
                                         <Text slot="title">{t.content.title}</Text>
                                     </Show>
@@ -347,6 +364,29 @@ export const toast = {
         return {
             update: (next: number | null) => {
                 snapshot = { value: next };
+                for (const listener of listeners) listener();
+            },
+            close: () => queue.close(key),
+        };
+    },
+    /** A toast for a state that lasts, such as a lost connection: it stays until the state is over, and its words follow it. Closing it changes nothing about the state. */
+    status: (text: string) => {
+        let snapshot = text;
+        const listeners = new Set<() => void>();
+        const key = queue.add({
+            type: 'default',
+            spinner: true,
+            status: {
+                subscribe: listener => {
+                    listeners.add(listener);
+                    return () => void listeners.delete(listener);
+                },
+                getSnapshot: () => snapshot,
+            },
+        });
+        return {
+            update: (next: string) => {
+                snapshot = next;
                 for (const listener of listeners) listener();
             },
             close: () => queue.close(key),

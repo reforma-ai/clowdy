@@ -1,14 +1,13 @@
-import { Spinner } from '@clowdy/components/Spinner';
-import { Text } from '@clowdy/components/Text';
+import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
+import { useEffect, useRef } from 'react';
 
 import { isTerminalStatus, type SyncingDevice, syncingDevices } from '../features/agents/syncingDevices';
 import { useLasting } from '../shared/useLasting';
 import { useRootStore } from '../stores';
-import styles from './DeviceStatusPill.module.css';
 
-/** How long a device stays reconnecting before the pill names it: a flaky link flaps between states every few seconds. */
+/** How long a device stays reconnecting before the toast names it: a flaky link flaps between states every few seconds. */
 const RECONNECTING_DELAY_MS = 3000;
 
 const LABELS = {
@@ -18,10 +17,10 @@ const LABELS = {
 } satisfies Record<SyncingDevice['phase'], unknown>;
 
 /**
- * The one sign of a device that is not ready, at the middle of the title band: the open chat's device once it is out of reach for a few seconds, else the first of the Space's devices
+ * The one sign of a device that is not ready, a toast that stays as long as that lasts: the open chat's device once it is out of reach for a few seconds, else the first of the Space's devices
  * that is connecting or loading its chats. It is absent otherwise.
  */
-export const DeviceStatusPill = observer(function DeviceStatusPill() {
+export const DeviceStatusToast = observer(function DeviceStatusToast() {
     const root = useRootStore();
     const projectId = root.phase === 'ready' && !root.remoteDevicesPaused ? root.selectedProjectId : null;
     const devices = projectId
@@ -50,18 +49,19 @@ export const DeviceStatusPill = observer(function DeviceStatusPill() {
         return undefined;
     })();
 
-    if (!label) return null;
+    const shown = useRef<ReturnType<typeof toast.status>>(undefined);
+    const close = () => {
+        shown.current?.close();
+        shown.current = undefined;
+    };
 
-    return (
-        <div className={styles.pill} data-device-pill>
-            <span className={styles.icon} aria-hidden="true">
-                <Spinner size="xxs" />
-            </span>
-            <span className={styles.text} role="status">
-                <Text variant="sm" weight="medium" truncate>
-                    {label}
-                </Text>
-            </span>
-        </div>
-    );
+    // One device after another is one toast with other words. One that was closed stays closed until all are ready.
+    useEffect(() => {
+        if (label === undefined) close();
+        else if (shown.current) shown.current.update(label);
+        else shown.current = toast.status(label);
+    }, [label]);
+    useEffect(() => close, []);
+
+    return null;
 });

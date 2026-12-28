@@ -1,13 +1,15 @@
 // @vitest-environment happy-dom
+import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { runInAction } from 'mobx';
+import { observable, runInAction } from 'mobx';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../stores';
-import { DeviceStatusPill } from './DeviceStatusPill';
+import { DeviceStatusToast } from './DeviceStatusToast';
+import { deviceStatusText } from './deviceStatusText.testing';
 
 import type { DaemonMachineChoice, DaemonProjectBinding } from '../stores/RootStore';
 
@@ -31,7 +33,7 @@ const draw = () =>
     act(async () => {
         reactRoot.render(
             <RootStoreProvider value={store}>
-                <DeviceStatusPill />
+                <DeviceStatusToast />
             </RootStoreProvider>
         );
     });
@@ -41,7 +43,6 @@ const setBanner = (visible: boolean) =>
             store.primarySession!.bannerVisible = visible;
         })
     );
-const text = () => container.querySelector('[data-device-pill]')?.textContent;
 
 beforeEach(async () => {
     container = document.createElement('div');
@@ -58,7 +59,7 @@ afterEach(() => {
     container.remove();
 });
 
-describe('the device status pill', () => {
+describe('the toast of a device that is not ready', () => {
     it('names the first device that is connecting and skips the ones that are ready or offline', async () => {
         vi.spyOn(store, 'spaceMachineChoices').mockReturnValue([
             remote('ready', 'Studio Mac', 'connected'),
@@ -67,21 +68,45 @@ describe('the device status pill', () => {
             remote('two', 'Docker 2', 'connecting'),
         ]);
         await draw();
-        expect(text()).toBe(m.desktop_connecting_name({ name: 'Docker 1' }));
+        expect(deviceStatusText()).toBe(m.desktop_connecting_name({ name: 'Docker 1' }));
     });
 
     it('says that this computer is out of reach, before any other device, and goes away once it is back', async () => {
         const choices = vi.spyOn(store, 'spaceMachineChoices').mockReturnValue([]);
         await draw();
-        expect(text()).toBeUndefined();
+        expect(deviceStatusText()).toBeUndefined();
 
         choices.mockReturnValue([remote('one', 'Docker 1', 'connecting')]);
         setBanner(true);
-        expect(text()).toBe(m.desktop_retrying());
+        expect(deviceStatusText()).toBe(m.desktop_retrying());
 
         choices.mockReturnValue([]);
         setBanner(false);
-        expect(text()).toBeUndefined();
+        expect(deviceStatusText()).toBeUndefined();
+    });
+
+    it('is one toast while one device follows another, and stays closed once it was closed', async () => {
+        const connecting = observable.array<string>();
+        vi.spyOn(store, 'spaceMachineChoices').mockImplementation(() =>
+            connecting.map(name => remote(name, name, 'connecting'))
+        );
+        const show = (...names: string[]) => act(() => runInAction(() => connecting.replace(names)));
+        await draw();
+        const key = () => toast.queue.visibleToasts.find(({ content }) => content.status)?.key;
+
+        show('Docker 1');
+        const first = key();
+        show('Docker 2');
+        expect(deviceStatusText()).toBe(m.desktop_connecting_name({ name: 'Docker 2' }));
+        expect(key()).toBe(first);
+
+        act(() => toast.queue.close(first!));
+        show('Docker 1');
+        expect(key()).toBeUndefined();
+
+        show();
+        show('Docker 1');
+        expect(deviceStatusText()).toBe(m.desktop_connecting_name({ name: 'Docker 1' }));
     });
 
     it.each([
@@ -103,11 +128,11 @@ describe('the device status pill', () => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         try {
             await draw();
-            expect(text()).toBeUndefined();
+            expect(deviceStatusText()).toBeUndefined();
             act(() => {
                 vi.advanceTimersByTime(3000);
             });
-            expect(text()).toBe(m.desktop_reconnecting_name({ name: 'Docker 1' }));
+            expect(deviceStatusText()).toBe(m.desktop_reconnecting_name({ name: 'Docker 1' }));
         } finally {
             vi.useRealTimers();
         }
@@ -125,6 +150,6 @@ describe('the device status pill', () => {
         vi.spyOn(store, 'daemonLabel').mockReturnValue('Docker 1');
         await draw();
         setBanner(true);
-        expect(text()).toBe(shown ? m.desktop_reconnecting_name({ name: 'Docker 1' }) : undefined);
+        expect(deviceStatusText()).toBe(shown ? m.desktop_reconnecting_name({ name: 'Docker 1' }) : undefined);
     });
 });

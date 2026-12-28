@@ -17,7 +17,8 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
 import { TransportError } from '../../daemon/transport';
 import { PlaceTransportProvider, useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
-import { DeviceStatusPill } from '../../shell/DeviceStatusPill';
+import { DeviceStatusToast } from '../../shell/DeviceStatusToast';
+import { deviceStatusText } from '../../shell/deviceStatusText.testing';
 import { Shell } from '../../shell/Shell';
 import { ProjectProvider, ProjectUiProvider, RootStore, RootStoreProvider } from '../../stores';
 import { Backends } from '../backends/backendsStore';
@@ -56,8 +57,6 @@ function makeRemoteSnapshot(project: Project, home = '/home/build'): RootSnapsho
 
 describe('Enrolled machines in one Space', () => {
     let container: HTMLDivElement;
-    /** What the title band's pill says, or `undefined` while it is absent. */
-    const devicePill = () => container.querySelector('[data-device-pill]')?.textContent;
     let reactRoot: Root;
     let localTransport: FixtureTransport;
     let remoteTransport: FixtureTransport;
@@ -899,7 +898,7 @@ describe('Enrolled machines in one Space', () => {
             await act(async () =>
                 reactRoot.render(
                     <RootStoreProvider value={root}>
-                        <DeviceStatusPill />
+                        <DeviceStatusToast />
                         <ProjectUiProvider value={ui}>
                             <ProjectProvider value={spaceProject}>
                                 <PlaceTransportProvider value={localTransport}>
@@ -929,16 +928,16 @@ describe('Enrolled machines in one Space', () => {
         await renderList();
         expect(container.querySelector('[data-device-section="enrolled:team:machine_build"]')).toBeNull();
 
-        // A loaded device that starts reconnecting shows in the title band's pill only once that lasts.
+        // A loaded device that starts reconnecting shows in the toast only once that lasts.
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         try {
             act(() => root.applyWorkspaceStatus({ daemonId: 'enrolled:team:machine_build', status: 'connecting' }));
             await renderList();
-            expect(devicePill()).toBeUndefined();
+            expect(deviceStatusText()).toBeUndefined();
             act(() => {
                 vi.advanceTimersByTime(3000);
             });
-            expect(devicePill()).toBe(m.desktop_reconnecting_name({ name: 'Build box' }));
+            expect(deviceStatusText()).toBe(m.desktop_reconnecting_name({ name: 'Build box' }));
         } finally {
             vi.useRealTimers();
         }
@@ -2060,14 +2059,14 @@ describe('Enrolled machines in one Space', () => {
         await act(async () => {
             reactRoot.render(
                 <RootStoreProvider value={root}>
-                    <DeviceStatusPill />
+                    <DeviceStatusToast />
                     <Screen />
                 </RootStoreProvider>
             );
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        expect(devicePill()).toBe(m.desktop_syncing_name({ name: 'Build box' }));
+        expect(deviceStatusText()).toBe(m.desktop_syncing_name({ name: 'Build box' }));
         expect(
             container.querySelector(`[contenteditable="true"][aria-label="${m.desktop_conversation_message()}"]`)
         ).not.toBeNull();
@@ -2076,12 +2075,12 @@ describe('Enrolled machines in one Space', () => {
             root.applyRemoteDevicesPaused(true);
             reactRoot.render(
                 <RootStoreProvider value={root}>
-                    <DeviceStatusPill />
+                    <DeviceStatusToast />
                     <Screen />
                 </RootStoreProvider>
             );
         });
-        expect(devicePill()).toBeUndefined();
+        expect(deviceStatusText()).toBeUndefined();
         expect(container.querySelector('[data-device-section="enrolled:team:machine_build"]')).toBeNull();
         expect(root.selectedProjectId).toBe(FIXTURE_PROJECT_ID);
         expect(root.spaceMachineChoices(FIXTURE_PROJECT_ID).map(choice => choice.daemonId)).toEqual(['local']);

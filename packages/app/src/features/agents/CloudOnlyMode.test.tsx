@@ -20,6 +20,7 @@ vi.mock('../chats/InfoTab', async importOriginal => ({
 
 import { createUnavailableTransport } from '../../daemon/config';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { deviceStatusText } from '../../shell/deviceStatusText.testing';
 import { Shell } from '../../shell/Shell';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { Backends } from '../backends/backendsStore';
@@ -49,8 +50,6 @@ function memoryStorage() {
 
 describe('cloudOnly workspace UI', () => {
     let container: HTMLDivElement;
-    /** What the title band's pill says, or `undefined` while it is absent. */
-    const devicePill = () => container.querySelector('[data-device-pill]')?.textContent;
     let reactRoot: Root;
     let root: RootStore;
     let backends: Backends;
@@ -747,10 +746,10 @@ describe('cloudOnly workspace UI', () => {
             await root.selectedProject?.load();
         });
 
-        // Phase 2: Space is already known, so Shell renders the sidebar immediately with the pill in the title band
+        // Phase 2: Space is already known, so Shell renders the sidebar immediately with the toast
         // while waiting for the machine directory instead of blocking the whole screen.
         expect(root.phase).toBe('ready');
-        expect(devicePill()).toBe(m.desktop_connecting_to_devices());
+        expect(deviceStatusText()).toBe(m.desktop_connecting_to_devices());
         expect(container.querySelector('[data-project-sidebar]')).not.toBeNull();
         expect(container.textContent).not.toContain(m.desktop_first_device_title());
 
@@ -759,7 +758,7 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        // Phase 3: Machine directory arrived, project snapshot loading -> the pill names Studio Mac
+        // Phase 3: Machine directory arrived, project snapshot loading -> the toast names Studio Mac
         // (no empty device section header yet) while the editor is already usable.
         expect(snapshotSpy).toHaveBeenCalled();
         expect({
@@ -785,7 +784,7 @@ describe('cloudOnly workspace UI', () => {
         });
         expect(root.hasActivePlace).toBe(false);
         expect(container.querySelector('[data-device-section="enrolled:cloud:mach_1"]')).toBeNull();
-        expect(devicePill()).toBe(m.desktop_syncing_name({ name: 'Studio Mac' }));
+        expect(deviceStatusText()).toBe(m.desktop_syncing_name({ name: 'Studio Mac' }));
         expect(
             container.querySelector(`[contenteditable="true"][aria-label="${m.desktop_conversation_message()}"]`)
         ).not.toBeNull();
@@ -798,10 +797,10 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        // Phase 4: Snapshot ready -> the pill clears, chats appear under Studio Mac, and DraftChat did not hijack.
+        // Phase 4: Snapshot ready -> the toast clears, chats appear under Studio Mac, and DraftChat did not hijack.
         expect(root.hasActivePlace).toBe(true);
         expect(root.selectedProjectUi?.draft).toBe(false);
-        expect(devicePill()).toBeUndefined();
+        expect(deviceStatusText()).toBeUndefined();
         expect(container.querySelector('[data-device-section="enrolled:cloud:mach_1"]')?.textContent).toContain(
             remoteProjectSnap.chats[0]!.title
         );
@@ -1697,10 +1696,10 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        // Once mach_mac's root snapshot resolves and its project snapshot loads, the pill names it
+        // Once mach_mac's root snapshot resolves and its project snapshot loads, the toast names it
         // (never full-screen Loading chats from … or false No chats).
         expect(container.querySelector('[data-device-section="enrolled:cloud:mach_mac"]')).toBeNull();
-        expect(devicePill()).toBe(m.desktop_syncing_name({ name: 'kachurun-macbook-pro' }));
+        expect(deviceStatusText()).toBe(m.desktop_syncing_name({ name: 'kachurun-macbook-pro' }));
         expect(container.textContent).not.toContain(
             m.desktop_loading_chats_from_device({ machine: 'kachurun-macbook-pro' })
         );
@@ -1712,7 +1711,7 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        expect(devicePill()).toBeUndefined();
+        expect(deviceStatusText()).toBeUndefined();
         expect(container.textContent).toContain(macProjectSnap.chats[0]!.title);
         expect(ensureCalls).toEqual([]);
         expect(root.daemons.entryOf('enrolled:cloud:mach_docker')?.status).not.toBe('offline');
@@ -1835,7 +1834,7 @@ describe('cloudOnly workspace UI', () => {
 
         // mach_docker finished with no link, while mach_mac is still loading its root snapshot.
         expect(root.isSpaceDevicesLoading(root.selectedProjectId!)).toBe(true);
-        expect(devicePill()).toBe(m.desktop_syncing_name({ name: 'kachurun-macbook-pro' }));
+        expect(deviceStatusText()).toBe(m.desktop_syncing_name({ name: 'kachurun-macbook-pro' }));
         expect(ensureCalls).toEqual([]);
 
         await act(async () => {
@@ -2066,8 +2065,8 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        // The pill in the title band names the first device in the stable order while the editor is usable.
-        expect(devicePill()).toBe(m.desktop_syncing_name({ name: 'Fast Mac' }));
+        // The toast names the first device in the stable order while the editor is usable.
+        expect(deviceStatusText()).toBe(m.desktop_syncing_name({ name: 'Fast Mac' }));
         expect(container.querySelector('[data-device-section="enrolled:cloud:mach_fast"]')).toBeNull();
         expect(container.querySelector('[data-device-section="enrolled:cloud:mach_slow"]')).toBeNull();
         expect(
@@ -2075,13 +2074,13 @@ describe('cloudOnly workspace UI', () => {
         ).not.toBeNull();
         expect(container.textContent).not.toContain(m.desktop_conversation_no_chats());
 
-        // Fast Mac finishes -> its chats appear immediately while the pill moves on to Slow Linux.
+        // Fast Mac finishes -> its chats appear immediately while the toast moves on to Slow Linux.
         await act(async () => {
             releaseFastProject();
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        expect(devicePill()).toBe(m.desktop_syncing_name({ name: 'Slow Linux' }));
+        expect(deviceStatusText()).toBe(m.desktop_syncing_name({ name: 'Slow Linux' }));
         expect(container.querySelector('[data-device-section="enrolled:cloud:mach_fast"]')?.textContent).toContain(
             'Fast Mac thread'
         );
@@ -2094,7 +2093,7 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        expect(devicePill()).toBeUndefined();
+        expect(deviceStatusText()).toBeUndefined();
         expect(
             container.querySelector('[data-device-section="enrolled:cloud:mach_slow"] [data-chat-move-place]')
         ).not.toBeNull();
@@ -2273,7 +2272,7 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        expect(devicePill()).toBe(m.desktop_syncing_name({ name: 'Studio Mac' }));
+        expect(deviceStatusText()).toBe(m.desktop_syncing_name({ name: 'Studio Mac' }));
         expect(container.querySelector('section')?.textContent).toContain(m.desktop_loading_chat());
         expect(container.querySelector('section')?.textContent).not.toContain(
             m.desktop_loading_chats_from_device({ machine: 'Studio Mac' })
@@ -2284,7 +2283,7 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        expect(devicePill()).toBeUndefined();
+        expect(deviceStatusText()).toBeUndefined();
         expect(container.textContent).toContain(remoteProjectSnap.chats[0]!.title);
     });
 
@@ -2417,19 +2416,19 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        // Second device finishes first -> the pill stays on Alpha.
+        // Second device finishes first -> the toast stays on Alpha.
         await act(async () => {
             releaseSecondProject();
             await new Promise(resolve => setTimeout(resolve, 25));
         });
-        expect(devicePill()).toBe(m.desktop_syncing_name({ name: 'Alpha Mac' }));
+        expect(deviceStatusText()).toBe(m.desktop_syncing_name({ name: 'Alpha Mac' }));
 
         // First device finishes second -> loaded sections also stay Alpha before Beta.
         await act(async () => {
             releaseFirstProject();
             await new Promise(resolve => setTimeout(resolve, 25));
         });
-        expect(devicePill()).toBeUndefined();
+        expect(deviceStatusText()).toBeUndefined();
         expect(
             [...container.querySelectorAll<HTMLElement>('[data-device-section]')].map(el => el.dataset.deviceSection)
         ).toEqual(['enrolled:cloud:mach_alpha', 'enrolled:cloud:mach_beta']);
@@ -2560,7 +2559,7 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        expect(devicePill()).toBe(m.desktop_syncing_name({ name: 'Macbook Pro' }));
+        expect(deviceStatusText()).toBe(m.desktop_syncing_name({ name: 'Macbook Pro' }));
 
         await act(async () => {
             releaseFirst();
