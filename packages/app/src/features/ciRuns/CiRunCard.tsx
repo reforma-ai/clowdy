@@ -116,6 +116,9 @@ function JobRows({
     open: ReadonlySet<string>;
     onToggle: (id: string) => void;
 }) {
+    // GitLab names no steps: no row has a chevron then, and none keeps its place.
+    const anySteps = jobs.some(job => job.steps.length > 0);
+
     return (
         <GridList
             aria-label={m.desktop_ci_jobs()}
@@ -141,11 +144,13 @@ function JobRows({
                             endAffix={
                                 <span className={styles.end}>
                                     <Duration of={job} />
-                                    <ChevronDown
-                                        className={styles.chevron}
-                                        data-expanded={expanded || undefined}
-                                        data-hidden={!hasSteps || undefined}
-                                    />
+                                    {anySteps && (
+                                        <ChevronDown
+                                            className={styles.chevron}
+                                            data-expanded={expanded || undefined}
+                                            data-hidden={!hasSteps || undefined}
+                                        />
+                                    )}
                                 </span>
                             }
                         >

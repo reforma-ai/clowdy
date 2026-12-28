@@ -4125,7 +4125,7 @@ export function fixtureChatOutputs(): ChatOutput[] {
     ];
 }
 
-/** The CI the fixture's chats follow: a release that goes on, the failed checks of a pull request, and a run that passed. */
+/** The CI the fixture's chats follow: a release that goes on, the failed checks of a pull request, a run that passed, and a GitLab pipeline. */
 export function fixtureCiRuns(now: number): ChatCiRun[] {
     const at = (seconds: number) => now + seconds * 1000;
     const steps = (from: number, list: Array<[name: string, seconds: number, state?: CiState]>): CiStep[] => {
@@ -4223,5 +4223,17 @@ export function fixtureCiRuns(now: number): ChatCiRun[] {
             finishedAt: at(-508),
             jobs: jobs.slice(0, 3),
         }),
+        // GitLab names the jobs of a pipeline and no steps.
+        {
+            ...run('cci_4', 'c-3', {
+                title: '#206 Show the price while typing',
+                state: 'passed',
+                startedAt: at(-700),
+                finishedAt: at(-530),
+                jobs: jobs.map(each => ({ ...each, steps: [] })),
+            }),
+            kind: 'checks',
+            url: 'https://gitlab.com/example/car-rental/-/merge_requests/206',
+        },
     ];
 }
