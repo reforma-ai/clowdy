@@ -13,14 +13,12 @@ import { PanelContent, PanelEmptyRow } from '@clowdy/components/Panel';
 import { Popover, PopoverTrigger, useContextMenu } from '@clowdy/components/Popover';
 import { Show } from '@clowdy/components/Show';
 import { Spinner } from '@clowdy/components/Spinner';
-import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown, ChevronRight } from '@clowdy/icons/8';
 import {
     Archive,
-    AttentionCircle,
     Check,
     Close,
     CornerBottomLeft,
@@ -53,7 +51,6 @@ import { undoStack } from '../../hotkeys/undo';
 import { SidebarHeading, useRunLabel } from '../../shared';
 import { displayError } from '../../shared/i18nDaemon';
 import { useFileDragHover } from '../../shared/useFileDragHover';
-import { useLasting } from '../../shared/useLasting';
 import { ProjectSelect } from '../../shell/ProjectSelect';
 import { ProjectProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { canDiscardNewChatDraft, type NewChatDraft } from '../../stores/NewChatDrafts';
@@ -120,19 +117,14 @@ import { BranchPullRequestBadge } from './BranchPullRequestBadge';
 import { ChatIcon, ChatStatus } from './ChatIcon';
 import { ChatListCard } from './ChatListCard';
 import { chatListPreferences } from './chatListPreferences';
-import {
-    chatActivityOf,
-    folderHiddenKeys,
-    loadedProjectBindings,
-    showsDeviceHeader,
-    sortBindingsByDevice,
-} from './hiddenFoldersView';
+import { chatActivityOf, folderHiddenKeys, loadedProjectBindings, showsDeviceHeader } from './hiddenFoldersView';
 import { openNewChat, openNewChatIn, startNewChat } from './openNewChat';
 import { openWorktreeWorkspace } from './openWorktreeWorkspace';
 import { ProjectMenu } from './ProjectMenu';
 import { RowFold } from './RowFold';
 import { SubagentMenu } from './SubagentMenu';
 import { spaceSwitcher } from './spaceSwitcherPreference';
+import { syncingDevices } from './syncingDevices';
 import { useChatListOrder } from './useChatListOrder';
 import { EMPTY_BINDING_DATA, type SpaceBindingData } from './useSpaceBindingsData';
 import { WorktreeCardHeader } from './WorktreeCardHeader';
@@ -203,22 +195,6 @@ interface DeviceSection {
     state?: ProjectState;
     transport?: Transport;
 }
-
-type SyncDeviceState = 'loading' | 'done' | 'failed';
-
-interface SyncDeviceItem {
-    daemonId: string;
-    machineId?: string;
-    backendId?: string;
-    isLocal: boolean;
-    name: string;
-    state: SyncDeviceState;
-    /** Loading only because the device is (re)connecting, not because its Space is loading for the first time. */
-    reconnecting?: boolean;
-}
-
-/** How long a device stays connecting before the syncing card shows it. */
-const RECONNECTING_CARD_DELAY_MS = 3000;
 
 /** The key of a line's row in the grid list: a chat's id, a sub-agent's run id, or the id of a heading or a note. */
 const entryKey = (entry: ListEntry) =>
@@ -298,9 +274,6 @@ export function AgentList({
     const list = useRef<HTMLDivElement>(null);
     const contextMenu = useContextMenu();
     const transport = usePlaceTransport({ projectId: project.id });
-    const isTerminalStatus = (status: DaemonMachineChoice['status']) =>
-        status === 'offline' || status === 'revoked' || status === 'failed' || status === 'unavailable';
-    const isDaemonConnecting = (daemonId: string) => root.isEnrolledDaemonConnecting(daemonId);
     const loadedBindings = loadedProjectBindings(root, bindings, machineChoices);
     const defaultBinding = loadedBindings[0];
     const chatBinding = new Map<ChatId, DaemonProjectBinding & { state: ProjectState }>();
@@ -1037,68 +1010,10 @@ export function AgentList({
             ...device,
             isCollapsed: device.showHeader && ui.collapsedDevices.includes(device.daemonId),
         }));
-    const syncItems: SyncDeviceItem[] = [];
-    const seenSyncIds = new Set<string>();
-    const bindingById = new Map(bindings.map(binding => [binding.daemonId, binding]));
-    for (const binding of bindings) {
-        seenSyncIds.add(binding.daemonId);
-        if (root.isRemovedDevice(binding.daemonId)) continue;
-        const ensuring = ensuringMachine === binding.daemonId;
-        const loadingState =
-            !isTerminalStatus(binding.status) && (!binding.state || binding.state.status === 'loading');
-        const connecting =
-            binding.status === 'connecting' ||
-            (!isTerminalStatus(binding.status) && isDaemonConnecting(binding.daemonId));
-        const loading = ensuring || loadingState || connecting;
-        const failed = isTerminalStatus(binding.status) || binding.state?.status === 'failed';
-        syncItems.push({
-            daemonId: binding.daemonId,
-            machineId: binding.machineId,
-            ...(binding.backendId && { backendId: binding.backendId }),
-            isLocal: binding.isLocal,
-            name: root.daemonLabel(binding.daemonId),
-            state: loading ? 'loading' : failed ? 'failed' : 'done',
-            reconnecting: loading && !ensuring && !loadingState,
-        });
-    }
-    for (const choice of machineChoices ?? []) {
-        if (seenSyncIds.has(choice.daemonId) || bindingById.has(choice.daemonId)) continue;
-        const ensuring = ensuringMachine === choice.daemonId;
-        const loading =
-            ensuring ||
-            choice.status === 'connecting' ||
-            (!isTerminalStatus(choice.status) && choice.online && isDaemonConnecting(choice.daemonId));
-        const failed = isTerminalStatus(choice.status) && choice.status !== 'offline';
-        if (!loading && !choice.online && !failed) continue;
-        seenSyncIds.add(choice.daemonId);
-        syncItems.push({
-            daemonId: choice.daemonId,
-            machineId: choice.machineId,
-            ...(choice.backendId && { backendId: choice.backendId }),
-            isLocal: choice.isLocal,
-            name: choice.name || root.daemonLabel(choice.daemonId),
-            state: loading ? 'loading' : failed ? 'failed' : 'done',
-            reconnecting: loading && !ensuring,
-        });
-    }
-    const sortedSyncItems = sortBindingsByDevice(root, syncItems, machineChoices);
-    syncItems.splice(0, syncItems.length, ...sortedSyncItems);
     const isSyncing =
-        Boolean(devicesLoading) ||
+        devicesLoading ||
         (!root.remoteDevicesPaused && Boolean(ensuringMachine)) ||
-        syncItems.some(item => item.state === 'loading');
-    const remoteSyncItems = syncItems.filter(item => !item.isLocal);
-    // A device that is only reconnecting shows the card once that lasts: a flaky link flaps between states every few seconds.
-    const reconnectingLasts = useLasting(
-        remoteSyncItems.some(item => item.state === 'loading' && item.reconnecting),
-        RECONNECTING_CARD_DELAY_MS
-    );
-    const showsSyncCard =
-        !root.remoteDevicesPaused &&
-        (Boolean(devicesLoading && !root.bannerVisible) ||
-            Boolean(ensuringMachine) ||
-            remoteSyncItems.some(item => item.state === 'loading' && !item.reconnecting) ||
-            reconnectingLasts);
+        syncingDevices(root, bindings, machineChoices).length > 0;
 
     const orphanDrafts = draftItems.filter(draft => !deviceDrafts.has(draft));
     const entries: ListEntry[] = [
@@ -2137,41 +2052,6 @@ export function AgentList({
             </PanelContent>
 
             <ChatListCard />
-
-            {showsSyncCard && (
-                <div className={styles.syncCard} role="status" data-syncing-devices>
-                    <div className={styles.syncHeader}>
-                        <Text variant="xs" weight="medium">
-                            {m.desktop_syncing_with_devices()}
-                        </Text>
-                    </div>
-                    {remoteSyncItems.length > 0 && (
-                        <ul className={styles.syncList}>
-                            {remoteSyncItems.map(item => (
-                                <li
-                                    key={item.daemonId}
-                                    className={styles.syncItem}
-                                    data-sync-device={item.daemonId}
-                                    data-sync-state={item.state}
-                                >
-                                    <span className={styles.syncIcon} aria-hidden="true">
-                                        {item.state === 'done' ? (
-                                            <Check size={12} />
-                                        ) : item.state === 'failed' ? (
-                                            <AttentionCircle size={12} />
-                                        ) : (
-                                            <Spinner size="unset" className={styles.syncSpinner} />
-                                        )}
-                                    </span>
-                                    <Text variant="xs" color={item.state === 'done' ? 'secondary' : 'default'} truncate>
-                                        {item.name}
-                                    </Text>
-                                </li>
-                            ))}
-                        </ul>
-                    )}
-                </div>
-            )}
 
             <Show when={contextMenu.isOpen ? menuChat : null}>
                 {chat => (

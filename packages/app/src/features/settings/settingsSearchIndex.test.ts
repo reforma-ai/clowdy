@@ -111,4 +111,80 @@ describe('settingsSearchIndex', () => {
         const noRemoteDevices = searchSettings('remote devices', allPages, [], { hasRemoteDevices: false });
         expect(noRemoteDevices.some(item => item.id === 'machines.remote-devices')).toBe(false);
     });
+
+    it('finds Agent mode by its label and indexes options inside selects', () => {
+        const allPages: readonly SettingsSearchPageMeta[] = [
+            ...SAMPLE_PAGES,
+            { id: 'machines', label: 'Cloud & Devices', group: 'Workspace' },
+        ];
+
+        const agentMode = searchSettings('Agent mode', allPages);
+        expect(agentMode[0]).toMatchObject({
+            id: 'chat.default-mode',
+            label: 'Agent mode',
+            subtitle: 'Chat',
+            pageId: 'chat',
+            targetId: 'chat.default-mode',
+        });
+
+        const copilot = searchSettings('Copilot', allPages);
+        expect(copilot[0]).toMatchObject({
+            id: 'chat.default-mode',
+            label: 'Agent mode',
+            subtitle: 'Chat: Copilot',
+            pageId: 'chat',
+            targetId: 'chat.default-mode',
+        });
+
+        const sleepOption = searchSettings('always keep awake', allPages);
+        expect(sleepOption[0]).toMatchObject({
+            id: 'machines.sleep-mode',
+            label: 'Sleep mode',
+            subtitle: 'Cloud & Devices: Always keep awake',
+        });
+
+        const dynamic = buildDynamicSettingsEntries({
+            agents: [
+                {
+                    id: 'claude',
+                    name: 'Claude Code',
+                    custom: false,
+                    enabled: true,
+                    status: 'ready',
+                    launch: 'claude',
+                },
+            ],
+        });
+        const claude = searchSettings('Claude Code', allPages, dynamic);
+        expect(claude.filter(item => item.id === 'chat.default-agent')).toHaveLength(1);
+        expect(claude.find(item => item.id === 'chat.default-agent')).toMatchObject({
+            label: 'Agent',
+            subtitle: 'Chat: Claude Code',
+            targetId: 'chat.default-agent',
+        });
+
+        const unusedWorktrees = searchSettings('unused worktrees', allPages);
+        expect(unusedWorktrees[0]).toMatchObject({
+            id: 'chat.agents-list.unused',
+            targetId: 'chat.agents-list.unused',
+            pageId: 'chat',
+        });
+
+        const closePanel = searchSettings('close panel', allPages);
+        expect(closePanel[0]).toMatchObject({
+            id: 'appearance.close-panel-with-last-tab',
+            targetId: 'appearance.close-panel-with-last-tab',
+            pageId: 'appearance',
+        });
+
+        const briefback = searchSettings('briefback', [
+            ...allPages,
+            { id: 'skills', label: 'Skills', group: 'Agents' },
+        ]);
+        expect(briefback[0]).toMatchObject({
+            id: 'skills.recommended',
+            targetId: 'skills.recommended',
+            pageId: 'skills',
+        });
+    });
 });

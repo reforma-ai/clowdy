@@ -49,6 +49,15 @@ CREATE TABLE IF NOT EXISTS "task_events" (
 CREATE INDEX IF NOT EXISTS "task_events_task" ON "task_events"("taskId", "createdAt");
 `;
 
+const TASK_INDEX_SCHEMA = `
+CREATE INDEX IF NOT EXISTS "space_folders_space" ON "space_folders"("spaceId");
+CREATE INDEX IF NOT EXISTS "spaces_team" ON "spaces"("teamId");
+CREATE INDEX IF NOT EXISTS "task_claims_task" ON "task_claims"("taskId");
+CREATE INDEX IF NOT EXISTS "task_comments_task" ON "task_comments"("taskId");
+CREATE INDEX IF NOT EXISTS "task_locations_task" ON "task_locations"("taskId");
+CREATE INDEX IF NOT EXISTS "task_statuses_space" ON "task_statuses"("spaceId");
+`;
+
 const ATTACHMENT_DELETION_SCHEMA = `
 CREATE TABLE "task_attachment_deletions" (
     "id" TEXT COLLATE "C" PRIMARY KEY,
@@ -802,11 +811,12 @@ export async function initializePostgres(sql: Pick<SQL, 'unsafe'>): Promise<void
     await sql.unsafe(CLIENT_CODE_REVISION_SCHEMA);
     await sql.unsafe(POSTGRES_IDEMPOTENCY_SCHEMA);
     await sql.unsafe(POSTGRES_TASK_EVENTS_SCHEMA);
+    await sql.unsafe(TASK_INDEX_SCHEMA);
     await installPostgresTriggers(sql);
     await sql.unsafe(
-        'CREATE TABLE "clowdy_postgres_schema" ("version" bigint PRIMARY KEY CHECK ("version" IN (29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40)))'
+        'CREATE TABLE "clowdy_postgres_schema" ("version" bigint PRIMARY KEY CHECK ("version" IN (29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41)))'
     );
-    await sql.unsafe('INSERT INTO "clowdy_postgres_schema" VALUES (40)');
+    await sql.unsafe('INSERT INTO "clowdy_postgres_schema" VALUES (41)');
 }
 
 /** Initialize a dedicated empty database or verify/upgrade an existing backend schema. */
@@ -953,7 +963,14 @@ export async function migratePostgres(sql: SQL): Promise<void> {
                     UPDATE "clowdy_postgres_schema" SET "version"=40;`);
                 current = '40';
             }
-            if (current !== '40') throw new Error('Unsupported Clowdy PostgreSQL schema version');
+            if (current === '40') {
+                await tx.unsafe(TASK_INDEX_SCHEMA);
+                await tx.unsafe(`ALTER TABLE "clowdy_postgres_schema" DROP CONSTRAINT IF EXISTS "clowdy_postgres_schema_version_check";
+                    ALTER TABLE "clowdy_postgres_schema" ADD CONSTRAINT "clowdy_postgres_schema_version_check" CHECK ("version" IN (29,30,31,32,33,34,35,36,37,38,39,40,41));
+                    UPDATE "clowdy_postgres_schema" SET "version"=41;`);
+                current = '41';
+            }
+            if (current !== '41') throw new Error('Unsupported Clowdy PostgreSQL schema version');
             const verifiedTables = await tx<
                 { tablename: string }[]
             >`SELECT tablename FROM pg_tables WHERE schemaname='public'`;

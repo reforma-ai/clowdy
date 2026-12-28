@@ -1,4 +1,4 @@
-/** Schema 40 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
+/** Schema 41 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
 export const SQLITE_SCHEMA = [
     {
         type: 'table',
@@ -158,6 +158,18 @@ export const SQLITE_SCHEMA = [
     },
     {
         type: 'index',
+        name: 'space_folders_space',
+        tbl_name: 'space_folders',
+        sql: 'CREATE INDEX space_folders_space ON space_folders(spaceId)',
+    },
+    {
+        type: 'index',
+        name: 'spaces_team',
+        tbl_name: 'spaces',
+        sql: 'CREATE INDEX spaces_team ON spaces(teamId)',
+    },
+    {
+        type: 'index',
         name: 'task_attachment_deletions_retry',
         tbl_name: 'task_attachment_deletions',
         sql: 'CREATE INDEX task_attachment_deletions_retry ON task_attachment_deletions(retryAt, id)',
@@ -182,6 +194,18 @@ export const SQLITE_SCHEMA = [
     },
     {
         type: 'index',
+        name: 'task_claims_task',
+        tbl_name: 'task_claims',
+        sql: 'CREATE INDEX task_claims_task ON task_claims(taskId)',
+    },
+    {
+        type: 'index',
+        name: 'task_comments_task',
+        tbl_name: 'task_comments',
+        sql: 'CREATE INDEX task_comments_task ON task_comments(taskId)',
+    },
+    {
+        type: 'index',
         name: 'task_events_task',
         tbl_name: 'task_events',
         sql: 'CREATE INDEX task_events_task ON task_events(taskId, createdAt)',
@@ -191,6 +215,18 @@ export const SQLITE_SCHEMA = [
         name: 'task_local_chats_chat',
         tbl_name: 'task_local_chats',
         sql: 'CREATE INDEX task_local_chats_chat ON task_local_chats(machineId, localChatId)',
+    },
+    {
+        type: 'index',
+        name: 'task_locations_task',
+        tbl_name: 'task_locations',
+        sql: 'CREATE INDEX task_locations_task ON task_locations(taskId)',
+    },
+    {
+        type: 'index',
+        name: 'task_statuses_space',
+        tbl_name: 'task_statuses',
+        sql: 'CREATE INDEX task_statuses_space ON task_statuses(spaceId)',
     },
     {
         type: 'table',

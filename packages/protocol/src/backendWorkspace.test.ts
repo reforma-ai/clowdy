@@ -310,6 +310,11 @@ describe('standard project operations', () => {
         ],
         ['GET', '/v1/projects/prj_1/git/pull-request?folderId=fld_1', 'git-pull-request'],
         ['GET', '/v1/projects/prj_1/git/pull-request?folderId=fld_1&workspaceId=wsp_1', 'git-pull-request'],
+        [
+            'GET',
+            '/v1/projects/prj_1/git/pull-request-title?url=https%3A%2F%2Fgithub.com%2Facme%2Fapp%2Fpull%2F1',
+            'git-pull-request-title',
+        ],
         ['GET', '/v1/projects/prj_1/git/pull-requests?folderId=fld_1&branch=main', 'git-pull-requests'],
         ['GET', '/v1/projects/prj_1/git/pull-requests?folderId=fld_1&branch=main&view=badge', 'git-pull-requests'],
         ['GET', '/v1/projects/prj_1/chats/cht_1/pull-requests', 'chat-pull-requests-list'],
@@ -319,6 +324,8 @@ describe('standard project operations', () => {
             '/v1/projects/prj_1/chats/cht_1/pull-requests?url=https%3A%2F%2Fgithub.com%2Facme%2Fapp%2Fpull%2F1',
             'chat-pull-requests-unlink',
         ],
+        ['GET', '/v1/projects/prj_1/chats/cht_1/outputs', 'chat-outputs-list'],
+        ['DELETE', '/v1/projects/prj_1/chats/cht_1/outputs?id=cho_1', 'chat-outputs-remove'],
         ['GET', '/v1/projects/prj_1/git/viewed?folderId=fld_1&scope=uncommitted', 'git-viewed'],
     ])('classifies %s %s', (method, target, operation) => {
         expect(classifyBackendWorkspaceRoute(method, target, 'http')).toEqual({
@@ -364,6 +371,7 @@ describe('standard project operations', () => {
         ['GET', '/v1/projects/prj_1/git/file?folderId=fld_1&path=..%2Fa.ts'],
         ['GET', '/v1/projects/prj_1/git/pull-request'],
         ['GET', '/v1/projects/prj_1/git/pull-request?folderId=fld_1&branch=main'],
+        ['GET', '/v1/projects/prj_1/git/pull-request-title'],
         ['GET', '/v1/projects/prj_1/git/pull-requests'],
         ['GET', '/v1/projects/prj_1/git/pull-requests?folderId=fld_1'],
         ['GET', '/v1/projects/prj_1/git/pull-requests?folderId=fld_1&branch='],

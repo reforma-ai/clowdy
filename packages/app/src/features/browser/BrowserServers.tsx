@@ -3,7 +3,7 @@ import { GridList, GridListItem, RowActionButton, RowControls } from '@clowdy/co
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { CodeBraces, Plus } from '@clowdy/icons/14';
+import { Plus, Settings } from '@clowdy/icons/14';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
@@ -267,15 +267,17 @@ export function BrowserServersCard({
 
         const edit = canEdit && (
             <Button
-                variant="filled"
+                variant={bare ? 'filled' : 'filling'}
                 color={bare ? 'contrast' : 'secondary'}
                 size="xs"
+                iconOnly={!bare}
                 aria-label={m.desktop_connections_edit_shortcuts()}
+                tooltip={bare ? undefined : m.desktop_connections_edit_shortcuts()}
                 className={styles.edit}
                 onPress={() => void actions.addServer(EDIT_LAUNCH_FILE_FAILURE, 'edit')}
             >
-                <CodeBraces aria-hidden="true" />
-                {bare ? m.desktop_connections_edit_shortcuts() : m.desktop_conversation_edit()}
+                <Settings aria-hidden="true" />
+                {bare && m.desktop_connections_edit_shortcuts()}
             </Button>
         );
         if (!bare) editAction = edit;
@@ -356,7 +358,7 @@ export function BrowserServersCard({
                 <div className={styles.card} data-empty={(bare && recentPages.length === 0) || undefined}>
                     {body && (
                         <div className={styles.section}>
-                            <div className={styles.header} data-empty={bare || undefined}>
+                            <div className={styles.header}>
                                 <Text as="h2" variant="heading-5">
                                     {m.desktop_connections_browser_shortcuts()}
                                 </Text>

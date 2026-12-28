@@ -9,6 +9,7 @@ export const INFO_PANEL_BLOCKS = [
     'workProgress',
     'agents',
     'tasks',
+    'outputs',
     'changedFiles',
     'lastRun',
 ] as const;
@@ -47,6 +48,7 @@ function defaultVisibility(): Record<InfoPanelSection, boolean> {
         workProgress: true,
         agents: true,
         tasks: true,
+        outputs: true,
         changedFiles: true,
         lastRun: false,
         context: true,
@@ -72,6 +74,7 @@ function defaultCollapsed(): Record<InfoPanelGroupId, boolean> {
         agents: false,
         backgroundWork: false,
         tasks: false,
+        outputs: false,
         commits: false,
         changedFiles: false,
         lastRun: false,

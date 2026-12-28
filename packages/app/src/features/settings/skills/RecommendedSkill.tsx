@@ -212,7 +212,7 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
             : m.desktop_update();
 
     return (
-        <SettingsLayout.Section title={m.desktop_settings_copy_recommended_skills()}>
+        <SettingsLayout.Section searchId="skills.recommended" title={m.desktop_settings_copy_recommended_skills()}>
             <SettingsLayout.Card>
                 <SettingsLayout.Block className={styles.row}>
                     <div className={styles.body}>

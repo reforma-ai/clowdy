@@ -5,10 +5,14 @@ import { deleteChatPullRequestLink, listChatPullRequestLinks, upsertChatPullRequ
 import { getChat } from '../db/chats';
 import { getProject } from '../db/projects';
 import { invalid } from '../errors';
+import { parseRemote } from '../git/githubRemote';
 import { newId } from '../ids';
 import { requireChat, rootChatOf } from './chats';
+import { gitAnswer } from './git';
 import { resolvePlace } from './places';
 
+import type { Project } from '@clowdy/protocol';
+import type { ActorContext } from '../actor';
 import type { PullRequests } from '../git/pullRequest';
 import type { Store } from '../store';
 
@@ -179,6 +183,34 @@ export async function listHydratedChatPullRequests(
             return { link, stale: true };
         })
     );
+}
+
+/**
+ * The title of a pull request by its address, or nothing when it cannot be told. Only one of a repository that a folder of the space has as its `origin` is asked for: whoever may work in the
+ * space sees no more with the account of this machine than the space's own repositories.
+ */
+export async function readPullRequestTitle(
+    store: Store,
+    pullRequests: Partial<Pick<PullRequests, 'readTitle'>>,
+    project: Project,
+    url: string,
+    actor?: ActorContext
+): Promise<string | undefined> {
+    const parsed = parsePullRequestUrl(url);
+    if (!parsed || !pullRequests.readTitle) return undefined;
+
+    const wanted = `${new URL(parsed.url).host}/${parsed.repo}`.toLowerCase();
+
+    for (const folder of project.folders) {
+        if (!existsSync(folder.path)) continue;
+        const address = await gitAnswer(folder.path, ['remote', 'get-url', 'origin']);
+        const repo = address === undefined ? undefined : parseRemote(address);
+        if (!repo || `${repo.host}/${repo.owner}/${repo.name}`.toLowerCase() !== wanted) continue;
+
+        return pullRequests.readTitle(resolvePlace(store, project, folder.id, undefined, actor), parsed);
+    }
+
+    return undefined;
 }
 
 /** Inspects a finished worktree chat/thread's place and links any active PR found on its branch to the root chat. */

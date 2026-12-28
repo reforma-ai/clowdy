@@ -612,6 +612,36 @@ describe('Settings', () => {
         expect(searchInput.value).toBe('');
         expect(sidebarPages()).toContain('Appearance');
     });
+
+    it('finds Agent mode when searching for Copilot and jumps to its row', async () => {
+        store.ui.openSettings('appearance');
+        await draw();
+
+        const searchInput = container.querySelector('input[type="search"]') as HTMLInputElement;
+        act(() => {
+            const setVal = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+            setVal.call(searchInput, 'Copilot');
+            searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+
+        const resultsBox = named(container, '[role="listbox"]', 'Search');
+        const modeOption = [...resultsBox!.querySelectorAll('[role="option"]')].find(item =>
+            item.textContent?.includes('Agent mode')
+        );
+        expect(modeOption?.textContent).toContain('Copilot');
+
+        await press(modeOption);
+        await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 60));
+        });
+
+        expect(store.ui.settingsPage).toBe('chat');
+        expect(
+            container
+                .querySelector('[data-settings-search-id="chat.default-mode"]')
+                ?.hasAttribute('data-settings-search-highlight')
+        ).toBe(true);
+    });
 });
 
 it('switches the open settings navigation live without remounting', async () => {

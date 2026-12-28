@@ -24,6 +24,7 @@ export function PanelOrderSettings() {
         <SettingsLayout.Section title={m.desktop_settings_copy_side_panel()} searchId="appearance.side-panel">
             <SettingsLayout.Card divided>
                 <SettingsLayout.Row
+                    searchId="appearance.remember-panel-tab"
                     title={m.desktop_settings_copy_remember_right_panel_tab()}
                     description={m.desktop_settings_copy_choose_where_clowdy_remembers_which_right_panel_tab_is_open()}
                 >
@@ -41,6 +42,7 @@ export function PanelOrderSettings() {
                     </Select>
                 </SettingsLayout.Row>
                 <SettingsLayout.Row
+                    searchId="appearance.always-show-chat-info"
                     title={m.desktop_settings_copy_always_show_chat_info()}
                     description={m.desktop_settings_copy_show_chat_info_when_no_other_side_panel_is_open()}
                 >
@@ -52,6 +54,7 @@ export function PanelOrderSettings() {
                     />
                 </SettingsLayout.Row>
                 <SettingsLayout.Row
+                    searchId="appearance.close-panel-with-last-tab"
                     title={m.desktop_settings_copy_close_panel_with_last_tab()}
                     description={m.desktop_settings_copy_close_the_side_panel_when_you_close_its_last_file_terminal_browser_tab_or_ask_chat()}
                 >

@@ -1,4 +1,6 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
 
 import { memberActor } from '../src/actor';
 import { listChatPullRequestLinks } from '../src/db/chatPullRequests';
@@ -13,7 +15,17 @@ import { createChat } from '../src/domain/chats';
 import { PullRequests } from '../src/git/nativePullRequest';
 import { admitInteractive } from '../src/http/interactive-socket';
 import { toolsFor } from '../src/runs/tools';
-import { cleanTempDirs, git, Harness, ScriptEngine, scriptEngines, startHarness, toolDeps, waitFor } from './helpers';
+import {
+    cleanTempDirs,
+    git,
+    Harness,
+    ScriptEngine,
+    scriptEngines,
+    startHarness,
+    tempDir,
+    toolDeps,
+    waitFor,
+} from './helpers';
 
 afterAll(cleanTempDirs);
 
@@ -280,5 +292,48 @@ describe('chat pull requests', () => {
         expect(bobEvents.some(e => e.data.type === 'chat.pullRequests.changed' && e.data.chatId === root.id)).toBe(
             false
         );
+    });
+});
+
+// The stand-in `gh` is a POSIX shell script.
+const withStandIn = process.platform === 'win32' ? describe.skip : describe;
+
+withStandIn('the title of a pull request', () => {
+    test("is read by its address and kept, for the repositories of the space's folders only", async () => {
+        const bin = tempDir();
+        const asked = join(bin, 'asked');
+        writeFileSync(asked, '');
+        writeFileSync(
+            join(bin, 'gh'),
+            [
+                '#!/bin/sh',
+                '[ "$1" = "api" ] || exit 0',
+                `echo "$*" >> '${asked}'`,
+                `echo '{"data":{"repository":{"pullRequest":{"title":"feat: chat outputs"}}}}'`,
+                '',
+            ].join('\n'),
+            { mode: 0o755 }
+        );
+        const nativePullRequests = new PullRequests({
+            env: () => ({ PATH: [bin, process.env.PATH].join(delimiter), HOME: bin }),
+            fallbackPaths: [],
+        });
+        const h = await startHarness({}, { nativePullRequests });
+        harnesses.push(h);
+        const repo = h.openRepo();
+        git(repo.path, 'remote', 'add', 'origin', 'git@github.com:Acme/car-rental.git');
+        const route = `/v1/projects/${repo.id}/git/pull-request-title`;
+        const titleOf = async (url: string) => (await h.fetch(`${route}?url=${encodeURIComponent(url)}`)).json();
+
+        expect(await titleOf('https://github.com/acme/car-rental/pull/125')).toEqual({ title: 'feat: chat outputs' });
+        expect(await titleOf('https://github.com/acme/car-rental/pull/125')).toEqual({ title: 'feat: chat outputs' });
+        expect(await titleOf('https://github.com/acme/secret/pull/1')).toEqual({});
+        expect(await titleOf('https://git.example.com/acme/car-rental/pull/1')).toEqual({});
+        expect(await titleOf('not a pull request')).toEqual({});
+
+        const calls = readFileSync(asked, 'utf8').trim().split('\n');
+        expect(calls).toHaveLength(1);
+        expect(calls[0]).toContain('number=125');
+        expect(admitInteractive('GET', route)).toBeTruthy();
     });
 });

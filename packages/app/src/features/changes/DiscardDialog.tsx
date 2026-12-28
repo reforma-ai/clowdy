@@ -1,13 +1,9 @@
-import { Card } from '@clowdy/components/Card';
-import { FileIcon } from '@clowdy/components/FileIcon';
 import { openConfirmModal } from '@clowdy/components/modals';
-import { PathText } from '@clowdy/components/PathText';
-import { Show } from '@clowdy/components/Show';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 
-import styles from './DiscardDialog.module.css';
 import { discardWords } from './discardRules';
+import { FileListCard } from './FileListCard';
 import { splitPath } from './gitSummary';
 
 import type { GitChangedFile, GitDiscardResult } from '@clowdy/protocol';
@@ -20,23 +16,6 @@ export interface DiscardDialogOptions {
     context?: string;
 }
 
-/** The files a confirmation speaks of, in a filled card: each with its icon, its name and the dimmed folder before it, cut at the start; after `more` of them, how many more. */
-function DiscardFileCard({ files, more = 0 }: { files: readonly Pick<GitChangedFile, 'path'>[]; more?: number }) {
-    return (
-        <Card as="ul" size="sm" gap="xs" className={styles.files} data-discard-files="">
-            {files.map(file => (
-                <li key={file.path} className={styles.file}>
-                    <FileIcon path={file.path} kind="file" />
-                    <PathText path={file.path} />
-                </li>
-            ))}
-            <Show when={more > 0}>
-                <li className={styles.more}>{m.desktop_git_discard_files_more({ count: more })}</li>
-            </Show>
-        </Card>
-    );
-}
-
 /** Confirms the selected file, starting on Cancel. Failures stay in the dialog; a completed discard gets a short toast. */
 export function openDiscardDialog({ file, discard, context }: DiscardDialogOptions): void {
     const words = discardWords(file);
@@ -46,7 +25,7 @@ export function openDiscardDialog({ file, discard, context }: DiscardDialogOptio
         {
             title: words.title,
             description: context ? `${words.body} ${context}` : words.body,
-            message: <DiscardFileCard files={[file]} />,
+            message: <FileListCard paths={[file.path]} />,
             actionsSpacing: 'edge',
             get confirmLabel() {
                 return m.common_discard_changes();
@@ -106,8 +85,8 @@ export function openDiscardFilesDialog({ files, all, discard }: DiscardFilesDial
             title: all ? m.desktop_git_discard_all_changes_question() : m.desktop_git_discard_files_question({ count }),
             description: discardFilesBody(files),
             message: (
-                <DiscardFileCard
-                    files={files.slice(0, DISCARD_LISTED_NAMES)}
+                <FileListCard
+                    paths={files.slice(0, DISCARD_LISTED_NAMES).map(file => file.path)}
                     more={Math.max(0, files.length - DISCARD_LISTED_NAMES)}
                 />
             ),

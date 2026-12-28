@@ -144,6 +144,7 @@ describe('auth', () => {
             ALTER TABLE chats DROP COLUMN work_pending;
             ALTER TABLE chats DROP COLUMN run_timing;
             ALTER TABLE runs DROP COLUMN work_plan;
+            ALTER TABLE runs DROP COLUMN told_policy;
             DROP TABLE task_events;
             DROP TABLE history_changes;
             DROP TABLE history_state;
@@ -180,6 +181,7 @@ describe('auth', () => {
             CREATE INDEX viewed_files_workspace ON viewed_files(workspace_id) WHERE workspace_id <> '';
             ALTER TABLE chats DROP COLUMN autopilot_policy;
             DROP TABLE chat_pull_requests;
+            DROP TABLE chat_outputs;
             DROP TABLE activity_events;
             DROP TABLE activity_collection;
             DROP TABLE chat_read_meta;

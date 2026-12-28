@@ -73,6 +73,30 @@ export async function requireOwnMachineChat(
     if (!owned) throw new BackendError('not_found', 'Chat not found');
 }
 
+/**
+ * Chats the machines of one account may register: far more than a person opens, and a bound for a machine that makes them
+ * up. Those of removed machines stay and count, or replacing a machine would start over.
+ */
+const MAX_ACCOUNT_CHATS = 50_000;
+/** Tasks one report may link a chat to, and all tasks a chat is linked to by reports. */
+export const MAX_LINKED_TASKS = 500;
+
+async function machineChatRoom(tx: BackendTransaction, machineId: string): Promise<number> {
+    const row = await queryOne<{ n: number }>(
+        tx,
+        `SELECT count(*) AS n FROM machine_chats WHERE "machineId" IN (
+            SELECT id FROM machines WHERE "ownerUserId"=(SELECT "ownerUserId" FROM machines WHERE id=$1)
+        )`,
+        [machineId]
+    );
+    return MAX_ACCOUNT_CHATS - row!.n;
+}
+
+async function assertMachineChatRoom(tx: BackendTransaction, machineId: string): Promise<void> {
+    if ((await machineChatRoom(tx, machineId)) <= 0)
+        throw new BackendError('conflict', 'The machines of this account have too many chats');
+}
+
 /** Registers or updates a single native chat on a granted machine before claiming or linking tasks. */
 export async function registerMachineChat(
     ctx: TaskContext,
@@ -105,6 +129,7 @@ export async function registerMachineChat(
     if (existing && (existing.spaceId !== spaceId || existing.machineId !== machine.id)) {
         throw new BackendError('forbidden', 'Chat belongs to another Space or machine');
     }
+    if (!existing) await assertMachineChatRoom(tx, machine.id);
     const now = Date.now();
     await tx.execute(
         tx.dialect === 'postgres'
@@ -154,6 +179,7 @@ export async function upsertMachineChats(
         }
     };
     const now = Date.now();
+    let room: number | undefined;
     for (const entry of entries) {
         if (!entry || typeof entry !== 'object') continue;
         let chatId: string;
@@ -204,6 +230,11 @@ export async function upsertMachineChats(
             [chatId]
         );
         if (conflict && (conflict.spaceId !== entry.spaceId || conflict.machineId !== machineId)) continue;
+        if (!conflict) {
+            room ??= await machineChatRoom(tx, machineId);
+            if (room <= 0) continue;
+            room--;
+        }
         await tx.execute(
             tx.dialect === 'postgres'
                 ? `INSERT INTO machine_chats (id, "spaceId", "machineId", "projectId", "ownerUserId", "runStatus", "createdAt", "updatedAt")
@@ -221,8 +252,14 @@ export async function upsertMachineChats(
             [chatId, entry.spaceId, machineId, projectId, ownerUserId, runStatus, createdAt, updatedAt]
         );
         if (!Array.isArray(entry.taskIds)) continue;
-        const taskIds = entry.taskIds.slice(0, 500).filter(id => typeof id === 'string');
+        const taskIds = entry.taskIds.slice(0, MAX_LINKED_TASKS).filter(id => typeof id === 'string');
         if (!taskIds.length) continue;
+        const links = await queryOne<{ n: number }>(
+            tx,
+            'SELECT count(*) AS n FROM machine_chat_tasks WHERE "chatId"=$1',
+            [chatId]
+        );
+        if (links!.n >= MAX_LINKED_TASKS) continue;
         const placeholders = taskIds.map((_, i) => `$${i + 5}`).join(', ');
         const linked = await tx.execute(
             `INSERT INTO machine_chat_tasks ("chatId","taskId")
@@ -302,6 +339,7 @@ export async function recordLocalTaskChat(
         if (existing && (existing.spaceId !== spaceId || existing.machineId !== machine.id)) {
             throw new BackendError('forbidden', 'Chat belongs to another Space or machine');
         }
+        if (!existing) await assertMachineChatRoom(tx, machine.id);
         const now = Date.now();
         await tx.execute(
             tx.dialect === 'postgres'

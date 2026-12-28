@@ -10,6 +10,7 @@ import { chatProgress } from './progress';
 import { RunningAgents } from './RunningAgents';
 import { SummaryBranchLists } from './SummaryBranchLists';
 import { SummaryChanges } from './SummaryChanges';
+import { SummaryOutputs } from './SummaryOutputs';
 import { SummaryServers } from './SummaryServers';
 import { TasksBanner } from './TasksBanner';
 import { type SummaryGit, summaryGitState } from './useSummaryGit';
@@ -58,6 +59,7 @@ export function SummaryContent({
             <WorkProgressBanner key={`work-progress:${run.id}`} run={run} plan={workPlan} />
         ),
         tasks: progress && chat && <TasksBanner key={`tasks:${chat.id}`} progress={progress} />,
+        outputs: chat && <SummaryOutputs key={`outputs:${chat.id}`} chat={chat} />,
         agents: chat && <RunningAgents key={`agents:${chat.id}`} chat={chat} />,
         lastRun: chat && lastRun && (
             <SummaryLastRun key={JSON.stringify([chat.id, lastRun.scope])} chat={chat} lastRun={lastRun} />

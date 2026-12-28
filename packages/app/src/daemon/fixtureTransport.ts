@@ -52,6 +52,7 @@ import {
     FIXTURE_PULL_REQUEST_UNAVAILABLE,
     FIXTURE_WORKSPACES_ROOT,
     type FixtureData,
+    fixtureChatOutputs,
     fixtureChatWorkspace,
     fixtureFolderGit,
     fixtureGitChanges,
@@ -107,6 +108,7 @@ import type {
     BrowserSiteAccess,
     Chat,
     ChatId,
+    ChatOutput,
     ChatPullRequestItem,
     ChatPullRequestLink,
     ChatReadState,
@@ -454,6 +456,7 @@ export class FixtureTransport implements Transport {
     readonly #mergeConflicts = new Map<string, Extract<GitBranchMergeResult, { state: 'conflicts' }>>();
     readonly #archivedPullRequests = new Map<string, boolean>();
     readonly #chatPullRequests = new Map<ChatId, ChatPullRequestLink[]>();
+    #chatOutputs: ChatOutput[] = fixtureChatOutputs();
     readonly #chatCompletions: boolean;
     readonly #readSyncEnabled: boolean;
     readonly #readStates = new Map<ProjectId, ChatReadState>();
@@ -1932,6 +1935,14 @@ export class FixtureTransport implements Transport {
         return structuredClone(answer);
     }
 
+    async getPullRequestTitle(_projectId: ProjectId, url: string): Promise<{ title?: string }> {
+        const known = Object.values(this.#data.branchPullRequests ?? {})
+            .flatMap(branches => Object.values(branches).flat())
+            .find(request => request.url === url);
+
+        return { ...(known && { title: known.title }) };
+    }
+
     async getGitBranchPullRequests(
         projectId: ProjectId,
         folderId: FolderId,
@@ -2085,6 +2096,21 @@ export class FixtureTransport implements Transport {
         this.#chatPullRequests.set(rootId, next);
         const removed = next.length !== current.length;
         if (removed) this.#emit(projectId, { type: 'chat.pullRequests.changed', chatId: rootId });
+        return { removed };
+    }
+
+    async getChatOutputs(projectId: ProjectId, chatId: ChatId): Promise<{ outputs: ChatOutput[] }> {
+        const rootId = this.#rootChatId(projectId, chatId);
+        const outputs = this.#chatOutputs.filter(output => output.chatId === rootId);
+        return { outputs: structuredClone(outputs) };
+    }
+
+    async removeChatOutput(projectId: ProjectId, chatId: ChatId, outputId: string): Promise<{ removed: boolean }> {
+        const rootId = this.#rootChatId(projectId, chatId);
+        const next = this.#chatOutputs.filter(output => output.chatId !== rootId || output.id !== outputId);
+        const removed = next.length !== this.#chatOutputs.length;
+        this.#chatOutputs = next;
+        if (removed) this.#emit(projectId, { type: 'chat.outputs.changed', chatId: rootId });
         return { removed };
     }
 
