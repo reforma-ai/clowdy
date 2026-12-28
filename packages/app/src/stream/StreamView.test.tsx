@@ -1,3 +1,4 @@
+import { installLongPressContextMenu } from '@clowdy/components/Popover';
 // @vitest-environment happy-dom
 import * as m from '@clowdy/i18n/messages';
 import { act, createRef } from 'react';
@@ -1420,11 +1421,21 @@ describe('StreamView', () => {
         expect(card()).toBeUndefined();
         expect(scrolled).toHaveBeenCalledOnce();
 
+        // Held still, it is not a long press for a menu, which would take the finger away.
+        const uninstall = installLongPressContextMenu();
+
+        await finger('pointerdown', 136);
+        await act(async () => void (await new Promise(resolve => setTimeout(resolve, 600))));
+        expect(card()).toContain('Ask 4');
+        await finger('pointerup', 136);
+        uninstall();
+        expect(scrolled).toHaveBeenCalledTimes(2);
+
         // A finger the browser takes away jumps nowhere.
         await finger('pointerdown', 112);
         await finger('pointercancel', 112);
         expect(card()).toBeUndefined();
-        expect(scrolled).toHaveBeenCalledOnce();
+        expect(scrolled).toHaveBeenCalledTimes(2);
     });
 
     describe('message actions', () => {
