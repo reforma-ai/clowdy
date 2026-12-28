@@ -2591,7 +2591,7 @@ describe('a chat whose orchestrator waits for an answer', () => {
         });
         await draw('c-3');
 
-        expect(form()?.textContent).toContain('Auto-answering in');
+        expect(form()?.textContent).toContain('Auto-answer in');
         const command = vi.spyOn(store, 'command');
         await act(async () => form()?.querySelector<HTMLElement>('[role="row"]')?.click());
 
@@ -2600,6 +2600,6 @@ describe('a chat whose orchestrator waits for an answer', () => {
             runId: 'r-orch-3',
             questionId: 'q-store',
         });
-        expect(form()?.textContent).not.toContain('Auto-answering in');
+        expect(form()?.textContent).not.toContain('Auto-answer in');
     });
 });

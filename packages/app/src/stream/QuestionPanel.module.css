@@ -28,7 +28,6 @@
 .proseNumber {
     align-self: flex-start;
     padding-inline: var(--spacing-sm);
-    font-variant-numeric: tabular-nums;
     transition:
         background-color var(--transition-duration-fast),
         color var(--transition-duration-fast);
@@ -291,8 +290,12 @@
     corner-shape: superellipse(var(--squircle-value));
 }
 
-.noteLink {
-    @ruleset typography-text-xs;
+/* Closer to the last card than a question is: it belongs to the whole form and opens the note in its place. */
+.addNote {
+    align-self: flex-start;
+    margin-block: calc(-1 * var(--spacing-md));
+    /* The icon stands over the arrows of the footer. */
+    padding-inline-start: calc(var(--spacing-md) - 1px);
 }
 
 /* Sticks to the bottom of the visible stream while the form scrolls, with top border and balanced padding. */
@@ -307,6 +310,10 @@
     padding-block: var(--spacing-lg);
     border-top: 1px solid var(--color-secondary-muted-border);
     background-color: var(--color-surface);
+    /* Covers the jump glow of a card that passes under the footer: it is drawn outside the card, so past the footer's sides. */
+    box-shadow:
+        -3px 0 0 var(--color-surface),
+        3px 0 0 var(--color-surface);
 }
 
 .footer > :only-child {
@@ -330,13 +337,7 @@
     gap: var(--spacing-xs);
 }
 
-.progressCount {
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-}
-
-.countdown {
-    font-variant-numeric: tabular-nums;
+.footerStatus {
     white-space: nowrap;
 }
 

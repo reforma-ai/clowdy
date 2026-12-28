@@ -4105,7 +4105,27 @@
     "desktop_autopilot_grill_description": "Ask clarifying questions first",
     "desktop_autopilot_grill_timeout": "Auto-answer after, minutes",
     "desktop_autopilot_grill_timeout_description": "Takes recommended choices if you don't reply. Approvals always wait; 0 waits forever.",
-    "desktop_question_auto_answer_in": "Auto-answering in {time}",
+    "desktop_question_answered_count": "{answered} of {total} answered",
+    "desktop_question_auto_answer_in_minutes": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Auto-answer in {count} minute",
+                "category=*": "Auto-answer in {count} minutes"
+            }
+        }
+    ],
+    "desktop_question_auto_answer_in_seconds": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Auto-answer in {count} second",
+                "category=*": "Auto-answer in {count} seconds"
+            }
+        }
+    ],
     "desktop_question_auto_answered_after": [
         {
             "declarations": ["input count", "local category = count: plural"],

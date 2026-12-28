@@ -500,7 +500,11 @@ describe('QuestionPanel', () => {
                 scrollHeight: { value: 1800, configurable: true },
             });
             scroller.scrollTop = 100;
+            const nextDisabledAtScroll: (boolean | undefined)[] = [];
             const scrollTo = vi.fn((options?: ScrollToOptions | number, y?: number) => {
+                nextDisabledAtScroll.push(
+                    scroller.querySelector<HTMLButtonElement>('button[aria-label="Next question"]')?.disabled
+                );
                 const top = typeof options === 'number' ? y : options?.top;
                 if (typeof top === 'number') scroller.scrollTop = top;
             });
@@ -543,6 +547,8 @@ describe('QuestionPanel', () => {
                 );
                 // 100 + (520 - 50) - 24 = 546
                 expect(scrollTo).toHaveBeenLastCalledWith({ top: 546, behavior: 'smooth' });
+                // The arrow is disabled before the scroll starts: disabling it takes its focus, and React restoring that would stop the scroll.
+                expect(nextDisabledAtScroll).toEqual([true]);
 
                 await act(async () =>
                     scroller.querySelector<HTMLButtonElement>('button[aria-label="Previous question"]')?.click()
@@ -645,22 +651,44 @@ describe('QuestionPanel', () => {
                     )
                 );
 
-                expect(container.textContent).toContain('Auto-answering in 1:35');
+                expect(container.textContent).toContain('Auto-answer in 2 minutes');
 
                 await act(async () => {
-                    vi.advanceTimersByTime(1000);
+                    vi.advanceTimersByTime(50_000);
                 });
-                expect(container.textContent).toContain('Auto-answering in 1:34');
+                expect(container.textContent).toContain('Auto-answer in 45 seconds');
 
                 await act(async () => row('Everyone')!.click());
                 expect(onCancelTimeout).toHaveBeenCalledOnce();
-                expect(container.textContent).not.toContain('Auto-answering in');
+                expect(container.textContent).not.toContain('Auto-answer in');
 
                 await act(async () => row('Admins only')!.click());
                 expect(onCancelTimeout).toHaveBeenCalledOnce();
             } finally {
                 vi.useRealTimers();
             }
+        });
+
+        it('shows the countdown in the place of the count until the first answer', async () => {
+            const twoQuestions = question({
+                autoAnswerAt: Date.now() + 120_000,
+                questions: [
+                    { id: 'q1', prompt: 'One?', options: [{ id: 'a', label: 'A' }] },
+                    { id: 'q2', prompt: 'Two?', options: [{ id: 'b', label: 'B' }] },
+                ],
+            });
+
+            await act(async () =>
+                root.render(
+                    <QuestionPanel question={twoQuestions} onAnswerQuestions={vi.fn()} onCancelTimeout={vi.fn()} />
+                )
+            );
+            expect(container.textContent).toContain('Auto-answer in 2 minutes');
+            expect(container.textContent).not.toContain('of 2 answered');
+
+            await act(async () => row('A')!.click());
+            expect(container.textContent).not.toContain('Auto-answer in');
+            expect(container.textContent).toContain('1 of 2 answered');
         });
 
         it('cancels the countdown when the user starts typing a custom answer', async () => {
@@ -676,10 +704,10 @@ describe('QuestionPanel', () => {
                 )
             );
 
-            expect(container.textContent).toContain('Auto-answering in');
+            expect(container.textContent).toContain('Auto-answer in');
             await typeInField('Custom pick');
             expect(onCancelTimeout).toHaveBeenCalledOnce();
-            expect(container.textContent).not.toContain('Auto-answering in');
+            expect(container.textContent).not.toContain('Auto-answer in');
         });
 
         it('restores the countdown without looping when cancelling the timeout fails', async () => {
@@ -698,7 +726,7 @@ describe('QuestionPanel', () => {
             await typeInField('Custom pick');
             await act(async () => Promise.resolve());
             expect(onCancelTimeout).toHaveBeenCalledOnce();
-            expect(container.textContent).toContain('Auto-answering in');
+            expect(container.textContent).toContain('Auto-answer in');
         });
 
         it('labels auto-answered questions in the stream', async () => {

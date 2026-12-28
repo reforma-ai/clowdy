@@ -4106,7 +4106,27 @@
     "desktop_autopilot_grill_description": "Hace preguntas antes de empezar",
     "desktop_autopilot_grill_timeout": "Responder tras, minutos",
     "desktop_autopilot_grill_timeout_description": "Elige las opciones recomendadas si no respondes. Los permisos siempre esperan; 0 espera siempre.",
-    "desktop_question_auto_answer_in": "Respuesta automática en {time}",
+    "desktop_question_answered_count": "{answered} de {total} respondidas",
+    "desktop_question_auto_answer_in_minutes": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Respuesta automática en {count} minuto",
+                "category=*": "Respuesta automática en {count} minutos"
+            }
+        }
+    ],
+    "desktop_question_auto_answer_in_seconds": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Respuesta automática en {count} segundo",
+                "category=*": "Respuesta automática en {count} segundos"
+            }
+        }
+    ],
     "desktop_question_auto_answered_after": [
         {
             "declarations": ["input count", "local category = count: plural"],
