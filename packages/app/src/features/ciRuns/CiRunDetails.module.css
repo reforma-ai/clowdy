@@ -30,6 +30,9 @@
 .bars {
     display: flex;
     gap: var(--spacing-xxs);
+}
+
+.barsInset {
     padding: var(--spacing-xxs) calc(var(--spacing-xs) + var(--spacing-md)) var(--spacing-sm);
 }
 
@@ -87,6 +90,31 @@
     white-space: nowrap;
 }
 
+.list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.listItem {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    min-width: 0;
+    min-height: var(--spacing-20);
+}
+
+.stateWord {
+    @ruleset visually-hidden;
+}
+
+.listWords {
+    flex: 1;
+}
+
 /* A long name leaves it room for a word or two. */
 .note {
     flex-shrink: 4;
@@ -130,7 +158,7 @@
 }
 
 .failure {
-    padding: var(--spacing-xs) calc(var(--spacing-xs) + var(--spacing-md)) 0;
+    margin: var(--spacing-xs) calc(var(--spacing-xs) + var(--spacing-md)) 0;
 }
 
 .log {
@@ -147,6 +175,13 @@
     overflow-wrap: anywhere;
 }
 
+.log[data-brief] .logLine {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+}
+
 .actions {
     display: flex;
     flex-wrap: wrap;
@@ -155,7 +190,7 @@
 }
 
 .bars,
-.failure,
+.log,
 .actions,
 .foot {
     flex-shrink: 0;

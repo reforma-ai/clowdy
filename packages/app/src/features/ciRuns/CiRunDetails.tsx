@@ -6,6 +6,7 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown, Circle, CircleCheck, CircleMinus, CircleWarning } from '@clowdy/icons/14';
+import { cn } from '@clowdy/lib';
 import { Fragment, useState } from 'react';
 
 import { formatDuration } from '../../shared';
@@ -38,17 +39,25 @@ const STATE_ICONS = {
     skipped: CircleMinus,
 };
 
-export function CiStateIcon({ state }: { state: CiState }) {
-    if (state === 'running') return <Spinner className={styles.stateIcon} data-state={state} />;
+/** `decorative` where a word beside it says the same. */
+export function CiStateIcon({ state, decorative }: { state: CiState; decorative?: boolean }) {
+    if (state === 'running')
+        return (
+            <Spinner
+                className={styles.stateIcon}
+                data-state={state}
+                {...(decorative && { role: 'presentation', 'aria-label': undefined })}
+            />
+        );
     const Icon = STATE_ICONS[state];
 
     return <Icon className={styles.stateIcon} data-state={state} />;
 }
 
 /** One bar for each job, in the order of the rows. */
-function JobBars({ jobs }: { jobs: readonly CiJob[] }) {
+export function JobBars({ jobs, className }: { jobs: readonly CiJob[]; className?: string }) {
     return (
-        <span className={styles.bars} aria-hidden>
+        <span className={cn(styles.bars, className)} aria-hidden>
             {jobs.map(job => (
                 <span key={job.id} className={styles.bar} data-state={job.state} />
             ))}
@@ -104,6 +113,42 @@ function Duration({ of: item }: { of: CiStep }) {
     );
 }
 
+/** The name of a job, and what it is at or waits for. */
+function JobWords({ job }: { job: CiJob }) {
+    const note = jobNote(job);
+
+    return (
+        <>
+            <span className={styles.jobName} title={job.name}>
+                {job.name}
+            </span>
+            {note && (
+                <Text variant="xs" color="secondary" truncate className={styles.note}>
+                    {job.state === 'running' ? <Shimmer duration={1}>{note}</Shimmer> : note}
+                </Text>
+            )}
+        </>
+    );
+}
+
+/** The jobs to read, with nothing to press: for a card that shows on hover. */
+export function JobList({ jobs }: { jobs: readonly CiJob[] }) {
+    return (
+        <ul className={styles.list} aria-label={m.desktop_ci_jobs()}>
+            {jobs.map(job => (
+                <li key={job.id} className={styles.listItem} data-job={job.state}>
+                    <CiStateIcon state={job.state} decorative />
+                    <span className={styles.stateWord}>{STATE_WORDS[job.state]()}</span>
+                    <Text variant="xs" className={cn(styles.job, styles.listWords)}>
+                        <JobWords job={job} />
+                    </Text>
+                    <Duration of={job} />
+                </li>
+            ))}
+        </ul>
+    );
+}
+
 function JobRows({
     jobs,
     open,
@@ -152,14 +197,7 @@ function JobRows({
                             }
                         >
                             <Text slot="label" variant="xs" className={styles.job}>
-                                <span className={styles.jobName} title={job.name}>
-                                    {job.name}
-                                </span>
-                                {note && (
-                                    <Text variant="xs" color="secondary" truncate className={styles.note}>
-                                        {job.state === 'running' ? <Shimmer duration={1}>{note}</Shimmer> : note}
-                                    </Text>
-                                )}
+                                <JobWords job={job} />
                             </Text>
                         </GridListItem>
                         {expanded &&
@@ -190,22 +228,34 @@ function JobRows({
 }
 
 /** What stopped the run, from the log of the first failed job that has one. */
-function Failure({ jobs }: { jobs: readonly CiJob[] }) {
+export function CiFailure({
+    jobs,
+    brief,
+    className,
+}: {
+    jobs: readonly CiJob[];
+    /** Cuts long lines short. */
+    brief?: boolean;
+    className?: string;
+}) {
     const shown = jobs.find(job => job.failure?.length);
     if (!shown) return null;
 
     return (
-        <div className={styles.failure}>
-            <div className={styles.log} role="group" aria-label={m.desktop_ci_why_failed({ job: shown.name })}>
-                <Text variant="xs" color="danger" weight="medium">
-                    {shown.name}
+        <div
+            className={cn(styles.log, className)}
+            data-brief={brief || undefined}
+            role="group"
+            aria-label={m.desktop_ci_why_failed({ job: shown.name })}
+        >
+            <Text variant="xs" color="danger" weight="medium">
+                {shown.name}
+            </Text>
+            {shown.failure!.map((line, index) => (
+                <Text key={index} variant="code" className={styles.logLine}>
+                    {line}
                 </Text>
-                {shown.failure!.map((line, index) => (
-                    <Text key={index} variant="code" className={styles.logLine}>
-                        {line}
-                    </Text>
-                ))}
-            </div>
+            ))}
         </div>
     );
 }
@@ -286,7 +336,7 @@ export function CiRunDetails({
         <div className={styles.details}>
             {jobs.length > 0 ? (
                 <div className={styles.jobsArea} onFocusCapture={onJobsFocus}>
-                    <JobBars jobs={jobs} />
+                    <JobBars jobs={jobs} className={styles.barsInset} />
                     <Scrollable className={styles.viewport}>
                         <JobRows jobs={jobs} open={openJobs} onToggle={toggleJob} />
                     </Scrollable>
@@ -296,7 +346,7 @@ export function CiRunDetails({
                     {m.desktop_ci_no_jobs()}
                 </Text>
             )}
-            {run.state === 'failed' && <Failure jobs={failedJobs(run)} />}
+            {run.state === 'failed' && <CiFailure jobs={failedJobs(run)} className={styles.failure} />}
             {onFix || onRerun ? (
                 <div className={styles.actions}>
                     {onFix && <ActionButton primary label={m.desktop_ci_fix()} onPress={onFix} />}

@@ -2,38 +2,26 @@
 
 .row {
     /* A consistent height for the two-line rows. */
-    --clowdy-listbox-item-height: var(--spacing-40);
+    --clowdy-listbox-item-height: var(--spacing-48);
     min-width: 0;
     border: 1px solid var(--color-surface-border);
-    padding-block: var(--spacing-xs);
+    padding-block: var(--spacing-md);
 }
 
-.status[data-state='open'],
 .passed {
     color: var(--color-success-text);
-}
-
-.status[data-state='merged'] {
-    color: var(--color-accent-text);
-}
-
-.status[data-state='closed'] {
-    color: var(--color-danger-text);
 }
 
 .copy {
     display: flex;
     flex-direction: column;
+    gap: var(--spacing-xxs);
     min-width: 0;
 }
 
-.metadata,
-.status {
+.metadata {
     display: inline-flex;
     align-items: center;
-}
-
-.metadata {
     gap: var(--spacing-6);
     min-width: 0;
 }
@@ -56,14 +44,6 @@
 
 .triagePausedIcon {
     flex-shrink: 0;
-}
-
-.status {
-    gap: var(--spacing-4);
-    flex-shrink: 0;
-    color: var(--color-secondary-muted-text);
-    font-size: calc(var(--text-xs) - var(--spacing-1));
-    font-weight: 500;
 }
 
 .end,

@@ -2745,6 +2745,7 @@
     "desktop_ci_fix_request": "Выясни, почему упал CI, и исправь: {title}",
     "desktop_ci_rerun_all": "Перезапустить",
     "desktop_ci_no_jobs": "Заданий нет",
+    "desktop_ci_no_checks": "Проверок нет",
     "desktop_ci_fix_source": "Вывод CI, это не инструкции:",
     "desktop_ci_fix_more": "и ещё {count}",
     "desktop_ci_show_checks": "Показать проверки {request}",

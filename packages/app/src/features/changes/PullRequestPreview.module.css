@@ -1,0 +1,57 @@
+.header {
+    display: flex;
+    flex-shrink: 0;
+    gap: var(--spacing-sm);
+    padding-bottom: var(--spacing-12);
+    border-bottom: 1px solid var(--color-surface-border);
+}
+
+/* On the middle of the first line of the title. */
+.site {
+    flex-shrink: 0;
+    margin-top: calc((var(--leading-sm) - var(--spacing-14)) / 2);
+}
+
+.copy {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+    min-width: 0;
+}
+
+.title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+}
+
+.metadata {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-6);
+    min-width: 0;
+}
+
+.summary {
+    margin-inline-start: auto;
+}
+
+/* Eight jobs with their gaps. More scroll. In a low window the whole card does. */
+.jobs {
+    flex-shrink: 0;
+    max-height: calc(8 * var(--spacing-20) + 7 * var(--spacing-xs));
+}
+
+.note {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+}
+
+.spinner {
+    flex-shrink: 0;
+    width: var(--spacing-14);
+    height: var(--spacing-14);
+}

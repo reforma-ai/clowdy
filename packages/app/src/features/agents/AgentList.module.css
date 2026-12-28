@@ -143,8 +143,9 @@
     }
 }
 
-/* A row's activity dot keeps the idle position; the place or PR is available beside the actions. */
-.chatRow:not(:is(:hover, :focus-within, [data-hovered], [data-open], [data-selected])) .pullRequests[data-hover-only] {
+/* A row's activity dot keeps the idle position; the place or PR is available beside the actions. It stays while its card, which describes it, is open: the pointer may be on the card. */
+.chatRow:not(:is(:hover, :focus-within, [data-hovered], [data-open], [data-selected]))
+    .pullRequests[data-hover-only]:not([aria-describedby]) {
     display: none;
 }
 
