@@ -163,31 +163,37 @@ export function OrganizationPeople({
             </SettingsLayout.Section>
             {pendingInvitations.length > 0 && (
                 <SettingsLayout.Section title={m.web_invitations()}>
-                    <SettingsLayout.Card as="ul" aria-label={m.web_invitations()}>
+                    <SettingsLayout.Card as="ul" aria-label={m.web_invitations()} className={styles.invitations}>
                         {pendingInvitations.map(invitation => (
                             <SettingsLayout.Row
                                 key={invitation.id}
                                 as="li"
+                                className={styles.invitation}
                                 icon={
                                     <span className={styles.mark}>
                                         <Mail />
                                     </span>
                                 }
-                                title={invitation.inviteeEmail ?? m.web_invitation_link()}
-                                description={
-                                    <span className={styles.details}>
-                                        <span>{scopeSummary(invitation)}</span>
-                                        <span>
-                                            {m.web_expires({
-                                                time: formatDateTime(invitation.expiresAt, {
-                                                    dateStyle: 'medium',
-                                                    timeStyle: 'short',
-                                                }),
-                                            })}
-                                        </span>
-                                    </span>
+                                title={
+                                    <Text wrap="anywhere">{invitation.inviteeEmail ?? m.web_invitation_link()}</Text>
                                 }
+                                description={scopeSummary(invitation)}
                             >
+                                <div className={styles.expiration}>
+                                    <Text variant="sm" color="secondary">
+                                        {m.web_expires()}
+                                    </Text>
+                                    <Text
+                                        as="time"
+                                        variant="sm"
+                                        dateTime={new Date(invitation.expiresAt).toISOString()}
+                                    >
+                                        {formatDateTime(invitation.expiresAt, {
+                                            dateStyle: 'medium',
+                                            timeStyle: 'short',
+                                        })}
+                                    </Text>
+                                </div>
                                 <Button
                                     variant="bordered"
                                     size="sm"
