@@ -271,6 +271,7 @@ export const ROUTES = {
     hostedBrowser: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/browser-preview`,
     hostedBrowserTarget: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/browser-target`,
     hostedBrowserSetup: '/v1/browser-preview/setup',
+    deviceBrowserTabs: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/browser-tabs`,
     gitAutoSync: '/v1/git-auto-sync',
     pullRequestAttribution: '/v1/pull-request-attribution',
     archiveRetention: '/v1/archive-retention',

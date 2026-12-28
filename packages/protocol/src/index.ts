@@ -14,6 +14,7 @@ export * from './ciRuns';
 export * from './clientState';
 export * from './commands';
 export * from './database';
+export * from './desktopTabs';
 export * from './distro';
 export * from './docSources';
 export * from './domain';
