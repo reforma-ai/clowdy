@@ -140,6 +140,7 @@ export function OptionPreviewDialog({
             onOpenChange={open => {
                 if (!open) onOpenChange(undefined);
             }}
+            shadow
             closeButton
             closeOnEscape
             clickOut
