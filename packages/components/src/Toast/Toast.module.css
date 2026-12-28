@@ -155,6 +155,17 @@
         color: var(--toast-type-color);
     }
 
+    .spinner {
+        display: inline-flex;
+        flex-shrink: 0;
+    }
+
+    /* A state that is over at once does not flash. */
+    .toast[data-toast-status] {
+        animation-delay: 200ms;
+        animation-fill-mode: backwards;
+    }
+
     .toast[data-focus-visible] {
         outline: var(--spacing-4) solid var(--color-focus-ring);
         outline-offset: 0;

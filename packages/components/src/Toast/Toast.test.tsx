@@ -330,3 +330,27 @@ it('shows a spinner for ongoing work until the toast is closed', async () => {
     await act(async () => root.unmount());
     element.remove();
 });
+
+it('keeps the toast of a state up with words that follow it, until the state is over', async () => {
+    const element = document.createElement('div');
+    document.body.append(element);
+    const root = createRoot(element);
+    await act(async () => root.render(<ToastRegion />));
+    const texts = () => [...document.querySelectorAll('[data-toast-status]')].map(node => node.textContent);
+    let status!: ReturnType<typeof toast.status>;
+
+    await act(async () => {
+        status = toast.status('Connecting to Docker');
+    });
+    const shown = document.querySelector('[data-toast-status]');
+    expect(texts()).toEqual(['Connecting to Docker']);
+
+    await act(async () => status.update('Syncing Docker'));
+    expect(texts()).toEqual(['Syncing Docker']);
+    expect(document.querySelector('[data-toast-status]')).toBe(shown);
+
+    await act(async () => status.close());
+    expect(texts()).toEqual([]);
+    await act(async () => root.unmount());
+    element.remove();
+});

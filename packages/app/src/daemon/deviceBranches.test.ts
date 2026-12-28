@@ -95,7 +95,7 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
     'features/tasks/commands.ts': [1, 'A Space on another device may have to be opened there first.'],
     'root.ts': [2, "Opens the connection to this computer's daemon and to the others."],
     'shared/homeFolder.ts': [1, 'The home folder known before the first answer is the one of this computer.'],
-    'shell/DeviceStatusPill.tsx': [
+    'shell/DeviceStatusToast.tsx': [
         2,
         'Names the other devices that are connecting; this computer out of reach has a message of its own.',
     ],

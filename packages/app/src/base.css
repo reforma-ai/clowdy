@@ -39,9 +39,18 @@ body:has([data-side-rail-shown]) {
     --clowdy-toast-max-width: max(0px, calc(100vw - var(--clowdy-toast-right) - var(--spacing-12)));
 }
 
-/* On a phone a toast is a round plate in the middle of the top, as wide as its text, under the bar of the view: the bar's buttons and the message box stay free. The newest is the highest. */
+/*
+ * On a phone a toast is a low plate in the bar over the chat, at the middle of the line and between the buttons at its corners. More words make it longer down, and the next one stands
+ * under it. The newest is the highest.
+ */
 body:has([data-mobile-shell]) [data-toast-region] {
-    top: calc(env(safe-area-inset-top) + var(--spacing-48));
+    --toast-mark: var(--spacing-22);
+    --toast-inset: 3px;
+    /* The bar's height and the plate's, as `MobileShell` and the lines below have them. */
+    --toast-bar: var(--spacing-44);
+    --clowdy-toast-max-width: min(30rem, calc(100vw - 2 * var(--toast-bar)));
+
+    top: calc(env(safe-area-inset-top) + (var(--toast-bar) - var(--toast-mark) - 2 * var(--toast-inset) - 2px) / 2);
     bottom: auto;
     left: var(--spacing-12);
     flex-direction: column;
@@ -50,26 +59,82 @@ body:has([data-mobile-shell]) [data-toast-region] {
     pointer-events: none;
 }
 
-/* The buttons for selected text have the same place (`SelectionReply`): a toast comes under them. */
-body:has([data-mobile-shell]):has([data-selection-toolbar='pinned'][data-edge='top']) [data-toast-region] {
-    top: calc(env(safe-area-inset-top) + var(--spacing-48) + var(--spacing-56));
-}
-
 body:has([data-mobile-shell]) [data-toast] {
-    border-radius: var(--spacing-20);
-    corner-shape: round;
-    padding: var(--spacing-xs) var(--spacing-sm);
+    gap: var(--spacing-xs);
+    max-width: var(--clowdy-toast-max-width);
+    padding: var(--toast-inset);
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
     pointer-events: auto;
     animation-name: toast-drop;
 }
 
-/* A straight line has nothing to run along in a round corner: an icon in its color says what the toast is about. */
+body:has([data-mobile-shell]) [data-toast-body] {
+    gap: var(--spacing-sm);
+    padding: 0;
+}
+
+/* Words with no mark before them keep off the edge themselves. */
+body:has([data-mobile-shell]) [data-toast-body]:not(:has([data-toast-icon], [data-toast-spinner])) {
+    padding-left: var(--spacing-sm);
+}
+
+/* One line is as high as the mark, and more of them keep as far from the edges. */
+body:has([data-mobile-shell]) [data-toast-content] {
+    padding-block: calc((var(--toast-mark) - var(--leading-sm)) / 2);
+}
+
+body:has([data-mobile-shell]) [data-toast-body] :is([slot='title'], [slot='description']) {
+    @ruleset typography-text-sm;
+    font-weight: 500;
+}
+
+/* A line has no room in a plate this low: an icon in its color says what the toast is about. */
 body:has([data-mobile-shell]) [data-toast-line] {
     display: none;
 }
 
-body:has([data-mobile-shell]) [data-toast-icon] {
+body:has([data-mobile-shell]) :is([data-toast-icon], [data-toast-spinner]) {
     display: flex;
+    align-items: center;
+    align-self: flex-start;
+    justify-content: center;
+    width: var(--toast-mark);
+    height: var(--toast-mark);
+    border-radius: calc(var(--radius-sm) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: color-mix(in srgb, currentColor 14%, transparent);
+}
+
+body:has([data-mobile-shell]) [data-toast-icon] svg {
+    width: var(--spacing-14);
+    height: var(--spacing-14);
+}
+
+body:has([data-mobile-shell]) [data-toast-spinner] > * {
+    --spinner-size: var(--spacing-12);
+}
+
+body:has([data-mobile-shell]) [data-toast] button[data-size] {
+    --clowdy-button-size: var(--toast-mark);
+}
+
+body:has([data-mobile-shell]) [data-toast] button[slot='close'] {
+    align-self: start;
+}
+
+/* It is over by itself, and a swipe takes it away before that: the words have the room of the button. */
+body:has([data-mobile-shell]) [data-toast-status] {
+    padding-right: var(--spacing-sm);
+}
+
+body:has([data-mobile-shell]) [data-toast-status] [slot='title'] {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+body:has([data-mobile-shell]) [data-toast-status] button[slot='close'] {
+    display: none;
 }
 
 /* A bar of progress needs a length; words take their own. */

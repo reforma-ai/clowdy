@@ -232,12 +232,13 @@ A phone is `COMPACT_SCREEN_QUERY` in `@clowdy/lib/compactScreen`: a screen under
 - The root size is 125% on a phone, so everything in `rem` is larger: text, spacing, controls and icons. Code that lays out by numbers takes them through `remPixels` (`@clowdy/lib/css-units`).
 - The sides of the chat are narrower than on a desktop (`--page-inline-inset`), so its words start under the button of the list.
 - The title of the chat has its pull request or its commits at the end of the line, before the button of the tools, since the list that says it is out of sight. `ChatCheckoutBadge` does this.
+- A toast stands in the bar over the chat, between the buttons at its corners, as low as the bar allows (`base.css`). More words make it longer down. On a desktop toasts are at the bottom right.
 - The web page does not zoom under two fingers (`apps/web/src/index.html` and `base.css`): they slide the views.
 - Fields have 16px text in Safari on iOS, below which it zooms into them. Other browsers keep the size of the text around them.
 - An action shown on hover is always shown on `(hover: none)`, or has another way there. A chevron that takes the place of an icon stands beside it. Hover cards ignore a finger and open for `:focus-visible` only.
 - In Settings a select, a field and a segmented control are always under their text, as wide as the row, and a switch is always at its end. `SettingsLayout.Row` and `Section` do this.
 - A popover that opens at the side of its trigger, a submenu for one, opens under it on a narrow screen. `Popover` does this.
-- Text selected with a finger has the system's own menu over it, which a page can neither move nor hide. Our buttons for a selection stand at the top of the chat instead, and toasts come under them. With a mouse they are at the words and follow the scroll. `SelectionReply` does this.
+- Text selected with a finger has the system's own menu over it, which a page can neither move nor hide. Our buttons for a selection stand at the top of the chat instead. With a mouse they are at the words and follow the scroll. `SelectionReply` does this.
 
 What depends on the keyboard asks `usesScreenKeyboard()` (`@clowdy/lib/screenKeyboard`), not the screen size or the touch: a tablet has the wide layout and a drawn keyboard, and may have a real one connected. With a drawn keyboard an opened chat or list takes no focus, Enter is a new line, a message to a busy agent waits in the queue unless Settings say otherwise, and neither a shortcut nor the Shortcuts page is shown (`html[data-screen-keyboard]`).
 
