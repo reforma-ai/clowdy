@@ -222,7 +222,7 @@ describe('syncButton', () => {
             kind: 'no_origin',
             label: 'Resolve conflicts',
             tone: 'danger',
-            reason: 'Resolve conflicts',
+            action: 'resolve_conflicts',
         });
         // A repository that has an origin never offers it, and Publish branch is a different state.
         expect(sync(status())?.kind).not.toBe('publish_repository');
@@ -251,7 +251,7 @@ describe('syncButton', () => {
             kind: 'blocked',
             label: 'Resolve conflicts',
             tone: 'danger',
-            reason: 'Resolve conflicts',
+            action: 'resolve_conflicts',
         });
         expect(sync(status({ rebasing: true }))).toMatchObject({
             kind: 'blocked',

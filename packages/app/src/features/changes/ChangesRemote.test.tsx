@@ -21,6 +21,7 @@ import {
 import { FixtureTransport, type FixtureTransportOptions } from '../../daemon/fixtureTransport';
 import { TransportError } from '../../daemon/transport';
 import { RootStore, RootStoreProvider } from '../../stores';
+import { registerComposer } from '../chats/composerBridge';
 import { openEffects, refreshFolderGit } from '../openWith';
 import { openBranchMergeDialog } from './BranchMergeDialog';
 import { branchSwitchOf } from './BranchSwitch';
@@ -741,7 +742,7 @@ describe('the sync button in the sidebar', () => {
 
         expect(syncKind()).toBe('blocked');
         expect(syncButton().closest('[data-sync]')?.getAttribute('data-sync-tone')).toBe('danger');
-        expect(syncButton().disabled).toBe(true);
+        expect(syncButton().disabled).toBe(false);
         expect(syncCopy()).toBe('Resolve conflicts');
         expect(syncButton().getAttribute('aria-label')).toBe('Resolve conflicts');
         expect(syncButton().querySelector('svg')).not.toBeNull();
@@ -752,6 +753,40 @@ describe('the sync button in the sidebar', () => {
         });
         await settle();
         expect(document.querySelector('[role="tooltip"]')).toBeNull();
+    });
+
+    it('asks the agent to resolve conflicts on press, and aborts the merge from its menu', async () => {
+        await start({ gitWrites: { remote: 'level' } });
+        const abort = vi.spyOn(transport, 'abortGit').mockResolvedValue({ state: 'done', action: 'abort' });
+        await openMenu();
+        expect(item('Abort merge')).toBeUndefined();
+        await press(dropdown());
+        act(() =>
+            runInAction(() => {
+                const current = model.facts.status.value;
+                if (current?.isRepository) model.facts.status.value = { ...current, merging: { conflicts: 2 } };
+            })
+        );
+
+        const appendText = vi.fn(() => true);
+        const unregister = registerComposer(vi.fn(), undefined, appendText);
+        try {
+            await press(syncButton());
+            expect(appendText).toHaveBeenCalledExactlyOnceWith('Resolve the merge conflicts');
+        } finally {
+            unregister();
+        }
+
+        await openMenu();
+        await press(item('Abort merge'));
+        await settle();
+        expect(abort).not.toHaveBeenCalled();
+        const confirm = [...document.querySelectorAll<HTMLButtonElement>('[data-modal-window] button')].find(
+            candidate => candidate.textContent === 'Abort merge'
+        )!;
+        await press(confirm);
+        await settle();
+        expect(abort).toHaveBeenCalledOnce();
     });
 
     it('does not show a tooltip when hovering or focusing an enabled Sync button with counts or recommendation', async () => {
