@@ -56,13 +56,13 @@ Types are in `packages/protocol/src` and are committed before the stages start.
 
 **This stage:** The daemon learns to generate images through Codex, Antigravity and Cursor, offers that to agents that cannot, keeps the choice and the fallback, and records every generated image as an output of the chat, those from native image tools included.
 
-- [ ] Complete
-  - [ ] Image capability on `Provider` with Codex, Antigravity and Cursor, isolated from the user's configuration as far as each CLI allows
-  - [ ] Choice stored in `agents.json`, exposed on `AgentInfo`, and set by command
-  - [ ] `image_generate` with reference images, aspect, variants, save path, fallback and cancellation
-  - [ ] Native image tools of Cursor and Antigravity normalized in the ACP mapping
-  - [ ] Image outputs stored, listed and removed
-  - [ ] Agent guidance in the system skills
+- [x] Complete
+  - [x] Image capability on `Provider` with Codex, Antigravity and Cursor, isolated from the user's configuration as far as each CLI allows
+  - [x] Choice stored in `agents.json`, exposed on `AgentInfo`, and set by command
+  - [x] `image_generate` with reference images, aspect, variants, save path, fallback and cancellation
+  - [x] Native image tools of Cursor and Antigravity normalized in the ACP mapping
+  - [x] Image outputs stored, listed and removed
+  - [x] Agent guidance in the system skills
 
 **Files**
 
@@ -73,6 +73,7 @@ Types are in `packages/protocol/src` and are committed before the stages start.
 
 **Done when:** a Claude run in a disposable daemon generates an image through Codex and the item, the image bytes and the output are readable over HTTP.
 **Verify:** focused `bun test` files, daemon lint and typecheck, and one real run per provider.
+**Evidence:** branch merged in `3377a91ee`. Focused tests, lint and types pass. Real runs in a disposable daemon: Claude through Codex, a Cursor edit, Antigravity, and the native image tools of Cursor and Antigravity.
 
 ## Stage 2 — Settings, cards and output previews
 
@@ -81,13 +82,13 @@ Types are in `packages/protocol/src` and are committed before the stages start.
 
 **This stage:** The app gives the user the choice of provider and fallback, draws generated images of any agent in the existing card with the provider's name, and lists them in Outputs with a preview on click.
 
-- [ ] Complete
-  - [ ] Image provider and Fallback in Settings > Chat, with unavailable states, search and translations
-  - [ ] The card names the provider and says when the fallback was used
-  - [ ] The shell row of `clowdy image generate` is not drawn beside the card
-  - [ ] Outputs lists images with a thumbnail, opens the preview with a gallery, and removes them
-  - [ ] Image files in Outputs open in the preview
-  - [ ] Fixtures, changelog and README
+- [x] Complete
+  - [x] Image provider and Fallback in Settings > Chat, with unavailable states, search and translations
+  - [x] The card names the provider and says when the fallback was used
+  - [x] The shell row of `clowdy image generate` is not drawn beside the card
+  - [x] Outputs lists images with a thumbnail, opens the preview with a gallery, and removes them
+  - [x] Image files in Outputs open in the preview
+  - [x] Fixtures, changelog and README
 
 **Files**
 
@@ -96,8 +97,17 @@ Types are in `packages/protocol/src` and are committed before the stages start.
 
 **Done when:** in the fixture renderer the settings, the card states and the preview from Outputs work at narrow and wide widths in both themes.
 **Verify:** focused Vitest files, app lint and typecheck, screenshots.
+**Evidence:** branch merged in `8fadc3ff2`, narrow width fixed in `87457b0a4`. Focused tests, lint, types and screenshots in both themes pass.
 
 ## Integrated verification and delivery
 
 **Verify:** typecheck and lint of `protocol`, `daemon` and `app`, the affected suites, an independent review, and one end-to-end run in a disposable copy of the app: a Claude chat generates an image, the fallback takes over from a failing provider, and Outputs opens the preview.
 **Delivery:** merge into `clowdy/dev`, then follow the chat's delivery setting.
+
+**Evidence**
+
+- End to end in a disposable copy with the real UI: a Claude chat made an image through Codex from a plain request, then changed it. A Cursor stand-in failed on purpose, Codex took over, and the card said so. Both images are in Outputs, and a click opens the preview with the gallery.
+- Independent review: 7 findings. Fixed in `4684586e1`: Codex folders of other conversations, a save through a swapped folder, a chosen provider that is gone, pairing of a command with its card, a stop while saving, images past the limit. Kept by decision: Automatic asks the chosen fallback last (`23e849a7d`).
+- The images table is migration 80: 79 belongs to the followed CI runs.
+
+**Not verified:** Grok, a real refusal or usage limit (fake programs only), Windows, remote devices and hosted runs.
