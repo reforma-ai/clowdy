@@ -1,6 +1,7 @@
 import { hostname } from 'node:os';
-import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
+import { BACKEND_PROTOCOL_VERSION, messageDescriptorSchema } from '@clowdy/protocol';
 
+import { BackendError } from '../errors';
 import { validBackendUrl } from './store';
 import { machinePlatform } from './worker';
 
@@ -72,9 +73,14 @@ export async function pairWithBackend(
         credential?: BackendCredential;
         error?: string;
         message?: string;
+        messageDescriptor?: unknown;
     };
     if (!response.ok || !body.backendId || !body.machine || !body.credential)
-        throw new Error(body.message ?? `The backend refused the pairing (${body.error ?? response.status})`);
+        throw new BackendError(
+            'invalid',
+            body.message ?? `The backend refused the pairing (${body.error ?? response.status})`,
+            messageDescriptorSchema.safeParse(body.messageDescriptor).data
+        );
     store.saveMembership({
         backendId: body.backendId,
         url,

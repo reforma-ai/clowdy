@@ -187,5 +187,6 @@
     "daemon_copilot_text_cost": "Each commit message, PR description and chat title counts as one premium request",
     "daemon_copilot_commit_message_desc": "Send the changed files to GitHub Copilot CLI to write commit messages. Each commit message, PR description and chat title counts as one premium request.",
     "daemon_text_storage_full": "This organization has no space left for tasks and comments. Delete old ones to add more.",
-    "daemon_too_many_requests": "Too many requests. Try again in a minute."
+    "daemon_too_many_requests": "Too many requests. Try again in a minute.",
+    "daemon_device_limit": "This account has reached its limit of {limit} devices. Remove one you no longer use to add another."
 }
