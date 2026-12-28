@@ -1,0 +1,3 @@
+[eval] true
+[eval] {"publicIcon":true,"finalIcon":true,"address":"http://127.0.0.1:42387/","records":[{"action":"open","sessionId":"6e0fe9a1-c731-481f-87d1-934337c23f4b","at":15183.599999904633},{"attach":"6e0fe9a1-c731-481f-87d1-934337c23f4b","project":"prj_01MAW6KWGB5SMCYMAV4757HDP2","at":15412},{"frame":1,"url":"http://127.0.0.1:42387/","crop":{"x":0,"y":0,"width":800,"height":600},"viewport":null,"favicon":true,"at":16441.5}]}
+Saved .briefback/clo-281-browser-automation/remote-next/favicon-relay/public-650.png (1300x1360)
