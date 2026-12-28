@@ -23,7 +23,7 @@
     display: flex;
     flex-direction: column;
     gap: var(--spacing-lg);
-    padding: var(--spacing-xxl);
+    padding: var(--spacing-xxl) var(--page-inline-inset, var(--spacing-xxl));
     /* Air under the last message, so it can be scrolled up away from the message box: what the agent is writing is read at eye level, not at the bottom edge. */
     padding-block-end: var(--spacing-192);
 }

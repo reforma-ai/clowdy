@@ -19,7 +19,7 @@
 
 /* The chat's own composer column, with the same side padding, so the message box keeps its width when the chat starts. */
 .composerSlot {
-    padding-inline: var(--spacing-xxl);
+    padding-inline: var(--page-inline-inset, var(--spacing-xxl));
 }
 
 .machineError {
