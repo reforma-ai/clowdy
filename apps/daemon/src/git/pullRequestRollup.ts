@@ -1,5 +1,4 @@
 import type {
-    GitCheckState,
     GitChecks,
     GitMergeability,
     GitPullRequest,
@@ -26,124 +25,8 @@ const asTime = (value: unknown): number | undefined => {
     return Number.isNaN(time) ? undefined : time;
 };
 
-/** One check as GitHub lists it, its state worked out, and when it began (nothing for a check that has not). */
-interface RawCheck {
-    name: string;
-    state: GitCheckState;
-    at?: number;
-}
-
-/** How a check run ended: unfinished is pending, and so is an ending GitHub does not name. */
-function checkRunState(status: string | undefined, conclusion: string | undefined): GitCheckState {
-    if (status !== 'COMPLETED') return 'pending';
-
-    switch (conclusion) {
-        case 'SUCCESS':
-        case 'NEUTRAL':
-            return 'passing';
-        case 'SKIPPED':
-            return 'skipped';
-        case 'FAILURE':
-        case 'CANCELLED':
-        case 'TIMED_OUT':
-        case 'ACTION_REQUIRED':
-        case 'STARTUP_FAILURE':
-        case 'STALE':
-            return 'failing';
-        default:
-            return 'pending';
-    }
-}
-
-/** How a commit status stands: `EXPECTED` is a status a rule waits for. */
-function statusState(state: string | undefined): GitCheckState {
-    if (state === 'SUCCESS') return 'passing';
-
-    return state === 'FAILURE' || state === 'ERROR' ? 'failing' : 'pending';
-}
-
-/** A node of `statusCheckRollup.contexts`: a check run, or a commit status. */
-function checkOf(node: unknown): RawCheck | undefined {
-    const object = asObject(node);
-
-    if (!object) return undefined;
-
-    if (object.__typename === 'StatusContext' || asString(object.context) !== undefined) {
-        const name = asString(object.context);
-        const at = asTime(object.createdAt);
-
-        return name === undefined
-            ? undefined
-            : {
-                  name,
-                  state: statusState(asString(object.state)),
-                  ...(at !== undefined && { at }),
-              };
-    }
-
-    const name = asString(object.name);
-    const at = asTime(object.startedAt);
-
-    return name === undefined
-        ? undefined
-        : {
-              name,
-              state: checkRunState(asString(object.status), asString(object.conclusion)),
-              ...(at !== undefined && { at }),
-          };
-}
-
-/** Whether `check` is the same check as `current` run at the same time or later: one that never began is the later of two that never did. */
-function isSameOrLater(check: RawCheck, current: RawCheck): boolean {
-    if (check.at === undefined) return current.at === undefined;
-
-    return current.at === undefined || check.at >= current.at;
-}
-
-const ROLLUP_ORDER: Array<GitChecks['state']> = ['none', 'passing', 'pending', 'failing'];
-
-/** What GitHub's own total of a commit's checks (`StatusState`) says, in the terms of `GitChecks.state`. */
-function rollupStateOf(state: string | undefined): GitChecks['state'] {
-    if (state === 'SUCCESS') return 'passing';
-
-    if (state === 'FAILURE' || state === 'ERROR') return 'failing';
-
-    return state === 'PENDING' || state === 'EXPECTED' ? 'pending' : 'none';
-}
-
-/**
- * Counts checks by their latest result. When GitHub has more than the first page, the counts cover
- * that page and the overall state takes the worse of the page's state and GitHub's total.
- */
-export function rollupChecks(
-    contexts: readonly unknown[],
-    github: { state?: string; more: boolean } = { more: false }
-): GitChecks {
-    const latest = new Map<string, RawCheck>();
-
-    for (const node of contexts) {
-        const check = checkOf(node);
-        const current = check && latest.get(check.name);
-
-        if (check && (!current || isSameOrLater(check, current))) latest.set(check.name, check);
-    }
-
-    const counts = { passing: 0, failing: 0, pending: 0, skipped: 0 };
-
-    for (const { state } of latest.values()) counts[state]++;
-
-    const own: GitChecks['state'] =
-        latest.size === 0 ? 'none' : counts.failing > 0 ? 'failing' : counts.pending > 0 ? 'pending' : 'passing';
-    const total = github.more
-        ? ROLLUP_ORDER[Math.max(ROLLUP_ORDER.indexOf(own), ROLLUP_ORDER.indexOf(rollupStateOf(github.state)))]!
-        : own;
-
-    return {
-        state: total,
-        ...counts,
-        ...(github.more && { truncated: true as const }),
-    };
-}
+/** What a pull request says of its checks until `PullRequestCi` fills them in, the one place that reads them. */
+const UNREAD_CHECKS: GitChecks = { state: 'none', passing: 0, failing: 0, pending: 0, skipped: 0 };
 
 /** One pull request of GitHub's answer, with the parts the app uses. */
 export interface RawPullRequest {
@@ -161,9 +44,6 @@ export interface RawPullRequest {
     reviewDecision?: string;
     mergeStateStatus?: string;
     mergeable?: string;
-    contexts: unknown[];
-    rollupState?: string;
-    moreContexts: boolean;
 }
 
 /** A pull request as GitHub answers it, or nothing when it lacks what the app cannot do without (its number, address and state). */
@@ -182,11 +62,6 @@ export function readPullRequest(node: unknown, owner: string): RawPullRequest | 
         return undefined;
 
     const headOwner = asString(asObject(object.headRepositoryOwner)?.login);
-    const commits = asObject(object.commits)?.nodes;
-    const rollup = asObject(
-        asObject(Array.isArray(commits) ? asObject(commits[0])?.commit : undefined)?.statusCheckRollup
-    );
-    const contexts = asObject(rollup?.contexts);
     const reviewDecision = asString(object.reviewDecision);
     const mergeStateStatus = asString(object.mergeStateStatus);
     const mergeable = asString(object.mergeable);
@@ -207,9 +82,6 @@ export function readPullRequest(node: unknown, owner: string): RawPullRequest | 
         ...(reviewDecision && { reviewDecision }),
         ...(mergeStateStatus && { mergeStateStatus }),
         ...(mergeable && { mergeable }),
-        contexts: Array.isArray(contexts?.nodes) ? contexts.nodes : [],
-        ...(asString(rollup?.state) && { rollupState: asString(rollup?.state) }),
-        moreContexts: asObject(contexts?.pageInfo)?.hasNextPage === true,
     };
 }
 
@@ -254,7 +126,7 @@ function mergeabilityOf(
         : undefined;
 }
 
-/** A chosen pull request as the app has it. */
+/** A chosen pull request as the app has it, without its checks. */
 export function assemblePullRequest(raw: RawPullRequest): GitPullRequest {
     const state: GitPullRequestState =
         raw.state === 'MERGED' ? 'merged' : raw.state === 'CLOSED' ? 'closed' : raw.isDraft ? 'draft' : 'open';
@@ -272,6 +144,6 @@ export function assemblePullRequest(raw: RawPullRequest): GitPullRequest {
         updatedAt: raw.updatedAt,
         ...(reviewDecision && { reviewDecision }),
         ...(mergeability && { mergeability }),
-        checks: rollupChecks(raw.contexts, { state: raw.rollupState, more: raw.moreContexts }),
+        checks: UNREAD_CHECKS,
     };
 }

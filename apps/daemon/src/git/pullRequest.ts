@@ -1,5 +1,4 @@
 import { tmpdir } from 'node:os';
-import { MAX_GIT_CHECKS } from '@clowdy/protocol';
 
 import {
     canArchivePullRequest,
@@ -84,9 +83,7 @@ const QUERY = [
     'query($owner: String!, $name: String!, $head: String!) { repository(owner: $owner, name: $name) { defaultBranchRef { name }',
     `pullRequests(headRefName: $head, first: ${PULL_REQUESTS_READ}, orderBy: { field: CREATED_AT, direction: DESC }) { nodes {`,
     'number title state url isDraft baseRefName headRefName headRefOid updatedAt isCrossRepository headRepositoryOwner { login } reviewDecision mergeStateStatus mergeable',
-    `commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: ${MAX_GIT_CHECKS}) {`,
-    'nodes { __typename ... on CheckRun { name status conclusion startedAt } ... on StatusContext { context state createdAt } }',
-    'pageInfo { hasNextPage } } } } } } } } } }',
+    '} } } }',
 ].join(' ');
 
 /** A GraphQL answer with no repository, in our words: GitHub does not show it, a rate limit, or something unreadable. */

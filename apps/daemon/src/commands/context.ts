@@ -21,6 +21,7 @@ import type { CommitMessages } from '../git/message';
 import type { GitPublish as NativeGitPublish } from '../git/nativePublish';
 import type { GitPublish } from '../git/publish';
 import type { PullRequests } from '../git/pullRequest';
+import type { PullRequestCi } from '../git/pullRequestCi';
 import type { GitRemote } from '../git/remote';
 import type { SshKeyService } from '../git/sshKey';
 import type { GitSwitch } from '../git/switch';
@@ -86,6 +87,8 @@ export interface Services {
     autopilot: Autopilot;
     /** Follows the CI of chats and tells their agents how it ended. */
     ciRuns: CiRuns;
+    /** Reads and keeps the CI of pull requests, for the chats, the rows and the triage alike. */
+    pullRequestCi: PullRequestCi;
     /** Background PR triage poller for chat-linked PRs under Autopilot delivery. */
     prTriage: PrTriageService;
     /** Threads: chats an agent of another chat starts and drives with its `thread_*` tools. */

@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { gitSiteOf, MAX_GIT_CHECKS } from '@clowdy/protocol';
+import { gitSiteOf } from '@clowdy/protocol';
 
 import {
     canArchivePullRequest,
@@ -78,7 +78,7 @@ const VERSION_TIMEOUT_MS = 10_000;
 const LOGIN_TIMEOUT_MS = 15_000;
 const READ_TIMEOUT_MS = 30_000;
 
-/** The most `gh` prints of a read: past it the answer is cut and cannot be read (about 20 pull requests with 100 checks of 300 characters each is 600 KB). */
+/** The most `gh` prints of a read: past it the answer is cut and cannot be read (20 pull requests with their titles and refs are far below it). */
 const READ_MAX_CHARS = 2 * 1024 * 1024;
 
 /** The most of a job's log that is read. */
@@ -109,9 +109,7 @@ function queryOf(omitted: ReadonlySet<string>): string {
         'query($owner: String!, $name: String!, $head: String!) { repository(owner: $owner, name: $name) { defaultBranchRef { name }',
         `pullRequests(headRefName: $head, first: ${PULL_REQUESTS_READ}, orderBy: { field: CREATED_AT, direction: DESC }) { nodes {`,
         `number title state url isDraft baseRefName headRefName headRefOid updatedAt isCrossRepository headRepositoryOwner { login } ${optional}`,
-        `commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: ${MAX_GIT_CHECKS}) {`,
-        'nodes { __typename ... on CheckRun { name status conclusion startedAt } ... on StatusContext { context state createdAt } }',
-        'pageInfo { hasNextPage } } } } } } } } } }',
+        '} } } }',
     ].join(' ');
 }
 
@@ -1076,7 +1074,7 @@ export class PullRequests implements CiForges {
         return resolveTriageRepo(place, link, holds);
     }
 
-    /** Reads CI checks, mergeability, and comments/review threads for background PR triage. */
+    /** Reads mergeability and comments/review threads for background PR triage. */
     async readTriageDetails(
         place: Place | undefined,
         link: ChatPullRequestLink

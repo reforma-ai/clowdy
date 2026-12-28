@@ -233,6 +233,18 @@ describe('chat pull requests', () => {
         expect(hydrated[0]?.link.sourceTitle).toBe('Worker');
         expect(hydrated[0]?.pr?.title).toBe('Child thread PR');
 
+        // One that is not of the branch checked out now is found in the history, and has its checks all the same.
+        const checks = { state: 'passing' as const, passing: 2, failing: 0, pending: 0, skipped: 0 };
+        const elsewhere = {
+            read: async () => ({ ...(await pullRequests.read({} as never)), pullRequest: undefined }),
+            readHistory: pullRequests.readHistory,
+        } as unknown as PullRequests;
+        const [found] = await listHydratedChatPullRequests(h.store, elsewhere, root.id, {
+            withChecks: async (_project, _place, info) => info,
+            checksFor: async () => checks,
+        });
+        expect(found?.pr).toMatchObject({ title: 'Child thread PR', checks });
+
         // A PR from another repository with the same number must not be overwritten by the local branch PR.
         linkChatPullRequest(h.store, {
             chatId: root.id,

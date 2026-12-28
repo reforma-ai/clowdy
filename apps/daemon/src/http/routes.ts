@@ -80,6 +80,7 @@ import { chatImageOutputs, chatOutputs, removeChatOutput } from '../domain/chatO
 import {
     linkChatPullRequest,
     listHydratedChatPullRequests,
+    pullRequestInSpace,
     readPullRequestTitle,
     tryLinkChatPullRequest,
     unlinkChatPullRequest,
@@ -99,6 +100,7 @@ import { CommandError, conflict, invalid, notFound, unavailable } from '../error
 import { GitAvatarCache } from '../git/avatar';
 import { placeBranches } from '../git/branches';
 import { placeChanges, placeFile } from '../git/changes';
+import { ciRunOf } from '../git/ciRuns';
 import { placeHistory } from '../git/history';
 import { checkRequestDestination } from '../git/pullRequestTarget';
 import { folderHead, forgetTreeReads, projectFolderGit, workingTreeRoot } from '../git/state';
@@ -220,6 +222,8 @@ const pullRequestArchiveBody = z.object({
 });
 
 /** How many paths a file search answers with when it is not told, and the most it ever does. */
+/** How old a reading of a pull request's CI may be for a client that looks at it. */
+const CI_AGE_MS = 10_000;
 const DEFAULT_FILE_LIMIT = 40;
 const MAX_FILE_LIMIT = 100;
 
@@ -1227,11 +1231,15 @@ export function createRoutes(context: RouteContext): Route[] {
                 const place = gitPlaceOf(id, url, actorOf(request));
                 const destination = url.searchParams.get('destination') ?? undefined;
                 if (destination !== undefined) await checkRequestDestination(place.path, destination);
-                const info = await services.pullRequests.read(
+                const info = await services.pullRequestCi.withChecks(
+                    id,
                     place,
-                    true,
-                    destination,
-                    url.searchParams.get('destinationFresh') === '1'
+                    await services.pullRequests.read(
+                        place,
+                        true,
+                        destination,
+                        url.searchParams.get('destinationFresh') === '1'
+                    )
                 );
                 return json(
                     destination !== undefined && info.isRepository && !info.requestDestination
@@ -1250,7 +1258,12 @@ export function createRoutes(context: RouteContext): Route[] {
                 if (chat.projectId !== id) throw notFound('Chat', chatId);
                 context.keepOpen(request);
                 return json({
-                    items: await listHydratedChatPullRequests(store, services.pullRequests, chatId),
+                    items: await listHydratedChatPullRequests(
+                        store,
+                        services.pullRequests,
+                        chatId,
+                        services.pullRequestCi
+                    ),
                 });
             },
         },
@@ -1348,6 +1361,49 @@ export function createRoutes(context: RouteContext): Route[] {
                     actor
                 );
                 return json({ ...(title && { title }) });
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/git\/pull-request-ci$/,
+            handle: async (request, url, [id]) => {
+                const actor = actorOf(request);
+                assertProjectAccess(actor, id);
+                const project = requireProject(store, id);
+                context.keepOpen(request);
+                const found = await pullRequestInSpace(
+                    store,
+                    project,
+                    url.searchParams.get('url') ?? '',
+                    actor,
+                    services.pullRequestCi
+                );
+                if (!found) return json({});
+                services.pullRequestCi.watch(id, found.link.url);
+                const { snapshot } = await services.pullRequestCi.read(found.place, found.link, {
+                    maxAgeMs: CI_AGE_MS,
+                });
+                return json({ ci: ciRunOf(snapshot) });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/projects\/([^/]+)\/git\/pull-request-ci\/rerun$/,
+            handle: async (request, _url, [id]) => {
+                const actor = actorOf(request);
+                assertProjectAccess(actor, id);
+                const { url } = await readJson(request, z.strictObject({ url: z.string().min(1).max(2048) }));
+                const found = await pullRequestInSpace(
+                    store,
+                    requireProject(store, id),
+                    url,
+                    actor,
+                    services.pullRequestCi
+                );
+                if (!found) throw notFound('Pull request', url);
+                services.pullRequestCi.watch(id, found.link.url);
+                await services.pullRequestCi.rerun(found.place, found.link);
+                return json({ ok: true });
             },
         },
         {

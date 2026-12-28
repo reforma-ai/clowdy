@@ -149,6 +149,10 @@ export interface RunPromptSuggestion {
  * GET  /v1/projects/:id/git/pull-requests?folderId=&branch= -> GitBranchPullRequests (open and draft pull requests and recent history from a source branch, independent of its current tip or checkout, with optional view=badge for a single PR).
  *                                            The last complete answer is kept on disk and marked stale when GitHub cannot be read.
  * GET  /v1/projects/:id/git/pull-request-title?url= -> { title?: string } (the title of a pull or merge request by its address, when it is of a repository of the space's folders and the site can be asked).
+ * GET  /v1/projects/:id/git/pull-request-ci?url= -> { ci?: CiRun } (the checks of a pull or merge request by its address with their jobs, steps and failures; none when it is not of a
+ *                                            repository of the space's folders). It is the same reading that `GitPullRequest.checks` counts and that a chat follows, and
+ *                                            `pullRequest.ci.changed` says when to read it again.
+ * POST /v1/projects/:id/git/pull-request-ci/rerun -> { ok: true } (body { url }: starts its failed jobs again).
  * POST /v1/projects/:id/git/pull-requests/archive -> GitBranchPullRequests (body GitPullRequestArchiveRequest: locally archive a merged or closed pull request, or restore it).
  *                                            Shared by every chat on the branch; changes no GitHub state.
  * GET  /v1/projects/:id/git/viewed?folderId=&workspaceId=&scope= -> GitViewedMark[] (the files the person marked as viewed in a scope of the place, each with the revision it had
@@ -308,6 +312,9 @@ export const ROUTES = {
         `/v1/projects/${encodeURIComponent(projectId)}/git/pull-request/create`,
     projectGitPullRequestTitle: (projectId: string) =>
         `/v1/projects/${encodeURIComponent(projectId)}/git/pull-request-title`,
+    projectGitPullRequestCi: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/pull-request-ci`,
+    projectGitPullRequestCiRerun: (projectId: string) =>
+        `/v1/projects/${encodeURIComponent(projectId)}/git/pull-request-ci/rerun`,
     projectGitPullRequests: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/pull-requests`,
     projectGitPullRequestArchive: (projectId: string) =>
         `/v1/projects/${encodeURIComponent(projectId)}/git/pull-requests/archive`,

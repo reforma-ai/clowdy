@@ -4,7 +4,7 @@ import { unavailable } from '../errors';
 import { failureMessage, graphql, okBody } from '../github/api';
 import { asObject, asString } from './pullRequestRollup';
 
-import type { CiJob, CiState, CiStep, GitHubRepo } from '@clowdy/protocol';
+import type { CiJob, CiRun, CiState, CiStep, GitCheckState, GitChecks, GitHubRepo } from '@clowdy/protocol';
 import type { Place } from '../domain/places';
 import type { GitHubResponse } from '../github/api';
 import type { GitLabPipelines } from '../gitlab/pipelines';
@@ -62,7 +62,15 @@ export interface CiSnapshot {
     closed?: boolean;
     /** The jobs that a GitLab pipeline stopped at because somebody has to start them. */
     byHand?: string[];
+    /** The commit has more checks than were read. */
+    truncated?: true;
+    /** There are no checks yet, and they are on their way: the commit was pushed a moment ago. */
+    expected?: true;
 }
+
+/** Whether there is anything to show or to wait for: CI that failed before it made a job is there too. */
+export const hasNoChecks = ({ jobs, state }: Pick<CiSnapshot, 'jobs' | 'state'>): boolean =>
+    jobs.length === 0 && !isCiFinished(state);
 
 /** A workflow run that has not ended. */
 export interface ActiveRun {
@@ -111,8 +119,10 @@ export function ciStateOf(status: unknown, conclusion: unknown): CiState {
 
     if (at !== 'completed') return at === 'in_progress' ? 'running' : 'waiting';
 
-    const ended = asString(conclusion)?.toLowerCase() ?? '';
+    const ended = asString(conclusion)?.toLowerCase();
 
+    // How it ended is still to come.
+    if (ended === undefined) return 'waiting';
     if (FAILED.has(ended)) return 'failed';
     if (CANCELLED.has(ended)) return 'cancelled';
     return ended === 'skipped' ? 'skipped' : 'passed';
@@ -128,6 +138,79 @@ export function overallState(jobs: readonly Pick<CiJob, 'state'>[]): CiState {
 
     return has('failed') ? 'failed' : has('cancelled') ? 'cancelled' : 'passed';
 }
+
+/** What a finished snapshot says, to tell one result from the next. A re-run gives its jobs new IDs. */
+export function resultOf(snapshot: CiSnapshot): string | undefined {
+    if (!isCiFinished(snapshot.state)) return undefined;
+
+    const failed = snapshot.jobs.filter(job => job.state === 'failed' || job.state === 'cancelled').map(job => job.id);
+
+    // Once somebody starts the job that a pipeline stopped at, its end is another result.
+    const byHand = snapshot.byHand ? ['by hand', ...snapshot.byHand] : [];
+
+    return [snapshot.commit ?? '', snapshot.attempt ?? '', snapshot.state, ...failed.sort(), ...byHand].join(':');
+}
+
+/** A finished snapshot whose failed jobs were just started again: they wait, until a read brings what became of them. */
+export function restarted(snapshot: CiSnapshot, at: number): CiSnapshot {
+    const { finishedAt: _, ...rest } = snapshot;
+    const jobs = rest.jobs.map(job =>
+        job.state === 'failed' || job.state === 'cancelled'
+            ? {
+                  id: job.id,
+                  name: job.name,
+                  state: 'waiting' as const,
+                  steps: [],
+                  ...(job.url && { url: job.url }),
+              }
+            : job
+    );
+
+    return { ...rest, state: 'running', jobs, failedRunIds: [], startedAt: at };
+}
+
+/** What a client shows of a snapshot. */
+export const ciRunOf = (snapshot: CiSnapshot): CiRun => ({
+    url: snapshot.url,
+    title: snapshot.title,
+    state: snapshot.state,
+    startedAt: snapshot.startedAt,
+    ...(snapshot.finishedAt !== undefined && { finishedAt: snapshot.finishedAt }),
+    jobs: snapshot.jobs,
+    ...(isCiFinished(snapshot.state) && snapshot.failedRunIds.length > 0 && { canRerun: true }),
+});
+
+/** The checks of a pull request as counts. Everything that counts them does it here, so no two places can differ. */
+export function checksOf({
+    jobs,
+    state,
+    truncated,
+    expected,
+}: Pick<CiSnapshot, 'jobs' | 'state' | 'truncated' | 'expected'>): GitChecks {
+    const counts = { passing: 0, failing: 0, pending: 0, skipped: 0 };
+
+    for (const job of jobs) counts[CHECK_OF[job.state]]++;
+
+    const total: GitChecks['state'] =
+        hasNoChecks({ jobs, state }) && !expected
+            ? 'none'
+            : counts.failing > 0 || CHECK_OF[state] === 'failing'
+              ? 'failing'
+              : counts.pending > 0 || CHECK_OF[state] === 'pending'
+                ? 'pending'
+                : 'passing';
+
+    return { state: total, ...counts, ...(truncated && { truncated }) };
+}
+
+const CHECK_OF = {
+    passed: 'passing',
+    failed: 'failing',
+    cancelled: 'failing',
+    skipped: 'skipped',
+    running: 'pending',
+    waiting: 'pending',
+} as const satisfies Record<CiState, GitCheckState>;
 
 /** A job or a step with the times that mean something: one that waits has not started, one that was skipped took no time. */
 export function timed(name: string, state: CiState, started: unknown, completed: unknown): CiStep {
@@ -413,8 +496,8 @@ export function parsePullRequestChecks(node: unknown): CiSnapshot | undefined {
     });
     const closed = pr.state !== 'OPEN';
     const listed = jobs.length > 0 ? overallState(jobs) : 'waiting';
-    const state =
-        asObject(contexts?.pageInfo)?.hasNextPage === true ? worseOf(listed, asString(rollup?.state)) : listed;
+    const truncated = asObject(contexts?.pageInfo)?.hasNextPage === true;
+    const state = truncated ? worseOf(listed, asString(rollup?.state)) : listed;
     // A check of another service says when it was made, not when it started.
     const starts = checks.flatMap(({ job, at }) => job.startedAt ?? (at > 0 && Number.isFinite(at) ? at : []));
     const finishedAt = isCiFinished(state) ? latest(jobs) : undefined;
@@ -431,6 +514,7 @@ export function parsePullRequestChecks(node: unknown): CiSnapshot | undefined {
         runIds: runIds(checks),
         failedRunIds: runIds(checks.filter(({ job }) => job.state === 'failed' || job.state === 'cancelled')),
         ...(closed && { closed }),
+        ...(truncated && { truncated }),
     };
 }
 
@@ -536,14 +620,15 @@ export class CiReader {
         if (gitlab) return gitlab.readMergeRequest(repo, link.number, known);
 
         return this.forges.withActionsApi(place, repo, async api => {
-            const { data } = await graphql(api.call, GITHUB_CHECKS_QUERY, {
+            const { data, errors } = await graphql(api.call, GITHUB_CHECKS_QUERY, {
                 owner: repo.owner,
                 name: repo.name,
                 number: link.number,
             });
             const snapshot = parsePullRequestChecks(asObject(data?.repository)?.pullRequest);
 
-            if (!snapshot) throw unavailable("The pull request couldn't be read");
+            // Checks that GitHub does not show are left out of the answer, which would then look like none or like passed ones.
+            if (!snapshot || errors.length > 0) throw unavailable("The pull request couldn't be read");
             if (!snapshot.closed) await this.#addFailures(api, repo, snapshot, known);
 
             return snapshot;

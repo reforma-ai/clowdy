@@ -299,7 +299,7 @@ withStandIns('GitLab merge request of a branch', () => {
         });
     });
 
-    test('reads a nested group project on GitLab.com with its target branch, approvals, mergeability and jobs', async () => {
+    test('reads a nested group project on GitLab.com with its target branch, approvals and mergeability', async () => {
         const gitlab = new GitLabStandIn();
         const { place, head } = repoOn('git@gitlab.com:acme/platform/app.git');
 
@@ -315,13 +315,6 @@ withStandIns('GitLab merge request of a branch', () => {
             approvals_left: 1,
             approved_by: [],
         });
-        gitlab.reply('gitlab.com', `projects/${NESTED}/pipelines/99/jobs?per_page=100`, [
-            { name: 'build', status: 'success', started_at: '2026-12-01T10:01:00Z' },
-            { name: 'test', status: 'failed', allow_failure: true, started_at: '2026-12-01T10:02:00Z' },
-            { name: 'lint', status: 'running', started_at: '2026-12-01T10:03:00Z' },
-            { name: 'deploy', status: 'manual' },
-        ]);
-
         expect(await gitlab.pullRequests.read(place)).toEqual({
             isRepository: true,
             repo: { host: 'gitlab.com', owner: 'acme/platform', name: 'app' },
@@ -339,7 +332,8 @@ withStandIns('GitLab merge request of a branch', () => {
                 updatedAt: Date.parse('2026-12-01T10:00:00Z'),
                 reviewDecision: 'review_required',
                 mergeability: 'blocked',
-                checks: { state: 'pending', passing: 2, failing: 0, pending: 1, skipped: 1 },
+                // `PullRequestCi` reads the checks.
+                checks: { state: 'none', passing: 0, failing: 0, pending: 0, skipped: 0 },
             },
         });
         expect(

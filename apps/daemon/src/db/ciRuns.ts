@@ -14,6 +14,8 @@ export interface CiWatch {
     watched?: true;
     /** When what was read last changed. */
     changedAt: number;
+    /** When checks that go on last changed in a chat that is left alone, because somebody looked at them elsewhere: its card follows them to their end. */
+    lookedAt?: number;
     /** The result (`resultOf`) its agent was told. */
     told?: string;
     /** The result the person saw and wrote after: it is no longer shown. */

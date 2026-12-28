@@ -21,18 +21,8 @@ export interface CiJob extends CiStep {
     failure?: string[];
 }
 
-/**
- * CI that a chat follows, as it was last read. `run` is one workflow run its agent asked to follow, `checks` are the checks of a pull request linked to the chat. The daemon reads it
- * until it ends and tells the agent how it ended. It is kept on the top-level chat, also when a thread below it follows it.
- */
-export interface ChatCiRun {
-    id: string;
-    projectId: ProjectId;
-    /** The top-level chat that holds it. */
-    chatId: ChatId;
-    /** The thread that follows it; absent when the chat does itself. */
-    sourceChatId?: ChatId;
-    kind: 'run' | 'checks';
+/** CI as it was last read: a run, or the checks of a pull request. */
+export interface CiRun {
     url: string;
     /** What runs: the workflow, or the pull request the checks are of. */
     title: string;
@@ -41,8 +31,22 @@ export interface ChatCiRun {
     startedAt: number;
     finishedAt?: number;
     jobs: CiJob[];
-    /** Its failed jobs can be started again from here (`ROUTES.projectChatCiRerun`). */
+    /** Its failed jobs can be started again from here (`ROUTES.projectChatCiRerun`, `ROUTES.projectGitPullRequestCiRerun`). */
     canRerun?: boolean;
+}
+
+/**
+ * CI that a chat follows. `run` is one workflow run its agent asked to follow, `checks` are the checks of a pull request linked to the chat. The daemon reads it
+ * until it ends and tells the agent how it ended. It is kept on the top-level chat, also when a thread below it follows it.
+ */
+export interface ChatCiRun extends CiRun {
+    id: string;
+    projectId: ProjectId;
+    /** The top-level chat that holds it. */
+    chatId: ChatId;
+    /** The thread that follows it; absent when the chat does itself. */
+    sourceChatId?: ChatId;
+    kind: 'run' | 'checks';
 }
 
 /** How CI ended, for the message that tells its agent. `missing` is none: no checks started, or they can't be read any more. */

@@ -6,10 +6,12 @@ import { getChat } from '../src/db/chats';
 import { listCiRuns } from '../src/db/ciRuns';
 import { linkChatPullRequest, unlinkChatPullRequest } from '../src/domain/chatPullRequests';
 import { createChat } from '../src/domain/chats';
-import { buildCiPrompt, CiRuns, chatCiRuns, MAX_CI_WAKES, resultOf, waitsForCi } from '../src/runs/ciRuns';
+import { resultOf } from '../src/git/ciRuns';
+import { PullRequestCi } from '../src/git/pullRequestCi';
+import { buildCiPrompt, CiRuns, chatCiRuns, MAX_CI_WAKES, waitsForCi } from '../src/runs/ciRuns';
 import { cleanTempDirs, Harness, ScriptEngine, scriptEngines, startHarness, waitFor } from './helpers';
 
-import type { AutopilotPolicy, Chat, CiJob, CiState, Run } from '@clowdy/protocol';
+import type { AutopilotPolicy, Chat, CiJob, CiState, GitChecks, Run } from '@clowdy/protocol';
 import type { ActiveRun, CiSnapshot } from '../src/git/ciRuns';
 import type { CiSource } from '../src/runs/ciRuns';
 
@@ -93,10 +95,21 @@ describe('CiRuns', () => {
         },
     };
 
-    const serviceOf = () => new CiRuns({ ...h.daemon.services, source, now: () => now, prTriage: undefined });
+    let kept: PullRequestCi;
+    const announced: { projectId: string; url: string; checks: GitChecks }[] = [];
+    const serviceOf = () => {
+        kept = new PullRequestCi({
+            source,
+            now: () => now,
+            announce: (projectId, url, counts) => announced.push({ projectId, url, checks: counts }),
+        });
+
+        return new CiRuns({ ...h.daemon.services, source, pullRequestCi: kept, now: () => now });
+    };
 
     beforeEach(async () => {
         wakes.length = 0;
+        announced.length = 0;
         reads = 0;
         reran = [];
         active = [];
@@ -563,6 +576,108 @@ describe('CiRuns', () => {
             await pass(5000);
             await waitFor(() => wakes.length === 2, 'the agent is told of the first');
             expect(wakes[1]).toContain('failed');
+        });
+    });
+
+    describe('one reading of a pull request', () => {
+        const address = { url: PR_URL, repo: 'acme/app', number: 12, provider: 'github' as const };
+        const link = (chat: Chat) => linkChatPullRequest(h.store, { chatId: chat.id, url: PR_URL });
+
+        test('is what every chat and every row shows, whoever asked for it', async () => {
+            const chat = chatWith();
+            const other = createChat(h.store, { projectId: chat.projectId, title: 'Same one', mode: 'default' });
+            link(chat);
+            link(other);
+            kept.watch(chat.projectId, PR_URL);
+            pullRequest = checks('running');
+            await pass(0);
+            expect(reads).toBe(1);
+
+            // A row or its popover asks before the chats are due.
+            pullRequest = checks('failed', { finishedAt: now + 5000 });
+            now += 6000;
+            await kept.read(undefined, address);
+
+            expect(shown(chat)).toMatchObject([{ state: 'failed', canRerun: true }]);
+            expect(shown(other)).toMatchObject([{ state: 'failed' }]);
+            expect(announced.map(({ url, checks: { state } }) => [url, state])).toEqual([
+                [PR_URL, 'pending'],
+                [PR_URL, 'failing'],
+            ]);
+        });
+
+        test('starts again for all when its failed jobs do, from the card or from the row', async () => {
+            const chat = chatWith();
+            link(chat);
+            kept.watch(chat.projectId, PR_URL);
+            pullRequest = checks('running');
+            await pass(0);
+            pullRequest = checks('failed', { finishedAt: now + 5000 });
+            await pass(15_000);
+
+            await kept.rerun(undefined, address);
+            expect(reran).toEqual([[7]]);
+            expect(shown(chat)).toMatchObject([{ state: 'running', jobs: [{ state: 'waiting' }] }]);
+            expect(announced.at(-1)?.checks).toMatchObject({ state: 'pending', pending: 1 });
+
+            // GitHub goes on giving the old result for a moment.
+            await pass(15_000);
+            expect(shown(chat)).toMatchObject([{ state: 'running' }]);
+            expect(kept.of(PR_URL)?.snapshot.state).toBe('running');
+
+            pullRequest = checks('failed', { jobs: [job('2', 'failed')], finishedAt: now });
+            await pass(15_000);
+            await ci.rerun(chat.id, shown(chat)[0]!.id);
+            expect(reran).toEqual([[7], [7]]);
+            expect(kept.of(PR_URL)?.snapshot.state).toBe('running');
+            expect(kept.rerun(undefined, address)).rejects.toThrow('no failed jobs');
+        });
+
+        test('shows in a chat that rested for days without waking its agent', async () => {
+            const chat = chatWith(defaultAutopilotPolicy('safe'));
+            link(chat);
+            pullRequest = checks('running');
+            await pass(0);
+            now += 3 * 24 * 60 * 60_000;
+            pullRequest = checks('failed', { finishedAt: now });
+            await kept.read(undefined, address);
+            expect(shown(chat)).toMatchObject([{ state: 'failed' }]);
+
+            await pass(60_000);
+            await pass(60_000);
+            expect(wakes).toHaveLength(0);
+        });
+
+        test('is followed to its end in a chat that rested for days, once somebody saw it go on', async () => {
+            const chat = chatWith(defaultAutopilotPolicy('safe'));
+            link(chat);
+            pullRequest = checks('failed', { finishedAt: now });
+            await pass(0);
+            await pass(60_000);
+            const told = wakes.length;
+            now += 3 * 24 * 60 * 60_000;
+
+            // The row starts them again, and is closed.
+            await kept.rerun(undefined, address);
+            expect(shown(chat)).toMatchObject([{ state: 'running' }]);
+
+            pullRequest = checks('passed', { jobs: [job('2', 'passed')], finishedAt: now });
+            await pass(5 * 60_000);
+            expect(shown(chat)).toMatchObject([{ state: 'passed' }]);
+            await pass(60_000);
+            expect(wakes).toHaveLength(told);
+
+            const before = reads;
+            await pass(60 * 60_000);
+            expect(reads).toBe(before);
+        });
+
+        test('shows CI that failed before it made a job', async () => {
+            const chat = chatWith();
+            link(chat);
+            pullRequest = checks('failed', { jobs: [], finishedAt: Date.now() + 1000 });
+            await pass(0);
+            expect(shown(chat)).toMatchObject([{ state: 'failed', jobs: [] }]);
         });
     });
 

@@ -307,11 +307,18 @@ describe('GitLabPipelines', () => {
     });
 
     test('has no checks while the last commit has no pipeline', async () => {
-        for (const head_pipeline of [null, { id: 6, project_id: 1, sha: 'old', ref: 'fix' }]) {
-            const { reader } = pipelinesOf({ [`${PROJECT}/merge_requests/3`]: mergeRequest({ head_pipeline }) });
+        const old = { id: 6, project_id: 1, sha: 'old', ref: 'fix' };
+        const readWith = (head_pipeline: unknown, pushedAt: number) =>
+            pipelinesOf({
+                [`${PROJECT}/merge_requests/3`]: mergeRequest({ head_pipeline }),
+                [`${PROJECT}/merge_requests/3/versions?per_page=1`]: [{ created_at: new Date(pushedAt).toISOString() }],
+            }).reader.readMergeRequest(repo, 3);
+        const none = { state: 'waiting', jobs: [], commit: 'abc' };
 
-            expect(await reader.readMergeRequest(repo, 3)).toMatchObject({ state: 'waiting', jobs: [], commit: 'abc' });
-        }
+        expect(await readWith(null, Date.now())).toMatchObject(none);
+        // One is on its way right after a push, unless the push made none.
+        expect(await readWith(old, Date.now() - 30_000)).toMatchObject({ ...none, expected: true });
+        expect((await readWith(old, Date.now() - 10 * 60_000)).expected).toBeUndefined();
     });
 
     test('takes the pipeline of the merged result, and one that runs in a fork without a re-run', async () => {

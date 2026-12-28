@@ -187,9 +187,15 @@ export function gitLabFailureExcerpt(log: string): string[] {
     return stopped && !telling.includes(verdict) ? [verdict, ...telling].slice(0, MAX_EXCERPT_LINES) : telling;
 }
 
+/** How long after a push its pipeline is expected. */
+const PIPELINE_EXPECTED_MS = 5 * 60_000;
+
 /** Reads the pipelines of a GitLab project with the person's own `glab`, and starts their failed jobs again. */
 export class GitLabPipelines {
-    constructor(private readonly glab: Pick<Glab, 'api' | 'text'>) {}
+    constructor(
+        private readonly glab: Pick<Glab, 'api' | 'text'>,
+        private readonly now: () => number = Date.now
+    ) {}
 
     /** One pipeline. `known` is what the last read gave: its logs are not read again. */
     readPipeline(repo: GitHubRepo, id: number, known?: CiSnapshot): Promise<CiSnapshot> {
@@ -218,7 +224,18 @@ export class GitLabPipelines {
             : asString(head?.sha) !== commit;
 
         if (typeof head?.id !== 'number' || isOld) {
-            return { ...own, state: 'waiting', startedAt: 0, jobs: [], runIds: [], failedRunIds: [] };
+            // A push that skips CI makes none, so it is not waited for long.
+            const expected = head !== undefined && !own.closed && (await this.#wasJustPushed(repo, iid));
+
+            return {
+                ...own,
+                state: 'waiting',
+                startedAt: 0,
+                jobs: [],
+                runIds: [],
+                failedRunIds: [],
+                ...(expected && { expected }),
+            };
         }
 
         // The pipeline of a fork's merge request may run in the fork, where it cannot be started again from here.
@@ -236,15 +253,24 @@ export class GitLabPipelines {
         commit: string | undefined,
         head: Json | undefined
     ): Promise<boolean> {
-        const versions = await this.#api(repo, [
-            `projects/${projectId(repo)}/merge_requests/${iid}/versions?per_page=1`,
-        ]);
-        const last = asObject(asArray(versions)[0]);
+        const last = await this.#lastVersion(repo, iid);
 
         return (
             asString(last?.head_commit_sha) === commit &&
             (timeOf(head?.created_at) ?? 0) >= (timeOf(last?.created_at) ?? Number.POSITIVE_INFINITY)
         );
+    }
+
+    async #wasJustPushed(repo: GitHubRepo, iid: number): Promise<boolean> {
+        const pushedAt = timeOf((await this.#lastVersion(repo, iid))?.created_at);
+
+        return pushedAt !== undefined && this.now() - pushedAt < PIPELINE_EXPECTED_MS;
+    }
+
+    async #lastVersion(repo: GitHubRepo, iid: number): Promise<Json | undefined> {
+        const path = `projects/${projectId(repo)}/merge_requests/${iid}/versions?per_page=1`;
+
+        return asObject(asArray(await this.#api(repo, [path]))[0]);
     }
 
     /** The newest pipeline of a branch when it has not ended: the one `glab ci status` shows. */

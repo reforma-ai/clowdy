@@ -22,6 +22,7 @@ import { rootChatOf } from '../domain/chats';
 import { resolvePlace } from '../domain/places';
 import { queueOf } from '../domain/queue';
 import { errorMessage } from '../errors';
+import { checksOf } from '../git/ciRuns';
 import { sendMessage } from './messages';
 
 import type {
@@ -30,15 +31,19 @@ import type {
     BackendTaskBoard,
     Chat,
     ChatPullRequestLink,
+    GitChecks,
     Run,
 } from '@clowdy/protocol';
 import type { Place } from '../domain/places';
+import type { PullRequestCi } from '../git/pullRequestCi';
 import type { PullRequestTriageComment, PullRequestTriageDetails } from '../git/pullRequestTriage';
 import type { MessageDeps } from './messages';
 
 export const MAX_TRIAGE_CYCLES = 5;
 export const DEFAULT_TRIAGE_POLL_MS = 60_000;
 const AUTO_REPLY_CLOCK_SKEW_MS = 5_000;
+/** How old the checks may be that say a pull request can be merged. */
+const CHECKS_AGE_MS = 5_000;
 
 export interface PullRequestTriageProvider {
     readTriageDetails?(
@@ -49,6 +54,8 @@ export interface PullRequestTriageProvider {
 
 export interface TriageDeps extends MessageDeps {
     pullRequests: PullRequestTriageProvider;
+    /** The one reading of a pull request's checks. Without it nothing is known of them, and no merge is asked for. */
+    pullRequestCi?: Pick<PullRequestCi, 'read'>;
     triageProvider?: PullRequestTriageProvider;
     pollIntervalMs?: number;
     maxCycles?: number;
@@ -66,6 +73,8 @@ export interface EvaluateTriageInput {
     chatBusy: boolean;
     link: ChatPullRequestLink;
     details: PullRequestTriageDetails;
+    /** The checks of its last commit; absent when they are not known. */
+    checks?: GitChecks;
     triageWindow?: TriageRunWindow;
     maxCycles?: number;
 }
@@ -224,7 +233,7 @@ function isPolicyEligible(
 
 /** Pure decision function for one linked PR on one poll sweep. */
 export function evaluatePullRequestTriage(input: EvaluateTriageInput): TriageDecision {
-    const { isThread, archived, chatBusy, link, details, triageWindow } = input;
+    const { isThread, archived, chatBusy, link, details, checks, triageWindow } = input;
     const policy = clampAutopilotPolicyForLevel(input.policy);
     const maxCycles = input.maxCycles ?? MAX_TRIAGE_CYCLES;
     const triage = resolveAutopilotTriage(policy.delivery.triage);
@@ -249,7 +258,7 @@ export function evaluatePullRequestTriage(input: EvaluateTriageInput): TriageDec
         triageWindow,
     });
     const rawHasConflicts = details.mergeable === 'conflicting';
-    const rawHasFailingChecks = details.failingChecks.length > 0;
+    const rawHasFailingChecks = checks?.state === 'failing';
     const hasConflicts = triage.conflicts && rawHasConflicts;
     const commentKeys = filteredComments.map(comment => `${comment.id}:${comment.updatedAt}`).sort();
     const unresolvedComments = filteredComments.filter(comment => comment.unresolved);
@@ -292,9 +301,8 @@ export function evaluatePullRequestTriage(input: EvaluateTriageInput): TriageDec
         details.state === 'open' &&
         details.mergeable === 'mergeable' &&
         details.mergeStateStatus !== 'BLOCKED' &&
-        !rawHasFailingChecks &&
+        (checks?.state === 'passing' || checks?.state === 'none') &&
         !rawHasConflicts &&
-        details.pendingChecks === 0 &&
         details.reviewDecision !== 'changes_requested' &&
         unresolvedComments.length === 0
     ) {
@@ -396,7 +404,7 @@ export class PrTriageService {
         if (!chat) return;
 
         const profiles = effectiveAutopilotProfiles(store.db, chat.projectId);
-        const { eligible } = isPolicyEligible(chat, profiles);
+        const { eligible, policy } = isPolicyEligible(chat, profiles);
         if (!eligible) {
             if (link.triagePausedReason) {
                 store.tx(() => {
@@ -412,13 +420,21 @@ export class PrTriageService {
         const place = this.#placeFor(link, chat);
         const details = await this.#provider.readTriageDetails?.(place, link);
         if (!details || this.#stopped) return;
+        // They only say whether it can be merged, so nobody reads them for a pull request that is not to be merged now.
+        const { mergeWhenReady } = resolveAutopilotTriage(policy.delivery.triage);
+        const wasReady = parseTriageFingerprint(link.triageFingerprint)?.ready === true;
+        const checks =
+            details.state === 'open' && (mergeWhenReady || wasReady) && !this.#isChatBusy(chat)
+                ? await this.#checksOf(place, link, details)
+                : undefined;
+        if (this.#stopped) return;
 
         store.tx(() => {
             const freshLink = getChatPullRequestLink(store.db, link.id);
             const freshChat = getChat(store.db, link.chatId);
             if (!freshLink || !freshChat) return;
 
-            const { policy, eligible: stillEligible } = isPolicyEligible(
+            const { policy: freshPolicy, eligible: stillEligible } = isPolicyEligible(
                 freshChat,
                 effectiveAutopilotProfiles(store.db, freshChat.projectId)
             );
@@ -452,12 +468,13 @@ export class PrTriageService {
                     : undefined;
 
             const decision = evaluatePullRequestTriage({
-                policy,
+                policy: freshPolicy,
                 isThread: freshChat.parentChatId !== undefined,
                 archived: freshChat.archivedAt !== undefined,
                 chatBusy,
                 link: evaluatedLink,
                 details,
+                checks,
                 triageWindow,
                 maxCycles: this.#maxCycles,
             });
@@ -499,6 +516,21 @@ export class PrTriageService {
                 store.emit(freshChat.projectId, { type: 'chat.pullRequests.changed', chatId: freshChat.id });
             }
         });
+    }
+
+    /** The checks of the commit that was just read, or nothing when they are of another one or cannot be read: its conflicts and comments still count. */
+    async #checksOf(
+        place: Place | undefined,
+        link: ChatPullRequestLink,
+        { headCommit }: PullRequestTriageDetails
+    ): Promise<GitChecks | undefined> {
+        if (!headCommit) return undefined;
+
+        const reading = await this.deps.pullRequestCi
+            ?.read(place, link, { maxAgeMs: CHECKS_AGE_MS })
+            .catch(() => undefined);
+
+        return reading && reading.snapshot.commit === headCommit ? checksOf(reading.snapshot) : undefined;
     }
 
     #placeFor(link: ChatPullRequestLink, rootChat: Chat): Place | undefined {

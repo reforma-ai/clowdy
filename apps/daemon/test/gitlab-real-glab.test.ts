@@ -208,7 +208,8 @@ withGlab('the real glab against a GitLab on the loopback', () => {
             gitlab.seen.every(request => request.token === GOOD || request.token === `Bearer ${GOOD}`),
         ]).toEqual([
             ['gitlab', 'ready', 5, 'develop'],
-            ['approved', 'mergeable', 'passing'],
+            // Its checks are filled in by `PullRequestCi`, not by this read.
+            ['approved', 'mergeable', 'none'],
             { url: `https://${HOST}/acme/platform/app/-/merge_requests/6` },
             { source_branch: 'feature', target_branch: 'main', title: 'Add @/etc/hosts', description: 'Body' },
             true,
