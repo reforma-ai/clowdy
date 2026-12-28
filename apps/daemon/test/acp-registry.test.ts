@@ -465,6 +465,7 @@ describe('AgentRegistry', () => {
             name: 'Cursor',
             gitTextPriority: 2,
             chatTitles: { selected: false },
+            imageGeneration: { edits: true, choice: { mode: 'automatic', fallback: null } },
             custom: false,
             enabled: true,
             status: 'ready',
@@ -1204,6 +1205,42 @@ describe('AgentRegistry', () => {
             expect(await choice(restarted)).toEqual(['claude']);
             restarted.setChatTitleProvider(null);
             expect(registry(dataDir).chatTitleProvider()).toBeUndefined();
+        });
+
+        test('who generates images is one choice that a restart keeps, on the providers that can', async () => {
+            const dataDir = join(root, 'image-generation');
+            const reg = registry(dataDir);
+
+            expect(reg.imageProviders().map(provider => provider.spec.id)).toEqual(['codex', 'antigravity', 'cursor']);
+            expect(reg.imageGeneration()).toEqual({ mode: 'automatic', fallback: null });
+
+            const choice = { mode: 'provider', provider: 'cursor', fallback: 'codex' } as const;
+            reg.setImageGeneration(choice);
+            const shown = (await registry(dataDir).list()).flatMap(info =>
+                info.imageGeneration ? [[info.id, info.imageGeneration]] : []
+            );
+            expect(Object.fromEntries(shown)).toEqual({
+                codex: { edits: true, choice },
+                antigravity: { edits: true, choice },
+                cursor: { edits: true, choice },
+            });
+
+            expect(() => reg.setImageGeneration({ ...choice, fallback: 'cursor' })).toThrow('another agent');
+            expect(() => reg.setImageGeneration({ mode: 'automatic', fallback: 'claude' })).toThrow(AgentRegistryError);
+            expect(reg.imageGeneration()).toEqual(choice);
+
+            reg.setImageGeneration({ mode: 'off' });
+            expect(registry(dataDir).imageGeneration()).toEqual({ mode: 'off' });
+
+            // A provider the file names that cannot generate images counts as not chosen.
+            writeFileSync(
+                join(dataDir, 'agents.json'),
+                JSON.stringify({
+                    agents: [],
+                    imageGeneration: { mode: 'provider', provider: 'claude', fallback: 'gone' },
+                })
+            );
+            expect(registry(dataDir).imageGeneration()).toEqual({ mode: 'automatic', fallback: null });
         });
 
         test('a stored chat title provider that cannot write titles any more is the first words, without an error', () => {

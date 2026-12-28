@@ -7,6 +7,7 @@ import type {
     SignInStatus,
 } from '@clowdy/protocol';
 import type { AgentSpec, SettingEffect } from '../engine/acp/catalog';
+import type { ImageCapability } from './image-run';
 import type { ComparisonInput } from './prDescription';
 import type { GenerateTarget, Recipe } from './recipe';
 
@@ -186,6 +187,8 @@ export interface Provider {
      * can be chosen for `agents.setChatTitleProvider`.
      */
     chatTitle?: TextCapability;
+    /** Makes images for the agents that cannot (`ImageGeneration`), each in a run of its own. Only a provider with it can be chosen for `agents.setImageGeneration`. */
+    images?: ImageCapability;
     gitTextPriority?: number;
     /** The agent writes text with the model the person set up in it, not one its vendor picks (OpenCode, Pi, Hermes): the person's words go wherever that model is (`AgentInfo.chatTitles.ownModel`). */
     ownModel?: true;

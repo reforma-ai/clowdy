@@ -3,6 +3,7 @@ import { modePermissions } from '../permissions';
 import { pullRequestFrom } from '../pullRequestRecipe';
 import { codexAccount } from './account';
 import { codexCommitRecipe } from './commitRecipe';
+import { codexImages } from './image';
 import { codexModels } from './models';
 import { codexRoleContext } from './roleContext';
 import { codexTitleRecipe } from './titleRecipe';
@@ -31,10 +32,12 @@ export const codex: Provider = {
     pullRequest: pullRequestFrom(codexCommitRecipe),
     commitMessage: { kind: 'process', recipe: codexCommitRecipe },
     chatTitle: { kind: 'process', recipe: codexTitleRecipe },
+    images: codexImages,
     spec: {
         id: 'codex',
         name: 'Codex',
         runCap: 4,
+        ownImages: true,
         foldEffects: effects => {
             const config = Object.assign({}, ...effects.map(effect => effect.providerData ?? {}));
             const env: Record<string, string> = {};
