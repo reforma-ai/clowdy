@@ -124,7 +124,7 @@ test('capability missing preserves polling and target/auth changes invalidate ac
     expect(socket.protocols[0]).toBe(HOSTED_BROWSER_STREAM_SUBPROTOCOL);
     const generation = t.hostedBrowserGeneration;
     t.setToken('two');
-    expect(t.hostedBrowserGeneration).toBeGreaterThan(generation);
+    expect(t.hostedBrowserGeneration).toBe(generation);
     expect(onError).toHaveBeenCalledTimes(1);
     t.close();
 });

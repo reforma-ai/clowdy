@@ -152,7 +152,9 @@ export class HostedStreamViewer implements HostedViewer {
                 if (target.sessionId !== sessionId) throw new Error('Browser target changed');
                 await transport.selectHostedBrowserTarget(projectId, { sessionId, tabId: target.tabId, place }, signal);
             }
-            if (this.#live && connection === this.#connection) this.#attach();
+            if (connection !== this.#connection) return;
+            if (this.#live) this.#attach();
+            else this.#fail(new Error('Browser connection changed'));
         } catch (error) {
             if (connection === this.#connection) this.#fail(error);
         }

@@ -117,7 +117,8 @@ function HostedBrowserViewer({
     );
     const [draft, setDraft] = useState<string | null>(null);
     const [page, setPage] = useState<HostedPageInfo | null>(null);
-    const history = browserHistory(transport, `hosted:${transport.hostedBrowserGeneration ?? 0}:${projectId}`);
+    // By the scope's generation: a newer one read here would replace the viewer while a page is opening and lose its answer.
+    const history = browserHistory(transport, `hosted:${Number.parseInt(scope, 10)}:${projectId}`);
     const recent = useRecentPages(history);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
