@@ -14,6 +14,7 @@ import {
 } from '@clowdy/protocol';
 
 import { browserUrl } from './browserAddressPolicy';
+import { VIEWER_ANSWERS_MS } from './browserClose';
 
 import type {
     DesktopTab,
@@ -32,9 +33,6 @@ import type { TabDebugger, TabDebuggerHold } from './tabDebugger';
 const ALLOWED_METHODS = new Set<string>(DESKTOP_TAB_METHODS);
 const ALLOWED_EVENTS = new Set<string>(DESKTOP_TAB_EVENTS);
 const MAX_ERROR_BYTES = 2048;
-/** Window after deliberate viewer input during which a dialog on a shown tab is passed to the viewer. */
-const DIALOG_INPUT_WINDOW_MS = 5_000;
-
 export interface DesktopTabHandle {
     readonly id: string;
     readonly contents: WebContents;
@@ -248,6 +246,8 @@ export class DesktopTabs {
     #socket?: WebSocket;
     #identity = '';
     readonly #attachments = new Map<string, Attachment>();
+    /** Attachments still being made, each with what lets go of its tab: the daemon can give up before the page answers. */
+    readonly #attaching = new Map<string, () => void>();
     readonly #tabs = new Map<string, SharedTab>();
     readonly #chromeMajor: string;
     readonly #now: () => number;
@@ -313,7 +313,7 @@ export class DesktopTabs {
         const socket = this.#socket;
         this.#socket = undefined;
         this.#identity = '';
-        for (const id of [...this.#attachments.keys()]) this.#detachAttachment(id, false);
+        this.#detachEverything(false);
         socket?.close();
     }
 
@@ -344,7 +344,7 @@ export class DesktopTabs {
         const { id } = request;
         try {
             if (this.deps.enabled && !this.deps.enabled()) {
-                for (const attachmentId of [...this.#attachments.keys()]) this.#detachAttachment(attachmentId, true);
+                this.#detachEverything(true);
                 this.#sendError(socket, id, BROWSER_DISABLED_MESSAGE);
                 return;
             }
@@ -459,15 +459,36 @@ export class DesktopTabs {
         socket: WebSocket,
         request: Extract<DesktopTabsRequest, { type: 'attach' }>
     ): Promise<DesktopTabAttached> {
-        if (this.#attachments.size >= DESKTOP_TABS_MAX_ATTACHMENTS) throw new Error('Too many attached browser tabs');
-        if (this.#attachments.has(request.attachmentId)) throw new Error('Browser tab attachment already exists');
+        const { attachmentId } = request;
+        if (this.#attachments.size + this.#attaching.size >= DESKTOP_TABS_MAX_ATTACHMENTS)
+            throw new Error('Too many attached browser tabs');
+        if (this.#attachments.has(attachmentId) || this.#attaching.has(attachmentId))
+            throw new Error('Browser tab attachment already exists');
+        this.#attaching.set(attachmentId, () => undefined);
+        try {
+            return await this.#attachTab(socket, request);
+        } finally {
+            this.#attaching.delete(attachmentId);
+        }
+    }
+
+    async #attachTab(
+        socket: WebSocket,
+        request: Extract<DesktopTabsRequest, { type: 'attach' }>
+    ): Promise<DesktopTabAttached> {
         const found = await this.#findTab(request.spaceId, request.tabId);
+        if (!this.#attaching.has(request.attachmentId)) throw new Error('Browser tab attachment was cancelled');
         if (!found) throw new Error('Browser tab is unavailable');
         const { target, handle } = found;
         if (!isAttachableWebUrl(handle.url)) throw new Error('Only web pages can be attached');
 
         const hold = handle.debugger.acquire('viewer');
         target.holdRemoteViewer(request.tabId, request.attachmentId);
+        const release = () => {
+            target.releaseRemoteViewer(request.tabId, request.attachmentId);
+            hold.release();
+        };
+        this.#attaching.set(request.attachmentId, release);
 
         let frameId: string | undefined;
         try {
@@ -477,11 +498,15 @@ export class DesktopTabs {
             };
             frameId = typeof tree?.frameTree?.frame?.id === 'string' ? tree.frameTree.frame.id : undefined;
             if (!frameId) throw new Error('Browser tab main frame is unavailable');
-            if (socket !== this.#socket || handle.contents.isDestroyed() || hold.released)
+            if (
+                socket !== this.#socket ||
+                !this.#attaching.has(request.attachmentId) ||
+                handle.contents.isDestroyed() ||
+                hold.released
+            )
                 throw new Error('Browser tab attachment was cancelled');
         } catch (error) {
-            target.releaseRemoteViewer(request.tabId, request.attachmentId);
-            hold.release();
+            release();
             throw error;
         }
 
@@ -541,7 +566,7 @@ export class DesktopTabs {
             if (eventMethod === 'Page.javascriptDialogOpening') {
                 const hasAgent = shared.debugger.hasHolder('agent') || shared.target.isTabControlled(shared.tabId);
                 const onShow = shared.target.isTabOnShow(shared.tabId);
-                const recentViewerInput = this.#now() - shared.lastDeliberateInputAt <= DIALOG_INPUT_WINDOW_MS;
+                const recentViewerInput = this.#now() - shared.lastDeliberateInputAt <= VIEWER_ANSWERS_MS;
                 if (hasAgent || (onShow && !recentViewerInput)) return;
             }
             for (const attachment of shared.attachments.values()) {
@@ -817,7 +842,17 @@ export class DesktopTabs {
         for (const id of [...shared.attachments.keys()]) this.#detachAttachment(id, notify);
     }
 
+    #detachEverything(notify: boolean): void {
+        for (const id of [...this.#attaching.keys(), ...this.#attachments.keys()]) this.#detachAttachment(id, notify);
+    }
+
     #detachAttachment(attachmentId: string, notify: boolean): void {
+        const release = this.#attaching.get(attachmentId);
+        if (release) {
+            this.#attaching.delete(attachmentId);
+            release();
+            return;
+        }
         const attachment = this.#attachments.get(attachmentId);
         if (!attachment || attachment.detached) return;
         attachment.detached = true;

@@ -1,6 +1,9 @@
 import type { WebContents } from 'electron';
 
 /** A close succeeds only on destruction; a waiter fires after the renderer completes a refusal. */
+/** For how long after a remote viewer's click, key or address a question the page asks is about that input. */
+export const VIEWER_ANSWERS_MS = 5_000;
+
 export function closeBrowserContents(contents: WebContents, waiters: Map<number, () => void>): Promise<boolean> {
     if (contents.isDestroyed()) return Promise.resolve(true);
     if (contents.debugger.isAttached()) throw new Error('Browser debugger is unavailable');

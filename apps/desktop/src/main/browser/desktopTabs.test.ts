@@ -690,6 +690,45 @@ describe('DesktopTabs protocol, allowlist, list and takeover', () => {
         client.close();
     });
 
+    it('lets go of a tab at once when the daemon gives up before the page answers', async () => {
+        vi.stubGlobal('WebSocket', FakeSocket);
+        const tab = createMockTab('t-1', 'space-a', 'https://example.test/');
+        const mock = createMockTarget([tab]);
+        const client = new DesktopTabs({ views: () => [mock.target], chromeMajor: '136' });
+        client.setDaemon(address);
+
+        const answers: Array<() => void> = [];
+        tab.debug.sendCommand.mockImplementation(
+            () =>
+                new Promise(resolve => answers.push(() => resolve({ frameTree: { frame: { id: 'frame' } } } as never)))
+        );
+        const ids = [UUID_1, UUID_2, UUID_3, UUID_4];
+        for (const [index, attachmentId] of ids.entries())
+            FakeSocket.latest.receive({
+                type: 'attach',
+                id: index + 1,
+                attachmentId,
+                spaceId: 'space-a',
+                tabId: 't-1',
+            });
+        await vi.waitFor(() => expect(answers).toHaveLength(4));
+        FakeSocket.latest.receive({ type: 'attach', id: 5, attachmentId: UUID_5, spaceId: 'space-a', tabId: 't-1' });
+        await vi.waitFor(() => expect(sentMessages()).toMatchObject([{ type: 'error', id: 5 }]));
+
+        for (const attachmentId of ids) FakeSocket.latest.receive({ type: 'detach', attachmentId });
+        expect(tab.isAttached()).toBe(false);
+        expect(mock.remoteViewers.size).toBe(0);
+        for (const answer of answers.splice(0)) answer();
+        await vi.waitFor(() => {
+            for (const answer of answers.splice(0)) answer();
+            expect(sentMessages().filter(message => message.type === 'error')).toHaveLength(5);
+        });
+        expect(tab.isAttached()).toBe(false);
+        expect(tab.session.holderCount).toBe(0);
+        expect(mock.remoteViewers.size).toBe(0);
+        client.close();
+    });
+
     it('gates Page.javascriptDialogOpening to hidden tabs or recent viewer input and never under an agent', async () => {
         vi.stubGlobal('WebSocket', FakeSocket);
         let now = 10_000;

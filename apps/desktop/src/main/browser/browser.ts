@@ -21,7 +21,7 @@ import { fitViewport } from '../../shared/browserDevices';
 import { setAnnotationSurfacePageVisible } from './annotationSurface';
 import { browserUrl, browserUserUrl } from './browserAddressPolicy';
 import { BrowserAnnotationController } from './browserAnnotationController';
-import { closeBrowserContents, refuseAgentBeforeUnload } from './browserClose';
+import { closeBrowserContents, refuseAgentBeforeUnload, VIEWER_ANSWERS_MS } from './browserClose';
 import { controlledPages, registerControlledPage } from './browserControlledPages';
 import { isRemoteLoopback } from './browserControlPolicy';
 import { installBluetoothChooser } from './browserDevices';
@@ -209,6 +209,7 @@ export class BrowserViews {
     readonly #annotations: BrowserAnnotationController;
     readonly #visibilityWaiters = new Set<() => void>();
     readonly #remoteViewers = new Map<string, Map<string, { width: number; height: number } | undefined>>();
+    readonly #remoteInputAt = new Map<string, number>();
     readonly #layoutListeners = new Set<(id: string, hostChanged: boolean) => void>();
     onAgentInput?: (contents: WebContents) => void;
     onAgentCommand?: (id: string, command: 'pause' | 'resume' | 'done' | 'retry' | 'close') => void;
@@ -578,6 +579,7 @@ export class BrowserViews {
         if (!viewers) {
             viewers = new Map();
             this.#remoteViewers.set(id, viewers);
+            this.#keepDrawing(id, true);
         }
         // Re-insert so the most recent viewer's autoSize takes precedence.
         viewers.delete(holderId);
@@ -589,8 +591,17 @@ export class BrowserViews {
         const viewers = this.#remoteViewers.get(id);
         if (!viewers) return;
         viewers.delete(holderId);
-        if (viewers.size === 0) this.#remoteViewers.delete(id);
+        if (viewers.size === 0 && this.#remoteViewers.delete(id)) this.#keepDrawing(id, false);
         this.#show();
+    }
+
+    /**
+     * macOS counts every window as hidden while the display is off or the screen is locked, the background host too.
+     * A page then draws nothing, also after a click, unless its throttling is off.
+     */
+    #keepDrawing(id: string, on: boolean): void {
+        const contents = this.#tabs.find(item => item.id === id)?.view.webContents;
+        if (contents && !contents.isDestroyed()) contents.setBackgroundThrottling(!on);
     }
 
     /** Applies a remote viewer's chosen device viewport (shared with the app) or hidden-tab autoSize. */
@@ -606,6 +617,7 @@ export class BrowserViews {
         if (!viewers) {
             viewers = new Map();
             this.#remoteViewers.set(id, viewers);
+            this.#keepDrawing(id, true);
         }
         viewers.delete(holderId);
         viewers.set(holderId, { width: autoSize.width, height: autoSize.height });
@@ -654,7 +666,15 @@ export class BrowserViews {
     /** Reports deliberate user input on a tab through the same path as input in the app window. */
     reportUserInput(id: string): void {
         const tab = this.#tabs.find(item => item.id === id);
-        if (tab && !tab.view.webContents.isDestroyed()) this.onAgentInput?.(tab.view.webContents);
+        if (!tab || tab.view.webContents.isDestroyed()) return;
+        this.#remoteInputAt.set(id, Date.now());
+        this.onAgentInput?.(tab.view.webContents);
+    }
+
+    /** A person on another device is leaving the page, or nobody can see it here. */
+    #leftByRemoteViewer(id: string): boolean {
+        if (!this.#hasRemoteViewer(id)) return false;
+        return !this.isTabOnShow(id) || Date.now() - (this.#remoteInputAt.get(id) ?? 0) <= VIEWER_ANSWERS_MS;
     }
 
     onTabLayout(listener: (id: string, hostChanged: boolean) => void): () => void {
@@ -1080,6 +1100,7 @@ export class BrowserViews {
         this.#secure(contents, initialLocalUrl);
         contents.once('destroyed', () => {
             this.#remoteViewers.delete(tab.id);
+            this.#remoteInputAt.delete(tab.id);
             const closed = this.#userClosing.get(contents.id);
             this.#userClosing.delete(contents.id);
             if (closed && !this.#closingAll) {
@@ -1149,6 +1170,8 @@ export class BrowserViews {
         contents.on('did-navigate', () => {
             tab.savedUrl = contents.getURL();
             tab.savedTitle = undefined;
+            // Chromium draws each new page in a widget of its own, which starts with throttling on.
+            if (this.#hasRemoteViewer(tab.id)) this.#keepDrawing(tab.id, true);
             // A page that was left, or loaded again, has none of the matches the bar counted.
             this.#endFind(tab);
             this.#emit();
@@ -1350,6 +1373,12 @@ export class BrowserViews {
                 } catch {
                     // A failed notification leaves navigation blocked without a native dialog.
                 }
+                return;
+            }
+            // The native question stops the whole app until someone at this computer answers it.
+            const tab = this.#tabs.find(item => item.view.webContents === contents);
+            if (tab && !this.#userClosing.has(contents.id) && this.#leftByRemoteViewer(tab.id)) {
+                event.preventDefault();
                 return;
             }
             const window = this.windowFor(contents.id);
