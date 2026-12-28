@@ -120,11 +120,8 @@
 .listTools {
     display: flex;
     align-items: center;
+    justify-content: flex-end;
     height: var(--view-bar-height);
-}
-
-.space {
-    flex: 1;
 }
 
 .slot {

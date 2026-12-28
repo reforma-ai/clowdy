@@ -345,7 +345,6 @@
             }
         }
     ],
-    "web_organization_label": "Organization: {name}",
     "web_policy_readonly": "{scope}. Only Organization administrators can change them.",
     "web_days": "{count} days",
     "web_delegation_default": "Default: {value}",
@@ -357,9 +356,7 @@
     "web_continue_only_if_you_started_this_request_in_clowdy": "Continue only if you started this request in Clowdy",
     "web_retry_saving_email_language": "Retry saving the email language",
     "web_organizations": "Organizations",
-    "web_organization_settings": "Organization settings",
     "web_invite_email_hint": "Optional. The invitation also appears in their Clowdy sidebar.",
     "web_confirm_removal": "Confirm removal",
-    "web_no_spaces_in_organization": "No Spaces in {organization}",
-    "web_create_a_space_here_or_switch": "Create a Space in this organization or switch to another one above"
+    "web_no_spaces_in_organization": "No Spaces in {organization}"
 }

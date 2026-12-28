@@ -12,7 +12,6 @@ import { CornerMascot } from '../features/sidePanel/CornerMascot';
 import { commandTooltip } from '../hotkeys';
 import { useRootStore } from '../stores';
 import { ActivityStatus } from './ActivityStatus';
-import { OrganizationSwitcher } from './OrganizationSwitcher';
 import { SearchButton } from './SearchButton';
 import styles from './TitleBand.module.css';
 import { UsageStatus } from './UsageStatus';
@@ -58,7 +57,6 @@ export const TitleBand = observer(function TitleBand({ showMascot = false }: { s
                                 <ChevronRight />
                             </Button>
                             {root.projectScreenReady && root.hasActivePlace && <SearchButton />}
-                            <OrganizationSwitcher />
                         </div>
                         {spaceSwitcher.mode === 'tabs' && (
                             <>
