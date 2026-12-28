@@ -1342,7 +1342,6 @@
     "desktop_connections_fingerprint": "Отпечаток",
     "desktop_connections_trust_and_connect": "Подтвердить ключ и подключиться",
     "desktop_connections_reconnecting_for": "Восстанавливаем подключение:",
-    "desktop_connections_the_server_restarted": "Сервер перезапущен",
     "desktop_connections_add_machine": "Добавить устройство",
     "desktop_connections_remote_environments_are_unavailable": "Удалённые окружения недоступны",
     "desktop_connections_ssh_machines": "Устройства по SSH",

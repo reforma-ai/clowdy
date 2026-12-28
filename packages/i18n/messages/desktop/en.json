@@ -1317,7 +1317,6 @@
     "desktop_connections_fingerprint": "Fingerprint",
     "desktop_connections_trust_and_connect": "Trust and connect",
     "desktop_connections_reconnecting_for": "Reconnecting for",
-    "desktop_connections_the_server_restarted": "The server restarted",
     "desktop_connections_add_machine": "Add device",
     "desktop_connections_remote_environments_are_unavailable": "Remote environments are unavailable",
     "desktop_connections_ssh_machines": "SSH devices",

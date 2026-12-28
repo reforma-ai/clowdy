@@ -1311,7 +1311,6 @@
     "desktop_connections_fingerprint": "Huella",
     "desktop_connections_trust_and_connect": "Aceptar la clave y conectar",
     "desktop_connections_reconnecting_for": "Reconectando durante",
-    "desktop_connections_the_server_restarted": "El servidor se reinició",
     "desktop_connections_add_machine": "Añadir dispositivo",
     "desktop_connections_remote_environments_are_unavailable": "Los entornos remotos no están disponibles",
     "desktop_connections_ssh_machines": "Dispositivos SSH",
