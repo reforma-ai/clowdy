@@ -23,17 +23,19 @@ These figures leave out the relay, the network and the web client. The code show
 - One session per tab, shared by the size, the viewer and the agent. Whoever arrives or leaves does not end the others.
 - Deliberate input from the web in a tab an agent controls pauses the agent, as input in the app does. Mouse moves do not.
 - Closing a tab in the web closes it in the app. Leaving the panel only ends the viewing.
+- A page that asks to stay is left without a question when a viewer on another device leaves or reloads it, as in the hosted browser. Closing its tab is refused, and the web says so. A person who closes it in the app is still asked.
+- A watched tab is drawn also while the Mac's display is off or locked.
 - Local files and other pages that are no web address are listed without address and title, and cannot be attached.
 - Machine owner only, as the hosted browser is. The Browser switch in the device's settings turns this off too.
 - A device whose app is closed answers `closed`. A Linux device without the app keeps its hosted browser.
 
 ## Stages
 
-- [x] Prototype and contract. CLO-1078
-- [ ] **App:** serve the tabs. Owns `apps/desktop/src/main`. CLO-1084
-- [ ] **Daemon:** list, open, attach and close, and stream an attached tab. Owns `apps/daemon`. CLO-1085
-- [ ] **Web:** the tab strip of the device's tabs and their live page. Owns `packages/app`. CLO-1086
-- [ ] **Integration:** the three together through an enrolled relay, an independent review and a visual check. Depends on the others. CLO-1087
+- [x] Prototype and contract. CLO-1078. `a03caf74b`
+- [x] **App:** serve the tabs. Owns `apps/desktop/src/main`. CLO-1084. `dcea767a6`, `53d29571a`
+- [x] **Daemon:** list, open, attach and close, and stream an attached tab. Owns `apps/daemon`. CLO-1085. `0bb04acdb`
+- [x] **Web:** the tab strip of the device's tabs and their live page. Owns `packages/app`. CLO-1086. `dae7a06dc`, `314fa91c9`, `2f6531d6c`
+- [x] **Integration:** the three together through an enrolled relay, an independent review and a visual check. Depends on the others. CLO-1087. [Check and results](../research/native-stream-check/README.md)
 
 The first three build on the contract alone and run in parallel.
 
