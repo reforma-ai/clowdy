@@ -97,6 +97,7 @@ import type {
     BackendBrowserOrganization,
     BackendInvitation,
     BackendMachinePlatform,
+    BackendMachineView,
     BackendSpace,
     BackendSpaceEnsureResult,
     BackendSpaceOrderInput,
@@ -1904,12 +1905,9 @@ export class RootStore {
         const dir = this.#backends.directories.get(conn.id);
         if (!dir) return true;
         if (!space) return false;
-        const ownMachineId = this.#backends.worker.memberships.find(m => m.backendId === space.backendId)?.machineId;
-        for (const machine of dir.machines) {
-            if (machine.id === ownMachineId || !machine.online || machine.workspace?.access !== 'owner') {
-                continue;
-            }
-            if (this.isEnrolledDaemonConnecting(enrolledDaemonId(conn.id, machine.id))) return true;
+        if (this.#waitingForWorkerLinks()) return true;
+        for (const machine of this.#otherMachines(conn)) {
+            if (machine.online && this.isEnrolledDaemonConnecting(enrolledDaemonId(conn.id, machine.id))) return true;
         }
         return false;
     }
@@ -2766,11 +2764,7 @@ export class RootStore {
             const project = session.projects.find(project => project.id === (link?.projectId ?? uiProjectId));
             if (!project) return [];
             const entry = this.daemons.entryOf(session.daemonId);
-            const machineId =
-                session.machineId ??
-                (space
-                    ? this.#backends?.worker.memberships.find(m => m.backendId === space.backendId)?.machineId
-                    : undefined);
+            const machineId = session.machineId ?? this.#ownMachineId(space?.backendId);
             return [
                 {
                     daemonId: session.daemonId,
@@ -2816,6 +2810,41 @@ export class RootStore {
     #pairedSshEnvironment(backendId?: string | null, machineId?: string) {
         const index = this.#pairedSshIndexByKey(backendId, machineId);
         return index >= 0 ? remoteEnvironments.environments[index] : undefined;
+    }
+
+    /** The machine this computer is on a backend, as its own daemon says. */
+    #ownMachineId(backendId: string | null | undefined): string | undefined {
+        return this.#backends?.worker.memberships.find(membership => membership.backendId === backendId)?.machineId;
+    }
+
+    /** The user's machines of an account without this computer, and none until its daemon has said which of them it is: it must never be taken for another device. */
+    #otherMachines(connection: BackendConnection): BackendMachineView[] {
+        if (this.#waitingForWorkerLinks()) return [];
+        const ownId = this.#ownMachineId(connection.backendId);
+        return (this.#backends?.directories.get(connection.id)?.machines ?? []).filter(
+            machine => machine.id !== ownId && machine.workspace?.access === 'owner'
+        );
+    }
+
+    /** Keeps this computer from being open as another device too, which shows its chats twice. It can be open already: its daemon may have said late which machine it is. */
+    #excludeOwnMachine(): void {
+        for (const { id, backendId } of this.#backends?.connections ?? []) {
+            const machineId = this.#ownMachineId(backendId);
+            if (!machineId) continue;
+            const daemonId = enrolledDaemonId(id, machineId);
+            const peer = this.enrolled.get(daemonId);
+            runInAction(() => {
+                this.ui.renameDevice(daemonId, this.daemons.primaryId);
+                if (peer) this.#disposePeer(peer);
+                this.enrolled.delete(daemonId);
+                this.#openingEnrolledTokens.delete(daemonId);
+                this.#pendingSpaceEnsure.delete(daemonId);
+                this.daemons.exclude(daemonId);
+                if (this.pendingSelection?.daemonId !== daemonId) return;
+                this.pendingSelection = { ...this.pendingSelection, daemonId: UNRESOLVED_DAEMON_ID };
+                void this.#readAccountSpaces().then(() => this.#settleSelection());
+            });
+        }
     }
 
     #remoteConnections() {
@@ -2896,12 +2925,8 @@ export class RootStore {
         const byKey = new Map<string, CreateMachineChoice>();
         for (const conn of this.#remoteConnections()) {
             if (options?.backendId && conn.backendId !== options.backendId) continue;
-            const ownId = this.#backends.worker.memberships.find(m => m.backendId === conn.backendId)?.machineId;
-            const machines = this.#backends.directories.get(conn.id)?.machines ?? [];
-            for (const machine of machines) {
-                if (machine.id === ownId || !machine.online) continue;
-                const access = machine.workspace?.access;
-                if (access !== 'owner') continue;
+            for (const machine of this.#otherMachines(conn)) {
+                if (!machine.online) continue;
                 const daemonId = enrolledDaemonId(conn.id, machine.id);
                 const key = this.deviceIdentityKey(conn.backendId, machine.id) ?? machine.id;
                 const existing = byKey.get(key);
@@ -2956,11 +2981,7 @@ export class RootStore {
         if (!this.remoteDevicesPaused) {
             const spaceConn = space && this.#backends?.connectionOfBackend(space.backendId);
             for (const conn of space ? (spaceConn ? [spaceConn] : []) : this.#remoteConnections()) {
-                const ownMachineId = this.#backends?.worker.memberships.find(
-                    m => m.backendId === conn.backendId
-                )?.machineId;
-                for (const machine of this.#backends?.directories.get(conn.id)?.machines ?? []) {
-                    if (machine.id === ownMachineId || machine.workspace?.access !== 'owner') continue;
+                for (const machine of this.#otherMachines(conn)) {
                     const binding = bindings.find(candidate => candidate.machineId === machine.id);
                     add(binding?.daemonId ?? enrolledDaemonId(conn.id, machine.id), {
                         name: machine.name,
@@ -3311,9 +3332,8 @@ export class RootStore {
             void this.#backends?.refreshDirectory(conn).catch(() => undefined);
             return;
         }
-        const ownMachineId = this.#backends?.worker.memberships.find(m => m.backendId === space.backendId)?.machineId;
-        for (const machine of dir.machines) {
-            if (machine.id === ownMachineId || !machine.online || machine.workspace?.access !== 'owner') continue;
+        for (const machine of this.#otherMachines(conn)) {
+            if (!machine.online) continue;
             const daemonId = `enrolled:${conn.id}:${machine.id}`;
             if (!this.enrolled.has(daemonId) && !this.#openingEnrolledTokens.has(daemonId)) {
                 void this.openEnrolledDaemon({
@@ -3527,6 +3547,8 @@ export class RootStore {
                     session.spaceLinks.map(link => [link.projectId, link.backendId, link.spaceId]),
                 ]),
                 backends.worker.links.map(link => [link.projectId, link.backendId, link.spaceId]),
+                backends.worker.memberships.map(membership => [membership.backendId, membership.machineId]),
+                this.#waitingForWorkerLinks(),
                 backends.connected.map(c => [c.id, c.backendId, c.user?.id]),
                 [...backends.directories.entries()].map(([id, dir]) => [
                     id,
@@ -3538,6 +3560,7 @@ export class RootStore {
                 ]),
             ],
             () => {
+                this.#excludeOwnMachine();
                 this.#allProjectStates().forEach(state => {
                     const session = this.sessionForTransport(state.transport);
                     if (!session || state.backendOnly) return;
@@ -4149,6 +4172,7 @@ export class RootStore {
             const entry = await this.daemons.openEnrolled({ connectionId, machineId, backendId });
             if (revision !== this.#remoteDevicesRevision)
                 throw new Error(m.desktop_connections_remote_devices_paused());
+            if (!this.daemons.entries.has(entry.daemonId)) throw new Error('This device was closed');
             const existing = this.enrolled.get(entry.daemonId);
             if (existing && existing.phase === 'ready' && existing.transport === entry.transport) return existing;
 
@@ -4245,6 +4269,8 @@ export class RootStore {
             if (backends && !backends.loaded) {
                 await when(() => backends.loaded || this.disposed);
             }
+            if (!this.disposed && backends && this.#waitingForWorkerLinks()) await backends.refreshWorker();
+            this.#excludeOwnMachine();
             if (this.disposed || this.pendingSelection?.daemonId !== pending.daemonId) return;
             const connection = backends?.connectionOf(parsed.connectionId);
             if (!connection || connection.status !== 'connected') {

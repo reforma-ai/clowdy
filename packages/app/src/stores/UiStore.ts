@@ -449,6 +449,7 @@ export interface ProjectWindow {
     readonly compactPanel: SidePanelState;
     hasPanelTab: (tab: SidePanelTab) => boolean;
     setChatListOpen: (open: boolean) => void;
+    renameSavedDevices: (ui: ProjectUi) => void;
 }
 
 const WIDE_WINDOW: ProjectWindow = {
@@ -457,6 +458,7 @@ const WIDE_WINDOW: ProjectWindow = {
     compactPanel: { open: false, tab: 'info', expandedTabs: {} },
     hasPanelTab: () => true,
     setChatListOpen: () => {},
+    renameSavedDevices: () => {},
 };
 
 /** What a project's window shows, remembered per project. The `open*` actions are how one place links to another. */
@@ -1206,6 +1208,7 @@ export class ProjectUi {
         this.draftEngine = saved ? (saved.engine ?? null) : draftEngine;
         // The row was the answer for the choice that was on show; the page asks again for the one it is given.
         this.draftWorkspaceRow = null;
+        this.#window.renameSavedDevices(this);
         if (changed) this.showChat();
     }
 
@@ -1986,6 +1989,16 @@ export class ProjectUi {
     }
 
     /** A task this window made got its id from the backend: what is remembered of it goes on under that one. */
+    /** Two IDs were one device: what is open on it stays open. */
+    renameDevice(from: string, to: string): void {
+        if (this.draftDaemonId === from) this.draftDaemonId = to;
+        if (this.checkout?.daemonId === from) this.checkout = { ...this.checkout, daemonId: to };
+        if (this.widePanelPlace?.daemonId === from) this.widePanelPlace = { ...this.widePanelPlace, daemonId: to };
+        if (this.compactPanelPlace?.daemonId === from)
+            this.compactPanelPlace = { ...this.compactPanelPlace, daemonId: to };
+        this.newChatDrafts.renameDevice(from, to);
+    }
+
     renameTask(from: TaskId, to: TaskId): void {
         if (this.taskId === from) this.taskId = to;
         if (this.tasksScope === from) this.tasksScope = to;
@@ -2046,6 +2059,7 @@ export class UiStore {
     settingsWorktreeTarget?: { projectId: ProjectId; folderId?: FolderId };
     readonly worktreeNames: WorktreeNames;
     readonly #projects = new Map<ProjectId, ProjectUi>();
+    readonly #renamedDevices = new Map<string, string>();
     readonly #globalPanel: SidePanelState;
     /** The window is wide enough for the side panel with a tree (Files, Docs, Changes) beside the chat, which the shell reads from the window's width. Wide enough until it says it is not. */
     windowFitsHalf = true;
@@ -2130,9 +2144,20 @@ export class UiStore {
                 this.onUiOrderChange
             );
             this.#projects.set(projectId, ui);
+            this.renameSavedDevices(ui);
         }
 
         return ui;
+    }
+
+    renameDevice(from: string, to: string): void {
+        this.#renamedDevices.set(from, to);
+        for (const ui of this.#projects.values()) ui.renameDevice(from, to);
+    }
+
+    /** Gives devices the IDs they have now in a window state that was saved before `renameDevice`. */
+    renameSavedDevices(ui: ProjectUi): void {
+        for (const [from, to] of this.#renamedDevices) ui.renameDevice(from, to);
     }
 
     renameTask(from: TaskId, to: TaskId): void {

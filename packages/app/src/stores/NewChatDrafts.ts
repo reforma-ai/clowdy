@@ -357,6 +357,7 @@ export class NewChatDrafts {
     readonly #sync: NewChatDraftSync | undefined;
     readonly #syncState = new Map<string, NewDraftSyncState>();
     readonly #migratedProjects = new Set<string>();
+    readonly #renamedDevices = new Map<string, string>();
     readonly #remoteIdsByProject = new Map<string, Set<string>>();
     readonly #unsupportedDaemons = new Set<string>();
     readonly #unsubscribeBlur: () => void;
@@ -441,7 +442,8 @@ export class NewChatDrafts {
         return state;
     }
 
-    #resolveTarget(daemonId?: string): NewChatDraftSyncTarget | undefined {
+    #resolveTarget(savedDaemonId?: string): NewChatDraftSyncTarget | undefined {
+        const daemonId = savedDaemonId && (this.#renamedDevices.get(savedDaemonId) ?? savedDaemonId);
         if (this.#disposed || !this.#sync) return undefined;
         const target = this.#sync.resolveTarget(this.#projectId, daemonId);
         if (!target || this.#unsupportedDaemons.has(target.daemonId)) return undefined;
@@ -628,6 +630,14 @@ export class NewChatDrafts {
         }
     }
 
+    /** Two IDs were one device: its drafts keep their place and their copy there, which a change of device would delete. */
+    renameDevice(from: string, to: string): void {
+        this.#renamedDevices.set(from, to);
+        if (!this.drafts.some(draft => draft.daemonId === from)) return;
+        this.drafts = this.drafts.map(draft => (draft.daemonId === from ? { ...draft, daemonId: to } : draft));
+        this.persist();
+    }
+
     #trackRemoteId(daemonId: string, daemonProjectId: ProjectId, id: string): void {
         const key = `${daemonId}\0${daemonProjectId}`;
         let ids = this.#remoteIdsByProject.get(key);
@@ -688,7 +698,7 @@ export class NewChatDrafts {
 
         const next: NewChatDraft = {
             id: remote.id,
-            ...(stampedDaemonId && { daemonId: stampedDaemonId }),
+            ...(stampedDaemonId && { daemonId: this.#renamedDevices.get(stampedDaemonId) ?? stampedDaemonId }),
             folderId: remote.folderId,
             workspace: remote.workspace,
             doc: nextDoc,
