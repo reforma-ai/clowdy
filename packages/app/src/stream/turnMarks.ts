@@ -1,4 +1,4 @@
-import { noticeLine, workflowLine } from './threadMessages';
+import { ciLine, noticeLine, workflowLine } from './threadMessages';
 
 import type { StreamItem, StreamItemBody } from '@clowdy/protocol';
 
@@ -59,6 +59,7 @@ function titleOf(item: StreamItem, body: UserBody): string {
 
     // A workflow's end is told in words for the agent; the mark says which run ended.
     if (body.from?.kind === 'workflow') return workflowLine(body.from);
+    if (body.from?.kind === 'ci') return ciLine(body.from);
 
     const text = plainOf(item, body.text);
 

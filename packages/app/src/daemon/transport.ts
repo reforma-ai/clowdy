@@ -10,6 +10,7 @@ import type {
     Attachment,
     BrowserSettings,
     BrowserSiteAccess,
+    ChatCiRun,
     ChatId,
     ChatOutput,
     ChatPullRequestItem,
@@ -597,6 +598,10 @@ export interface Transport {
     /** What agents added to the chat's Outputs, its threads included. Read again when `chat.outputs.changed` arrives. Rejects on a device whose daemon does not know outputs. */
     getChatOutputs: (projectId: ProjectId, chatId: ChatId) => Promise<{ outputs: ChatOutput[] }>;
     removeChatOutput: (projectId: ProjectId, chatId: ChatId, outputId: string) => Promise<{ removed: boolean }>;
+    /** The CI the chat follows, as it was last read: that of its threads too for a top-level chat. Read again when `chat.ci.changed` arrives. Rejects on a device whose daemon does not follow CI. */
+    getChatCi: (projectId: ProjectId, chatId: ChatId) => Promise<{ runs: ChatCiRun[] }>;
+    /** Starts the failed jobs of a run again, with the GitHub account of the device. */
+    rerunChatCi: (projectId: ProjectId, chatId: ChatId, id: string) => Promise<void>;
     /**
      * Whether the chat's worktree may be removed together with the chat, which is what `chat.delete`'s `removeWorkspace` asks for: Clowdy made it, no other chat uses it, nothing in it
      * is uncommitted and its work is merged into its base. Read when the delete dialog opens, never pushed: a tree changes in a terminal or by an agent, and the daemon checks again

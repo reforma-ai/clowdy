@@ -19,7 +19,7 @@ import { isSubagentTool } from './subagents';
 import { ThreadMessageCard, ThreadNoticeCards } from './ThreadCards';
 import { ToolCard, ToolImage, ToolImages } from './ToolCard';
 import { ToolGroup } from './ToolGroup';
-import { workflowLine } from './threadMessages';
+import { ciLine, workflowLine } from './threadMessages';
 import { groupToolRuns, type ItemBlock, type StreamBlock } from './turns';
 import { UserBubble } from './UserBubble';
 import { ViewedImages } from './ViewedImages';
@@ -98,6 +98,9 @@ export function StreamRow({
 
             // A workflow run that ended: one plain line, the run's details are what the agent was told.
             if (body.from?.kind === 'workflow') return <NoteLine text={workflowLine(body.from)} at={item.at} />;
+
+            // CI that ended: one plain line, since the card shows it and the rest is for the agent.
+            if (body.from?.kind === 'ci') return <NoteLine text={ciLine(body.from)} at={item.at} />;
 
             if (editing?.itemId === item.id)
                 return (

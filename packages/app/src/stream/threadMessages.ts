@@ -1,4 +1,6 @@
-import type { MessageSource, ThreadNotice, ThreadOutcome, WorkflowEndState } from '@clowdy/protocol';
+import * as m from '@clowdy/i18n/messages';
+
+import type { CiEndState, MessageSource, ThreadNotice, ThreadOutcome, WorkflowEndState } from '@clowdy/protocol';
 
 /** How a notice's title ends after the thread's name: `Fix login finished`, `… failed`, `… was interrupted`. */
 export const OUTCOME_WORDS: Record<ThreadOutcome, string> = {
@@ -28,6 +30,18 @@ const WORKFLOW_WORDS: Record<WorkflowEndState, string> = {
     cancelled: 'was cancelled',
     interrupted: 'was interrupted',
 };
+
+const CI_WORDS: Record<CiEndState, (inputs: { title: string }) => string> = {
+    passed: m.desktop_ci_line_passed,
+    failed: m.desktop_ci_line_failed,
+    cancelled: m.desktop_ci_line_cancelled,
+    missing: m.desktop_ci_line_missing,
+};
+
+/** One line for CI that ended, which the chat that follows it is told: `CI passed: Release 1.4.0`. */
+export function ciLine(from: Extract<MessageSource, { kind: 'ci' }>): string {
+    return CI_WORDS[from.state]({ title: from.title });
+}
 
 /** One line for a workflow run that ended, which the chat that started it is told: `Workflow review-change succeeded`. */
 export function workflowLine(from: Extract<MessageSource, { kind: 'workflow' }>): string {

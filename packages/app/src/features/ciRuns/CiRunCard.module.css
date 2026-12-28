@@ -39,6 +39,7 @@
 
 .bar {
     flex: 1;
+    min-width: 1px;
     height: var(--spacing-4);
     border-radius: var(--radius-full);
     background-color: var(--color-light-300);
@@ -61,9 +62,18 @@
     background-color: var(--color-danger);
 }
 
-/* The words stand on the header's column: 12px from the hover plate, which is 4px inside the card. */
+/* Eight rows with their gaps. More scroll. */
+.viewport {
+    max-height: min(50vh, calc(8 * var(--spacing-30) + 9 * var(--spacing-xxs)));
+}
+
+.scroll {
+    overscroll-behavior-y: contain;
+}
+
+/* The marks stand on the header's column, whose button has a border of 1px. The hover plate is 4px inside the card. */
 .jobs {
-    --clowdy-listbox-item-padding-inline: var(--spacing-md);
+    --clowdy-listbox-item-padding-inline: calc(var(--spacing-md) + 1px);
     --clowdy-listbox-item-padding: var(--spacing-xs) var(--clowdy-listbox-item-padding-inline);
 
     padding: 0 var(--spacing-xs);
@@ -141,11 +151,6 @@
     padding: var(--spacing-sm) calc(var(--spacing-xs) + var(--spacing-md));
 }
 
-.link {
-    margin-inline-start: auto;
-}
-
-.logo {
-    width: var(--spacing-14);
-    height: var(--spacing-14);
+.foot {
+    height: var(--spacing-xs);
 }
