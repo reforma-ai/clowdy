@@ -362,7 +362,6 @@
     "web_retry_saving_email_language": "Сохранить язык писем ещё раз",
     "web_organizations": "Организации",
     "web_organization_settings": "Настройки организации",
-    "web_organization_picker": "Организация для управления",
     "web_invite_email_hint": "Необязательно. Приглашение также появится в боковой панели Clowdy.",
     "web_confirm_removal": "Подтвердить удаление",
     "web_no_spaces_in_organization": "В {organization} нет Spaces",

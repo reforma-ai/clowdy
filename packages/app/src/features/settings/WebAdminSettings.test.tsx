@@ -412,21 +412,13 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         expect(onSignedOut).toHaveBeenCalledTimes(1);
     });
 
-    it('unifies Organization settings with People and hides Space creation and single-org switcher', async () => {
+    it('opens People from the organization list and invites a teammate', async () => {
         await createFixture(true);
-        await act(async () => {
-            root.ui.openSettings('organization');
-            reactRoot.render(
-                <RootStoreProvider value={root}>
-                    <SettingsWindow />
-                </RootStoreProvider>
-            );
-            await flush();
-        });
+        root.ui.openSettings('organization');
+        await renderSettings();
 
-        expect(container.textContent).toContain('Acme');
-        expect(container.textContent).not.toContain('New Space');
-        expect(container.querySelector(`[aria-label*="${m.web_organization_picker()}"]`)).toBeNull();
+        expect(buttonNamed(container, m.web_invite_person())).toBeUndefined();
+        await press(organizationRow('Acme'));
         expect(container.textContent).toContain('Ada Lovelace');
 
         const inviteBtn = Array.from(container.querySelectorAll('button')).find(btn =>
@@ -455,6 +447,12 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
             await flush();
             await flush();
         });
+    }
+
+    function organizationRow(name: string) {
+        return [...container.querySelectorAll<HTMLElement>('[role="grid"] [role="row"]')].find(
+            row => row.textContent === name
+        );
     }
 
     async function useTwoOrganizations() {
@@ -502,7 +500,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
 
     it('keeps the invitation link open until Done, as it is shown only once', async () => {
         await createFixture(true);
-        root.ui.openSettings('organization');
+        root.ui.openOrganizationSettings('org_1');
         await renderSettings();
 
         const dialog = await openInvite();
@@ -518,7 +516,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
 
     it('does not send an invitation to a mistyped email', async () => {
         await createFixture(true);
-        root.ui.openSettings('organization');
+        root.ui.openOrganizationSettings('org_1');
         await renderSettings();
 
         const dialog = await openInvite('grace');
@@ -536,7 +534,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
             return request(path, body);
         }) as WebAuthBridge['request'];
         const failed = vi.spyOn(toast, 'error');
-        root.ui.openSettings('organization');
+        root.ui.openOrganizationSettings('org_1');
         await renderSettings();
 
         await openInvite();
@@ -545,10 +543,10 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')).toBeNull());
     });
 
-    it('shows another organization in Settings without moving the window to it, and starts on the active one again', async () => {
+    it('opens an organization by its short ID without moving the window and goes back to the list', async () => {
         await createFixture(true);
         await useTwoOrganizations();
-        root.ui.openOrganizationSettings('org_2');
+        root.ui.openOrganizationSettings('org002');
         await renderSettings();
 
         expect(root.activeOrganizationId).toBe('org_1');
@@ -561,12 +559,10 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         await act(flush);
         expect(container.textContent).toContain(m.desktop_space_in_organization_description());
 
-        await act(async () => {
-            root.ui.closeSettings();
-            root.ui.openSettings('organization');
-            await flush();
-        });
-        expect(buttonNamed(container, m.web_invite_person())).toBeDefined();
+        await act(async () => root.ui.openOrganizationSettings('org002'));
+        const breadcrumb = container.querySelector('nav[aria-label="Breadcrumb"]')!;
+        await press(buttonNamed(breadcrumb, m.web_organizations()));
+        expect(organizationRow('Acme')?.closest('[inert]')).toBeNull();
     });
 
     it('creates an organization from the Organization page and shows it', async () => {
@@ -587,8 +583,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
 
         await vi.waitFor(() => {
             expect(requests).toContainEqual({ path: 'organizations', body: { name: 'Globex' } });
-            expect(root.ui.settingsOrganizationId).toBe('org_2');
-            expect(container.querySelector('ul')?.textContent ?? '').not.toContain('Core Cloud');
+            expect(container.querySelector('[aria-current="page"]')?.textContent).toBe('Globex');
         });
     });
 
@@ -678,7 +673,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         orgRole = 'member';
 
         await act(async () => {
-            root.ui.openSettings('organization');
+            root.ui.openOrganizationSettings('org_1');
             reactRoot.render(
                 <RootStoreProvider value={root}>
                     <SettingsWindow />
@@ -731,7 +726,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         expect(buttons.map(button => button.disabled)).toEqual([true, false]);
     });
 
-    it('shows Organization switcher when 2+ orgs exist and moves non-personal Cloud Spaces in Spaces settings', async () => {
+    it('lists multiple organizations and moves non-personal Cloud Spaces in Spaces settings', async () => {
         await createFixture(true);
         orgsState = [
             { id: 'org_1', shortId: 'org001', name: 'Personal', role: 'admin' },
@@ -752,7 +747,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
             );
             await flush();
         });
-        expect(container.querySelector(`[aria-label*="${m.web_organization_picker()}"]`)).not.toBeNull();
+        expect([organizationRow('Personal'), organizationRow('Reforma')].every(Boolean)).toBe(true);
 
         await act(async () => {
             root.ui.showSettingsPage('projects');
@@ -911,6 +906,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
             await flush();
         });
 
+        await press(organizationRow('Acme'));
         const inviteBtn = Array.from(container.querySelectorAll('button')).find(btn =>
             btn.textContent?.includes('Invite person')
         );
@@ -971,7 +967,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         expect(requests.some(request => request.path === 'spaces/update')).toBe(false);
     }
 
-    it('blocks People invitations in a personal organization and offers Create organization and move in Space settings', async () => {
+    it('explains People invitations in Personal and offers Create organization and move in Space settings', async () => {
         await createFixture(true);
         orgsState = [{ id: 'org_per', shortId: 'per001', name: 'Personal', role: 'admin', personal: true }];
         spacesState = [{ id: 'spc_site', teamId: 'org_per', name: 'Website', createdAt: 1 }];
@@ -987,8 +983,12 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
             await flush();
         });
 
-        expect(container.textContent).toContain(m.desktop_personal_organization_people_note());
-        expect(container.textContent).not.toContain('Invite person');
+        await press(organizationRow('Personal'));
+        const people = [...container.querySelectorAll('section')].find(
+            section => section.querySelector('h2')?.textContent === m.web_people()
+        )!;
+        expect(people.textContent).toContain(m.desktop_personal_organization_people_note());
+        expect(buttonNamed(people, m.web_invite_person())).toBeUndefined();
 
         await act(async () => {
             root.ui.showSettingsPage('projects');

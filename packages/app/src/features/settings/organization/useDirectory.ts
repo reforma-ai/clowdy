@@ -7,17 +7,6 @@ import { backends } from '../../backends';
 import type { BackendBrowserDirectory, BackendBrowserOrganization } from '@clowdy/protocol';
 import type { WebAuthBridge } from '../../../bridge/webAuth';
 
-export function resolveOrganization(
-    organizations: readonly BackendBrowserOrganization[],
-    requestedId: string | null
-): BackendBrowserOrganization | undefined {
-    if (requestedId) {
-        const match = organizations.find(org => org.id === requestedId || org.shortId === requestedId);
-        if (match) return match;
-    }
-    return organizations[0];
-}
-
 export function useOrganizationDirectory(webAuth: WebAuthBridge | undefined) {
     const root = useRootStore();
     const [data, setData] = useState<BackendBrowserDirectory>();
@@ -89,13 +78,11 @@ export function useOrganizationDirectory(webAuth: WebAuthBridge | undefined) {
     }, [webAuth, webAuth?.session.userId, revision, root]);
 
     const verifiedData = data && webAuth && data.account.id === webAuth.session.userId ? data : undefined;
-    const requestedOrgId = root.ui.settingsOrganizationId ?? root.activeOrganizationId;
-    const organization = verifiedData ? resolveOrganization(verifiedData.organizations, requestedOrgId) : undefined;
-    const requestedMissing =
-        Boolean(verifiedData && !refreshing && root.ui.settingsOrganizationId) &&
-        !verifiedData?.organizations.some(
-            org => org.id === root.ui.settingsOrganizationId || org.shortId === root.ui.settingsOrganizationId
-        );
+    const requestedOrgId = root.ui.settingsOrganizationId;
+    const organization = verifiedData?.organizations.find(
+        org => org.id === requestedOrgId || org.shortId === requestedOrgId
+    );
+    const requestedMissing = Boolean(verifiedData && !refreshing && requestedOrgId && !organization);
 
     return {
         data: verifiedData,

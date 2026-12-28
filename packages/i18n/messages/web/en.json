@@ -358,7 +358,6 @@
     "web_retry_saving_email_language": "Retry saving the email language",
     "web_organizations": "Organizations",
     "web_organization_settings": "Organization settings",
-    "web_organization_picker": "Organization to manage",
     "web_invite_email_hint": "Optional. The invitation also appears in their Clowdy sidebar.",
     "web_confirm_removal": "Confirm removal",
     "web_no_spaces_in_organization": "No Spaces in {organization}",
