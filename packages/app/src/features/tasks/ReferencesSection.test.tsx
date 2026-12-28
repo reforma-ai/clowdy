@@ -236,12 +236,12 @@ describe('links', () => {
 
         await mount({ references: [pull, site, unsafe] });
 
-        expect(rowOf('Fix the price').textContent).toContain('acme/app #12');
-        expect(rowOf('Fix the price').querySelector('svg')?.innerHTML).not.toBe(
+        expect(rowOf('#12 Fix the price').textContent).toContain('#12 Fix the priceacme/app (github.com)');
+        expect(rowOf('#12 Fix the price').querySelector('svg')?.innerHTML).not.toBe(
             rowOf('example.com/report').querySelector('svg')?.innerHTML
         );
 
-        await click(rowOf('Fix the price').querySelector('[data-reference-name]'));
+        await click(rowOf('#12 Fix the price').querySelector('[data-reference-name]'));
         expect(open).toHaveBeenLastCalledWith('https://github.com/acme/app/pull/12');
         await click(rowOf('example.com/report').querySelector('[data-reference-name]'));
         expect(open).toHaveBeenLastCalledWith('https://example.com/report');
@@ -252,7 +252,7 @@ describe('links', () => {
 
     it('are removed by their button, and put back by the undo', async () => {
         await mount({ references: [price, pull] });
-        await click(buttonNamed('Remove output Fix the price', section()));
+        await click(buttonNamed('Remove output #12 Fix the price', section()));
 
         expect(task().references).toEqual([price]);
 

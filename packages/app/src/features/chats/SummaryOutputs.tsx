@@ -16,6 +16,7 @@ import { chatFolder } from '../agents/agentTree';
 import { resolveBackendFolderId } from '../backends/spaceSync';
 import { useChatPullRequests } from '../changes/chatPullRequests';
 import { chatPlace, isPlaceReady } from '../sidePanel/currentPlace';
+import { usePullRequestTitles } from '../tasks/pullRequestTitles';
 import { referenceView } from '../tasks/referenceView';
 import { openReference } from '../tasks/taskNav';
 import { isFolderReference, isUrlReference, referenceKey, relativeOf } from '../tasks/taskReferences';
@@ -365,6 +366,8 @@ export const SummaryOutputs = observer(function SummaryOutputs({ chat }: { chat:
         [transport]
     );
 
+    const titleOf = usePullRequestTitles(entries.map(({ reference }) => reference));
+
     const handleLightboxSelect = useCallback(
         (selected: LightboxImage) => {
             const key = selected.id;
@@ -453,7 +456,11 @@ export const SummaryOutputs = observer(function SummaryOutputs({ chat }: { chat:
                             !isUrlReference(reference) &&
                             !folders.some(folder => folder.id === reference.folderId) &&
                             project.referenceFolders.some(folder => folder.id === reference.folderId);
-                        const view = referenceView(reference, isElsewhere ? project.referenceFolders : folders);
+                        const view = referenceView(
+                            reference,
+                            isElsewhere ? project.referenceFolders : folders,
+                            titleOf
+                        );
                         const { name, icon, hint } = view;
                         const opens = view.opens && !isElsewhere;
 

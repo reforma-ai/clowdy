@@ -77,6 +77,7 @@ import { chatImageOutputs, chatOutputs, removeChatOutput } from '../domain/chatO
 import {
     linkChatPullRequest,
     listHydratedChatPullRequests,
+    readPullRequestTitle,
     tryLinkChatPullRequest,
     unlinkChatPullRequest,
 } from '../domain/chatPullRequests';
@@ -1301,6 +1302,24 @@ export function createRoutes(context: RouteContext): Route[] {
                 const chat = requireChat(store, chatId, actor);
                 if (chat.projectId !== id) throw notFound('Chat', chatId);
                 return json({ removed: removeChatOutput(store, chatId, url.searchParams.get('id') ?? '') });
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/git\/pull-request-title$/,
+            handle: async (request, url, [id]) => {
+                const actor = actorOf(request);
+                assertProjectAccess(actor, id);
+                const project = requireProject(store, id);
+                context.keepOpen(request);
+                const title = await readPullRequestTitle(
+                    store,
+                    services.pullRequests,
+                    project,
+                    url.searchParams.get('url') ?? '',
+                    actor
+                );
+                return json({ ...(title && { title }) });
             },
         },
         {

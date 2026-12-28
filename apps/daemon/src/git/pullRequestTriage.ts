@@ -53,6 +53,14 @@ export const GITHUB_TRIAGE_QUERY = [
     '} } }',
 ].join(' ');
 
+/** What tells a pull request without the branch it is from: its address, its repository, its number and the kind of site. */
+export type PullRequestAddress = Pick<ChatPullRequestLink, 'url' | 'repo' | 'number' | 'provider'>;
+
+export const GITHUB_TITLE_QUERY = [
+    'query($owner: String!, $name: String!, $number: Int!) {',
+    'repository(owner: $owner, name: $name) { pullRequest(number: $number) { title } } }',
+].join(' ');
+
 const BOT_LOGIN =
     /\[bot\]$|^(?:dependabot|renovate|github-actions|codecov|coderabbit|copilot|vercel|netlify|linear|sonarcloud|sentry)(?:[-_]|$)|(?:^|[-_])bot$/i;
 
@@ -108,7 +116,7 @@ function isValidRepoSlug(repo: GitHubRepo, isGitLab: boolean): boolean {
  */
 export async function resolveTriageRepo(
     place: Place | undefined,
-    link: ChatPullRequestLink,
+    link: PullRequestAddress,
     isKnownGitLabHost?: (repo: GitHubRepo) => boolean
 ): Promise<GitHubRepo | undefined> {
     const originAddress = place ? await gitAnswer(place.path, ['remote', 'get-url', 'origin']) : undefined;

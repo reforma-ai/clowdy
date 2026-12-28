@@ -221,6 +221,23 @@ describe('SummaryOutputs', () => {
         }
     });
 
+    it('names a pull request by its number and the title it has on its site, and as it was given until then', async () => {
+        let answer = (_: { title?: string }) => {};
+        const getPullRequestTitle = vi.fn(() => new Promise<{ title?: string }>(resolve => (answer = resolve)));
+        const url = 'https://github.com/acme/app/pull/125';
+        await draw('c-6', {
+            getChatOutputs: async () => ({
+                outputs: [own({ kind: 'url', url, title: 'Pull request of next' })],
+            }),
+            getPullRequestTitle,
+        });
+        expect(texts()).toEqual(['#125 Pull request of next']);
+        expect(getPullRequestTitle).toHaveBeenCalledExactlyOnceWith(FIXTURE_PROJECT_ID, url);
+
+        await act(async () => answer({ title: 'feat: chat outputs' }));
+        expect(texts()).toEqual(['#125 feat: chat outputs']);
+    });
+
     it('reads again when the device of the chat is back', async () => {
         const getChatOutputs = vi.fn(
             () => Promise.reject(new Error('No connection')) as Promise<{ outputs: ChatOutput[] }>

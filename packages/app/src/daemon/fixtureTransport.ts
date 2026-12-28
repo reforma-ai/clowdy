@@ -1940,6 +1940,14 @@ export class FixtureTransport implements Transport {
         return structuredClone(answer);
     }
 
+    async getPullRequestTitle(_projectId: ProjectId, url: string): Promise<{ title?: string }> {
+        const known = Object.values(this.#data.branchPullRequests ?? {})
+            .flatMap(branches => Object.values(branches).flat())
+            .find(request => request.url === url);
+
+        return { ...(known && { title: known.title }) };
+    }
+
     async getGitBranchPullRequests(
         projectId: ProjectId,
         folderId: FolderId,

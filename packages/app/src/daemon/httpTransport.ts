@@ -613,7 +613,7 @@ export class HttpTransport implements Transport {
         )
             return http();
         const forgeRead =
-            (gitRead && /\/pull-requests?$/.test(routePath)) ||
+            (gitRead && /\/pull-request(?:s|-title)?$/.test(routePath)) ||
             (method === 'GET' &&
                 (routePath === ROUTES.gitlab ||
                     routePath === ROUTES.gitLabAccount ||
@@ -1349,6 +1349,10 @@ export class HttpTransport implements Transport {
     ): Promise<GitPullRequestInfo> {
         const query = placeQuery(place, { destination, destinationFresh: destinationFresh ? '1' : undefined });
         return this.#read(`${ROUTES.projectGitPullRequest(projectId)}?${query}`);
+    }
+
+    getPullRequestTitle(projectId: ProjectId, url: string): Promise<{ title?: string }> {
+        return this.#read(`${ROUTES.projectGitPullRequestTitle(projectId)}?url=${encodeURIComponent(url)}`);
     }
 
     getGitBranchPullRequests(

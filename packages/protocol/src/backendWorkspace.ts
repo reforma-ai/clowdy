@@ -819,6 +819,14 @@ const OPERATION_SPECS = [
         deadlineMs: SLOW_DEADLINE_MS,
     }),
     defineOp({
+        operation: 'git-pull-request-title',
+        method: 'GET',
+        path: `${P}/git/pull-request-title`,
+        query: { url: value => value.length >= 1 && text(2048)(value) },
+        required: ['url'],
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({
         operation: 'git-pull-requests',
         method: 'GET',
         path: `${P}/git/pull-requests`,

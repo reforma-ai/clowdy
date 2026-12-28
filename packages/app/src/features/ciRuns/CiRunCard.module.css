@@ -1,0 +1,151 @@
+@reference '@clowdy/styles/rulesets';
+
+.card {
+    margin: 0;
+    border: 1px solid var(--color-secondary-muted-border);
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: var(--color-surface-float);
+}
+
+:global(.dark) .card {
+    background-color: var(--color-surface-float);
+}
+
+.stateIcon {
+    flex-shrink: 0;
+    width: var(--spacing-14);
+    height: var(--spacing-14);
+    color: var(--color-secondary-muted-text);
+}
+
+.stateIcon[data-state='running'] {
+    color: var(--color-accent);
+}
+
+.stateIcon[data-state='passed'] {
+    color: var(--color-success);
+}
+
+.stateIcon[data-state='failed'] {
+    color: var(--color-danger);
+}
+
+.bars {
+    display: flex;
+    gap: var(--spacing-xxs);
+    padding: var(--spacing-xxs) calc(var(--spacing-xs) + var(--spacing-md)) var(--spacing-sm);
+}
+
+.bar {
+    flex: 1;
+    height: var(--spacing-4);
+    border-radius: var(--radius-full);
+    background-color: var(--color-light-300);
+    transition: background-color var(--transition-duration-fast) ease-out;
+}
+
+:global(.dark) .bar {
+    background-color: var(--color-secondary-600);
+}
+
+.bar[data-state='running'] {
+    background-color: var(--color-accent);
+}
+
+.bar[data-state='passed'] {
+    background-color: var(--color-success);
+}
+
+.bar[data-state='failed'] {
+    background-color: var(--color-danger);
+}
+
+/* The words stand on the header's column: 12px from the hover plate, which is 4px inside the card. */
+.jobs {
+    --clowdy-listbox-item-padding-inline: var(--spacing-md);
+    --clowdy-listbox-item-padding: var(--spacing-xs) var(--clowdy-listbox-item-padding-inline);
+
+    padding: 0 var(--spacing-xs);
+}
+
+.job {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    min-width: 0;
+}
+
+.jobName {
+    flex-shrink: 0;
+}
+
+.note {
+    min-width: 0;
+    line-height: inherit;
+}
+
+.end {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+}
+
+/* The time of a step stands under the time of its job, which has a chevron after it. */
+.stepEnd {
+    padding-inline-end: calc(var(--spacing-14) + var(--spacing-sm));
+}
+
+.chevron {
+    flex-shrink: 0;
+    width: var(--spacing-14);
+    color: var(--color-secondary-muted-text);
+    transition: transform var(--transition-duration-fast) ease-out;
+}
+
+.chevron[data-expanded] {
+    transform: rotate(180deg);
+}
+
+.chevron[data-hidden] {
+    visibility: hidden;
+}
+
+/* Under the job's words. Padding, since a row is as wide as the list and a margin would push it out. */
+.step {
+    padding-inline-start: calc(var(--clowdy-listbox-item-padding-inline) + var(--spacing-14) + var(--spacing-sm));
+}
+
+.failure {
+    padding: var(--spacing-xs) calc(var(--spacing-xs) + var(--spacing-md)) 0;
+}
+
+.log {
+    display: flex;
+    flex-direction: column;
+    padding: var(--spacing-sm) var(--spacing-md);
+    border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: var(--color-danger-a10);
+}
+
+.logLine {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-sm);
+    padding: var(--spacing-sm) calc(var(--spacing-xs) + var(--spacing-md));
+}
+
+.link {
+    margin-inline-start: auto;
+}
+
+.logo {
+    width: var(--spacing-14);
+    height: var(--spacing-14);
+}
