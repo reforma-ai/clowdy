@@ -4705,7 +4705,7 @@
     "desktop_ssh_ask_key": "Key",
     "desktop_ssh_ask_fingerprint": "Fingerprint",
     "desktop_ssh_ask_unknown_server": "This Mac does not know this server. The device gave its name, so check the fingerprint if you are not sure.",
-    "desktop_ssh_ask_unverified_server": "The server did not prove its identity, and the device gave its name. Allow this only if you started the login.",
+    "desktop_ssh_ask_unverified_server": "Clowdy cannot confirm which server this is. The device gave the name, so allow this only if you started the login.",
     "desktop_ssh_ask_remember": "Remember this answer",
     "desktop_ssh_ask_once": "Only this time",
     "desktop_ssh_ask_for_chat": "For this chat",
@@ -4716,5 +4716,12 @@
     "desktop_ssh_ask_allow": "Allow",
     "desktop_ssh_ask_failed": "Couldn't send your answer",
     "desktop_ssh_ask_expires": "Denied in {seconds} s without an answer",
-    "desktop_ssh_ask_waiting": "More requests waiting: {count}"
+    "desktop_ssh_ask_waiting": "More requests waiting: {count}",
+    "desktop_device_tabs_local": "Local page",
+    "desktop_device_tabs_closed": "Clowdy is not open",
+    "desktop_device_tabs_stay": "This page asked to stay open",
+    "desktop_device_tabs_saved": "Open saved page in a new tab",
+    "desktop_device_tabs_this_device": "this device",
+    "desktop_device_tabs_local_description": "This page has no web address and cannot be opened from here",
+    "desktop_device_tabs_stale": "The tab list could not be updated"
 }

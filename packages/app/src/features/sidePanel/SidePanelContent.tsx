@@ -11,6 +11,7 @@ import { ActivePlaceProvider } from './ActivePlaceProvider';
 import { panelPlace, placeKey } from './currentPlace';
 import { panelPlaceTarget } from './infoSelection';
 
+import type { HostedBrowserTarget } from '@clowdy/protocol';
 import type { SidePanelTab } from '../../stores';
 
 // Its own chunk, loaded when the Files or the Docs tab is first shown (they are one view): the editor and the file tree are the heaviest part of the panel.
@@ -23,6 +24,7 @@ const TasksTab = lazy(() => import('../tasks').then(({ Screen }) => ({ default: 
 const ChangesTab = lazy(() => import('../changes/ChangesTab'));
 const BrowserTab = lazy(() => import('../browser/BrowserTab'));
 const DeviceBrowserPage = lazy(() => import('../browser/DeviceBrowserPage'));
+const DeviceBrowserTabsPage = lazy(() => import('../browser/DeviceBrowserTabsPage'));
 const HostedBrowserPage = lazy(() => import('../browser/HostedBrowserPage'));
 
 /** What a tab of the side panel shows, without the panel around it: the column of a wide window and the full page of a phone both draw it. */
@@ -43,6 +45,22 @@ export function SidePanelContent({ tab: chosen }: { tab: SidePanelTab }) {
           }
         : undefined;
     const hostedTarget = useHostedBrowserTarget(binding?.transport, binding?.project.id, targetPlace);
+    // A window that browses through the device itself shows an agent's hosted page as before.
+    const servesTabs = !!binding?.transport.capabilities?.deviceBrowserTabs && !window.desktop?.browser?.device;
+    const clearTarget = () => {
+        if (binding && targetPlace) clearHostedBrowserTarget(binding.transport, binding.project.id, targetPlace);
+    };
+    const hostedPage = (target?: HostedBrowserTarget) =>
+        binding && (
+            <HostedBrowserPage
+                key={JSON.stringify([binding.daemonId, binding.project.id, browserPlace && placeKey(browserPlace)])}
+                transport={binding.transport}
+                projectId={binding.project.id}
+                place={browserPlace}
+                target={target}
+                onTargetClosed={target && clearTarget}
+            />
+        );
 
     return (
         <>
@@ -82,17 +100,8 @@ export function SidePanelContent({ tab: chosen }: { tab: SidePanelTab }) {
                     <Suspense fallback={<PanelLoadingState />}>
                         {!binding ? (
                             <PanelEmptyState label={m.desktop_connections_couldn_t_open_a_browser_tab()} />
-                        ) : hostedTarget ? (
-                            <HostedBrowserPage
-                                transport={binding.transport}
-                                projectId={binding.project.id}
-                                place={browserPlace}
-                                target={hostedTarget}
-                                onTargetClosed={() =>
-                                    targetPlace &&
-                                    clearHostedBrowserTarget(binding.transport, binding.project.id, targetPlace)
-                                }
-                            />
+                        ) : hostedTarget && !servesTabs ? (
+                            hostedPage(hostedTarget)
                         ) : binding.isLocal ? (
                             <BrowserTab key={activeProject?.id ?? ui.projectId} />
                         ) : (
@@ -103,16 +112,27 @@ export function SidePanelContent({ tab: chosen }: { tab: SidePanelTab }) {
                                 projectId={binding.project.id}
                                 place={browserPlace}
                                 hosted={
-                                    <HostedBrowserPage
-                                        key={JSON.stringify([
-                                            binding.daemonId,
-                                            binding.project.id,
-                                            browserPlace && placeKey(browserPlace),
-                                        ])}
-                                        transport={binding.transport}
-                                        projectId={binding.project.id}
-                                        place={browserPlace}
-                                    />
+                                    servesTabs ? (
+                                        <DeviceBrowserTabsPage
+                                            key={JSON.stringify([
+                                                binding.daemonId,
+                                                binding.project.id,
+                                                binding.transport.hostedBrowserGeneration,
+                                            ])}
+                                            transport={binding.transport}
+                                            projectId={binding.project.id}
+                                            deviceName={
+                                                root?.daemonLabel(binding.daemonId) ??
+                                                m.desktop_device_tabs_this_device()
+                                            }
+                                            place={browserPlace}
+                                            savedTarget={hostedTarget}
+                                            clearSavedTarget={clearTarget}
+                                            fallback={hostedPage(hostedTarget)}
+                                        />
+                                    ) : (
+                                        hostedPage()
+                                    )
                                 }
                             />
                         )}

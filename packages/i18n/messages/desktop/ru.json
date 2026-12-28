@@ -4853,7 +4853,7 @@
     "desktop_ssh_ask_key": "Ключ",
     "desktop_ssh_ask_fingerprint": "Отпечаток",
     "desktop_ssh_ask_unknown_server": "Этот Mac не знает этот сервер. Имя сообщило устройство, поэтому при сомнениях проверьте отпечаток.",
-    "desktop_ssh_ask_unverified_server": "Сервер не подтвердил свою личность, а имя сообщило устройство. Разрешайте, только если вы сами начали вход.",
+    "desktop_ssh_ask_unverified_server": "Clowdy не может подтвердить, что это за сервер. Имя сообщило устройство, поэтому разрешайте, только если вы сами начали вход.",
     "desktop_ssh_ask_remember": "Запомнить ответ",
     "desktop_ssh_ask_once": "Только сейчас",
     "desktop_ssh_ask_for_chat": "Для этого чата",
@@ -4864,5 +4864,12 @@
     "desktop_ssh_ask_allow": "Разрешить",
     "desktop_ssh_ask_failed": "Не удалось отправить ответ",
     "desktop_ssh_ask_expires": "Без ответа будет запрещено через {seconds} с",
-    "desktop_ssh_ask_waiting": "Ещё запросов: {count}"
+    "desktop_ssh_ask_waiting": "Ещё запросов: {count}",
+    "desktop_device_tabs_local": "Локальная страница",
+    "desktop_device_tabs_closed": "Clowdy не открыт",
+    "desktop_device_tabs_stay": "Страница попросила остаться открытой",
+    "desktop_device_tabs_saved": "Открыть сохранённую страницу в новой вкладке",
+    "desktop_device_tabs_this_device": "это устройство",
+    "desktop_device_tabs_local_description": "У этой страницы нет веб-адреса, её нельзя открыть отсюда",
+    "desktop_device_tabs_stale": "Не удалось обновить список вкладок"
 }

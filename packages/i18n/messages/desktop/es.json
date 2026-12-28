@@ -4707,7 +4707,7 @@
     "desktop_ssh_ask_key": "Clave",
     "desktop_ssh_ask_fingerprint": "Huella",
     "desktop_ssh_ask_unknown_server": "Este Mac no conoce este servidor. El nombre lo dio el dispositivo, así que comprueba la huella si tienes dudas.",
-    "desktop_ssh_ask_unverified_server": "El servidor no demostró su identidad y el nombre lo dio el dispositivo. Permítelo solo si tú iniciaste la sesión.",
+    "desktop_ssh_ask_unverified_server": "Clowdy no puede confirmar qué servidor es. El nombre lo dio el dispositivo, así que permítelo solo si tú iniciaste la sesión.",
     "desktop_ssh_ask_remember": "Recordar esta respuesta",
     "desktop_ssh_ask_once": "Solo esta vez",
     "desktop_ssh_ask_for_chat": "Para este chat",
@@ -4718,5 +4718,12 @@
     "desktop_ssh_ask_allow": "Permitir",
     "desktop_ssh_ask_failed": "No se pudo enviar tu respuesta",
     "desktop_ssh_ask_expires": "Se denegará en {seconds} s si no respondes",
-    "desktop_ssh_ask_waiting": "Más solicitudes en espera: {count}"
+    "desktop_ssh_ask_waiting": "Más solicitudes en espera: {count}",
+    "desktop_device_tabs_local": "Página local",
+    "desktop_device_tabs_closed": "Clowdy no está abierto",
+    "desktop_device_tabs_stay": "Esta página pidió permanecer abierta",
+    "desktop_device_tabs_saved": "Abrir la página guardada en una pestaña nueva",
+    "desktop_device_tabs_this_device": "este dispositivo",
+    "desktop_device_tabs_local_description": "Esta página no tiene dirección web y no se puede abrir desde aquí",
+    "desktop_device_tabs_stale": "No se pudo actualizar la lista de pestañas"
 }
