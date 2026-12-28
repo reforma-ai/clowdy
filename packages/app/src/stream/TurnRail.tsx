@@ -18,6 +18,10 @@ const WAVE = 16;
 /** How far from its end a stream still counts as scrolled to it, in pixels: a fractional scroll position never lands on the exact end. */
 const AT_END = 2;
 
+/** How near the end of a column that scrolls a finger moves it on, and by how much at a frame, in pixels. */
+const EDGE = 16;
+const EDGE_STEP = 3;
+
 export interface TurnRailProps {
     marks: readonly TurnMark[];
     /** The stream the ticks jump in. */
@@ -70,6 +74,7 @@ function tickIdAt(root: HTMLElement, y: number): string | null {
 /**
  * The turns of a stream, as a short column of ticks on its right, centred between the top of the chat and the message box. The plates above the box are part of that span.
  * Hidden below {@link TURN_RAIL_MIN} messages. Past twenty ticks the column scrolls, faded at the edges, with no thumb.
+ * A finger held on it slides over the ticks as a pointer hovers them, and lifting it jumps to the one it is on.
  */
 export function TurnRail({ marks, scroller }: TurnRailProps) {
     const shown = marks.length >= TURN_RAIL_MIN;
@@ -80,6 +85,11 @@ export function TurnRail({ marks, scroller }: TurnRailProps) {
     const hoverRef = useRef<string | null>(null);
     const pointerY = useRef<number | null>(null);
     const slideRef = useRef(false);
+    /** The finger that slides over the ticks. */
+    const finger = useRef<number | null>(null);
+    const edgeFrame = useRef(0);
+    /** The browser may send a click after a finger is lifted; the jump is made by then. */
+    const jumped = useRef(false);
     const [activeId, setActiveId] = useState<string | null>(null);
     const [hoverId, setHoverId] = useState<string | null>(null);
     const markKey = marks.map(mark => mark.id).join('\0');
@@ -153,7 +163,7 @@ export function TurnRail({ marks, scroller }: TurnRailProps) {
         const rail = railRef.current;
         const lane = laneRef.current;
 
-        if (!rail || !lane || activeId == null || rail.matches(':hover')) return;
+        if (!rail || !lane || activeId == null || pointerY.current != null) return;
 
         const tick = rail.querySelector<HTMLElement>(`[data-tick="${CSS.escape(activeId)}"]`);
 
@@ -166,13 +176,19 @@ export function TurnRail({ marks, scroller }: TurnRailProps) {
         else if (tickBox.bottom > laneBox.bottom) lane.scrollTop += tickBox.bottom - laneBox.bottom;
     }, [activeId]);
 
+    useEffect(() => () => cancelAnimationFrame(edgeFrame.current), []);
+
     if (!shown) return null;
 
-    const move = (event: PointerEvent<HTMLDivElement>) => {
-        applyWave(event.currentTarget, event.clientY);
-        pointerY.current = event.clientY;
+    const jump = (id: string) => {
+        const scroll = scroller.current;
 
-        const id = tickIdFrom(event);
+        if (scroll) scrollStreamToTurn(scroll, id);
+    };
+
+    const point = (rail: HTMLElement, y: number, id: string | null) => {
+        applyWave(rail, y);
+        pointerY.current = y;
 
         if (id === hoverRef.current) return;
 
@@ -181,7 +197,71 @@ export function TurnRail({ marks, scroller }: TurnRailProps) {
         setHoverId(id);
     };
 
+    /** A finger strays from so narrow a column, so its height alone tells the tick, up to the first and the last in sight. */
+    const slide = (rail: HTMLElement, y: number) => {
+        const ticks = [...rail.querySelectorAll<HTMLElement>('[data-tick]')];
+        const lane = laneRef.current?.getBoundingClientRect();
+
+        if (!lane || ticks.length === 0) return;
+
+        const top = Math.max(lane.top, ticks[0].getBoundingClientRect().top);
+        const bottom = Math.min(lane.bottom, ticks[ticks.length - 1].getBoundingClientRect().bottom);
+        const inside = Math.min(Math.max(y, top + 1), bottom - 1);
+
+        point(rail, inside, tickIdAt(rail, inside));
+    };
+
+    /** A column longer than its room goes on under a finger held at its end. */
+    const scrollAtEdge = () => {
+        cancelAnimationFrame(edgeFrame.current);
+
+        const lane = laneRef.current;
+        const y = pointerY.current;
+
+        if (!lane || y == null || finger.current == null) return;
+
+        const box = lane.getBoundingClientRect();
+
+        if (y < box.top + EDGE) lane.scrollTop -= EDGE_STEP;
+        else if (y > box.bottom - EDGE) lane.scrollTop += EDGE_STEP;
+
+        edgeFrame.current = requestAnimationFrame(scrollAtEdge);
+    };
+
+    const press = (event: PointerEvent<HTMLDivElement>) => {
+        jumped.current = false;
+
+        if (event.pointerType !== 'touch' || !event.isPrimary) return;
+
+        finger.current = event.pointerId;
+        slide(event.currentTarget, event.clientY);
+        scrollAtEdge();
+    };
+
+    const move = (event: PointerEvent<HTMLDivElement>) => {
+        if (event.pointerType !== 'touch') point(event.currentTarget, event.clientY, tickIdFrom(event));
+        else if (event.pointerId === finger.current) slide(event.currentTarget, event.clientY);
+    };
+
+    const lift = (event: PointerEvent<HTMLDivElement>) => {
+        if (event.pointerId !== finger.current) return;
+
+        const id = hoverRef.current;
+
+        rest(event);
+
+        if (!id) return;
+
+        jumped.current = true;
+        jump(id);
+    };
+
     const rest = (event: PointerEvent<HTMLDivElement>) => {
+        // A second finger over the column does not end the slide of the first.
+        if (event.pointerType === 'touch' && event.pointerId !== finger.current) return;
+
+        finger.current = null;
+        cancelAnimationFrame(edgeFrame.current);
         applyWave(event.currentTarget, null);
         pointerY.current = null;
         hoverRef.current = null;
@@ -194,6 +274,8 @@ export function TurnRail({ marks, scroller }: TurnRailProps) {
         const y = pointerY.current;
 
         if (!frame || y == null) return;
+
+        applyWave(frame, y);
 
         const id = tickIdAt(frame, y);
         const card = cardRef.current;
@@ -214,7 +296,19 @@ export function TurnRail({ marks, scroller }: TurnRailProps) {
     };
 
     return (
-        <div ref={railRef} className={styles.frame} onPointerMove={move} onPointerLeave={rest}>
+        <div
+            ref={railRef}
+            className={styles.frame}
+            onPointerDown={press}
+            onPointerMove={move}
+            onPointerUp={lift}
+            onPointerCancel={rest}
+            onPointerLeave={rest}
+            onContextMenu={event => {
+                // Holding a finger still is part of the slide, not a press for a menu.
+                if (finger.current != null) event.preventDefault();
+            }}
+        >
             <Scrollable
                 role="navigation"
                 aria-label={m.desktop_conversation_messages()}
@@ -238,9 +332,9 @@ export function TurnRail({ marks, scroller }: TurnRailProps) {
                         aria-label={mark.title || 'Message'}
                         tabIndex={-1}
                         onClick={() => {
-                            const scroll = scroller.current;
+                            if (!jumped.current) jump(mark.id);
 
-                            if (scroll) scrollStreamToTurn(scroll, mark.id);
+                            jumped.current = false;
                         }}
                     >
                         <span className={styles.mark} data-mark="" />

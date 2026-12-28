@@ -1369,6 +1369,64 @@ describe('StreamView', () => {
         expect(card?.textContent).not.toContain('Ask 1');
     });
 
+    it('shows the message under a finger that slides over the ticks, and jumps to it when the finger is lifted', async () => {
+        const many = Array.from({ length: 7 }, (_, n) => item(n, { kind: 'user', text: `Ask ${n}` }));
+
+        await act(async () => root.render(<StreamView items={many} />));
+
+        const nav = container.querySelector<HTMLElement>('[aria-label="Messages"]')!;
+        const rail = nav.parentElement!;
+        const scroll = container.querySelector<HTMLElement>('[data-turn="i-4"]')!.parentElement!.parentElement!;
+        const scrolled = vi.spyOn(scroll, 'scrollTo');
+        const rect = (top: number, height: number) => () => new DOMRect(0, top, 16, height);
+        const ticks = [...rail.querySelectorAll<HTMLElement>('[data-tick]')];
+
+        ticks.forEach((tick, n) => void (tick.getBoundingClientRect = rect(100 + n * 8, 8)));
+        for (let lane = ticks[0].parentElement!; lane !== rail; lane = lane.parentElement!)
+            lane.getBoundingClientRect = rect(100, 56);
+
+        // The browser gives every event of a finger to the tick it landed on.
+        const finger = (type: string, clientY: number, pointerId = 1) =>
+            act(
+                async () =>
+                    void ticks[1].dispatchEvent(
+                        new PointerEvent(type, {
+                            bubbles: true,
+                            clientY,
+                            pointerId,
+                            pointerType: 'touch',
+                            isPrimary: pointerId === 1,
+                        })
+                    )
+            );
+        const card = () => document.querySelector('[data-turn-card]')?.textContent;
+
+        await finger('pointerdown', 112);
+        expect(card()).toContain('Ask 1');
+
+        await finger('pointermove', 136);
+        expect(card()).toContain('Ask 4');
+
+        // Past the end of the column it stays on the last one, and another finger changes nothing.
+        await finger('pointermove', 400);
+        await finger('pointermove', 104, 2);
+        await finger('pointerup', 104, 2);
+        expect(card()).toContain('Ask 6');
+        expect(scrolled).not.toHaveBeenCalled();
+
+        await finger('pointermove', 136);
+        await finger('pointerup', 136);
+        await act(async () => ticks[1].click());
+        expect(card()).toBeUndefined();
+        expect(scrolled).toHaveBeenCalledOnce();
+
+        // A finger the browser takes away jumps nowhere.
+        await finger('pointerdown', 112);
+        await finger('pointercancel', 112);
+        expect(card()).toBeUndefined();
+        expect(scrolled).toHaveBeenCalledOnce();
+    });
+
     describe('message actions', () => {
         const thread = (n: number): StreamItem =>
             item(n, { kind: 'user', text: 'Done', from: { kind: 'thread', chatId: 'c-2', title: 'Fix login' } });
