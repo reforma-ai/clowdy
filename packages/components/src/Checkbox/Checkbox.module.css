@@ -121,6 +121,16 @@
     }
 
     /* ============================================
+   COLORS
+   ============================================ */
+
+    .root[data-color='contrast'] {
+        --clowdy-checkbox-bg--selected: var(--color-contrast);
+        --clowdy-checkbox-border--selected: var(--color-contrast);
+        --clowdy-checkbox-icon-color--selected: var(--color-contrast-content);
+    }
+
+    /* ============================================
    SIZES
    ============================================ */
 

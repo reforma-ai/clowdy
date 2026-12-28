@@ -91,6 +91,7 @@ export function CommitFileRow({
                 mergeGroup === undefined ? (
                     <Checkbox
                         size="sm"
+                        color="contrast"
                         isSelected={draft.isTicked(file.path)}
                         isDisabled={draft.writing}
                         aria-label={file.path}
@@ -668,6 +669,7 @@ const NativeCommitBox = observer(function NativeCommitBox({ model, place, refres
                         leading={
                             <Checkbox
                                 size="sm"
+                                color="contrast"
                                 isSelected={draft.allTicked}
                                 isIndeterminate={!draft.allTicked && !draft.noneTicked}
                                 isDisabled={draft.writing}
