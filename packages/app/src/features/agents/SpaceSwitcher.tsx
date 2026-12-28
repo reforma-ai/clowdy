@@ -3,6 +3,7 @@ import { Menu } from '@clowdy/components/List';
 import { Popover, useContextMenu } from '@clowdy/components/Popover';
 import * as m from '@clowdy/i18n/messages';
 import { Plus } from '@clowdy/icons/14';
+import { cn } from '@clowdy/lib';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { ActivityIndicator } from '../../shared/ActivityIndicator';
@@ -19,8 +20,8 @@ import styles from './SpaceSwitcher.module.css';
 
 import type { ProjectId } from '@clowdy/protocol';
 
-/** Space navigation stays in the same order as the selector and swipe gesture. */
-export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
+/** Space navigation stays in the same order as the selector and swipe gesture. On a phone (`touch`) the tabs are larger. */
+export function SpaceSwitcher({ vertical = false, touch = false }: { vertical?: boolean; touch?: boolean }) {
     const root = useRootStore();
     const list = useRef<HTMLDivElement>(null);
     const rail = useRef<HTMLElement>(null);
@@ -34,8 +35,8 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
     const restoreMenuFocus = useRef(false);
     const projects = root.shownProjects;
     const groupStarts = new Set(root.shownProjectGroups.slice(1).map(group => group.projects[0]?.id));
-    // The tabs hold one space and nothing says there can be more: a plus after it opens the place where a space is added.
-    const offersAdding = !vertical && !root.shownOrganizationProjects.some(project => !project.personal);
+    // The tabs hold one space and nothing says there can be more: a plus after it opens the place where a space is added. A phone has no other way there from its list.
+    const offersAdding = !vertical && (touch || !root.shownOrganizationProjects.some(project => !project.personal));
     const menuProject = menuProjectId ? projects.find(candidate => candidate.id === menuProjectId) : undefined;
     const menuShared = menuProject ? root.allSharedSpaces.some(item => keyOf(item) === menuProject.id) : false;
     const archiveProject = archiveProjectId ? root.projectState(archiveProjectId) : undefined;
@@ -68,8 +69,10 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                 if (inner.top < outer.top) viewport.scrollTop -= outer.top - inner.top;
                 else if (inner.bottom > outer.bottom) viewport.scrollTop += inner.bottom - outer.bottom;
             } else {
-                if (inner.left < outer.left) viewport.scrollLeft -= outer.left - inner.left;
-                else if (inner.right > outer.right) viewport.scrollLeft += inner.right - outer.right;
+                // Under a finger the next space shows too, so there is something to press.
+                const peek = touch ? inner.height : 0;
+                if (inner.left - peek < outer.left) viewport.scrollLeft -= outer.left - inner.left + peek;
+                else if (inner.right + peek > outer.right) viewport.scrollLeft += inner.right + peek - outer.right;
             }
         };
         reveal();
@@ -77,7 +80,7 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
         const observer = new ResizeObserver(reveal);
         observer.observe(viewport);
         return () => observer.disconnect();
-    }, [root.selectedProjectId, projects.length, vertical]);
+    }, [root.selectedProjectId, projects.length, vertical, touch]);
 
     const openContextMenuFor = (row: HTMLElement, x: number, y: number) => {
         const projectId = row.dataset.spaceCardRow;
@@ -91,7 +94,7 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
     return (
         <nav
             ref={rail}
-            className={vertical ? styles.rail : styles.tabs}
+            className={vertical ? styles.rail : cn(styles.tabs, touch && styles.touch)}
             aria-label={m.desktop_conversation_switch_space()}
             onPointerMove={event => {
                 if (event.pointerType === 'touch' || overlayOpen || document.querySelector(SWIPE_OVERLAYS)) return;
@@ -133,6 +136,7 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
         >
             <div ref={list} className={styles.items}>
                 {projects.map(project => {
+                    const current = project.id === root.selectedProjectId;
                     const activity =
                         root.activity.status === 'ready'
                             ? root.activity.spaces.find(space => space.projectId === project.id)
@@ -166,7 +170,7 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                                             </>
                                         }
                                         showLabel={railLabels.shown}
-                                        current={project.id === root.selectedProjectId}
+                                        current={current}
                                         tooltip={null}
                                         onPress={() => root.selectProject(project.id)}
                                     />
@@ -176,20 +180,22 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                                     className={styles.item}
                                     data-space-card-row={project.id}
                                     variant="filling"
-                                    size="sm"
+                                    size={touch ? 'md' : 'sm'}
                                     iconOnly
-                                    isPressed={project.id === root.selectedProjectId}
+                                    isPressed={current}
                                     aria-label={label}
-                                    aria-current={project.id === root.selectedProjectId ? 'page' : undefined}
+                                    aria-current={current ? 'page' : undefined}
                                     onPress={() => root.selectProject(project.id)}
                                 >
-                                    <ProjectIcon project={project} />
-                                    <span className={styles.activity}>
-                                        <ActivityIndicator
-                                            working={!!activity?.working}
-                                            unread={!!activity?.unread}
-                                            attention={!!activity?.attention}
-                                        />
+                                    <span className={styles.glyph}>
+                                        <ProjectIcon project={project} />
+                                        <span className={styles.activity}>
+                                            <ActivityIndicator
+                                                working={!!activity?.working}
+                                                unread={!!activity?.unread}
+                                                attention={!!activity?.attention}
+                                            />
+                                        </span>
                                     </span>
                                 </Button>
                             )}
@@ -199,7 +205,7 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                 {offersAdding && (
                     <Button
                         variant="filling"
-                        size="sm"
+                        size={touch ? 'md' : 'sm'}
                         iconOnly
                         aria-label={m.desktop_conversation_manage_spaces()}
                         tooltip={m.desktop_conversation_manage_spaces()}

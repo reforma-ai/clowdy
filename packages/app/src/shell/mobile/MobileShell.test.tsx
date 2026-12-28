@@ -201,16 +201,43 @@ describe('MobileShell', () => {
         });
     });
 
-    it('has the menu and the dots of the spaces in the list, whatever the wide shell has', async () => {
-        const dots = () => container.querySelectorAll('aside [data-sidebar-footer] [data-project-dot]');
+    it('has the spaces over the list and no dots under it, whatever the wide shell has', async () => {
+        const spaces = () => [...container.querySelectorAll('aside button[data-space-card-row]')];
 
-        for (const mode of ['rail', 'tabs'] as const) {
+        for (const mode of ['rail', 'selector', 'tabs'] as const) {
             spaceSwitcher.setMode(mode);
             await resize(false);
-            expect(dots()).toHaveLength(0);
             await resize(true);
-            expect(dots()).toHaveLength(store.projects.length);
-            expect(container.querySelector('aside [aria-haspopup]')).not.toBeNull();
+            expect(spaces()).toHaveLength(store.projects.length);
+            expect(container.querySelector('aside [data-project-dot]')).toBeNull();
+            expect(container.querySelector(`aside [aria-label="${m.desktop_settings_space_one()}"]`)).toBeNull();
+        }
+
+        const current = spaces().filter(space => space.getAttribute('aria-current') === 'page');
+        expect(current.map(space => space.getAttribute('data-space-card-row'))).toEqual([store.selectedProjectId]);
+    });
+
+    it('opens a space with one press, and stays on the list', async () => {
+        await press(m.desktop_settings_copy_chats());
+        const other = store.projects.find(project => project.id !== store.selectedProjectId)!;
+        const space = container.querySelector<HTMLElement>(`aside [data-space-card-row="${other.id}"]`)!;
+
+        await act(async () => space.click());
+        await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 50));
+        });
+        expect(store.selectedProjectId).toBe(other.id);
+        expect(view()).toBe('list');
+        localStorage.clear();
+    });
+
+    it('has search and settings once, under the list', async () => {
+        const footer = container.querySelector('aside [data-sidebar-footer]')!;
+
+        for (const label of [m.desktop_settings_copy_search(), m.desktop_settings_command_open_settings()]) {
+            const buttons = container.querySelectorAll(`aside button[aria-label="${label}"]`);
+            expect(buttons).toHaveLength(1);
+            expect(footer.contains(buttons[0]!)).toBe(true);
         }
     });
 

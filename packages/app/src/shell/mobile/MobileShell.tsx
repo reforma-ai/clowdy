@@ -3,9 +3,10 @@ import * as m from '@clowdy/i18n/messages';
 import { useAppLocale } from '@clowdy/i18n/react';
 import { Message } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
-import { createContext, use, useEffect, useRef, useState } from 'react';
+import { createContext, use, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { SpaceSwitcher } from '../../features/agents/SpaceSwitcher';
 import { ClientTrustNotice } from '../../features/backends/ClientTrustNotice';
 import { newChatDraftKey } from '../../features/chats/composerDrafts';
 import { composerEngine } from '../../features/chats/composerEngine';
@@ -28,12 +29,20 @@ import type { SidebarLayoutProps } from '../../shared';
 /** How long a view takes to slide in or out, in milliseconds. The stylesheet has the same number. */
 const SLIDE = 240;
 
-/** Where the left view takes the screen's column. */
-const ColumnSlotContext = createContext<HTMLElement | null>(null);
+/** Where the left view takes the screen's column, and how it hears that there is one. */
+const ColumnSlotContext = createContext<{ slot: HTMLElement | null; onColumn: (present: boolean) => void }>({
+    slot: null,
+    onColumn: () => {},
+});
 
 /** A screen with a column on the left: the page stays here and its column goes to the left view. */
 function MobileScreenLayout({ sidebar, children }: SidebarLayoutProps) {
-    const slot = use(ColumnSlotContext);
+    const { slot, onColumn } = use(ColumnSlotContext);
+
+    useLayoutEffect(() => {
+        onColumn(true);
+        return () => onColumn(false);
+    }, [onColumn]);
 
     return (
         <>
@@ -70,10 +79,14 @@ export const MobileShell = observer(function MobileShell() {
     const { ui } = root;
     const { available, open, tab } = useSidePanel();
     const [slot, setSlot] = useState<HTMLElement | null>(null);
+    const [hasColumn, setHasColumn] = useState(false);
+    const column = useMemo(() => ({ slot, onColumn: setHasColumn }), [slot]);
     const track = useRef<HTMLDivElement>(null);
     const list = useRef<HTMLElement>(null);
     const shade = useRef<HTMLButtonElement>(null);
     const ready = root.phase === 'ready' && !root.isWebInitialLoading;
+    // A space with nothing to list, or one that is out of reach, has no column. The way to the others is still there.
+    const drawsFallback = ready && !hasColumn;
     const view: MobileView = ready && ui.chatListOpen ? 'list' : ready && open ? 'tools' : 'chat';
 
     useShellServices();
@@ -104,8 +117,9 @@ export const MobileShell = observer(function MobileShell() {
                     aria-label={m.desktop_settings_copy_chats()}
                     inert={view !== 'list'}
                 >
+                    {drawsFallback && <SpaceSwitcher touch />}
                     <div ref={setSlot} className={styles.slot} />
-                    {ready && (
+                    {drawsFallback && (
                         <div className={styles.fallbackActions}>
                             <MobileListActions />
                         </div>
@@ -116,7 +130,7 @@ export const MobileShell = observer(function MobileShell() {
                     {ready && <ClientTrustNotice />}
                     <div className={styles.page} data-has-bar={ready || undefined}>
                         {ready && <ChatBar hasTools={available} onShow={show} />}
-                        <ColumnSlotContext value={slot}>
+                        <ColumnSlotContext value={column}>
                             <ScreenLayoutContext value={MobileScreenLayout}>
                                 <Outlet />
                             </ScreenLayoutContext>

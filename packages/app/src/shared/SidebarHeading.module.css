@@ -19,8 +19,3 @@
     gap: var(--spacing-xs);
     margin-inline-end: calc(var(--reach) * -1);
 }
-
-.heading[data-compact],
-.heading[data-compact] .actions {
-    gap: 0;
-}
