@@ -6,6 +6,16 @@
     --clowdy-card-row-background: transparent;
 }
 
+.people {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+
+    & > section + section {
+        margin-block-start: var(--spacing-xl);
+    }
+}
+
 /* The room of a small avatar, so the names of people, invitations and Spaces start on one line. */
 .mark {
     display: grid;

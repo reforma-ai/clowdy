@@ -86,21 +86,8 @@ export function OrganizationPeople({
     const pendingInvitations = data?.invitations.filter(invitation => invitation.state === 'pending') ?? [];
 
     return (
-        <>
-            <SettingsLayout.Section
-                title={m.web_people()}
-                action={
-                    data && (
-                        <Button
-                            color="contrast"
-                            size="sm"
-                            onPress={() => openInviteDialog({ webAuth, teamId, spaces, onSaved: () => void load() })}
-                        >
-                            {m.web_invite_person()}
-                        </Button>
-                    )
-                }
-            >
+        <div className={styles.people}>
+            <SettingsLayout.Section title={m.web_people()}>
                 {error ? (
                     <SettingsLayout.EmptyCard
                         label={
@@ -216,6 +203,17 @@ export function OrganizationPeople({
                     </SettingsLayout.Card>
                 </SettingsLayout.Section>
             )}
-        </>
+            {data && (
+                <SettingsLayout.ListActions>
+                    <Button
+                        color="contrast"
+                        size="sm"
+                        onPress={() => openInviteDialog({ webAuth, teamId, spaces, onSaved: () => void load() })}
+                    >
+                        {m.web_invite_person()}
+                    </Button>
+                </SettingsLayout.ListActions>
+            )}
+        </div>
     );
 }
