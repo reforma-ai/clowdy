@@ -828,7 +828,7 @@ export class HttpTransport implements Transport {
     /** Updates the bearer token without changing the target URL (e.g. a refreshed browser session token). */
     setToken(token: string): void {
         if (this.#token === token) return;
-        this.#hostedGeneration++;
+        // The account and the device stay the same, so a page that is opening goes on.
         for (const reference of this.#hosted) reference.deref()?.setToken();
         this.#token = token;
         this.#headers = headersFor(token, this.#channel);

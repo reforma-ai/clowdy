@@ -179,6 +179,14 @@ it('ignores a stream after the panel left or the account changed', async () => {
     expect(f.request).toHaveBeenCalledTimes(1);
 });
 
+it('reports a page that finished opening after the connection was replaced', async () => {
+    const f = fixture();
+    f.viewer.command({ action: 'open', url: first.url });
+    Object.assign(f.transport, { hostedBrowserGeneration: 1 });
+    await vi.waitFor(() => expect(f.events.onError).toHaveBeenCalledTimes(1));
+    expect(f.streams).toHaveLength(0);
+});
+
 it('opens a new session after a failure and releases the one that may still run', async () => {
     const f = await opened();
     const old = f.streams[0]!;
