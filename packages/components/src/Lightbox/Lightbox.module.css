@@ -96,6 +96,16 @@
         object-fit: cover;
     }
 
+    .thumbPlaceholder {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        height: 100%;
+        background: var(--color-secondary);
+        color: var(--color-secondary-muted-text);
+    }
+
     /* The image leaves room for the caption, so the viewer still fits the screen. */
     .picture {
         --lightbox-caption: var(--lightbox-title-height);
