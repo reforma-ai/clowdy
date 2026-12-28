@@ -231,6 +231,7 @@ A phone is `COMPACT_SCREEN_QUERY` in `@clowdy/lib/compactScreen`: a screen under
 - A feature does not ask for the screen size. What differs lives in the shell and the layout components: `ScreenLayout`, `SplitView` (one column at a time), `Modal` (a bottom drawer, unless `compact: 'window'`, as the image preview is) and `SettingsLayout` (the list, then the page with Back).
 - The root size is 125% on a phone, so everything in `rem` is larger: text, spacing, controls and icons. Code that lays out by numbers takes them through `remPixels` (`@clowdy/lib/css-units`).
 - The sides of the chat are narrower than on a desktop (`--page-inline-inset`), so its words start under the button of the list.
+- A press on a folder in the chat list opens its page, where New chat is, so its row has no button for one. The chevron after the name folds it.
 - The title of the chat has its pull request or its commits at the end of the line, before the button of the tools, since the list that says it is out of sight. `ChatCheckoutBadge` does this.
 - A toast stands in the bar over the chat, between the buttons at its corners, as low as the bar allows (`base.css`). More words make it longer down, and a swipe up or to the right takes it away. On a desktop toasts are at the bottom right.
 - The web page does not zoom under two fingers (`apps/web/src/index.html` and `base.css`): they slide the views.
