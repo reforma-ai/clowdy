@@ -30,6 +30,7 @@ import {
     FileArrow,
     FilePlus,
     Folder,
+    Gallery,
     GitFolder,
     Globe,
     Link,
@@ -137,6 +138,8 @@ function activityIcon(group: string): ComponentType<SVGProps<SVGSVGElement>> {
             return Autopilot;
         case 'memory':
             return MemoryCard;
+        case 'image':
+            return Gallery;
         default:
             return Cloud;
     }
@@ -653,17 +656,28 @@ function ImageGenerationCard({ call, item }: { call: ToolBody; item: StreamItem 
     const revised =
         typeof call.output === 'string' ? /^Revised prompt:\s*([\s\S]+)$/i.exec(call.output.trim())?.[1] : undefined;
     const prompt = revised?.trim() || firstString(call.input, ['prompt', 'description'])?.trim();
+    const providerName = firstString(call.input, ['providerName'])?.trim();
+    const fallbackFrom = firstString(call.input, ['fallbackFrom'])?.trim();
+    const requestedCount =
+        isRecord(call.input) &&
+        typeof call.input.count === 'number' &&
+        Number.isInteger(call.input.count) &&
+        call.input.count > 1
+            ? call.input.count
+            : 1;
     const images = call.images ?? [];
     const gallery = images.flatMap((image, index) => {
         const src = sources[JSON.stringify([item.runId, item.id, image.id, index])];
-        return src ? [{ src, alt: `Generated image ${index + 1}` }] : [];
+        return src ? [{ src, alt: m.desktop_generated_image({ number: index + 1 }) }] : [];
     });
     const title = running
-        ? m.desktop_conversation_generating_image()
+        ? requestedCount > 1
+            ? m.desktop_conversation_generating_images({ count: requestedCount })
+            : m.desktop_conversation_generating_image()
         : failed
-          ? "Couldn't generate image"
+          ? m.desktop_conversation_image_generation_failed()
           : images.length > 1
-            ? `Generated ${images.length} images`
+            ? m.desktop_conversation_generated_images({ count: images.length })
             : images.length
               ? m.desktop_conversation_generated_image()
               : m.desktop_conversation_no_images_returned();
@@ -701,13 +715,25 @@ function ImageGenerationCard({ call, item }: { call: ToolBody; item: StreamItem 
                     )}
                 </div>
                 <div className={styles.imageCardText}>
-                    {running ? (
-                        <Shimmer as="span" className={styles.imageCardTitle} duration={1}>
-                            {title}
-                        </Shimmer>
-                    ) : (
-                        <Text className={styles.imageCardTitle}>{title}</Text>
-                    )}
+                    <div className={styles.imageCardHeader}>
+                        {running ? (
+                            <Shimmer as="span" className={styles.imageCardTitle} duration={1}>
+                                {title}
+                            </Shimmer>
+                        ) : (
+                            <Text className={styles.imageCardTitle}>{title}</Text>
+                        )}
+                        {providerName && (
+                            <Chip size="xs" tone="neutral" className={styles.imageProvider}>
+                                {providerName}
+                            </Chip>
+                        )}
+                        {fallbackFrom && (
+                            <Text variant="xs" color="secondary" className={styles.imageFallback}>
+                                {m.desktop_conversation_image_fallback_from({ provider: fallbackFrom })}
+                            </Text>
+                        )}
+                    </div>
                     {prompt && (
                         <>
                             <p className={styles.prompt} data-clamped={(prompt.length > 120 && !expanded) || undefined}>

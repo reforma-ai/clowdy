@@ -2,6 +2,7 @@ import { getLocale } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
 
 import { browserNavigationUrl, isVisualAction } from './browserTool';
+import { isImageGenerateCommand } from './clowdyActivity';
 import { COMPACT_TOOL } from './compaction';
 import { isImageView } from './imageViews';
 import { isSubagentTool } from './subagents';
@@ -155,6 +156,36 @@ const isAllowedApproval = (item: StreamItem) =>
     item.body.state === 'decided' &&
     (item.body.decision === 'allow_once' || item.body.decision === 'allow_always');
 
+/**
+ * Drops `clowdy image generate` shell rows that are already represented by an `image_generation` card in the same turn.
+ * A failed shell command stays visible when no failed image card shows the failure.
+ */
+function dropPairedImageCommands(turn: StreamItem[]): StreamItem[] {
+    const imageCards = turn.filter(item => item.body.kind === 'tool' && isImageGenerationTool(item.body.name));
+    if (imageCards.length === 0) return turn;
+
+    const claimed = new Set<string>();
+    const claim = (predicate: (card: StreamItem) => boolean): boolean => {
+        const match = imageCards.find(card => !claimed.has(card.id) && predicate(card));
+        if (!match) return false;
+        claimed.add(match.id);
+        return true;
+    };
+
+    return turn.filter(item => {
+        if (item.body.kind !== 'tool' || !isImageGenerateCommand(item.body.name, item.body.input)) return true;
+        if (item.body.state === 'error') {
+            return !claim(
+                card => card.body.kind === 'tool' && (card.body.state === 'error' || Boolean(card.body.imageError))
+            );
+        }
+        return !(
+            claim(card => card.body.kind === 'tool' && card.body.state !== 'error' && !card.body.imageError) ||
+            claim(() => true)
+        );
+    });
+}
+
 /** The turns of a stream, each starting at a message of the person's (the first may start earlier). A request that was allowed is left out. */
 function splitTurns(items: readonly StreamItem[]): StreamItem[][] {
     const turns: StreamItem[][] = [];
@@ -166,7 +197,7 @@ function splitTurns(items: readonly StreamItem[]): StreamItem[][] {
         else turns.at(-1)!.push(item);
     }
 
-    return turns;
+    return turns.map(dropPairedImageCommands);
 }
 
 /** The blocks of each turn the person has written past, by the turn's first item, with the items they were made of. */

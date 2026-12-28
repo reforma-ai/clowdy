@@ -239,4 +239,83 @@ describe('image generation', () => {
         act(() => root.unmount());
         store.dispose();
     });
+
+    it('shows provider name, fallback note, and running variant count, while keeping native cards without a provider clean', async () => {
+        const store = new RootStore(new FixtureTransport());
+        const container = document.createElement('div');
+        const root = createRoot(container);
+
+        await act(async () =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <ToolCard
+                        call={{
+                            kind: 'tool',
+                            toolCallId: 'running-4',
+                            name: 'image_generation',
+                            input: { prompt: 'Badges', count: 4, provider: 'codex', providerName: 'Codex' },
+                            state: 'running',
+                        }}
+                        item={item}
+                    />
+                </RootStoreProvider>
+            )
+        );
+        expect(container.textContent).toContain('Generating 4 images');
+        expect(container.textContent).toContain('Codex');
+        expect(container.textContent).not.toContain('Fallback from');
+
+        await act(async () =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <ToolCard
+                        call={{
+                            kind: 'tool',
+                            toolCallId: 'fallback-1',
+                            name: 'image_generation',
+                            input: {
+                                prompt: 'Diagram',
+                                count: 1,
+                                provider: 'cursor',
+                                providerName: 'Cursor',
+                                fallbackFrom: 'Codex',
+                            },
+                            state: 'done',
+                            images: [{ id: 'fixture-gen-1', mimeType: 'image/png' }],
+                        }}
+                        item={item}
+                    />
+                </RootStoreProvider>
+            )
+        );
+        expect(container.textContent).toContain('Generated image');
+        expect(container.textContent).toContain('Cursor');
+        expect(container.textContent).toContain('Fallback from Codex');
+
+        await act(async () =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <ToolCard
+                        call={{
+                            kind: 'tool',
+                            toolCallId: 'native-codex',
+                            name: 'image_generation',
+                            input: { prompt: 'Swallow' },
+                            state: 'done',
+                            images: [
+                                { id: 'a', mimeType: 'image/png' },
+                                { id: 'b', mimeType: 'image/png' },
+                            ],
+                        }}
+                        item={item}
+                    />
+                </RootStoreProvider>
+            )
+        );
+        expect(container.textContent).toContain('Generated 2 images');
+        expect(container.textContent).not.toContain('Fallback from');
+
+        act(() => root.unmount());
+        store.dispose();
+    });
 });
