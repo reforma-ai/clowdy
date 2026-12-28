@@ -57,7 +57,7 @@ export function OptionPreview({ option, onOpen }: { option: PreviewedOption; onO
                 <Button
                     type="button"
                     size="xs"
-                    color="primary"
+                    color="contrast"
                     rounded
                     className={styles.open}
                     aria-label={m.desktop_conversation_option_preview_run({ label })}
