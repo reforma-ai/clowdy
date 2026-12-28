@@ -115,6 +115,8 @@ const MEMBER_COMMAND = { access: 'member' } as const;
 /** Admitted since contract revision 2: the worker of an older device does not know them. */
 const OWNER_COMMAND_2 = { access: 'owner', since: 2 } as const;
 const MEMBER_COMMAND_2 = { access: 'member', since: 2 } as const;
+/** Admitted since contract revision 3. */
+const OWNER_COMMAND_3 = { access: 'owner', since: 3 } as const;
 const localOnlyCommand = (reason: string) => ({ access: 'local-only', reason }) as const;
 
 const RETIRED_TASKS_REASON = 'Tasks are managed by the collaboration backend';
@@ -200,6 +202,7 @@ export const BACKEND_WORKSPACE_COMMAND_POLICY = {
     'agents.setPermission': OWNER_COMMAND,
     'agents.setCommitMessageProvider': OWNER_COMMAND,
     'agents.setChatTitleProvider': OWNER_COMMAND,
+    'agents.setImageGeneration': OWNER_COMMAND_3,
 
     // Settings
     'settings.setDelegation': OWNER_COMMAND_2,

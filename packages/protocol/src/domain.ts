@@ -1158,6 +1158,23 @@ export interface ChatOutput {
 }
 
 /**
+ * An image an agent of a chat generated, with its own image tool or through `image_generate`. The bytes stay with the stream item that made it (`ROUTES.toolImage`). It is listed beside the
+ * chat's other outputs (`GET .../outputs` answers `{ outputs, images }`; a daemon that does not know images leaves `images` out) and is removed by its `id` in the same way.
+ */
+export interface ChatImageOutput extends Omit<ChatOutput, 'output'> {
+    image: {
+        runId: RunId;
+        itemId: string;
+        imageId: string;
+        mimeType: ToolImageMime;
+        /** What was asked for, shortened to one line of at most `MAX_TASK_OUTPUT_TITLE` characters. */
+        title: string;
+    };
+    /** The copy in a folder of the space, when the agent saved one. */
+    file?: { folderId: FolderId; path: string };
+}
+
+/**
  * The name of the label that says a task is not finished and waits for a decision or input only the person can give. Every project has it: the daemon makes it
  * with the project (a migration gave it to the projects that were there) and the person can recolor it but not rename or delete it, so code finds it by this
  * name and never by its color or its id. Names are unique in a project ignoring case, so `isBlockedLabel` is the one test.

@@ -128,6 +128,7 @@ const chatWorkspaceChoice = z.union([
     z.object({ mode: z.literal('main'), branch: z.string().max(1000) }).strict(),
 ]);
 const effort = z.string().min(1).max(64);
+const imageProvider = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/);
 /** A task output: a file or folder inside a Space folder, or an HTTP(S) URL (such as a PR or external link). */
 const taskFileReference = z
     .object({
@@ -243,6 +244,7 @@ export const DELEGATION_TOOL_CATEGORIES = [
         label: 'Board and locks',
         tools: ['board_post', 'board_list', 'lock_acquire', 'lock_release'],
     },
+    { id: 'images', label: 'Images', tools: ['image_generate'] },
     { id: 'browser', label: 'Browser and computer', tools: ['browser', 'computer_js', 'computer_cleanup'] },
     // `git_post_commit` stays out: the git hook calls it after a commit and the auto-sync setting switches it, not a role.
     { id: 'git', label: 'Worktree and Git', tools: ['worktree_name', 'worktree_move', 'git_pr_attribution'] },
@@ -1289,6 +1291,17 @@ export const commandSchema = z.discriminatedUnion('type', [
             .string()
             .regex(/^[a-z0-9][a-z0-9-]{0,31}$/)
             .nullable(),
+    }),
+
+    /** Chooses who generates images for agents that cannot (Settings > Chat). A fallback that is the provider itself is refused. */
+    z.object({
+        ...base,
+        type: z.literal('agents.setImageGeneration'),
+        choice: z.discriminatedUnion('mode', [
+            z.object({ mode: z.literal('automatic'), fallback: imageProvider.nullable() }),
+            z.object({ mode: z.literal('provider'), provider: imageProvider, fallback: imageProvider.nullable() }),
+            z.object({ mode: z.literal('off') }),
+        ]),
     }),
 
     /** Chooses what every agent runs on that has no choice of its own (Settings > Chat). */

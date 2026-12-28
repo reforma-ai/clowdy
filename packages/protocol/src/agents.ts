@@ -91,6 +91,11 @@ export interface AgentInfo {
      * on this machine or may not, and the app says so where it says what is sent.
      */
     chatTitles?: { selected: boolean; ownModel?: true };
+    /**
+     * Present when the agent's provider can generate an image for the agents of other providers. `edits` is whether it also takes images to change or follow. `choice` is the device's one choice
+     * (`agents.setImageGeneration`), the same on every such agent.
+     */
+    imageGeneration?: { edits?: true; choice: ImageGenerationChoice };
     /** What each run of this agent for text (a commit message, a pull request description, a chat title) costs the person, in a phrase, when the agent bills it: shown where they choose the agent. */
     textNote?: string;
     textNoteMessage?: MessageDescriptor;
@@ -328,6 +333,17 @@ export interface AgentSetting {
 export const COMMIT_MESSAGE_SETTING_ID = 'commitMessage';
 
 export type CommitMessageProvider = string;
+
+/**
+ * Who generates an image for an agent that cannot do it itself. `automatic` is the first provider that is ready and signed in, in the daemon's order. `fallback` is asked when the first one
+ * could not (signed out, out of limits, failed or timed out), and not when it refused the content.
+ */
+export type ImageGenerationChoice =
+    | { mode: 'automatic'; fallback: string | null }
+    | { mode: 'provider'; provider: string; fallback: string | null }
+    | { mode: 'off' };
+
+export const DEFAULT_IMAGE_GENERATION: ImageGenerationChoice = { mode: 'automatic', fallback: null };
 
 /** The selected provider, regardless of whether it is ready to generate a message. */
 export function commitMessageAgent(agents: readonly AgentInfo[]): AgentInfo | undefined {
