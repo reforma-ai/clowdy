@@ -263,7 +263,7 @@ describe('image generation', () => {
         );
         expect(container.textContent).toContain('Generating 4 images');
         expect(container.textContent).toContain('Codex');
-        expect(container.textContent).not.toContain('Fallback from');
+        expect(container.textContent).not.toContain('Instead of');
 
         await act(async () =>
             root.render(
@@ -290,7 +290,7 @@ describe('image generation', () => {
         );
         expect(container.textContent).toContain('Generated image');
         expect(container.textContent).toContain('Cursor');
-        expect(container.textContent).toContain('Fallback from Codex');
+        expect(container.textContent).toContain('Instead of Codex');
 
         await act(async () =>
             root.render(
@@ -313,7 +313,7 @@ describe('image generation', () => {
             )
         );
         expect(container.textContent).toContain('Generated 2 images');
-        expect(container.textContent).not.toContain('Fallback from');
+        expect(container.textContent).not.toContain('Instead of');
 
         act(() => root.unmount());
         store.dispose();

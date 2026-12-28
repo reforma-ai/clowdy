@@ -4750,7 +4750,7 @@
     "desktop_settings_image_provider_description": "Запросы от агентов без инструмента для изображений идут этому провайдеру и расходуют его лимиты. Агенты со своим инструментом используют свой.",
     "desktop_settings_image_automatic": "Автоматически",
     "desktop_settings_image_off": "Выкл",
-    "desktop_settings_image_fallback": "Резервный провайдер",
+    "desktop_settings_image_fallback": "Резерв для изображений",
     "desktop_settings_image_fallback_description": "Используется, если выбранный провайдер недоступен, исчерпал лимит или вернул ошибку",
     "desktop_settings_image_provider_unavailable": "{problem}, поэтому агенты без своего инструмента не смогут создавать изображения",
     "desktop_settings_image_provider_uses_fallback": "{problem}, поэтому вместо него используется {fallback}",
@@ -4778,7 +4778,7 @@
         }
     ],
     "desktop_conversation_image_generation_failed": "Не удалось создать изображение",
-    "desktop_conversation_image_fallback_from": "Резерв вместо {provider}",
+    "desktop_conversation_image_fallback_from": "Вместо {provider}",
     "desktop_tool_group_image_generate": [
         {
             "declarations": ["input count", "local category = count: plural"],

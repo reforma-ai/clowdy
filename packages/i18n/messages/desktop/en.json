@@ -4605,7 +4605,7 @@
     "desktop_settings_image_provider_description": "Prompts from agents without an image tool go to this provider and use its limits. Agents with an image tool of their own use theirs.",
     "desktop_settings_image_automatic": "Automatic",
     "desktop_settings_image_off": "Off",
-    "desktop_settings_image_fallback": "Fallback",
+    "desktop_settings_image_fallback": "Image fallback",
     "desktop_settings_image_fallback_description": "Used when the chosen provider is unavailable, out of limits or fails",
     "desktop_settings_image_provider_unavailable": "{problem}, so agents without an image tool cannot generate images",
     "desktop_settings_image_provider_uses_fallback": "{problem}, so {fallback} is used instead",
@@ -4631,7 +4631,7 @@
         }
     ],
     "desktop_conversation_image_generation_failed": "Couldn't generate image",
-    "desktop_conversation_image_fallback_from": "Fallback from {provider}",
+    "desktop_conversation_image_fallback_from": "Instead of {provider}",
     "desktop_tool_group_image_generate": [
         {
             "declarations": ["input count", "local category = count: plural"],
