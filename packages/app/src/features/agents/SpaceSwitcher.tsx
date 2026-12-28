@@ -3,7 +3,7 @@ import { Menu } from '@clowdy/components/List';
 import { Popover, useContextMenu } from '@clowdy/components/Popover';
 import * as m from '@clowdy/i18n/messages';
 import { Plus } from '@clowdy/icons/14';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { ActivityIndicator } from '../../shared/ActivityIndicator';
 import { SWIPE_OVERLAYS } from '../../shared/overlays';
@@ -32,14 +32,12 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
     const [archiveProjectId, setArchiveProjectId] = useState<ProjectId | null>(null);
     const archiveTriggerRef = useRef<Element | null>(null);
     const restoreMenuFocus = useRef(false);
-    const projects = [
-        ...root.shownProjects.filter(project => project.personal),
-        ...root.shownProjects.filter(project => !project.personal),
-    ];
+    const projects = root.shownProjects;
+    const groupStarts = new Set(root.shownProjectGroups.slice(1).map(group => group.projects[0]?.id));
     // The tabs hold one space and nothing says there can be more: a plus after it opens the place where a space is added.
-    const offersAdding = !vertical && !projects.some(project => !project.personal);
+    const offersAdding = !vertical && !root.shownOrganizationProjects.some(project => !project.personal);
     const menuProject = menuProjectId ? projects.find(candidate => candidate.id === menuProjectId) : undefined;
-    const menuShared = menuProject ? root.sharedSpaces.some(item => keyOf(item) === menuProject.id) : false;
+    const menuShared = menuProject ? root.allSharedSpaces.some(item => keyOf(item) === menuProject.id) : false;
     const archiveProject = archiveProjectId ? root.projectState(archiveProjectId) : undefined;
     const archiveError =
         archiveProject?.status === 'failed' ? archiveProject.error || "Couldn't load archived chats" : undefined;
@@ -147,55 +145,55 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                     ]
                         .filter(Boolean)
                         .join(', ');
-                    if (vertical) {
-                        return (
-                            <div key={project.id} className={styles.railRow} data-space-card-row={project.id}>
-                                <RailItem
-                                    key={project.id}
-                                    label={project.name}
-                                    ariaLabel={label}
-                                    glyph={
-                                        <>
-                                            <ProjectIcon project={project} />
-                                            <span className={styles.activity}>
-                                                <ActivityIndicator
-                                                    working={!!activity?.working}
-                                                    unread={!!activity?.unread}
-                                                    attention={!!activity?.attention}
-                                                />
-                                            </span>
-                                        </>
-                                    }
-                                    showLabel={railLabels.shown}
-                                    current={project.id === root.selectedProjectId}
-                                    tooltip={null}
-                                    onPress={() => root.selectProject(project.id)}
-                                />
-                            </div>
-                        );
-                    }
                     return (
-                        <Button
-                            key={project.id}
-                            className={styles.item}
-                            data-space-card-row={project.id}
-                            variant="filling"
-                            size="sm"
-                            iconOnly
-                            isPressed={project.id === root.selectedProjectId}
-                            aria-label={label}
-                            aria-current={project.id === root.selectedProjectId ? 'page' : undefined}
-                            onPress={() => root.selectProject(project.id)}
-                        >
-                            <ProjectIcon project={project} />
-                            <span className={styles.activity}>
-                                <ActivityIndicator
-                                    working={!!activity?.working}
-                                    unread={!!activity?.unread}
-                                    attention={!!activity?.attention}
-                                />
-                            </span>
-                        </Button>
+                        <Fragment key={project.id}>
+                            {groupStarts.has(project.id) && <span aria-hidden className={styles.groupDivider} />}
+                            {vertical ? (
+                                <div className={styles.railRow} data-space-card-row={project.id}>
+                                    <RailItem
+                                        label={project.name}
+                                        ariaLabel={label}
+                                        glyph={
+                                            <>
+                                                <ProjectIcon project={project} />
+                                                <span className={styles.activity}>
+                                                    <ActivityIndicator
+                                                        working={!!activity?.working}
+                                                        unread={!!activity?.unread}
+                                                        attention={!!activity?.attention}
+                                                    />
+                                                </span>
+                                            </>
+                                        }
+                                        showLabel={railLabels.shown}
+                                        current={project.id === root.selectedProjectId}
+                                        tooltip={null}
+                                        onPress={() => root.selectProject(project.id)}
+                                    />
+                                </div>
+                            ) : (
+                                <Button
+                                    className={styles.item}
+                                    data-space-card-row={project.id}
+                                    variant="filling"
+                                    size="sm"
+                                    iconOnly
+                                    isPressed={project.id === root.selectedProjectId}
+                                    aria-label={label}
+                                    aria-current={project.id === root.selectedProjectId ? 'page' : undefined}
+                                    onPress={() => root.selectProject(project.id)}
+                                >
+                                    <ProjectIcon project={project} />
+                                    <span className={styles.activity}>
+                                        <ActivityIndicator
+                                            working={!!activity?.working}
+                                            unread={!!activity?.unread}
+                                            attention={!!activity?.attention}
+                                        />
+                                    </span>
+                                </Button>
+                            )}
+                        </Fragment>
                     );
                 })}
                 {offersAdding && (
@@ -232,7 +230,7 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                     return project ? (
                         <ProjectCard
                             project={project}
-                            slot={slotOfProject(root.shownProjects, project)}
+                            slot={slotOfProject(projects, project)}
                             row={cardRow}
                             anchor={rail.current}
                             placement={vertical ? 'right' : 'bottom'}

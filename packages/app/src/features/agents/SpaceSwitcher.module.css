@@ -60,6 +60,24 @@
     --clowdy-button-transform-pressed: none;
 }
 
+.groupDivider {
+    flex: none;
+    align-self: center;
+    background: var(--color-secondary-muted-border);
+}
+
+.tabs .groupDivider {
+    width: 1px;
+    height: var(--spacing-18);
+    margin-inline: var(--spacing-4);
+}
+
+.rail .groupDivider {
+    width: var(--spacing-24);
+    height: 1px;
+    margin-block: calc(var(--spacing-xs) - var(--spacing-lg));
+}
+
 .activity {
     position: absolute;
     display: flex;

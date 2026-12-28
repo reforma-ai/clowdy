@@ -425,7 +425,7 @@ describe('cloudOnly workspace UI', () => {
         expect(ensureCalls).toBeGreaterThanOrEqual(2);
     });
 
-    it('renders OrganizationSwitcher for 2+ orgs, scopes Spaces, and renders NoProject + InvitationCard for empty orgs', async () => {
+    it('keeps the Space switcher and invitations available in an empty organization', async () => {
         act(() => reactRoot.unmount());
         container.remove();
         root.dispose();
@@ -447,12 +447,16 @@ describe('cloudOnly workspace UI', () => {
             '/v1/organizations': [
                 { id: 'org_per', shortId: 'per001', name: 'Personal', role: 'admin', personal: true },
                 { id: 'org_empty', shortId: 'emp001', name: 'Reforma', role: 'admin' },
+                { id: 'org_studio', shortId: 'stu001', name: 'Studio', role: 'member' },
             ],
             '/v1/teams': [
                 { id: 'org_per', name: 'Personal', role: 'owner', createdAt: 1 },
                 { id: 'org_empty', name: 'Reforma', role: 'admin', createdAt: 2 },
             ],
-            '/v1/spaces': [{ id: 'spc_per', name: 'Personal', teamId: 'org_per', personal: true, createdAt: 1 }],
+            '/v1/spaces': [
+                { id: 'spc_per', name: 'Personal', teamId: 'org_per', personal: true, createdAt: 1 },
+                { id: 'spc_site', name: 'Website', teamId: 'org_studio', createdAt: 2 },
+            ],
             '/v1/invitations/mine': [
                 {
                     id: 'inv_pending',
@@ -515,6 +519,10 @@ describe('cloudOnly workspace UI', () => {
         expect(root.navigationProjects).toEqual([]);
         expect(container.textContent).toContain('No Spaces in Reforma');
         expect(container.textContent).toContain("You're invited to Gamma Lab");
+        expect(
+            [...container.querySelectorAll('button[data-space-card-row]')].map(tab => tab.getAttribute('aria-label'))
+        ).toEqual(['Personal', 'Website']);
+        expect(container.querySelector('button[aria-label="Manage spaces"]')).not.toBeNull();
 
         // Local Desktop projects (Personal + unlinked local) must NOT leak when switching to a team Organization.
         const desktopRoot = new RootStore(new FixtureTransport(), {
@@ -1265,7 +1273,7 @@ describe('cloudOnly workspace UI', () => {
         });
     });
 
-    it('switches cloud spaces via horizontal sidebar swipe and renders ProjectDots in cloudOnly mode', async () => {
+    it('swipes between organizations and pages through the same Spaces in cloudOnly mode', async () => {
         act(() => reactRoot.unmount());
         container.remove();
         root.dispose();
@@ -1294,10 +1302,17 @@ describe('cloudOnly workspace UI', () => {
                     workspace: { access: 'owner' },
                 },
             ],
-            '/v1/teams': [{ id: 'team_1', name: 'Core', role: 'owner', createdAt: 1 }],
+            '/v1/organizations': [
+                { id: 'team_1', shortId: 'own001', name: 'Personal', role: 'admin', personal: true },
+                { id: 'team_2', shortId: 'cor001', name: 'Core', role: 'member' },
+            ],
+            '/v1/teams': [
+                { id: 'team_1', name: 'Personal', role: 'owner', createdAt: 1 },
+                { id: 'team_2', name: 'Core', role: 'member', createdAt: 2 },
+            ],
             '/v1/spaces': [
                 { id: 'spc_personal', name: 'Personal', teamId: 'team_1', personal: true, createdAt: 1 },
-                { id: 'spc_1', name: 'Cloud App', teamId: 'team_1', createdAt: 2 },
+                { id: 'spc_1', name: 'Cloud App', teamId: 'team_2', createdAt: 2 },
             ],
             '/v1/spaces/spc_personal/tasks': { revision: 1, statuses: [], tasks: [], labels: [], links: [] },
             '/v1/spaces/spc_personal/folders': [],
@@ -1331,7 +1346,7 @@ describe('cloudOnly workspace UI', () => {
         await root.load();
         await root.refreshSharedSpaces(true);
 
-        const [personal, shared] = root.navigationProjects;
+        const [personal, shared] = root.shownProjects;
         expect(personal.personal).toBe(true);
         expect(root.selectedProjectId).toBe(personal.id);
 
@@ -1353,6 +1368,8 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 450));
         });
         expect(root.selectedProjectId).toBe(shared.id);
+        expect(root.activeOrganizationId).toBe('team_2');
+        expect(root.history.canGoBack).toBe(true);
 
         // Wait out WHEEL_TAIL (400ms), then swipe back to Personal.
         await act(async () => {
@@ -1361,6 +1378,7 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 450));
         });
         expect(root.selectedProjectId).toBe(personal.id);
+        expect(root.activeOrganizationId).toBe('team_1');
 
         // Switching to `selector` mode renders ProjectDots for all cloud spaces (remount without desktop MobX babel plugin).
         const previousMode = spaceSwitcher.mode;
@@ -1373,7 +1391,9 @@ describe('cloudOnly workspace UI', () => {
                     </RootStoreProvider>
                 );
             });
-            expect(container.querySelectorAll('button[data-project-dot]')).toHaveLength(2);
+            expect(
+                [...container.querySelectorAll('button[data-project-dot]')].map(dot => dot.getAttribute('aria-label'))
+            ).toEqual(['Personal', 'Cloud App']);
         } finally {
             await act(async () => spaceSwitcher.setMode(previousMode));
         }

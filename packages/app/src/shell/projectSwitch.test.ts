@@ -25,8 +25,9 @@ describe('projectAtSlot', () => {
 });
 
 describe('slotOfProject', () => {
-    it('is the inverse of projectAtSlot', () => {
-        const projects = [personal, ...own(3)];
+    it('uses a different shortcut for each Space, including a second Personal Space', () => {
+        const otherPersonal = project('prj_other_personal', true);
+        const projects = [personal, ...own(3), otherPersonal];
 
         for (const item of projects) expect(projectAtSlot(projects, slotOfProject(projects, item)!)).toBe(item);
     });
