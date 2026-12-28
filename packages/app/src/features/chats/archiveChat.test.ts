@@ -1,9 +1,9 @@
 import { toast } from '@clowdy/components/Toast';
+import { Archive } from '@clowdy/icons/14';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createFixtureData, FIXTURE_PROJECT_ID, withFixtureWorkspace } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
-import { hotkeys } from '../../hotkeys';
 import { undoStack } from '../../hotkeys/undo';
 import { RootStore } from '../../stores';
 import { currentPlace } from '../sidePanel/currentPlace';
@@ -40,33 +40,18 @@ beforeEach(async () => {
 afterEach(() => store.dispose());
 
 describe('archiveChat', () => {
-    it.each([
-        ['mac', 'Press ⌘Z to undo'],
-        ['win', 'Press Ctrl+Z to undo'],
-    ])('shows the undo shortcut for %s', async (family, hint) => {
-        const original = Object.getOwnPropertyDescriptor(hotkeys, 'family')!;
-        Object.defineProperty(hotkeys, 'family', { ...original, value: family });
-        try {
-            await archiveChat(store, ui(), project().chats.get('c-4')!, false);
-            expect(vi.mocked(toast.show).mock.lastCall?.[0]).toMatchObject({ title: 'Archived chat', message: hint });
-            expect(vi.mocked(toast.show).mock.lastCall?.[0].action).toBeUndefined();
-        } finally {
-            Object.defineProperty(hotkeys, 'family', original);
-        }
-    });
-
-    it('has an Undo button where the keyboard is drawn on the screen', async () => {
-        vi.stubGlobal('window', { matchMedia: () => ({ matches: true }) });
-        try {
-            await archiveChat(store, ui(), project().chats.get('c-4')!, false);
-            await archived('c-4', true);
-            const shown = vi.mocked(toast.show).mock.lastCall?.[0];
-            expect(shown).toMatchObject({ message: 'Archived chat' });
-            shown!.action!.onPress();
-            await archived('c-4', false);
-        } finally {
-            vi.unstubAllGlobals();
-        }
+    it('restores the archived chat when Undo next to the title is pressed', async () => {
+        await archiveChat(store, ui(), project().chats.get('c-4')!, false);
+        await archived('c-4', true);
+        const shown = vi.mocked(toast.show).mock.lastCall?.[0];
+        expect(shown).toMatchObject({
+            title: 'Archived chat',
+            icon: Archive,
+            action: { label: 'Undo', placement: 'title' },
+        });
+        expect(shown?.message).toBeUndefined();
+        shown!.action!.onPress();
+        await archived('c-4', false);
     });
 
     it('restores the chat and only the threads archived with it', async () => {
@@ -116,10 +101,8 @@ describe('archiveChat', () => {
         expect(toast.show).toHaveBeenCalledWith(
             expect.objectContaining({
                 title: 'Archived chat',
-                message: `Press ${hotkeys.family === 'mac' ? '⌘Z' : 'Ctrl+Z'} to undo`,
             })
         );
-        expect(vi.mocked(toast.show).mock.lastCall?.[0].action).toBeUndefined();
         expect(await undoStack.undoLatest(FIXTURE_PROJECT_ID)).toBe(true);
         expect(toast.success).toHaveBeenCalledWith({ message: 'Undone: Archived chat' });
     });
