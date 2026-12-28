@@ -25,7 +25,8 @@ const REMOVED = ['run_spawn', 'run_inspect', 'run_wait', 'run_cancel', 'report_r
  */
 const TOOL_NAME = /\b(?:(?:task|run|ask|report|thread|chat|workflow)_[a-z]+|git_[a-z_]+)\b/g;
 /** A Clowdy shell command as a skill writes it, with the rest of its line or code span, where its options are. */
-const COMMAND = /\bclowdy (task|thread|chat|workflow|git|board|computer|lock|worktree|memory) ([a-z][a-z-]*)([^`\n]*)/g;
+const COMMAND =
+    /\bclowdy (task|thread|chat|workflow|git|board|computer|lock|worktree|memory|image) ([a-z][a-z-]*)([^`\n]*)/g;
 /** Lock calls are used by the local with-lock wrapper and the post-commit sync by the git hook, not taught as agent commands. */
 const INTERNAL_COMMANDS = new Set(['lock acquire', 'lock release', 'git post-commit']);
 
@@ -74,7 +75,18 @@ async function daemonTools() {
         const broker = new BrowserBroker();
         // Branch naming is conditional on the chat's current worktree, but its command is part of the vocabulary.
         const tools = [
-            ...toolsFor({ ...toolDeps(h.daemon.services), browser: broker }, orchestrator, runs.modeOf(orchestrator)),
+            ...toolsFor(
+                {
+                    ...toolDeps(h.daemon.services),
+                    browser: broker,
+                    images: {
+                        generation: { enabled: true, generate: () => Promise.reject(new Error('not run')) },
+                        attachments: h.daemon.services.attachments,
+                    },
+                },
+                orchestrator,
+                runs.modeOf(orchestrator)
+            ),
             worktreeNameTool(toolDeps(h.daemon.services), orchestrator, chat.id),
         ];
 
@@ -98,6 +110,7 @@ async function daemonTools() {
                 'lock',
                 'worktree',
                 'memory',
+                'image',
             ]).toContain(group);
             if (INTERNAL_COMMANDS.has(`${group} ${command}`)) continue;
             commands.set(`${group} ${command}`, {
@@ -207,6 +220,7 @@ describe('the system skills and the tools the daemon gives agents', () => {
                 ...listed('computer'),
                 ...listed('worktree'),
                 ...listed('memory'),
+                ...listed('image'),
             ].sort()
         ).toEqual([...commands.keys()].sort());
         expect(source).toContain("const LOCAL_COMMANDS = new Set(['with-lock'])");
