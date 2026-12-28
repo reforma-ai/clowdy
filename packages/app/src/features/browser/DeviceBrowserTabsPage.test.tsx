@@ -391,3 +391,44 @@ it.each(['Retry', 'Reload'])('reattaches a dead viewing session on %s', async ac
     expect(f.streams[1]!.sessionId).not.toBe(old);
     expect(f.post.mock.calls.at(-1)![1]).toMatchObject({ action: 'attach', tabId: 'one' });
 });
+
+const picture = (sessionId: string, url: string) => ({
+    type: 'frame' as const,
+    sequence: 1,
+    sessionId,
+    url,
+    revision: 1,
+    controls: { canGoBack: false, canGoForward: false, viewport: null },
+    crop: { width: 800, height: 600 },
+    data: new Uint8Array([0xff, 0xd8, 0xff]),
+});
+it('reloads the page itself while it is on show', async () => {
+    const f = await mount();
+    const stream = f.streams[0]!;
+    await act(async () => stream.handlers.onFrame(picture(stream.sessionId, first.url!) as never));
+    const reload = [...container.querySelectorAll('button')].find(button =>
+        button.getAttribute('aria-label')?.startsWith('Reload')
+    )!;
+    await act(async () => reload.click());
+    expect(stream.control.mock.calls.map(([action]) => action)).toContainEqual(
+        expect.objectContaining({ action: 'reload' })
+    );
+    expect(f.streams).toHaveLength(1);
+});
+it('goes to an address entered after the viewing ended, in the same tab and only there', async () => {
+    const f = await mount();
+    await act(async () => f.streams[0]!.handlers.onError(new TransportError('Viewing session ended', 503)));
+    await enter('https://next.test/');
+    expect(f.post.mock.calls.at(-1)![1]).toMatchObject({ action: 'attach', tabId: 'one' });
+    expect(f.streams).toHaveLength(2);
+    const stream = f.streams[1]!;
+    expect(stream.sessionId).not.toBe(f.streams[0]!.sessionId);
+    await act(async () => stream.handlers.onFrame(picture(stream.sessionId, first.url!) as never));
+    expect(stream.control.mock.calls.map(([action]) => action)).toContainEqual(
+        expect.objectContaining({ action: 'open', url: 'https://next.test/' })
+    );
+    await select(1);
+    const other = f.streams[2]!;
+    await act(async () => other.handlers.onFrame(picture(other.sessionId, second.url!) as never));
+    expect(other.control.mock.calls.filter(([action]) => action.action === 'open')).toEqual([]);
+});

@@ -43,9 +43,14 @@ type PageProps = {
     target?: HostedBrowserTarget;
     onTargetClosed?: () => void;
     tabStrip?: ReactNode;
+    /** Shown between the toolbar and the page. */
+    notice?: ReactNode;
     deviceAttachment?: boolean;
     openTab?: (url: string) => void;
-    reattach?: () => void;
+    /** Views the page again in a new session, and then goes to the address if there is one. */
+    reattach?: (url?: string) => void;
+    /** An address to go to as soon as the page is on show. */
+    startUrl?: string;
 };
 
 /** Switching the transport replaces the whole viewer even when the device and worktree ids stay the same. */
@@ -86,9 +91,11 @@ function HostedBrowserViewer({
     scope,
     target,
     tabStrip,
+    notice,
     deviceAttachment,
     openTab,
     reattach,
+    startUrl,
 }: PageProps & { request?: Transport['hostedBrowser']; closePage: () => void; scope: string }) {
     const viewer = useRef<HostedViewer | null>(null);
     const [shown, setShown] = useState<HostedViewer | null>(null);
@@ -145,6 +152,9 @@ function HostedBrowserViewer({
     const uiProjectId = binding?.uiProjectId;
     const daemonId = binding?.isLocal === false && binding.nativeProjectId === projectId ? binding.daemonId : undefined;
 
+    const failed = useRef(false);
+    const start = useRef(startUrl);
+
     const load = useCallback((address: string) => {
         setError(null);
         setBrowserMissing(false);
@@ -166,12 +176,16 @@ function HostedBrowserViewer({
                 openTab(address);
                 return;
             }
+            if (failed.current && reattach) {
+                reattach(address);
+                return;
+            }
             setDraft(null);
             setReopened(false);
             load(address);
             addressInput.current?.blur();
         },
-        [load, openTab]
+        [load, openTab, reattach]
     );
 
     const changePage = (action: HostedPageCommand) => {
@@ -200,12 +214,14 @@ function HostedBrowserViewer({
             onPage(page) {
                 history.record({ url: page.url, title: '', favicon: page.favicon }, visitedUrl !== page.url);
                 visitedUrl = page.url;
+                start.current = undefined;
                 setRequested(page.url);
                 setPage(page);
                 setLoading(false);
             },
             onSettled: () => setLoading(false),
             onError(error) {
+                failed.current = true;
                 setPage(null);
                 setLoading(false);
                 setBrowserMissing(isBrowserMissing(error) && canSetUpHostedBrowser(transport));
@@ -235,8 +251,10 @@ function HostedBrowserViewer({
               })
             : createHostedPollViewer((action, signal) => request.call(transport, projectId, action, signal), events);
         viewer.current = current;
+        failed.current = false;
         setShown(current);
         current.resize?.(areaRef.current);
+        if (start.current) load(start.current);
         const offLink =
             uiProjectId && daemonId && !deviceAttachment
                 ? onHostedBrowserLink({ uiProjectId, daemonId, nativeProjectId: projectId }, open)
@@ -253,6 +271,7 @@ function HostedBrowserViewer({
         uiProjectId,
         daemonId,
         open,
+        load,
         scope,
         streaming,
         history,
@@ -306,7 +325,7 @@ function HostedBrowserViewer({
                     reload={
                         request && requested && !loading
                             ? () =>
-                                  reattach ? reattach() : controls ? changePage({ action: 'reload' }) : open(pageUrl)
+                                  controls ? changePage({ action: 'reload' }) : reattach ? reattach() : open(pageUrl)
                             : undefined
                     }
                 />
@@ -334,6 +353,7 @@ function HostedBrowserViewer({
                     />
                 </PanelHeader.Actions>
             </div>
+            {notice}
             <div ref={pageArea} className={`${styles.page} ${styles.hostedPage}`}>
                 {request &&
                     !requested &&
@@ -364,7 +384,7 @@ function HostedBrowserViewer({
                 {(!request || (error && !browserMissing)) && (
                     <div className={styles.message} role="status">
                         {error ?? m.desktop_connections_couldn_t_open_a_browser_tab()}
-                        {reattach && <Button onPress={reattach}>{m.desktop_retry()}</Button>}
+                        {reattach && <Button onPress={() => reattach()}>{m.desktop_retry()}</Button>}
                     </div>
                 )}
                 {loading && !page && <PanelLoadingState />}

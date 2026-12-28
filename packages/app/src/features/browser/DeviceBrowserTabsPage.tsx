@@ -47,7 +47,7 @@ export default function DeviceBrowserTabsPage({
     const [retry, setRetry] = useState(0);
     const [listing, setListing] = useState<DeviceBrowserTabs>();
     const [selected, setSelected] = useState<string | null | undefined>();
-    const [target, setTarget] = useState<HostedBrowserTarget>();
+    const [target, setTarget] = useState<HostedBrowserTarget & { startUrl?: string }>();
     const [error, setError] = useState<string>();
     const [readError, setReadError] = useState<string>();
     const [pending, setPending] = useState(false);
@@ -57,6 +57,8 @@ export default function DeviceBrowserTabsPage({
     const selection = useRef(selected);
     selection.current = selected;
     const operation = useRef(0);
+    /** Where to go once the tab is on show again: the address was entered after the viewing had ended. */
+    const nextUrl = useRef<string | undefined>(undefined);
     const openedSession = useRef<HostedBrowserTarget | undefined>(undefined);
     const alive = useRef(true);
     const opening = useRef(false);
@@ -131,8 +133,14 @@ export default function DeviceBrowserTabsPage({
     const tab = tabs.find(tab => tab.tabId === selected);
     const attachable = !!tab?.url;
     const shownTarget = target?.tabId === selected ? target : undefined;
+    const reattach = useCallback((url?: string) => {
+        nextUrl.current = url;
+        setRetry(value => value + 1);
+    }, []);
     useEffect(() => {
         const attempt = ++operation.current;
+        const startUrl = nextUrl.current;
+        nextUrl.current = undefined;
         setError(undefined);
         setTarget(undefined);
         setPending(false);
@@ -154,7 +162,7 @@ export default function DeviceBrowserTabsPage({
                         release(sessionId);
                         return;
                     }
-                    setTarget({ sessionId, tabId: selected, url: tab!.url! });
+                    setTarget({ sessionId, tabId: selected, url: tab!.url!, startUrl });
                     setPending(false);
                 },
                 cause => {
@@ -318,38 +326,43 @@ export default function DeviceBrowserTabsPage({
             </div>
         );
     return (
-        <div className={styles.root}>
-            {readError && (
-                <div role="status" className={styles.message}>
-                    <div>{m.desktop_device_tabs_stale()}</div>
-                    <div>{readError}</div>
-                </div>
-            )}
-            {savedTarget && (
-                <div className={styles.message}>
-                    <Button variant="bordered" onPress={() => void open(savedTarget.url)}>
-                        {m.desktop_device_tabs_saved()}
-                    </Button>
-                </div>
-            )}
-            {error && (
-                <div role="status" className={styles.message}>
-                    {error}
-                    <Button onPress={() => setRetry(value => value + 1)}>{m.desktop_retry()}</Button>
-                </div>
-            )}
-            <HostedBrowserPage
-                key={shownTarget?.sessionId ?? 'new'}
-                transport={transport}
-                projectId={projectId}
-                place={place}
-                target={shownTarget}
-                deviceAttachment
-                reattach={() => setRetry(value => value + 1)}
-                tabStrip={strip}
-                openTab={shownTarget ? undefined : open}
-            />
-        </div>
+        <HostedBrowserPage
+            key={shownTarget?.sessionId ?? 'new'}
+            transport={transport}
+            projectId={projectId}
+            place={place}
+            target={shownTarget}
+            deviceAttachment
+            reattach={reattach}
+            startUrl={shownTarget?.startUrl}
+            tabStrip={strip}
+            notice={
+                <>
+                    {readError && (
+                        <div role="status" className={styles.message}>
+                            <div>
+                                <div>{m.desktop_device_tabs_stale()}</div>
+                                <div>{readError}</div>
+                            </div>
+                        </div>
+                    )}
+                    {savedTarget && (
+                        <div className={styles.message}>
+                            <Button variant="bordered" onPress={() => void open(savedTarget.url)}>
+                                {m.desktop_device_tabs_saved()}
+                            </Button>
+                        </div>
+                    )}
+                    {error && (
+                        <div role="status" className={styles.message}>
+                            {error}
+                            <Button onPress={() => reattach()}>{m.desktop_retry()}</Button>
+                        </div>
+                    )}
+                </>
+            }
+            openTab={shownTarget ? undefined : open}
+        />
     );
 }
 

@@ -233,6 +233,8 @@ export class HostedStreamViewer implements HostedViewer {
         }
         this.#report({ url: frame.url, favicon: this.#favicon, controls: frame.controls });
         this.#paint();
+        // An address given before the first picture waits for it, and the panel shows no picture until the address is open.
+        if (this.#command) this.#flush();
     }
 
     #report(page: HostedPageInfo): void {
