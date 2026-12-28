@@ -20,6 +20,7 @@ import { flushSync } from 'react-dom';
 import { isPicture } from '../shared/pictures';
 import { AskOptionMarker } from './AskOptionMarker';
 import { Markdown } from './Markdown';
+import { OptionPreviews } from './OptionPreviews';
 import { OwnAnswerContext } from './ownAnswerContext';
 import { personMarkdown } from './personMarkdown';
 import styles from './QuestionPanel.module.css';
@@ -36,6 +37,7 @@ import {
     askFieldPlaceholder,
     askQuestionCopy,
     CUSTOM_ID,
+    type NormalizedOption,
     type NormalizedQuestion,
     normalizeQuestions,
     preferredSelection,
@@ -215,6 +217,22 @@ function QuestionOptionsCard({
     const hasUnpickedOptions = answered && question.options.some(option => !selectedKeys.has(option.id));
     const showOwn = !answered || customSelected;
 
+    // The option under the pointer or the focus, until it leaves the card.
+    const [pointedId, setPointedId] = useState<string>();
+    const previewed = useMemo(
+        () => question.options.filter((option): option is NormalizedOption & { preview: string } => !!option.preview),
+        [question.options]
+    );
+    const shownPreview =
+        previewed.find(option => option.id === pointedId) ??
+        previewed.findLast(option => selectedKeys.has(option.id)) ??
+        previewed.find(option => option.recommended) ??
+        previewed[0];
+    const pointAt = (event: { target: EventTarget }) => {
+        const id = (event.target as Element).closest?.('[data-option-id]')?.getAttribute('data-option-id');
+        if (id) setPointedId(id);
+    };
+
     // The words of an option can be selected, to carry a piece of one into the person's own answer. While a row is pressed the library keeps text from being
     // selected, so a press on the words does not reach the row, and a click that left nothing selected picks it instead.
     const keepFromRow = (event: PointerEvent<Element>) => event.stopPropagation();
@@ -291,7 +309,22 @@ function QuestionOptionsCard({
 
     const card = (
         <Show when={visibleOptions.length > 0 || showOwn}>
-            <div className={styles.card} role="group" aria-label={title} onKeyDownCapture={handleKeyDown}>
+            <div
+                className={styles.card}
+                role="group"
+                aria-label={title}
+                onKeyDownCapture={handleKeyDown}
+                onPointerOver={pointAt}
+                onPointerLeave={() => setPointedId(undefined)}
+                onFocusCapture={pointAt}
+                onBlurCapture={event => {
+                    if (!event.currentTarget.contains(event.relatedTarget)) setPointedId(undefined);
+                }}
+            >
+                {/* An answered question is read again for its answer: the previews come back with the options that were not picked. */}
+                {shownPreview && (!answered || showUnpicked) && (
+                    <OptionPreviews options={previewed} shownId={shownPreview.id} />
+                )}
                 <Show when={visibleOptions.length > 0}>
                     <GridList
                         className={styles.optionList}
@@ -315,6 +348,7 @@ function QuestionOptionsCard({
                                     scrollActive={false}
                                     textValue={option.label}
                                     data-answered={answered ? '' : undefined}
+                                    data-option-id={option.id}
                                 >
                                     <Text slot="icon" variant="sm" className={styles.optionIcon} aria-hidden>
                                         <AskOptionMarker number={number} multiSelect={multiSelect} />

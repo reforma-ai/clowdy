@@ -368,6 +368,7 @@
     "desktop_conversation_queued_messages": "Сообщения в очереди",
     "desktop_conversation_reading_the_models": "Загружаем список моделей…",
     "desktop_conversation_reasoning_effort": "Reasoning effort",
+    "desktop_conversation_option_preview": "Превью: {label}",
     "desktop_conversation_recommended_option": "Рекомендуемый вариант",
     "desktop_conversation_remove": "Убрать",
     "desktop_conversation_remove_quote": "Убрать цитату",

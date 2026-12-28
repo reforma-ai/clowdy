@@ -12,7 +12,7 @@ import { conflict, invalid, notFound, unavailable } from '../errors';
 import { threadState } from './threads';
 import { defineTool, taskRef } from './tool-kit';
 
-import type { Run, StreamItem } from '@clowdy/protocol';
+import type { QuestionOption, Run, StreamItem } from '@clowdy/protocol';
 import type { ToolDefinition } from '../engine/types';
 import type { ToolDeps } from './tool-kit';
 
@@ -22,6 +22,11 @@ const MAX_LIMIT = 50;
 const MAX_READ_BYTES = 32_700;
 
 /** Only conversation content is visible to the reader and its search. */
+/** An option as another chat reads it: its preview is a picture for the person, and long. */
+function withoutPreview({ preview: _preview, ...option }: QuestionOption): Omit<QuestionOption, 'preview'> {
+    return option;
+}
+
 function conversationItem({ id, seq, at, body, canFork }: StreamItem): Record<string, unknown> | undefined {
     const common = { id, seq, at };
     if (body.kind === 'user')
@@ -41,9 +46,14 @@ function conversationItem({ id, seq, at, body, canFork }: StreamItem): Record<st
             role: 'question',
             title: body.title,
             description: body.description,
-            options: body.options,
+            options: body.options.map(withoutPreview),
             recommended: body.recommended,
-            ...(body.questions && { questions: body.questions }),
+            ...(body.questions && {
+                questions: body.questions.map(question => ({
+                    ...question,
+                    options: question.options.map(withoutPreview),
+                })),
+            }),
             answer: body.answer,
             ...(body.answers && { answers: body.answers }),
             ...(body.attachments?.length && { attachments: body.attachments.map(file => file.name) }),

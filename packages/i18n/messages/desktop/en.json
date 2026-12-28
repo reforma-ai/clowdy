@@ -372,6 +372,7 @@
     "desktop_conversation_queued_messages": "Queued messages",
     "desktop_conversation_reading_the_models": "Reading the models…",
     "desktop_conversation_reasoning_effort": "Reasoning effort",
+    "desktop_conversation_option_preview": "Preview of {label}",
     "desktop_conversation_recommended_option": "Recommended option",
     "desktop_conversation_remove": "Remove",
     "desktop_conversation_remove_quote": "Remove quote",

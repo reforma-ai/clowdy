@@ -363,6 +363,7 @@
     "desktop_conversation_queued_messages": "Mensajes en cola",
     "desktop_conversation_reading_the_models": "Cargando modelos…",
     "desktop_conversation_reasoning_effort": "Reasoning effort",
+    "desktop_conversation_option_preview": "Vista previa de {label}",
     "desktop_conversation_recommended_option": "Opción recomendada",
     "desktop_conversation_remove": "Quitar",
     "desktop_conversation_remove_quote": "Quitar cita",

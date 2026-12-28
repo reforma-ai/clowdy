@@ -4,6 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-28
 
+- See what you are choosing: when an agent asks about a layout, a design or code, each option can carry a preview, shown above the options as you point at them. Agents ask only through Clowdy's own card (awaiting integration).
 - Continue without signing in on Desktop to open folders and chat with configured agents. Sign in later and connect an existing local Space from its settings to enable tasks, shared memory, sync and collaboration (awaiting integration).
 - See the CI of a pull request from its row in Changes and Info: the counter shows what failed and how far the rest got, and opens the jobs, steps, times and the reason of a failure, on GitHub and GitLab. **Fix with the agent** puts the failure into the message box for you to send, and **Re-run failed** starts the failed jobs again. The row, the card in the chat and Merge when ready always show the same state (awaiting integration).
 

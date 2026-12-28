@@ -1,3 +1,4 @@
+import { isHtmlPreview } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { messageWithFiles } from '../attachments/message';
@@ -27,6 +28,20 @@ function normalizeOptionLabel(label: string, recommended?: boolean): { label: st
     };
 }
 
+const PREVIEW_LIMIT = 16_000;
+
+/** What an HTML preview may not hold: it is a fragment drawn with inline styles in a frame without scripts. */
+function previewProblem(preview: string): string | undefined {
+    if (!isHtmlPreview(preview)) return undefined;
+    if (/<(?:!doctype|html|head|body)\b/i.test(preview)) {
+        return 'preview must be an HTML fragment, not a full document (no <html>, <head>, <body> or <!DOCTYPE>)';
+    }
+    if (/<(?:script|style)\b/i.test(preview)) {
+        return 'preview must not contain <script> or <style> tags; use inline style attributes';
+    }
+    return undefined;
+}
+
 const optionSchema = z.object({
     id: z.string().trim().min(1).describe('Unique option id'),
     label: z
@@ -41,6 +56,17 @@ const optionSchema = z.object({
         .optional()
         .describe(
             'True on an option you recommend: shows a check mark beside it instead of writing "(Recommended)" in the label'
+        ),
+    preview: z
+        .string()
+        .max(PREVIEW_LIMIT)
+        .superRefine((preview, ctx) => {
+            const message = previewProblem(preview);
+            if (message) ctx.addIssue({ code: 'custom', message });
+        })
+        .optional()
+        .describe(
+            'What this option looks like, shown above the options while the user points at it. For layouts, mockups and code worth comparing by eye; leave it out for yes/no and text-only choices. Give it to every option of the question, with the same content and size where possible. Either an HTML fragment that starts with a tag (inline style attributes only; no scripts, <style>, links or remote files; about 640px wide; use var(--text), var(--muted), var(--border), var(--surface), var(--fill), var(--accent), var(--accent-text) so it fits light and dark themes), or Markdown with ASCII art or code in a fenced block (up to 80 columns)'
         ),
 });
 
@@ -109,7 +135,7 @@ function resolveSingleOption(question: QuestionEntry, raw: string): string {
 export function askUserTool({ runs, pauseQuestion, directQuestionDefault }: ToolDeps, run: Run): ToolDefinition {
     return defineTool(
         ASK_USER,
-        'Asks all independent questions in one card and waits for the answers. Ask dependent questions in a later call. Offer concrete options, mark your recommendation with recommended: true, and set multiSelect when several options can apply. Decide routine matters yourself.',
+        'Asks all independent questions in one card and waits for the answers. Ask dependent questions in a later call. Offer concrete options, mark your recommendation with recommended: true, and set multiSelect when several options can apply. When the options differ in how they look, put a mockup of each in its preview, not in the description. Decide routine matters yourself.',
         askUserSchema,
         async (input, signal, directQuestion) => {
             const normalized: QuestionEntry[] = input.questions.map(question => ({
@@ -126,6 +152,7 @@ export function askUserTool({ runs, pauseQuestion, directQuestionDefault }: Tool
                         label: normalizedOption.label,
                         ...(description && { description }),
                         ...(normalizedOption.recommended && { recommended: true }),
+                        ...(option.preview?.trim() && { preview: option.preview }),
                     };
                 }),
             }));
