@@ -471,7 +471,7 @@ describe('AgentRegistry', () => {
             status: 'ready',
             path,
             version: '2026.09.01',
-            launch: 'cursor-agent acp',
+            launch: 'cursor-agent --trust acp',
             login: 'cursor-agent login',
             settings: [
                 expect.objectContaining({ id: 'commitMessage', value: false }),
@@ -656,7 +656,7 @@ describe('AgentRegistry', () => {
             ok: true,
             agent: {
                 command: cursor,
-                args: ['acp'],
+                args: ['--trust', 'acp'],
                 env: { CURSOR_CONFIG_DIR: folder },
                 clientMeta: { parameterizedModelPicker: true, subagents: {} },
             },
