@@ -2,6 +2,10 @@
 
 Major product additions by date, newest first. Dates describe implementation milestones rather than desktop shell releases. Features awaiting integration are marked accordingly. Preview features may have platform or deployment limitations; availability in the latest installer can differ. Routine fixes, styling changes and internal refactors are omitted.
 
+## 2026-12-28
+
+- Continue without signing in on Desktop to open folders and chat with configured agents. Sign in later and connect an existing local Space from its settings to enable tasks, shared memory, sync and collaboration (awaiting integration).
+
 ## 2026-12-27
 
 - Generate and edit images from any agent: choose an **Image provider** (Automatic, Codex, Antigravity, Cursor or Off) and an optional **Image fallback** in Settings → Chat. Generated images render as native cards naming the provider and any fallback, appear in the chat's **Outputs** with thumbnails, and open in the image preview gallery alongside image file outputs (awaiting integration).

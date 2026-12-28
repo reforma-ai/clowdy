@@ -12,10 +12,11 @@ import {
 import { FixtureTransport } from '../daemon/fixtureTransport';
 import { overrideTransport } from '../daemon/testing';
 import { TransportError } from '../daemon/transport';
+import { linkProjectToBackend, prepareRemoteSpace } from '../features/backends/backendActions';
 import { Backends } from '../features/backends/backendsStore';
 import { keyOf } from '../features/backends/sharedSpaceDirectory';
 import { BackendTaskSource } from '../features/backends/taskSource';
-import { mockBackends, ok, TEAM_BACKEND } from '../features/backends/testing';
+import { CLOUD_IN, CLOUD_OUT, mockBackends, ok, TEAM_BACKEND } from '../features/backends/testing';
 import { remoteEnvironments } from '../features/remote/remoteStore';
 import { BUILD, mockBridge } from '../features/remote/testing';
 import { ProjectState } from './ProjectState';
@@ -352,6 +353,58 @@ describe('RootStore', () => {
         root.dispose();
     });
 
+    it('keeps the local Space and its chat when connecting it after sign-in', async () => {
+        const transport = new FixtureTransport();
+        const backends = new Backends();
+        const storage = memoryStorage();
+        const bridge = mockBackends([CLOUD_OUT], {
+            'GET /v1/teams': ok([{ id: 'personal', name: 'Personal' }]),
+            'POST /v1/pairings': ok({ code: 'CODE' }),
+            'POST /v1/spaces': ok({ id: 'garden', teamId: 'personal', name: 'Garden' }),
+        });
+        const started = backends.start(bridge, transport);
+        await started.loaded;
+        const root = new RootStore(transport, { storage, backends });
+        try {
+            await root.load();
+            root.continueWithoutAccount();
+            const added = await root.addProject({ name: 'Garden', folders: [] });
+            if (!added.ok) throw new Error(added.error.message);
+            const { id, folders } = added.data.project;
+            const made = await root.command({ type: 'chat.create', projectId: id, title: 'Local conversation' });
+            if (!made.ok) throw new Error(made.error.message);
+            await settle();
+
+            bridge.send([CLOUD_IN]);
+            const reopened = await root.addProject({ folders: folders.map(folder => folder.path) });
+            expect(reopened).toMatchObject({ ok: true, data: { existing: true, project: { id } } });
+            expect(await transport.getBackendWorker()).toMatchObject({ links: [] });
+
+            const prepared = await prepareRemoteSpace(backends, CLOUD_IN, 'Garden');
+            const result = await linkProjectToBackend(backends, id, {
+                connection: CLOUD_IN,
+                space: { id: prepared.spaceId },
+            });
+            expect(result.ok).toBe(true);
+            await root.refreshAttachedSpace(root.daemons.primaryId);
+
+            expect({
+                spaces: root.projects
+                    .filter(project => project.name === 'Garden')
+                    .map(({ id, folders }) => ({ id, folders })),
+                link: root.spaceForUiProject(id),
+                chats: [...(root.selectedProject?.chats.values() ?? [])].map(chat => chat.title),
+            }).toEqual({
+                spaces: [{ id, folders }],
+                link: { backendId: CLOUD_IN.backendId, spaceId: 'garden' },
+                chats: ['Local conversation'],
+            });
+        } finally {
+            root.dispose();
+            started.stop();
+        }
+    });
+
     describe('adding a Space while one that is only in the account is open', () => {
         async function openCloudSpace(command: (base: FixtureTransport) => FixtureTransport['command']) {
             const base = new FixtureTransport();
@@ -460,6 +513,30 @@ describe('RootStore', () => {
             });
 
             expect(spaces.map(space => space.name)).toEqual(['Cloud']);
+            root.dispose();
+        });
+
+        it('discards the new cloud Space if the daemon opens an existing local project', async () => {
+            const { root, spaces } = await openCloudSpace(base => async () => ({
+                ok: true,
+                requestId: 'r',
+                data: {
+                    project: (await base.getRootSnapshot()).projects.find(project => project.id === FIXTURE_PROJECT_ID),
+                    existing: true,
+                },
+            }));
+
+            const added = await root.addProject({ folders: ['/Users/dev/path-alias'] });
+
+            expect({
+                added,
+                link: root.spaceForUiProject(FIXTURE_PROJECT_ID),
+                names: spaces.map(space => space.name),
+            }).toMatchObject({
+                added: { ok: true, data: { existing: true, project: { id: FIXTURE_PROJECT_ID } } },
+                link: undefined,
+                names: ['Cloud'],
+            });
             root.dispose();
         });
 

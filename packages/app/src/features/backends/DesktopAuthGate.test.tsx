@@ -70,6 +70,7 @@ async function open(connections: BackendConnection[], options?: { cloudOnly?: bo
 }
 
 beforeEach(() => {
+    window.localStorage.clear();
     const create = Modal.create.bind(Modal);
 
     vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
@@ -132,7 +133,7 @@ describe('what the gate asks for', () => {
 });
 
 describe('the sign-in page', () => {
-    it('has only the browser sign-in, and opens the workspace when it is done', async () => {
+    it('opens the workspace with browser sign-in', async () => {
         const { bridge } = await open([CLOUD_OUT]);
 
         expect(document.body.querySelectorAll('input')).toHaveLength(0);
@@ -146,6 +147,34 @@ describe('the sign-in page', () => {
 
         expect(bridge.signIn).toHaveBeenCalledWith({ connectionId: 'cloud' });
         expect(isWorkspace()).toBe(true);
+    });
+
+    it('opens the workspace without an account and remembers the choice when relaunched', async () => {
+        const { bridge } = await open([CLOUD_OUT]);
+
+        await press(m.desktop_connections_gate_continue_locally());
+        expect({ workspace: isWorkspace(), signedIn: bridge.signIn.mock.calls.length }).toEqual({
+            workspace: true,
+            signedIn: 0,
+        });
+
+        act(() => reactRoot.unmount());
+        root.dispose();
+        stop();
+        container.remove();
+        const delayed = mockBackends([CLOUD_OUT]);
+        let answer: (connections: BackendConnection[]) => void = () => undefined;
+        delayed.list.mockImplementation(() => new Promise(resolve => (answer = resolve)));
+        const { started } = await mount(delayed);
+        act(() => root.ui.openSettings('projects'));
+        answer([CLOUD_OUT]);
+        await started.loaded;
+        await settle();
+
+        expect({ workspace: isWorkspace(), settingsOpen: root.ui.settingsOpen }).toEqual({
+            workspace: true,
+            settingsOpen: true,
+        });
     });
 
     it('comes back over the workspace after signing out, and closes Settings', async () => {
