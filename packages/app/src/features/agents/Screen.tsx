@@ -647,7 +647,7 @@ export function Screen() {
                     aria-label={m.desktop_first_device_title()}
                     data-covered={expanded || undefined}
                 >
-                    {spaceSwitcher.mode === 'selector' && (
+                    {spaceSwitcher.modeIn(root.ui) === 'selector' && (
                         <div className={styles.setupNavigation}>
                             <ProjectSelect />
                         </div>
