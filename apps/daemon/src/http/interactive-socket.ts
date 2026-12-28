@@ -78,6 +78,8 @@ export const INTERACTIVE_ROUTES: readonly Admitted[] = [
     read('/v1/browser-preview/setup'),
     write('POST', '/v1/browser-preview/setup'),
     write('POST', `/v1/projects/${ID}/browser-target`),
+    read(`/v1/projects/${ID}/browser-tabs`),
+    write('POST', `/v1/projects/${ID}/browser-tabs`),
     read('/v1/archive-retention'),
     write('POST', '/v1/archive-retention'),
     read('/v1/archive-retention/preview'),

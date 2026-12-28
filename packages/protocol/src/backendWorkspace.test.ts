@@ -72,6 +72,42 @@ describe('workspace route boundary', () => {
         }
     });
 
+    test('admits owner-only desktop browser tab routes and refuses local app socket or invalid bodies', () => {
+        const sessionId = 'a8db1f5c-94a2-49c7-a2c0-b2b6d29cc9a5';
+        const route = '/v1/projects/prj_1/browser-tabs';
+        expect(classifyBackendWorkspaceRoute('GET', route, 'http')).toMatchObject({
+            operation: 'device-browser-tabs',
+            ownerOnly: true,
+        });
+        expect(classifyBackendWorkspaceRoute('POST', route, 'http')).toMatchObject({
+            operation: 'device-browser-tab',
+            ownerOnly: true,
+        });
+        expect(classifyBackendWorkspaceRoute('GET', `${route}?extra=1`, 'http')).toBeNull();
+        expect(classifyBackendWorkspaceRoute('POST', route, 'websocket')).toBeNull();
+        for (const transport of ['http', 'sse', 'websocket'] as const) {
+            expect(classifyBackendWorkspaceRoute('GET', '/v1/browser/tabs', transport)).toBeNull();
+        }
+        for (const valid of [
+            { action: 'attach', sessionId, tabId: 'tab_1' },
+            { action: 'open', sessionId, url: 'https://example.test/page' },
+            { action: 'close', tabId: 'tab_1' },
+        ]) {
+            expect(
+                JSON.parse(parseBackendWorkspaceBody('device-browser-tab', JSON.stringify(valid)) ?? 'null')
+            ).toEqual(valid);
+        }
+        for (const bad of [
+            { action: 'open', sessionId, url: 'file:///tmp/secret.html' },
+            { action: 'open', sessionId, url: 'https://user:pass@example.test/' },
+            { action: 'attach', sessionId: 'not-a-uuid', tabId: 'tab_1' },
+            { action: 'close', tabId: 'tab_1', extra: true },
+            { action: 'detach', tabId: 'tab_1' },
+        ]) {
+            expect(parseBackendWorkspaceBody('device-browser-tab', JSON.stringify(bad))).toBeNull();
+        }
+    });
+
     test.each(['discover', 'attach'])('admits owner-only Space folder %s on HTTP', action => {
         const target = `/v1/backend-worker/space-folders/${action}`;
         expect(classifyBackendWorkspaceRoute('POST', target, 'http')).toMatchObject({

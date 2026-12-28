@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
-import { BROWSER_CONTRACT_VERSION, HOSTED_BROWSER_NOT_INSTALLED } from '@clowdy/protocol';
+import { BROWSER_CONTRACT_VERSION, DESKTOP_TABS_MAX_ATTACHMENTS, HOSTED_BROWSER_NOT_INSTALLED } from '@clowdy/protocol';
 
 import { conflict, unavailable } from '../errors';
 import { launchHostedTab } from './hosted-launch';
@@ -33,6 +33,7 @@ export interface HostedSessionScope {
 
 interface Preview {
     scope?: HostedSessionScope;
+    desktop?: boolean;
     agent?: boolean;
     tab: Promise<HostedTab>;
     lifetime: AbortController;
@@ -58,8 +59,9 @@ export class HostedBrowser {
         signal.throwIfAborted();
         if (this.#stopped || process.platform !== 'linux')
             throw unavailable('Browser preview is unavailable on this device');
-        if (this.#sessions.size + this.#retiring.size >= MAX_SESSIONS)
-            throw unavailable('Too many browser previews are open');
+        let hostedCount = 0;
+        for (const session of this.#sessions.values()) if (!session.desktop) hostedCount++;
+        if (hostedCount + this.#retiring.size >= MAX_SESSIONS) throw unavailable('Too many browser previews are open');
         const lifetime = new AbortController();
         // Reserve the session before discovery yields: close and competing opens see the same lifetime.
         const fresh: Preview = {
@@ -124,6 +126,80 @@ export class HostedBrowser {
         preview.lifetime.signal.throwIfAborted();
     }
 
+    /** Registers an attached desktop app tab as a streamable session, without launching a daemon browser. */
+    async attachDesktop(
+        actor: ActorContext,
+        projectId: string,
+        sessionId: string,
+        attach: (signal: AbortSignal, onClose: () => void) => Promise<{ tab: HostedTab; tabId: string }>,
+        signal: AbortSignal,
+        scope?: HostedSessionScope
+    ): Promise<{ tabId: string }> {
+        try {
+            scope?.assertCurrent();
+            scope?.lifetime.throwIfAborted();
+            signal.throwIfAborted();
+            if (this.#stopped) throw unavailable('Browser preview is unavailable on this device');
+            const key = this.#key(actor, projectId, sessionId);
+            if (this.#sessions.has(key)) throw conflict('The browser session already exists');
+            let desktopCount = 0;
+            for (const session of this.#sessions.values()) if (session.desktop) desktopCount++;
+            if (desktopCount >= DESKTOP_TABS_MAX_ATTACHMENTS) throw unavailable('Too many browser tabs are open');
+            const lifetime = new AbortController();
+            const deferred = Promise.withResolvers<HostedTab>();
+            deferred.promise.catch(() => undefined);
+            const fresh: Preview = {
+                scope,
+                desktop: true,
+                attaching: 0,
+                busy: true,
+                lifetime,
+                tab: deferred.promise,
+            };
+            this.#sessions.set(key, fresh);
+            if (scope) {
+                lifetime.signal.addEventListener('abort', () => scope.closed?.(), { once: true });
+                const retire = () => void this.#retire(key, fresh);
+                scope.lifetime.addEventListener('abort', retire, { once: true });
+                lifetime.signal.addEventListener('abort', () => scope.lifetime.removeEventListener('abort', retire), {
+                    once: true,
+                });
+                if (scope.lifetime.aborted) retire();
+            }
+            const attachSignal = AbortSignal.any([signal, lifetime.signal]);
+            const onClose = () => {
+                if (this.#sessions.get(key) !== fresh) return;
+                this.#sessions.delete(key);
+                clearTimeout(fresh.idle);
+                fresh.lifetime.abort();
+            };
+            try {
+                if (scope) {
+                    await scope.authorize(actor, attachSignal);
+                    scope.assertCurrent();
+                }
+                const { tab, tabId } = await attach(attachSignal, onClose);
+                tab.onUnsafeInput = () => this.#retire(key, fresh);
+                if (this.#sessions.get(key) !== fresh || lifetime.signal.aborted || signal.aborted) {
+                    await tab.close();
+                    throw unavailable('The browser preview has closed');
+                }
+                deferred.resolve(tab);
+                return { tabId };
+            } catch (error) {
+                deferred.reject(error);
+                await this.#retire(key, fresh);
+                throw error;
+            } finally {
+                fresh.busy = false;
+                this.#touch(key, fresh);
+            }
+        } catch (error) {
+            scope?.closed?.();
+            throw error;
+        }
+    }
+
     /** A new scoped manual target. Existing legacy sessions can never acquire scope retroactively. */
     async openScoped(
         actor: ActorContext,
@@ -163,6 +239,7 @@ export class HostedBrowser {
         const key = this.#key(actor, projectId, sessionId);
         const preview = this.#sessions.get(key);
         if (!preview) throw unavailable('The browser preview has closed');
+        if (preview.desktop) throw unavailable('The browser preview is unavailable for agent control');
         const tab = await preview.tab;
         await this.#authorize(preview, actor, signal);
         if (this.#sessions.get(key) !== preview) throw unavailable('The browser preview has closed');
@@ -243,6 +320,7 @@ export class HostedBrowser {
         const key = this.#key(actor, projectId, sessionId);
         const preview = this.#sessions.get(key);
         if (!preview) throw unavailable('The browser preview has closed');
+        if (preview.desktop) throw unavailable('The browser preview is unavailable for agent control');
         await this.#authorize(preview, actor, options.operationSignal ?? signal);
         if (preview.agent) throw conflict('The browser tab is already controlled');
         preview.agent = true;
@@ -368,7 +446,7 @@ export class HostedBrowser {
             return {};
         }
         signal.throwIfAborted();
-        if (this.#stopped || process.platform !== 'linux') {
+        if (preview?.desktop || this.#stopped || process.platform !== 'linux') {
             throw unavailable('Browser preview is unavailable on this device');
         }
         if (!preview) {

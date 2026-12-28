@@ -1,5 +1,9 @@
 import {
     browserDesktopMessageSchema,
+    DESKTOP_TABS_MAX_MESSAGE_BYTES,
+    DESKTOP_TABS_PATH,
+    DESKTOP_TABS_SUBPROTOCOL,
+    desktopTabsMessageSchema,
     FS_VERSION_HEADER,
     INTERACTIVE_SOCKET_PATH,
     MAX_TERMINAL_INPUT_BYTES,
@@ -9,7 +13,7 @@ import {
 } from '@clowdy/protocol';
 
 import { type ActorContext, LOCAL_OWNER_ACTOR } from '../actor';
-import { CommandError, invalid, TooLargeError } from '../errors';
+import { CommandError, invalid, TooLargeError, unavailable } from '../errors';
 import { forgetTreeReads } from '../git/state';
 import { BodyTooLarge, declaredLength, JSON_BODY_LIMIT } from './body';
 import { fsRoutes } from './fs-routes';
@@ -24,12 +28,18 @@ import { routeChangesTrees } from './treeWrites';
 
 import type { Server, ServerWebSocket } from 'bun';
 import type { BrowserConnection } from '../browser/broker';
+import type { DesktopTabsConnection } from '../browser/desktop-tabs';
 import type { Services } from '../commands';
 import type { FsWatchSocketData } from './fs-watch-socket';
 import type { InteractiveSocketData } from './interactive-socket';
 import type { TerminalSocketData } from './terminals';
 
-type SocketData = TerminalSocketData | FsWatchSocketData | InteractiveSocketData | { browser: true };
+type SocketData =
+    | TerminalSocketData
+    | FsWatchSocketData
+    | InteractiveSocketData
+    | { browser: true }
+    | { desktopTabs: DesktopTabsConnection | undefined };
 
 export interface ServerOptions {
     services: Services;
@@ -176,6 +186,26 @@ export function startServer({
                 ? undefined
                 : failure('internal', 'The connection could not be upgraded');
         }
+        if (pathname === DESKTOP_TABS_PATH && request.method === 'GET') {
+            if (origin !== null) return forbidden('Desktop browser tabs require a desktop connection');
+            const offered = request.headers.get('sec-websocket-protocol');
+            const offeredToken = tokenFromTerminalProtocols(offered);
+            if (
+                !tokenMatches(
+                    offeredToken === undefined ? request.headers.get('authorization') : `Bearer ${offeredToken}`,
+                    token
+                )
+            )
+                return unauthorized();
+            if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket')
+                return failure('invalid', 'Expected a WebSocket');
+            const headers = offered?.split(',').some(part => part.trim() === DESKTOP_TABS_SUBPROTOCOL)
+                ? { 'sec-websocket-protocol': DESKTOP_TABS_SUBPROTOCOL }
+                : undefined;
+            return socketServer.upgrade(request, { data: { desktopTabs: undefined }, headers })
+                ? undefined
+                : failure('internal', 'The connection could not be upgraded');
+        }
         if (pathname === INTERACTIVE_SOCKET_PATH && request.method === 'GET')
             return openInteractiveSocket(
                 request,
@@ -273,6 +303,18 @@ export function startServer({
                     void followFsWatchSocket(socket as ServerWebSocket<FsWatchSocketData>);
                     return;
                 }
+                if ('desktopTabs' in socket.data) {
+                    const connection: DesktopTabsConnection = {
+                        send: text => {
+                            const sent = socket.send(text);
+                            if (sent === 0 || sent < -1) throw unavailable('The Clowdy app disconnected');
+                        },
+                        close: (code = 1001, reason = 'Desktop tabs connection replaced') => socket.close(code, reason),
+                    };
+                    socket.data.desktopTabs = connection;
+                    services.desktopTabs?.connect(connection);
+                    return;
+                }
                 const connection: BrowserConnection = {
                     send: message => {
                         if (socket.send(JSON.stringify(message)) <= 0)
@@ -293,6 +335,23 @@ export function startServer({
                     )
                         return socket.close(1009, 'Message too large');
                     return terminal.message?.(socket as ServerWebSocket<TerminalSocketData>, message);
+                }
+                if ('desktopTabs' in socket.data) {
+                    const connection = socket.data.desktopTabs;
+                    if (!connection || typeof message !== 'string')
+                        return socket.close(1008, 'Invalid desktop tabs message');
+                    if (Buffer.byteLength(message) > DESKTOP_TABS_MAX_MESSAGE_BYTES)
+                        return socket.close(1009, 'Message too large');
+                    let raw: unknown;
+                    try {
+                        raw = JSON.parse(message);
+                    } catch {
+                        return socket.close(1008, 'Invalid desktop tabs message');
+                    }
+                    const parsed = desktopTabsMessageSchema.safeParse(raw);
+                    if (!parsed.success) return socket.close(1008, 'Invalid desktop tabs message');
+                    services.desktopTabs?.receive(connection, parsed.data);
+                    return;
                 }
                 const connection = browsers.get(socket);
                 if (!connection || typeof message !== 'string') return socket.close(1008, 'Invalid browser message');
@@ -328,7 +387,11 @@ export function startServer({
                 }
                 if ('terminalId' in socket.data)
                     terminal.close?.(socket as ServerWebSocket<TerminalSocketData>, code, reason);
-                else {
+                else if ('desktopTabs' in socket.data) {
+                    const connection = socket.data.desktopTabs;
+                    socket.data.desktopTabs = undefined;
+                    if (connection) services.desktopTabs?.disconnect(connection);
+                } else {
                     const connection = browsers.get(socket);
                     if (connection) services.browser.disconnect(connection);
                     browsers.delete(socket);

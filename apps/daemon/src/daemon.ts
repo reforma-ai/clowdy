@@ -15,6 +15,7 @@ import { WorkerSpaceFolders } from './backend/worker/spaceFolders';
 import { createWorkerTunnelHandler } from './backend/worker/tunnel';
 import { BackendWorker, machinePlatform } from './backend/worker/worker';
 import { BrowserBroker } from './browser/broker';
+import { DesktopTabs, type DesktopTabsOptions } from './browser/desktop-tabs';
 import { HostedBrowser } from './browser/hosted';
 import { createHostedTargetAuthority } from './browser/hostedAuthority';
 import { HostedExecutions } from './browser/hostedExecution';
@@ -139,6 +140,10 @@ export interface DaemonOptions {
     enableSshAgentRelay?: boolean;
     /** Authenticated browser admission supplied by the target-selection composition. No authority is inferred when absent. */
     browserAdmission?: HostedAdmissionRuntime;
+    /** Overrides for the local desktop tabs WebSocket bridge (platform and request timeouts in tests). */
+    desktopTabs?: DesktopTabsOptions;
+    /** Idle timeout for hosted and desktop tab preview sessions; tests shorten it. */
+    hostedBrowserIdleMs?: number;
     /** Replaces the engine registry; tests use it to script engines. */
     engines?: EngineRegistry;
     /** Replaces the agent registry; tests use it to keep the agents installed on the machine out of the run. */
@@ -385,7 +390,9 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         const hostedBrowserSetup = new HostedBrowserSetupService({ operationRunner });
         const hostedBrowser = new HostedBrowser(signal => hostedBrowserSetup.executable(signal), {
             useSystemUser: process.env.CLOWDY_HOSTED_BROWSER === undefined,
+            idleMs: options.hostedBrowserIdleMs,
         });
+        const desktopTabs = new DesktopTabs(options.desktopTabs);
         const hostedBrowserTargets = hostedTargetsEnabled
             ? new HostedBrowserTargets({
                   store,
@@ -521,6 +528,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         );
         const services: Services = {
             browser,
+            desktopTabs,
             hostedExecutions,
             remoteBrowserTurns,
             hostedBrowserTargets,
@@ -642,6 +650,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 browser.stop();
                 await hostedBrowserSetup.stop();
                 await hostedBrowser.stop();
+                desktopTabs.stop();
                 // Stop delivery timers before the store closes; pending notices remain durable.
                 imageGeneration.stop();
                 stopImageCopies();

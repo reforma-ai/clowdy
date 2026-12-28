@@ -32,6 +32,7 @@ const LOCAL_ONLY_ROUTES = new Set<string>([
     'GET ^\\/v1\\/browser-settings$',
     'POST ^\\/v1\\/browser-settings$',
     'GET ^\\/v1\\/browser\\/control$',
+    'GET ^\\/v1\\/browser\\/tabs$',
     // Local OS Trash coordination (requires desktop shell with no origin).
     'GET ^\\/v1\\/projects\\/([^/]+)\\/folder-trash$',
     'POST ^\\/v1\\/projects\\/([^/]+)\\/folder-trash$',
@@ -206,6 +207,7 @@ function collectNativeEndpoints(): NativeEndpoint[] {
             source: 'fs-watch-socket.ts',
         },
         { method: 'GET', pattern: /^\/v1\/browser\/control$/, transport: 'websocket', source: 'server.ts' },
+        { method: 'GET', pattern: /^\/v1\/browser\/tabs$/, transport: 'websocket', source: 'server.ts' },
     ];
 
     // Sanity check that server WebSocket helpers agree with our declared patterns.
