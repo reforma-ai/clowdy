@@ -30,6 +30,7 @@ export function SocialButtons({
     providers,
     returnTo,
     intent,
+    beforeRedirect,
     desktop,
     pending,
     pendingProvider,
@@ -38,6 +39,7 @@ export function SocialButtons({
     providers: BackendSocialProviderId[];
     returnTo?: string;
     intent: 'sign-in' | 'register';
+    beforeRedirect?: () => void;
     desktop: DesktopRequest | null;
     pending: boolean;
     pendingProvider?: BackendSocialProviderId;
@@ -71,6 +73,7 @@ export function SocialButtons({
                                 administrationTarget(window.location.pathname, window.location.search) ??
                                     '/organizations'
                             );
+                            beforeRedirect?.();
                             window.location.assign(result.url);
                         })
                     }

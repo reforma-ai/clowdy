@@ -360,7 +360,13 @@
     "web_continue_only_if_you_started_this_request_in_clowdy": "Продолжайте, только если вы сами начали вход в Clowdy",
     "web_retry_saving_email_language": "Сохранить язык писем ещё раз",
     "web_organizations": "Организации",
-    "web_invite_email_hint": "Необязательно. Приглашение также появится в боковой панели Clowdy.",
+    "web_invite_email_hint": "Укажи почту, чтобы отправить приглашение, или оставь поле пустым, чтобы создать ссылку",
     "web_confirm_removal": "Подтвердить удаление",
-    "web_no_spaces_in_organization": "В {organization} нет Spaces"
+    "web_no_spaces_in_organization": "В {organization} нет Spaces",
+    "web_invitation_emailed": "Приглашение отправлено на {email}",
+    "web_invitation_email_failed": "Не удалось отправить письмо. Скопируй ссылку и передай её получателю.",
+    "web_invited_address": "Приглашение для {email}",
+    "web_invitation_wrong_account": "Ты вошёл под другим аккаунтом. Войди с адресом, указанным в приглашении.",
+    "web_send_invitation": "Отправить приглашение",
+    "web_invitation_email_pending": "Clowdy отправляет письмо. Ты также можешь скопировать ссылку на приглашение."
 }

@@ -869,7 +869,7 @@ export interface BackendRoutes {
     'GET /v1/invitations': { query: { teamId: BackendTeamId }; response: BackendInvitation[] };
     'POST /v1/invitations': {
         body: BackendInvitationInput;
-        response: BackendInvitation & { token: string };
+        response: BackendInvitationIssueResult;
     };
     'POST /v1/invitations/revoke': { body: { teamId: BackendTeamId; id: string }; response: { ok: true } };
     'GET /v1/invitations/mine': { response: BackendInvitation[] };
@@ -1092,12 +1092,15 @@ export interface BackendBrowserAccount {
 export interface BackendAuthRoutes {
     'GET /auth/capabilities': { response: BackendAuthCapabilities };
     'POST /auth/register/start': {
-        body: { email: string; name: string; password: string; locale?: 'en' | 'es' | 'ru' };
+        body: { email: string; name: string; password: string; locale?: 'en' | 'es' | 'ru'; invitationToken?: string };
         response: { ok: true };
     };
-    'POST /auth/register/resend': { body: { locale?: 'en' | 'es' | 'ru' }; response: { ok: true } };
+    'POST /auth/register/resend': {
+        body: { locale?: 'en' | 'es' | 'ru'; invitationToken?: string };
+        response: { ok: true };
+    };
     'POST /auth/register/verify': {
-        body: { code: string; locale?: 'en' | 'es' | 'ru' };
+        body: { code: string; locale?: 'en' | 'es' | 'ru'; invitationToken?: string };
         response: { backendId: string; userId: string; csrf: string; proof: string; expiresAt: number };
     };
     'POST /auth/register': { body: { email: string; locale?: 'en' | 'es' | 'ru' }; response: { ok: true } };
@@ -1154,7 +1157,7 @@ export interface BackendAuthRoutes {
         body: BackendSettingsDocument & { teamId: string };
         response: BackendSettingsDocument;
     };
-    'POST /auth/invitations': { body: BackendInvitationInput; response: BackendInvitation & { token: string } };
+    'POST /auth/invitations': { body: BackendInvitationInput; response: BackendInvitationIssueResult };
     'GET /auth/invitations': { query: { teamId: string }; response: BackendInvitation[] };
     'POST /auth/invitations/revoke': { body: { teamId: string; id: string }; response: { ok: true } };
     'POST /auth/invitations/accept': { body: { token: string } | { id: string }; response: { ok: true } };
@@ -1171,6 +1174,7 @@ export interface BackendAuthRoutes {
             spaceAccess: BackendSpaceAccess;
             spaces: { id: string; name: string }[];
             expiresAt: number;
+            inviteeEmail?: string;
         };
     };
     'GET /auth/members': {
@@ -1221,7 +1225,7 @@ export interface BackendInvitationInput {
     role: BackendRole;
     spaceAccess: BackendSpaceAccess;
     spaceIds?: string[];
-    /** Optional email address to notify the recipient inside Clowdy */
+    /** Optional verified recipient address. The backend sends mail when configured. */
     email?: string;
     /** Milliseconds, one minute to seven days; defaults to one day */
     expiresIn?: number;
@@ -1233,6 +1237,12 @@ export interface BackendInvitation extends Omit<BackendInvitationInput, 'expires
     acceptedUserId: string | null;
     inviteeEmail?: string | null;
     organization?: { id: string; name: string };
+}
+
+export interface BackendInvitationIssueResult extends BackendInvitation {
+    token: string;
+    /** Mail delivery, when the invitation has a recipient and the server has a mailer. */
+    delivery?: 'sent' | 'failed' | 'pending';
 }
 
 export type BackendProfileAvatar =

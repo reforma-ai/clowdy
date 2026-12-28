@@ -104,30 +104,35 @@ export async function handlePublicAuthPost(ctx: PublicAuthRouteContext): Promise
         return reply(await invitations.register(token, name, login, password));
     }
     if (path === '/auth/register/start') {
-        if (!accounts.capabilities(origin).registration) throw new BackendError('not_found');
+        if (!accounts.capabilities(origin).registration && !body.invitationToken) throw new BackendError('not_found');
         const parsed = parseJson(body, registerStartSchema);
         const started = await accounts.startSignup(
             origin,
             parsed.email,
             parsed.name,
             parsed.password,
-            await messageLocale()
+            await messageLocale(),
+            parsed.invitationToken
         );
         headers.append('set-cookie', cookieNames.signupCookie(started.binder, 900));
         return reply({ ok: true });
     }
     if (path === '/auth/register/verify' || path === '/auth/register/resend') {
-        if (!accounts.capabilities(origin).registration) throw new BackendError('not_found');
+        if (!accounts.capabilities(origin).registration && !body.invitationToken) throw new BackendError('not_found');
         const isVerify = path.endsWith('/verify');
         const parsed = isVerify ? parseJson(body, registerVerifySchema) : parseJson(body, registerResendSchema);
         const binders = cookiesNamed(request, cookieNames.signupName);
         if (binders.length !== 1) throw new BackendError('conflict');
-        if (!isVerify) return reply(await accounts.resendSignup(origin, binders[0]!, await messageLocale()));
+        if (!isVerify)
+            return reply(
+                await accounts.resendSignup(origin, binders[0]!, await messageLocale(), parsed.invitationToken)
+            );
         const session = await accounts.verifySignup(
             origin,
             binders[0]!,
             (parsed as { code: string }).code,
-            explicitLocale(parsed.locale)
+            explicitLocale(parsed.locale),
+            parsed.invitationToken
         );
         setSessionCookie(session.token, 604800);
         headers.append('set-cookie', cookieNames.signupCookie('', 0));

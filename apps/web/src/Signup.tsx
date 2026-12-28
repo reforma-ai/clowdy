@@ -71,7 +71,9 @@ export function Signup({
     error: outerError,
     toLogin,
     signedIn,
+    invitation,
 }: {
+    invitation?: { token: string; email: string };
     /** Email and password signup is open. */
     registration: boolean;
     /** The provider buttons, when the backend registers through providers. */
@@ -94,6 +96,8 @@ export function Signup({
         return (
             <EmailCode
                 email={codeSentTo}
+                invitationToken={invitation?.token}
+                toLogin={invitation ? toLogin : undefined}
                 signedIn={signedIn}
                 back={message => {
                     setCodeSentTo(null);
@@ -133,7 +137,7 @@ export function Signup({
                     onSubmit={event => {
                         event.preventDefault();
                         if (busy.current) return;
-                        const address = email.trim();
+                        const address = invitation?.email ?? email.trim();
                         const secret = password;
                         const invalid = { email: validateEmail(address), password: validatePassword(secret) };
                         if (invalid.email || invalid.password) {
@@ -143,7 +147,12 @@ export function Signup({
                         busy.current = true;
                         setPending(true);
                         setError('');
-                        void auth('register/start', { email: address, name: initialName(address), password: secret })
+                        void auth('register/start', {
+                            email: address,
+                            name: initialName(address),
+                            password: secret,
+                            invitationToken: invitation?.token,
+                        })
                             .then(() => setCodeSentTo(address))
                             .catch(cause => setError(failure(cause, m.web_couldn_t_reach_the_backend_try_again())))
                             .finally(() => {
@@ -162,7 +171,8 @@ export function Signup({
                             autoComplete="email"
                             size="lg"
                             variant="bordered"
-                            value={email}
+                            value={invitation?.email ?? email}
+                            isReadOnly={!!invitation}
                             onChange={value => {
                                 setEmail(value);
                                 setErrors({});
@@ -210,10 +220,14 @@ export function Signup({
 /** The second step: the mailed code creates the account. A full code submits itself. */
 function EmailCode({
     email,
+    invitationToken,
+    toLogin,
     signedIn,
     back,
 }: {
     email: string;
+    invitationToken?: string;
+    toLogin?: () => void;
     signedIn: (session: Session) => Promise<void>;
     /** Back to the form; `message` says why when the pending signup ended. */
     back: (message?: string) => void;
@@ -239,7 +253,7 @@ function EmailCode({
         setPending(true);
         setError('');
         setNotice('');
-        void auth<Session>('register/verify', { code: digits })
+        void auth<Session>('register/verify', { code: digits, invitationToken })
             .then(session => (mounted.current ? signedIn(session) : undefined))
             .catch(cause => {
                 if (!mounted.current) return;
@@ -260,7 +274,7 @@ function EmailCode({
         setResending(true);
         setError('');
         setNotice('');
-        void auth('register/resend', {})
+        void auth('register/resend', { invitationToken })
             .then(() => {
                 if (!mounted.current) return;
                 setCode('');
@@ -330,6 +344,14 @@ function EmailCode({
                     {m.web_back_to_sign_up()}
                 </button>
             </div>
+            {toLogin && (
+                <div className={authStyles.caption}>
+                    {m.web_already_have_an_account()}{' '}
+                    <button type="button" className={authStyles.captionLink} disabled={pending} onClick={toLogin}>
+                        {m.web_sign_in()}
+                    </button>
+                </div>
+            )}
         </AuthCard>
     );
 }
