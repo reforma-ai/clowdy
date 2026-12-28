@@ -53,6 +53,15 @@ function OptionPreview({ label, preview }: { label: string; preview: string }) {
     return <Markdown text={preview} />;
 }
 
+/** The lowest edge of what is seen of an element: its own, or that of a descendant it does not clip. */
+function lowestEdge(element: Element): number {
+    const own = element.getBoundingClientRect().bottom;
+    const view = element.ownerDocument.defaultView;
+    if (element !== element.ownerDocument.body && view?.getComputedStyle(element).overflowY !== 'visible') return own;
+
+    return Math.max(own, ...[...element.children].map(lowestEdge));
+}
+
 /**
  * An agent's HTML in a frame of its own: no scripts (`sandbox`), nothing from the network (the page's own policy), no presses or focus (`inert`).
  * `allow-same-origin` only lets this window measure the content; without `allow-scripts` the content cannot use it.
@@ -82,11 +91,7 @@ function HtmlPreview({ label, html }: { label: string; html: string }) {
             const { scrollWidth, clientWidth } = content.documentElement;
             if (scrollWidth > clientWidth) element.style.minWidth = `${scrollWidth}px`;
             // Positioned elements take no room in the body, so the lowest edge counts too.
-            let height = content.body.getBoundingClientRect().bottom;
-            for (const child of content.body.querySelectorAll('*')) {
-                height = Math.max(height, child.getBoundingClientRect().bottom);
-            }
-            element.style.height = `${Math.ceil(height)}px`;
+            element.style.height = `${Math.ceil(lowestEdge(content.body))}px`;
             fitted = element.clientWidth;
         };
         const observer = new ResizeObserver(() => {

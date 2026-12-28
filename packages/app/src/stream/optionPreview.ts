@@ -25,21 +25,34 @@ export function asciiPreview(preview: string): string | undefined {
 export const PREVIEW_VIEWPORT = 360;
 
 /** Elements that load something, or hold a page of their own. The frame's policy does not cover the hints of a `<link>` (`preconnect`, `dns-prefetch`). */
-const LOADERS = 'link, meta, base, script, iframe, frame, object, embed, template';
+const LOADERS = 'link, meta, base, script, style, iframe, frame, object, embed, template, math';
 
 /** An agent's HTML without what could reach the network by itself. A stored preview may come from a daemon that did not check it, so this does not rely on the tool. */
 function inertHtml(html: string): string {
-    const { body } = new DOMParser().parseFromString(html, 'text/html');
+    let clean = html;
 
-    for (const element of body.querySelectorAll(LOADERS)) element.remove();
-    // Nothing in the frame can be pressed, and a browser may look up the host of a link it only shows.
-    for (const link of body.querySelectorAll('a, area')) link.removeAttribute('href');
+    // Text made from a cleaned tree can be read back as another tree, so it is clean only once a reading finds nothing to remove.
+    for (let round = 0; round < 5; round++) {
+        const { body } = new DOMParser().parseFromString(clean, 'text/html');
+        const loaders = body.querySelectorAll(LOADERS);
 
-    // The frame is as tall as its content, so a height taken from the frame would grow with it.
-    return body.innerHTML.replace(
-        /(\d*\.?\d+)[dls]?vh\b/gi,
-        (_, share) => `${(Number(share) * PREVIEW_VIEWPORT) / 100}px`
-    );
+        for (const element of loaders) element.remove();
+        // Nothing in the frame can be pressed, and a browser may look up the host of a link it only shows.
+        for (const link of body.querySelectorAll('a, area')) link.removeAttribute('href');
+        // The frame is as tall as its content, so a height taken from the frame would grow with it.
+        for (const element of body.querySelectorAll('[style]')) {
+            element.setAttribute('style', fixedViewport(element.getAttribute('style') ?? ''));
+        }
+
+        clean = body.innerHTML;
+        if (loaders.length === 0) return clean;
+    }
+
+    return '';
+}
+
+function fixedViewport(style: string): string {
+    return style.replace(/(\d*\.?\d+)[dls]?vh\b/gi, (_, share) => `${(Number(share) * PREVIEW_VIEWPORT) / 100}px`);
 }
 
 /** The page of the frame an HTML preview is drawn in: the app's colours, and a policy that loads nothing. */

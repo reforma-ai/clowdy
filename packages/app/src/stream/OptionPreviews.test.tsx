@@ -114,6 +114,8 @@ describe('the previews of a question', () => {
         );
         expect(page).toContain("default-src 'none'");
         expect(page).toContain('<body><div style="min-height:180px"><a>y</a></div></body>');
+        // Words about CSS are not CSS.
+        expect(htmlPreviewPage('<code>height: 100vh</code>', [], false)).toContain('<code>height: 100vh</code>');
     });
 });
 
