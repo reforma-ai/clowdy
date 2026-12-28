@@ -142,6 +142,7 @@ export function createCloudWebAuth(store: Backends, connection: BackendConnectio
             browserAccount: false,
             externalAccountUrl: `${baseUrl}/account`,
         },
+        webUrl: baseUrl,
         request,
         // The desktop logout request already signs out through the bridge and publishes the updated connection.
         onSignedOut: () => undefined,

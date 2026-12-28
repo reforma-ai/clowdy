@@ -259,7 +259,6 @@
     "web_archived_chats_and_their_files_may_be_permanently_deleted_in_affected_spaces_worktrees_and_branches_stay": "Archived chats and their files may be permanently deleted in affected Spaces. Worktrees and branches stay.",
     "web_confirm_retention_and_save": "Confirm retention and save",
     "web_save_settings": "Save settings",
-    "web_cancel": "Cancel",
     "web_settings_saved": "Settings saved",
     "web_space_preference": "Space preference",
     "web_your_preference": "Your preference",
@@ -285,7 +284,6 @@
     "web_administration": "Administration",
     "web_try_again": "Try again",
     "web_loading_your_organizations": "Loading your Organizations…",
-    "web_no_organizations_yet": "No organizations yet",
     "web_refresh": "Refresh",
     "web_your_team_starts_here": "Your team starts here",
     "web_ask_an_organization_administrator_for_an_invitation_to_join_your_team": "Ask an organization administrator for an invitation to join your team",
@@ -294,10 +292,6 @@
     "web_member_all_spaces": "Member, all Spaces",
     "web_no_spaces": "no Spaces",
     "web_1_space": "1 Space",
-    "web_pending": "Pending",
-    "web_accepted": "Accepted",
-    "web_revoked": "Revoked",
-    "web_expired": "Expired",
     "web_manages_people_and_policy_with_access_to_every_space": "Manages people and policy, with access to every Space",
     "web_works_in_the_spaces_you_choose": "Works in the Spaces you choose",
     "web_space_access": "Space access",
@@ -311,12 +305,9 @@
     "web_loading_people": "Loading people…",
     "web_invite_person": "Invite person",
     "web_organization_people": "Organization people",
-    "web_role_and_access": "Role and access",
-    "web_actions": "Actions",
     "web_you": "You",
     "web_invite_a_person": "Invite a person",
     "web_the_link_works_once_for_24_hours_share_it_privately_with_the_person_you_invite": "The link works once, for 24 hours. Share it privately with the person you invite.",
-    "web_remove_from_organization": "Remove from Organization",
     "web_ends_their_access_here_their_account_and_history_stay": "Ends their access here. Their account and history stay.",
     "web_remove_member": "Remove member",
     "web_create_invitation_link": "Create invitation link",
@@ -326,9 +317,7 @@
     "web_copy_link": "Copy link",
     "web_done": "Done",
     "web_invitations": "Invitations",
-    "web_no_invitations": "No invitations",
     "web_revoke": "Revoke",
-    "web_couldn_t_create_the_organization": "Couldn’t create the Organization",
     "web_organization_name": "Organization name",
     "web_joined": "You joined {organization}",
     "web_join": "Join {organization}",
@@ -346,9 +335,16 @@
     "web_social_already_linked": "Your account is already connected to another {name} account",
     "web_social_button": "{action} with {name}",
     "web_manage_person": "Manage {name}",
-    "web_member_spaces": "Member, {count} Spaces",
-    "web_invitation_state": "{state}{expiry}",
-    "web_expiry_suffix": ", expires {time}",
+    "web_member_spaces": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Member, {count} Space",
+                "category=*": "Member, {count} Spaces"
+            }
+        }
+    ],
     "web_organization_label": "Organization: {name}",
     "web_policy_readonly": "{scope}. Only Organization administrators can change them.",
     "web_days": "{count} days",
@@ -359,5 +355,12 @@
     "web_until": "until {time}",
     "web_or": "or",
     "web_continue_only_if_you_started_this_request_in_clowdy": "Continue only if you started this request in Clowdy",
-    "web_retry_saving_email_language": "Retry saving the email language"
+    "web_retry_saving_email_language": "Retry saving the email language",
+    "web_organizations": "Organizations",
+    "web_organization_settings": "Organization settings",
+    "web_organization_picker": "Organization to manage",
+    "web_invite_email_hint": "Optional. The invitation also appears in their Clowdy sidebar.",
+    "web_confirm_removal": "Confirm removal",
+    "web_no_spaces_in_organization": "No Spaces in {organization}",
+    "web_create_a_space_here_or_switch": "Create a Space in this organization or switch to another one above"
 }

@@ -112,7 +112,7 @@ test('member updates accept listed membership rows and /v1 domain validation err
         memberships: Array<{ teamId: string; userId: string; role: string; spaceAccess: string }>;
     };
     const row = listed.memberships.find(entry => entry.userId === member.user.id)!;
-    // PeoplePage spreads listed membership rows directly, keeping teamId and userId inside membership.
+    // OrganizationPeople spreads listed membership rows directly, keeping teamId and userId inside membership.
     const authUpdated = await request('/auth/members', adminHeaders, {
         teamId: local.team.id,
         userId: member.user.id,
