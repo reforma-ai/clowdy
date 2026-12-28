@@ -75,7 +75,7 @@ import { FixtureGitPublish } from './fixtureGitPublish';
 import { FixtureGitRemote, type FixtureRemotePlace } from './fixtureGitRemote';
 import { FixtureGitWrites, type FixtureGitWritesOptions } from './fixtureGitWrites';
 import { fail, type Outcome, ok } from './fixtureOutcome';
-import { FIXTURE_SHOT_PREFIX, fixtureScreenshot } from './fixtureScreenshot';
+import { FIXTURE_GEN_PREFIX, FIXTURE_SHOT_PREFIX, fixtureScreenshot } from './fixtureScreenshot';
 import { FixtureServers, type FixtureServersOptions } from './fixtureServers';
 import { FixtureSshKey } from './fixtureSshKey';
 import { FixtureTasks } from './fixtureTasks';
@@ -110,6 +110,7 @@ import type {
     Chat,
     ChatCiRun,
     ChatId,
+    ChatImageOutput,
     ChatOutput,
     ChatPullRequestItem,
     ChatPullRequestLink,
@@ -458,7 +459,8 @@ export class FixtureTransport implements Transport {
     readonly #mergeConflicts = new Map<string, Extract<GitBranchMergeResult, { state: 'conflicts' }>>();
     readonly #archivedPullRequests = new Map<string, boolean>();
     readonly #chatPullRequests = new Map<ChatId, ChatPullRequestLink[]>();
-    #chatOutputs: ChatOutput[] = fixtureChatOutputs();
+    #chatOutputs: ChatOutput[];
+    #chatImageOutputs: ChatImageOutput[];
     #ciRuns: ChatCiRun[] = fixtureCiRuns(Date.now());
     readonly #chatCompletions: boolean;
     readonly #readSyncEnabled: boolean;
@@ -554,6 +556,9 @@ export class FixtureTransport implements Transport {
                 run.finishedAt = Date.now();
             }
         }
+
+        this.#chatOutputs = [...fixtureChatOutputs(), ...structuredClone(data.chatOutputs ?? [])];
+        this.#chatImageOutputs = structuredClone(data.chatImageOutputs ?? []);
 
         this.#tasks = new FixtureTasks(data, {
             emit: (projectId, event) => this.#emit(projectId, event),
@@ -2102,17 +2107,24 @@ export class FixtureTransport implements Transport {
         return { removed };
     }
 
-    async getChatOutputs(projectId: ProjectId, chatId: ChatId): Promise<{ outputs: ChatOutput[] }> {
+    async getChatOutputs(
+        projectId: ProjectId,
+        chatId: ChatId
+    ): Promise<{ outputs: ChatOutput[]; images?: ChatImageOutput[] }> {
         const rootId = this.#rootChatId(projectId, chatId);
         const outputs = this.#chatOutputs.filter(output => output.chatId === rootId);
-        return { outputs: structuredClone(outputs) };
+        const images = this.#chatImageOutputs.filter(output => output.chatId === rootId);
+        return { outputs: structuredClone(outputs), images: structuredClone(images) };
     }
 
     async removeChatOutput(projectId: ProjectId, chatId: ChatId, outputId: string): Promise<{ removed: boolean }> {
         const rootId = this.#rootChatId(projectId, chatId);
-        const next = this.#chatOutputs.filter(output => output.chatId !== rootId || output.id !== outputId);
-        const removed = next.length !== this.#chatOutputs.length;
-        this.#chatOutputs = next;
+        const nextOutputs = this.#chatOutputs.filter(output => output.chatId !== rootId || output.id !== outputId);
+        const nextImages = this.#chatImageOutputs.filter(output => output.chatId !== rootId || output.id !== outputId);
+        const removed =
+            nextOutputs.length !== this.#chatOutputs.length || nextImages.length !== this.#chatImageOutputs.length;
+        this.#chatOutputs = nextOutputs;
+        this.#chatImageOutputs = nextImages;
         if (removed) this.#emit(projectId, { type: 'chat.outputs.changed', chatId: rootId });
         return { removed };
     }
@@ -2802,6 +2814,7 @@ export class FixtureTransport implements Transport {
             fileSystem = new MemoryFileSystem({
                 ...fixtureFileContents(this.#data.files[root] ?? this.#data.files[folder.path] ?? []),
                 ...documents,
+                ...(this.#data.binaryFiles?.[root] ?? this.#data.binaryFiles?.[folder.path]),
                 ...(launchFile !== undefined && { '.clowdy/launch.json': launchFile }),
             });
             this.#fileSystems.set(key, fileSystem);
@@ -2828,7 +2841,8 @@ export class FixtureTransport implements Transport {
     }
 
     async getToolImage(_runId: RunId, _itemId: string, imageId: string): Promise<Blob> {
-        if (!imageId.startsWith(FIXTURE_SHOT_PREFIX)) throw new Error('Image not found');
+        if (!imageId.startsWith(FIXTURE_SHOT_PREFIX) && !imageId.startsWith(FIXTURE_GEN_PREFIX))
+            throw new Error('Image not found');
 
         return fixtureScreenshot(imageId);
     }
@@ -5021,6 +5035,27 @@ export class FixtureTransport implements Transport {
                 this.#agentsChanged();
 
                 return ok({ provider: command.provider });
+            }
+            case 'agents.setImageGeneration': {
+                const capable = data.agents.filter(agent => agent.imageGeneration);
+                const { choice } = command;
+
+                if (choice.mode === 'provider') {
+                    if (!capable.some(agent => agent.id === choice.provider))
+                        return fail('invalid', 'The selected agent cannot generate images');
+                    if (choice.fallback && choice.fallback === choice.provider)
+                        return fail('invalid', 'Fallback cannot be the same as the chosen provider');
+                }
+                if (choice.mode !== 'off' && choice.fallback && !capable.some(agent => agent.id === choice.fallback))
+                    return fail('invalid', 'The selected fallback agent cannot generate images');
+
+                for (const agent of capable) {
+                    agent.imageGeneration = { ...agent.imageGeneration, choice };
+                }
+
+                this.#agentsChanged();
+
+                return ok({ choice });
             }
             case 'agent.maintain': {
                 const agent = data.agents.find(candidate => candidate.id === command.id);

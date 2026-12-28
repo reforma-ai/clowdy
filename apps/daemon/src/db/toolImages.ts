@@ -10,8 +10,11 @@ interface ImageBytes extends ToolImageRef {
     bytes: Buffer;
 }
 
-/** Validate at the storage boundary as well as at the provider boundary. */
-export function prepareToolImages(images: ToolImageData[]): ImageBytes[] | undefined {
+/** What the images of one call that generates images may take together: every one of them as large as an image may be. */
+export const MAX_GENERATED_IMAGE_BYTES = MAX_TOOL_IMAGES * MAX_TOOL_IMAGE_BYTES;
+
+/** Validate at the storage boundary as well as at the provider boundary. `maxTotal` bounds the images together; one is never larger than `MAX_TOOL_IMAGE_BYTES`. */
+export function prepareToolImages(images: ToolImageData[], maxTotal = MAX_TOOL_IMAGE_BYTES): ImageBytes[] | undefined {
     if (!Array.isArray(images) || images.length > MAX_TOOL_IMAGES) return undefined;
     let total = 0;
     const result: ImageBytes[] = [];
@@ -28,7 +31,8 @@ export function prepareToolImages(images: ToolImageData[]): ImageBytes[] | undef
             return undefined;
         const bytes = Buffer.from(image.data, 'base64');
         total += bytes.length;
-        if (total > MAX_TOOL_IMAGE_BYTES || bytes.toString('base64') !== image.data) return undefined;
+        if (bytes.length > MAX_TOOL_IMAGE_BYTES || total > maxTotal || bytes.toString('base64') !== image.data)
+            return undefined;
         const valid =
             image.mimeType === 'image/png'
                 ? bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))

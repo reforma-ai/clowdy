@@ -394,14 +394,29 @@
     min-width: 0;
 }
 
+.imageCardHeader {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--spacing-xs) var(--spacing-sm);
+}
+
 .imageCardTitle {
     font-weight: 500;
+}
+
+.imageProvider {
+    flex-shrink: 0;
+}
+
+.imageFallback {
+    white-space: nowrap;
 }
 
 .prompt {
     @ruleset typography-text-sm;
 
-    margin: var(--spacing-2) 0 0;
+    margin: var(--spacing-xs) 0 0;
     color: var(--color-secondary-muted-text);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -427,6 +442,7 @@
 
 .imageCardText .imageError {
     display: block;
+    margin-top: var(--spacing-xs);
     margin-left: 0;
     overflow-wrap: anywhere;
 }

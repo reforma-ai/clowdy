@@ -11,6 +11,26 @@
     height: var(--spacing-14);
 }
 
+.thumb {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: var(--spacing-14);
+    height: var(--spacing-14);
+    overflow: hidden;
+    border-radius: calc(var(--radius-xs) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    color: var(--color-secondary-muted-text);
+}
+
+.row .thumbImage {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
 .name,
 .origin {
     min-width: 0;

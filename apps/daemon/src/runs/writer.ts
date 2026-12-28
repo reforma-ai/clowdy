@@ -1,8 +1,11 @@
 import { STOPPED_TOOL, STOPPED_TOOL_MESSAGE } from '@clowdy/protocol';
 
+import { keepItemImageOutputs } from '../db/chatOutputs';
 import { nextSeq } from '../db/items';
-import { prepareToolImages, replaceToolImages } from '../db/toolImages';
+import { MAX_GENERATED_IMAGE_BYTES, prepareToolImages, replaceToolImages } from '../db/toolImages';
+import { recordImageOutputs } from '../domain/chatOutputs';
 import { appendItem, rewriteItem } from '../domain/items';
+import { isImageGenerationTool } from '../imageFiles';
 
 import type { MessageSource, Run, StreamItem, StreamItemBody } from '@clowdy/protocol';
 import type { EngineEvent } from '../engine/types';
@@ -18,6 +21,19 @@ export const MAX_THOUGHT_CHARS = 60_000;
 export const UNFINISHED_TOOL = 'The turn ended before this finished';
 
 type ToolBody = Extract<StreamItemBody, { kind: 'tool' }>;
+
+/** What a call that generates an image was asked for, under the names the agents give it. */
+function promptOf(input: unknown): string {
+    if (typeof input !== 'object' || input === null) return '';
+
+    for (const key of ['prompt', 'Prompt', 'revised_prompt', 'description', 'title']) {
+        const value = (input as Record<string, unknown>)[key];
+
+        if (typeof value === 'string' && value.trim()) return value;
+    }
+
+    return '';
+}
 
 /**
  * Turns one turn's engine events into stream items. Streaming text updates a single `assistant` item in place,
@@ -135,7 +151,12 @@ export class TurnWriter {
 
         this.store.tx(() => {
             const known = this.tools.get(event.toolCallId);
-            const prepared = event.images === undefined ? undefined : prepareToolImages(event.images);
+            const generates = isImageGenerationTool(event.name);
+            const prepared =
+                event.images === undefined
+                    ? undefined
+                    : prepareToolImages(event.images, generates ? MAX_GENERATED_IMAGE_BYTES : undefined);
+            const before = new Set(known?.body.images?.map(image => image.id));
             const invalid = event.images !== undefined && prepared === undefined;
             const images =
                 prepared?.map(({ id, mimeType }) => ({ id, mimeType })) ?? (invalid ? [] : known?.body.images);
@@ -172,6 +193,19 @@ export class TurnWriter {
                 known.body = body;
                 known.item = this.write(known.item, body);
             }
+
+            // Only an image that is new on the call: a later update of the call brings none back that was taken off the outputs.
+            const added = generates ? (images ?? []).filter(image => !before.has(image.id)) : [];
+            const itemId = this.tools.get(event.toolCallId)!.item.id;
+
+            if (before.size > 0 && (prepared || invalid)) {
+                keepItemImageOutputs(
+                    this.store.db,
+                    itemId,
+                    (images ?? []).map(image => image.id)
+                );
+            }
+            if (added.length > 0) recordImageOutputs(this.store, this.run.id, itemId, added, promptOf(event.input));
         });
     }
 

@@ -1124,7 +1124,7 @@ export type TaskReference =
 
 export type TaskOutput = TaskReference;
 
-/** How many outputs one chat holds, those of its threads included. */
+/** How many outputs one chat holds, those of its threads included. Generated images are counted apart, so they never keep a file or a link out: of those the newest ones are listed, as many. */
 export const MAX_CHAT_OUTPUTS = 100;
 
 /**
@@ -1142,6 +1142,23 @@ export interface ChatOutput {
     /** The thread's title when the list was read; absent when the thread is gone. */
     sourceTitle?: string;
     createdAt: number;
+}
+
+/**
+ * An image an agent of a chat generated, with its own image tool or through `image_generate`. The bytes stay with the stream item that made it (`ROUTES.toolImage`). It is listed beside the
+ * chat's other outputs (`GET .../outputs` answers `{ outputs, images }`; a daemon that does not know images leaves `images` out) and is removed by its `id` in the same way.
+ */
+export interface ChatImageOutput extends Omit<ChatOutput, 'output'> {
+    image: {
+        runId: RunId;
+        itemId: string;
+        imageId: string;
+        mimeType: ToolImageMime;
+        /** What was asked for, shortened to one line of at most `MAX_TASK_OUTPUT_TITLE` characters. */
+        title: string;
+    };
+    /** The copy in a folder of the space, when the agent saved one. */
+    file?: { folderId: FolderId; path: string };
 }
 
 /**

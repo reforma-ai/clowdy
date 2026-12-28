@@ -197,6 +197,10 @@ describe('summarizeTools', () => {
         expect(summarizeTools([runningApp])).toBe('Used an app');
         expect(summarizeTools([clowdy('computer js --title Calc --code 1')])).toBe('Used Computer Use');
         expect(summarizeTools([clowdy('computer cleanup --path /tmp/a.png')])).toBe('Cleaned up 1 screenshot');
+        expect(summarizeTools([clowdy('image generate "A cat"')])).toBe('Generated 1 image');
+        expect(summarizeTools([clowdy('image generate "A cat"'), clowdy('image generate "A dog"')])).toBe(
+            'Generated 2 images'
+        );
     });
 
     it('says the other tools it cannot tell apart as used', () => {

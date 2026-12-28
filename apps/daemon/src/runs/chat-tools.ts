@@ -6,7 +6,7 @@ import { BackendTaskClient, backendLinkOf, workerStoreFor } from '../backend/cli
 import { getChat, searchChats } from '../db/chats';
 import { getItem, itemSeqOf, listMessagesBefore } from '../db/items';
 import { getRun } from '../db/runs';
-import { addChatOutput, chatOutputs, removeChatOutput, spellChatOutput } from '../domain/chatOutputs';
+import { addChatOutput, chatImageOutputs, chatOutputs, removeChatOutput, spellChatOutput } from '../domain/chatOutputs';
 import { linkChatPullRequest, unlinkChatPullRequest } from '../domain/chatPullRequests';
 import { conflict, invalid, notFound, unavailable } from '../errors';
 import { threadState } from './threads';
@@ -489,16 +489,25 @@ export function chatOutputTools({ store }: ToolDeps, run: Run): ToolDefinition[]
         ),
         defineTool(
             'chat_output_list',
-            'List the outputs of this chat, those of its threads included, in the order they were added.',
+            'List the outputs of this chat, those of its threads included, in the order they were added. Images the agents generated are listed by themselves.',
             z.object({}),
             () => {
                 const chatId = ownChat();
+                const images = chatImageOutputs(store, chatId);
                 return {
                     outputs: chatOutputs(store, chatId).map(({ id, output, sourceTitle }) => ({
                         id,
                         output: spellChatOutput(store, chatId, output),
                         ...(sourceTitle && { thread: sourceTitle }),
                     })),
+                    ...(images.length > 0 && {
+                        images: images.map(({ id, image, file, sourceTitle }) => ({
+                            id,
+                            title: image.title,
+                            ...(file && { file: spellChatOutput(store, chatId, file) }),
+                            ...(sourceTitle && { thread: sourceTitle }),
+                        })),
+                    }),
                 };
             },
             { cli: {} }

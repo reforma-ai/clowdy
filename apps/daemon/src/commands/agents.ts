@@ -39,6 +39,7 @@ export const agentsHandlers: Pick<
     | 'agent.submitSignInCode'
     | 'agents.setCommitMessageProvider'
     | 'agents.setChatTitleProvider'
+    | 'agents.setImageGeneration'
     | 'agents.setPermission'
     | 'agents.setSharedSetting'
 > = {
@@ -93,6 +94,12 @@ export const agentsHandlers: Pick<
             services.agents.setChatTitleProvider(provider);
 
             return { provider };
+        }),
+    'agents.setImageGeneration': (services, { choice }) =>
+        change(services, undefined, () => {
+            services.agents.setImageGeneration(choice);
+
+            return { choice };
         }),
     'agents.setPermission': (services, { preset }) =>
         change(services, undefined, () => {

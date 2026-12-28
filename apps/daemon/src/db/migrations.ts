@@ -1385,4 +1385,28 @@ export const MIGRATIONS: Migration[] = [
             `);
         },
     },
+    {
+        version: 80,
+        up(db) {
+            // The images the agents of a chat generated, listed with its outputs. The bytes stay in `tool_images`, so an item that goes takes its row along.
+            db.run(`
+                CREATE TABLE chat_image_outputs (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                    chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+                    source_chat_id TEXT,
+                    run_id TEXT NOT NULL,
+                    item_id TEXT NOT NULL REFERENCES stream_items(id) ON DELETE CASCADE,
+                    image_id TEXT NOT NULL,
+                    mime_type TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    folder_id TEXT,
+                    path TEXT,
+                    created_at INTEGER NOT NULL,
+                    UNIQUE(chat_id, item_id, image_id)
+                );
+                CREATE INDEX chat_image_outputs_item ON chat_image_outputs(item_id);
+            `);
+        },
+    },
 ];

@@ -204,6 +204,7 @@ function RoleToolDeny({
         workflows: m.desktop_settings_delegation_allow_workflows(),
         chats: m.desktop_settings_delegation_allow_chats(),
         coordination: m.desktop_settings_delegation_allow_coordination(),
+        images: m.desktop_settings_delegation_allow_images(),
         browser: m.desktop_settings_delegation_allow_browser(),
         git: m.desktop_settings_delegation_allow_git(),
     };

@@ -5,6 +5,7 @@ import {
     branchPrefixProblem,
     COMMIT_MESSAGE_SETTING_ID,
     DEFAULT_GLOBAL_PERMISSION,
+    DEFAULT_IMAGE_GENERATION,
     DOC_SOURCES,
     folderNames,
     gitSiteOf,
@@ -18,7 +19,7 @@ import {
 } from '@clowdy/protocol';
 
 import { isFixtureGitLabHost } from './fixtureGitLabSetup';
-import { FIXTURE_SHOT_PREFIX } from './fixtureScreenshot';
+import { FIXTURE_GEN_PREFIX, FIXTURE_SHOT_PREFIX } from './fixtureScreenshot';
 
 import type {
     AgentInfo,
@@ -28,6 +29,7 @@ import type {
     Attachment,
     Chat,
     ChatCiRun,
+    ChatImageOutput,
     ChatOutput,
     ChatTaskLink,
     ChatWorkspace,
@@ -102,6 +104,12 @@ export interface FixtureData {
     runTaskLinks: RunTaskLink[];
     items: Record<string, StreamItem[]>;
     artifacts: Artifact[];
+    /** Extra chat outputs besides the default `fixtureChatOutputs()`. */
+    chatOutputs?: ChatOutput[];
+    /** Generated image outputs of fixture chats. */
+    chatImageOutputs?: ChatImageOutput[];
+    /** Binary file contents by folder root, merged into the folder's memory file system. */
+    binaryFiles?: Record<string, Record<string, Uint8Array>>;
     /**
      * Markdown files of each folder's `.clowdy/docs`, by the folder's path, then by the path under it. A folder that is not listed has no
      * docs folder yet. Keyed by folder, as on disk: a folder several projects have shares its documents with all of them. A worktree is keyed by its own
@@ -611,6 +619,7 @@ function fixtureAgents(now: number): AgentInfo[] {
             id: 'codex',
             gitTextPriority: 0,
             chatTitles: { selected: false },
+            imageGeneration: { edits: true, choice: DEFAULT_IMAGE_GENERATION },
             name: 'Codex',
             custom: false,
             enabled: true,
@@ -682,6 +691,7 @@ function fixtureAgents(now: number): AgentInfo[] {
             id: 'cursor',
             gitTextPriority: 2,
             chatTitles: { selected: false },
+            imageGeneration: { edits: true, choice: DEFAULT_IMAGE_GENERATION },
             name: 'Cursor',
             custom: false,
             enabled: true,
@@ -2311,6 +2321,270 @@ export function withFixtureBrowser(data: FixtureData, now = Date.now()): Fixture
         createdAt: ago(12),
         updatedAt: ago(9),
     });
+
+    return data;
+}
+
+export const FIXTURE_IMAGES_CHAT_ID = 'c-14';
+export const FIXTURE_IMAGES_RUN_ID = 'r-images-1';
+
+/** A valid 1x1 terracotta PNG for fixture file outputs that open in the image Lightbox. */
+const FIXTURE_PNG_BYTES = Uint8Array.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xde, 0x00, 0x00, 0x00, 0x0c, 0x49,
+    0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xd8, 0x99, 0x91, 0x02, 0x00, 0x03, 0x41, 0x01, 0x95, 0x2f, 0x44, 0x26, 0x3b,
+    0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+]);
+
+/**
+ * Adds a chat (`c-14`) showing every image generation card state (done with 1 variant paired with a hidden `clowdy image generate` shell row,
+ * done with 4 variants, fallback, error, and running with 4 variants), plus image outputs and an image file output for preview testing.
+ */
+export function withFixtureImages(data: FixtureData, now = Date.now()): FixtureData {
+    const ago = (minutes: number) => now - minutes * MINUTE;
+    const orchestrator = data.runs.find(run => run.id === 'r-orch-1') as Run;
+    const runId = FIXTURE_IMAGES_RUN_ID;
+    const title = 'Design launch illustrations';
+    const image = (suffix: string) => ({ id: `${FIXTURE_GEN_PREFIX}-${suffix}`, mimeType: 'image/png' as const });
+
+    const entries: Array<[number, StreamItemBody]> = [
+        [
+            10,
+            {
+                kind: 'user',
+                text: 'Generate hero and onboarding illustrations for the release notes and save the workshop hero to assets/workshop.png.',
+            },
+        ],
+        // Paired shell row for `clowdy image generate`: must stay hidden beside the card below.
+        [
+            9.9,
+            {
+                kind: 'tool',
+                toolCallId: 'tc-img-shell-1',
+                name: 'Bash',
+                state: 'done',
+                input: {
+                    command:
+                        'clowdy image generate "Warm editorial illustration of a paper workshop" --save assets/workshop.png',
+                },
+                output: '{"saved":"assets/workshop.png"}',
+            },
+        ],
+        [
+            9.8,
+            {
+                kind: 'tool',
+                toolCallId: 'tc-img-1',
+                name: 'image_generation',
+                state: 'done',
+                input: {
+                    prompt: 'Warm editorial illustration of a paper workshop with terracotta light and clean geometry',
+                    count: 1,
+                    provider: 'codex',
+                    providerName: 'Codex',
+                },
+                images: [image('1')],
+            },
+        ],
+        [
+            9.5,
+            {
+                kind: 'tool',
+                toolCallId: 'tc-img-2',
+                name: 'image_generation',
+                state: 'done',
+                input: {
+                    prompt: 'Four monochrome icon concepts for a cloud workspace switcher on a warm stone background',
+                    count: 4,
+                    provider: 'cursor',
+                    providerName: 'Cursor',
+                },
+                images: [image('2a'), image('2b'), image('2c'), image('2d')],
+            },
+        ],
+        [
+            9.2,
+            {
+                kind: 'tool',
+                toolCallId: 'tc-img-3',
+                name: 'image_generation',
+                state: 'done',
+                input: {
+                    prompt: 'Minimal line diagram showing multi-agent task handoffs across two worktrees',
+                    count: 1,
+                    provider: 'cursor',
+                    providerName: 'Cursor',
+                    fallbackFrom: 'Codex',
+                },
+                images: [image('3')],
+            },
+        ],
+        [
+            9.0,
+            {
+                kind: 'tool',
+                toolCallId: 'tc-img-4',
+                name: 'image_generation',
+                state: 'error',
+                input: {
+                    prompt: 'Photorealistic dashboard banner in ultra-wide aspect ratio',
+                    count: 1,
+                    provider: 'codex',
+                    providerName: 'Codex',
+                },
+                error: 'Codex reached its image generation limit',
+            },
+        ],
+        [
+            8.8,
+            {
+                kind: 'assistant',
+                done: true,
+                text: 'Generated the workshop hero (saved to `assets/workshop.png`), four switcher icon variants, and the worktree diagram through the Cursor fallback.',
+            },
+        ],
+        [
+            2,
+            {
+                kind: 'user',
+                text: 'Now generate four badge illustrations for mobile onboarding.',
+            },
+        ],
+        [
+            1.9,
+            {
+                kind: 'tool',
+                toolCallId: 'tc-img-shell-5',
+                name: 'Bash',
+                state: 'running',
+                input: {
+                    command: 'clowdy image generate "Terracotta badge illustrations for mobile onboarding" --count 4',
+                },
+            },
+        ],
+        [
+            1.8,
+            {
+                kind: 'tool',
+                toolCallId: 'tc-img-5',
+                name: 'image_generation',
+                state: 'running',
+                input: {
+                    prompt: 'Terracotta badge illustrations for mobile onboarding cards on warm paper',
+                    count: 4,
+                    provider: 'codex',
+                    providerName: 'Codex',
+                },
+            },
+        ],
+    ];
+
+    data.items[runId] = entries.map(
+        ([minutes, body], index): StreamItem => ({
+            id: `${runId}-${index + 1}`,
+            runId,
+            seq: index + 1,
+            at: ago(minutes),
+            body,
+        })
+    );
+    data.runs.push({
+        id: runId,
+        projectId: orchestrator.projectId,
+        rootRunId: runId,
+        chatId: FIXTURE_IMAGES_CHAT_ID,
+        role: 'orchestrator',
+        name: 'Orchestrator 14',
+        summary: title,
+        status: 'running',
+        engine: 'claude',
+        createdAt: ago(10),
+        startedAt: ago(10),
+    });
+    data.chats.push({
+        id: FIXTURE_IMAGES_CHAT_ID,
+        projectId: orchestrator.projectId,
+        title,
+        mode: 'autopilot',
+        engine: 'claude',
+        orchestratorRunId: runId,
+        createdAt: ago(10),
+        updatedAt: ago(1.8),
+    });
+
+    const folderPath = '/Users/dev/car-rental';
+    const files = data.files[folderPath] ?? [];
+    if (!files.includes('assets/launch-banner.png')) data.files[folderPath] = [...files, 'assets/launch-banner.png'];
+    data.binaryFiles = {
+        ...data.binaryFiles,
+        [folderPath]: {
+            ...data.binaryFiles?.[folderPath],
+            'assets/launch-banner.png': FIXTURE_PNG_BYTES,
+        },
+    };
+
+    data.chatOutputs = [
+        ...(data.chatOutputs ?? []),
+        {
+            id: 'cho_img_readme',
+            projectId: FIXTURE_PROJECT_ID,
+            chatId: FIXTURE_IMAGES_CHAT_ID,
+            output: { folderId: 'fld_car_rental', path: 'README.md' },
+            createdAt: ago(9.5),
+        },
+        {
+            id: 'cho_img_banner',
+            projectId: FIXTURE_PROJECT_ID,
+            chatId: FIXTURE_IMAGES_CHAT_ID,
+            output: { folderId: 'fld_car_rental', path: 'assets/launch-banner.png' },
+            createdAt: ago(9.4),
+        },
+    ];
+    data.chatImageOutputs = [
+        ...(data.chatImageOutputs ?? []),
+        {
+            id: 'chio_1',
+            projectId: FIXTURE_PROJECT_ID,
+            chatId: FIXTURE_IMAGES_CHAT_ID,
+            image: {
+                runId,
+                itemId: `${runId}-3`,
+                imageId: `${FIXTURE_GEN_PREFIX}-1`,
+                mimeType: 'image/png',
+                title: 'Warm editorial workshop hero',
+            },
+            file: { folderId: 'fld_car_rental', path: 'assets/workshop.png' },
+            createdAt: ago(9.8),
+        },
+        {
+            id: 'chio_2',
+            projectId: FIXTURE_PROJECT_ID,
+            chatId: FIXTURE_IMAGES_CHAT_ID,
+            image: {
+                runId,
+                itemId: `${runId}-4`,
+                imageId: `${FIXTURE_GEN_PREFIX}-2a`,
+                mimeType: 'image/png',
+                title: 'Workspace switcher icon concept',
+            },
+            createdAt: ago(9.5),
+        },
+        {
+            id: 'chio_3',
+            projectId: FIXTURE_PROJECT_ID,
+            chatId: FIXTURE_IMAGES_CHAT_ID,
+            image: {
+                runId,
+                itemId: `${runId}-5`,
+                imageId: `${FIXTURE_GEN_PREFIX}-3`,
+                mimeType: 'image/png',
+                title: 'Multi-agent worktree diagram',
+            },
+            sourceChatId: 'c-6b',
+            sourceTitle: 'Illustration thread',
+            createdAt: ago(9.2),
+        },
+    ];
 
     return data;
 }

@@ -3,7 +3,13 @@ import { existsSync } from 'node:fs';
 import { commitMessageSetting } from '../engine/acp/catalog';
 import { runProgram } from '../process/run';
 import { failedRead, failedReadMessage, modelsOf, openedSession } from './acp-options';
-import { ANTIGRAVITY_ACP_ARGS, antigravityCommitMessage, antigravityPullRequest } from './antigravity-text';
+import { antigravityImages, antigravityNativeImages } from './antigravity-image';
+import {
+    ANTIGRAVITY_ACP_ARGS,
+    AUTHENTICATION_REQUIRED,
+    antigravityCommitMessage,
+    antigravityPullRequest,
+} from './antigravity-text';
 import { RpcError } from './appserver';
 
 import type { AgentModels, AgentUsage, AgentUsageWindow, MessageDescriptor } from '@clowdy/protocol';
@@ -15,9 +21,6 @@ const NETWORK_OR_VERIFY_ERROR =
     /\b(?:could not (?:reach|verify|connect)|failed to verify|unable to verify|connection refused|connection reset|proxyconnect|timed out|i\/o timeout|context deadline exceeded|no such host|temporary failure in name resolution|server misbehaving|no route to host|network is down|network is unreachable|dial tcp|tls|eof)\b|(?:Post|Get|Head|Put|Delete|Patch)\s+"https?:\/\//i;
 const UNSUPPORTED_SUBCOMMAND = /unexpected argument|unknown command/i;
 const USAGE_HELP = /^Usage(?:\s+of\b|:)/im;
-
-/** `agy acp` answers a session with `-32000 Authentication required` until somebody has signed in (1.5.22). */
-const AUTHENTICATION_REQUIRED = -32000;
 
 const SESSION_MINUTES = 5 * 60;
 const WEEK_MINUTES = 7 * 24 * 60;
@@ -427,6 +430,7 @@ export const antigravity: Provider = {
     gitTextPriority: 8,
     commitMessage: { kind: 'custom', run: antigravityCommitMessage },
     pullRequest: { kind: 'comparison', outputLimitIsTooLarge: true, run: antigravityPullRequest },
+    images: antigravityImages,
     installGuide: 'https://antigravity.google/docs/getting-started?tab=cli',
     updateGuide: 'https://antigravity.google/docs/getting-started?tab=cli',
     async latestRelease(fetcher, signal) {
@@ -446,6 +450,8 @@ export const antigravity: Provider = {
         programs: ['agy'],
         installDirs: ['AppData/Local/agy/bin'],
         launch: { kind: 'binary', args: ANTIGRAVITY_ACP_ARGS },
+        ownImages: true,
+        nativeImages: antigravityNativeImages,
         // In a terminal: it prints the Google link, then asks for the code the page shows.
         login: 'agy acp --login',
         // `initialize` says `_meta.antigravity.systemPrompt.append`, and a string there is the system prompt: a session opened with it answered a question about it, and one titled itself from the

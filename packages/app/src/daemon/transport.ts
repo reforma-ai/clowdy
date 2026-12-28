@@ -12,6 +12,7 @@ import type {
     BrowserSiteAccess,
     ChatCiRun,
     ChatId,
+    ChatImageOutput,
     ChatOutput,
     ChatPullRequestItem,
     ChatPullRequestLink,
@@ -595,8 +596,11 @@ export interface Transport {
         branch?: string
     ) => Promise<{ link: ChatPullRequestLink }>;
     unlinkChatPullRequest: (projectId: ProjectId, chatId: ChatId, url: string) => Promise<{ removed: boolean }>;
-    /** What agents added to the chat's Outputs, its threads included. Read again when `chat.outputs.changed` arrives. Rejects on a device whose daemon does not know outputs. */
-    getChatOutputs: (projectId: ProjectId, chatId: ChatId) => Promise<{ outputs: ChatOutput[] }>;
+    /** What agents added to the chat's Outputs, its threads included, plus generated images (omitted by older daemons). Read again when `chat.outputs.changed` arrives. Rejects on a device whose daemon does not know outputs. */
+    getChatOutputs: (
+        projectId: ProjectId,
+        chatId: ChatId
+    ) => Promise<{ outputs: ChatOutput[]; images?: ChatImageOutput[] }>;
     removeChatOutput: (projectId: ProjectId, chatId: ChatId, outputId: string) => Promise<{ removed: boolean }>;
     /** The CI the chat follows, as it was last read: that of its threads too for a top-level chat. Read again when `chat.ci.changed` arrives. Rejects on a device whose daemon does not follow CI. */
     getChatCi: (projectId: ProjectId, chatId: ChatId) => Promise<{ runs: ChatCiRun[] }>;

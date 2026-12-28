@@ -15,7 +15,14 @@ import { infoPanelPreferences } from './infoPanelPreferences';
 import { chatOutputEntries, SummaryOutputs, withLocalFolders } from './SummaryOutputs';
 import { ComposerBannerVariantContext } from './summaryContext';
 
-import type { BackendFolder, ChatOutput, ChatPullRequestItem, ChatTaskLink, TaskReference } from '@clowdy/protocol';
+import type {
+    BackendFolder,
+    ChatImageOutput,
+    ChatOutput,
+    ChatPullRequestItem,
+    ChatTaskLink,
+    TaskReference,
+} from '@clowdy/protocol';
 import type { Transport } from '../../daemon/transport';
 
 vi.mock('@clowdy/components/Toast', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
@@ -242,5 +249,105 @@ describe('SummaryOutputs', () => {
         getChatOutputs.mockResolvedValue({ outputs: [own(report)] });
         await act(async () => runInAction(() => (root.syncStatus = 'connected')));
         expect(rows()).toHaveLength(1);
+    });
+
+    it('lists image outputs, loads lazily on press into Lightbox gallery, steps, removes, and revokes object URLs', async () => {
+        const img1: ChatImageOutput = {
+            id: 'chio_1',
+            projectId: FIXTURE_PROJECT_ID,
+            chatId: 'c-6',
+            image: { runId: 'r-1', itemId: 'it-1', imageId: 'img-1', mimeType: 'image/png', title: 'Workshop hero' },
+            file: { folderId: 'fld_car_rental', path: 'assets/workshop.png' },
+            createdAt: 1,
+        };
+        const img2: ChatImageOutput = {
+            id: 'chio_2',
+            projectId: FIXTURE_PROJECT_ID,
+            chatId: 'c-6',
+            image: { runId: 'r-1', itemId: 'it-2', imageId: 'img-2', mimeType: 'image/png', title: 'Icon sheet' },
+            sourceChatId: 'c-6b',
+            sourceTitle: 'Illustration thread',
+            createdAt: 2,
+        };
+        const duplicateFile = own({ folderId: 'fld_car_rental', path: 'assets/workshop.png' }, { id: 'cho_dup' });
+        const getToolImage = vi.fn(async (_r: string, _i: string, id: string) => new Blob([id], { type: 'image/png' }));
+        const createUrl = vi
+            .spyOn(URL, 'createObjectURL')
+            .mockImplementation(blob => `blob:test-${(blob as Blob).size}-${createUrl.mock.calls.length}`);
+        const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+
+        await draw('c-6', {
+            getChatOutputs: async () => ({ outputs: [duplicateFile], images: [img1, img2] }),
+            getToolImage,
+        });
+
+        // Saved copy deduplicates into one row, using its path as the title hint; no full images loaded on panel open.
+        expect(rows()).toHaveLength(2);
+        expect(rows()[0]?.querySelector('[slot="label"]')?.getAttribute('title')).toBe('assets/workshop.png');
+        expect(rows()[1]?.textContent).toContain('Write the refund tests');
+        expect(getToolImage).not.toHaveBeenCalled();
+
+        // Press first image -> loads only that image and opens Lightbox (not openReference).
+        await act(async () => (rows()[0] as HTMLElement).click());
+        await vi.waitFor(() => expect(getToolImage).toHaveBeenCalledTimes(1));
+        expect(openReference).not.toHaveBeenCalled();
+        expect(document.body.querySelectorAll('[data-slot="lightbox-thumb"]')).toHaveLength(2);
+
+        // Stepping to the second image loads it lazily.
+        await act(async () => {
+            document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+        });
+        await vi.waitFor(() => expect(getToolImage).toHaveBeenCalledTimes(2));
+
+        // Removing an image output revokes its object URL and removes the row.
+        const removeButton = container.querySelector<HTMLElement>('button[aria-label="Remove output Icon sheet"]')!;
+        await act(async () => removeButton.click());
+        expect(rows()).toHaveLength(1);
+        expect(revokeUrl).toHaveBeenCalled();
+    });
+
+    it('shows a toast when loading an image output fails', async () => {
+        const img: ChatImageOutput = {
+            id: 'chio_fail',
+            projectId: FIXTURE_PROJECT_ID,
+            chatId: 'c-6',
+            image: { runId: 'r-1', itemId: 'it-1', imageId: 'broken', mimeType: 'image/png', title: 'Broken image' },
+            createdAt: 1,
+        };
+        await draw('c-6', {
+            getChatOutputs: async () => ({ outputs: [], images: [img] }),
+            getToolImage: async () => {
+                throw new Error('Not found');
+            },
+        });
+
+        await act(async () => (rows()[0] as HTMLElement).click());
+        await vi.waitFor(() => expect(toast.error).toHaveBeenCalledWith({ message: "Couldn't load image" }));
+    });
+
+    it('opens ordinary image files in Lightbox and falls back to openReference when unreadable', async () => {
+        const readable = own({ folderId: 'fld_car_rental', path: 'assets/banner.png' }, { id: 'cho_png' });
+        const missing = own({ folderId: 'fld_car_rental', path: 'assets/missing.webp' }, { id: 'cho_missing' });
+        vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:file-banner');
+        vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+
+        await draw('c-6', {
+            getChatOutputs: async () => ({ outputs: [readable, missing], images: [] }),
+        });
+        const fs = transport.fileSystem(FIXTURE_PROJECT_ID, 'fld_car_rental');
+        await fs.write('assets/banner.png', new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }));
+
+        // Readable PNG opens in Lightbox, not openReference.
+        await act(async () => (rows()[0] as HTMLElement).click());
+        await vi.waitFor(() =>
+            expect(document.body.querySelector('[data-status] img')?.getAttribute('src')).toBe('blob:file-banner')
+        );
+        expect(openReference).not.toHaveBeenCalled();
+
+        // Unreadable WebP falls back to openReference.
+        await act(async () => (rows()[1] as HTMLElement).click());
+        await vi.waitFor(() =>
+            expect(vi.mocked(openReference)).toHaveBeenCalledWith(root, root.selectedProject, missing.output)
+        );
     });
 });

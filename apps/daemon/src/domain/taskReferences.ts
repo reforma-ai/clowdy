@@ -171,16 +171,16 @@ function restBelow(path: string, root: string): string | undefined {
  * The root that holds `written` and what follows it: found by the way it is written, or else by where both really are (a link, `/var` and `/private/var`). The
  * innermost root wins, the one with the least left of the path, when roots lie inside each other; `undefined` when none holds it.
  */
-function holderOf(roots: readonly Root[], written: string): { folderId: string; rest: string } | undefined {
+function holderOf(roots: readonly Root[], written: string): (Root & { rest: string }) | undefined {
     // A path that ends in a slash names a folder, which the real path of a place does not keep.
     const place = `${slashed(placeOf(written))}${written.endsWith('/') ? '/' : ''}`;
-    let found: { folderId: string; rest: string } | undefined;
+    let found: (Root & { rest: string }) | undefined;
 
     for (const root of roots) {
         const rest = restBelow(written, root.path) ?? restBelow(place, slashed(placeOf(root.path)));
 
         if (rest !== undefined && (!found || rest.length < found.rest.length)) {
-            found = { folderId: root.folderId, rest };
+            found = { ...root, rest };
         }
     }
 
@@ -201,6 +201,25 @@ export function urlReferenceFromText(text: string): TaskReference | undefined {
     return link || URL_TEXT.test(trimmed)
         ? settleReference({ kind: 'url', url: link?.[2] ?? trimmed, title: link?.[1] })
         : undefined;
+}
+
+/** The folders of the space and the worktrees made from them. */
+const rootsOf = (store: Store, project: Project): Root[] => [
+    ...listWorkspacesOfProject(store.db, project.id).filter(workspace =>
+        project.folders.some(folder => folder.id === workspace.folderId)
+    ),
+    ...project.folders.map(folder => ({ folderId: folder.id, path: folder.path })),
+];
+
+/** Where a full path is in the space: its folder, the checkout of it that holds the path (the folder itself or a worktree), and the path inside. `undefined` outside every one. */
+export function placeInSpace(
+    store: Store,
+    project: Project,
+    path: string
+): { folderId: string; root: string; path: string } | undefined {
+    const holder = holderOf(rootsOf(store, project), slashed(path));
+
+    return holder && { folderId: holder.folderId, root: holder.path, path: settleReferencePath(holder.rest) };
 }
 
 /**
@@ -232,13 +251,7 @@ export function referenceFromText(store: Store, project: Project, text: string):
         return { folderId: main.id, path: settleReferencePath(written) };
     }
 
-    const roots: Root[] = [
-        ...listWorkspacesOfProject(store.db, project.id).filter(workspace =>
-            project.folders.some(folder => folder.id === workspace.folderId)
-        ),
-        ...project.folders.map(folder => ({ folderId: folder.id, path: folder.path })),
-    ];
-    const holder = holderOf(roots, written);
+    const holder = holderOf(rootsOf(store, project), written);
 
     if (!holder) {
         throw invalid(

@@ -311,7 +311,7 @@ describe('delegation settings', () => {
         expect(document.querySelector('[role="group"][aria-label="Claude Code tools"]')).toBeNull();
         expect(document.body.textContent).not.toContain('Enable sub-agents');
         expect(document.querySelectorAll('[role="group"][aria-label="Clowdy commands"] [role="switch"]')).toHaveLength(
-            5
+            6
         );
     });
 

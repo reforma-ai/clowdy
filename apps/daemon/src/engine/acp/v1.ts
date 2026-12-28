@@ -2,6 +2,7 @@ import { Readable, Writable } from 'node:stream';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION, RequestError } from '@agentclientprotocol/sdk/unstable';
 
 import { EngineFailure, errorMessage } from '../../errors';
+import { inheritedEnv } from '../../process/env';
 import { stderrOf } from '../process';
 import { BRIDGE_SERVER_NAME } from './bridge';
 import { answeredInTime, Channel, ProcessEnded, toWebReadable, watchEnd } from './connection';
@@ -20,6 +21,7 @@ import {
 import { classifyThrown, failureEvent, processEnded } from './failure';
 import { UpdateMapper } from './mapper';
 import { COMPACT_TOOL } from './mapper-core';
+import { NativeImages } from './native-images';
 import { promptImages } from './prompt-images';
 import { PromptSuggestionWindow } from './promptSuggestions';
 import { subagentTransport, V1Subagents } from './v1-subagents';
@@ -135,6 +137,8 @@ export const clientCapabilities = (
 
 type Item =
     | { kind: 'update'; sessionId: string; update: SessionUpdate }
+    /** The agent named the file of an image it made (`NativeImageAdapter.report`). */
+    | { kind: 'image'; params: unknown }
     | { kind: 'stop'; response: PromptResponse }
     | { kind: 'failed'; error: unknown }
     | { kind: 'exited' }
@@ -455,6 +459,23 @@ export class V1Layer implements ProtocolLayer {
                 }
             });
 
+        const report = agent.nativeImages?.report;
+
+        if (report) {
+            // The agent asks or only tells, as it likes; the params are read when their turn in the channel comes.
+            const reported = ({ params }: { params: unknown }) => {
+                if (reading && prompting) channel.push({ kind: 'image', params });
+
+                return {};
+            };
+
+            app.onRequest(report.method, (params: unknown) => params, reported).onNotification(
+                report.method,
+                (params: unknown) => params,
+                context => void reported(context)
+            );
+        }
+
         const input = transport?.input ?? rawInput;
         const output = Writable.toWeb(proc.child.stdin as Writable) as WritableStream<Uint8Array>;
         const connection = app.connect(ndJsonStream(output, input));
@@ -740,6 +761,15 @@ export class V1Layer implements ProtocolLayer {
                 };
             }
 
+            const images = agent.nativeImages
+                ? await NativeImages.open(agent.nativeImages, {
+                      env: { ...inheritedEnv(deps.env), ...agent.env },
+                      cwd: options.cwd,
+                      sessionId: id,
+                  })
+                : undefined;
+            const shown = (event: EngineEvent) => images?.event(event) ?? event;
+
             prompting = true;
             const prompt: ContentBlock[] = await promptImages(
                 `${preface}${options.prompt}`,
@@ -803,18 +833,25 @@ export class V1Layer implements ProtocolLayer {
                 if (item.kind === 'update') {
                     transport?.consumed(item.update);
                     if (children && (item.sessionId !== id || item.update.sessionUpdate === 'subagent_update')) {
-                        yield* children.update(item.sessionId, item.update, id);
+                        for (const event of children.update(item.sessionId, item.update, id)) yield shown(event);
                     } else {
                         for (const event of mapper.update(item.update)) {
-                            yield event;
+                            yield shown(event);
                             const auto = observe(event);
                             if (auto) yield auto;
                         }
                     }
+                    if (images) yield* await images.look();
                     continue;
                 }
 
-                yield* children?.finish() ?? [];
+                if (item.kind === 'image') {
+                    if (images) yield* await images.report(item.params);
+                    continue;
+                }
+
+                for (const event of children?.finish() ?? []) yield shown(event);
+                if (images && (item.kind === 'stop' || item.kind === 'failed')) yield* await images.finish();
 
                 // Whatever ended it, the prompt takes no steer any more.
                 host.promptIs('over');

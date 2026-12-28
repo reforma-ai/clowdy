@@ -73,7 +73,7 @@ import { clearViewed, listViewed, setViewed } from '../db/viewed';
 import { readWorkflowConcurrency } from '../db/workflowSettings';
 import { chatsOfWorkspace } from '../db/workspaces';
 import { readDocsTree } from '../docs/tree';
-import { chatOutputs, removeChatOutput } from '../domain/chatOutputs';
+import { chatImageOutputs, chatOutputs, removeChatOutput } from '../domain/chatOutputs';
 import {
     linkChatPullRequest,
     listHydratedChatPullRequests,
@@ -1291,7 +1291,7 @@ export function createRoutes(context: RouteContext): Route[] {
                 assertProjectAccess(actor, id);
                 const chat = requireChat(store, chatId, actor);
                 if (chat.projectId !== id) throw notFound('Chat', chatId);
-                return json({ outputs: chatOutputs(store, chatId) });
+                return json({ outputs: chatOutputs(store, chatId), images: chatImageOutputs(store, chatId) });
             },
         },
         {

@@ -44,6 +44,7 @@ import type {
     BrowserSiteAccess,
     ChatCiRun,
     ChatId,
+    ChatImageOutput,
     ChatOutput,
     ChatPullRequestItem,
     ChatPullRequestLink,
@@ -1394,7 +1395,10 @@ export class HttpTransport implements Transport {
         return this.#rpc('DELETE', route);
     }
 
-    getChatOutputs(projectId: ProjectId, chatId: ChatId): Promise<{ outputs: ChatOutput[] }> {
+    getChatOutputs(
+        projectId: ProjectId,
+        chatId: ChatId
+    ): Promise<{ outputs: ChatOutput[]; images?: ChatImageOutput[] }> {
         return this.#get(ROUTES.projectChatOutputs(projectId, chatId));
     }
 

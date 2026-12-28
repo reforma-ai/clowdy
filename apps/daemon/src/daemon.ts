@@ -76,6 +76,7 @@ import { PowerService, type SleepBlocker } from './power';
 import { inheritedEnv } from './process/env';
 import { announceAgentsChanged, announceModelsChanged } from './providers/announce';
 import { TextGeneration } from './providers/generate';
+import { ImageGeneration } from './providers/images';
 import { ModelCatalog } from './providers/models';
 import { neutralDir } from './providers/neutralDir';
 import { PullRequestDescriptions } from './providers/prDescription';
@@ -86,6 +87,7 @@ import { ChatTitles } from './runs/chatTitles';
 import { CiRuns, type CiSource } from './runs/ciRuns';
 import { ChatCompletions } from './runs/completion';
 import { RunDriver } from './runs/driver';
+import { dropImageCopies, pruneImageCopies } from './runs/image-copies';
 import { ThreadNotices } from './runs/notices';
 import { PrTriageService, type PullRequestTriageProvider } from './runs/prTriage';
 import { ChatQueue } from './runs/queue';
@@ -159,6 +161,7 @@ export interface DaemonOptions {
     gitEnvironment?: WriteEnvironment;
     /** Replaces the runner of the agents' no-tools runs (commit messages); tests use it to give a run a limit of its own. */
     textGeneration?: TextGeneration;
+    imageGeneration?: Pick<ImageGeneration, 'enabled' | 'generate' | 'stop'>;
     /** The system assertion is supplied by the entry point; test daemons do not change host sleep. */
     sleepBlocker?: SleepBlocker;
     /** Replaces the retention and the timing of the event log's pruner; tests use it to prune at once. */
@@ -299,6 +302,9 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                         threads,
                         workflows,
                         config,
+                        ...(!agents.hasOwnImages(run.engine) && {
+                            images: { generation: imageGeneration, attachments },
+                        }),
                         directQuestionDefault: agents.questionElicitation(run.engine) === false,
                         pauseQuestion: (id, question) => driver.pauseQuestion(id, question),
                     },
@@ -391,6 +397,13 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 onUsage: (id, usage, startedAt) => runs.limits.reconcile(id, usage, startedAt),
                 announce: () => announceAgentsChanged(store),
             });
+        const imageGeneration = options.imageGeneration ?? new ImageGeneration({ agents, providers });
+        // The images an agent looks at go with their chat, also one that was deleted while the daemon was off.
+        void pruneImageCopies(store, config.dataDir).catch(() => undefined);
+        const stopImageCopies = store.subscribe(events => {
+            for (const { data } of events)
+                if (data.type === 'chat.deleted') void dropImageCopies(config.dataDir, data.chatId);
+        });
         const files = new FilesService();
         // One environment for every write, so the signing agent found for a commit is the one a push uses.
         const gitEnvironment = options.gitEnvironment ?? new WriteEnvironment();
@@ -601,6 +614,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 await hostedBrowserSetup.stop();
                 await hostedBrowser.stop();
                 // Stop delivery timers before the store closes; pending notices remain durable.
+                imageGeneration.stop();
+                stopImageCopies();
                 notices.stop();
                 autopilot.stop();
                 prTriage.stop();

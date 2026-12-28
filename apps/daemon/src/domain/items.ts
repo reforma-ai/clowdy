@@ -1,3 +1,4 @@
+import { chatsListingImagesOf } from '../db/chatOutputs';
 import {
     canReusePendingSession,
     deleteItemsFrom,
@@ -147,19 +148,24 @@ export function forgetRewindPoints(store: Store, run: StreamOwner): void {
 
 /**
  * Copies stored items (`listItemsWithRefs`) into another run's stream as new rows: new ids, the same `seq`, time and rewind point, and `rewrite` says what
- * each body becomes. The copies are not published: the run is new, and a client reads its stream when it opens it. Call it inside a transaction.
+ * each body becomes. Answers the id of each item's copy. The copies are not published: the run is new, and a client reads its stream when it opens it. Call it inside a transaction.
  */
 export function copyItems(
     store: Store,
     items: readonly { item: StreamItem; ref?: string }[],
     toRunId: string,
     rewrite: (body: StreamItemBody) => StreamItemBody
-): void {
+): Map<string, string> {
+    const copies = new Map<string, string>();
+
     for (const { item, ref } of items) {
         const copy = { ...item, id: newId('itm'), runId: toRunId, body: rewrite(item.body) };
         insertItem(store.db, copy, ref);
         copyToolImages(store.db, item.id, copy.id);
+        copies.set(item.id, copy.id);
     }
+
+    return copies;
 }
 
 /**
@@ -173,10 +179,12 @@ export function cutStream(store: Store, run: StreamOwner, fromSeq: number): Stre
         const items = listItems(store.db, run.id, fromSeq - 1);
         const calls = items.flatMap(item => (item.body.kind === 'tool' ? [item.body.toolCallId] : []));
         const removedRunIds = items.length > 0 ? runsStartedAfter(store.db, run.id, calls, items[0].at) : [];
+        const listing = chatsListingImagesOf(store.db, removedRunIds, { runId: run.id, seq: fromSeq });
 
         deleteItemsFrom(store.db, run.id, fromSeq);
         deleteRuns(store.db, removedRunIds);
         store.emit(run.projectId, { type: 'stream.truncated', runId: run.id, fromSeq, removedRunIds });
+        for (const { projectId, chatId } of listing) store.emit(projectId, { type: 'chat.outputs.changed', chatId });
 
         return items;
     });
