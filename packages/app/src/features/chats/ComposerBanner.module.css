@@ -43,6 +43,11 @@
     padding: var(--spacing-xxs) var(--spacing-xs);
 }
 
+/* In the Info panel the 40px heading brings the room above the first row, so its text has the same gap to the divider and to the row's hover plate. */
+.listRows[data-variant='popover'] {
+    padding-block-start: 0;
+}
+
 .listNote {
     padding: var(--spacing-2) var(--spacing-md) var(--spacing-xs);
 }

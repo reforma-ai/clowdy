@@ -285,10 +285,12 @@ function AgentsHeader({ chatId, count }: { chatId: ChatId; count: number }) {
  */
 function BackgroundItems({ runId, items }: { runId: RunId; items: BackgroundItem[] }) {
     const root = useRootStore();
+    const variant = use(ComposerBannerVariantContext);
 
     return (
         <GridList
             aria-label={m.desktop_conversation_background_work()}
+            data-variant={variant}
             size="sm"
             keyboardNavigationBehavior="tab"
             className={styles.backgroundList}
