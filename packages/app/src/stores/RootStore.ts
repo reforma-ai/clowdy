@@ -23,6 +23,7 @@ import {
     TransportError,
 } from '../daemon/transport';
 import { chatOfRun, resolveSelection, visibleChats } from '../features/agents/agentTree';
+import { worktreeNameScope } from '../features/agents/worktreeCards';
 import { discardSpace, prepareRemoteSpace, prepareSpaceForMachine } from '../features/backends/backendActions';
 import { onProvisionalRenamed, watchOutboxes } from '../features/backends/backendOutbox';
 import { accountOf, BackendRequestError } from '../features/backends/backendsStore';
@@ -117,6 +118,7 @@ import type {
     WorkerSpaceFolderPlaceRequest,
     WorkerSpaceFolderPlaceResult,
     WorkspaceId,
+    WorktreeNamesDocument,
     WorktreeStart,
 } from '@clowdy/protocol';
 import type { BackendConnection, BackendWorkspaceBinding, BackendWorkspaceStatus } from '../bridge/backends';
@@ -2314,6 +2316,27 @@ export class RootStore {
             this.projectUi(projectId).reconcileRemoteNewChatDrafts(daemonId, projectId, snapshot.newChatDrafts);
         }
         this.#reconcileProjectUiOrder(daemonId, snapshot);
+        if (snapshot.worktreeNames) this.#syncWorktreeNames(daemonId, projectId, snapshot.worktreeNames);
+    }
+
+    worktreeNamesScope(projectId: ProjectId, daemonId: string): string {
+        const space = this.#isLocalDaemon(daemonId)
+            ? undefined
+            : this.spaceForUiProject(this.uiProjectIdFor(projectId));
+        return worktreeNameScope(projectId, daemonId, space);
+    }
+
+    #syncWorktreeNames(daemonId: string, projectId: ProjectId, document: WorktreeNamesDocument): void {
+        const transport = this.daemons.transportOf(daemonId);
+        const write = transport.saveProjectWorktreeNames;
+        if (!write) return;
+
+        this.ui.worktreeNames.sync(
+            this.worktreeNamesScope(projectId, daemonId),
+            document,
+            update => write.call(transport, projectId, update),
+            !this.cloudOnly
+        );
     }
 
     #uiOrderSyncEntry(syncKey: string): ProjectUiOrderSyncEntry {
@@ -4400,6 +4423,8 @@ export class RootStore {
                 );
             } else if (data.type === 'projectOrder.upserted') {
                 this.#applyRemoteProjectUiOrder(session.daemonId, event.projectId, data.uiOrder);
+            } else if (data.type === 'worktreeNames.upserted') {
+                this.#syncWorktreeNames(session.daemonId, event.projectId, data.worktreeNames);
             } else if (data.type === 'chat.upserted') {
                 this.#chatDaemons.add(data.chat.id, session.daemonId);
                 if (data.chat.workspace?.id) this.#workspaceDaemons.add(data.chat.workspace.id, session.daemonId);
@@ -4679,6 +4704,7 @@ export class RootStore {
         for (const index of [this.#chatDaemons, this.#runDaemons, this.#workspaceDaemons]) index.drop(peer.daemonId);
         for (const project of peer.projects) {
             this.#uiOrderSync.delete(`${peer.daemonId}\0${project.id}`);
+            this.ui.worktreeNames.disconnect(this.worktreeNamesScope(project.id, peer.daemonId));
         }
     }
 
@@ -4905,6 +4931,7 @@ export class RootStore {
         state?.source?.dispose();
         this.#clearProjectIndexes(projectId, session.daemonId, state);
         this.#uiOrderSync.delete(`${session.daemonId}\0${projectId}`);
+        this.ui.worktreeNames.disconnect(this.worktreeNamesScope(projectId, session.daemonId));
         session.states.delete(projectId);
         session.projects = session.projects.filter(project => project.id !== projectId);
         // Another device may have a project of the same ID, whose place stays as it is.

@@ -30,7 +30,6 @@ import { folderHiddenKeys } from './hiddenFoldersView';
 import { openWorktreeWorkspace } from './openWorktreeWorkspace';
 import { openRenameWorktree } from './RenameWorktreeDialog';
 import { samePath, worktreeLabel } from './workspaceChoice';
-import { worktreeNameScope } from './worktreeCards';
 
 import type { Chat, ChatWorkspace } from '@clowdy/protocol';
 import type { DragEvent, MouseEvent } from 'react';
@@ -207,13 +206,13 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
         : (card.pending || card.missing) && !liveCardBranch && !liveCardHead
           ? m.desktop_conversation_worktree()
           : worktreeLabel({ branch: liveCardBranch, head: liveCardHead });
-    const space = card.isLocal === false ? root.spaceForUiProject(ui.projectId) : undefined;
-    const nameScope = worktreeNameScope(project.id, card.daemonId, space);
+    const daemonId = card.daemonId ?? root.resolveDaemonId({ projectId: project.id });
+    const nameScope = root.worktreeNamesScope(project.id, daemonId);
     const nameKeys = [card.key, ...(card.orderAliases ?? [])];
     const names = root.ui.worktreeNames;
     const savedName = card.main ? undefined : names.find(nameScope, nameKeys);
     useEffect(() => {
-        if (savedName && nameKeys.some(key => !savedName.keys.includes(key))) names.save(nameScope, nameKeys);
+        if (!card.main && nameKeys.length > 1) void names.save(nameScope, nameKeys)?.catch(() => undefined);
     });
     const name = savedName?.name ?? branch;
     const title = name ? `${card.folderName}, ${name}` : card.folderName;
