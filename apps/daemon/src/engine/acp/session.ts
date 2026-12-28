@@ -547,12 +547,13 @@ export class AcpSession implements EngineSession {
                 ? this.deps.bridge.register(this.options.tools, this.signal, agent.elicitation)
                 : undefined;
 
-        const env = withCli(
+        const full = withCli(
             buildAgentEnv({ daemonEnv: this.deps.env, path, set: { ...this.options.env, ...agent.env } }),
             this.access?.cli,
             this.deps.shim,
             agent.id
         );
+        const env = { ...full, ...agent.withoutQuestionTool?.(full) };
 
         return (this.deps.spawn ?? spawnInOwnGroup)({
             command: agent.command,

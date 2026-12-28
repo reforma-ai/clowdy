@@ -41,6 +41,8 @@
    ============================================ */
 
     .toast {
+        --toast-foreground: var(--color-contrast-content);
+
         position: relative;
         touch-action: pan-y;
         overscroll-behavior-x: contain;
@@ -57,7 +59,7 @@
         /* Inverted against the page, same idea as the desktop-app offer. */
         background: var(--color-contrast);
         border: 1px solid color-mix(in srgb, var(--color-contrast-content) 16%, transparent);
-        color: var(--color-contrast-content);
+        color: var(--toast-foreground);
         outline: none;
         forced-color-adjust: none;
         animation: slide-in-from-right 400ms;
@@ -67,9 +69,10 @@
     }
 
     .toast[data-contrast='false'] {
+        --toast-foreground: var(--color-text);
+
         background: var(--color-surface);
         border-color: var(--color-surface-border);
-        color: var(--color-text);
     }
 
     /* `:not(...)` keeps these above the Button's own `.button[data-variant][data-color]` colors, which a bare `.close[data-variant]` lost to. */
@@ -222,6 +225,19 @@
     .progress {
         --clowdy-progress-track: color-mix(in srgb, currentColor 15%, transparent);
         --clowdy-progress-fill: currentColor;
+    }
+
+    .toast[data-toast-shimmer] {
+        --toast-icon: var(--spacing-12);
+    }
+
+    .toast .shimmerTitle {
+        --shimmer-highlight: var(--toast-foreground);
+        --shimmer-text: color-mix(in srgb, var(--toast-foreground) 72%, transparent);
+
+        @media (prefers-reduced-motion: reduce) {
+            -webkit-text-fill-color: var(--toast-foreground);
+        }
     }
 
     .close {

@@ -1,5 +1,6 @@
 import { commitMessageSetting } from '../engine/acp/catalog';
 import { runProgram } from '../process/run';
+import { jsonObject } from './jsonObject';
 import { openCodeCommitRecipe, openCodeMajor, openCodeTitleRecipe, ownOpenCodeSetup } from './opencode-text';
 import { pullRequestFrom } from './pullRequestRecipe';
 
@@ -36,29 +37,43 @@ export function openCodeInstructionsEnv(
     file: string,
     env: Readonly<Record<string, string>>
 ): Record<string, string> | undefined {
-    const raw = env.OPENCODE_CONFIG_CONTENT;
-    let config: Record<string, unknown> = {};
+    const config = jsonObject(env.OPENCODE_CONFIG_CONTENT);
 
-    if (raw !== undefined && raw.trim() !== '') {
-        let parsed: unknown;
-
-        try {
-            parsed = JSON.parse(raw);
-        } catch {
-            return undefined;
-        }
-
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
-
-        config = parsed as Record<string, unknown>;
-    }
-
+    if (!config) return undefined;
     if (config.instructions !== undefined && !Array.isArray(config.instructions)) return undefined;
 
     return {
         OPENCODE_CONFIG_CONTENT: JSON.stringify({
             ...config,
             instructions: [...((config.instructions as unknown[] | undefined) ?? []), file],
+        }),
+    };
+}
+
+/**
+ * Denies OpenCode's own `question` tool, which takes it out of what the model is sent (read in `core/src/tool.ts` of 2.x; 1.x does not offer it over ACP). The rule is
+ * the last one, since the last that matches wins, and joins the rules the content already has: the `ask` preset's or the person's own.
+ */
+export function openCodeWithoutQuestions(env: Readonly<Record<string, string>>): Record<string, string> | undefined {
+    const config = jsonObject(env.OPENCODE_CONFIG_CONTENT);
+
+    if (!config) return undefined;
+
+    // One word stands for every tool.
+    const rules = typeof config.permission === 'string' ? { '*': config.permission } : (config.permission ?? {});
+
+    if (typeof rules !== 'object' || Array.isArray(rules)) return undefined;
+
+    const { question: _question, ...others } = rules as Record<string, unknown>;
+
+    return {
+        OPENCODE_CONFIG_CONTENT: JSON.stringify({
+            ...config,
+            permission: { ...others, question: 'deny' },
+            // 2.x reads its own list after the object, so a rule for every tool in it would bring the question back.
+            ...(Array.isArray(config.permissions) && {
+                permissions: [...config.permissions, { action: 'question', resource: '*', effect: 'deny' }],
+            }),
         }),
     };
 }
@@ -190,6 +205,7 @@ export const opencode: Provider = {
         compact: '/compact',
         // OpenCode has no system prompt field in ACP; its `instructions` take the prompt from a file, in the content of the same variable (above).
         systemPromptEnv: openCodeInstructionsEnv,
+        withoutQuestionTool: openCodeWithoutQuestions,
         settings: [commitMessageSetting('OpenCode', true)],
     },
     // `opencode auth login` asks which integration and method in a menu (`opencode auth login <integration> --method <id>` skips the menu; the wizard needs a terminal), so the

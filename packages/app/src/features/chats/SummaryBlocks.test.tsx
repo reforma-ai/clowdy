@@ -717,8 +717,8 @@ describe('pull requests in Source Control', () => {
         expect(rows()[0]!.textContent).toMatch(/^Charge a weekend surchargePR #128/);
         expect(rows()[0]!.getAttribute('aria-label')).toContain('Open PR 128 on GitHub: Open');
         expect(rows()[0]!.querySelector('svg[data-state="open"]')).not.toBeNull();
-        expect(rows()[0]!.querySelector('[data-check="failed"]')).not.toBeNull();
-        expect(rows()[0]!.querySelector('[data-check="passed"]')).not.toBeNull();
+        expect(rows()[0]!.querySelector('[data-check="failed"]')?.textContent).toBe('1');
+        expect(rows()[0]!.querySelector('[data-check="running"]')?.textContent).toBe('5/7');
         expect(block('PRs')).toBeNull();
         expect(await generate('PR')).toBeUndefined();
         await press(syncMenu());
@@ -1491,16 +1491,16 @@ describe('the rows of the changes group', () => {
             await settle();
         };
 
-        // A branch with commits that are not in its base and some to push, a tree too big to list: the lines of the tooltip are Info's.
+        // A branch with commits that are not in its base, one to merge from it and some to push, a tree too big to list: the lines of the tooltip are Info's, and the update comes before the push.
         await start({ wrap: crowded, tweak: noPullRequest, undrawn: true });
         await drawBoth(FIXTURE_WORKSPACE_CHAT_ID);
         await open();
-        await vi.waitFor(() => expect(railLines()).toContain('9 commits to push'));
+        await vi.waitFor(() => expect(railLines()).toContain('1 commit to merge from main'));
 
-        expect(railLines()).toEqual(['30 commits not in main', '9 commits to push', '3+ uncommitted files']);
+        expect(railLines()).toEqual(['30 commits not in main', '1 commit to merge from main', '3+ uncommitted files']);
         expect(text('Source control')).toContain('30 ahead');
         expect(block('Commits').querySelector('[role="row"]')).toBe(uncommittedRow('3+'));
-        expect(block('Source control').querySelector('[data-sync="push"]')).not.toBeNull();
+        expect(block('Source control').querySelector('[data-sync="update"]')).not.toBeNull();
 
         // Checks that fail on the open pull request are what the rail's first line says, and Info's PR row shows the failure without duplicating a warning under Sync.
         await start({ undrawn: true });

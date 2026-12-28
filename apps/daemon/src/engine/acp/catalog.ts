@@ -82,6 +82,11 @@ export interface AgentSpec {
     launch: Launch;
     /** Variables the agent is always started with. */
     env?: Record<string, string>;
+    /**
+     * Takes the agent's own question tool away for a session, so that questions come only through `ask_user`: the variables to add, given everything the
+     * process would start with (the person's own values among them, which are added to and never replaced). `undefined` leaves the environment as it is.
+     */
+    withoutQuestionTool?: (env: Readonly<Record<string, string>>) => Record<string, string> | undefined;
     /** What a person runs in a terminal to sign in. */
     login?: string;
     /** Sent as the `_meta` of `session/new`: options the agent's adapter reads (Claude's adapter takes SDK options under `claudeCode.options`). */

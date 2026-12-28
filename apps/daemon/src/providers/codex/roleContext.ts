@@ -40,7 +40,7 @@ export function codexConfigServers(env: Env): string[] {
  * this adds is one table each: Codex applies the keys of the override one after another, and a table written after a dotted key of the same name would
  * replace it. The adapter folds `mcp_servers` the same way (`expandConfigTables` of `codex-acp@2.8.0`).
  */
-function folded(config: Json, table: string): { rest: Json; value: Json } {
+export function folded(config: Json, table: string): { rest: Json; value: Json } {
     const value: Json = isObject(config[table]) ? { ...(config[table] as Json) } : {};
     const rest: Json = {};
     for (const [key, item] of Object.entries(config)) {

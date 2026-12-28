@@ -59,15 +59,28 @@ it('uses one leading tile for messages, status, results, and progress', async ()
     await act(async () => void keys.push(toast.error({ message: 'Failed' })));
     expect(icons()).toBe(3);
 
+    let phase = 'Waiting in queue';
     let merge!: ReturnType<typeof toast.progress>;
     await act(async () => {
-        merge = toast.progress({ title: 'Merging branches', icon: OperationIcon, total: 1, initialValue: null });
+        merge = toast.progress({
+            title: 'Merging branches',
+            icon: OperationIcon,
+            total: 1,
+            initialValue: null,
+            shimmerTitle: true,
+            format: () => phase,
+        });
     });
     const operation = document.querySelector('[data-operation-icon]')?.closest('[data-toast]');
     expect(operation).toBeDefined();
     expect(operation?.querySelector('[data-toast-icon]')).not.toBeNull();
-    expect(operation?.querySelector('[role="progressbar"]')).not.toBeNull();
+    expect(operation?.querySelector('[role="progressbar"]')).toBeNull();
     expect(operation?.querySelector('[data-toast-spinner]')).toBeNull();
+    expect(operation?.textContent).toBe('Waiting in queue');
+
+    phase = 'Merging branches';
+    await act(async () => merge.update(null));
+    expect(operation?.querySelector('[slot="title"]')?.textContent).toBe('Merging branches');
 
     await act(async () => {
         merge.close();

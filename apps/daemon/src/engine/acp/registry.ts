@@ -75,6 +75,7 @@ export interface ResolvedAgent {
     roleContext?: AgentSpec['roleContext'];
     /** `AgentSpec.systemPromptMeta`: the `_meta` of the session requests that carries the system prompt, for an agent that takes it there. */
     systemPromptMeta?: AgentSpec['systemPromptMeta'];
+    withoutQuestionTool?: AgentSpec['withoutQuestionTool'];
     /** `AgentSpec.systemPromptEnv`: how the system prompt reaches an agent through the environment it starts with. */
     systemPromptEnv?: AgentSpec['systemPromptEnv'];
     /** The `_meta` of the client capabilities in `initialize` (see `AgentSpec.clientMeta`). */
@@ -811,6 +812,7 @@ export class AgentRegistry {
             ...(spec.denyNativeTools && { denyNativeTools: spec.denyNativeTools }),
             ...(spec.roleContext && { roleContext: spec.roleContext }),
             ...(spec.systemPromptMeta && { systemPromptMeta: spec.systemPromptMeta }),
+            ...(spec.withoutQuestionTool && { withoutQuestionTool: spec.withoutQuestionTool }),
             ...(spec.systemPromptEnv && { systemPromptEnv: spec.systemPromptEnv }),
             ...(spec.clientMeta && { clientMeta: spec.clientMeta }),
             ...(spec.strictModelSelection && { strictModelSelection: true }),

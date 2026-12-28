@@ -77,7 +77,7 @@ Feedback and status
 - `Attachment` — `Attachments`, `Attachment`, `PreviewableAttachment`. `FileIcon` (+ `FileIconColorScheme`, which no one provides yet: icons use their dark variants). `FileDropOverlay`. `Image`.
 - `CodeHighlighter` — Shiki block. `codeLanguages` — `codeLanguage`, `codeHighlighter` for CodeMirror.
 
-Hooks (`@clowdy/components/hooks`): `useStickToBottom`, `useFileDrag`, `useFilePaste`, `useClickout`, `useControlledState`.
+Hooks (`@clowdy/components/hooks`): `useStickToBottom`, `useFileDrag`, `useFilePaste`, `useClickout`, `useControlledState`, `useDarkTheme`.
 
 ## Left out of the Reforma copy
 

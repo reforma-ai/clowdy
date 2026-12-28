@@ -4,7 +4,7 @@ import { plainTextToDoc } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
 import { getLocale, setLocale } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
-import { Merge } from '@clowdy/icons/14';
+import { MergeInto } from '@clowdy/icons/14';
 import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
@@ -21,6 +21,7 @@ import {
 import { FixtureTransport, type FixtureTransportOptions } from '../../daemon/fixtureTransport';
 import { TransportError } from '../../daemon/transport';
 import { RootStore, RootStoreProvider } from '../../stores';
+import { registerComposer } from '../chats/composerBridge';
 import { openEffects, refreshFolderGit } from '../openWith';
 import { openBranchMergeDialog } from './BranchMergeDialog';
 import { branchSwitchOf } from './BranchSwitch';
@@ -741,7 +742,7 @@ describe('the sync button in the sidebar', () => {
 
         expect(syncKind()).toBe('blocked');
         expect(syncButton().closest('[data-sync]')?.getAttribute('data-sync-tone')).toBe('danger');
-        expect(syncButton().disabled).toBe(true);
+        expect(syncButton().disabled).toBe(false);
         expect(syncCopy()).toBe('Resolve conflicts');
         expect(syncButton().getAttribute('aria-label')).toBe('Resolve conflicts');
         expect(syncButton().querySelector('svg')).not.toBeNull();
@@ -752,6 +753,40 @@ describe('the sync button in the sidebar', () => {
         });
         await settle();
         expect(document.querySelector('[role="tooltip"]')).toBeNull();
+    });
+
+    it('asks the agent to resolve conflicts on press, and aborts the merge from its menu', async () => {
+        await start({ gitWrites: { remote: 'level' } });
+        const abort = vi.spyOn(transport, 'abortGit').mockResolvedValue({ state: 'done', action: 'abort' });
+        await openMenu();
+        expect(item('Abort merge')).toBeUndefined();
+        await press(dropdown());
+        act(() =>
+            runInAction(() => {
+                const current = model.facts.status.value;
+                if (current?.isRepository) model.facts.status.value = { ...current, merging: { conflicts: 2 } };
+            })
+        );
+
+        const appendText = vi.fn(() => true);
+        const unregister = registerComposer(vi.fn(), undefined, appendText);
+        try {
+            await press(syncButton());
+            expect(appendText).toHaveBeenCalledExactlyOnceWith('Resolve the merge conflicts');
+        } finally {
+            unregister();
+        }
+
+        await openMenu();
+        await press(item('Abort merge'));
+        await settle();
+        expect(abort).not.toHaveBeenCalled();
+        const confirm = [...document.querySelectorAll<HTMLButtonElement>('[data-modal-window] button')].find(
+            candidate => candidate.textContent === 'Abort merge'
+        )!;
+        await press(confirm);
+        await settle();
+        expect(abort).toHaveBeenCalledOnce();
     });
 
     it('does not show a tooltip when hovering or focusing an enabled Sync button with counts or recommendation', async () => {
@@ -1906,14 +1941,20 @@ describe('merging branches from the sync menu', () => {
         await press(button('Merge'));
         await settle();
         expect(dialog()).toBeNull();
-        expect(progress).toHaveBeenNthCalledWith(1, expect.objectContaining({ icon: Merge, initialValue: null }));
+        expect(progress).toHaveBeenNthCalledWith(
+            1,
+            expect.objectContaining({ icon: MergeInto, initialValue: null, shimmerTitle: true })
+        );
         expect(progress.mock.calls[0]?.[0].cancel).toBeUndefined();
         expect(merge.mock.calls.filter(call => call[2].action === 'merge')).toHaveLength(1);
         await open('Merge into branch…');
         await press(button('Merge'));
         await settle();
         expect(dialog()).toBeNull();
-        expect(progress).toHaveBeenNthCalledWith(2, expect.objectContaining({ icon: Merge, initialValue: null }));
+        expect(progress).toHaveBeenNthCalledWith(
+            2,
+            expect.objectContaining({ icon: MergeInto, initialValue: null, shimmerTitle: true })
+        );
         expect(merge.mock.calls.filter(call => call[2].action === 'merge')).toHaveLength(1);
         await act(async () => releaseMerge.resolve());
         await settle();

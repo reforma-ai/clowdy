@@ -168,7 +168,7 @@ export interface SyncView {
     line?: string;
     ahead?: number;
     behind?: number;
-    action?: 'sync' | 'update' | 'fetch' | 'init' | 'clone' | 'publish_repository';
+    action?: 'sync' | 'update' | 'fetch' | 'init' | 'clone' | 'publish_repository' | 'resolve_conflicts';
     reason?: string;
     tone?: 'warning' | 'danger';
     /** Extra detail for a tooltip, when the button's words alone do not explain the action or its counts. */
@@ -266,9 +266,7 @@ export function syncButton(
                 return m.desktop_workspace_resolve_conflicts_text();
             },
             tone: 'danger',
-            get reason() {
-                return m.desktop_workspace_resolve_conflicts_text();
-            },
+            action: 'resolve_conflicts',
         };
 
     if (!status.origin) {

@@ -1802,6 +1802,13 @@ export interface QuestionOption {
     consequence?: string;
     /** True when the agent recommends this option (supports multiple on multi-select). */
     recommended?: boolean;
+    /** What the option would look like: a Markdown text (ASCII art, code) or an HTML fragment, told apart by `isHtmlPreview`. */
+    preview?: string;
+}
+
+/** An option's preview is an HTML fragment when it starts with a tag; anything else is Markdown. */
+export function isHtmlPreview(preview: string): boolean {
+    return /^\s*<(?:!--|!doctype\b|[a-z][a-z0-9-]*[\s/>])/i.test(preview);
 }
 
 export interface QuestionEntry {

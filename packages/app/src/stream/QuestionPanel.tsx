@@ -11,14 +11,16 @@ import { TooltipContent, TooltipTrigger } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/8';
 import { Edit } from '@clowdy/icons/12';
-import { CircleCheck, ChevronDown as StepChevronDown, ChevronUp as StepChevronUp } from '@clowdy/icons/14';
+import { CircleCheck, Plus, ChevronDown as StepChevronDown, ChevronUp as StepChevronUp } from '@clowdy/icons/14';
 import { SendBold } from '@clowdy/icons/16';
 import { use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Focusable } from 'react-aria-components';
+import { flushSync } from 'react-dom';
 
 import { isPicture } from '../shared/pictures';
 import { AskOptionMarker } from './AskOptionMarker';
 import { Markdown } from './Markdown';
+import { OptionPreviews } from './OptionPreviews';
 import { OwnAnswerContext } from './ownAnswerContext';
 import { personMarkdown } from './personMarkdown';
 import styles from './QuestionPanel.module.css';
@@ -35,6 +37,7 @@ import {
     askFieldPlaceholder,
     askQuestionCopy,
     CUSTOM_ID,
+    type NormalizedOption,
     type NormalizedQuestion,
     normalizeQuestions,
     preferredSelection,
@@ -176,6 +179,9 @@ function AnsweredFiles({ attachments }: { attachments: readonly Attachment[] }) 
     );
 }
 
+/** How long the pointer rests on an option before its preview is shown. */
+const POINT_DELAY_MS = 100;
+
 function QuestionOptionsCard({
     question,
     title,
@@ -213,6 +219,27 @@ function QuestionOptionsCard({
     );
     const hasUnpickedOptions = answered && question.options.some(option => !selectedKeys.has(option.id));
     const showOwn = !answered || customSelected;
+
+    // The option under the pointer or the focus, until it leaves the card.
+    const [pointedId, setPointedId] = useState<string>();
+    const previewed = useMemo(
+        () => question.options.filter((option): option is NormalizedOption & { preview: string } => !!option.preview),
+        [question.options]
+    );
+    const shownPreview =
+        previewed.find(option => option.id === pointedId) ??
+        previewed.findLast(option => selectedKeys.has(option.id)) ??
+        previewed.find(option => option.recommended) ??
+        previewed[0];
+    const pointing = useRef<number>(undefined);
+    useEffect(() => () => clearTimeout(pointing.current), []);
+    const pointAt = (id: string | undefined, delay = 0) => {
+        clearTimeout(pointing.current);
+        if (delay === 0) setPointedId(id);
+        else pointing.current = window.setTimeout(() => setPointedId(id), delay);
+    };
+    const optionOf = (target: EventTarget) =>
+        (target as Element).closest('[data-option-id]')?.getAttribute('data-option-id') ?? undefined;
 
     // The words of an option can be selected, to carry a piece of one into the person's own answer. While a row is pressed the library keeps text from being
     // selected, so a press on the words does not reach the row, and a click that left nothing selected picks it instead.
@@ -285,12 +312,36 @@ function QuestionOptionsCard({
         if (option) {
             event.preventDefault();
             pickOption(option.id);
+            pointAt(option.id);
         }
     };
 
     const card = (
         <Show when={visibleOptions.length > 0 || showOwn}>
-            <div className={styles.card} role="group" aria-label={title} onKeyDownCapture={handleKeyDown}>
+            <div
+                className={styles.card}
+                role="group"
+                aria-label={title}
+                onKeyDownCapture={handleKeyDown}
+                onPointerOver={event => {
+                    const id = optionOf(event.target);
+                    // Rows the pointer only crosses on its way to the previews, to scroll one, do not switch them.
+                    if (id) pointAt(id, POINT_DELAY_MS);
+                    else clearTimeout(pointing.current);
+                }}
+                onPointerLeave={() => pointAt(undefined)}
+                onFocusCapture={event => {
+                    const id = optionOf(event.target);
+                    if (id) pointAt(id);
+                }}
+                onBlurCapture={event => {
+                    if (!event.currentTarget.contains(event.relatedTarget)) pointAt(undefined);
+                }}
+            >
+                {/* An answered question is read again for its answer: the previews come back with the options that were not picked. */}
+                {shownPreview && (!answered || showUnpicked) && (
+                    <OptionPreviews options={previewed} shownId={shownPreview.id} />
+                )}
                 <Show when={visibleOptions.length > 0}>
                     <GridList
                         className={styles.optionList}
@@ -314,6 +365,7 @@ function QuestionOptionsCard({
                                     scrollActive={false}
                                     textValue={option.label}
                                     data-answered={answered ? '' : undefined}
+                                    data-option-id={option.id}
                                 >
                                     <Text slot="icon" variant="sm" className={styles.optionIcon} aria-hidden>
                                         <AskOptionMarker number={number} multiSelect={multiSelect} />
@@ -439,7 +491,7 @@ function QuestionOptionsCard({
 /**
  * The form for one or more questions the run waits on (default mode): each question has its heading, Markdown description and bordered options card
  * (with numbered single-select rows or checkboxes for multi-select, plus an inline Other row with rich text & attachments), and a sticky bordered
- * footer with question navigation + progress on the left and Cancel + Send on the right.
+ * footer with question navigation and the countdown or progress on the left, and Cancel + Send on the right.
  */
 export function QuestionPanel({
     question,
@@ -587,10 +639,14 @@ export function QuestionPanel({
 
     const jumpToQuestion = (index: number) => {
         const clamped = Math.max(0, Math.min(questions.length - 1, index));
-        setActiveIndex(clamped);
         programmaticUntil.current = Date.now() + 900;
         if (highlightTimer.current !== null) clearTimeout(highlightTimer.current);
-        setHighlightedIndex(clamped);
+        // Drawn before the scroll starts: at the first and the last question the pressed arrow becomes disabled and loses focus, and React then puts the scroll
+        // position back where it was, which would stop a smooth scroll that is already under way.
+        flushSync(() => {
+            setActiveIndex(clamped);
+            setHighlightedIndex(clamped);
+        });
         highlightTimer.current = window.setTimeout(() => setHighlightedIndex(null), 1100);
         scrollQuestionIntoContainer(flowRef.current, questionRefs.current[clamped], 'start');
     };
@@ -845,6 +901,24 @@ export function QuestionPanel({
                 </div>
             )}
 
+            {note && !showNote && (
+                <Button
+                    type="button"
+                    size="sm"
+                    variant="filling"
+                    color="secondary"
+                    className={styles.addNote}
+                    isDisabled={isPending}
+                    onPress={() => {
+                        cancelTimeout();
+                        setNoteOpen(true);
+                    }}
+                >
+                    <Plus aria-hidden />
+                    {m.desktop_conversation_add_a_note()}
+                </Button>
+            )}
+
             <Show when={failedMessage}>
                 {message => (
                     <Text variant="sm" color="danger" role="alert">
@@ -854,7 +928,7 @@ export function QuestionPanel({
             </Show>
 
             <div className={styles.footer}>
-                <Show when={questions.length > 1 || (note && !showNote) || activeAutoAnswerAt !== undefined}>
+                <Show when={questions.length > 1 || activeAutoAnswerAt !== undefined}>
                     <div className={styles.footerNav}>
                         <Show when={questions.length > 1}>
                             <div className={styles.navButtons}>
@@ -885,31 +959,21 @@ export function QuestionPanel({
                                     <StepChevronDown />
                                 </Button>
                             </div>
-                            <Text variant="xs" color="secondary" className={styles.progressCount} aria-live="polite">
-                                {`${answeredCount} of ${questions.length} answered`}
-                            </Text>
                         </Show>
-                        {note && !showNote && (
-                            <Button
-                                type="button"
-                                className={styles.noteLink}
-                                variant="inline"
-                                color="primary"
-                                isDisabled={isPending}
-                                onPress={() => {
-                                    cancelTimeout();
-                                    setNoteOpen(true);
-                                }}
-                            >
-                                {m.desktop_conversation_add_a_note()}
-                            </Button>
-                        )}
-                        {activeAutoAnswerAt !== undefined && (
-                            <Text variant="xs" color="secondary" className={styles.countdown} aria-live="off">
-                                {m.desktop_question_auto_answer_in({
-                                    time: formatAutoAnswerCountdown(activeAutoAnswerAt - now),
-                                })}
+                        {/* One place for both: the countdown runs only until the first answer, so until then the count has nothing to say. */}
+                        {activeAutoAnswerAt !== undefined ? (
+                            <Text variant="xs" color="secondary" className={styles.footerStatus} aria-live="off">
+                                {autoAnswerCountdown(activeAutoAnswerAt - now)}
                             </Text>
+                        ) : (
+                            questions.length > 1 && (
+                                <Text variant="xs" color="secondary" className={styles.footerStatus} aria-live="polite">
+                                    {m.desktop_question_answered_count({
+                                        answered: answeredCount,
+                                        total: questions.length,
+                                    })}
+                                </Text>
+                            )
                         )}
                     </div>
                 </Show>
@@ -1068,11 +1132,13 @@ export function CancelledQuestionOptions({ question, itemId }: { question: Quest
     );
 }
 
-function formatAutoAnswerCountdown(remainingMs: number): string {
-    const totalSeconds = Math.max(0, Math.ceil(remainingMs / 1000));
-    const minutes = Math.floor(totalSeconds / 60);
-    const seconds = totalSeconds % 60;
-    return `${minutes}:${String(seconds).padStart(2, '0')}`;
+/** Whole minutes, and seconds only in the last one. */
+function autoAnswerCountdown(remainingMs: number): string {
+    const seconds = Math.max(0, Math.ceil(remainingMs / 1000));
+
+    return seconds > 60
+        ? m.desktop_question_auto_answer_in_minutes({ count: Math.ceil(seconds / 60) })
+        : m.desktop_question_auto_answer_in_seconds({ count: seconds });
 }
 
 function noop() {}

@@ -168,3 +168,47 @@ test('ask_user attributes auto-answered replies in its live tool result', async 
     expect(result.answer).toContain('SQLite');
     expect(result.answer).toContain('Auto-answered after 5 minutes');
 });
+
+test('ask_user keeps the preview of an option and refuses HTML that is not a plain fragment', async () => {
+    let captured: { options: { preview?: string }[] } | undefined;
+    const tool = askUserTool(
+        {
+            directQuestionDefault: true,
+            pauseQuestion: (_runId: string, payload: unknown) => {
+                captured = payload as typeof captured;
+            },
+        } as unknown as ToolDeps,
+        { id: 'run' } as Run
+    );
+    const ask = (preview: string) =>
+        tool.execute(
+            {
+                questions: [
+                    {
+                        id: 'look',
+                        prompt: 'Which layout?',
+                        options: [
+                            { id: 'a', label: 'A', preview },
+                            { id: 'b', label: 'B' },
+                        ],
+                    },
+                ],
+            },
+            AbortSignal.abort(),
+            true
+        );
+
+    await ask('<div style="color:var(--text)">A</div>').catch(() => undefined);
+    expect(captured?.options).toEqual([
+        { id: 'a', label: 'A', preview: '<div style="color:var(--text)">A</div>' },
+        { id: 'b', label: 'B' },
+    ] as never);
+
+    await expect(ask('<!DOCTYPE html><html></html>')).rejects.toThrow('must be an HTML fragment');
+    await expect(ask('<div><script>1</script></div>')).rejects.toThrow('must not contain <script> or <style>');
+    await expect(ask('<div><link rel="preconnect" href="http://x.test"></div>')).rejects.toThrow('must not load');
+    // Code about a page is not a page.
+    captured = undefined;
+    await ask('```html\n<script>1</script>\n```').catch(() => undefined);
+    expect(captured).toBeDefined();
+});

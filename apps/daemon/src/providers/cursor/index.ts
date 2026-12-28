@@ -43,6 +43,9 @@ export const cursor: Provider = {
         isolation: { env: 'CURSOR_CONFIG_DIR', dir: 'cursor', platforms: ['darwin'] },
         clientMeta: { parameterizedModelPicker: true, subagents: {} },
         v1Subagents: cursorSubagents,
+        // Cursor has no switch for its own `AskQuestion` over ACP. The question comes as a permission request with an answer in each option, so allowing it would answer
+        // for the person: it is dismissed, Cursor tells the model so, and the model goes on (read in the bundle of 2026.12.23).
+        cancelPermissionRequest: ({ options }) => options.some(option => option.optionId === '__ask_question_skip__'),
     },
     ...cursorAccount,
     models: cursorModels,

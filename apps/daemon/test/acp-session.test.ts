@@ -84,6 +84,24 @@ describe('Pi extension prompts', () => {
 });
 
 eachProtocol('provider permission policy', () => {
+    test('starts the agent without its own question tool, after everything else its environment has', async () => {
+        const runtime = use({ agentEnv: { OWN_TOOLS: 'a' } });
+        const resolve = runtime.registry.resolve.bind(runtime.registry);
+        runtime.registry.resolve = async id => {
+            const found = await resolve(id);
+            return found.ok
+                ? {
+                      ok: true,
+                      agent: { ...found.agent, withoutQuestionTool: env => ({ OWN_TOOLS: `${env.OWN_TOOLS},b` }) },
+                  }
+                : found;
+        };
+        const { session } = runtime.start('env OWN_TOOLS');
+        const events = await collect(session);
+        await session.close();
+        expect(textOf(events)).toBe('OWN_TOOLS=a,b');
+    });
+
     test('cancels a matching request before automatic approval', async () => {
         const runtime = use({ permission: { preset: 'full', answer: 'allow' } });
         const resolve = runtime.registry.resolve.bind(runtime.registry);

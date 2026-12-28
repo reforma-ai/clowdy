@@ -14,6 +14,7 @@ import {
 
 import { Button } from '../Button';
 import { ProgressBar } from '../ProgressBar';
+import { Shimmer } from '../Shimmer';
 import { Show } from '../Show';
 import { Spinner } from '../Spinner';
 import styles from './Toast.module.css';
@@ -66,6 +67,7 @@ interface ToastStatus {
 interface ToastProgress {
     total: number;
     format?: (value: number | null) => string;
+    shimmerTitle?: boolean;
     subscribe: (listener: () => void) => () => void;
     getSnapshot: () => { value: number | null };
 }
@@ -78,11 +80,16 @@ const ToastProgressContent = observer(function ToastProgressContent({
     title?: string;
 }) {
     const { value } = useSyncExternalStore(progress.subscribe, progress.getSnapshot);
-    const description = progress.format
-        ? progress.format(value)
-        : value === null
-          ? undefined
-          : m.common_items_processed({ count: value, total: progress.total });
+    const formatted = progress.format?.(value);
+    if (progress.shimmerTitle) {
+        return (
+            <Text slot="title">
+                <Shimmer className={styles.shimmerTitle}>{formatted ?? title ?? m.common_progress()}</Shimmer>
+            </Text>
+        );
+    }
+    const description =
+        formatted ?? (value === null ? undefined : m.common_items_processed({ count: value, total: progress.total }));
     return (
         <>
             {description !== undefined && description !== title && <Text slot="description">{description}</Text>}
@@ -222,9 +229,14 @@ export const ToastRegion = observer(function ToastRegion({
     return (
         <AriaToastRegion queue={queue} className={styles.region} data-toast-region="">
             {({ toast: t }) => {
-                const Icon = t.content.icon ?? (t.content.progress ? Oclock : TYPE_ICONS[t.content.type ?? 'default']);
-                const title = t.content.title != null && <Text slot="title">{t.content.title}</Text>;
-                const { action } = t.content;
+                const { action, progress } = t.content;
+                const Icon = t.content.icon ?? (progress ? Oclock : TYPE_ICONS[t.content.type ?? 'default']);
+                const progressContent = progress && (
+                    <ToastProgressContent progress={progress} title={t.content.title} />
+                );
+                const title = progress?.shimmerTitle
+                    ? progressContent
+                    : t.content.title != null && <Text slot="title">{t.content.title}</Text>;
                 const actionByTitle = Boolean(title) && action?.placement === 'title';
                 const actionButton = action && (
                     <Button
@@ -248,6 +260,7 @@ export const ToastRegion = observer(function ToastRegion({
                         data-type={t.content.type ?? 'default'}
                         data-contrast={t.content.contrast === false ? 'false' : undefined}
                         data-toast-status={t.content.status ? '' : undefined}
+                        data-toast-shimmer={progress?.shimmerTitle || undefined}
                     >
                         {t.content.press && (
                             <button
@@ -298,9 +311,7 @@ export const ToastRegion = observer(function ToastRegion({
                                             )}
                                         </Text>
                                     </Show>
-                                    {t.content.progress && (
-                                        <ToastProgressContent progress={t.content.progress} title={t.content.title} />
-                                    )}
+                                    {!progress?.shimmerTitle && progressContent}
                                 </AriaToastContent>
                             </div>
                         </div>
@@ -358,7 +369,7 @@ export const ToastRegion = observer(function ToastRegion({
 /** Simple imperative API: toast.show / .error / .success / .info / .warning */
 export const toast = {
     queue,
-    /** Persistent toast with a progress bar. Closing it does not cancel the operation. */
+    /** Persistent toast for an operation. Closing it does not cancel the operation. */
     progress: ({
         title,
         total,
@@ -366,6 +377,7 @@ export const toast = {
         format,
         cancel,
         initialValue = 0,
+        shimmerTitle,
     }: {
         title: string;
         total: number;
@@ -374,6 +386,8 @@ export const toast = {
         format?: (value: number | null) => string;
         cancel?: { label: string; onPress: () => void };
         initialValue?: number | null;
+        /** For work with no known total, shimmer the current phase (from `format`, or `title`) in place of the bar. */
+        shimmerTitle?: boolean;
     }) => {
         let snapshot: { value: number | null } = { value: initialValue };
         const listeners = new Set<() => void>();
@@ -385,6 +399,7 @@ export const toast = {
             progress: {
                 total,
                 format,
+                shimmerTitle,
                 subscribe: listener => {
                     listeners.add(listener);
                     return () => void listeners.delete(listener);

@@ -280,6 +280,9 @@ export const hermes: Provider = {
         settings: [commitMessageSetting('Hermes Agent', true)],
         // `hermes login` still exists but says it is deprecated; `hermes model` is what the ACP page and Hermes's own "not connected" message name.
         login: 'hermes model',
+        // Its own `clarify` tool can be switched off only in the person's config. The question comes as a permission request with an answer in each option, so allowing it
+        // would answer for the person: it is dismissed (read in `acp_adapter/gateway_server.py` of 1.0.6).
+        cancelPermissionRequest: ({ toolCall }) => toolCall.toolCallId?.startsWith('clarify-') === true,
         // `/compress` is an advertised command that Hermes runs itself, without a model call: on an empty session it answers `No changes from compression: 0 messages`.
         // Compressing a real conversation needs a model call and was not seen.
         compact: '/compress',
