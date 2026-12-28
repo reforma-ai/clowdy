@@ -10,6 +10,7 @@ import { Composer } from './Composer';
 import { readRememberedMode, writeRememberedMode } from './chatModeMemory';
 import { annotationsOf } from './composerAnnotations';
 import { newChatDraftKey, saveDraft } from './composerDrafts';
+import { composerEngine } from './composerEngine';
 import { idleContextPreference } from './idleContextPreference';
 import { readRemembered, writeRemembered } from './modelSelection';
 import { type ModelStoreOptions, modelStore } from './modelTestKit';
@@ -419,6 +420,15 @@ describe('where a new chat starts', () => {
         await pickModel('GPT-6.2 Sol', 'Codex');
         await send('Continue');
         expect(create()).toMatchObject({ engine: 'codex', model: 'gpt-6.2-sol' });
+    });
+
+    it('tells the window which provider is picked, for the limits in the header of a phone', async () => {
+        await mount({ defaults: { engine: 'claude' } });
+        expect(composerEngine(newChatDraftKey('p'))).toBe('claude');
+
+        await openPicker();
+        await pickModel('GPT-6.2 Sol', 'Codex');
+        expect(composerEngine(newChatDraftKey('p'))).toBe('codex');
     });
 
     it('starts on the provider that was picked last when its project asks for none', async () => {

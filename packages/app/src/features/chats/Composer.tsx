@@ -98,6 +98,7 @@ import {
     withQuoteLast,
     withTextFirst,
 } from './composerDrafts';
+import { useReportComposerEngine } from './composerEngine';
 import {
     type DraftFile,
     draftImageGallery,
@@ -527,6 +528,10 @@ export function Composer({
         initialModel: start?.initialModel,
         onModelPick: start?.onModelPick,
     });
+    useReportComposerEngine(
+        editMode || simplified ? undefined : (chat?.id ?? newChatDraftKey(start?.projectId)),
+        model.choice?.engine
+    );
     const attach = useComposerFiles(
         key,
         deviceReady ? (chat?.projectId ?? start?.projectId) : undefined,

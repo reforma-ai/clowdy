@@ -26,6 +26,25 @@
     }
 }
 
+/* In the header of a chat on a phone: the mark and the percent, as high as the buttons beside it, in the line of the title. */
+.badge[data-in-chat] {
+    --clowdy-button-size: var(--spacing-40);
+
+    flex: none;
+    margin-block: calc(-1 * var(--spacing-8));
+    /* Its own padding is the gap of the line, and the title has the rest. */
+    margin-inline-start: calc(-1 * var(--spacing-md));
+    padding-inline: var(--spacing-xs);
+}
+
+.badge[data-in-chat] .figures {
+    display: inline-flex;
+}
+
+.badge[data-in-chat] .reset {
+    display: none;
+}
+
 /*
  * The longer plan window, under the percent. No track: the rest of the text's width is the part still left, and a quiet week is not drawn at all.
  * It sits in the button's own padding, under the line of text.
@@ -76,6 +95,12 @@
     display: flex;
     flex-direction: column;
     gap: var(--spacing-xl);
+}
+
+/* Providers under each other, with a hairline between them. */
+.provider + .provider {
+    padding-top: var(--spacing-lg);
+    border-top: 1px solid var(--color-secondary-muted-border);
 }
 
 .who {

@@ -234,6 +234,7 @@ A phone is `COMPACT_SCREEN_QUERY` in `@clowdy/lib/compactScreen`: a screen under
 - The sides of the chat are narrower than on a desktop (`--page-inline-inset`), so its words start under the button of the list.
 - A press on a folder in the chat list opens its page, where New chat is, so its row has no button for one. The chevron after the name folds it.
 - The title of the chat has its pull request or its commits at the end of the line, before the button of the tools, since the list that says it is out of sight. `ChatCheckoutBadge` does this.
+- After them are the limits of the provider picked in the message box, the mark and the percent (`ChatUsageStatus`), since a phone has no title band. A press shows that provider's limits and the others' under them. The page of a new chat has the badge in the same place.
 - A toast stands in the bar over the chat, between the buttons at its corners, as low as the bar allows (`base.css`). More words make it longer down, and a swipe up or to the right takes it away. On a desktop toasts are at the bottom right. The look is one and belongs to `Toast`: a tile at the start with the type's icon or the spinner, and buttons as high as the tile. A place changes only its measures (`--toast-mark`, `--toast-inset` and the others on the region).
 - The web page does not zoom under two fingers (`apps/web/src/index.html` and `base.css`): they slide the views.
 - Fields have 16px text in Safari on iOS, below which it zooms into them. Other browsers keep the size of the text around them.

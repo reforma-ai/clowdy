@@ -220,7 +220,7 @@ function badgeLabel(agent: AgentInfo, now: number): string {
  * would say is already on the badge, and its label is for a screen reader.
  * A press opens the popover of the `PopoverTrigger` it sits in, which also sets its `aria-expanded` and gives it back the focus.
  */
-function UsageBadge({ agent, now }: { agent: AgentInfo; now: number }) {
+function UsageBadge({ agent, now, inChat }: { agent: AgentInfo; now: number; inChat?: boolean }) {
     const headline = headlineWindow(agent);
     const week = weeklyMark(agent);
     const hot = scopedHotWindow(agent);
@@ -234,6 +234,7 @@ function UsageBadge({ agent, now }: { agent: AgentInfo; now: number }) {
             size="sm"
             color={color}
             className={styles.badge}
+            data-in-chat={inChat || undefined}
             data-muted={(percent === undefined && !hot) || undefined}
             aria-label={label}
         >
@@ -276,7 +277,8 @@ interface ProviderUsageProps {
     now: number;
     onOpenProviders: () => void;
     isRefreshing: boolean;
-    onRefresh: () => void;
+    /** Absent for a provider under another one, whose button reads this one too. */
+    onRefresh?: () => void;
 }
 
 /** One provider in the popover: who is signed in, with the button that reads again at the end of that line, and its windows, or why there is nothing to show. */
@@ -301,12 +303,14 @@ function ProviderUsage({ agent, now, onOpenProviders, isRefreshing, onRefresh }:
                         </Badge>
                     )}
                 </Show>
-                <RefreshUsageButton
-                    size="sm"
-                    isRefreshing={isRefreshing}
-                    onRefresh={onRefresh}
-                    className={styles.refresh}
-                />
+                {onRefresh && (
+                    <RefreshUsageButton
+                        size="sm"
+                        isRefreshing={isRefreshing}
+                        onRefresh={onRefresh}
+                        className={styles.refresh}
+                    />
+                )}
             </header>
 
             {isSignedOut && (
@@ -326,8 +330,8 @@ function ProviderUsage({ agent, now, onOpenProviders, isRefreshing, onRefresh }:
 }
 
 interface UsagePopoverProps {
-    /** The provider of the badge that opened it. */
-    agent: AgentInfo;
+    /** The provider of the badge that opened it, and in a chat the others after it. */
+    agents: readonly AgentInfo[];
     now: number;
     isRefreshing: boolean;
     onRefresh: () => void;
@@ -338,24 +342,36 @@ interface UsagePopoverProps {
  * The popover of a badge: the provider it belongs to, with a bar per window, under the badge. It has no title: the account line says whose it is. Every badge has one of its own (React Aria gives each
  * trigger its own state, so only the badge that opened it is expanded), but only the open one is drawn. The refresh button reads every provider again.
  */
-function UsagePopover({ agent, now, isRefreshing, onRefresh, transport }: UsagePopoverProps) {
+function UsagePopover({ agents, now, isRefreshing, onRefresh, transport }: UsagePopoverProps) {
     const root = useRootStore();
     const overlay = use(OverlayTriggerStateContext);
 
     return (
-        <Popover placement="bottom" spacing="none" aria-label={`${agent.name} plan usage`} className={styles.popover}>
+        <Popover
+            placement="bottom"
+            spacing="none"
+            aria-label={
+                agents.length === 1
+                    ? `${agents[0]!.name} plan usage`
+                    : m.desktop_settings_copy_plan_usage_of_the_providers()
+            }
+            className={styles.popover}
+        >
             <PopoverScroll maxHeight="min(70vh, 34rem)">
                 <div className={styles.panel}>
-                    <ProviderUsage
-                        agent={agent}
-                        now={now}
-                        isRefreshing={isRefreshing}
-                        onRefresh={onRefresh}
-                        onOpenProviders={() => {
-                            overlay?.close();
-                            openDeviceSettings(root, 'providers', transport);
-                        }}
-                    />
+                    {agents.map((agent, index) => (
+                        <ProviderUsage
+                            key={agent.id}
+                            agent={agent}
+                            now={now}
+                            isRefreshing={isRefreshing}
+                            onRefresh={index === 0 ? onRefresh : undefined}
+                            onOpenProviders={() => {
+                                overlay?.close();
+                                openDeviceSettings(root, 'providers', transport);
+                            }}
+                        />
+                    ))}
                 </div>
             </PopoverScroll>
         </Popover>
@@ -380,7 +396,7 @@ function UsageBadges({ providers, transport }: { providers: readonly AgentInfo[]
                     <PopoverTrigger key={agent.id}>
                         <UsageBadge agent={agent} now={now} />
                         <UsagePopover
-                            agent={agent}
+                            agents={[agent]}
                             now={now}
                             isRefreshing={isRefreshing}
                             onRefresh={() => void refresh()}
@@ -409,3 +425,55 @@ export const UsageStatus = observer(function UsageStatus() {
 
     return providers.length > 0 ? <UsageBadges providers={providers} transport={transport} /> : null;
 });
+
+/**
+ * The limits in the header of a chat on a phone, which has no title band: one badge, of the provider the chat runs on. Its popover has that provider first and the others under
+ * it, since the phone shows them nowhere else. A provider that has no limits to show is its mark alone. Nothing when no provider has any.
+ */
+export const ChatUsageStatus = observer(function ChatUsageStatus({ engine }: { engine: string | undefined }) {
+    const root = useRootStore();
+    const transport = useUsageTransport(root);
+    const { agents } = daemonAgentsState(root, transport);
+    const providers = providerAgents(agents).filter(agent => isUsableProvider(agent) && hasUsageToShow(agent));
+    const current = agents.find(agent => agent.id === engine) ?? providers[0];
+
+    useUsagePolling(root, transport);
+
+    return current && providers.length > 0 ? (
+        <ChatUsageBadge
+            agent={current}
+            providers={[
+                ...providers.filter(agent => agent.id === current.id),
+                ...providers.filter(agent => agent.id !== current.id),
+            ]}
+            transport={transport}
+        />
+    ) : null;
+});
+
+function ChatUsageBadge({
+    agent,
+    providers,
+    transport,
+}: {
+    agent: AgentInfo;
+    providers: readonly AgentInfo[];
+    transport: Transport;
+}) {
+    const root = useRootStore();
+    const now = useNow();
+    const { isRefreshing, refresh } = useUsageRefresh(root, transport);
+
+    return (
+        <PopoverTrigger>
+            <UsageBadge agent={agent} now={now} inChat />
+            <UsagePopover
+                agents={providers}
+                now={now}
+                isRefreshing={isRefreshing}
+                onRefresh={() => void refresh()}
+                transport={transport}
+            />
+        </PopoverTrigger>
+    );
+}

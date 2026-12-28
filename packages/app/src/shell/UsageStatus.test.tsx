@@ -7,7 +7,7 @@ import { createFixtureData } from '../daemon/fixtureData';
 import { FixtureTransport } from '../daemon/fixtureTransport';
 import { overrideTransport } from '../daemon/testing';
 import { RootStore, RootStoreProvider } from '../stores';
-import { UsageStatus } from './UsageStatus';
+import { ChatUsageStatus, UsageStatus } from './UsageStatus';
 
 import type { AgentInfo, AgentUsageWindow } from '@clowdy/protocol';
 import type { Transport } from '../daemon/transport';
@@ -964,5 +964,53 @@ describe('reading the agents again', () => {
         });
 
         expect(getAgents.mock.calls.length).toBe(asked);
+    });
+});
+
+describe('the badge in the header of a chat', () => {
+    const drawFor = (engine: string | undefined) =>
+        act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={store}>
+                    <ChatUsageStatus engine={engine} />
+                </RootStoreProvider>
+            );
+        });
+    const chatBadges = () => [...container.querySelectorAll<HTMLElement>('button')];
+
+    it('is of the provider the chat runs on, and opens its limits with the others under them', async () => {
+        await start(agentsWith());
+        await drawFor('codex');
+
+        expect(chatBadges().map(element => element.getAttribute('aria-label'))).toEqual([
+            'Codex usage 85%, resets in 45 minutes',
+        ]);
+
+        await press(chatBadges()[0]);
+        await vi.waitFor(() => expect(dialog()).not.toBeNull());
+        expect([...dialog()!.querySelectorAll('section')].map(element => element.getAttribute('aria-label'))).toEqual([
+            'Codex',
+            'Claude Code',
+            'Cursor',
+        ]);
+        // One button reads them all.
+        expect(dialog()!.querySelectorAll('button[aria-label="Refresh usage"]')).toHaveLength(1);
+    });
+
+    it('is the mark alone for a provider with no limits, and still opens the others', async () => {
+        await start(
+            agentsWith(providers => {
+                providers.codex.usage = undefined;
+            })
+        );
+        await drawFor('codex');
+
+        expect(chatBadges()[0]?.textContent).toBe('');
+        await press(chatBadges()[0]);
+        await vi.waitFor(() => expect(dialog()).not.toBeNull());
+        expect([...dialog()!.querySelectorAll('section')].map(element => element.getAttribute('aria-label'))).toEqual([
+            'Claude Code',
+            'Cursor',
+        ]);
     });
 });

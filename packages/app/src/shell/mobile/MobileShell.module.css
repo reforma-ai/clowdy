@@ -188,6 +188,18 @@
     --clowdy-button-size: var(--spacing-40);
 }
 
+/* Before the button of the tools. */
+.usage {
+    position: absolute;
+    z-index: var(--z-raised);
+    top: 0;
+    /* Where the line of a title ends. */
+    right: calc(var(--view-bar-height) - var(--spacing-4));
+    display: flex;
+    align-items: center;
+    height: var(--view-bar-height);
+}
+
 .listIcon {
     transform: scaleX(-1);
 }
