@@ -4,7 +4,7 @@ import { plainTextToDoc } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
 import { getLocale, setLocale } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
-import { Merge } from '@clowdy/icons/14';
+import { MergeInto } from '@clowdy/icons/14';
 import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
@@ -1906,14 +1906,20 @@ describe('merging branches from the sync menu', () => {
         await press(button('Merge'));
         await settle();
         expect(dialog()).toBeNull();
-        expect(progress).toHaveBeenNthCalledWith(1, expect.objectContaining({ icon: Merge, initialValue: null }));
+        expect(progress).toHaveBeenNthCalledWith(
+            1,
+            expect.objectContaining({ icon: MergeInto, initialValue: null, shimmerTitle: true })
+        );
         expect(progress.mock.calls[0]?.[0].cancel).toBeUndefined();
         expect(merge.mock.calls.filter(call => call[2].action === 'merge')).toHaveLength(1);
         await open('Merge into branch…');
         await press(button('Merge'));
         await settle();
         expect(dialog()).toBeNull();
-        expect(progress).toHaveBeenNthCalledWith(2, expect.objectContaining({ icon: Merge, initialValue: null }));
+        expect(progress).toHaveBeenNthCalledWith(
+            2,
+            expect.objectContaining({ icon: MergeInto, initialValue: null, shimmerTitle: true })
+        );
         expect(merge.mock.calls.filter(call => call[2].action === 'merge')).toHaveLength(1);
         await act(async () => releaseMerge.resolve());
         await settle();
