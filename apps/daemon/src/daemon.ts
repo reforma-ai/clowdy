@@ -52,6 +52,7 @@ import { GitPublish as NativeGitPublish } from './git/nativePublish';
 import { PullRequests as NativePullRequests } from './git/nativePullRequest';
 import { setPrivateIndexDir } from './git/privateIndex';
 import { PullRequests } from './git/pullRequest';
+import { PullRequestCi } from './git/pullRequestCi';
 import { GitRemote } from './git/remote';
 import { SshKeyService } from './git/sshKey';
 import { treeReadsAfterRest } from './git/state';
@@ -186,9 +187,9 @@ export interface DaemonOptions {
     /** The timings of the sweep that deletes old archived chats; tests give it a clock of their own, or `false` to leave it unstarted. */
     archiveRetention?: ArchiveRetentionOptions | false;
     worktreeCleanup?: WorktreeCleanupOptions | false;
-    /** Replaces or disables background PR triage polling (tests pass a fake provider or `false`). */
-    /** Reads CI in place of GitHub and GitLab; `false` leaves the timer that follows it off. */
+    /** Reads CI in place of GitHub and GitLab; `false` leaves it unread and the timer that follows it off. */
     ciRuns?: CiSource | false;
+    /** Replaces or disables background PR triage polling (tests pass a fake provider or `false`). */
     prTriage?: { triageProvider?: PullRequestTriageProvider; pollIntervalMs?: number; maxCycles?: number } | false;
     /** Called once the daemon has stopped because a client asked (`POST /v1/shutdown`); the entry point exits the process here. */
     onShutdown?: () => void;
@@ -466,6 +467,14 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         };
         const forges = new PullRequests({ github: githubApp, native: nativePullRequests, useApp });
         const pullRequests = options.pullRequests ?? forges;
+        const ciSource = options.ciRuns || new CiReader(forges);
+        const pullRequestCi = new PullRequestCi({
+            ...(options.ciRuns !== false && { source: ciSource }),
+            announce: (projectId, url, checks) =>
+                store.tx(() =>
+                    store.emit(projectId, { type: 'pullRequest.ci.changed', url, checks }, `pullRequestCi:${url}`)
+                ),
+        });
         const prTriage = new PrTriageService({
             store,
             runs,
@@ -475,6 +484,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             agents,
             autopilot,
             pullRequests,
+            pullRequestCi,
             dataDir: config.dataDir,
             ...(options.prTriage !== false && options.prTriage ? options.prTriage : {}),
         });
@@ -486,7 +496,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             attachments,
             agents,
             autopilot,
-            source: options.ciRuns || new CiReader(forges),
+            source: ciSource,
+            pullRequestCi,
             dataDir: config.dataDir,
         });
         const previousOrchestratorStatus = runs.onOrchestratorStatus;
@@ -556,6 +567,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             autopilot,
             prTriage,
             ciRuns,
+            pullRequestCi,
             threads,
             workflows,
             files,

@@ -8,7 +8,6 @@ import { CommandError } from '../src/errors';
 import { ForgeBranchReads } from '../src/git/comparisonBranch';
 import { parseRemote } from '../src/git/githubRemote';
 import { PullRequests } from '../src/git/pullRequest';
-import { rollupChecks } from '../src/git/pullRequestRollup';
 import { Store } from '../src/store';
 import { FAKE_TOKEN, FakeGitHub } from './githubFake';
 import { cleanTempDirs, git, makeRepo, REAL_GIT, startHarness, tempDir } from './helpers';
@@ -113,95 +112,6 @@ describe('parseRemote', () => {
         ]) {
             expect(parseRemote(address)).toBeUndefined();
         }
-    });
-});
-
-describe('rollupChecks', () => {
-    const run = (name: string, status: string, conclusion: string | null, startedAt?: string) => ({
-        __typename: 'CheckRun',
-        name,
-        status,
-        conclusion,
-        startedAt: startedAt ?? null,
-    });
-    const context = (name: string, state: string, createdAt?: string) => ({
-        __typename: 'StatusContext',
-        context: name,
-        state,
-        createdAt: createdAt ?? null,
-    });
-
-    test('counts each check by how it ended', () => {
-        const checks = rollupChecks([
-            run('lint', 'COMPLETED', 'SUCCESS'),
-            run('typecheck', 'COMPLETED', 'NEUTRAL'),
-            run('e2e', 'IN_PROGRESS', null),
-            run('deploy', 'QUEUED', null),
-            run('docs', 'COMPLETED', 'SKIPPED'),
-            run('unit', 'COMPLETED', 'FAILURE'),
-            run('build', 'COMPLETED', 'TIMED_OUT'),
-            run('approve', 'COMPLETED', 'ACTION_REQUIRED'),
-            run('odd', 'COMPLETED', null),
-            context('coverage', 'SUCCESS'),
-            context('legacy', 'ERROR'),
-            context('required', 'EXPECTED'),
-        ]);
-
-        expect(checks).toMatchObject({ state: 'failing', passing: 3, failing: 4, pending: 4, skipped: 1 });
-        expect(checks.truncated).toBeUndefined();
-    });
-
-    test('adds up to pending when nothing failed and something is not done, passing when all are, and none when no check ran', () => {
-        expect(rollupChecks([run('a', 'COMPLETED', 'SUCCESS'), run('b', 'QUEUED', null)]).state).toBe('pending');
-        expect(rollupChecks([run('a', 'COMPLETED', 'SUCCESS'), run('b', 'COMPLETED', 'SKIPPED')]).state).toBe(
-            'passing'
-        );
-        expect(rollupChecks([run('a', 'COMPLETED', 'SKIPPED')]).state).toBe('passing');
-        expect(rollupChecks([])).toEqual({ state: 'none', passing: 0, failing: 0, pending: 0, skipped: 0 });
-    });
-
-    test('keeps the run that began last of a name, a commit status by its context, and the later in the list when neither has a time', () => {
-        const checks = rollupChecks([
-            run('build', 'COMPLETED', 'FAILURE', '2026-11-20T10:00:00Z'),
-            run('build', 'COMPLETED', 'SUCCESS', '2026-11-20T10:05:00Z'),
-            run('build', 'COMPLETED', 'FAILURE', '2026-11-20T09:00:00Z'),
-            context('ci/old', 'FAILURE', '2026-11-20T10:00:00Z'),
-            context('ci/old', 'SUCCESS', '2026-11-20T11:00:00Z'),
-            run('plain', 'COMPLETED', 'FAILURE'),
-            run('plain', 'COMPLETED', 'SUCCESS'),
-        ]);
-
-        expect(checks).toEqual({ state: 'passing', passing: 3, failing: 0, pending: 0, skipped: 0 });
-    });
-
-    test('ignores a node it cannot read, and a check with no name', () => {
-        const checks = rollupChecks([
-            null,
-            'text',
-            4,
-            {},
-            { __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'SUCCESS' },
-            run('ok', 'COMPLETED', 'SUCCESS'),
-        ]);
-
-        expect(checks).toEqual({ state: 'passing', passing: 1, failing: 0, pending: 0, skipped: 0 });
-    });
-
-    test("takes the worse of its own state and GitHub's when GitHub has more checks than were read", () => {
-        const page = [run('a', 'COMPLETED', 'SUCCESS'), run('b', 'COMPLETED', 'SUCCESS')];
-
-        expect(rollupChecks(page, { more: true, state: 'FAILURE' })).toMatchObject({
-            state: 'failing',
-            truncated: true,
-            passing: 2,
-        });
-        expect(rollupChecks(page, { more: true, state: 'PENDING' }).state).toBe('pending');
-        expect(rollupChecks(page, { more: true, state: 'SUCCESS' }).state).toBe('passing');
-        expect(rollupChecks([run('a', 'COMPLETED', 'FAILURE')], { more: true, state: 'SUCCESS' }).state).toBe(
-            'failing'
-        );
-        // Without more checks than were read, GitHub's own total is not asked.
-        expect(rollupChecks(page, { more: false, state: 'FAILURE' }).state).toBe('passing');
     });
 });
 
@@ -694,31 +604,18 @@ withStandIn('PullRequests', () => {
             expect(body.query).toContain(
                 'pullRequests(headRefName: $head, first: 20, orderBy: { field: CREATED_AT, direction: DESC })'
             );
-            expect(body.query).toContain('statusCheckRollup { state contexts(first: 100)');
+            // `PullRequestCi` reads the checks.
+            expect(body.query).not.toContain('statusCheckRollup');
             expect(body.query).toContain('reviewDecision mergeStateStatus mergeable');
             expect(body.query).not.toMatch(/detailsUrl|targetUrl/);
         });
 
-        test('answers an open pull request with the CI summary', async () => {
+        test('answers an open pull request, and leaves its checks to be read', async () => {
             const { place, head } = repoOn();
 
             gh.reply('feature', {
                 body: graphql([
-                    node(
-                        { headRefOid: head, reviewDecision: 'REVIEW_REQUIRED', mergeStateStatus: 'BLOCKED' },
-                        [
-                            checkRun('lint', 'COMPLETED', 'SUCCESS'),
-                            checkRun('unit', 'COMPLETED', 'FAILURE'),
-                            checkRun('e2e', 'IN_PROGRESS', null),
-                            {
-                                __typename: 'StatusContext',
-                                context: 'ci/legacy',
-                                state: 'SUCCESS',
-                                createdAt: '2026-11-20T10:00:00Z',
-                            },
-                        ],
-                        'FAILURE'
-                    ),
+                    node({ headRefOid: head, reviewDecision: 'REVIEW_REQUIRED', mergeStateStatus: 'BLOCKED' }),
                 ]),
             });
 
@@ -741,10 +638,10 @@ withStandIn('PullRequests', () => {
                     reviewDecision: 'review_required',
                     mergeability: 'blocked',
                     checks: {
-                        state: 'failing',
-                        passing: 2,
-                        failing: 1,
-                        pending: 1,
+                        state: 'none',
+                        passing: 0,
+                        failing: 0,
+                        pending: 0,
                         skipped: 0,
                     },
                 },
@@ -789,20 +686,6 @@ withStandIn('PullRequests', () => {
             now += 20_000;
             gh.reply('feature', { body: graphql([node({ mergeStateStatus: 'CLEAN' })]) });
             expect(await pullRequestOf(place)).toMatchObject({ mergeability: 'mergeable' });
-        });
-
-        test('answers a pull request with no check, and one whose commit has no rollup', async () => {
-            const { place } = repoOn();
-
-            gh.reply('feature', { body: graphql([node({}, [], null)]) });
-
-            expect((await pullRequestOf(place))?.checks).toEqual({
-                state: 'none',
-                passing: 0,
-                failing: 0,
-                pending: 0,
-                skipped: 0,
-            });
         });
 
         test('says a branch with no pull request is ready, with none', async () => {
@@ -1037,19 +920,6 @@ withStandIn('PullRequests', () => {
             });
 
             expect(await pullRequestOf(place)).toMatchObject({ number: 5 });
-        });
-
-        test("reads the first hundred checks and says there are more, taking GitHub's own total into account", async () => {
-            const { place } = repoOn();
-            const many = Array.from({ length: 100 }, (_, index) =>
-                checkRun(`job ${String(index).padStart(3, '0')}`, 'COMPLETED', 'SUCCESS')
-            );
-
-            gh.reply('feature', { body: graphql([node({}, many, 'PENDING', true)]) });
-
-            const checks = (await pullRequestOf(place))?.checks as GitChecks;
-
-            expect(checks).toMatchObject({ state: 'pending', truncated: true, passing: 100 });
         });
     });
 

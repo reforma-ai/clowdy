@@ -1,13 +1,11 @@
-import { toast } from '@clowdy/components/Toast';
-import * as m from '@clowdy/i18n/messages';
 import { isBusyRunStatus } from '@clowdy/protocol';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
-import { displayError } from '../../shared/i18nDaemon';
 import { useProjectState, useRootStore } from '../../stores';
 import { perform } from '../chats/commands';
 import { CiRunCard } from './CiRunCard';
-import { failureDetails } from './ciRun';
+import { fixRequest } from './ciRun';
+import { rerunCi } from './rerunCi';
 import { useCiRuns } from './useCiRuns';
 
 import type { Chat, ChatCiRun, Run } from '@clowdy/protocol';
@@ -21,19 +19,8 @@ export function CiRuns({ chat, run, writable }: { chat: Chat; run: Run | undefin
     // An agent at work may be on it already, and would get the request only after its turn.
     const canFix = writable && !(run && isBusyRunStatus(run.status));
 
-    const fix = (ci: ChatCiRun) =>
-        perform(root, {
-            type: 'chat.send',
-            chatId: chat.id,
-            text: `${m.desktop_ci_fix_request({ title: ci.title })}\n${ci.url}\n\n${failureDetails(ci)}`.trim(),
-        });
-    const rerun = async (ci: ChatCiRun) => {
-        try {
-            await transport.rerunChatCi(project.id, chat.id, ci.id);
-        } catch (error) {
-            toast.error({ title: m.desktop_ci_rerun_failed(), message: displayError(error) });
-        }
-    };
+    const fix = (ci: ChatCiRun) => perform(root, { type: 'chat.send', chatId: chat.id, text: fixRequest(ci) });
+    const rerun = (ci: ChatCiRun) => rerunCi(() => transport.rerunChatCi(project.id, chat.id, ci.id));
 
     return runs.map(ci => (
         <CiRunCard

@@ -97,6 +97,7 @@ const REQUIRED_QUERY_BY_PATH = new Map<string, string>([
     ['/v1/projects/prj_1/git/viewed', 'folderId=fld_1&path=src/app.ts'],
     ['/v1/projects/prj_1/git/pull-request', 'folderId=fld_1'],
     ['/v1/projects/prj_1/git/pull-request-title', 'url=https%3A%2F%2Fgithub.com%2Facme%2Fapp%2Fpull%2F1'],
+    ['/v1/projects/prj_1/git/pull-request-ci', 'url=https%3A%2F%2Fgithub.com%2Facme%2Fapp%2Fpull%2F1'],
     ['/v1/projects/prj_1/git/pull-requests', 'folderId=fld_1&branch=main'],
     ['/v1/projects/prj_1/chats/cht_1/pull-requests', 'url=https%3A%2F%2Fgithub.com%2Facme%2Fapp%2Fpull%2F1'],
     ['/v1/projects/prj_1/chats/cht_1/outputs', 'id=cho_1'],

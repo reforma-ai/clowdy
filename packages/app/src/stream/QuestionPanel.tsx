@@ -465,7 +465,6 @@ export function QuestionPanel({
     const isPending = useSyncExternalStore(subscribeQuestionPending, () => isQuestionPending(question.questionId));
     const [noteOpen, setNoteOpen] = useState(false);
     const noteField = useRef<HTMLDivElement>(null);
-    const footer = useRef<HTMLDivElement>(null);
     const [activeIndex, setActiveIndex] = useState(0);
     const [highlightedIndex, setHighlightedIndex] = useState<number | null>(null);
     const [timeoutCancelled, setTimeoutCancelled] = useState(false);
@@ -526,20 +525,12 @@ export function QuestionPanel({
 
     useLayoutEffect(() => {
         const field = noteField.current;
-        const actions = footer.current;
         const scroller = findScrollContainer(flowRef.current);
-        if (!field || !actions || !scroller) return;
+        if (!field || !scroller) return;
 
+        // All the way down, so the note keeps the form's gap above the sticky footer instead of touching its border.
         const reveal = () => {
-            if (scroller.clientHeight === 0) return;
-            const visibleTop = scroller.getBoundingClientRect().top + scroller.clientTop;
-            const visibleBottom = visibleTop + scroller.clientHeight - actions.offsetHeight;
-            const bounds = field.getBoundingClientRect();
-            if (bounds.bottom > visibleBottom) {
-                scroller.scrollTop += Math.ceil(bounds.bottom - visibleBottom);
-            } else if (bounds.top < visibleTop) {
-                scroller.scrollTop -= Math.ceil(visibleTop - bounds.top);
-            }
+            scroller.scrollTop = scroller.scrollHeight;
         };
 
         if (focusNote) reveal();
@@ -862,7 +853,7 @@ export function QuestionPanel({
                 )}
             </Show>
 
-            <div ref={footer} className={styles.footer}>
+            <div className={styles.footer}>
                 <Show when={questions.length > 1 || (note && !showNote) || activeAutoAnswerAt !== undefined}>
                     <div className={styles.footerNav}>
                         <Show when={questions.length > 1}>

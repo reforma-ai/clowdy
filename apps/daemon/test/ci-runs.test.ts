@@ -6,16 +6,19 @@ import { getChat } from '../src/db/chats';
 import { listCiRuns } from '../src/db/ciRuns';
 import { linkChatPullRequest, unlinkChatPullRequest } from '../src/domain/chatPullRequests';
 import { createChat } from '../src/domain/chats';
+import { resultOf } from '../src/git/ciRuns';
+import { PullRequestCi } from '../src/git/pullRequestCi';
 import { buildCiPrompt, CiRuns, chatCiRuns, MAX_CI_WAKES, waitsForCi } from '../src/runs/ciRuns';
 import { cleanTempDirs, Harness, ScriptEngine, scriptEngines, startHarness, waitFor } from './helpers';
 
-import type { AutopilotPolicy, Chat, CiJob, CiState, Run } from '@clowdy/protocol';
+import type { AutopilotPolicy, Chat, CiJob, CiState, GitChecks, Run } from '@clowdy/protocol';
 import type { ActiveRun, CiSnapshot } from '../src/git/ciRuns';
 import type { CiSource } from '../src/runs/ciRuns';
 
 afterAll(cleanTempDirs);
 
 const RUN_URL = 'https://github.com/acme/app/actions/runs/7';
+const PIPELINE_URL = 'https://git.acme.dev/acme/web/app/-/pipelines/7';
 const PR_URL = 'https://github.com/acme/app/pull/12';
 
 const job = (id: string, state: CiState, over: Partial<CiJob> = {}): CiJob => ({
@@ -58,6 +61,7 @@ describe('CiRuns', () => {
     let reads: number;
     let reran: number[][];
     let active: ActiveRun[];
+    let asked: string[];
     const wakes: string[] = [];
     let release: (() => void) | undefined;
 
@@ -72,21 +76,44 @@ describe('CiRuns', () => {
             if (pullRequest instanceof Error) throw pullRequest;
             return pullRequest;
         },
-        activeRuns: async () => active,
+        activeRuns: async (_place, repo, branch) => {
+            asked.push(`${repo.host}/${repo.owner}/${repo.name} ${branch}`);
+            return active;
+        },
         rerunFailed: async (_place, _repo, ids) => {
             reran.push([...ids]);
         },
-        repoOf: async (_place, link) =>
-            link.url.startsWith('https://github.com/') ? { host: 'github.com', owner: 'acme', name: 'app' } : undefined,
+        repoOf: async (_place, link) => {
+            if (link.provider === 'gitlab') {
+                const [name = '', ...groups] = (link.repo ?? '').split('/').reverse();
+
+                return { host: new URL(link.url).host, owner: groups.reverse().join('/'), name };
+            }
+            return link.url.startsWith('https://github.com/')
+                ? { host: 'github.com', owner: 'acme', name: 'app' }
+                : undefined;
+        },
     };
 
-    const serviceOf = () => new CiRuns({ ...h.daemon.services, source, now: () => now, prTriage: undefined });
+    let kept: PullRequestCi;
+    const announced: { projectId: string; url: string; checks: GitChecks }[] = [];
+    const serviceOf = () => {
+        kept = new PullRequestCi({
+            source,
+            now: () => now,
+            announce: (projectId, url, counts) => announced.push({ projectId, url, checks: counts }),
+        });
+
+        return new CiRuns({ ...h.daemon.services, source, pullRequestCi: kept, now: () => now });
+    };
 
     beforeEach(async () => {
         wakes.length = 0;
+        announced.length = 0;
         reads = 0;
         reran = [];
         active = [];
+        asked = [];
         run = snapshot('running');
         pullRequest = none('c1');
         release = undefined;
@@ -192,6 +219,62 @@ describe('CiRuns', () => {
             expect(wakes).toHaveLength(1);
         });
 
+        test('follows a GitLab pipeline by its address, and names the jobs it stopped at', async () => {
+            const chat = chatWith();
+            run = snapshot('running', { title: 'Pipeline for main', url: PIPELINE_URL });
+
+            expect(await ci.follow(chat.id, `${PIPELINE_URL}/builds`)).toMatchObject({
+                url: PIPELINE_URL,
+                kind: 'run',
+            });
+            expect(listCiRuns(h.store.db, chat.id)[0]?.watch.run).toEqual({
+                repo: { host: 'git.acme.dev', owner: 'acme/web', name: 'app' },
+                id: 7,
+            });
+
+            run = snapshot('passed', { title: 'Pipeline for main', url: PIPELINE_URL, byHand: ['deploy prod'] });
+            await pass(15_000);
+            await waitFor(() => wakes.length === 1, 'the agent is told');
+            expect(wakes[0]).toContain('The CI run “Pipeline for main” at commit c1 passed');
+            expect(wakes[0]).toContain('has to start by hand, so what comes after them did not run: “deploy prod”');
+            expect(wakes[0]).toContain('Do not start them unless');
+            expect(await ci.unfollow(chat.id, PIPELINE_URL)).toBe(true);
+        });
+
+        test('the pipeline of a linked merge request is followed as its checks', async () => {
+            const chat = chatWith();
+            const url = 'https://git.acme.dev/acme/web/app/-/merge_requests/12';
+            linkChatPullRequest(h.store, { chatId: chat.id, url });
+            pullRequest = checks('running', { url, runIds: [7] });
+            await pass(1000);
+            run = snapshot('running', { title: 'Pipeline for fix', url: PIPELINE_URL });
+
+            expect(await ci.follow(chat.id, PIPELINE_URL)).toMatchObject({ kind: 'checks', url });
+            expect(shown(chat)).toHaveLength(1);
+        });
+
+        test('a pipeline on GitLab is no check of a pull request with its number on GitHub', async () => {
+            const chat = chatWith();
+            linkChatPullRequest(h.store, { chatId: chat.id, url: 'https://github.com/acme/app/pull/12' });
+            run = snapshot('running', { url: 'https://gitlab.com/acme/app/-/pipelines/7', pullRequests: [12] });
+
+            expect(await ci.follow(chat.id, 'https://gitlab.com/acme/app/-/pipelines/7')).toMatchObject({
+                kind: 'run',
+            });
+        });
+
+        test('what a job started by hand comes to is another result', () => {
+            const stopped = snapshot('passed', { byHand: ['deploy'] });
+
+            expect(resultOf(stopped)).not.toBe(resultOf(snapshot('passed')));
+            expect(
+                buildCiPrompt(
+                    { ...stopped, state: 'failed', id: 'cci_1', projectId: 'p', chatId: 'c', kind: 'run' },
+                    stopped
+                )
+            ).toContain('“deploy”');
+        });
+
         test('gives a result that is there already without a message', async () => {
             const chat = chatWith();
             run = snapshot('passed');
@@ -277,7 +360,7 @@ describe('CiRuns', () => {
             expect(ci.follow(chat.id, 'https://evil.example/acme/app/actions/runs/7')).rejects.toThrow(
                 "doesn't read CI"
             );
-            expect(ci.follow(chat.id, '7')).rejects.toThrow('no GitHub repository');
+            expect(ci.follow(chat.id, '7')).rejects.toThrow('no GitHub or GitLab repository');
         });
 
         test('is given up when it cannot be read for long, and the agent hears so', async () => {
@@ -329,6 +412,17 @@ describe('CiRuns', () => {
             ci.personWrote(chat.id);
             expect(shown(chat)).toEqual([]);
             expect(listCiRuns(h.store.db, chat.id)).toEqual([]);
+        });
+
+        test('is found on GitLab by its branch', async () => {
+            const chat = chatWith();
+            active = [{ id: 7, createdAt: now, commit: 'c1' }];
+            run = snapshot('running', { title: 'Pipeline for main', url: PIPELINE_URL });
+            watch(chat, 'glab ci status --wait -b main -R https://git.acme.dev/acme/web/app');
+            await pass(0);
+
+            expect(asked).toEqual(['git.acme.dev/acme/web/app main']);
+            expect(shown(chat)).toMatchObject([{ url: PIPELINE_URL, state: 'running' }]);
         });
 
         test('is noticed among the tool calls of a turn', async () => {
@@ -482,6 +576,108 @@ describe('CiRuns', () => {
             await pass(5000);
             await waitFor(() => wakes.length === 2, 'the agent is told of the first');
             expect(wakes[1]).toContain('failed');
+        });
+    });
+
+    describe('one reading of a pull request', () => {
+        const address = { url: PR_URL, repo: 'acme/app', number: 12, provider: 'github' as const };
+        const link = (chat: Chat) => linkChatPullRequest(h.store, { chatId: chat.id, url: PR_URL });
+
+        test('is what every chat and every row shows, whoever asked for it', async () => {
+            const chat = chatWith();
+            const other = createChat(h.store, { projectId: chat.projectId, title: 'Same one', mode: 'default' });
+            link(chat);
+            link(other);
+            kept.watch(chat.projectId, PR_URL);
+            pullRequest = checks('running');
+            await pass(0);
+            expect(reads).toBe(1);
+
+            // A row or its popover asks before the chats are due.
+            pullRequest = checks('failed', { finishedAt: now + 5000 });
+            now += 6000;
+            await kept.read(undefined, address);
+
+            expect(shown(chat)).toMatchObject([{ state: 'failed', canRerun: true }]);
+            expect(shown(other)).toMatchObject([{ state: 'failed' }]);
+            expect(announced.map(({ url, checks: { state } }) => [url, state])).toEqual([
+                [PR_URL, 'pending'],
+                [PR_URL, 'failing'],
+            ]);
+        });
+
+        test('starts again for all when its failed jobs do, from the card or from the row', async () => {
+            const chat = chatWith();
+            link(chat);
+            kept.watch(chat.projectId, PR_URL);
+            pullRequest = checks('running');
+            await pass(0);
+            pullRequest = checks('failed', { finishedAt: now + 5000 });
+            await pass(15_000);
+
+            await kept.rerun(undefined, address);
+            expect(reran).toEqual([[7]]);
+            expect(shown(chat)).toMatchObject([{ state: 'running', jobs: [{ state: 'waiting' }] }]);
+            expect(announced.at(-1)?.checks).toMatchObject({ state: 'pending', pending: 1 });
+
+            // GitHub goes on giving the old result for a moment.
+            await pass(15_000);
+            expect(shown(chat)).toMatchObject([{ state: 'running' }]);
+            expect(kept.of(PR_URL)?.snapshot.state).toBe('running');
+
+            pullRequest = checks('failed', { jobs: [job('2', 'failed')], finishedAt: now });
+            await pass(15_000);
+            await ci.rerun(chat.id, shown(chat)[0]!.id);
+            expect(reran).toEqual([[7], [7]]);
+            expect(kept.of(PR_URL)?.snapshot.state).toBe('running');
+            expect(kept.rerun(undefined, address)).rejects.toThrow('no failed jobs');
+        });
+
+        test('shows in a chat that rested for days without waking its agent', async () => {
+            const chat = chatWith(defaultAutopilotPolicy('safe'));
+            link(chat);
+            pullRequest = checks('running');
+            await pass(0);
+            now += 3 * 24 * 60 * 60_000;
+            pullRequest = checks('failed', { finishedAt: now });
+            await kept.read(undefined, address);
+            expect(shown(chat)).toMatchObject([{ state: 'failed' }]);
+
+            await pass(60_000);
+            await pass(60_000);
+            expect(wakes).toHaveLength(0);
+        });
+
+        test('is followed to its end in a chat that rested for days, once somebody saw it go on', async () => {
+            const chat = chatWith(defaultAutopilotPolicy('safe'));
+            link(chat);
+            pullRequest = checks('failed', { finishedAt: now });
+            await pass(0);
+            await pass(60_000);
+            const told = wakes.length;
+            now += 3 * 24 * 60 * 60_000;
+
+            // The row starts them again, and is closed.
+            await kept.rerun(undefined, address);
+            expect(shown(chat)).toMatchObject([{ state: 'running' }]);
+
+            pullRequest = checks('passed', { jobs: [job('2', 'passed')], finishedAt: now });
+            await pass(5 * 60_000);
+            expect(shown(chat)).toMatchObject([{ state: 'passed' }]);
+            await pass(60_000);
+            expect(wakes).toHaveLength(told);
+
+            const before = reads;
+            await pass(60 * 60_000);
+            expect(reads).toBe(before);
+        });
+
+        test('shows CI that failed before it made a job', async () => {
+            const chat = chatWith();
+            link(chat);
+            pullRequest = checks('failed', { jobs: [], finishedAt: Date.now() + 1000 });
+            await pass(0);
+            expect(shown(chat)).toMatchObject([{ state: 'failed', jobs: [] }]);
         });
     });
 

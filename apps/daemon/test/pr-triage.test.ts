@@ -19,7 +19,9 @@ import {
 } from '../src/runs/prTriage';
 import { cleanTempDirs, Harness, ScriptEngine, scriptEngines, startHarness, waitFor } from './helpers';
 
-import type { AutopilotPolicy, ChatPullRequestLink } from '@clowdy/protocol';
+import type { AutopilotPolicy, ChatPullRequestLink, GitChecks } from '@clowdy/protocol';
+import type { CiSnapshot } from '../src/git/ciRuns';
+import type { PullRequestCi } from '../src/git/pullRequestCi';
 
 afterAll(cleanTempDirs);
 
@@ -68,10 +70,31 @@ const cleanDetails = (overrides?: Partial<PullRequestTriageDetails>): PullReques
     headCommit: 'aaa111',
     mergeable: 'mergeable',
     mergeStateStatus: 'CLEAN',
-    failingChecks: [],
-    pendingChecks: 0,
     comments: [],
     ...overrides,
+});
+
+const PASSING: GitChecks = { state: 'passing', passing: 1, failing: 0, pending: 0, skipped: 0 };
+const FAILING: GitChecks = { state: 'failing', passing: 0, failing: 1, pending: 0, skipped: 0 };
+
+const passingSnapshot = (url: string, commit?: string): CiSnapshot => ({
+    title: '#10',
+    url,
+    state: 'passed',
+    startedAt: 1,
+    finishedAt: 2,
+    jobs: [{ id: '1', name: 'test', state: 'passed', steps: [] }],
+    ...(commit && { commit }),
+    runIds: [],
+    failedRunIds: [],
+});
+
+/** CI in which every check of the pull request's last commit passed. */
+const passingCi = (details: () => PullRequestTriageDetails): Pick<PullRequestCi, 'read'> => ({
+    read: async (_place, link) => ({
+        at: Date.now(),
+        snapshot: passingSnapshot(link.url, details().headCommit),
+    }),
 });
 
 describe('pullRequestTriage parsers', () => {
@@ -167,8 +190,6 @@ describe('pullRequestTriage parsers', () => {
 
         expect(parsed).toBeDefined();
         expect(parsed?.mergeable).toBe('conflicting');
-        expect(parsed?.failingChecks).toEqual(['unit']);
-        expect(parsed?.pendingChecks).toBe(1);
         expect(parsed?.reviewDecision).toBe('changes_requested');
         expect(parsed?.comments).toHaveLength(2);
         expect(parsed?.comments[0]?.isBot).toBe(true);
@@ -215,7 +236,6 @@ describe('pullRequestTriage parsers', () => {
             ]
         );
 
-        expect(parsed?.failingChecks).toEqual(['test']);
         expect(parsed?.comments).toHaveLength(1);
         expect(parsed?.comments[0]?.isBot).toBe(true);
         expect(parsed?.comments[0]?.unresolved).toBe(true);
@@ -231,7 +251,8 @@ describe('evaluatePullRequestTriage', () => {
                 archived: false,
                 chatBusy: false,
                 link: sampleLink(),
-                details: cleanDetails({ failingChecks: ['test'] }),
+                details: cleanDetails(),
+                checks: FAILING,
             })
         ).toEqual({ action: 'stop' });
 
@@ -242,7 +263,8 @@ describe('evaluatePullRequestTriage', () => {
                 archived: false,
                 chatBusy: false,
                 link: sampleLink(),
-                details: cleanDetails({ failingChecks: ['test'] }),
+                details: cleanDetails(),
+                checks: FAILING,
             })
         ).toEqual({ action: 'stop' });
 
@@ -283,7 +305,8 @@ describe('evaluatePullRequestTriage', () => {
                 archived: false,
                 chatBusy: false,
                 link: sampleLink(),
-                details: cleanDetails({ failingChecks: ['test'] }),
+                details: cleanDetails(),
+                checks: FAILING,
             })
         ).toEqual({ action: 'stop' });
 
@@ -362,7 +385,8 @@ describe('evaluatePullRequestTriage', () => {
             archived: false,
             chatBusy: false,
             link: sampleLink(),
-            details: cleanDetails({ mergeable: 'conflicting', failingChecks: [] }),
+            details: cleanDetails({ mergeable: 'conflicting' }),
+            checks: PASSING,
         });
         expect(ignoreConflicts).toEqual({ action: 'noop' });
 
@@ -372,7 +396,8 @@ describe('evaluatePullRequestTriage', () => {
             archived: false,
             chatBusy: false,
             link: sampleLink(),
-            details: cleanDetails({ failingChecks: ['typecheck'] }),
+            details: cleanDetails(),
+            checks: FAILING,
         });
         expect(leavesChecks).toEqual({ action: 'noop' });
 
@@ -440,6 +465,7 @@ describe('evaluatePullRequestTriage', () => {
             chatBusy: false,
             link: sampleLink({ triageCycles: 1, triageFingerprint: fp }),
             details: cleanDetails({ headCommit: 'c2', mergeable: 'mergeable', comments: [oldIssueComment] }),
+            checks: PASSING,
         });
         expect(onNewCommit.action).toBe('wake');
         expect(onNewCommit.action === 'wake' && onNewCommit.prompt).toContain('looks ready to merge at c2');
@@ -502,7 +528,8 @@ describe('evaluatePullRequestTriage', () => {
         const evaluate = (
             link: Partial<ChatPullRequestLink> = {},
             details: Partial<PullRequestTriageDetails> = {},
-            triage: Parameters<typeof prPolicy>[0] = {}
+            triage: Parameters<typeof prPolicy>[0] = {},
+            checks: GitChecks | null = PASSING
         ) =>
             evaluatePullRequestTriage({
                 policy: prPolicy({ mergeWhenReady: true, ...triage }),
@@ -511,6 +538,7 @@ describe('evaluatePullRequestTriage', () => {
                 chatBusy: false,
                 link: sampleLink(link),
                 details: cleanDetails({ headCommit: 'c1', ...details }),
+                ...(checks && { checks }),
             });
 
         test('tells the agent to merge a ready commit and to follow what the merge starts, once', () => {
@@ -533,7 +561,9 @@ describe('evaluatePullRequestTriage', () => {
             const ready = evaluate();
             const failed = evaluate(
                 { triageFingerprint: ready.action === 'wake' ? ready.fingerprint : '' },
-                { failingChecks: ['build'] }
+                {},
+                {},
+                FAILING
             );
             if (failed.action !== 'noop' || !failed.fingerprint)
                 throw new Error('expected what was told to be forgotten');
@@ -573,7 +603,6 @@ describe('evaluatePullRequestTriage', () => {
 
         test('waits while the PR cannot be merged', () => {
             for (const details of [
-                { pendingChecks: 1 },
                 { mergeable: 'unknown' },
                 { mergeStateStatus: 'BLOCKED' },
                 { reviewDecision: 'changes_requested' },
@@ -581,12 +610,14 @@ describe('evaluatePullRequestTriage', () => {
             ] as Partial<PullRequestTriageDetails>[]) {
                 expect(evaluate({}, details)).toEqual({ action: 'noop' });
             }
+            expect(evaluate({}, {}, {}, { ...PASSING, state: 'pending', pending: 1 })).toEqual({ action: 'noop' });
+            expect(evaluate({}, {}, {}, null)).toEqual({ action: 'noop' });
         });
 
         test('works with triage off, without asking for fixes', () => {
             const off = { enabled: false };
             expect(evaluate({}, {}, off).action).toBe('wake');
-            expect(evaluate({}, { failingChecks: ['build'] }, off)).toEqual({ action: 'noop' });
+            expect(evaluate({}, {}, off, FAILING)).toEqual({ action: 'noop' });
             expect(evaluate({}, {}, { ...off, mergeWhenReady: false })).toEqual({ action: 'stop' });
         });
 
@@ -607,7 +638,6 @@ describe('PrTriageService daemon integration', () => {
 
         let currentDetails: PullRequestTriageDetails = cleanDetails({
             headCommit: 'c1',
-            failingChecks: ['ci/test'],
             comments: [{ id: 'c1', author: 'lint[bot]', isBot: true, body: 'Null deref', updatedAt: 1 }],
         });
 
@@ -641,6 +671,7 @@ describe('PrTriageService daemon integration', () => {
             branch: 'feat/x',
         });
 
+        let ciReads = 0;
         const triage = new PrTriageService({
             store: h.store,
             runs: h.daemon.services.runs,
@@ -651,6 +682,15 @@ describe('PrTriageService daemon integration', () => {
             autopilot: h.daemon.services.autopilot,
             pullRequests: triageProvider,
             triageProvider,
+            // The checks of the first commit are never known, so it is not one to merge.
+            pullRequestCi: {
+                read: (...args) => {
+                    ciReads++;
+                    return passingCi(() =>
+                        currentDetails.headCommit === 'c1' ? cleanDetails({ headCommit: 'c0' }) : currentDetails
+                    ).read(...args);
+                },
+            },
             maxCycles: 2,
         });
 
@@ -710,17 +750,20 @@ describe('PrTriageService daemon integration', () => {
             expect(listChatPullRequestLinks(h.store.db, root.id)[0]?.triageCycles).toBeUndefined();
 
             // A clean open PR asks the agent to merge it, once for the commit.
-            currentDetails = cleanDetails({ headCommit: 'c3', mergeable: 'mergeable', failingChecks: [] });
+            currentDetails = cleanDetails({ headCommit: 'c3', mergeable: 'mergeable' });
             await triage.pollOnce();
             await waitTurnDone(4);
             expect(wakes[3]).toContain('looks ready to merge at c3');
             await triage.pollOnce();
             expect(wakes).toHaveLength(4);
 
-            // The merged PR wakes nobody.
+            // The merged PR wakes nobody, and its CI is not read any more.
+            const before = ciReads;
+            expect(before).toBeGreaterThan(0);
             currentDetails = cleanDetails({ state: 'merged', headCommit: 'c3' });
             await triage.pollOnce();
             expect(wakes).toHaveLength(4);
+            expect(ciReads).toBe(before);
         } finally {
             triage.stop();
         }
@@ -811,6 +854,15 @@ describe('PrTriageService daemon integration', () => {
                     triageProvider: {
                         readTriageDetails: async () => cleanDetails({ headCommit: 'c1', mergeable: 'mergeable' }),
                     },
+                },
+                ciRuns: {
+                    readRun: async () => {
+                        throw new Error('no run is followed');
+                    },
+                    readChecks: async (_place, link) => passingSnapshot(link.url, 'c1'),
+                    activeRuns: async () => [],
+                    rerunFailed: async () => {},
+                    repoOf: async () => undefined,
                 },
             }
         );

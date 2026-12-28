@@ -237,6 +237,7 @@ export function DiffCard({
                         <Separator orientation="vertical" spacing={0} className={styles.divider} aria-hidden="true" />
                         <Checkbox
                             size="sm"
+                            color="contrast"
                             className={styles.viewed}
                             isSelected={viewed}
                             isDisabled={model.readonlyTarget && !model.viewedWritable}

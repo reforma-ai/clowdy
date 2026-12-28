@@ -91,6 +91,7 @@ export function CommitFileRow({
                 mergeGroup === undefined ? (
                     <Checkbox
                         size="sm"
+                        color="contrast"
                         isSelected={draft.isTicked(file.path)}
                         isDisabled={draft.writing}
                         aria-label={file.path}
@@ -277,6 +278,7 @@ function CommitFileList({
             }}
         >
             <GridList
+                className={styles.fileList}
                 aria-label={
                     mergeGroup === 'conflicts'
                         ? m.desktop_workspace_conflicting_files()
@@ -668,6 +670,7 @@ const NativeCommitBox = observer(function NativeCommitBox({ model, place, refres
                         leading={
                             <Checkbox
                                 size="sm"
+                                color="contrast"
                                 isSelected={draft.allTicked}
                                 isIndeterminate={!draft.allTicked && !draft.noneTicked}
                                 isDisabled={draft.writing}

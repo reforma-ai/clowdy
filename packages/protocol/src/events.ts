@@ -32,6 +32,7 @@ import type {
     WorktreeNamesDocument,
     WorktreeStart,
 } from './domain';
+import type { GitChecks } from './git';
 import type { MessageDescriptor } from './messages';
 
 /**
@@ -69,6 +70,8 @@ export type EventData =
     | { type: 'chat.outputs.changed'; chatId: ChatId }
     /** The CI that the top-level chat `chatId` follows (`ChatCiRun`), or what is known of it, changed. */
     | { type: 'chat.ci.changed'; chatId: ChatId }
+    /** The CI of a pull request that the project shows changed: its counts now, and a reason to read `git/pull-request-ci` again for who shows more. */
+    | { type: 'pullRequest.ci.changed'; url: string; checks: GitChecks }
     /**
      * A task was made or changed. One carrying `archivedAt` is in the archive and a client takes it off the board (a task archived with what is inside it
      * gets one event each); the event of a task that came back has no `archivedAt`.

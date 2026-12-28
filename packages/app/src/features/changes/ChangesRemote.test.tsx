@@ -1836,9 +1836,12 @@ describe('merging branches from the sync menu', () => {
         await press(button('Merge'));
         await settle();
         expect(dialog()).toBeNull();
-        expect(error.mock.calls.at(-1)?.[0].message).toContain('Network is offline');
+        // The toast names the failure alone; the reason is behind Details.
+        expect(error.mock.calls.at(-1)?.[0].title).toBe('Sync failed');
+        expect(error.mock.calls.at(-1)?.[0].message).toBeUndefined();
         act(() => error.mock.calls.at(-1)?.[0].action?.onPress());
         await settle();
+        expect(dialog()?.textContent).toContain('Network is offline');
         await press(button('Sync main'));
         await settle();
         expect(sync).toHaveBeenCalledTimes(2);
@@ -2010,7 +2013,8 @@ describe('merging branches from the sync menu', () => {
         await press(button('Merge'));
         await settle();
         expect(dialog()).toBeNull();
-        expect(failure.mock.calls.at(-1)?.[0].message).toContain('The branches moved');
+        expect(failure.mock.calls.at(-1)?.[0].title).toBe('Merge failed');
+        expect(failure.mock.calls.at(-1)?.[0].message).toBeUndefined();
         await open('Merge into branch…');
         const count = merge.mock.calls.length;
         await choose('main');
@@ -2717,7 +2721,7 @@ describe('Pull request actions in Sync', () => {
         const row = (number: number) => container.querySelector(`[role="row"][aria-label^="Open PR ${number} "]`);
         const archive = vi.spyOn(transport, 'setGitPullRequestArchived');
 
-        expect(row(128)?.querySelector('[data-check="passed"]')?.textContent).toBe('3');
+        expect(row(128)?.querySelector('[data-check="running"]')?.textContent).toBe('5/7');
         expect(row(125)).toBeNull();
         expect(row(124)).toBeNull();
         const archiveToggle = buttonOf('Archived PR')!;
@@ -2899,11 +2903,11 @@ describe('Pull request actions in Sync', () => {
         expect(pr.textContent).toContain('PR #128');
         expect(pr.closest('[role="grid"]')?.getAttribute('data-size')).toBe('sm');
         expect(pr.querySelector('svg[data-state="open"]')).not.toBeNull();
-        expect(pr.getAttribute('aria-label')).toContain('1 failed, 3 passed');
+        expect(pr.getAttribute('aria-label')).toContain('1 failed, 3 passed, 2 running');
         expect(pr.querySelector('[data-check="failed"]')?.textContent).toBe('1');
-        expect(pr.querySelector('[data-check="passed"]')?.textContent).toBe('3');
+        expect(pr.querySelector('[data-check="running"]')?.textContent).toBe('5/7');
         expect(pr.querySelector('[slot="endAffix"] [data-check="failed"]')).not.toBeNull();
-        expect(pr.querySelector('[slot="endAffix"] [data-check="passed"]')).not.toBeNull();
+        expect(pr.querySelector('[slot="endAffix"] [data-check="running"]')).not.toBeNull();
         expect(pr.hasAttribute('aria-haspopup')).toBe(false);
         expect(await generatePR()).toBeUndefined();
         expect(buttonOf('Publish first')).toBeUndefined();
@@ -2924,7 +2928,7 @@ describe('Pull request actions in Sync', () => {
         expect(pr.querySelector('[data-check="passed"]')?.textContent).toBe('3');
     });
 
-    it('omits CI counts until a check passes or fails', async () => {
+    it('counts the checks that are done while they run', async () => {
         await start({
             tweak: data => {
                 data.pullRequests[CAR_RENTAL] = { worktree: 'draft' };
@@ -2937,7 +2941,7 @@ describe('Pull request actions in Sync', () => {
         expect(pr.textContent).toContain('PR #54Draft');
         expect(pr.querySelector('svg[data-state="draft"]')).not.toBeNull();
         expect(pr.getAttribute('aria-label')).toContain('Draft');
-        expect(pr.querySelector('[data-check]')).toBeNull();
+        expect(pr.querySelector('[data-check]')?.textContent).toBe('0/1');
     });
 
     it.each(['unpublished', 'ahead'] as const)('pushes committed work before generating a PR when %s', async state => {

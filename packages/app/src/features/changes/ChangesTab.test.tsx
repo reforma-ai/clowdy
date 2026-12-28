@@ -1173,13 +1173,12 @@ describe('the sidebar', () => {
         const checks = pullRequest.querySelector('[data-check="failed"]')!;
 
         open.mockClear();
-        await press(checks);
-        expect(open).toHaveBeenCalledExactlyOnceWith(
-            'https://github.com/acme/car-rental/pull/128',
-            '_blank',
-            'noopener'
-        );
-        expect(document.querySelector('ul[aria-label="Checks"]')).toBeNull();
+        await press(checks.closest('button')!);
+        await settle();
+        expect(open).not.toHaveBeenCalled();
+        expect(
+            document.querySelector('[role="dialog"][aria-label="Checks of Charge a weekend surcharge"]')
+        ).not.toBeNull();
     });
 
     it('is hidden by a press on its button to the left of Close panel, previews on hover, and comes back on a second press', async () => {

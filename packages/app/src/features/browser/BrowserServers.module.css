@@ -10,6 +10,7 @@
 }
 
 .card {
+    container: browser-start / inline-size;
     display: flex;
     flex-direction: column;
     gap: var(--spacing-8);
@@ -25,15 +26,6 @@
     border-radius: calc(var(--radius-xl) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
     background: var(--color-surface-float);
-}
-
-.card[data-empty] {
-    width: fit-content;
-    max-width: min(100%, 420px);
-}
-
-.card:not([data-empty]) {
-    container: browser-start / inline-size;
 }
 
 .section {

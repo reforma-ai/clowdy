@@ -35,6 +35,7 @@ import type {
     ChatWorkspace,
     ChatWorktreeChoice,
     CiJob,
+    CiRun,
     CiState,
     CiStep,
     DocNode,
@@ -4236,4 +4237,64 @@ export function fixtureCiRuns(now: number): ChatCiRun[] {
             url: 'https://gitlab.com/example/car-rental/-/merge_requests/206',
         },
     ];
+}
+
+/** The CI behind the counts of a pull request's row: as many jobs in each state as its checks say. */
+export function fixturePullRequestCi(pr: GitPullRequest, now: number): CiRun {
+    const names = ['typecheck', 'lint', 'unit-tests', 'build', 'e2e-tests', 'preview', 'deploy'];
+    const { passing, failing, pending, skipped } = pr.checks;
+    const states: CiState[] = [
+        ...Array<CiState>(passing).fill('passed'),
+        ...Array<CiState>(failing).fill('failed'),
+        ...Array<CiState>(pending).fill('running'),
+        ...Array<CiState>(skipped).fill('skipped'),
+    ];
+    const startedAt = now - 180_000;
+    const jobs = states.map((state, index): CiJob => {
+        const name = names[index] ?? `job-${index + 1}`;
+        const ended = state === 'passed' || state === 'failed';
+        const finishedAt = startedAt + 48_000 + index * 21_000;
+
+        return {
+            id: name,
+            name,
+            state,
+            ...(state !== 'skipped' && { startedAt }),
+            ...(ended && { finishedAt }),
+            steps:
+                state === 'skipped'
+                    ? []
+                    : [
+                          {
+                              name: 'Check out the code',
+                              state: 'passed',
+                              startedAt,
+                              finishedAt: startedAt + 9_000,
+                          },
+                          {
+                              name: `Run ${name}`,
+                              state,
+                              startedAt: startedAt + 9_000,
+                              ...(ended && { finishedAt }),
+                          },
+                      ],
+            ...(state === 'failed' && {
+                failure: [
+                    'FAIL src/pricing/weekend.test.ts > adds the surcharge on Friday',
+                    'AssertionError: expected 120 to be 132',
+                ],
+            }),
+        };
+    });
+    const state: CiState = pending > 0 ? 'running' : failing > 0 ? 'failed' : 'passed';
+
+    return {
+        url: pr.url,
+        title: `#${pr.number} ${pr.title}`,
+        state,
+        startedAt,
+        ...(state !== 'running' && { finishedAt: now - 20_000 }),
+        ...(state === 'failed' && { canRerun: true }),
+        jobs,
+    };
 }

@@ -100,13 +100,13 @@ export const INTERACTIVE_ROUTES: readonly Admitted[] = [
     read(`/v1/projects/${ID}/chats/${ID}/ci`),
     write('POST', `/v1/projects/${ID}/chats/${ID}/ci/rerun`),
     read(
-        `/v1/projects/${ID}/git/(?:head|status|history|changes|branches|file|viewed|pull-request|pull-request-title|pull-requests|github-access)`
+        `/v1/projects/${ID}/git/(?:head|status|history|changes|branches|file|viewed|pull-request|pull-request-title|pull-request-ci|pull-requests|github-access)`
     ),
     write('POST', `/v1/projects/${ID}/git/viewed`),
     write('DELETE', `/v1/projects/${ID}/git/viewed`),
     write(
         'POST',
-        `/v1/projects/${ID}/git/(?:pull-requests/archive|commit|discard|init|publish|fetch|pull|push|update|abort|merge|stash|switch|branch-create|branch-delete|pull-request/create|message|github-access)`
+        `/v1/projects/${ID}/git/(?:pull-requests/archive|pull-request-ci/rerun|commit|discard|init|publish|fetch|pull|push|update|abort|merge|stash|switch|branch-create|branch-delete|pull-request/create|message|github-access)`
     ),
     read(`/v1/projects/${ID}/worktrees`),
     read(`/v1/projects/${ID}/worktree-removal-options`),

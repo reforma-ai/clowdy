@@ -4,9 +4,10 @@ import { unavailable } from '../errors';
 import { failureMessage, graphql, okBody } from '../github/api';
 import { asObject, asString } from './pullRequestRollup';
 
-import type { CiJob, CiState, CiStep, GitHubRepo } from '@clowdy/protocol';
+import type { CiJob, CiRun, CiState, CiStep, GitCheckState, GitChecks, GitHubRepo } from '@clowdy/protocol';
 import type { Place } from '../domain/places';
 import type { GitHubResponse } from '../github/api';
+import type { GitLabPipelines } from '../gitlab/pipelines';
 import type { PullRequestAddress } from './pullRequestTriage';
 
 /** GitHub's API of one repository, with the credential that the repository is read with: the person's own `gh` or the GitHub App. */
@@ -24,13 +25,10 @@ export interface CiForges {
         repo: GitHubRepo,
         run: (api: GitHubActionsApi) => Promise<T>
     ): Promise<T>;
-    /** The repository an address names, or nothing when its host is not one the space works with. `gitlab` says how it is read. */
-    pullRequestRepo(
-        place: Place | undefined,
-        link: PullRequestAddress
-    ): Promise<{ repo: GitHubRepo; gitlab: boolean } | undefined>;
-    /** A merge request in the shape of GitHub's pull request query. */
-    mergeRequestNode(repo: GitHubRepo, number: number): Promise<unknown>;
+    /** The repository an address names, or nothing when its host is not one the space works with. */
+    pullRequestRepo(place: Place | undefined, link: PullRequestAddress): Promise<GitHubRepo | undefined>;
+    /** What reads the CI of a repository on GitLab, or nothing when it is not there. Fails when that host cannot be asked. */
+    gitLabCi(repo: GitHubRepo): Promise<GitLabPipelines | undefined>;
 }
 
 /** A job of a workflow file, for the jobs GitHub does not list until they can start. */
@@ -53,16 +51,26 @@ export interface CiSnapshot {
     jobs: CiJob[];
     commit?: string;
     attempt?: number;
-    /** The GitHub Actions runs it consists of. */
+    /** The GitHub Actions runs it consists of, or the GitLab pipeline. */
     runIds: number[];
-    /** The Actions runs that have a failed job. */
+    /** Those of them that have a failed job. */
     failedRunIds: number[];
     plan?: PlannedJob[];
     /** The pull requests of the repository that the run is for. */
     pullRequests?: number[];
     /** The pull request is merged or closed: its checks no longer matter to the chat. */
     closed?: boolean;
+    /** The jobs that a GitLab pipeline stopped at because somebody has to start them. */
+    byHand?: string[];
+    /** The commit has more checks than were read. */
+    truncated?: true;
+    /** There are no checks yet, and they are on their way: the commit was pushed a moment ago. */
+    expected?: true;
 }
+
+/** Whether there is anything to show or to wait for: CI that failed before it made a job is there too. */
+export const hasNoChecks = ({ jobs, state }: Pick<CiSnapshot, 'jobs' | 'state'>): boolean =>
+    jobs.length === 0 && !isCiFinished(state);
 
 /** A workflow run that has not ended. */
 export interface ActiveRun {
@@ -75,8 +83,9 @@ export interface ActiveRun {
 const MAX_STEPS = 50;
 /** Logs read in one go: the rest follows with the next read. */
 const MAX_LOGS = 5;
-const MAX_EXCERPT_LINES = 8;
+export const MAX_EXCERPT_LINES = 8;
 const MAX_EXCERPT_CHARS = 300;
+const MAX_LINE_READ = 2000;
 
 export const GITHUB_CHECKS_QUERY = [
     'query($owner: String!, $name: String!, $number: Int!) {',
@@ -92,9 +101,9 @@ export const GITHUB_CHECKS_QUERY = [
     '} } }',
 ].join(' ');
 
-const asArray = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+export const asArray = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 
-function timeOf(value: unknown): number | undefined {
+export function timeOf(value: unknown): number | undefined {
     const at = typeof value === 'string' ? Date.parse(value) : Number.NaN;
 
     // GitHub writes the year 1 for a time that is not known.
@@ -110,8 +119,10 @@ export function ciStateOf(status: unknown, conclusion: unknown): CiState {
 
     if (at !== 'completed') return at === 'in_progress' ? 'running' : 'waiting';
 
-    const ended = asString(conclusion)?.toLowerCase() ?? '';
+    const ended = asString(conclusion)?.toLowerCase();
 
+    // How it ended is still to come.
+    if (ended === undefined) return 'waiting';
     if (FAILED.has(ended)) return 'failed';
     if (CANCELLED.has(ended)) return 'cancelled';
     return ended === 'skipped' ? 'skipped' : 'passed';
@@ -128,8 +139,81 @@ export function overallState(jobs: readonly Pick<CiJob, 'state'>[]): CiState {
     return has('failed') ? 'failed' : has('cancelled') ? 'cancelled' : 'passed';
 }
 
+/** What a finished snapshot says, to tell one result from the next. A re-run gives its jobs new IDs. */
+export function resultOf(snapshot: CiSnapshot): string | undefined {
+    if (!isCiFinished(snapshot.state)) return undefined;
+
+    const failed = snapshot.jobs.filter(job => job.state === 'failed' || job.state === 'cancelled').map(job => job.id);
+
+    // Once somebody starts the job that a pipeline stopped at, its end is another result.
+    const byHand = snapshot.byHand ? ['by hand', ...snapshot.byHand] : [];
+
+    return [snapshot.commit ?? '', snapshot.attempt ?? '', snapshot.state, ...failed.sort(), ...byHand].join(':');
+}
+
+/** A finished snapshot whose failed jobs were just started again: they wait, until a read brings what became of them. */
+export function restarted(snapshot: CiSnapshot, at: number): CiSnapshot {
+    const { finishedAt: _, ...rest } = snapshot;
+    const jobs = rest.jobs.map(job =>
+        job.state === 'failed' || job.state === 'cancelled'
+            ? {
+                  id: job.id,
+                  name: job.name,
+                  state: 'waiting' as const,
+                  steps: [],
+                  ...(job.url && { url: job.url }),
+              }
+            : job
+    );
+
+    return { ...rest, state: 'running', jobs, failedRunIds: [], startedAt: at };
+}
+
+/** What a client shows of a snapshot. */
+export const ciRunOf = (snapshot: CiSnapshot): CiRun => ({
+    url: snapshot.url,
+    title: snapshot.title,
+    state: snapshot.state,
+    startedAt: snapshot.startedAt,
+    ...(snapshot.finishedAt !== undefined && { finishedAt: snapshot.finishedAt }),
+    jobs: snapshot.jobs,
+    ...(isCiFinished(snapshot.state) && snapshot.failedRunIds.length > 0 && { canRerun: true }),
+});
+
+/** The checks of a pull request as counts. Everything that counts them does it here, so no two places can differ. */
+export function checksOf({
+    jobs,
+    state,
+    truncated,
+    expected,
+}: Pick<CiSnapshot, 'jobs' | 'state' | 'truncated' | 'expected'>): GitChecks {
+    const counts = { passing: 0, failing: 0, pending: 0, skipped: 0 };
+
+    for (const job of jobs) counts[CHECK_OF[job.state]]++;
+
+    const total: GitChecks['state'] =
+        hasNoChecks({ jobs, state }) && !expected
+            ? 'none'
+            : counts.failing > 0 || CHECK_OF[state] === 'failing'
+              ? 'failing'
+              : counts.pending > 0 || CHECK_OF[state] === 'pending'
+                ? 'pending'
+                : 'passing';
+
+    return { state: total, ...counts, ...(truncated && { truncated }) };
+}
+
+const CHECK_OF = {
+    passed: 'passing',
+    failed: 'failing',
+    cancelled: 'failing',
+    skipped: 'skipped',
+    running: 'pending',
+    waiting: 'pending',
+} as const satisfies Record<CiState, GitCheckState>;
+
 /** A job or a step with the times that mean something: one that waits has not started, one that was skipped took no time. */
-function timed(name: string, state: CiState, started: unknown, completed: unknown): CiStep {
+export function timed(name: string, state: CiState, started: unknown, completed: unknown): CiStep {
     const startedAt = state === 'waiting' || state === 'skipped' ? undefined : timeOf(started);
     const finishedAt = startedAt !== undefined && isCiFinished(state) ? timeOf(completed) : undefined;
 
@@ -162,14 +246,14 @@ function stepsOf(raw: unknown): CiStep[] {
         });
 }
 
-const latest = (jobs: readonly CiJob[]): number | undefined => {
+export const latest = (jobs: readonly CiJob[]): number | undefined => {
     const ends = jobs.flatMap(job => job.finishedAt ?? []);
 
     return ends.length > 0 ? Math.max(...ends) : undefined;
 };
 
 /** Only an address a browser may open: what a check says of itself is not trusted. */
-const webUrl = (value: unknown): string | undefined => {
+export const webUrl = (value: unknown): string | undefined => {
     const url = asString(value);
 
     return url && /^https?:\/\//i.test(url) ? url : undefined;
@@ -250,7 +334,7 @@ export function withPlannedJobs(jobs: readonly CiJob[], plan: readonly PlannedJo
 // ---------------------------------------------------------------------------------------------------------------------
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: the color codes of a log start with the escape character
-const ANSI = /\u001b\[[0-9;?]*[A-Za-z]/g;
+export const ANSI = /\u001b\[[0-9;?]*[A-Za-z]/g;
 const LOG_TIME = /^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z ?/;
 const TELLING =
     /\b(?:errors?|fail(?:ed|ures?|s)?|fatal|panic(?:ked)?|exception|assert\w*|expected|received|cannot|not found|denied|undefined)\b|[A-Za-z]+Error\b|[✗✖×✕]/i;
@@ -275,7 +359,17 @@ export function failureExcerpt(log: string): string[] {
     const own = lines
         .slice(start, end)
         .map(line => line.replace(/^##\[error\]/, ''))
-        .filter(line => line.trim() !== '' && !line.startsWith('##[') && !EMPTY_WORDS.test(line.trim()));
+        .filter(line => !line.startsWith('##['));
+
+    return tellingLines(own);
+}
+
+/** The lines of what a failed script printed that name an error, else its last ones. */
+export function tellingLines(printed: readonly string[]): string[] {
+    const own = printed
+        // The patterns take long over a line without spaces, such as a file in base64.
+        .map(line => line.replace(ANSI, '').slice(0, MAX_LINE_READ).trimEnd())
+        .filter(line => line.trim() !== '' && !EMPTY_WORDS.test(line.trim()));
     const firstTest = FAILED_TEST.map(named => own.findIndex(line => named.test(line))).find(index => index !== -1);
     const telling = own.slice(firstTest ?? 0).filter(line => TELLING.test(line));
     const chosen = telling.length > 0 ? telling.slice(0, MAX_EXCERPT_LINES) : own.slice(-MAX_EXCERPT_LINES);
@@ -342,7 +436,7 @@ export function parseWorkflowRun(rawRun: unknown, rawJobs: unknown): CiSnapshot 
 const overallOfUnfinished = (own: CiState, jobs: readonly CiJob[]): CiState =>
     own === 'running' || jobs.some(job => job.state !== 'waiting') ? 'running' : 'waiting';
 
-/** The checks of a pull request's last commit: no jobs while it has none. Nothing when the answer is of no pull request. `node` has the shape of GitHub's query, as GitLab's merge requests are given too. */
+/** The checks of a pull request's last commit: no jobs while it has none. Nothing when the answer is of no pull request. */
 export function parsePullRequestChecks(node: unknown): CiSnapshot | undefined {
     const pr = asObject(node);
     const url = webUrl(pr?.url);
@@ -402,8 +496,8 @@ export function parsePullRequestChecks(node: unknown): CiSnapshot | undefined {
     });
     const closed = pr.state !== 'OPEN';
     const listed = jobs.length > 0 ? overallState(jobs) : 'waiting';
-    const state =
-        asObject(contexts?.pageInfo)?.hasNextPage === true ? worseOf(listed, asString(rollup?.state)) : listed;
+    const truncated = asObject(contexts?.pageInfo)?.hasNextPage === true;
+    const state = truncated ? worseOf(listed, asString(rollup?.state)) : listed;
     // A check of another service says when it was made, not when it started.
     const starts = checks.flatMap(({ job, at }) => job.startedAt ?? (at > 0 && Number.isFinite(at) ? at : []));
     const finishedAt = isCiFinished(state) ? latest(jobs) : undefined;
@@ -420,6 +514,7 @@ export function parsePullRequestChecks(node: unknown): CiSnapshot | undefined {
         runIds: runIds(checks),
         failedRunIds: runIds(checks.filter(({ job }) => job.state === 'failed' || job.state === 'cancelled')),
         ...(closed && { closed }),
+        ...(truncated && { truncated }),
     };
 }
 
@@ -449,20 +544,24 @@ function statusState(state: string | undefined): CiState {
 // Reading
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** Whether a failed job of GitHub Actions has no lines of its log yet: GitHub takes a moment to have the log, and only some are read at once. */
+/** Whether a failed job has no lines of its log yet: GitHub takes a moment to have the log, and only some are read at once. */
 export const lacksLogs = (snapshot: CiSnapshot): boolean =>
     snapshot.jobs.some(job => hasLog(job) && job.failure === undefined);
 
-/** A check of another service has an address of its own and no log on GitHub. */
+/** A check of another service has an address of its own and no log on GitHub. A trigger job of GitLab has none either. */
 const hasLog = (job: CiJob): boolean =>
-    job.state === 'failed' && /^\d+$/.test(job.id) && job.url?.includes('/actions/runs/') === true;
+    job.state === 'failed' && /^\d+$/.test(job.id) && /\/actions\/runs\/|\/-\/jobs\/\d/.test(job.url ?? '');
 
 /** Reads CI and starts failed jobs again, with the credential the repository is read with everywhere else. */
 export class CiReader {
     constructor(private readonly forges: CiForges) {}
 
-    /** One workflow run of GitHub Actions. `known` is what the last read gave: its workflow file and logs are not read again. */
-    readRun(place: Place | undefined, repo: GitHubRepo, runId: number, known?: CiSnapshot): Promise<CiSnapshot> {
+    /** One workflow run of GitHub Actions or one GitLab pipeline. `known` is what the last read gave: its workflow file and logs are not read again. */
+    async readRun(place: Place | undefined, repo: GitHubRepo, runId: number, known?: CiSnapshot): Promise<CiSnapshot> {
+        const gitlab = await this.forges.gitLabCi(repo);
+
+        if (gitlab) return gitlab.readPipeline(repo, runId, known);
+
         return this.forges.withActionsApi(place, repo, async api => {
             const path = `${repoPath(repo)}/actions/runs/${runId}`;
             const [run, jobs] = await Promise.all([
@@ -488,8 +587,13 @@ export class CiReader {
         });
     }
 
-    /** The newest workflow runs of a repository that have not ended. */
-    activeRuns(place: Place | undefined, repo: GitHubRepo): Promise<ActiveRun[]> {
+    /** The newest workflow runs of a repository that have not ended. `branch` is for GitLab only, whose newest pipeline of it is meant. */
+    async activeRuns(place: Place | undefined, repo: GitHubRepo, branch?: string): Promise<ActiveRun[]> {
+        const gitlab = await this.forges.gitLabCi(repo);
+
+        if (gitlab) return branch === undefined ? [] : gitlab.activeRuns(repo, branch);
+        if (branch !== undefined) return [];
+
         return this.forges.withActionsApi(place, repo, async api => {
             const answer = okBody(await api.call('GET', `${repoPath(repo)}/actions/runs?per_page=30`));
 
@@ -507,29 +611,24 @@ export class CiReader {
 
     /** The checks of a linked pull or merge request. Fails when they cannot be read, which is not the same as having none. */
     async readChecks(place: Place | undefined, link: PullRequestAddress, known?: CiSnapshot): Promise<CiSnapshot> {
-        const target = await this.forges.pullRequestRepo(place, link);
+        const repo = await this.forges.pullRequestRepo(place, link);
 
-        if (!target) throw unavailable("Clowdy can't read CI on this host");
+        if (!repo) throw unavailable("Clowdy can't read CI on this host");
 
-        const { repo, gitlab } = target;
+        const gitlab = await this.forges.gitLabCi(repo);
 
-        if (gitlab) {
-            const checks = parsePullRequestChecks(await this.forges.mergeRequestNode(repo, link.number));
-
-            if (!checks) throw unavailable("The merge request couldn't be read. Check the GitLab CLI sign-in");
-
-            return checks;
-        }
+        if (gitlab) return gitlab.readMergeRequest(repo, link.number, known);
 
         return this.forges.withActionsApi(place, repo, async api => {
-            const { data } = await graphql(api.call, GITHUB_CHECKS_QUERY, {
+            const { data, errors } = await graphql(api.call, GITHUB_CHECKS_QUERY, {
                 owner: repo.owner,
                 name: repo.name,
                 number: link.number,
             });
             const snapshot = parsePullRequestChecks(asObject(data?.repository)?.pullRequest);
 
-            if (!snapshot) throw unavailable("The pull request couldn't be read");
+            // Checks that GitHub does not show are left out of the answer, which would then look like none or like passed ones.
+            if (!snapshot || errors.length > 0) throw unavailable("The pull request couldn't be read");
             if (!snapshot.closed) await this.#addFailures(api, repo, snapshot, known);
 
             return snapshot;
@@ -537,7 +636,11 @@ export class CiReader {
     }
 
     /** Starts the failed jobs of the runs again, with the jobs that depend on them. */
-    rerunFailed(place: Place | undefined, repo: GitHubRepo, runIds: readonly number[]): Promise<void> {
+    async rerunFailed(place: Place | undefined, repo: GitHubRepo, runIds: readonly number[]): Promise<void> {
+        const gitlab = await this.forges.gitLabCi(repo);
+
+        if (gitlab) return gitlab.retry(repo, runIds);
+
         return this.forges.withActionsApi(place, repo, async api => {
             for (const runId of runIds) {
                 const answer = await api.call('POST', `${repoPath(repo)}/actions/runs/${runId}/rerun-failed-jobs`);
@@ -550,8 +653,8 @@ export class CiReader {
     }
 
     /** The repository of an address, or nothing when its host is not one the space works with. */
-    async repoOf(place: Place | undefined, link: PullRequestAddress): Promise<GitHubRepo | undefined> {
-        return (await this.forges.pullRequestRepo(place, link))?.repo;
+    repoOf(place: Place | undefined, link: PullRequestAddress): Promise<GitHubRepo | undefined> {
+        return this.forges.pullRequestRepo(place, link);
     }
 
     async #planOf(

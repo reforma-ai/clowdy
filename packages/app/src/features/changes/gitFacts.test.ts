@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { fixtureGitChanges, fixtureGitPullRequest, fixtureGitStatus } from '../../daemon/fixtureData';
 import { TransportError } from '../../daemon/transport';
+import { pullRequestCiOf } from '../ciRuns/pullRequestCi';
 import { branchPullRequestsOf } from './branchPullRequests';
 import { GIT_COALESCE_MS, GIT_POLL_MS, GitFacts, type GitPlaceKey, gitStatusComparison, summarize } from './gitFacts';
 
@@ -19,7 +20,10 @@ const changesOf = (): GitChanges => fixtureGitChanges(head, true, 'branch')!;
 const pullRequestOf = (state: 'pending' | 'passing' | 'failing' = 'pending'): GitPullRequestInfo => {
     const info = fixtureGitPullRequest(head, { worktree: 'open' }, workspace)!;
 
-    if (info.isRepository && info.pullRequest) info.pullRequest.checks = { ...info.pullRequest.checks, state };
+    if (info.isRepository && info.pullRequest) {
+        const { checks } = info.pullRequest;
+        info.pullRequest.checks = { ...checks, state, pending: state === 'pending' ? checks.pending : 0 };
+    }
 
     return info;
 };
@@ -384,6 +388,37 @@ describe('GitFacts', () => {
 
         await vi.advanceTimersByTimeAsync(GIT_POLL_MS * 5);
         expect(daemon.calls).toEqual({ status: 1, changes: 1, pullRequest: 4 });
+    });
+
+    it('takes the counts the device tells of between the reads, and polls again when a re-run makes them go on', async () => {
+        const daemon = stub();
+        const url = 'https://github.com/acme/car-rental/pull/128';
+        const checks = { passing: 6, failing: 0, pending: 0, skipped: 1 };
+
+        daemon.answers.pullRequest = pullRequestOf('passing');
+        facts = new GitFacts(daemon.transport);
+        facts.observe(KEY);
+        await settle();
+
+        const place = facts.of(KEY);
+        const ci = pullRequestCiOf(daemon.transport);
+        expect(place.pr?.url).toBe(url);
+
+        ci.note(url, { ...checks, state: 'pending', passing: 5, pending: 1 });
+        expect(place.pr?.checks).toMatchObject({ state: 'pending', passing: 5, pending: 1 });
+
+        // The read that this starts began after the event, so it is the newer one.
+        await vi.advanceTimersByTimeAsync(GIT_POLL_MS);
+        expect(daemon.calls.pullRequest).toBe(2);
+        expect(place.pr?.checks.state).toBe('passing');
+
+        // A change told of while a read is on its way is not undone by the answer.
+        daemon.holdBack();
+        facts.refresh(KEY);
+        ci.note(url, { ...checks, state: 'failing', failing: 1 });
+        daemon.release();
+        await settle();
+        expect(place.pr?.checks).toMatchObject({ state: 'failing', failing: 1 });
     });
 
     it('does not poll a place whose checks are all done', async () => {

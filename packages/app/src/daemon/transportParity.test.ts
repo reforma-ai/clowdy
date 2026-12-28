@@ -309,6 +309,8 @@ const ADMITTED_HTTP_METHODS: Record<string, (t: TestHttpTransport) => Promise<un
     getProjectWorktrees: t => t.getProjectWorktrees('prj_1'),
     getGitPullRequest: t => t.getGitPullRequest('prj_1', PLACE),
     getPullRequestTitle: t => t.getPullRequestTitle('prj_1', 'https://github.com/acme/app/pull/1'),
+    getPullRequestCi: t => t.getPullRequestCi('prj_1', 'https://github.com/acme/app/pull/1'),
+    rerunPullRequestCi: t => t.rerunPullRequestCi('prj_1', 'https://github.com/acme/app/pull/1'),
     getGitBranchPullRequests: t => t.getGitBranchPullRequests('prj_1', 'fld_1', 'main'),
     setGitPullRequestArchived: t =>
         t.setGitPullRequestArchived('prj_1', {

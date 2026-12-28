@@ -23,6 +23,11 @@
     transition: --work-progress var(--transition-duration-fast) ease-out;
 }
 
+/* Work that goes on, the chat's own or that of the agents inside it. */
+.pill[data-tone='success'] {
+    --work-progress-color: var(--color-success);
+}
+
 .pill::before {
     content: '';
     position: absolute;

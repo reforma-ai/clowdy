@@ -95,6 +95,8 @@
 
 /* Match the space from the counts to the divider. */
 .viewed {
+    /* The box ends the row, after its label. */
+    flex-direction: row-reverse;
     flex-shrink: 0;
     padding-inline: var(--spacing-4) var(--spacing-8);
 }

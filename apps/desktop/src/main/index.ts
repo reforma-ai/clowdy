@@ -1166,7 +1166,7 @@ function start(): void {
             checkForUpdates: () => menuOptions.updateCheck?.start(),
             getUpdateStatus: () => ({ ...updateStatus }),
             setReleaseChannel: channel => {
-                if (!canSelectDev) throw new Error('The Dev release channel is unavailable in this build');
+                if (!canSelectDev) throw new Error('The Nightly release channel is unavailable in this build');
                 const change = channelChange
                     .catch(() => undefined)
                     .then(async () => {

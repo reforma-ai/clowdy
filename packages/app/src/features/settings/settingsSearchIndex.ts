@@ -974,8 +974,8 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'about.release-channel',
         label: m.desktop_settings_release_channel,
         description: m.desktop_settings_release_channel_description,
-        options: () => ['Stable', 'Dev'],
-        keywords: 'stable dev',
+        options: () => ['Stable', 'Nightly'],
+        keywords: 'stable nightly dev',
         when: context => context.hasReleaseChannel !== false,
     },
     {

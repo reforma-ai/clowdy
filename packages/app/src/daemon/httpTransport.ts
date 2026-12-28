@@ -54,6 +54,7 @@ import type {
     ChatReadState,
     ChatReadUpdate,
     ChatWorkspaceRemoval,
+    CiRun,
     ClowdyEvent,
     CommandResult,
     DatabaseCompactResult,
@@ -1365,6 +1366,14 @@ export class HttpTransport implements Transport {
 
     getPullRequestTitle(projectId: ProjectId, url: string): Promise<{ title?: string }> {
         return this.#read(`${ROUTES.projectGitPullRequestTitle(projectId)}?url=${encodeURIComponent(url)}`);
+    }
+
+    getPullRequestCi(projectId: ProjectId, url: string): Promise<{ ci?: CiRun }> {
+        return this.#read(`${ROUTES.projectGitPullRequestCi(projectId)}?url=${encodeURIComponent(url)}`);
+    }
+
+    async rerunPullRequestCi(projectId: ProjectId, url: string): Promise<void> {
+        await this.#rpc('POST', ROUTES.projectGitPullRequestCiRerun(projectId), { body: { url } });
     }
 
     getGitBranchPullRequests(

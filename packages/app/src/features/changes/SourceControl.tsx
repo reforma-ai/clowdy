@@ -144,6 +144,7 @@ export const SourceControl = observer(function SourceControl({
             )}
             <BranchPullRequestList
                 key={JSON.stringify([projectId, folder.id, workspaceId, historyBranch])}
+                projectId={projectId}
                 rows={displayRows}
                 provider={gitlab}
                 onOpen={onPullRequestOpen}

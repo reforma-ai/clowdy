@@ -355,7 +355,7 @@ export function BrowserServersCard({
             aria-label={m.desktop_connections_new_tab()}
         >
             {(body || recentPages.length > 0) && (
-                <div className={styles.card} data-empty={(bare && recentPages.length === 0) || undefined}>
+                <div className={styles.card}>
                     {body && (
                         <div className={styles.section}>
                             <div className={styles.header}>

@@ -19,6 +19,7 @@ import type {
     ChatReadState,
     ChatReadUpdate,
     ChatWorkspaceRemoval,
+    CiRun,
     ClowdyEvent,
     Command,
     CommandResult,
@@ -578,6 +579,10 @@ export interface Transport {
     ) => Promise<GitPullRequestInfo>;
     /** The title of a pull or merge request by its address, or none when it is not of a repository of the space or cannot be read. */
     getPullRequestTitle: (projectId: ProjectId, url: string) => Promise<{ title?: string }>;
+    /** The CI of a pull or merge request by its address, with its jobs; none when it is not of a repository of the space. Read again when `pullRequest.ci.changed` arrives. Rejects on a device whose daemon does not know it. */
+    getPullRequestCi: (projectId: ProjectId, url: string) => Promise<{ ci?: CiRun }>;
+    /** Starts its failed jobs again, with the account of the device. */
+    rerunPullRequestCi: (projectId: ProjectId, url: string) => Promise<void>;
     /** The pull requests of a named source branch, whether or not the local branch or its checkout exists. */
     getGitBranchPullRequests: (
         projectId: ProjectId,

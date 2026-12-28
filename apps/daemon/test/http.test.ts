@@ -192,6 +192,7 @@ describe('auth', () => {
             DROP TABLE new_chat_drafts;
             DROP TABLE project_ui_order;
             DROP TABLE agent_models_cache;
+            DROP TABLE project_worktree_names;
             PRAGMA user_version = 59
         `);
         db.close();

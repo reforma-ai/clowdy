@@ -42,6 +42,7 @@ export function showGitFailure(
                 </Box>
             ),
             confirmLabel: retry ? m.desktop_workspace_retry_sync_text() : m.common_close(),
+            confirmColor: 'contrast',
             cancelLabel: m.common_close(),
             showCancel: !!retry,
             initialFocus: retry ? 'cancel' : 'confirm',

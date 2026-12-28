@@ -78,6 +78,40 @@ it('uses one leading tile for messages, status, results, and progress', async ()
     element.remove();
 });
 
+it('shows a contextual icon and an action immediately after the toast title', async () => {
+    const element = document.createElement('div');
+    document.body.append(element);
+    const root = createRoot(element);
+    const onPress = vi.fn();
+    const Icon = () => <svg data-archive-icon="" aria-hidden="true" />;
+    let key = '';
+    try {
+        await act(async () => root.render(<ToastRegion />));
+        await act(async () => {
+            key = toast.show({
+                title: 'Archived chat',
+                icon: Icon,
+                action: { label: 'Undo', placement: 'title', onPress },
+            });
+        });
+        const item = document.body.querySelector('[data-toast]')!;
+        expect(item.querySelector('[data-toast-icon] [data-archive-icon]')).not.toBeNull();
+        const title = item.querySelector('[slot="title"]')!;
+        const undo = title.nextElementSibling as HTMLButtonElement;
+        expect(undo.tagName).toBe('BUTTON');
+        expect(undo.textContent).toBe('Undo');
+        await act(async () => undo.click());
+        expect(onPress).toHaveBeenCalledOnce();
+        expect(document.body.querySelector('[data-toast]')).toBeNull();
+    } finally {
+        await act(async () => {
+            toast.queue.close(key);
+            root.unmount();
+        });
+        element.remove();
+    }
+});
+
 it('keeps a toast and its action available when opening its link', async () => {
     const element = document.createElement('div');
     document.body.append(element);

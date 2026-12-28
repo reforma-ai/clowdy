@@ -103,7 +103,7 @@ describe('AboutPage', () => {
     it('shows the selected release channel and follows pushed changes', async () => {
         const desktop = fakeDesktop({ ...STATUS, channel: 'dev' });
         await draw();
-        expect(container.querySelector('[aria-label="Release channel"]')?.textContent).toContain('Dev');
+        expect(container.querySelector('[aria-label="Release channel"]')?.textContent).toContain('Nightly');
         await desktop.change({ ...STATUS, channel: 'stable' });
         expect(container.querySelector('[aria-label="Release channel"]')?.textContent).toContain('Stable');
     });

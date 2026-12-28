@@ -30,8 +30,6 @@ export interface PullRequestTriageDetails {
     headCommit?: string;
     mergeable: 'mergeable' | 'conflicting' | 'unknown';
     mergeStateStatus?: string;
-    failingChecks: string[];
-    pendingChecks: number;
     reviewDecision?: GitReviewDecision;
     comments: PullRequestTriageComment[];
 }
@@ -43,9 +41,6 @@ export const GITHUB_TRIAGE_QUERY = [
     'pullRequest(number: $number) {',
     'number url state isDraft baseRefName headRefName headRefOid mergeable mergeStateStatus reviewDecision',
     'author { login }',
-    'commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 50) {',
-    'nodes { __typename ... on CheckRun { name status conclusion } ... on StatusContext { context state } }',
-    '} } } } }',
     'comments(last: 20) { nodes { id url body updatedAt author { login __typename } } }',
     'reviewThreads(last: 20) { nodes { id isResolved comments(last: 5) {',
     'nodes { id url body path line updatedAt author { login __typename } }',
@@ -71,10 +66,6 @@ const REVIEWS: Record<string, GitReviewDecision | undefined> = {
     CHANGES_REQUESTED: 'changes_requested',
     REVIEW_REQUIRED: 'review_required',
 };
-
-const FAILED_CONCLUSIONS = new Set(['FAILURE', 'TIMED_OUT', 'ACTION_REQUIRED', 'CANCELLED', 'STARTUP_FAILURE']);
-
-const PENDING_STATUSES = new Set(['QUEUED', 'IN_PROGRESS', 'WAITING', 'PENDING', 'REQUESTED']);
 
 const asArray = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 const prStateOf = (state: string, isDraft: boolean): GitPullRequestState =>
@@ -171,35 +162,6 @@ export function parseGitHubPullRequestTriageNode(
     const mappedReview = reviewDecision ? REVIEWS[reviewDecision] : undefined;
     const prAuthor = asString(asObject(node.author)?.login);
 
-    const failingChecks: string[] = [];
-    let pendingChecks = 0;
-
-    const latestCommit = asObject(asArray(asObject(node.commits)?.nodes)[0]);
-    const contexts = asArray(asObject(asObject(asObject(latestCommit?.commit)?.statusCheckRollup)?.contexts)?.nodes);
-
-    for (const item of contexts) {
-        const ctx = asObject(item);
-        if (!ctx) continue;
-        if (ctx.__typename === 'CheckRun' || typeof ctx.status === 'string') {
-            const name = asString(ctx.name) ?? 'Check';
-            const status = asString(ctx.status) ?? '';
-            const conclusion = asString(ctx.conclusion) ?? '';
-            if (status !== 'COMPLETED' || PENDING_STATUSES.has(status)) {
-                pendingChecks++;
-            } else if (FAILED_CONCLUSIONS.has(conclusion)) {
-                failingChecks.push(name);
-            }
-        } else {
-            const name = asString(ctx.context) ?? 'Status';
-            const ctxState = asString(ctx.state) ?? '';
-            if (ctxState === 'PENDING' || ctxState === 'EXPECTED') {
-                pendingChecks++;
-            } else if (ctxState === 'FAILURE' || ctxState === 'ERROR') {
-                failingChecks.push(name);
-            }
-        }
-    }
-
     const comments: PullRequestTriageComment[] = [];
 
     for (const item of asArray(asObject(node.comments)?.nodes)) {
@@ -254,8 +216,6 @@ export function parseGitHubPullRequestTriageNode(
         ...(headCommit && { headCommit }),
         mergeable: parseMergeable(state, asString(node.mergeable), mergeStateStatus),
         ...(mergeStateStatus && { mergeStateStatus }),
-        failingChecks,
-        pendingChecks,
         ...(mappedReview && { reviewDecision: mappedReview }),
         comments,
     };

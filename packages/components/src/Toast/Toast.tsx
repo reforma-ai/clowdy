@@ -26,6 +26,8 @@ export type ToastOptions = {
     message?: string;
     type?: 'default' | 'info' | 'accent' | 'warning' | 'success' | 'error';
     timeout?: number;
+    /** The subject of the toast, shown in its leading tile. */
+    icon?: ToastIcon;
     /** Where the toast comes from, such as a space with its icon, written after the message as plain text. */
     source?: { label: string; icon?: ReactNode };
     progress?: ToastProgress;
@@ -34,8 +36,8 @@ export type ToastOptions = {
     /** Shows ongoing work beside the toast text. */
     spinner?: boolean;
     cancel?: { label: string; onPress: () => void };
-    /** A button beside the message. Pressing it runs `onPress` and closes the toast. */
-    action?: { label: string; onPress: () => void };
+    /** Pressing the button runs `onPress` and closes the toast. It can sit immediately after the title. */
+    action?: { label: string; onPress: () => void; placement?: 'title' };
     /** Opens a link in a new window and keeps the toast open. */
     actionLink?: { label: string; href: string };
     /** Makes the toast pressable without adding a visible action button. */
@@ -63,7 +65,6 @@ interface ToastStatus {
 
 interface ToastProgress {
     total: number;
-    icon?: ToastIcon;
     format?: (value: number | null) => string;
     subscribe: (listener: () => void) => () => void;
     getSnapshot: () => { value: number | null };
@@ -221,9 +222,25 @@ export const ToastRegion = observer(function ToastRegion({
     return (
         <AriaToastRegion queue={queue} className={styles.region} data-toast-region="">
             {({ toast: t }) => {
-                const Icon = t.content.progress
-                    ? (t.content.progress.icon ?? Oclock)
-                    : TYPE_ICONS[t.content.type ?? 'default'];
+                const Icon = t.content.icon ?? (t.content.progress ? Oclock : TYPE_ICONS[t.content.type ?? 'default']);
+                const title = t.content.title != null && <Text slot="title">{t.content.title}</Text>;
+                const { action } = t.content;
+                const actionByTitle = Boolean(title) && action?.placement === 'title';
+                const actionButton = action && (
+                    <Button
+                        variant="filled"
+                        color="secondary"
+                        size="xs"
+                        className={styles.action}
+                        onPress={() => {
+                            action.onPress();
+                            queue.close(t.key);
+                        }}
+                    >
+                        {action.label}
+                    </Button>
+                );
+                const sideAction = actionByTitle ? undefined : actionButton;
                 const node = (
                     <Toast
                         toast={t}
@@ -253,12 +270,17 @@ export const ToastRegion = observer(function ToastRegion({
                                     <Icon />
                                 </span>
                             )}
-                            <div className={styles.content}>
+                            <div className={styles.content} data-title-action={actionByTitle || undefined}>
                                 <AriaToastContent>
                                     {t.content.status && <ToastStatusContent status={t.content.status} />}
-                                    <Show when={t.content.title != null}>
-                                        <Text slot="title">{t.content.title}</Text>
-                                    </Show>
+                                    {actionByTitle ? (
+                                        <div className={styles.titleRow}>
+                                            {title}
+                                            {actionButton}
+                                        </div>
+                                    ) : (
+                                        title
+                                    )}
 
                                     <Show when={t.content.message != null || t.content.source != null}>
                                         <Text slot="description">
@@ -283,7 +305,7 @@ export const ToastRegion = observer(function ToastRegion({
                             </div>
                         </div>
 
-                        {(t.content.actionLink || t.content.action) && (
+                        {(t.content.actionLink || sideAction) && (
                             <div className={styles.actions}>
                                 {t.content.actionLink && (
                                     <Button
@@ -298,20 +320,7 @@ export const ToastRegion = observer(function ToastRegion({
                                         {t.content.actionLink.label}
                                     </Button>
                                 )}
-                                {t.content.action && (
-                                    <Button
-                                        variant="filled"
-                                        color="secondary"
-                                        size="xs"
-                                        className={styles.action}
-                                        onPress={() => {
-                                            t.content.action?.onPress();
-                                            queue.close(t.key);
-                                        }}
-                                    >
-                                        {t.content.action.label}
-                                    </Button>
-                                )}
+                                {sideAction}
                             </div>
                         )}
 
@@ -372,9 +381,9 @@ export const toast = {
             title,
             type: 'default',
             cancel,
+            icon,
             progress: {
                 total,
-                icon,
                 format,
                 subscribe: listener => {
                     listeners.add(listener);

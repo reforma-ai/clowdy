@@ -64,6 +64,7 @@ import {
     fixtureGitStatus,
     fixtureHasCommit,
     fixtureProjectWorktrees,
+    fixturePullRequestCi,
     fixtureViewedProblem,
     fixtureWorkspaceLog,
 } from './fixtureData';
@@ -120,6 +121,7 @@ import type {
     ChatReadUpdate,
     ChatWorkspace,
     ChatWorkspaceRemoval,
+    CiRun,
     ClowdyEvent,
     CommandResult,
     DatabaseCompactResult,
@@ -142,6 +144,7 @@ import type {
     GitBranchPullRequestView,
     GitChangedFile,
     GitChanges,
+    GitChecks,
     GitCloneRequest,
     GitCloneTarget,
     GitCommitResult,
@@ -401,6 +404,15 @@ function fixtureFolderArchiveKey(projectId: string, removed: ReadonlySet<string>
     return JSON.stringify([projectId, [...removed].sort(), chats.map(chat => chat.id).sort()]);
 }
 
+/** CI whose failed jobs wait to run again. */
+function restartedFixtureCi<T extends CiRun>({ finishedAt: _, canRerun: __, ...run }: T): T {
+    const jobs = run.jobs.map(job =>
+        job.state === 'failed' ? { id: job.id, name: job.name, state: 'waiting' as const, steps: [] } : job
+    );
+
+    return { ...run, state: 'running', startedAt: Date.now(), jobs } as unknown as T;
+}
+
 export class FixtureTransport implements Transport {
     isLocal = true;
     readonly hasLocalTasks = true;
@@ -466,6 +478,8 @@ export class FixtureTransport implements Transport {
     #chatOutputs: ChatOutput[];
     #chatImageOutputs: ChatImageOutput[];
     #ciRuns: ChatCiRun[] = fixtureCiRuns(Date.now());
+    /** The CI of the pull requests that a row has shown, by address. */
+    readonly #pullRequestCi = new Map<string, { ci: CiRun; checks: GitChecks }>();
     readonly #chatCompletions: boolean;
     readonly #readSyncEnabled: boolean;
     readonly #readStates = new Map<ProjectId, ChatReadState>();
@@ -1961,7 +1975,35 @@ export class FixtureTransport implements Transport {
 
         if (!answer) throw new TransportError(FIXTURE_PULL_REQUEST_UNAVAILABLE, 503);
 
-        return structuredClone(answer);
+        const pr = answer.isRepository ? answer.pullRequest : undefined;
+
+        if (!pr) return structuredClone(answer);
+
+        const known = this.#pullRequestCi.get(pr.url) ?? {
+            ci: fixturePullRequestCi(pr, Date.now()),
+            checks: pr.checks,
+        };
+        this.#pullRequestCi.set(pr.url, known);
+
+        return structuredClone({ ...answer, pullRequest: { ...pr, checks: known.checks } });
+    }
+
+    async getPullRequestCi(_projectId: ProjectId, url: string): Promise<{ ci?: CiRun }> {
+        const known = this.#pullRequestCi.get(url);
+
+        return structuredClone({ ...(known && { ci: known.ci }) });
+    }
+
+    async rerunPullRequestCi(projectId: ProjectId, url: string): Promise<void> {
+        const known = this.#pullRequestCi.get(url);
+
+        if (!known) throw new TransportError('There are no failed jobs to run again', 409);
+
+        const { failing, ...rest } = known.checks;
+        const checks = { ...rest, state: 'pending' as const, failing: 0, pending: rest.pending + failing };
+
+        this.#pullRequestCi.set(url, { ci: restartedFixtureCi(known.ci), checks });
+        this.#emit(projectId, { type: 'pullRequest.ci.changed', url, checks });
     }
 
     async getPullRequestTitle(_projectId: ProjectId, url: string): Promise<{ title?: string }> {
@@ -2161,12 +2203,7 @@ export class FixtureTransport implements Transport {
     async rerunChatCi(projectId: ProjectId, chatId: ChatId, id: string): Promise<void> {
         const rootId = this.#rootChatId(projectId, chatId);
         this.#ciRuns = this.#ciRuns.map(run => {
-            if (run.id !== id || run.chatId !== rootId) return run;
-            const { finishedAt: _, canRerun: __, ...rest } = run;
-            const jobs = run.jobs.map(job =>
-                job.state === 'failed' ? { id: job.id, name: job.name, state: 'waiting' as const, steps: [] } : job
-            );
-            return { ...rest, state: 'running' as const, startedAt: Date.now(), jobs };
+            return run.id === id && run.chatId === rootId ? restartedFixtureCi(run) : run;
         });
         this.#emit(projectId, { type: 'chat.ci.changed', chatId: rootId });
     }

@@ -58,7 +58,7 @@ export interface WorkProgressPillProps {
     className?: string;
 }
 
-/** Compact pill showing completed/total work-plan step counts, optionally beside a status dot, with a neutral gray circular progress border. */
+/** Compact pill showing completed/total work-plan step counts, optionally beside a status dot, with a circular progress border: green while work goes on, gray otherwise. */
 export function WorkProgressPill({
     completed,
     total,

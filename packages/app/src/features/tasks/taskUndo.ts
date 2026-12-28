@@ -275,21 +275,20 @@ function joinTarget(stack: UndoStack, project: ProjectState, changes: readonly C
         : undefined;
 }
 
-function offerUndo(stack: UndoStack, entry: UndoEntry, shortcutHint?: string): string {
-    // `info` is the toast with the primary stripe at its left; a default one has none.
+type UndoToastPresentation = Pick<ToastContent, 'icon'> & { actionByTitle?: boolean };
+
+function offerUndo(stack: UndoStack, entry: UndoEntry, presentation?: UndoToastPresentation): string {
     return showToast('show', {
-        type: 'info',
-        ...(shortcutHint
-            ? { title: entry.label, message: shortcutHint }
-            : {
-                  message: entry.label,
-                  action: {
-                      get label() {
-                          return m.desktop_conversation_undo();
-                      },
-                      onPress: () => void stack.undoEntry(entry),
-                  },
-              }),
+        type: presentation?.icon ? 'default' : 'info',
+        ...(presentation?.icon && { icon: presentation.icon }),
+        ...(presentation?.actionByTitle ? { title: entry.label } : { message: entry.label }),
+        action: {
+            get label() {
+                return m.desktop_conversation_undo();
+            },
+            onPress: () => void stack.undoEntry(entry),
+            ...(presentation?.actionByTitle && { placement: 'title' }),
+        },
         timeout: UNDO_TOAST_MS,
     });
 }
@@ -335,7 +334,7 @@ function pushEntry(
     scope: string,
     label: string,
     undo: () => Promise<boolean>,
-    shortcutHint?: string
+    presentation?: UndoToastPresentation
 ): { entry: UndoEntry; offer: Joinable['offer'] } {
     const offer: Joinable['offer'] = {};
     const entry: UndoEntry = {
@@ -350,7 +349,7 @@ function pushEntry(
     };
 
     stack.push(entry);
-    offer.key = offerUndo(stack, entry, shortcutHint);
+    offer.key = offerUndo(stack, entry, presentation);
 
     return { entry, offer };
 }
@@ -364,9 +363,9 @@ export function recordUndo(
     scope: string,
     label: string,
     undo: () => Promise<boolean>,
-    shortcutHint?: string
+    presentation?: UndoToastPresentation
 ): void {
-    pushEntry(stack, scope, label, undo, shortcutHint);
+    pushEntry(stack, scope, label, undo, presentation);
 }
 
 /**

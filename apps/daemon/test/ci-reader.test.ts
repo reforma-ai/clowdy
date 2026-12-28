@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import {
     CiReader,
+    checksOf,
     ciStateOf,
     failureExcerpt,
     overallState,
@@ -10,7 +11,6 @@ import {
     plannedJobs,
     withPlannedJobs,
 } from '../src/git/ciRuns';
-import { nodeOf } from '../src/gitlab/mergeRequests';
 
 import type { CiForges, GitHubActionsApi } from '../src/git/ciRuns';
 
@@ -291,46 +291,114 @@ describe('the checks of a pull request', () => {
         expect(parsePullRequestChecks(undefined)).toBeUndefined();
         expect(parsePullRequestChecks(pullRequest([], { state: 'MERGED' }))?.closed).toBe(true);
     });
+});
 
-    test('reads the jobs of a GitLab merge request', () => {
-        const node = nodeOf(
-            {
-                iid: 3,
-                title: 'Fix',
-                state: 'opened',
-                web_url: 'https://gitlab.com/acme/app/-/merge_requests/3',
-                sha: 'abc',
-            },
-            {
-                pipeline: { status: 'running' },
-                jobs: [
-                    {
-                        id: 5,
-                        name: 'test',
-                        status: 'failed',
-                        started_at: at(1),
-                        finished_at: at(9),
-                        web_url: 'https://gitlab.com/j/5',
-                    },
-                    { id: 6, name: 'deploy', status: 'created', created_at: at(1) },
-                ],
-            }
+describe('checksOf', () => {
+    test('says that CI without a job failed or is on its way, and not that there is none', () => {
+        expect(checksOf({ jobs: [], state: 'failed' }).state).toBe('failing');
+        expect(checksOf({ jobs: [], state: 'waiting', expected: true }).state).toBe('pending');
+        expect(checksOf({ jobs: [], state: 'waiting' }).state).toBe('none');
+    });
+
+    /** The counts of a pull request whose last commit has these checks. */
+    const countsOf = (nodes: unknown[], { state, more }: { state?: string; more: boolean } = { more: false }) =>
+        checksOf(
+            parsePullRequestChecks({
+                number: 12,
+                url: 'https://github.com/acme/app/pull/12',
+                state: 'OPEN',
+                commits: {
+                    nodes: [
+                        {
+                            commit: {
+                                statusCheckRollup: { state, contexts: { nodes, pageInfo: { hasNextPage: more } } },
+                            },
+                        },
+                    ],
+                },
+            })!
         );
-        const run = parsePullRequestChecks(node);
+    const run = (name: string, status: string, conclusion: string | null, startedAt?: string) => ({
+        __typename: 'CheckRun',
+        name,
+        status,
+        conclusion,
+        startedAt: startedAt ?? null,
+    });
+    const context = (name: string, state: string, createdAt?: string) => ({
+        __typename: 'StatusContext',
+        context: name,
+        state,
+        createdAt: createdAt ?? null,
+    });
 
-        expect(run?.jobs).toEqual([
-            {
-                id: '5',
-                name: 'test',
-                state: 'failed',
-                startedAt: ms(1),
-                finishedAt: ms(9),
-                url: 'https://gitlab.com/j/5',
-                steps: [],
-            },
-            { id: '6', name: 'deploy', state: 'waiting', steps: [] },
+    test('counts each check by how it ended', () => {
+        const checks = countsOf([
+            run('lint', 'COMPLETED', 'SUCCESS'),
+            run('typecheck', 'COMPLETED', 'NEUTRAL'),
+            run('e2e', 'IN_PROGRESS', null),
+            run('deploy', 'QUEUED', null),
+            run('docs', 'COMPLETED', 'SKIPPED'),
+            run('unit', 'COMPLETED', 'FAILURE'),
+            run('build', 'COMPLETED', 'TIMED_OUT'),
+            run('approve', 'COMPLETED', 'ACTION_REQUIRED'),
+            run('odd', 'COMPLETED', null),
+            context('coverage', 'SUCCESS'),
+            context('legacy', 'ERROR'),
+            context('required', 'EXPECTED'),
         ]);
-        expect(run).toMatchObject({ state: 'running', failedRunIds: [] });
+
+        expect(checks).toMatchObject({ state: 'failing', passing: 3, failing: 4, pending: 4, skipped: 1 });
+        expect(checks.truncated).toBeUndefined();
+    });
+
+    test('adds up to pending when nothing failed and something is not done, passing when all are, and none when no check ran', () => {
+        expect(countsOf([run('a', 'COMPLETED', 'SUCCESS'), run('b', 'QUEUED', null)]).state).toBe('pending');
+        expect(countsOf([run('a', 'COMPLETED', 'SUCCESS'), run('b', 'COMPLETED', 'SKIPPED')]).state).toBe('passing');
+        expect(countsOf([run('a', 'COMPLETED', 'SKIPPED')]).state).toBe('passing');
+        expect(countsOf([])).toEqual({ state: 'none', passing: 0, failing: 0, pending: 0, skipped: 0 });
+    });
+
+    test('keeps the run that began last of a name, a commit status by its context, and the later in the list when neither has a time', () => {
+        const checks = countsOf([
+            run('build', 'COMPLETED', 'FAILURE', '2026-11-20T10:00:00Z'),
+            run('build', 'COMPLETED', 'SUCCESS', '2026-11-20T10:05:00Z'),
+            run('build', 'COMPLETED', 'FAILURE', '2026-11-20T09:00:00Z'),
+            context('ci/old', 'FAILURE', '2026-11-20T10:00:00Z'),
+            context('ci/old', 'SUCCESS', '2026-11-20T11:00:00Z'),
+            run('plain', 'COMPLETED', 'FAILURE'),
+            run('plain', 'COMPLETED', 'SUCCESS'),
+        ]);
+
+        expect(checks).toEqual({ state: 'passing', passing: 3, failing: 0, pending: 0, skipped: 0 });
+    });
+
+    test('ignores a node it cannot read, and a check with no name', () => {
+        const checks = countsOf([
+            null,
+            'text',
+            4,
+            {},
+            { __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'SUCCESS' },
+            run('ok', 'COMPLETED', 'SUCCESS'),
+        ]);
+
+        expect(checks).toEqual({ state: 'passing', passing: 1, failing: 0, pending: 0, skipped: 0 });
+    });
+
+    test("takes the worse of its own state and GitHub's when GitHub has more checks than were read", () => {
+        const page = [run('a', 'COMPLETED', 'SUCCESS'), run('b', 'COMPLETED', 'SUCCESS')];
+
+        expect(countsOf(page, { more: true, state: 'FAILURE' })).toMatchObject({
+            state: 'failing',
+            truncated: true,
+            passing: 2,
+        });
+        expect(countsOf(page, { more: true, state: 'PENDING' }).state).toBe('pending');
+        expect(countsOf(page, { more: true, state: 'SUCCESS' }).state).toBe('passing');
+        expect(countsOf([run('a', 'COMPLETED', 'FAILURE')], { more: true, state: 'SUCCESS' }).state).toBe('failing');
+        // Without more checks than were read, GitHub's own total is not asked.
+        expect(countsOf(page, { more: false, state: 'FAILURE' }).state).toBe('passing');
     });
 });
 
@@ -352,12 +420,40 @@ describe('CiReader', () => {
         };
         const forges: CiForges = {
             withActionsApi: (_place, _repo, run) => run(api),
-            pullRequestRepo: async () => ({ repo, gitlab: false }),
-            mergeRequestNode: async () => undefined,
+            pullRequestRepo: async () => repo,
+            gitLabCi: async () => undefined,
         };
 
         return { reader: new CiReader(forges), asked };
     }
+
+    test('fails when GitHub does not show some of the checks, instead of taking them for none', async () => {
+        const call: GitHubActionsApi['call'] = async () => ({
+            status: 200,
+            rateLimited: false,
+            body: {
+                data: {
+                    repository: {
+                        pullRequest: {
+                            number: 12,
+                            title: 'Fix',
+                            url: 'https://github.com/acme/app/pull/12',
+                            state: 'OPEN',
+                        },
+                    },
+                },
+                errors: [{ type: 'FORBIDDEN', message: 'Resource not accessible by integration' }],
+            },
+        });
+        const reader = new CiReader({
+            withActionsApi: (_place, _repo, run) => run({ call } as GitHubActionsApi),
+            pullRequestRepo: async () => repo,
+            gitLabCi: async () => undefined,
+        });
+        const link = { url: 'https://github.com/acme/app/pull/12', repo: 'acme/app', number: 12, provider: 'github' };
+
+        await expect(reader.readChecks(undefined, link as never)).rejects.toThrow("couldn't be read");
+    });
 
     test('reads the workflow file and the log of a failed job once', async () => {
         const base = '/repos/acme/app';

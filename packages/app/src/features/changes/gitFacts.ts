@@ -1,7 +1,9 @@
 import { errorMessage } from '@clowdy/lib';
-import { makeAutoObservable, observableRef, runInAction } from 'mobx';
+import { makeAutoObservable, observableRef, reaction, runInAction } from 'mobx';
 
 import { type PlaceRef, type Transport, TransportError } from '../../daemon/transport';
+import { areChecksRunning } from '../ciRuns/ciRun';
+import { type PullRequestCiStore, pullRequestCiOf } from '../ciRuns/pullRequestCi';
 import { type BranchPullRequests, branchPullRequestsOf } from './branchPullRequests';
 import { keepEqual } from './keepEqual';
 
@@ -197,19 +199,22 @@ export class PlaceFacts {
     creatingPullRequest = false;
     /** A comparison base change is awaiting the daemon. */
     changingBase = false;
+    readonly #ci: PullRequestCiStore;
 
     constructor(
         readonly key: GitPlaceKey,
         transport: Pick<Transport, 'getGitStatus' | 'getGitChanges' | 'getGitPullRequest'>
     ) {
         const place = placeRef(key);
+        const ci = pullRequestCiOf(transport);
 
+        this.#ci = ci;
         this.status = new Fact(
             () => transport.getGitStatus(key.projectId, place),
             () => nextGitReadSeq(transport)
         );
         this.changes = new Fact(async () => summarize(await transport.getGitChanges(key.projectId, place, 'branch')));
-        this.pullRequest = new Fact(() => transport.getGitPullRequest(key.projectId, place));
+        this.pullRequest = new Fact(() => transport.getGitPullRequest(key.projectId, place), ci.next);
         makeAutoObservable(this, { key: false, status: false, changes: false, pullRequest: false });
     }
 
@@ -262,9 +267,15 @@ export class PlaceFacts {
         return value?.isRepository === true ? value : undefined;
     }
 
-    /** The pull request of the branch, when there is one. */
+    /** The pull request of the branch, when there is one, with the newest counts of its checks: the device tells of them between the reads too. */
     get pr(): GitPullRequest | undefined {
-        return this.github?.pullRequest;
+        const pr = this.github?.pullRequest;
+
+        if (!pr) return undefined;
+
+        const checks = this.#ci.latest(pr.url, pr.checks, this.pullRequest.seq);
+
+        return checks === pr.checks ? pr : { ...pr, checks };
     }
 
     /** Why GitHub cannot be asked, when `gh` is missing or not signed in. */
@@ -286,7 +297,7 @@ export class PlaceFacts {
     get checksPending(): boolean {
         const { pr } = this;
 
-        return pr !== undefined && (pr.state === 'open' || pr.state === 'draft') && pr.checks.state === 'pending';
+        return pr !== undefined && (pr.state === 'open' || pr.state === 'draft') && areChecksRunning(pr.checks);
     }
 }
 
@@ -306,6 +317,8 @@ interface Slot {
     nextWatchAt: number;
     /** The wait for the next read of the pull request while a check is pending. */
     timer: ReturnType<typeof setTimeout> | undefined;
+    /** Ends following whether a check is pending: a re-run makes it so between the reads. */
+    unfollow: (() => void) | undefined;
 }
 
 const isHidden = () => typeof document !== 'undefined' && document.hidden;
@@ -348,7 +361,13 @@ export class GitFacts {
 
         slot.observers++;
 
-        if (slot.observers === 1) this.#listen();
+        if (slot.observers === 1) {
+            this.#listen();
+            slot.unfollow = reaction(
+                () => facts.checksPending,
+                () => this.#schedule(slot)
+            );
+        }
 
         const reading = facts.status.loading || facts.changes.loading || facts.pullRequest.loading;
         const known = facts.status.settled;
@@ -475,7 +494,10 @@ export class GitFacts {
 
     /** Ends every wait and listener. */
     dispose(): void {
-        for (const slot of this.#slots.values()) clearTimeout(slot.timer);
+        for (const slot of this.#slots.values()) {
+            clearTimeout(slot.timer);
+            slot.unfollow?.();
+        }
 
         this.#slots.clear();
         this.#unlisten();
@@ -496,6 +518,7 @@ export class GitFacts {
                 watchFailures: 0,
                 nextWatchAt: 0,
                 timer: undefined,
+                unfollow: undefined,
             };
             this.#slots.set(text, slot);
         }
@@ -510,6 +533,8 @@ export class GitFacts {
 
         clearTimeout(slot.timer);
         slot.timer = undefined;
+        slot.unfollow?.();
+        slot.unfollow = undefined;
 
         if (slot.statusObservers === 0) this.#trimIdle(key, slot);
 

@@ -525,14 +525,14 @@ export function chatCiTools({ ciRuns }: ToolDeps, run: Run): ToolDefinition[] {
     return [
         defineTool(
             'chat_ci_follow',
-            'Follow CI instead of watching it: a GitHub Actions run, or the checks of a pull request after a push. The user sees its live progress in the chat, and you get a message with the result and the failed log lines when it ends, so end your turn once nothing else is left. Answers with where it stands now: a result that is final comes at once and brings no message.',
+            'Follow CI instead of watching it: a GitHub Actions run, a GitLab pipeline, or the checks of a pull or merge request after a push. The user sees its live progress in the chat, and you get a message with the result and the failed log lines when it ends, so end your turn once nothing else is left. Answers with where it stands now: a result that is final comes at once and brings no message.',
             z.object({
                 run: z
                     .string()
                     .min(1)
                     .max(2048)
                     .describe(
-                        "The URL of a GitHub Actions run, its ID in this chat's repository, or the URL of a pull or merge request"
+                        "The URL of a GitHub Actions run or a GitLab pipeline, its ID in this chat's repository, or the URL of a pull or merge request"
                     ),
                 title: z
                     .string()
@@ -540,7 +540,7 @@ export function chatCiTools({ ciRuns }: ToolDeps, run: Run): ToolDefinition[] {
                     .max(100)
                     .optional()
                     .describe(
-                        'What the user should read it as, such as "Release 1.4.0". The name of the workflow by default'
+                        'What the user should read it as, such as "Release 1.4.0". The name of the workflow or pipeline by default'
                     ),
             }),
             async ({ run: target, title }) => {
@@ -567,7 +567,7 @@ export function chatCiTools({ ciRuns }: ToolDeps, run: Run): ToolDefinition[] {
         ),
         defineTool(
             'chat_ci_unfollow',
-            'Stop following a GitHub Actions run, or waiting for the checks of a pull request.',
+            'Stop following a GitHub Actions run or a GitLab pipeline, or waiting for the checks of a pull or merge request.',
             z.object({ run: z.string().min(1).max(2048).describe('The run or pull request as it was followed') }),
             async ({ run: target }) => {
                 const { chatId, ciRuns: service } = own();

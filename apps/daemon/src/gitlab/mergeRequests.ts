@@ -1,11 +1,10 @@
-import { MAX_GIT_CHECKS } from '@clowdy/protocol';
-
 import { unavailable } from '../errors';
 import { readRecentBranchPullRequests, summarizeHistory } from '../git/branchPullRequestHistory';
 import { forgeBranchOf, PROTECTION_TIMEOUT_MS } from '../git/comparisonBranch';
 import { asObject, asString, choosePullRequest, readPullRequest } from '../git/pullRequestRollup';
 import { failureWords, GITLAB_WORDS } from './glab';
-import { hostnameOf } from './hosts';
+import { hostnameOf, projectId } from './hosts';
+import { GitLabPipelines } from './pipelines';
 
 import type { GitBranchPullRequestView, GitHubAccess, GitHubRepo, GitPullRequestSummary } from '@clowdy/protocol';
 import type { Json } from '../git/pullRequestRollup';
@@ -22,11 +21,6 @@ const MAX_HISTORY_PAGES = 50;
 /** What a read of a branch's merge requests found, in the shape the pull request reads take: nodes `readPullRequest` reads. */
 export type Found = { signedIn: false } | { signedIn: true; defaultBranch?: string; pullRequests: unknown[] };
 
-/** The project id GitLab's REST API takes: the full path, nested groups included, encoded as one segment. */
-export function projectId(repo: GitHubRepo): string {
-    return encodeURIComponent(`${repo.owner}/${repo.name}`);
-}
-
 const STATES: Record<string, string> = { opened: 'OPEN', merged: 'MERGED', closed: 'CLOSED', locked: 'CLOSED' };
 
 /** `detailed_merge_status` in GitHub's words: a conflict, a rule in the way, or mergeable; nothing while GitLab works it out. */
@@ -36,44 +30,6 @@ function mergeFields(status: string | undefined): Json {
     if (status === 'conflict' || status === 'need_rebase') return { mergeable: 'CONFLICTING' };
 
     return { mergeStateStatus: 'BLOCKED' };
-}
-
-/** A job as a GitHub check run: finished ones with their ending, the rest in progress. A failure the pipeline allows does not count against the merge request. */
-function checkRunOf(job: unknown): Json | undefined {
-    const object = asObject(job);
-    const name = asString(object?.name);
-    const status = asString(object?.status);
-
-    if (!object || name === undefined || status === undefined) return undefined;
-
-    const startedAt = asString(object.started_at) ?? asString(object.created_at);
-    const conclusion: Record<string, string> = {
-        success: 'SUCCESS',
-        failed: object.allow_failure === true ? 'NEUTRAL' : 'FAILURE',
-        canceled: 'CANCELLED',
-        skipped: 'SKIPPED',
-        manual: 'SKIPPED',
-    };
-
-    return {
-        __typename: 'CheckRun',
-        name,
-        status: conclusion[status] ? 'COMPLETED' : status === 'running' ? 'IN_PROGRESS' : 'QUEUED',
-        ...(conclusion[status] && { conclusion: conclusion[status] }),
-        ...(startedAt && { startedAt }),
-        ...(asString(object.finished_at) && { completedAt: asString(object.finished_at) }),
-        ...(asString(object.web_url) && { detailsUrl: asString(object.web_url) }),
-        ...(typeof object.id === 'number' && { databaseId: object.id }),
-    };
-}
-
-/** A pipeline's status as GitHub's total of a commit's checks. */
-function rollupStateOf(status: string | undefined): string | undefined {
-    if (status === 'success') return 'SUCCESS';
-    if (status === 'failed' || status === 'canceled') return 'FAILURE';
-    if (status === undefined || status === 'skipped' || status === 'manual') return undefined;
-
-    return 'PENDING';
 }
 
 /** Who has to approve, from GitLab's approval state: nothing when no rule asks for an approval and nobody gave one. */
@@ -90,10 +46,7 @@ function reviewOf(approvals: unknown): string | undefined {
  * A merge request of GitLab's REST answer as a node of GitHub's pull request query, so the reads that choose, keep and show pull requests take it as they are: `iid` is the
  * number, the source and target branches are the head and the base, and a merge request from another project (a fork) is cross-repository. Nothing when it is not one.
  */
-export function nodeOf(
-    mr: unknown,
-    detail?: { pipeline?: unknown; jobs?: unknown[]; approvals?: unknown }
-): Json | undefined {
+export function nodeOf(mr: unknown, detail?: { approvals?: unknown }): Json | undefined {
     const object = asObject(mr);
     const state = STATES[asString(object?.state) ?? ''];
 
@@ -101,9 +54,6 @@ export function nodeOf(
 
     const source = object.source_project_id;
     const target = object.target_project_id;
-    const pipeline = asObject(detail?.pipeline);
-    const jobs = detail?.jobs?.flatMap(job => checkRunOf(job) ?? []) ?? [];
-    const rollupState = rollupStateOf(asString(pipeline?.status));
     const review = detail ? reviewOf(detail.approvals) : undefined;
 
     return {
@@ -119,24 +69,6 @@ export function nodeOf(
         isCrossRepository: source !== undefined && target !== undefined && source !== target,
         ...mergeFields(asString(object.detailed_merge_status)),
         ...(review && { reviewDecision: review }),
-        commits: {
-            nodes: [
-                {
-                    commit: {
-                        statusCheckRollup:
-                            pipeline || jobs.length > 0
-                                ? {
-                                      ...(rollupState && { state: rollupState }),
-                                      contexts: {
-                                          nodes: jobs,
-                                          pageInfo: { hasNextPage: (detail?.jobs?.length ?? 0) >= MAX_GIT_CHECKS },
-                                      },
-                                  }
-                                : null,
-                    },
-                },
-            ],
-        },
     };
 }
 
@@ -145,10 +77,14 @@ export function nodeOf(
  * answers are in the shape of GitHub's pull request query (`nodeOf`), so the pull request reads choose, keep and show them as they do pull requests. `glab` holds the login.
  */
 export class GitLabMergeRequests {
+    readonly pipelines: GitLabPipelines;
+
     constructor(
         private readonly glab: Glab,
         private readonly hosts: Pick<GitLabHosts, 'holds'> & Partial<Pick<GitLabHosts, 'refresh' | 'isRegistered'>>
-    ) {}
+    ) {
+        this.pipelines = new GitLabPipelines(glab);
+    }
 
     /** Whether the repository's host is GitLab.com or explicitly added in Settings, without `glab` discovery. */
     isRegistered(repo: GitHubRepo): boolean {
@@ -187,7 +123,7 @@ export class GitLabMergeRequests {
         return forgeBranchOf(branch, answer.ok ? 200 : answer.status, answer.body);
     }
 
-    /** The newest merge requests of the branch and the project's default branch; for the one that is the branch's own and open, its approvals, mergeability and pipeline jobs. */
+    /** The newest merge requests of the branch and the project's default branch; for the one that is the branch's own and open, its approvals and mergeability. */
     async find(repo: GitHubRepo, branch: string): Promise<Found> {
         const id = projectId(repo);
         const [list, project] = await Promise.all([
@@ -261,7 +197,7 @@ export class GitLabMergeRequests {
         });
     }
 
-    /** The merge request with its mergeability, approvals and the jobs of its head pipeline. Approvals a server does not give (an old or a restricted one) are left out. */
+    /** The merge request with its mergeability and approvals. Approvals a server does not give (an old or a restricted one) are left out. */
     async #detail(repo: GitHubRepo, iid: number, listed: unknown): Promise<Json | undefined> {
         const id = projectId(repo);
         const [mr, approvals] = await Promise.all([
@@ -271,27 +207,14 @@ export class GitLabMergeRequests {
 
         if (mr === undefined) return undefined;
 
-        const pipeline = asObject(asObject(mr)?.head_pipeline);
-        const pipelineId = pipeline?.id;
-        const jobs =
-            typeof pipelineId === 'number'
-                ? await this.#api(repo, [`projects/${id}/pipelines/${pipelineId}/jobs?per_page=${MAX_GIT_CHECKS}`])
-                : [];
-
-        if (jobs === undefined) return undefined;
-
-        const node = nodeOf(asObject(mr) ? mr : listed, {
-            ...(pipeline && { pipeline }),
-            jobs: Array.isArray(jobs) ? jobs : [],
-            ...(approvals !== null && { approvals }),
-        });
+        const node = nodeOf(asObject(mr) ? mr : listed, approvals === null ? {} : { approvals });
 
         if (!node) throw unavailable(GITLAB_WORDS.unreadable);
 
         return node;
     }
 
-    /** Reads merge request triage details (checks, mergeability, approvals, and user notes). */
+    /** Reads merge request triage details (mergeability, approvals, and user notes). */
     async triageDetail(repo: GitHubRepo, iid: number): Promise<{ detail: Json; notes: unknown } | undefined> {
         const id = projectId(repo);
         const detail = await this.#detail(repo, iid, {});
@@ -300,11 +223,6 @@ export class GitLabMergeRequests {
             optional: true,
         });
         return { detail, notes: notes ?? [] };
-    }
-
-    /** A merge request with the jobs of its head pipeline, or nothing when the login is no good. */
-    node(repo: GitHubRepo, iid: number): Promise<Json | undefined> {
-        return this.#detail(repo, iid, {});
     }
 
     /** The title of a merge request by its number. */
