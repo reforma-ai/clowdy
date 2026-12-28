@@ -101,11 +101,8 @@ app.whenReady().then(async () => {
     viewer.showInactive();
     const web = code => viewer.webContents.executeJavaScript(code);
     await until('fixture renderer', () => web('!!window.__clowdy?.root'), 40_000);
-    const health = await fetch(`${info.backendUrl}/v1/machines/${info.machineId}/daemon/v1/health`, {
-        headers: { authorization: `Bearer ${info.token}`, 'x-clowdy-backend-protocol': '1' },
-    }).then(response => response.json());
     const mounted = await web(
-        `import('/@fs${process.env.CLOWDY_TABS_CHECK_VIEWER}').then(m => m.mount(${JSON.stringify({ ...info, daemon: undefined, operations: health.workspace.operations })}))`
+        `import('/@fs${process.env.CLOWDY_TABS_CHECK_VIEWER}').then(m => m.mount(${JSON.stringify({ ...info, daemon: undefined })}))`
     );
     assert.equal(mounted, true, 'the enrolled worker must advertise the tabs');
     const text = () => web('document.querySelector("#viewer").innerText');

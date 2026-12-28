@@ -219,6 +219,8 @@ The backend tunnels requests from authorized desktop clients directly to an enro
 
 Hosted backends can opt into public account registration, verified email, password recovery, Google and GitHub sign-in, and self-service Organizations. Each backend keeps its own accounts. Verified public accounts receive a Personal organization, and signed-in browsers and Desktop clients share Cloud Account, Organization, People and Space settings—with canonical Personal Space merging, synced Space icons, cross-Organization Space moves, an Organization switcher for multi-Organization accounts, and sidebar invitation cards—leaving chat creation locked in a web Space until a paired execution machine is online. Clowdy Cloud sign-in, remote device pairing, remote execution and team collaboration are in preview; end-to-end cross-device workflows are not yet fully verified. Persistent interactive connections support incremental chat recovery after reconnect. See the [installation guide](./INSTALL.md#linux) and [server reference](./apps/daemon/server/README.md).
 
+Organization invitations can be sent by email on backends with mail configured. Recipients sign in or create an account with the invited address and can only accept with that verified address (awaiting integration).
+
 ### No tracking. Your agents, your accounts.
 
 Clowdy does not collect product analytics or track how you use the app. It is not an AI proxy: it communicates with your chosen agents through the Agent Client Protocol (ACP), using adapters where necessary. Those agents connect to their own providers.

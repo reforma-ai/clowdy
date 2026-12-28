@@ -85,7 +85,8 @@ export function startSshKeyLending({
     const home = app.getPath('home');
     const knownHosts = ['.ssh/known_hosts', '.ssh/known_hosts2']
         .map(file => path.join(home, file))
-        .concat('/etc/ssh/ssh_known_hosts');
+        // The last one has the servers whose key the user confirmed when adding them as SSH devices.
+        .concat('/etc/ssh/ssh_known_hosts', path.join(app.getPath('userData'), 'remote', 'known_hosts'));
     const notifications = new Map<string, Notification>();
 
     const announce = (request: SshApprovalRequest) => {

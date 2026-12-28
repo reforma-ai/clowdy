@@ -1,5 +1,8 @@
+import * as m from '@clowdy/i18n/messages';
+
+import { digest } from './crypto';
 import { queryOne } from './database';
-import { OWN_ORGANIZATION_LIMIT, PublicAccountRuntime } from './publicAccounts/context';
+import { MAILS_PER_MINUTE, OWN_ORGANIZATION_LIMIT, PublicAccountRuntime } from './publicAccounts/context';
 import {
     confirmAccountEmailChange,
     recoverAccountPassword,
@@ -16,7 +19,12 @@ import {
 } from './publicAccounts/signup';
 import { backendAuthMode } from './publicAuthConfig';
 
-import type { BackendAuthCapabilities, BackendBrowserAccount, BackendBrowserOrganization } from '@clowdy/protocol';
+import type {
+    BackendAuthCapabilities,
+    BackendBrowserAccount,
+    BackendBrowserOrganization,
+    BackendInvitationIssueResult,
+} from '@clowdy/protocol';
 import type { BackendAuth } from './auth';
 import type { BackendTransaction } from './database';
 import type { MailLocale } from './locale';
@@ -51,16 +59,67 @@ export class BackendPublicAccounts {
         return this.runtime.idle();
     }
 
-    startSignup(origin: string, email: unknown, name: unknown, password: unknown, locale: MailLocale = 'en') {
-        return startAccountSignup(this.runtime, origin, email, name, password, locale);
+    async prepareInvitationDelivery(
+        tx: BackendTransaction,
+        origin: string,
+        invitation: BackendInvitationIssueResult,
+        locale: MailLocale = 'en'
+    ): Promise<() => Promise<BackendInvitationIssueResult>> {
+        const to = invitation.inviteeEmail;
+        if (!to || !this.capabilities(origin).emailVerification) return async () => invitation;
+        const mailer = this.runtime.require(origin, 'mail');
+        if (
+            !(await this.auth.reserveIn(tx, [
+                [`invitation-mail:${digest(to)}`, 2],
+                ['mail-global', MAILS_PER_MINUTE],
+            ]))
+        )
+            return async () => ({ ...invitation, delivery: 'failed' });
+        const team = await queryOne<{ name: string }>(tx, 'SELECT name FROM teams WHERE id=$1', [invitation.teamId]);
+        const organization = team!.name;
+        const url = `${this.config.publicOrigin}/#invite=${encodeURIComponent(invitation.token)}`;
+        const subject = m.emails_invited_subject({ organization }, { locale });
+        const lead = m.emails_invited_lead({ organization }, { locale });
+        const action = m.emails_invited_action({}, { locale });
+        const note = m.emails_invited_note({}, { locale });
+        const message = this.runtime.letter(
+            to,
+            `${lead}\n\n${action}: ${url}\n\n${note}`,
+            { subject, headline: subject, lead, action: { title: action, url }, note },
+            locale
+        );
+        return async () => {
+            // Keep the result and copyable link available before clients time out on a slow mail server.
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            const deadline = new Promise<'pending'>(resolve => {
+                timer = setTimeout(() => resolve('pending'), 5000);
+            });
+            try {
+                const sent = await Promise.race([this.runtime.send(mailer, message), deadline]);
+                return { ...invitation, delivery: sent === 'pending' ? sent : sent ? 'sent' : 'failed' };
+            } finally {
+                clearTimeout(timer);
+            }
+        };
     }
 
-    resendSignup(origin: string, binder: string, locale?: MailLocale) {
-        return resendAccountSignup(this.runtime, origin, binder, locale);
+    startSignup(
+        origin: string,
+        email: unknown,
+        name: unknown,
+        password: unknown,
+        locale: MailLocale = 'en',
+        invitationToken?: string
+    ) {
+        return startAccountSignup(this.runtime, origin, email, name, password, locale, invitationToken);
     }
 
-    verifySignup(origin: string, binder: string, code: unknown, locale?: MailLocale) {
-        return verifyAccountSignup(this.runtime, origin, binder, code, locale);
+    resendSignup(origin: string, binder: string, locale?: MailLocale, invitationToken?: string) {
+        return resendAccountSignup(this.runtime, origin, binder, locale, invitationToken);
+    }
+
+    verifySignup(origin: string, binder: string, code: unknown, locale?: MailLocale, invitationToken?: string) {
+        return verifyAccountSignup(this.runtime, origin, binder, code, locale, invitationToken);
     }
 
     register(origin: string, email: unknown, locale?: MailLocale): Promise<{ ok: true }> {

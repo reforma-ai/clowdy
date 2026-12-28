@@ -27,7 +27,7 @@ const metadata = (row: Row): BackendInvitation => ({
     acceptedUserId: row.acceptedUserId,
     ...(row.inviteeEmail && { inviteeEmail: row.inviteeEmail }),
 });
-/** Bearer invitation grants membership to the authenticated identity, never to an asserted email. */
+/** Invitations with an email target require a verified address, even when accepted by token. */
 export class BackendInvitations {
     constructor(readonly store: BackendStore) {}
     private async expire(tx: BackendTransaction) {
@@ -157,13 +157,7 @@ export class BackendInvitations {
              JOIN invitation_targets t ON t."invitationId"=i.id
              JOIN teams ON teams.id=i."teamId"
              WHERE i.state='pending' AND i."expiresAt">$1
-               AND (
-                   EXISTS (SELECT 1 FROM account_emails ae WHERE ae."userId"=$2 AND ae.email=t.email)
-                   OR (
-                       t."userId"=$2
-                       AND NOT EXISTS (SELECT 1 FROM account_emails ae WHERE ae.email=t.email AND ae."userId"<>$2)
-                   )
-               )
+               AND EXISTS (SELECT 1 FROM account_emails ae WHERE ae."userId"=$2 AND ae.email=t.email)
              ORDER BY i."expiresAt", i.id`,
             [Date.now(), actor.userId]
         )) as (Row & { inviteeEmail: string; orgName: string })[];
@@ -201,10 +195,12 @@ export class BackendInvitations {
     }
     private async pending(tx: BackendTransaction, token: string): Promise<Row> {
         if (typeof token !== 'string' || token.length > 128) throw new BackendError('invalid');
-        const row = (await tx.one(`SELECT * FROM invitations WHERE hash=$1 AND state='pending' AND "expiresAt">$2`, [
-            digest(token),
-            Date.now(),
-        ])) as Row | null;
+        const row = (await tx.one(
+            `SELECT i.*, t.email AS "inviteeEmail" FROM invitations i
+                    LEFT JOIN invitation_targets t ON t."invitationId"=i.id
+                    WHERE i.hash=$1 AND i.state='pending' AND i."expiresAt">$2`,
+            [digest(token), Date.now()]
+        )) as Row | null;
         if (!row || !(await this.validIssuer(tx, row))) throw new BackendError('conflict');
         return row;
     }
@@ -212,20 +208,14 @@ export class BackendInvitations {
         if (typeof invitationId !== 'string' || !invitationId) throw new BackendError('invalid');
         if (!(await this.store.isActiveUser(tx, userId))) throw new BackendError('unauthorized');
         const row = (await tx.one(
-            `SELECT i.*, t.email AS "targetEmail", t."userId" AS "targetUserId"
+            `SELECT i.*, t.email AS "inviteeEmail"
              FROM invitations i
              JOIN invitation_targets t ON t."invitationId"=i.id
              WHERE i.id=$1`,
             [invitationId]
-        )) as (Row & { targetEmail: string; targetUserId: string | null }) | null;
+        )) as Row | null;
         if (!row) throw new BackendError('conflict');
-        const emailMatch = Boolean(
-            await tx.one(`SELECT 1 FROM account_emails WHERE "userId"=$1 AND email=$2`, [userId, row.targetEmail])
-        );
-        const unverifiedOwnerMatch =
-            row.targetUserId === userId &&
-            !(await tx.one(`SELECT 1 FROM account_emails WHERE email=$1 AND "userId"<>$2`, [row.targetEmail, userId]));
-        if (!emailMatch && !unverifiedOwnerMatch) throw new BackendError('forbidden');
+        await this.assertRecipient(tx, userId, row);
         if (
             row.state !== 'pending' ||
             databaseNumber(row.expiresAt) <= Date.now() ||
@@ -234,6 +224,18 @@ export class BackendInvitations {
             throw new BackendError('conflict');
         }
         return row;
+    }
+    private async assertRecipient(tx: BackendTransaction, userId: string, row: Row) {
+        if (
+            row.inviteeEmail &&
+            !(await tx.one(`SELECT 1 FROM account_emails WHERE "userId"=$1 AND email=$2`, [userId, row.inviteeEmail]))
+        )
+            throw new BackendError('forbidden');
+    }
+    async signupEmail(tx: BackendTransaction, token: string): Promise<string> {
+        const { inviteeEmail } = await this.pending(tx, token);
+        if (!inviteeEmail) throw new BackendError('invalid');
+        return inviteeEmail;
     }
     async inspect(tx: BackendTransaction, token: string) {
         const row = await this.pending(tx, token);
@@ -249,6 +251,7 @@ export class BackendInvitations {
             spaceAccess: row.spaceAccess,
             spaces,
             expiresAt: databaseNumber(row.expiresAt),
+            ...(row.inviteeEmail && { inviteeEmail: row.inviteeEmail }),
         };
     }
     private async grantMembership(tx: BackendTransaction, userId: string, row: Row) {
@@ -274,6 +277,7 @@ export class BackendInvitations {
     async accept(tx: BackendTransaction, userId: string, token: string) {
         if (!(await this.store.isActiveUser(tx, userId))) throw new BackendError('unauthorized');
         const row = await this.pending(tx, token);
+        await this.assertRecipient(tx, userId, row);
         return this.grantMembership(tx, userId, row);
     }
     async acceptById(tx: BackendTransaction, userId: string, invitationId: string) {
@@ -294,7 +298,9 @@ export class BackendInvitations {
         return { ok: true as const };
     }
     async register(token: string, name: string, login: string, password: string) {
-        await this.store.db.read(tx => this.pending(tx, token));
+        await this.store.db.read(async tx => {
+            if ((await this.pending(tx, token)).inviteeEmail) throw new BackendError('forbidden');
+        });
         name = nameOf(name);
         if (typeof login !== 'string' || !/^[a-z0-9._-]{3,64}$/i.test(login) || !validPassword(password))
             throw new BackendError('invalid');
@@ -302,7 +308,7 @@ export class BackendInvitations {
         await new BackendAuth(this.store).reserveInvitationRegistration();
         const hash = await Bun.password.hash(password, { algorithm: 'argon2id', memoryCost: 19456, timeCost: 2 });
         return this.store.db.write(async tx => {
-            await this.pending(tx, token);
+            if ((await this.pending(tx, token)).inviteeEmail) throw new BackendError('forbidden');
             if (await tx.one(`SELECT 1 FROM account_passwords WHERE login=$1`, [login]))
                 throw new BackendError('conflict');
             const userId = crypto.randomUUID();

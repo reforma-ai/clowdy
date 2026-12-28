@@ -9,13 +9,14 @@ import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { Select } from '@clowdy/components/Select';
 import { Text } from '@clowdy/components/Text';
+import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { useEffect, useState } from 'react';
 
 import styles from './Organization.module.css';
 import { useDialogRequest } from './useDialogRequest';
 
-import type { BackendInvitation, BackendMembership, BackendSpace } from '@clowdy/protocol';
+import type { BackendInvitationIssueResult, BackendMembership, BackendSpace } from '@clowdy/protocol';
 import type { WebAuthBridge } from '../../../bridge/webAuth';
 
 type Scope = Pick<BackendMembership, 'role' | 'spaceAccess' | 'spaceIds'>;
@@ -31,7 +32,7 @@ interface MemberDialogProps {
     onSaved: () => void;
 }
 
-/** Invites a person to the organization, then shows the link once. */
+/** Emails the invitation when available, or shows the link once for manual sharing. */
 export function openInviteDialog(props: MemberDialogProps): void {
     openFormDialog({ width: DIALOG_WIDTH, component: <InviteDialog {...props} /> });
 }
@@ -52,19 +53,26 @@ function InviteDialog({ webAuth, teamId, spaces, onSaved }: MemberDialogProps) {
     const [email, setEmail] = useState('');
     const [scope, setScope] = useState<Scope>({ role: 'member', spaceAccess: 'all' });
     const [link, setLink] = useState('');
+    const [emailStatus, setEmailStatus] = useState<BackendInvitationIssueResult['delivery']>();
     const { pending, error, run } = useDialogRequest(webAuth);
 
     const submit = () =>
         run(async () => {
             const address = email.trim();
             if (address && !EMAIL.test(address)) throw new Error(m.web_enter_a_valid_email_address());
-            const { token } = await webAuth.request<BackendInvitation & { token: string }>('invitations', {
+            const { token, delivery } = await webAuth.request<BackendInvitationIssueResult>('invitations', {
                 teamId,
                 ...membershipOf(scope),
                 ...(address && { email: address }),
             });
-            setLink(`${webAuth.webUrl ?? window.location.origin}/#invite=${encodeURIComponent(token)}`);
             onSaved();
+            if (delivery === 'sent') {
+                toast.success({ message: m.web_invitation_emailed({ email: address }) });
+                modal.cancel();
+                return;
+            }
+            setEmailStatus(delivery);
+            setLink(`${webAuth.webUrl ?? window.location.origin}/#invite=${encodeURIComponent(token)}`);
         });
 
     // The link is shown only here, so a stray click or Escape must not close it: Done does.
@@ -76,7 +84,13 @@ function InviteDialog({ webAuth, teamId, spaces, onSaved }: MemberDialogProps) {
         return (
             <DialogLayout
                 title={m.web_invitation_link()}
-                description={m.web_copy_it_now_the_link_is_not_shown_again_it_works_once_for_24_hours()}
+                description={
+                    emailStatus === 'failed'
+                        ? m.web_invitation_email_failed()
+                        : emailStatus === 'pending'
+                          ? m.web_invitation_email_pending()
+                          : m.web_copy_it_now_the_link_is_not_shown_again_it_works_once_for_24_hours()
+                }
                 actions={
                     <>
                         <Button onPress={() => modal.cancel()}>{m.web_done()}</Button>
@@ -96,11 +110,10 @@ function InviteDialog({ webAuth, teamId, spaces, onSaved }: MemberDialogProps) {
     return (
         <DialogLayout
             title={m.web_invite_a_person()}
-            description={m.web_the_link_works_once_for_24_hours_share_it_privately_with_the_person_you_invite()}
             onSubmit={() => void submit()}
             actions={
                 <Button type="submit" color="contrast" isPending={pending}>
-                    {m.web_create_invitation_link()}
+                    {email.trim() ? m.web_send_invitation() : m.web_create_invitation_link()}
                 </Button>
             }
         >

@@ -1,19 +1,18 @@
 // The real Browser panel of the web client over its real transport and the relay. Only the app around it is a fixture.
-import { HttpTransport } from '../../../../packages/app/src/daemon/httpTransport';
+import { createWebBackendsBridge } from '../../../../packages/app/src/features/backends/webBackends';
 import DeviceBrowserTabsPage from '../../../../packages/app/src/features/browser/DeviceBrowserTabsPage';
+import { createWebRoot } from '../../../../packages/app/src/root';
 import { RootStoreProvider } from '../../../../packages/app/src/stores';
 import { ToastRegion } from '../../../../packages/components/src/Toast';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
-export function mount(info: { token: string; machineId: string; projectId: string; operations: string[] }) {
-    const transport = new HttpTransport({
-        url: `${location.origin}/v1/machines/${info.machineId}/daemon`,
-        token: info.token,
-        backendTunnel: true,
-        isLocal: false,
-        workspaceOperations: info.operations,
-    } as never);
+export async function mount(info: { token: string; machineId: string; projectId: string }) {
+    // The web's own connection: what the device can do comes from the backend's answer, not from this check.
+    const { bridge } = createWebBackendsBridge({ origin: location.origin, getToken: () => info.token });
+    const { root } = createWebRoot({ backendsBridge: bridge });
+    const { transport } = await root.daemons.openEnrolled({ connectionId: 'cloud', machineId: info.machineId });
+    if (!transport.capabilities?.deviceBrowserTabs) throw new Error('The web does not know the device serves its tabs');
     const element = document.createElement('div');
     element.id = 'viewer';
     element.style.cssText =

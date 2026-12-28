@@ -93,6 +93,7 @@ export const invitationRegisterSchema = z.strictObject({
 });
 
 export const registerStartSchema = z.strictObject({
+    invitationToken: authText.optional(),
     email: z.string(),
     name: z.string(),
     password: z.string(),
@@ -100,11 +101,13 @@ export const registerStartSchema = z.strictObject({
 });
 
 export const registerVerifySchema = z.strictObject({
+    invitationToken: authText.optional(),
     code: z.string(),
     locale: z.unknown().optional(),
 });
 
 export const registerResendSchema = z.strictObject({
+    invitationToken: authText.optional(),
     locale: z.unknown().optional(),
 });
 

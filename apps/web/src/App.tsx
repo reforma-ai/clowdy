@@ -30,6 +30,7 @@ export const LOGIN_PATTERN = '[a-zA-Z0-9._\\-]+';
 
 // Capture once outside React: StrictMode must not consume the fragment twice.
 const entry = readEntry(window.location, window.history);
+const invitationAfterSocialSignIn = 'clowdy-invitation-after-sign-in';
 if (entry.desktop && entry.desktop.port === undefined) {
     const restored = takeDesktopPort(entry.desktop.id, entry.desktop.state);
     if (restored !== undefined) {
@@ -41,12 +42,16 @@ if (entry.desktop && entry.desktop.port === undefined) {
 }
 // Restore only validated local page paths before BrowserRouter reads its initial location.
 if (entry.social || entry.socialLinked || entry.socialError) {
+    if (!entry.socialLinked && !entry.invitation) {
+        entry.invitation = window.sessionStorage.getItem(invitationAfterSocialSignIn) ?? '';
+    }
     const saved = window.sessionStorage.getItem('clowdy-auth-return');
     window.sessionStorage.removeItem('clowdy-auth-return');
     const target = saved ? administrationTarget(saved) : null;
     const fallback = entry.socialLinked || entry.social ? '/account' : '/login';
-    window.history.replaceState(null, '', `${target ?? fallback}${window.location.search}`);
+    window.history.replaceState(null, '', `${entry.invitation ? '/' : (target ?? fallback)}${window.location.search}`);
 }
+window.sessionStorage.removeItem(invitationAfterSocialSignIn);
 
 export function App() {
     return (
@@ -303,6 +308,7 @@ export function AppContent() {
         };
     }, [handleFocus, handleStorage]);
     const userId = session?.userId;
+    const [accountReadFailedFor, setAccountReadFailedFor] = useState<string | null>(null);
     useEffect(() => {
         if (!userId || (!desktop && !invitation && emailFlow?.kind !== 'email')) return;
         let active = true;
@@ -315,9 +321,11 @@ export function AppContent() {
                         email: directory.account.email,
                         avatar: directory.account.avatar,
                     });
-                }
+                } else if (active) setAccountReadFailedFor(userId);
             })
-            .catch(() => undefined);
+            .catch(() => {
+                if (active) setAccountReadFailedFor(userId);
+            });
         return () => {
             active = false;
         };
@@ -407,11 +415,12 @@ export function AppContent() {
         );
     const loginHref = '/login' + (desktop ? window.location.search : '');
     const providers = capabilities?.providers ?? [];
-    const socialButtons = (intent: 'sign-in' | 'register') => (
+    const socialButtons = (intent: 'sign-in' | 'register', beforeRedirect?: () => void) => (
         <SocialButtons
             providers={providers}
             returnTo={returnPage.current}
             intent={intent}
+            beforeRedirect={beforeRedirect}
             desktop={desktop}
             pending={pending}
             pendingProvider={pendingAction?.kind === 'social' ? pendingAction.provider : undefined}
@@ -521,6 +530,24 @@ export function AppContent() {
                 token={invitation}
                 session={session}
                 accountName={accountName}
+                accountEmail={currentAccount?.email}
+                accountEmailUnavailable={accountReadFailedFor === userId}
+                canVerifyEmail={capabilities?.emailVerification === true}
+                socialButtons={
+                    providers.length
+                        ? socialButtons('sign-in', () => {
+                              window.sessionStorage.setItem(invitationAfterSocialSignIn, invitation);
+                          })
+                        : undefined
+                }
+                switchAccount={() =>
+                    void run(async () => {
+                        if (!session) return;
+                        await auth('logout', {}, session.csrf);
+                        applySession(null);
+                        setNamed(null);
+                    })
+                }
                 pending={pending}
                 feedback={feedback}
                 run={run}

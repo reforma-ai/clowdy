@@ -5,6 +5,7 @@ import { hashPassword, validPassword } from '../auth';
 import { digest } from '../crypto';
 import { queryOne } from '../database';
 import { BackendError } from '../errors';
+import { BackendInvitations } from '../invitations';
 import { nameOf } from '../names';
 import { conflictAccountState, invalidAccountInput, MINUTE, type PublicAccountRuntime } from './context';
 
@@ -29,24 +30,38 @@ async function pendingSignup(tx: BackendTransaction, binder: string): Promise<Pe
     );
 }
 
+async function assertSignupRecipient(
+    runtime: PublicAccountRuntime,
+    tx: BackendTransaction,
+    invitationToken: string | undefined,
+    address: string
+) {
+    if (!invitationToken) return;
+    const invited = await new BackendInvitations(runtime.auth.store).signupEmail(tx, invitationToken);
+    if (invited !== address) throw new BackendError('forbidden');
+}
+
 export async function startAccountSignup(
     runtime: PublicAccountRuntime,
     origin: string,
     email: unknown,
     name: unknown,
     password: unknown,
-    locale: MailLocale = 'en'
+    locale: MailLocale = 'en',
+    invitationToken?: string
 ): Promise<{ binder: string }> {
-    const mailer = runtime.require(origin, 'registration');
+    const mailer = runtime.require(origin, invitationToken ? 'mail' : 'registration');
     const address = runtime.address(email);
     const display = nameOf(name as string);
     if (!validPassword(password)) return invalidAccountInput();
+    if (invitationToken) await runtime.db.read(tx => assertSignupRecipient(runtime, tx, invitationToken, address));
     await runtime.auth.reserveAttempts([['public-register', 30]]);
     const hash = await hashPassword(password);
     const binder = randomBytes(32).toString('base64url');
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
     const now = Date.now();
     const issued = await runtime.db.write(async tx => {
+        await assertSignupRecipient(runtime, tx, invitationToken, address);
         await tx.execute('DELETE FROM pending_signups WHERE "expiresAt"<=$1', [now]);
         // Reuse durable address and global mail limits, without reserving an account or address.
         if (!(await runtime.issue(tx, 'notice', address, null))) return false;
@@ -79,13 +94,15 @@ export async function resendAccountSignup(
     runtime: PublicAccountRuntime,
     origin: string,
     binder: string,
-    locale?: MailLocale
+    locale?: MailLocale,
+    invitationToken?: string
 ): Promise<{ ok: true }> {
-    const mailer = runtime.require(origin, 'registration');
+    const mailer = runtime.require(origin, invitationToken ? 'mail' : 'registration');
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
     const row = await runtime.db.write(async tx => {
         const pending = await pendingSignup(tx, binder);
         if (!pending) return conflictAccountState();
+        await assertSignupRecipient(runtime, tx, invitationToken, pending.email);
         if (pending.sends >= 5 || pending.sentAt > Date.now() - MINUTE) throw new BackendError('rate_limited');
         if (!(await runtime.issue(tx, 'notice', pending.email, null))) return null;
         await tx.execute('UPDATE pending_signups SET code=$1,"sentAt"=$2,sends=sends+1 WHERE binder=$3', [
@@ -121,12 +138,14 @@ export async function verifyAccountSignup(
     origin: string,
     binder: string,
     code: unknown,
-    locale?: MailLocale
+    locale?: MailLocale,
+    invitationToken?: string
 ) {
-    runtime.require(origin, 'registration');
+    runtime.require(origin, invitationToken ? 'mail' : 'registration');
     const result = await runtime.db.write(async tx => {
         const pending = await pendingSignup(tx, binder);
         if (!pending) return null;
+        await assertSignupRecipient(runtime, tx, invitationToken, pending.email);
         await tx.execute('UPDATE pending_signups SET attempts=attempts+1 WHERE binder=$1', [digest(binder)]);
         if (typeof code !== 'string' || !/^\d{6}$/.test(code) || digest(binder + code) !== pending.code) return null;
         if (

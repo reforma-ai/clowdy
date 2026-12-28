@@ -33,5 +33,9 @@
     "emails_trust_recovery_subject": "Подтверждение удалённого доступа Clowdy",
     "emails_trust_recovery_headline": "Подтвердите удалённый доступ",
     "emails_trust_recovery_lead": "Введите этот код в клиенте с активной сессией, из которого запрошен удалённый доступ.",
-    "emails_trust_recovery_note": "Код действует 10 минут. Если вы его не запрашивали, проигнорируйте это письмо."
+    "emails_trust_recovery_note": "Код действует 10 минут. Если вы его не запрашивали, проигнорируйте это письмо.",
+    "emails_invited_subject": "Тебя пригласили в {organization} в Clowdy",
+    "emails_invited_lead": "Используй адрес, на который пришло это письмо, чтобы присоединиться к {organization}.",
+    "emails_invited_action": "Открыть приглашение",
+    "emails_invited_note": "Если письмо пришло неожиданно, его можно проигнорировать."
 }

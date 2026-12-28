@@ -22,7 +22,7 @@ const LIFETIME = { register: DAY, email: DAY, reset: 30 * MINUTE, notice: DAY } 
 /** Mails to one address: at most this many live links of a kind, at least a minute apart. Extra requests send nothing. */
 const LINKS_PER_ADDRESS = 5;
 /** Mails the backend sends a minute; over it, requests answer the same and send nothing. */
-const MAILS_PER_MINUTE = 300;
+export const MAILS_PER_MINUTE = 300;
 /** Organizations one account may create for itself. */
 export const OWN_ORGANIZATION_LIMIT = 10;
 
@@ -44,7 +44,7 @@ export const conflictAccountState = (): never => {
 
 /** Shared capabilities, mail delivery queue, and one-time email link primitives for `BackendPublicAccounts`. */
 export class PublicAccountRuntime {
-    private readonly deliveries = new Set<Promise<void>>();
+    private readonly deliveries = new Set<Promise<boolean>>();
 
     constructor(
         readonly auth: BackendAuth,
@@ -99,20 +99,25 @@ export class PublicAccountRuntime {
         while (this.deliveries.size) await Promise.all(this.deliveries);
     }
 
-    /** Mail goes out after the answer, so its time and its failure reveal nothing to the caller. */
-    send(mailer: BackendMailer, message: BackendMailMessage): void {
-        const delivery = mailer
-            .send(message)
-            .catch(error =>
-                // The SMTP reply code says what went wrong without carrying the message or a credential.
-                console.error(
-                    'Backend mail failed',
-                    error instanceof Error ? error.name : 'unknown',
-                    (error as { responseCode?: unknown })?.responseCode ?? ''
-                )
+    /** Public account requests can return immediately while the mail being sent is tracked. */
+    send(mailer: BackendMailer, message: BackendMailMessage): Promise<boolean> {
+        const delivery = Promise.resolve()
+            .then(() => mailer.send(message))
+            .then(
+                () => true,
+                error => {
+                    // The SMTP reply code says what went wrong without carrying the message or a credential.
+                    console.error(
+                        'Backend mail failed',
+                        error instanceof Error ? error.name : 'unknown',
+                        (error as { responseCode?: unknown })?.responseCode ?? ''
+                    );
+                    return false;
+                }
             )
             .finally(() => this.deliveries.delete(delivery));
         this.deliveries.add(delivery);
+        return delivery;
     }
 
     /** Preserve the English plain-text copy and build the translated alternatives from the letter. */

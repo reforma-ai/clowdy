@@ -241,13 +241,14 @@ export async function handleSessionAuthPost(ctx: SessionAuthRouteContext): Promi
         return reply(await write(async tx => invitations.declineById(tx, session.userId, id)));
     }
     if (path === '/auth/invitations') {
-        return reply(
-            await write(async tx => {
-                if (typeof body.teamId === 'string') await auth.store.assertTeamAdmin(tx, actor, body.teamId);
-                const input = parseJson(body, issueInvitationSchema);
-                return invitations.issue(tx, actor, input as BackendInvitationInput);
-            })
-        );
+        const locale = await messageLocale(session.userId);
+        const deliver = await write(async tx => {
+            if (typeof body.teamId === 'string') await auth.store.assertTeamAdmin(tx, actor, body.teamId);
+            const input = parseJson(body, issueInvitationSchema);
+            const invitation = await invitations.issue(tx, actor, input as BackendInvitationInput);
+            return accounts.prepareInvitationDelivery(tx, origin, invitation, locale);
+        });
+        return reply(await deliver());
     }
     if (path === '/auth/invitations/revoke') {
         const { teamId, id } = parseJson(body, revokeInvitationSchema);

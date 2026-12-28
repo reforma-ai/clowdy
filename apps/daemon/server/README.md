@@ -328,7 +328,10 @@ before connecting a provider. Desktop authorization still requires explicit cons
 
 With email delivery configured, users can register by confirming their email,
 recover a password, and add or change their verified address. Existing username
-accounts and invitations remain supported. Password recovery revokes existing
+accounts and invitation links without an email remain supported. Organization admins
+can send invitations by email. An email invitation requires a matching verified
+address, and recipients can create an account with that address even in closed mode.
+Password recovery revokes existing
 browser sessions and Desktop credentials.
 
 Each email is sent as plain text with an HTML version (`src/backend/mailLetter.ts`,
