@@ -106,6 +106,21 @@ describe('PullRequestCi', () => {
         expect(reads).toBe(3);
     });
 
+    test('reads a merged one again while its merge may still start runs', async () => {
+        const ci = new PullRequestCi({ source, now: () => now });
+        const merged = pullRequest({ state: 'merged' });
+        answer = async () => snapshot('passed', { closed: true, settling: true });
+        await ci.withChecks('prj_1', place, merged);
+
+        now += 60_000;
+        answer = async () => snapshot('failed', { closed: true, merge: { commit: 'm1', at: now } });
+        expect(checksIn(await ci.withChecks('prj_1', place, merged))).toMatchObject({ state: 'failing' });
+
+        now += 60 * 60_000;
+        await ci.withChecks('prj_1', place, merged);
+        expect(reads).toBe(2);
+    });
+
     test('keeps the last counts of a row when CI cannot be read, and the row without any', async () => {
         const ci = new PullRequestCi({ source, now: () => now });
         await ci.withChecks('prj_1', place, pullRequest());

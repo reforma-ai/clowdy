@@ -199,3 +199,7 @@
 .foot {
     height: var(--spacing-xs);
 }
+
+.afterMerge {
+    margin-inline-end: var(--spacing-2);
+}

@@ -65,6 +65,7 @@ describe('the checks of a pull request in its row', () => {
     const counter = () => container.querySelector<HTMLElement>('button[aria-haspopup="dialog"]')!;
     const count = (check: string) => container.querySelector(`[data-check="${check}"]`)?.textContent;
     const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+    const prUrl = () => gitFactsOf(transport).of(PLACE).pr!.url;
     const button = (name: string) =>
         [...(dialog()?.querySelectorAll('button') ?? [])].find(
             item => item.getAttribute('aria-label') === name || item.textContent === name
@@ -190,6 +191,24 @@ describe('the checks of a pull request in its row', () => {
 
         await act(async () => reactRoot.render(null));
         await act(async () => vi.advanceTimersByTimeAsync(CI_POLL_MS * 3));
+        expect(read).toHaveBeenCalledTimes(2);
+    });
+
+    it('says that the runs are of the merge, and reads again while others may start', async () => {
+        await draw('merged');
+        const { ci } = await transport.getPullRequestCi(FIXTURE_PROJECT_ID, prUrl());
+        const read = vi
+            .spyOn(transport, 'getPullRequestCi')
+            .mockResolvedValueOnce({ ci: { ...ci!, settling: true } })
+            .mockResolvedValue({ ci });
+        vi.useFakeTimers();
+        await act(async () => counter().click());
+        await act(async () => vi.advanceTimersByTimeAsync(0));
+        expect(dialog()?.textContent).toContain('After mergePassed in');
+
+        await act(async () => vi.advanceTimersByTimeAsync(CI_POLL_MS));
+        expect(read).toHaveBeenCalledTimes(2);
+        await act(async () => vi.advanceTimersByTimeAsync(3 * CI_POLL_MS));
         expect(read).toHaveBeenCalledTimes(2);
     });
 

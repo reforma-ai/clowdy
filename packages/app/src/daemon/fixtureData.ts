@@ -4295,6 +4295,7 @@ export function fixturePullRequestCi(pr: GitPullRequest, now: number): CiRun {
         startedAt,
         ...(state !== 'running' && { finishedAt: now - 20_000 }),
         ...(state === 'failed' && { canRerun: true }),
+        ...(pr.state === 'merged' && { afterMerge: true }),
         jobs,
     };
 }

@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { defaultAutopilotPolicy, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
+import { defaultAutopilotPolicy, isCiFinished, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
 
 import { updateChatPullRequestTriage } from '../src/db/chatPullRequests';
 import { getChat } from '../src/db/chats';
@@ -814,6 +814,156 @@ describe('CiRuns', () => {
             unlinkChatPullRequest(h.store, chat.id, PR_URL);
             await pass(0);
             expect(listCiRuns(h.store.db, chat.id)).toEqual([]);
+        });
+
+        describe('after the merge', () => {
+            const ofMerge = (state: CiState, over: Partial<CiSnapshot> = {}) =>
+                checks(state, {
+                    closed: true,
+                    merge: { commit: 'm1', at: now },
+                    runIds: [7],
+                    ...(isCiFinished(state) && { finishedAt: now }),
+                    ...over,
+                });
+
+            test('are the runs it started, which the chat shows and no agent is told of', async () => {
+                const chat = chatWith(defaultAutopilotPolicy('full'));
+                link(chat);
+                pullRequest = checks('passed', { closed: true, settling: true });
+                await pass(0);
+                expect(shown(chat)).toEqual([]);
+
+                // Read often: they start any moment.
+                pullRequest = ofMerge('running');
+                await pass(15_000);
+                expect(shown(chat)).toMatchObject([{ state: 'running', afterMerge: true, kind: 'checks' }]);
+                expect(waitsForCi(h.store, chat, now)).toBe(false);
+
+                pullRequest = ofMerge('failed');
+                await pass(15_000);
+                expect(shown(chat)).toMatchObject([{ state: 'failed', canRerun: true }]);
+                await pass(5 * 60_000);
+                await pass(5 * 60_000);
+                expect(wakes).toEqual([]);
+
+                ci.personWrote(chat.id);
+                expect(shown(chat)).toEqual([]);
+            });
+
+            test('passed ones show also when the checks before the merge passed and were seen', async () => {
+                const chat = chatWith();
+                link(chat);
+                pullRequest = checks('passed', { finishedAt: now + 1000 });
+                await pass(2000);
+                ci.personWrote(chat.id);
+                expect(shown(chat)).toEqual([]);
+
+                pullRequest = ofMerge('passed');
+                await pass(5 * 60_000);
+                expect(shown(chat)).toMatchObject([{ state: 'passed', afterMerge: true }]);
+            });
+
+            test('are old news when they are first read long after they ended', async () => {
+                const chat = chatWith();
+                link(chat);
+                pullRequest = checks('running');
+                await pass(0);
+                pullRequest = ofMerge('passed');
+                await pass(2 * 60 * 60_000);
+                expect(shown(chat)).toEqual([]);
+            });
+
+            test('do not stay for good when they never end', async () => {
+                const chat = chatWith();
+                link(chat);
+                pullRequest = ofMerge('waiting');
+                await pass(0);
+                expect(chatCiRuns(h.store, chat.id, now)).toHaveLength(1);
+                expect(chatCiRuns(h.store, chat.id, now + 25 * 60 * 60_000)).toEqual([]);
+            });
+
+            test('show how they passed also when the branch was moved forward to the same commit', async () => {
+                const chat = chatWith();
+                link(chat);
+                pullRequest = checks('passed', { finishedAt: now + 1000 });
+                await pass(2000);
+                ci.personWrote(chat.id);
+
+                pullRequest = ofMerge('passed', { merge: { commit: 'c1', at: now } });
+                await pass(5 * 60_000);
+                expect(shown(chat)).toMatchObject([{ state: 'passed', afterMerge: true }]);
+            });
+
+            test('stay while they run again days later, and show nothing new of a merge that was seen', async () => {
+                const chat = chatWith();
+                link(chat);
+                pullRequest = ofMerge('failed', { finishedAt: now + 1000 });
+                await pass(2000);
+                now += 3 * 24 * 60 * 60_000;
+                const shownNow = () => chatCiRuns(h.store, chat.id, now);
+
+                await ci.rerun(chat.id, shownNow()[0]!.id);
+                expect(shownNow()).toMatchObject([{ state: 'running' }]);
+                pullRequest = { ...ofMerge('passed'), merge: { commit: 'm1', at: 1 } };
+                await pass(5000);
+                expect(shownNow()).toMatchObject([{ state: 'passed' }]);
+
+                ci.personWrote(chat.id);
+                // Somebody starts a workflow by hand on the same commit.
+                pullRequest = { ...ofMerge('failed'), merge: { commit: 'm1', at: 1 } };
+                await kept.read(undefined, { url: PR_URL, repo: 'acme/app', number: 12, provider: 'github' });
+                expect(shownNow()).toEqual([]);
+            });
+
+            test('do not begin to show long after the merge', async () => {
+                const chat = chatWith();
+                link(chat);
+                pullRequest = ofMerge('waiting', { merge: { commit: 'm1', at: now - 25 * 60 * 60_000 } });
+                await pass(0);
+                expect(shown(chat)).toEqual([]);
+            });
+
+            test('do not come back when the next run takes the place of the one that was followed', async () => {
+                const chat = chatWith();
+                link(chat);
+                pullRequest = ofMerge('passed');
+                await pass(0);
+                run = snapshot('passed');
+                await ci.follow(chat.id, RUN_URL);
+                expect(shown(chat)).toMatchObject([{ kind: 'run' }]);
+
+                run = snapshot('running', { url: RUN_URL.replace('7', '8'), runIds: [8] });
+                await ci.follow(chat.id, RUN_URL.replace('7', '8'));
+                expect(shown(chat)).toMatchObject([{ kind: 'run', state: 'running' }]);
+            });
+
+            test('are not waited for without end when they cannot be read any more', async () => {
+                const chat = chatWith();
+                link(chat);
+                pullRequest = checks('passed', { closed: true, settling: true });
+                await pass(0);
+                pullRequest = new Error('404');
+                await pass(25 * 60 * 60_000);
+                reads = 0;
+                for (let i = 0; i < 5; i++) await pass(10 * 60_000);
+                expect(reads).toBe(0);
+            });
+
+            test('give way to a run of the merge that the agent follows, which it is told of', async () => {
+                const chat = chatWith();
+                link(chat);
+                pullRequest = ofMerge('running');
+                await pass(0);
+                run = snapshot('running', { pullRequests: [12] });
+
+                expect(await ci.follow(chat.id, RUN_URL)).toMatchObject({ kind: 'run', url: RUN_URL });
+                expect(shown(chat)).toMatchObject([{ kind: 'run' }]);
+
+                run = snapshot('passed');
+                await pass(15_000);
+                await waitFor(() => wakes.length === 1, 'the agent is told');
+                expect(wakes[0]).toContain('passed');
+            });
         });
 
         test('of the commit before a push are not taken for those of the push', async () => {

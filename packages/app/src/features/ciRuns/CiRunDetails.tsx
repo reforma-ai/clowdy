@@ -66,7 +66,7 @@ export function JobBars({ jobs, className }: { jobs: readonly CiJob[]; className
 }
 
 /** Where it stands, in a few words. */
-export function ciSummary(run: CiRun): string {
+function ciSummary(run: CiRun): string {
     const total = run.jobs.length;
 
     switch (run.state) {
@@ -92,6 +92,30 @@ export function ciSummary(run: CiRun): string {
     }
 }
 
+/** The same words in their colour. Of a pull request that is merged it says first that the runs are of the merge. */
+export function CiRunSummary({
+    run,
+    withoutMerge,
+    className,
+}: {
+    run: CiRun;
+    /** Where a word beside it says so already. */
+    withoutMerge?: boolean;
+    className?: string;
+}) {
+    return (
+        <Text variant="xs" color={run.state === 'failed' ? 'danger' : 'secondary'} className={className}>
+            {run.afterMerge && !withoutMerge && (
+                <Text variant="xs" color="secondary" className={styles.afterMerge}>
+                    {m.desktop_ci_after_merge()}{' '}
+                </Text>
+            )}
+            {ciSummary(run)}
+        </Text>
+    );
+}
+
+/** The step a job is at or failed in, or what it waits for: the line under its name. */
 function jobNote(job: CiJob): string | undefined {
     if (job.state === 'waiting' && job.waitsFor) return m.desktop_ci_after_jobs({ jobs: job.waitsFor.join(', ') });
     if (job.state === 'skipped' || job.state === 'cancelled') return STATE_WORDS[job.state]();

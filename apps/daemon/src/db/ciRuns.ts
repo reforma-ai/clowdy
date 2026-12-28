@@ -20,6 +20,8 @@ export interface CiWatch {
     told?: string;
     /** The result the person saw and wrote after: it is no longer shown. */
     seen?: string;
+    /** What the merge of the pull request started is old news to the chat: it is not shown, whatever becomes of it. */
+    old?: true;
     /** How many times in a row these checks did not pass and an agent was told, since the person wrote. */
     wakes?: number;
     /** The result that a re-run replaces, and when it was asked for: GitHub goes on giving it for a moment. */

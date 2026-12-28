@@ -4,6 +4,7 @@ import { unavailable } from '../errors';
 import {
     ANSI,
     asArray,
+    isSettling,
     latest,
     MAX_EXCERPT_LINES,
     overallState,
@@ -202,7 +203,7 @@ export class GitLabPipelines {
         return this.#read(repo, projectId(repo), id, known);
     }
 
-    /** The last pipeline of a merge request: no jobs while its last commit has none. */
+    /** The last pipeline of a merge request: no jobs while its last commit has none. Once it is merged and its merge has a pipeline, that one. */
     async readMergeRequest(repo: GitHubRepo, iid: number, known?: CiSnapshot): Promise<CiSnapshot> {
         const mr = asObject(await this.#api(repo, [`projects/${projectId(repo)}/merge_requests/${iid}`]));
         const url = webUrl(mr?.web_url);
@@ -210,12 +211,18 @@ export class GitLabPipelines {
         if (!mr || !url) throw unavailable(GITLAB_WORDS.unreadable);
 
         const commit = asString(mr.sha);
+        const merged = mr.state === 'merged' ? await this.#readMerge(repo, mr, commit, known) : undefined;
         const own = {
             title: `#${iid} ${asString(mr.title) ?? ''}`.trim(),
             url,
             ...(commit && { commit }),
             ...(mr.state !== 'opened' && { closed: true }),
+            ...(mr.state === 'merged' &&
+                isSettling(timeOf(mr.merged_at), merged?.finishedAt, this.now()) && { settling: true as const }),
         };
+
+        if (merged) return { ...merged, ...own };
+
         const head = asObject(mr.head_pipeline);
         // After a push GitLab goes on giving the pipeline before it for a moment. One of the merged result has a commit of its own.
         const isOfMergedResult = /\/(?:merge|train)$/.test(asString(head?.ref) ?? '');
@@ -244,6 +251,37 @@ export class GitLabPipelines {
         const pipeline = await this.#read(repo, project, head.id, own.closed ? undefined : known, !own.closed);
 
         return { ...pipeline, ...own, ...(elsewhere && { failedRunIds: [] }) };
+    }
+
+    /** The newest pipeline that the merge of a merge request started in the branch it went into. */
+    async #readMerge(
+        repo: GitHubRepo,
+        mr: Json,
+        head: string | undefined,
+        known: CiSnapshot | undefined
+    ): Promise<CiSnapshot | undefined> {
+        // Without a merge commit the branch was moved forward: to the squashed commit, or to the last one of the merge request.
+        const commit = asString(mr.merge_commit_sha) ?? asString(mr.squash_commit_sha) ?? head;
+        const branch = asString(mr.target_branch);
+
+        if (!commit || !branch) return undefined;
+
+        const project = projectId(repo);
+        const found = await this.#api(
+            repo,
+            [`projects/${project}/pipelines?sha=${commit}&ref=${encodeURIComponent(branch)}&per_page=20`],
+            { optional: true }
+        );
+        const pipeline = asArray(found)
+            .map(asObject)
+            // One that a clock started has nothing to do with the merge.
+            .find(each => typeof each?.id === 'number' && each.source !== 'schedule');
+
+        if (typeof pipeline?.id !== 'number') return undefined;
+
+        const snapshot = await this.#read(repo, project, pipeline.id, known);
+
+        return { ...snapshot, merge: { commit, at: timeOf(mr.merged_at) ?? 0 } };
     }
 
     /** Whether a pipeline of the merged result, whose commit is one GitLab made, came after the last push. */

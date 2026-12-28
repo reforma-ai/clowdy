@@ -2681,6 +2681,8 @@
     "desktop_ci_rerun": "Re-run failed",
     "desktop_ci_rerun_failed": "Couldn't start the failed jobs again",
     "desktop_ci_fix_request": "Find out why CI failed and fix it: {title}",
+    "desktop_ci_fix_request_after_merge": "Find out why CI failed after the merge and fix it: {title}",
+    "desktop_ci_after_merge": "After merge",
     "desktop_ci_rerun_all": "Re-run",
     "desktop_ci_no_jobs": "No jobs to show",
     "desktop_ci_no_checks": "No checks",
