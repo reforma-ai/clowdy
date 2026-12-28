@@ -7,6 +7,7 @@ import { z } from 'zod';
 
 import { assertMachineOwner, requestActor } from '../actor';
 import { BackendPhysicalClientTrust, workerStoreFor } from '../backend/client';
+import { BackendError } from '../backend/errors';
 import { releaseDeletedSpaces } from '../backend/worker/deletedSpaces';
 import { pairWithBackend } from '../backend/worker/pair';
 import { WorkerSpaceFolders } from '../backend/worker/spaceFolders';
@@ -167,7 +168,11 @@ export function backendWorkerRoutes(context: RouteContext): Route[] {
                 try {
                     return json(await pairWithBackend(workerStore(), body));
                 } catch (error) {
-                    throw invalid(error instanceof Error ? error.message : 'The pairing failed');
+                    throw invalid(
+                        error instanceof Error ? error.message : 'The pairing failed',
+                        undefined,
+                        error instanceof BackendError ? error.messageDescriptor : undefined
+                    );
                 }
             },
         },

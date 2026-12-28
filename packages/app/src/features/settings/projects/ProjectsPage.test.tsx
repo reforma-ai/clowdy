@@ -21,6 +21,7 @@ import { hotkeys } from '../../../hotkeys';
 import { shellCommands } from '../../../shell/shellCommands';
 import { RootStore, RootStoreProvider } from '../../../stores';
 import { Backends } from '../../backends/backendsStore';
+import { connectionName } from '../../backends/backendsView';
 import { fixtureBackends } from '../../backends/fixtureBackends';
 import { named as labelled } from '../accessibleName';
 import { SettingsWindow } from '../SettingsWindow';
@@ -635,6 +636,41 @@ describe('ProjectsPage project', () => {
 
         return { answer, updates, stop: started.stop };
     }
+
+    it('tells apart organizations of one name in two accounts', async () => {
+        const base = new FixtureTransport({ data: createFixtureData() });
+        const bridge = fixtureBackends();
+        const request = bridge.request.bind(bridge);
+        bridge.request = (async call =>
+            call.path === '/v1/teams'
+                ? { ok: true, status: 200, body: [{ id: `team_${call.connectionId}`, name: 'Team', role: 'admin' }] }
+                : request(call)) as typeof request;
+        const backends = new Backends();
+        const started = backends.start(bridge, base);
+        await started.loaded;
+        await act(
+            async () => void (await bridge.signIn({ connectionId: 'cloud' } as Parameters<typeof bridge.signIn>[0]))
+        );
+        await backends.refresh();
+        store = new RootStore(base, { storage: memoryStorage(), backends });
+        await store.load();
+        await store.refreshSharedSpaces(true);
+        store.ui.openSettings('projects');
+        act(() =>
+            reactRoot.render(
+                <RootStoreProvider value={store}>
+                    <SettingsWindow />
+                </RootStoreProvider>
+            )
+        );
+        await flush();
+
+        const accounts = backends.connected.map(connection => connectionName(connection));
+        expect(accounts).toHaveLength(2);
+        const headings = [...container.querySelectorAll('section')].map(section => section.textContent ?? '');
+        for (const account of accounts) expect(headings.some(text => text.startsWith(`Team${account}`))).toBe(true);
+        started.stop();
+    });
 
     it('draws the whole page of a cloud Space at once when the window knows the account', async () => {
         const { answer, stop } = await openCloudSpace({ isKnown: true });

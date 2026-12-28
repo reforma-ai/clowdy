@@ -144,6 +144,9 @@ const registerMachineChatSchema = z.strictObject({
 
 const statusCategorySchema = z.enum(['backlog', 'todo', 'active', 'review', 'done', 'canceled']);
 
+/** Identifiers are not part of the text an Organization is charged for, so an import may not hide any in them. */
+const importedId = z.string().max(300);
+
 const spaceImportSchema = z.strictObject({
     mode: z.enum(['initial', 'merge']).optional(),
     includeAttachmentTaskIds: z.boolean().optional(),
@@ -152,33 +155,34 @@ const spaceImportSchema = z.strictObject({
     statuses: z
         .array(
             z.strictObject({
-                id: z.string(),
-                name: z.string(),
+                id: importedId,
+                name: z.string().max(1000),
                 category: statusCategorySchema,
                 position: z.number(),
             })
         )
+        .max(500)
         .optional(),
     labels: z
         .array(
             z.strictObject({
-                id: z.string(),
+                id: importedId,
                 name: z.string(),
-                color: z.string(),
+                color: z.string().max(100),
             })
         )
         .optional(),
     tasks: z
         .array(
             z.strictObject({
-                id: z.string(),
+                id: importedId,
                 number: z.number(),
                 title: z.string(),
                 description: z.string(),
-                statusId: z.string(),
+                statusId: importedId,
                 priority: taskPriority.nullable().optional(),
                 estimate: taskEstimate.nullable().optional(),
-                parentId: z.string().nullable().optional(),
+                parentId: importedId.nullable().optional(),
                 createdAt: z.number(),
                 updatedAt: z.number(),
                 closedAt: z.number().nullable().optional(),
@@ -192,8 +196,8 @@ const spaceImportSchema = z.strictObject({
     comments: z
         .array(
             z.strictObject({
-                id: z.string(),
-                taskId: z.string(),
+                id: importedId,
+                taskId: importedId,
                 body: z.string(),
                 createdAt: z.number(),
                 editedAt: z.number().optional(),
@@ -203,11 +207,11 @@ const spaceImportSchema = z.strictObject({
     locations: z
         .array(
             z.strictObject({
-                id: z.string(),
-                taskId: z.string(),
-                machineId: z.string(),
-                chatId: z.string(),
-                runId: z.string().nullable().optional(),
+                id: importedId,
+                taskId: importedId,
+                machineId: importedId,
+                chatId: importedId,
+                runId: importedId.nullable().optional(),
                 path: z.string(),
                 prUrl: z.string().nullable().optional(),
             })
@@ -216,9 +220,9 @@ const spaceImportSchema = z.strictObject({
     localChats: z
         .array(
             z.strictObject({
-                taskId: z.string(),
-                machineId: z.string(),
-                localChatId: z.string(),
+                taskId: importedId,
+                machineId: importedId,
+                localChatId: importedId,
                 createdAt: z.number(),
                 updatedAt: z.number(),
             })
@@ -278,7 +282,8 @@ export function taskRoutes(services: BackendRouteServices): RouteEntry[] {
             /^\/v1\/spaces\/([^/]+)\/task-attachment-usage$/,
             async ({ tx, actor, params: [spaceId] }) => {
                 const { space } = await store.spaceFor(tx, actor, spaceId!);
-                return store.attachmentQuota.usage(tx, space.teamId);
+                const text = await store.textQuota.usage(tx, space.teamId);
+                return { ...(await store.attachmentQuota.usage(tx, space.teamId)), ...(text && { text }) };
             },
         ],
         [

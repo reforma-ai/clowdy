@@ -19,7 +19,12 @@ vi.mock('@clowdy/components/modals', () => ({ openConfirmModal: confirm }));
 it('requires confirmation to enable deletion and keeps the existing archive period', async () => {
     const initial = { archiveAfterDays: 14, deleteAfterDays: 'never', revision: 4, canEdit: true };
     request.mockImplementation(async (_connection, method, path, body) => {
-        if (path.endsWith('/task-attachment-usage')) return { usedBytes: 128, limitBytes: 1024 ** 3 };
+        if (path.endsWith('/task-attachment-usage'))
+            return {
+                usedBytes: 128,
+                limitBytes: 1024 ** 3,
+                text: { usedBytes: 2048, limitBytes: 256 * 1024 ** 2 },
+            };
         if (method === 'GET') return initial;
         if (method === 'POST') return { count: 0, firstDeletionAt: null };
         return { ...initial, ...body, revision: 5 };
@@ -36,6 +41,7 @@ it('requires confirmation to enable deletion and keeps the existing archive peri
         expect(archive.textContent).toContain('After 14 days');
         expect(deletion.textContent).toContain('Never');
         expect(container.textContent).toContain('128 B of 1 GiB');
+        expect(container.textContent).toContain('2 KB of 256 MB');
         await press(deletion);
         const option = [...document.body.querySelectorAll('[role="option"]')].find(
             item => item.textContent === 'After 30 days'

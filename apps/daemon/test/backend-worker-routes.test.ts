@@ -13,6 +13,7 @@ import { getProject } from '../src/db/projects';
 import { cleanTempDirs, startHarness } from './helpers';
 
 import type { WorkerBackendState } from '@clowdy/protocol';
+import type { BackendStoreLimits } from '../src/backend/store';
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -20,9 +21,9 @@ afterEach(async () => {
 });
 afterAll(cleanTempDirs);
 
-async function setup() {
+async function setup(limits: BackendStoreLimits = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'clowdy-bw-backend-'));
-    const store = await BackendStore.openSqlite(dir);
+    const store = await BackendStore.openSqlite(dir, limits);
     const { admin, client, team } = (await store.db.write(tx => store.bootstrap(tx)))!;
     const server = startBackend(store);
     const url = `http://127.0.0.1:${server.port}`;
@@ -54,6 +55,20 @@ async function setup() {
         });
     return { store, admin, client, team, server, url, harness, code, call };
 }
+
+// Break: drop the translation of a refusal on its way from the backend to the app.
+test('a machine past the limit of its account is refused in words the app can translate', async () => {
+    const { url, code, call } = await setup({ machineLimit: 0 });
+    const refused = await call('POST', '/pair', { url, code: await code() });
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({
+        error: {
+            message: 'This account has reached its limit of 0 devices. Remove one you no longer use to add another.',
+            messageDescriptor: { key: 'daemon_device_limit', values: { limit: 0 } },
+        },
+    });
+    expect(((await (await call('GET', '')).json()) as WorkerBackendState).memberships).toEqual([]);
+});
 
 test('pair, state, link, and leave', async () => {
     const { store, url, harness, code, call } = await setup();

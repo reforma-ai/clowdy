@@ -16,6 +16,7 @@ import type { BackendStore } from '../../store';
 import type { BackendTaskRetention } from '../../taskRetention';
 import type { BackendExecution, BackendTasks } from '../../tasks';
 import type { BackendDaemonTunnel } from '../../workspace/tunnel';
+import type { BackendAccountLimits } from '../accountLimits';
 import type { BackendAuthRateLimiter } from '../rateLimit';
 import type { JsonObject } from '../validation';
 import type { WorkerHub } from '../workerHub';
@@ -45,6 +46,7 @@ export interface BackendRouteServices {
     store: BackendStore;
     auth: BackendAuth;
     limiter: BackendAuthRateLimiter;
+    accountLimits: BackendAccountLimits;
     publicAccounts?: BackendPublicAccounts;
     publicAuth?: { config: BackendPublicAuthConfig; mailer?: BackendMailer };
     github: BackendGitHub;

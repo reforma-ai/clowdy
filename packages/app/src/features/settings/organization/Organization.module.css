@@ -1,44 +1,58 @@
-.inlineForm {
+.picker {
+    --clowdy-select-width: fit-content;
+
+    flex-shrink: 0;
+    min-inline-size: 0;
+    max-inline-size: 14rem;
+}
+
+.pickerList {
+    min-inline-size: min(14rem, calc(100vw - var(--spacing-24)));
+}
+
+/* The room of a small avatar, so the names of people, invitations and Spaces start on one line. */
+.mark {
+    display: grid;
+    place-items: center;
+    width: var(--spacing-30);
+    height: var(--spacing-30);
+}
+
+.name {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--spacing-sm);
-    flex-wrap: wrap;
 }
 
-.inlineForm > :first-child {
-    flex: 1 1 14rem;
-}
-
-.inlineActions {
+.details {
     display: flex;
-    align-items: center;
-    gap: var(--spacing-sm);
     flex-wrap: wrap;
+    column-gap: var(--spacing-lg);
 }
 
-.stack {
+.link {
+    word-break: break-all;
+}
+
+.choices {
     display: flex;
     flex-direction: column;
     gap: var(--spacing-md);
 }
 
-.list {
-    padding: var(--spacing-xxs);
-}
-
-.codeValue {
-    word-break: break-all;
-}
-
-.peopleTable {
-    width: 100%;
-}
-
-.memberIdentity {
+.removal {
     display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-md) var(--spacing-xl);
+    padding-top: var(--spacing-xl);
+    border-top: 1px solid var(--color-secondary-muted-border);
+}
+
+.removalText {
+    flex: 1 1 12rem;
 }
 
 .state {

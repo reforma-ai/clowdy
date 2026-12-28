@@ -2159,10 +2159,16 @@ export class UiStore {
 
     /** Opens Settings, on `page` when given and else on the page last shown. */
     openSettings(page?: SettingsPage): void {
+        this.#followActiveOrganization();
         this.settingsOpen = true;
         this.settingsPageShown = page !== undefined;
 
         if (page) this.settingsPage = page;
+    }
+
+    /** The organization chosen in Settings holds until Settings is closed: opened again, it starts on the one the window is on. */
+    #followActiveOrganization(): void {
+        if (!this.settingsOpen) this.settingsOrganizationId = null;
     }
 
     /** Opens Settings > Organization (or Spaces when a Space deep link is targeted) for a specific Organization. */
@@ -2203,6 +2209,7 @@ export class UiStore {
 
     /** Opens Settings > Projects, on the page of `projectId` or, without one, on the list. */
     openProjectSettings(projectId: ProjectId | null = null, label: string | null = null): void {
+        this.#followActiveOrganization();
         this.settingsOpen = true;
         this.settingsPageShown = true;
         this.settingsPage = 'projects';

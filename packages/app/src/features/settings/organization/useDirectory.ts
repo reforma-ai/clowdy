@@ -37,6 +37,15 @@ export function useOrganizationDirectory(webAuth: WebAuthBridge | undefined) {
         [root]
     );
 
+    /** Shows an organization that was just created before the account is read again. */
+    const add = useCallback((created: BackendBrowserOrganization) => {
+        setData(current =>
+            current && !current.organizations.some(org => org.id === created.id)
+                ? { ...current, organizations: [...current.organizations, created] }
+                : current
+        );
+    }, []);
+
     useEffect(() => {
         setData(undefined);
     }, [webAuth, webAuth?.session.userId]);
@@ -83,7 +92,7 @@ export function useOrganizationDirectory(webAuth: WebAuthBridge | undefined) {
     const requestedOrgId = root.ui.settingsOrganizationId ?? root.activeOrganizationId;
     const organization = verifiedData ? resolveOrganization(verifiedData.organizations, requestedOrgId) : undefined;
     const requestedMissing =
-        Boolean(verifiedData && root.ui.settingsOrganizationId) &&
+        Boolean(verifiedData && !refreshing && root.ui.settingsOrganizationId) &&
         !verifiedData?.organizations.some(
             org => org.id === root.ui.settingsOrganizationId || org.shortId === root.ui.settingsOrganizationId
         );
@@ -95,5 +104,6 @@ export function useOrganizationDirectory(webAuth: WebAuthBridge | undefined) {
         error,
         refreshing,
         reload,
+        add,
     };
 }

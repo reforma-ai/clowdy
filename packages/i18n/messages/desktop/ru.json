@@ -2953,6 +2953,7 @@
     "desktop_settings_task_retention_confirm_empty": "Пока ни одна архивная задача не достигла этого срока. Когда срок истечёт, задачи и их вложения будут удалены навсегда.",
     "desktop_settings_task_retention_confirm_action": "Включить автоудаление",
     "desktop_settings_task_storage_title": "Хранилище вложений организации",
+    "desktop_settings_text_storage_title": "Хранилище задач организации",
     "desktop_settings_task_storage_gib": "{amount} ГиБ",
     "desktop_settings_task_storage_usage": "Занято {used} из {limit} во всех пространствах",
     "desktop_settings_archive_retention_days": "Через {days} дн.",
@@ -4808,5 +4809,7 @@
             }
         }
     ],
-    "desktop_output_image_load_failed": "Не удалось загрузить изображение"
+    "desktop_output_image_load_failed": "Не удалось загрузить изображение",
+    "desktop_space_in_organization_description": "Организация, которой принадлежит этот Space",
+    "desktop_space_other_group": "Другие Spaces"
 }

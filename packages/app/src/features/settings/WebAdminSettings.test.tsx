@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { Dialog, Modal } from '@clowdy/components/Modal';
+import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -425,7 +426,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
 
         expect(container.textContent).toContain('Acme');
         expect(container.textContent).not.toContain('New Space');
-        expect(container.querySelector('[aria-label="Organization"]')).toBeNull();
+        expect(container.querySelector(`[aria-label*="${m.web_organization_picker()}"]`)).toBeNull();
         expect(container.textContent).toContain('Ada Lovelace');
 
         const inviteBtn = Array.from(container.querySelectorAll('button')).find(btn =>
@@ -435,13 +436,187 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
             inviteBtn!.click();
             await flush();
         });
-        const issueForm = container.querySelector('form');
+        const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
         await act(async () => {
-            issueForm!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+            dialog.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
             await flush();
         });
         expect(requests.some(r => r.path === 'invitations')).toBe(true);
-        expect(container.textContent).toContain('/#invite=tok_secret_123');
+        expect(dialog.textContent).toContain(`${window.location.origin}/#invite=tok_secret_123`);
+    });
+
+    async function renderSettings() {
+        await act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <SettingsWindow />
+                </RootStoreProvider>
+            );
+            await flush();
+            await flush();
+        });
+    }
+
+    async function useTwoOrganizations() {
+        orgsState = [
+            { id: 'org_1', shortId: 'org001', name: 'Acme', role: 'admin' },
+            { id: 'org_2', shortId: 'org002', name: 'Globex', role: 'member' },
+        ];
+        spacesState = [
+            { id: 'spc_1', teamId: 'org_1', name: 'Core Cloud', createdAt: 1 },
+            { id: 'spc_2', teamId: 'org_2', name: 'Reactor', createdAt: 1 },
+        ];
+        await root.refreshSharedSpaces(true);
+        root.setActiveOrganization('org_1');
+    }
+
+    it('lists the Spaces of every organization under its name, whatever organization the window is on', async () => {
+        await createFixture(true);
+        await useTwoOrganizations();
+        root.ui.openSettings('projects');
+        await renderSettings();
+
+        const groups = [...container.querySelectorAll('section')]
+            .filter(section => section.querySelector('h2'))
+            .map(section => [
+                section.querySelector('h2')!.textContent,
+                [...section.querySelectorAll('[data-project-id]')].map(row => row.textContent?.includes('Reactor')),
+            ]);
+        expect(groups).toEqual([
+            ['Acme', [false]],
+            ['Globex', [true]],
+        ]);
+    });
+
+    async function openInvite(email?: string) {
+        await press(buttonNamed(container, m.web_invite_person()));
+        const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+        if (email) await act(async () => setInputValue(dialog.querySelector('input')!, email));
+        await act(async () => {
+            dialog.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+            await flush();
+            await flush();
+        });
+        return dialog;
+    }
+
+    it('keeps the invitation link open until Done, as it is shown only once', async () => {
+        await createFixture(true);
+        root.ui.openSettings('organization');
+        await renderSettings();
+
+        const dialog = await openInvite();
+        await act(async () => {
+            dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+            await flush();
+        });
+        expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('tok_secret_123');
+
+        await press(buttonNamed(dialog, m.web_done()));
+        await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')).toBeNull());
+    });
+
+    it('does not send an invitation to a mistyped email', async () => {
+        await createFixture(true);
+        root.ui.openSettings('organization');
+        await renderSettings();
+
+        const dialog = await openInvite('grace');
+        expect(dialog.textContent).toContain(m.web_enter_a_valid_email_address());
+        expect(requests.some(request => request.path === 'invitations')).toBe(false);
+    });
+
+    it('says that an invitation did not go through when the session ended', async () => {
+        await createFixture(true);
+        const webAuth = root.webAuth!;
+        const request = webAuth.request;
+        webAuth.statusOfError = error => (error as { status?: number }).status;
+        webAuth.request = (async (path: string, body?: object) => {
+            if (path === 'invitations') throw Object.assign(new Error('Session ended'), { status: 401 });
+            return request(path, body);
+        }) as WebAuthBridge['request'];
+        const failed = vi.spyOn(toast, 'error');
+        root.ui.openSettings('organization');
+        await renderSettings();
+
+        await openInvite();
+        expect(onAccountChange).toHaveBeenCalled();
+        expect(failed).toHaveBeenCalledWith({ message: m.web_couldn_t_complete_this_request() });
+        await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')).toBeNull());
+    });
+
+    it('shows another organization in Settings without moving the window to it, and starts on the active one again', async () => {
+        await createFixture(true);
+        await useTwoOrganizations();
+        root.ui.openOrganizationSettings('org_2');
+        await renderSettings();
+
+        expect(root.activeOrganizationId).toBe('org_1');
+        expect(container.textContent).toContain('Globex');
+        expect(container.textContent).toContain(m.web_only_organization_administrators_can_manage_people());
+        expect(buttonNamed(container, `${m.web_view()} Reactor`)).toBeDefined();
+        expect(buttonNamed(container, m.web_invite_person())).toBeUndefined();
+
+        await press(buttonNamed(container, `${m.web_view()} Reactor`));
+        await act(flush);
+        expect(container.textContent).toContain(m.desktop_space_in_organization_description());
+
+        await act(async () => {
+            root.ui.closeSettings();
+            root.ui.openSettings('organization');
+            await flush();
+        });
+        expect(buttonNamed(container, m.web_invite_person())).toBeDefined();
+    });
+
+    it('creates an organization from the Organization page and shows it', async () => {
+        await createFixture(true);
+        root.ui.openSettings('organization');
+        await renderSettings();
+
+        await press(buttonNamed(container, m.web_create_organization()));
+        const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+        await act(async () => {
+            setInputValue(dialog.querySelector('input')!, 'Globex');
+            await flush();
+        });
+        await act(async () => {
+            dialog.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+            await flush();
+        });
+
+        await vi.waitFor(() => {
+            expect(requests).toContainEqual({ path: 'organizations', body: { name: 'Globex' } });
+            expect(root.ui.settingsOrganizationId).toBe('org_2');
+            expect(container.querySelector('ul')?.textContent ?? '').not.toContain('Core Cloud');
+        });
+    });
+
+    it('shows a new organization even when the account cannot be read again', async () => {
+        await createFixture(true);
+        const webAuth = root.webAuth!;
+        const request = webAuth.request;
+        root.ui.openSettings('organization');
+        await renderSettings();
+        webAuth.request = (async (path: string, body?: object) => {
+            if (path === 'directory') throw new Error('Offline');
+            return request(path, body);
+        }) as WebAuthBridge['request'];
+
+        await press(buttonNamed(container, m.web_create_organization()));
+        const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+        await act(async () => {
+            setInputValue(dialog.querySelector('input')!, 'Globex');
+            await flush();
+        });
+        await act(async () => {
+            dialog.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+            await flush();
+        });
+
+        await vi.waitFor(() => expect(container.textContent).toContain(m.web_couldn_t_load_your_organizations()));
+        expect(container.textContent).toContain('Globex');
+        expect(container.textContent).not.toContain(m.web_you_no_longer_have_access_to_this_organization());
     });
 
     it('creates a Cloud Space directly from AddProjectForm when cloudOnly has zero machines', async () => {
@@ -577,7 +752,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
             );
             await flush();
         });
-        expect(container.querySelector('[aria-label="Organization"]')).not.toBeNull();
+        expect(container.querySelector(`[aria-label*="${m.web_organization_picker()}"]`)).not.toBeNull();
 
         await act(async () => {
             root.ui.showSettingsPage('projects');
@@ -744,7 +919,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
             await flush();
         });
 
-        const emailInput = container.querySelector('input[aria-label="Invitee email"]') as HTMLInputElement;
+        const emailInput = document.body.querySelector('input[type="email"]') as HTMLInputElement;
         expect(emailInput).not.toBeNull();
         await act(async () => {
             setInputValue(emailInput, 'teammate@example.test');
@@ -762,6 +937,10 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
                     (call.body as { email?: string })?.email === 'teammate@example.test'
             )
         ).toBe(true);
+        // The link opens the web version of the account, not the address of the app's own page.
+        expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain(
+            'https://cloud.clowdy.app/#invite='
+        );
     });
 
     /** The last row of the organization select, which makes a new organization for the Space instead of being chosen. */
