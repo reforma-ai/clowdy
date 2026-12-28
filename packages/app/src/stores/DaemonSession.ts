@@ -1,6 +1,7 @@
 import { makeAutoObservable, observable, observableRef, runInAction } from 'mobx';
 
 import { keepEqual } from '../features/changes/keepEqual';
+import { afterVisible } from '../shared/afterVisible';
 import { GitHubStore } from './GitHubStore';
 import { GitLabStore } from './GitLabStore';
 import { ModelsStore } from './ModelsStore';
@@ -82,7 +83,7 @@ export class DaemonSession {
     #missed?: ClowdyEvent[];
     #catchUps = 0;
     #catchUpTimer?: ReturnType<typeof setTimeout>;
-    #bannerTimer?: ReturnType<typeof setTimeout>;
+    #cancelBanner?: () => void;
     #feedRecoveryTimer?: ReturnType<typeof setTimeout>;
     offlineStale = false;
     unsubscribe?: () => void;
@@ -213,7 +214,7 @@ export class DaemonSession {
         if (status === 'connected') {
             clearTimeout(this.#feedRecoveryTimer);
             this.#feedRecoveryTimer = undefined;
-            clearTimeout(this.#bannerTimer);
+            this.#cancelBanner?.();
             this.syncStatus = 'connected';
             this.bannerVisible = false;
             if (this.agentsStatus === 'failed') void this.refreshAgents();
@@ -224,7 +225,8 @@ export class DaemonSession {
         this.startCatchUp();
         if (this.syncStatus === 'connected') {
             this.syncStatus = 'reconnecting';
-            this.#bannerTimer = setTimeout(
+            this.#cancelBanner?.();
+            this.#cancelBanner = afterVisible(
                 () =>
                     runInAction(() => {
                         this.bannerVisible = true;
@@ -500,7 +502,7 @@ export class DaemonSession {
         this.#disposed = true;
         this.cancelReload();
         this.finishResume();
-        clearTimeout(this.#bannerTimer);
+        this.#cancelBanner?.();
         clearTimeout(this.#feedRecoveryTimer);
         this.#agentsSeq++;
         this.#pendingModelChanges.clear();

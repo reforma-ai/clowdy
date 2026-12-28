@@ -127,7 +127,7 @@ import type { Backends } from '../features/backends/backendsStore';
 
 export const UNRESOLVED_DAEMON_ID = '__unresolved__';
 
-/** How long the feed must stay down before the person is told. A reconnect inside this time is invisible. */
+/** How long the feed must stay down, with the page on screen, before the person is told. A reconnect inside this time is invisible. */
 export const BANNER_DELAY_MS = 3000;
 /** How long an enrolled machine may stay offline before its frozen chat list clears until reconnect. */
 export const ENROLLED_OFFLINE_STALE_MS = 30_000;
