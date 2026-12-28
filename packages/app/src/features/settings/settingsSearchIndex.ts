@@ -260,6 +260,24 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         options: () => [m.desktop_settings_chat_first_words()],
     },
     {
+        id: 'chat.image-provider',
+        pageId: 'chat',
+        targetId: 'chat.image-provider',
+        label: m.desktop_settings_image_provider,
+        description: m.desktop_settings_image_provider_description,
+        options: () => [m.desktop_settings_image_automatic(), m.desktop_settings_image_off()],
+        keywords: 'image generation fallback',
+    },
+    {
+        id: 'chat.image-fallback',
+        pageId: 'chat',
+        targetId: 'chat.image-fallback',
+        label: m.desktop_settings_image_fallback,
+        description: m.desktop_settings_image_fallback_description,
+        options: () => [m.desktop_settings_copy_none()],
+        keywords: 'image generation provider',
+    },
+    {
         id: 'chat.agents-list',
         pageId: 'chat',
         targetId: 'chat.agents-list',
@@ -1006,6 +1024,21 @@ export function buildDynamicSettingsEntries({
                 pageId: 'chat',
                 label: m.desktop_settings_copy_title_provider,
                 options: () => titleAgents.map(agent => agent.name),
+            });
+        }
+        const imageAgents = usableAgents.filter(agent => agent.imageGeneration);
+        if (imageAgents.length > 0) {
+            dynamic.push({
+                id: 'chat.image-provider',
+                pageId: 'chat',
+                label: m.desktop_settings_image_provider,
+                options: () => imageAgents.map(agent => agent.name),
+            });
+            dynamic.push({
+                id: 'chat.image-fallback',
+                pageId: 'chat',
+                label: m.desktop_settings_image_fallback,
+                options: () => imageAgents.map(agent => agent.name),
             });
         }
         for (const agent of agents) {
