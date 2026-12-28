@@ -491,6 +491,18 @@ describe('the reasoning levels', () => {
         ]);
     });
 
+    it('names the level in force beside the heading, for a composer too narrow to show it', async () => {
+        await setup({ engine: 'claude', model: 'six', effort: 'high' }, { change: withLevels });
+        await open();
+
+        expect(dialog()!.textContent).toContain('Reasoning effortHigh');
+
+        props = { ...props, choice: { engine: 'claude', model: 'six', effort: 'xhigh' } };
+        await draw();
+
+        expect(dialog()!.textContent).toContain('Reasoning effortExtra high');
+    });
+
     it("shows a model's only level as text, without a slider", async () => {
         await setup({ engine: 'claude', model: 'one', effort: 'max' }, { change: withLevels });
         await open();
