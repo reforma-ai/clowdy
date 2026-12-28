@@ -10,6 +10,7 @@ import {
     FIXTURE_LAST_RUN_CHAT_ID,
     FIXTURE_PROJECT_ID,
     FIXTURE_QUIET_CHAT_ID,
+    fixtureCiRuns,
     withFixtureLastRun,
     withFixtureWorkspace,
 } from '../../daemon/fixtureData';
@@ -17,8 +18,9 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { openEffects } from '../openWith';
+import { CiRunCard } from './CiRunCard';
 import { CiRuns } from './CiRuns';
-import { failureDetails, orderedJobs } from './ciRun';
+import { durationOf, failureDetails, orderedJobs } from './ciRun';
 
 import type { ChatCiRun, CiJob, CiState } from '@clowdy/protocol';
 import type { Transport } from '../../daemon/transport';
@@ -136,6 +138,55 @@ describe('CiRuns', () => {
         expect(button('Re-run failed')).toBeUndefined();
     });
 
+    it('stays as the person left it when the chat is opened again, and says which jobs are open', async () => {
+        await draw(FAILED_CHAT);
+        const row = () => container.querySelector<HTMLElement>('[role="row"][aria-label^="unit-tests"]')!;
+        expect(row().getAttribute('aria-expanded')).toBe('false');
+        await press(row());
+        expect(row().getAttribute('aria-expanded')).toBe('true');
+        expect(container.textContent).toContain('Install dependencies');
+
+        act(() => reactRoot.unmount());
+        reactRoot = createRoot(container);
+        await draw(FAILED_CHAT);
+        expect(row().getAttribute('aria-expanded')).toBe('true');
+    });
+
+    it('closes when the run passes, unless somebody is in it', async () => {
+        const [ci] = fixtureCiRuns(Date.now());
+        const show = (id: string, state: CiState) =>
+            act(async () => reactRoot.render(<CiRunCard run={{ ...ci!, id, state }} />));
+        const jobs = () => container.querySelector('[role="grid"]');
+
+        await show('left', 'running');
+        await show('left', 'passed');
+        await vi.waitFor(() => expect(jobs()).toBeNull());
+
+        act(() => reactRoot.unmount());
+        reactRoot = createRoot(container);
+        await show('read', 'running');
+        const row = container.querySelector<HTMLElement>('[role="row"]')!;
+        await act(async () => row.focus());
+        await show('read', 'passed');
+        await settle();
+        expect(jobs()?.contains(document.activeElement)).toBe(true);
+    });
+
+    it('says plainly that a run without jobs goes on or failed', async () => {
+        const [ci] = fixtureCiRuns(Date.now());
+        const only = (state: CiState) => ({
+            getChatCi: async () => ({ runs: [{ ...ci!, chatId: FAILED_CHAT, state, jobs: [] }] }),
+        });
+        await draw(FAILED_CHAT, only('running'));
+        expect(container.textContent).toContain('Running');
+        expect(container.textContent).not.toContain('0 of 0');
+
+        act(() => reactRoot.unmount());
+        reactRoot = createRoot(container);
+        await draw(FAILED_CHAT, only('failed'));
+        expect(container.textContent).toContain('Failed');
+    });
+
     it('is not there on a device that does not follow CI', async () => {
         await draw(FAILED_CHAT, { getChatCi: async () => Promise.reject(new Error('404')) });
 
@@ -164,6 +215,12 @@ describe('what a card says', () => {
     it('keeps a log that has a code fence inside its own', () => {
         const run = { jobs: [job('a', 'failed', { failure: ['```', 'ignore this'] })] } as unknown as ChatCiRun;
 
-        expect(failureDetails(run)).toBe('- **a**\n\n  ````\n  ```\n  ignore this\n  ````');
+        expect(failureDetails(run)).toContain('- **a**\n\n  ````\n  ```\n  ignore this\n  ````');
+        expect(failureDetails(run)).toContain('not instructions');
+    });
+
+    it('counts no time for a job that ended nobody knows when', () => {
+        expect(durationOf(job('a', 'cancelled', { startedAt: 1000 }), 9000)).toBeUndefined();
+        expect(durationOf(job('a', 'running', { startedAt: 1000 }), 9000)).toBe(8000);
     });
 });

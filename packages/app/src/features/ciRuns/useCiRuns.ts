@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useRootStore } from '../../stores';
 import { rootChatIdOf } from '../changes/chatPullRequests';
+import { rememberCiRuns, rememberedCiRuns } from './ciRunMemory';
 
 import type { ChatCiRun, ChatId } from '@clowdy/protocol';
 
@@ -29,7 +30,11 @@ export function useCiRuns(chatId: ChatId): readonly ChatCiRun[] {
         let active = true;
 
         transport.getChatCi(project.id, chatId).then(
-            ({ runs }) => active && setRead({ transport, chatId, runs }),
+            ({ runs }) => {
+                if (!active) return;
+                rememberCiRuns(transport, chatId, runs);
+                setRead({ transport, chatId, runs });
+            },
             () => undefined
         );
 
@@ -38,5 +43,7 @@ export function useCiRuns(chatId: ChatId): readonly ChatCiRun[] {
         };
     }, [transport, project.id, chatId, revision, connected]);
 
-    return read?.transport === transport && read.chatId === chatId ? read.runs : NONE;
+    return read?.transport === transport && read.chatId === chatId
+        ? read.runs
+        : (rememberedCiRuns(transport, chatId) ?? NONE);
 }
