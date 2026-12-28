@@ -142,10 +142,7 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
         const delivery = notificationPreferences.effectiveDelivery();
         const islandNotify = window.desktop?.nativeActivity?.notify;
         if (delivery === 'island' && islandNotify) {
-            const project =
-                root.projects?.find(candidate => candidate.id === event.projectId) ??
-                root.navigationProjects?.find(candidate => candidate.id === uiProjectId) ??
-                eventProject?.project;
+            const project = root.projectById(uiProjectId);
             const projectName = project?.name;
             const projectIcon = project ? projectGroupIcon(root, project) : undefined;
             const iconSrc = project ? root.projectIcons?.src?.(project) : undefined;

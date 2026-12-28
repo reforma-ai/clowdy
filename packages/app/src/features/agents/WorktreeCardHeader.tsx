@@ -338,13 +338,16 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
                             </ProjectProvider>
                         </ProjectUiProvider>
                     )}
-                    <RowActionButton
-                        className={styles.worktreeNewChat}
-                        icon={<NewChat />}
-                        label={m.desktop_chat_new_in_worktree({ title })}
-                        isDisabled={!cardAvailable}
-                        onPress={newChat}
-                    />
+                    {/* A phone has the room for the name: the page of the folder, a press on the row away, starts a chat. */}
+                    {!root.ui.compact && (
+                        <RowActionButton
+                            className={styles.worktreeNewChat}
+                            icon={<NewChat />}
+                            label={m.desktop_chat_new_in_worktree({ title })}
+                            isDisabled={!cardAvailable}
+                            onPress={newChat}
+                        />
+                    )}
                     {busyTerminalCount > 0 && root.ui.hasPanelTab('terminal') && (
                         <RowActionButton
                             className={styles.worktreeTerminal}

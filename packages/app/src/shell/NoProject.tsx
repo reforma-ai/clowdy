@@ -20,7 +20,7 @@ export const NoProject = observer(function NoProject() {
             <Text variant="heading-2">
                 {orgEmpty ? m.web_no_spaces_in_organization({ organization: orgEmpty.name }) : m.desktop_add_space()}
             </Text>
-            <Text color="secondary">{orgEmpty ? m.web_create_a_space_here_or_switch() : m.desktop_space_empty()}</Text>
+            {!orgEmpty && <Text color="secondary">{m.desktop_space_empty()}</Text>}
             <div className={styles.actions}>
                 <Button color="primary" onPress={() => openAddProject(root)}>
                     {orgEmpty ? m.web_create_space() : m.desktop_add_space_action()}

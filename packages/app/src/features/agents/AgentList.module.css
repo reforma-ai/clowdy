@@ -353,11 +353,11 @@
     }
 }
 
-/* A finger does not hover: the icon stays, the chevron stands after the name, as in the Space's title above, and the whole title is the button. */
+/* A finger does not hover: the icon stays and the chevron stands after the name, as in the Space's title above, with the room of a finger. The name opens the folder, as the rest of the row. */
 @media (hover: none) {
     .groupTitle {
         position: relative;
-        padding-inline-end: var(--spacing-20);
+        padding-inline-end: var(--spacing-24);
     }
 
     .groupIcon {
@@ -366,8 +366,8 @@
 
     .groupFold {
         position: absolute;
-        inset: 0;
-        width: auto;
+        inset: calc(-1 * var(--spacing-4)) calc(-1 * var(--spacing-8)) calc(-1 * var(--spacing-4)) auto;
+        width: var(--spacing-32);
         height: auto;
         opacity: 1;
         pointer-events: auto;
@@ -388,7 +388,7 @@
     .groupToggle svg {
         position: absolute;
         top: 50%;
-        right: var(--spacing-6);
+        left: var(--spacing-6);
         translate: 0 -50%;
     }
 }
@@ -450,12 +450,8 @@
     height: var(--spacing-24);
 }
 
-/* A finger does not hover: on a touch screen the shortcut is always there, last in the row, so it stands in one column whatever else a row has. */
+/* A finger does not hover: on a touch screen the shortcut is always there. */
 @media (hover: none) {
-    .worktreeNewChat {
-        order: 1;
-    }
-
     .worktreeActions {
         gap: var(--spacing-md);
     }

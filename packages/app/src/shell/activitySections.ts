@@ -9,10 +9,10 @@ export interface ActivitySection {
     rest: ActivityEntry[];
 }
 
-/** The Spaces with something to show, in the order of the navigation. */
+/** The Spaces with something to show, in saved Space order. */
 export function activitySections(root: RootStore): ActivitySection[] {
     const spaces = root.activity.spaces;
-    return (root.navigationProjects ?? root.projects).flatMap(project => {
+    return root.activityProjects.flatMap(project => {
         const space = spaces.find(candidate => candidate.projectId === project.id);
         return space?.entries.length ? [{ project, ...splitWaitingEntries(space.entries) }] : [];
     });

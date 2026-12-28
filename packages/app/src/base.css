@@ -45,7 +45,11 @@ body:has([data-side-rail-shown]) {
  */
 body:has([data-mobile-shell]) [data-toast-region] {
     --toast-mark: var(--spacing-22);
+    --toast-icon: var(--spacing-14);
     --toast-inset: 3px;
+    --toast-gap: var(--spacing-6);
+    --toast-text: var(--text-sm);
+    --toast-leading: var(--leading-sm);
     /* The bar's height and the plate's, as `MobileShell` and the lines below have them. */
     --toast-bar: var(--spacing-44);
     --clowdy-toast-max-width: min(30rem, calc(100vw - 2 * var(--toast-bar)));
@@ -60,68 +64,11 @@ body:has([data-mobile-shell]) [data-toast-region] {
 }
 
 body:has([data-mobile-shell]) [data-toast] {
-    gap: var(--spacing-xs);
     max-width: var(--clowdy-toast-max-width);
-    padding: var(--toast-inset);
-    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
     pointer-events: auto;
     /* A swipe up takes it away, and the page has nothing to scroll here. */
     touch-action: none;
     animation-name: toast-drop;
-}
-
-body:has([data-mobile-shell]) [data-toast-body] {
-    gap: var(--spacing-sm);
-    padding: 0;
-}
-
-/* Words with no mark before them keep off the edge themselves. */
-body:has([data-mobile-shell]) [data-toast-body]:not(:has([data-toast-icon], [data-toast-spinner])) {
-    padding-left: var(--spacing-sm);
-}
-
-/* One line is as high as the mark, and more of them keep as far from the edges. */
-body:has([data-mobile-shell]) [data-toast-content] {
-    padding-block: calc((var(--toast-mark) - var(--leading-sm)) / 2);
-}
-
-body:has([data-mobile-shell]) [data-toast-body] :is([slot='title'], [slot='description']) {
-    @ruleset typography-text-sm;
-    font-weight: 500;
-}
-
-/* A line has no room in a plate this low: an icon in its color says what the toast is about. */
-body:has([data-mobile-shell]) [data-toast-line] {
-    display: none;
-}
-
-body:has([data-mobile-shell]) :is([data-toast-icon], [data-toast-spinner]) {
-    display: flex;
-    align-items: center;
-    align-self: flex-start;
-    justify-content: center;
-    width: var(--toast-mark);
-    height: var(--toast-mark);
-    border-radius: calc(var(--radius-sm) * var(--squircle-radius-factor));
-    corner-shape: superellipse(var(--squircle-value));
-    background-color: color-mix(in srgb, currentColor 14%, transparent);
-}
-
-body:has([data-mobile-shell]) [data-toast-icon] svg {
-    width: var(--spacing-14);
-    height: var(--spacing-14);
-}
-
-body:has([data-mobile-shell]) [data-toast-spinner] > * {
-    --spinner-size: var(--spacing-12);
-}
-
-body:has([data-mobile-shell]) [data-toast] button[data-size] {
-    --clowdy-button-size: var(--toast-mark);
-}
-
-body:has([data-mobile-shell]) [data-toast] button[slot='close'] {
-    align-self: start;
 }
 
 /* It is over by itself, and a swipe takes it away before that: the words have the room of the button. */

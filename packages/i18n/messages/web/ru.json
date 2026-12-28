@@ -349,7 +349,6 @@
             }
         }
     ],
-    "web_organization_label": "Выбранная организация: {name}",
     "web_policy_readonly": "{scope}. Только администраторы Organization могут их изменять.",
     "web_days": "{count} дней",
     "web_delegation_default": "По умолчанию: {value}",
@@ -361,9 +360,7 @@
     "web_continue_only_if_you_started_this_request_in_clowdy": "Продолжайте, только если вы сами начали вход в Clowdy",
     "web_retry_saving_email_language": "Сохранить язык писем ещё раз",
     "web_organizations": "Организации",
-    "web_organization_settings": "Настройки организации",
     "web_invite_email_hint": "Необязательно. Приглашение также появится в боковой панели Clowdy.",
     "web_confirm_removal": "Подтвердить удаление",
-    "web_no_spaces_in_organization": "В {organization} нет Spaces",
-    "web_create_a_space_here_or_switch": "Создайте Space в этой организации или переключитесь на другую сверху"
+    "web_no_spaces_in_organization": "В {organization} нет Spaces"
 }

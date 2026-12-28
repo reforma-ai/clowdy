@@ -415,7 +415,7 @@ describe('chat notifications', () => {
         vi.restoreAllMocks();
     });
 
-    it('routes island notifications through nativeActivity.notify when an island is active and falls back to toast', async () => {
+    it('shows the source Space of a background completion on the island and falls back to a toast', async () => {
         const notify = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
         Object.defineProperty(window, 'desktop', {
             value: {
@@ -432,7 +432,9 @@ describe('chat notifications', () => {
 
         const state = root();
         Object.assign(state, {
-            projects: [{ id: 'p1', name: 'Flexbe', personal: false }],
+            selectedProject: { project: { id: 'other', name: 'Current Space' }, chats: new Map() },
+            uiProjectIdFor: () => 'flexbe-space',
+            projectById: (id: string) => (id === 'flexbe-space' ? { id, name: 'Flexbe', personal: false } : undefined),
             sharedSpaces: [],
             projectIcons: { src: () => 'data:image/png;base64,AAAA' },
         });

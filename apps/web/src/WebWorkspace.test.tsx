@@ -386,5 +386,5 @@ it('deep-links /o/:shortId/spaces/:spaceId into that Space detail pane and selec
 
     expect(document.body.textContent).toContain('Reforma Core');
     expect(document.body.textContent).toContain('spc_ref');
-    expect(document.body.querySelector('button[aria-label="Organization: Reforma"]')).not.toBeNull();
+    expect(document.body.querySelector('header button[aria-label^="Organization:"]')).toBeNull();
 }, 15_000);

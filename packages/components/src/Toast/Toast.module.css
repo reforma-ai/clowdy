@@ -8,6 +8,15 @@
    ============================================ */
 
     .region {
+        /* The measures of a toast, which a host may change: the tile of its icon, which its buttons are as high as, the icon in the tile, how far they are from the edges, the room
+           beside the tile, and the line of text. */
+        --toast-mark: var(--spacing-28);
+        --toast-icon: var(--spacing-16);
+        --toast-inset: var(--spacing-4);
+        --toast-gap: var(--spacing-8);
+        --toast-text: var(--text-md);
+        --toast-leading: var(--leading-md);
+
         position: fixed;
         /* A host can place the region inside its own window chrome. */
         bottom: var(--clowdy-toast-bottom, var(--spacing-12));
@@ -40,11 +49,11 @@
         max-width: min(400px, var(--clowdy-toast-max-width, calc(100vw - var(--spacing-24))));
         display: grid;
         grid-template-columns: minmax(0, 1fr) auto auto;
-        align-items: center;
-        gap: var(--spacing-sm);
-        border-radius: calc(var(--radius-xl) * var(--squircle-radius-factor));
+        align-items: start;
+        gap: var(--spacing-xs);
+        border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
         corner-shape: superellipse(var(--squircle-value));
-        padding: var(--spacing-sm);
+        padding: var(--toast-inset);
         /* Inverted against the page, same idea as the desktop-app offer. */
         background: var(--color-contrast);
         border: 1px solid color-mix(in srgb, var(--color-contrast-content) 16%, transparent);
@@ -129,35 +138,46 @@
     .body {
         grid-area: 1 / 1;
         display: flex;
-        align-items: center;
-        gap: var(--spacing-md);
+        align-items: flex-start;
+        gap: var(--toast-gap);
         min-width: 0;
-        padding: var(--spacing-xxs);
     }
 
-    .line {
+    /* Words with no tile before them keep off the edge themselves. */
+    .body:not(:has(.mark)) {
+        padding-left: var(--toast-gap);
+    }
+
+    /* The tile at the start: an icon in the color of the type, or a spinner in the color of the text. */
+    .mark {
+        display: flex;
+        align-items: center;
         flex-shrink: 0;
-        width: var(--spacing-xs);
-        align-self: stretch;
-        border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
+        justify-content: center;
+        width: var(--toast-mark);
+        height: var(--toast-mark);
+        border-radius: calc(var(--radius-sm) * var(--squircle-radius-factor));
         corner-shape: superellipse(var(--squircle-value));
-        background: var(--toast-type-color);
+        background-color: color-mix(in srgb, currentColor 14%, transparent);
+        color: var(--toast-type-color, currentColor);
     }
 
-    .toast[data-type='default'] .line {
-        display: none;
+    .mark > svg {
+        width: var(--toast-icon);
+        height: var(--toast-icon);
     }
 
-    /* The line says the same; a host that has no place for the line shows this. */
-    .typeIcon {
-        display: none;
-        flex-shrink: 0;
-        color: var(--toast-type-color);
+    .mark[data-toast-spinner] {
+        color: inherit;
     }
 
-    .spinner {
-        display: inline-flex;
-        flex-shrink: 0;
+    .region .mark[data-toast-spinner] > * {
+        --spinner-size: calc(var(--toast-icon) - var(--spacing-2));
+    }
+
+    .region .toast button[data-size],
+    .region .toast a[data-size] {
+        --clowdy-button-size: var(--toast-mark);
     }
 
     /* A state that is over at once does not flash. */
@@ -180,6 +200,8 @@
         flex-direction: column;
         min-width: 0;
         flex: 1 1 auto;
+        /* One line is as high as the tile, and more of them keep as far from the edges. */
+        padding-block: calc((var(--toast-mark) - var(--toast-leading)) / 2);
         overflow-wrap: anywhere;
     }
 
@@ -211,7 +233,6 @@
 
         .close {
             grid-area: 1 / 2;
-            align-self: start;
         }
 
         .actions {
@@ -221,20 +242,19 @@
         }
     }
 
-    .content [slot='title'] {
+    .content :is([slot='title'], [slot='description']) {
         @ruleset typography-heading-5;
-    }
-
-    .content [slot='description'] {
-        @ruleset typography-text-md;
+        font-size: var(--toast-text);
+        line-height: var(--toast-leading);
     }
 
     .content [slot='title'] + [slot='description'] {
+        font-weight: 400;
         opacity: 0.8;
     }
 
     /* ============================================
-   TYPE VARIANTS (the color of the line and the icon)
+   TYPE VARIANTS (the color of the icon)
    ============================================ */
 
     .toast[data-type='info'] {

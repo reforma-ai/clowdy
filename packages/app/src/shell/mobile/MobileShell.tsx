@@ -14,7 +14,6 @@ import { ScreenLayoutContext } from '../../shared';
 import { ActivityIndicator } from '../../shared/ActivityIndicator';
 import { RailItem } from '../../shared/RailItem';
 import { useRootStore } from '../../stores';
-import { OrganizationSwitcher } from '../OrganizationSwitcher';
 import { Outlet } from '../Outlet';
 import { SearchButton } from '../SearchButton';
 import { ShellOverlays } from '../ShellOverlays';
@@ -106,8 +105,6 @@ export const MobileShell = observer(function MobileShell() {
                     {ready && (
                         <header className={styles.listBar}>
                             <div className={styles.listTools}>
-                                <OrganizationSwitcher />
-                                <span className={styles.space} />
                                 {root.projectScreenReady && root.hasActivePlace && <SearchButton />}
                                 <Button
                                     variant="filling"

@@ -507,7 +507,6 @@ describe('cloudOnly workspace UI', () => {
             );
         });
 
-        expect(container.querySelector('button[aria-label="Organization: Personal"]')).not.toBeNull();
         expect(root.navigationProjects.map(p => p.name)).toEqual(['Personal']);
         expect(container.textContent).toContain("You're invited to Gamma Lab");
 
@@ -515,7 +514,7 @@ describe('cloudOnly workspace UI', () => {
             root.setActiveOrganization('org_empty');
         });
 
-        expect(container.querySelector('button[aria-label="Organization: Reforma"]')).not.toBeNull();
+        expect(container.querySelector('header button[aria-label^="Organization:"]')).toBeNull();
         expect(root.navigationProjects).toEqual([]);
         expect(container.textContent).toContain('No Spaces in Reforma');
         expect(container.textContent).toContain("You're invited to Gamma Lab");
@@ -523,6 +522,10 @@ describe('cloudOnly workspace UI', () => {
             [...container.querySelectorAll('button[data-space-card-row]')].map(tab => tab.getAttribute('aria-label'))
         ).toEqual(['Personal', 'Website']);
         expect(container.querySelector('button[aria-label="Manage spaces"]')).not.toBeNull();
+
+        await press(container.querySelector('button[data-space-card-row][aria-label="Website"]'));
+        await vi.waitFor(() => expect(root.selectedProject?.project.name).toBe('Website'));
+        expect(root.activeOrganizationId).toBe('org_studio');
 
         // Local Desktop projects (Personal + unlinked local) must NOT leak when switching to a team Organization.
         const desktopRoot = new RootStore(new FixtureTransport(), {

@@ -2,7 +2,7 @@
 
 Feature task `CLO-1068`. See [research](research/index.md).
 
-The user chose one continuous row of Spaces in the header with light organization boundaries. Use the same sequence across the vertical rail, selector, pager, sidebar swipe and Space shortcuts, including the compact shell. Keep Personal first, honor saved order within each organization, and keep the existing organization menu and creation actions available.
+The user chose one continuous row of Spaces in the header with light organization boundaries. Use the same sequence across the vertical rail, selector, pager, sidebar swipe and Space shortcuts, including the compact shell. Keep Personal first and honor saved order within each organization. The user later chose to remove the organization menu from the header. Manage organizations in Settings and choose an organization for a new Space in the Add Space form.
 
 ## Shared navigation order
 

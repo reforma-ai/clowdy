@@ -7,12 +7,15 @@ import { createFixtureData, FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PROJECT_ID } from 
 import { FixtureTransport } from '../daemon/fixtureTransport';
 import { overrideTransport } from '../daemon/testing';
 import { TransportError } from '../daemon/transport';
+import { Backends } from '../features/backends/backendsStore';
+import { mockBackends, ok, TEAM_BACKEND } from '../features/backends/testing';
 import { dropDraft, saveDraft } from '../features/chats/composerDrafts';
 import { setFiles } from '../features/chats/composerFiles';
 import { dropReplyQuote, setReplyQuote } from '../features/chats/composerQuotes';
 import { nativeActivitySnapshot, openNativeActivity } from '../features/native-activity/nativeActivity';
 import { notificationPreferences } from '../features/notifications/notificationPreferences';
 import { sideChatsOf } from '../features/sideChats/sideChatsStore';
+import { activitySections } from '../shell/activitySections';
 import { RootStore } from './RootStore';
 
 import type { Chat, ClowdyEvent, Run } from '@clowdy/protocol';
@@ -69,6 +72,59 @@ function rootWith(chats: Chat[], runs: Run[], storage = memoryStorage()): RootSt
 const activityOf = (root: RootStore) => root.activity.spaces.find(space => space.projectId === projectId)!;
 
 describe('Activity across spaces', () => {
+    it('keeps running agents and unread completions visible after opening a Space in another organization', async () => {
+        const active = run('other-org-working', 'running');
+        const finished = run('other-org-done', 'succeeded', { finishedAt: 10 });
+        const data = createFixtureData();
+        data.chats = [
+            chat('chat-other-org-working', active.id),
+            {
+                ...chat('chat-other-org-done', finished.id),
+                completion: { id: 'other-org-completion', at: 10, runId: finished.id },
+            },
+        ];
+        data.runs = [active, finished];
+        const transport = new FixtureTransport({ data });
+        const backends = new Backends();
+        const teamSpace = { id: 'shop', teamId: 'team', name: 'Shop' };
+        const bridge = mockBackends([TEAM_BACKEND], {
+            'GET /v1/organizations': ok([
+                { id: 'own', shortId: 'own001', name: 'Personal', role: 'admin', personal: true },
+                { id: 'team', shortId: 'team01', name: 'Team', role: 'member' },
+            ]),
+            'GET /v1/spaces': ok([teamSpace]),
+        });
+        await backends.start(bridge, transport).loaded;
+        const root = new RootStore(transport, { storage: memoryStorage(), backends });
+        try {
+            await root.load();
+            await backends.refreshWorker();
+            await root.refreshSharedSpaces(true);
+            const selected = root.shownProjects.find(project => project.name === teamSpace.name)!.id;
+            root.selectProject(selected, { instant: true });
+            const snapshot = nativeActivitySnapshot(root, true, 'dynamic-island');
+            expect({
+                selected: root.selectedProjectId,
+                organization: root.activeOrganizationId,
+                working: root.activity.spaces.find(space => space.projectId === projectId)?.working,
+                unread: root.activity.spaces.find(space => space.projectId === projectId)?.unread,
+                headerProjects: activitySections(root).map(section => section.project.id),
+                nativeProjects: snapshot.groups.map(group => group.projectId),
+                counts: snapshot.counts,
+            }).toEqual({
+                selected,
+                organization: 'team',
+                working: true,
+                unread: true,
+                headerProjects: [projectId],
+                nativeProjects: [projectId],
+                counts: { working: 1, unread: 1, attention: 0, drafts: 0 },
+            });
+        } finally {
+            root.dispose();
+        }
+    });
+
     it('publishes native counts and navigation and removes stale activity on disconnect', async () => {
         const active = run('native', 'running');
         const target = chat('chat-native', active.id);

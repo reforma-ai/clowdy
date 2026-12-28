@@ -101,8 +101,8 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
     ],
     'stores/ActivityStore.ts': [18, 'Whose notifications and read marks a call without a device means.'],
     'stores/RootStore.ts': [
-        96,
-        'Starts, reads and closes the session of this computer, and gives the default device where nothing was chosen.',
+        97,
+        'Starts, reads and closes the session of this computer, keeps it from opening a second time through its account, and gives the default device where nothing was chosen.',
     ],
     'stores/UiStore.ts': [
         9,
