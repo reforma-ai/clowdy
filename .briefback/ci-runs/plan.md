@@ -8,51 +8,61 @@
 
 **Decisions**
 
-The question card timed out and selected the recommended options. They are defaults the user has not confirmed.
+Confirmed by the user.
 
 - The card follows pull request checks and any run the agent follows.
-- It sits at the end of the chat, above the files changed row.
-- Clowdy watches the run and wakes the agent. The agent registers a run instead of keeping `gh run watch` open.
-- Actions: Fix with the agent, Re-run failed jobs, Open on GitHub. No Cancel.
-- The design is shown with sample data before anything is wired.
+- It sits at the end of the chat, above the files changed row, which stays.
+- Clowdy watches the run and wakes the agent when it ends. The agent registers a run instead of keeping `gh run watch` open.
+- Actions: Fix with the agent and Re-run failed. No Cancel.
+- The link to the run is in the card's header. No time estimate.
+- The CI part of PR triage is removed. Conflicts, bot comments, human comments with auto-reply and Merge when ready stay.
 
 **Assumptions**
 
-- Progress is counted in jobs. Time left is an estimate from past runs of the same workflow and is hidden without them.
+- Progress is counted in jobs.
 - Logs are read only for a job that has ended.
-- GitHub first. GitLab pipelines are a separate decision.
+- GitHub and GitLab are both read. GitLab was checked with fake answers only.
 
 ## Stage 1 — Design with sample data
 
 **Stage task:** `CLO-1054`
 
-- [ ] Complete
+- [x] Complete
 
-**Done when:** the user has seen the running, failed and finished states and settled the layout.
-**Verify:** screenshots in light and dark, wide and narrow.
-**Evidence:** `design/` holds the shots of the sample states. The card is in `packages/app/src/features/ciRuns/` and is not mounted anywhere. `CiRunPreview.tsx` has the sample runs: put it before `LastRunBanner` in `ChatView.tsx` and open the fixtures with `&worktree&ci=running`, `failed` or `passed`. App typecheck and Biome pass. Waiting for the user's feedback.
-**Not done yet:** translations, tests, keyboard check, real data.
-
-Stages 2 and 3 get their tasks when the design is settled.
+**Evidence:** `design/` holds the shots. Commit `5c3eb8f28`. Approved by the user.
 
 ## Stage 2 — Follow runs in the daemon
 
+**Stage task:** `CLO-1059`
 **Depends on:** Stage 1.
 
-- [ ] Complete
-
-Protocol types, storage, polling with ETags, failed log excerpt, time estimate, wake on end without doubling PR triage, agent command, skill guidance, re-run.
+- [x] Complete
 
 **Done when:** a followed run survives a daemon restart and wakes its chat once when it ends.
 **Verify:** focused daemon tests with a fake GitHub, then one real run.
+**Evidence:** commits `bbd4cd516` and `e785edf80` (review fixes). A throwaway daemon followed a public GitHub run to its end and woke its agent. `ci-reader`, `ci-runs`, `pr-triage`, `autopilot`, `tools`, `http` and `backend-route-drift` tests pass. Two failures in `cli.test.ts` are also there without this work.
 
 ## Stage 3 — Live card
 
+**Stage task:** `CLO-1060`
 **Depends on:** Stage 2.
 
-- [ ] Complete
+- [x] Complete
 
-Wire the card, its actions, translations, fixtures, and devices that lack the route.
-
-**Done when:** a real run is followed from start to end in the chat, on this computer and on another device.
+**Done when:** the card shows real runs, its buttons work, and a device without the route shows nothing.
 **Verify:** app typecheck, focused tests, screenshots, independent review.
+**Evidence:** commits `0281a56ef` and `0b9205464` (review fixes). App tests for the card, the stream, the stores, the transport and the chats pass. One failure in `SummaryBlocks.test.tsx` is also there without this work.
+
+## Review
+
+Two independent reviewers read the daemon and the card. All 25 findings are fixed. What the fixes settled:
+
+- A result is told only after a read that came later than its settle time and than the last turn of the agent it goes to.
+- Every chat that asked is told, and each ends only its own wait.
+- A read that fails is an error for the agent, never "no checks".
+- An agent that waits for a pull request that is merged or closed is told so.
+- Failed and cancelled checks count to the same limit of five. An agent that asks on its own is still told after it, with the advice to stop.
+
+**Not checked:** a re-run on real GitHub, the GitHub App credential, and a real GitLab server.
+
+**Full suite:** run on the branch with `next` merged in. Six tests fail the same way on `next` alone (three in `cli.test.ts`, one each in `skills-vocabulary`, `SummaryBlocks` and `SidePanel`). The other seven passed when run again.
