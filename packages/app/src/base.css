@@ -39,13 +39,12 @@ body:has([data-side-rail-shown]) {
     --clowdy-toast-max-width: max(0px, calc(100vw - var(--clowdy-toast-right) - var(--spacing-12)));
 }
 
-/* On a phone a toast is a pill in the middle of the bottom, as wide as its text, over the message box or the bar of tools, so what the hand is on stays free. */
-body:has([data-mobile-shell]) {
-    --clowdy-toast-bottom: calc(7rem + env(safe-area-inset-bottom));
-}
-
+/* On a phone a toast is a pill in the middle of the top, as wide as its text, under the bar of the view: the bar's buttons and the message box stay free. The newest is the highest. */
 body:has([data-mobile-shell]) [data-toast-region] {
+    top: calc(env(safe-area-inset-top) + var(--spacing-48));
+    bottom: auto;
     left: var(--spacing-12);
+    flex-direction: column;
     align-items: center;
     /* The region is as wide as the screen now: beside a toast the page takes the taps. */
     pointer-events: none;
@@ -56,7 +55,7 @@ body:has([data-mobile-shell]) [data-toast] {
     corner-shape: round;
     padding: var(--spacing-xs) var(--spacing-md);
     pointer-events: auto;
-    animation-name: toast-rise;
+    animation-name: toast-drop;
 }
 
 /* A bar of progress needs a length; words take their own. */
@@ -64,9 +63,9 @@ body:has([data-mobile-shell]) [data-toast]:not(:has([role='progressbar'])) {
     min-width: 0;
 }
 
-@keyframes toast-rise {
+@keyframes toast-drop {
     from {
-        translate: 0 var(--spacing-24);
+        translate: 0 calc(-1 * var(--spacing-24));
         opacity: 0;
     }
 }
