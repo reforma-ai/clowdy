@@ -6,6 +6,7 @@ import {
     MAX_TERMINAL_INPUT_BYTES,
     REMOTE_BROWSER_CONTROL_MAX_MESSAGE_BYTES,
     REMOTE_BROWSER_CONTROL_MAX_REQUEST_BYTES,
+    SSH_RELAY_MAX_FRAME_BYTES,
 } from '@clowdy/protocol';
 import {
     HOSTED_BROWSER_STREAM_MAX_MESSAGE_BYTES,
@@ -89,7 +90,8 @@ export type TunnelSocketMode =
     | 'fs-watch'
     | 'browser-tunnel'
     | 'hosted-browser-stream'
-    | 'remote-browser-control';
+    | 'remote-browser-control'
+    | 'ssh-agent-relay';
 
 /** Backend-side WebSocket <-> tunnel byte stream bridge for workspace sockets. */
 export class TunnelSocketBridge {
@@ -178,6 +180,11 @@ export class TunnelSocketBridge {
                 (typeof raw !== 'string' || Buffer.byteLength(raw) > REMOTE_BROWSER_CONTROL_MAX_MESSAGE_BYTES)
             )
                 throw new Error();
+            if (
+                this.mode === 'ssh-agent-relay' &&
+                (typeof raw !== 'string' || Buffer.byteLength(raw) > SSH_RELAY_MAX_FRAME_BYTES)
+            )
+                throw new Error();
             const frame = tunnelFrame(raw);
             if ((this.#controller.desiredSize ?? 0) < frame.length) throw new Error();
             this.#controller.enqueue(frame);
@@ -204,10 +211,16 @@ export class TunnelSocketBridge {
                     ? HOSTED_BROWSER_STREAM_MAX_PACKET_BYTES
                     : this.mode === 'remote-browser-control'
                       ? REMOTE_BROWSER_CONTROL_MAX_REQUEST_BYTES
-                      : undefined;
+                      : this.mode === 'ssh-agent-relay'
+                        ? SSH_RELAY_MAX_FRAME_BYTES
+                        : undefined;
             for await (const data of tunnelFrames(response.body, limit)) {
                 if (this.#closed) break;
-                if (this.mode === 'remote-browser-control' && typeof data !== 'string') break;
+                if (
+                    (this.mode === 'remote-browser-control' || this.mode === 'ssh-agent-relay') &&
+                    typeof data !== 'string'
+                )
+                    break;
                 while (
                     !this.#closed &&
                     (this.#backpressured || socket.getBufferedAmount() > INTERACTIVE_HIGH_WATER_BYTES)

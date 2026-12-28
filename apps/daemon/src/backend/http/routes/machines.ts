@@ -5,6 +5,8 @@ import {
     MAX_BACKEND_WORKSPACE_JSON_BYTES,
     REMOTE_BROWSER_CONTROL_REST,
     REMOTE_BROWSER_CONTROL_SUBPROTOCOL,
+    SSH_RELAY_REST,
+    SSH_RELAY_SUBPROTOCOL,
     TERMINAL_SUBPROTOCOL,
 } from '@clowdy/protocol';
 import { HOSTED_BROWSER_STREAM_REST, HOSTED_BROWSER_STREAM_SUBPROTOCOL } from '@clowdy/protocol/hostedBrowserStream';
@@ -305,6 +307,10 @@ export async function handleDaemonTunnelRequest(
             if (!offeredProtocols.includes(REMOTE_BROWSER_CONTROL_SUBPROTOCOL)) throw new BackendError('invalid');
             mode = 'remote-browser-control';
             subprotocol = REMOTE_BROWSER_CONTROL_SUBPROTOCOL;
+        } else if (rest === SSH_RELAY_REST) {
+            if (!offeredProtocols.includes(SSH_RELAY_SUBPROTOCOL)) throw new BackendError('invalid');
+            mode = 'ssh-agent-relay';
+            subprotocol = SSH_RELAY_SUBPROTOCOL;
         } else if (HOSTED_BROWSER_STREAM_REST.test(rest)) {
             if (!offeredProtocols.includes(HOSTED_BROWSER_STREAM_SUBPROTOCOL)) throw new BackendError('invalid');
             mode = 'hosted-browser-stream';

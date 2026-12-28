@@ -131,6 +131,8 @@ export interface EngineStartOptions {
     /** Files belonging to the prompt, available for engines that support native attachments. */
     files?: AgentFile[];
     systemPrompt?: string;
+    /** Variables the agent's process has beside its usual ones, such as the socket of the chat's SSH agent. */
+    env?: Record<string, string>;
     /** A session id the engine reported earlier; continue that conversation. */
     resumeSessionId?: string;
     /** Deliver the current system prompt when resuming a session inherited from another chat. */

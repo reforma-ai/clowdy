@@ -18,6 +18,8 @@ if (process.platform === 'win32') {
 try {
     daemon = await startDaemon(loadConfig(process.env, process.platform, PROVIDERS), {
         enableRemoteBrowserControl: true,
+        // A Mac has an agent of its own that shows which program asks; a stand-in before it would hide that.
+        enableSshAgentRelay: process.platform === 'linux',
         onShutdown: () => process.exit(0),
         sleepBlocker: systemSleepBlocker(),
     });

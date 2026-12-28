@@ -55,7 +55,12 @@ const LOCAL_ONLY_ROUTES = new Set<string>([
  * Worker-tunnel-only operations that intentionally do NOT exist on the local loopback daemon HTTP server.
  * Native Desktop browsing uses its own view and hosted browsing attaches through the worker.
  */
-const TUNNEL_ONLY_OPERATIONS = new Set<string>(['browser-tunnel', 'hosted-browser-stream', 'remote-browser-control']);
+const TUNNEL_ONLY_OPERATIONS = new Set<string>([
+    'browser-tunnel',
+    'hosted-browser-stream',
+    'remote-browser-control',
+    'ssh-agent-relay',
+]);
 
 /** Routes whose native response is SSE (`text/event-stream`). */
 const SSE_ROUTE_KEYS = new Set<string>([

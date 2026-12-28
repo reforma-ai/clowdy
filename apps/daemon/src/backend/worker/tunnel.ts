@@ -8,6 +8,7 @@ import {
     isBackendWorkspaceSpaceFolderOperation,
     MAX_INTERACTIVE_BUFFERED_BYTES,
     REMOTE_BROWSER_CONTROL_OPERATION,
+    SSH_RELAY_OPERATION,
     validateBackendWorkspaceJsonBody,
 } from '@clowdy/protocol';
 import { HOSTED_BROWSER_STREAM_REST } from '@clowdy/protocol/hostedBrowserStream';
@@ -25,6 +26,7 @@ import { InteractiveSession } from '../../http/interactive-session';
 import { daemonInteractiveHost } from '../../http/interactive-socket';
 import { failure } from '../../http/responses';
 import { handleTerminalClientMessage, SocketClient } from '../../http/terminals';
+import { openSshRelay, type SshDesktopBinder } from '../../ssh/channel';
 import { tunnelFrame, tunnelFrames } from '../workspace/socket';
 import { type BrowserTunnelPolicyOptions, openBrowserTunnel } from './browserTunnel';
 import { openHostedBrowserStream } from './hostedBrowserStream';
@@ -641,7 +643,8 @@ export function createWorkerTunnelHandler(
     httpDispatch: InProcessDispatch,
     heartbeatMs?: number,
     browserTunnelOptions?: BrowserTunnelPolicyOptions,
-    remoteBrowserControl?: RemoteBrowserControlBinder
+    remoteBrowserControl?: RemoteBrowserControlBinder,
+    sshAgentRelay?: SshDesktopBinder
 ) {
     return async (
         route: BackendWorkspaceRoute,
@@ -729,6 +732,13 @@ export function createWorkerTunnelHandler(
                 );
             }
             return openRemoteBrowserControl(workerStore, actorContext, body, init.signal, remoteBrowserControl);
+        }
+
+        if (route.operation === SSH_RELAY_OPERATION) {
+            if (!(body instanceof ReadableStream)) {
+                return failure('invalid', 'SSH key relay stream input required');
+            }
+            return openSshRelay(actorContext, body, init.signal, sshAgentRelay);
         }
 
         if (route.operation === 'hosted-browser-stream') {

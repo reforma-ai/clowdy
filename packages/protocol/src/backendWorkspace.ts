@@ -39,6 +39,7 @@ import {
 } from './remoteBrowserControl';
 import { serverInputSubmissionSchema } from './servers';
 import { SSH_KEY_TYPES } from './sshKey';
+import { SSH_RELAY_OPERATION, SSH_RELAY_PATH } from './sshRelay';
 import { isTerminalSize } from './terminals';
 
 export type BackendWorkspaceTransport = 'http' | 'sse' | 'websocket';
@@ -1069,6 +1070,15 @@ const OPERATION_SPECS = [
         method: 'GET',
         transport: 'websocket',
         path: REMOTE_BROWSER_CONTROL_PATH,
+        ownerOnly: true,
+        desktopOnly: true,
+        body: 'bytes',
+    }),
+    defineOp({
+        operation: SSH_RELAY_OPERATION,
+        method: 'GET',
+        transport: 'websocket',
+        path: SSH_RELAY_PATH,
         ownerOnly: true,
         desktopOnly: true,
         body: 'bytes',

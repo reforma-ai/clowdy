@@ -121,6 +121,8 @@ export interface DriverDeps {
     agents: AgentRegistry;
     /** Where the files an answer to a question carries are: the turn a durable answer starts reads them. */
     attachments: AttachmentsService;
+    /** What the agent of a run gets in its environment on top: the socket of its chat's SSH agent. */
+    environment?: (run: Run) => Record<string, string>;
     mcp?: Pick<McpService, 'serversForProject'>;
     /** The tools a run gets: a chat orchestrator's. */
     tools(run: Run, mode: ChatMode): ToolDefinition[];
@@ -1156,6 +1158,7 @@ export class RunDriver {
                 systemPrompt: `${surroundings.systemPrompt ?? ''}\n\nThis chat was moved to a different working directory. The earlier conversation is historical context. Check the files and branch in the current working directory before continuing the work.`,
             }),
             prompt,
+            env: this.deps.environment?.(run),
             files: this.promptFiles(runId, promptAttachments),
             promptSuggestions:
                 run.role === 'orchestrator' && run.chatId !== undefined && !this.isCompactCommand(run.engine, prompt),
