@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { isTerminalRunStatus, PROTOCOL_VERSION } from '@clowdy/protocol';
 
 import pkg from '../package.json';
-import { getChatOwner } from './actor';
+import { actingFor, getChatOwner, isOwnersWork } from './actor';
 import { AttachmentsService } from './attachments/service';
 import { closeWorkerStore, workerStoreFor } from './backend/client';
 import { WorkerChatActivity } from './backend/worker/chatActivity';
@@ -294,7 +294,11 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 : undefined;
         // One environment for every write, so the signing agent found for a commit is the one a push uses.
         const gitEnvironment: WriteEnvironment =
-            options.gitEnvironment ?? new WriteEnvironment({ shared: () => sshAgents?.socketFor({ kind: 'git' }) });
+            options.gitEnvironment ??
+            new WriteEnvironment({
+                // A member's commit or push does not get to ask the owner's desktop either.
+                shared: () => (isOwnersWork() ? sshAgents?.socketFor({ kind: 'git' }) : undefined),
+            });
         const driver = new RunDriver({
             // A member's chat on a shared machine does not get to ask the owner's desktop.
             environment: run =>
@@ -795,7 +799,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                     routedControllers?.bind,
                     sshAgents?.bind
                 ),
-                spaceEnsure: (membership, payload) => spaceEnsurer.ensure(membership, payload),
+                spaceEnsure: (membership, payload) =>
+                    actingFor(payload.owner === true, () => spaceEnsurer.ensure(membership, payload)),
                 githubResolve: workerGitResolver(
                     services,
                     workerStore,

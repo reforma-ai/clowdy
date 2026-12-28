@@ -1,7 +1,7 @@
 import { deniedToolNames, resolveAutopilotPolicy } from '@clowdy/protocol';
 import { z } from 'zod';
 
-import { getChatOwner, getRunOwner } from '../actor';
+import { actingFor, getChatOwner, getRunOwner } from '../actor';
 import { BackendTaskClient, backendLinkOf, registerWorkerIdRemapHandler, workerStoreFor } from '../backend/client';
 import { getDelegationSnapshot, readBrowserEnabled } from '../db/appSettings';
 import { getChat } from '../db/chats';
@@ -54,9 +54,13 @@ export function toolsFor(
     // A delegated chat's role may deny Clowdy tools (`DelegationSnapshot.deny`). They are left out of the session: the bridge lists and calls only the
     // tools it was given, so neither the `clowdy` command nor the MCP server can reach them. A snapshot that cannot be read fails the turn.
     const denied = deniedToolNames(run.chatId ? getDelegationSnapshot(deps.store.db, run.chatId)?.deny : undefined);
-    return allTools(deps, run, mode, taskChannel, planChannel).filter(
-        tool => !denied.has(tool.name) && !(tool.name === 'task_start' && denied.has('thread_spawn'))
-    );
+    const owner = run.chatId ? getChatOwner(deps.store.db, run.chatId) : getRunOwner(deps.store.db, run.id);
+    return allTools(deps, run, mode, taskChannel, planChannel)
+        .filter(tool => !denied.has(tool.name) && !(tool.name === 'task_start' && denied.has('thread_spawn')))
+        .map(tool => ({
+            ...tool,
+            execute: (...input) => actingFor(owner === undefined, () => tool.execute(...input)),
+        }));
 }
 
 /**

@@ -272,8 +272,10 @@ class AgentClient {
     }
 
     async #open(desktop: Desktop): Promise<void> {
-        const { origin, socket, options } = this.#deps;
+        const { origin, socket, options, signal } = this.#deps;
         const asked = await (options.commandOf ?? sshCommandOf)(socket).catch(() => undefined);
+        // Gone while its command was looked for: nothing would close it on the desktop again.
+        if (signal.aborted) return;
         const title = origin.kind === 'chat' && origin.id ? options.chatTitle?.(origin.id) : origin.title;
         desktop.channel.send({
             type: 'open',

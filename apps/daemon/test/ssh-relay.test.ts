@@ -14,12 +14,16 @@ import {
     sshRelayDeviceMessageSchema,
 } from '@clowdy/protocol';
 
+import { type ActorContext, actingFor, isOwnersWork, memberActor } from '../src/actor';
 import { getProject } from '../src/db/projects';
+import { createChat } from '../src/domain/chats';
 import { WriteEnvironment } from '../src/git/writeEnv';
+import { startServer } from '../src/http/server';
+import { toolsFor } from '../src/runs/tools';
 import { SshAgents } from '../src/ssh/agents';
 import { describeSshCommand, sshCommandOf } from '../src/ssh/command';
 import { cleanup, closeFixtures, fixture } from './backend-workspace-fixture';
-import { cleanTempDirs, tempDir, waitFor } from './helpers';
+import { cleanTempDirs, tempDir, toolDeps, waitFor } from './helpers';
 
 afterAll(cleanTempDirs);
 afterEach(closeFixtures);
@@ -153,6 +157,92 @@ describe('SSH keys of a desktop on a device', () => {
     }, 20_000);
 });
 
+describe("the daemon's git writes", () => {
+    test('reach the desktop for the owner and not for a member', async () => {
+        const shell = process.env.SHELL;
+        // No agent of the person who runs the tests.
+        process.env.SHELL = '/usr/bin/false';
+        cleanup.push(() => void (process.env.SHELL = shell));
+        const f = await fixture({ enableSshAgentRelay: true, enableHostedBrowserTargets: false });
+        const { services } = f.h.daemon;
+        const server = startServer({ services, version: '0.0.0-test', startedAt: Date.now(), shutdown() {} });
+        cleanup.push(() => void server.stop(true));
+        const project = getProject(services.store.db, f.h.openRepo().id)!;
+        const { id: folderId, path } = project.folders[0]!;
+        const seen = join(tempDir(), 'socket');
+        const hook = join(path, '.git/hooks/pre-commit');
+        mkdirSync(join(path, '.git/hooks'), { recursive: true });
+        writeFileSync(hook, `#!/bin/sh\nprintf '%s' "$SSH_AUTH_SOCK" > '${seen}'\n`, { mode: 0o755 });
+
+        const socketOf = async (actor?: ActorContext) => {
+            const file = `${crypto.randomUUID()}.txt`;
+            writeFileSync(join(path, file), 'text');
+            const response = await server.dispatch(
+                new Request(`http://device/v1/projects/${project.id}/git/commit`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json' },
+                    body: JSON.stringify({ folderId, paths: [file], message: 'test' }),
+                }),
+                actor
+            );
+            expect({ status: response.status, body: await response.text() }).toMatchObject({ status: 200 });
+            return Bun.file(seen).text();
+        };
+        const ours = services.config.dataDir;
+        expect(await socketOf()).toStartWith(join(ours, 'ssh'));
+        expect(await socketOf(memberActor('backend', 'member', new Set([project.id])))).not.toContain(ours);
+    }, 20_000);
+
+    test("of a chat's tools are for whose chat it is", async () => {
+        const f = await fixture({ enableHostedBrowserTargets: false });
+        const { services } = f.h.daemon;
+        const { store } = services;
+        const project = getProject(store.db, f.h.openRepo().id)!;
+        const { path } = project.folders[0]!;
+        expect((await run(['git', 'remote', 'add', 'origin', 'https://git.invalid/a/b.git'], {}, path)).code).toBe(0);
+        const seen: boolean[] = [];
+        const gitRemote = {
+            push: async () => {
+                await Bun.sleep(1);
+                seen.push(isOwnersWork());
+                throw new Error('Not pushed');
+            },
+        };
+        for (const owner of [undefined, { backendId: 'backend', userId: 'member' }]) {
+            const chat = createChat(store, { projectId: project.id, title: 'Chat', ...(owner && { owner }) });
+            const work = services.runs.createRun({ project, role: 'orchestrator', chatId: chat.id, summary: 'Work' });
+            const tool = toolsFor({ ...toolDeps(services), gitRemote }, work, 'default').find(
+                ({ name }) => name === 'git_post_commit'
+            )!;
+            // The agent's call comes over the daemon's own door, which is the owner's.
+            await actingFor(true, () => tool.execute({ cwd: path }, new AbortController().signal));
+        }
+        expect(seen).toEqual([true, false]);
+    }, 20_000);
+});
+
+test("a Space the owner opens on the device is cloned as the owner's work", async () => {
+    const seen: boolean[] = [];
+    class Recorded extends WriteEnvironment {
+        override async of(): Promise<Record<string, string>> {
+            seen.push(isOwnersWork());
+            throw new Error('Not cloned');
+        }
+    }
+    const f = await fixture({ enableHostedBrowserTargets: false, gitEnvironment: new Recorded() });
+    await f.store.db.write(tx =>
+        tx.execute('INSERT INTO space_folders VALUES ($1,$2,$3,$4,$5)', [
+            'fld_private',
+            f.space.id,
+            'private',
+            'git@git.invalid:a/b.git',
+            Date.now(),
+        ])
+    );
+    await f.call(f.client.token, `/v1/machines/${f.machine.id}/spaces/${f.space.id}/ensure`, 'POST');
+    expect(new Set(seen)).toEqual(new Set([true]));
+}, 20_000);
+
 describe('stand-in agents', () => {
     function agents(local?: string) {
         const made = new SshAgents({
@@ -206,6 +296,31 @@ describe('stand-in agents', () => {
         const socket = agents().socketFor({ kind: 'git' })!;
         expect(decodeSshAgentKeys(await ask(socket, Uint8Array.of(SSH_AGENT.requestIdentities)))).toEqual([]);
         expect((await ask(socket, Uint8Array.of(17, 0)))[0]).toBe(SSH_AGENT.failure);
+    });
+
+    test('do not open a client on the desktop that is gone by then', async () => {
+        const sent: string[] = [];
+        let found = () => {};
+        const made = new SshAgents({
+            directory: join('/tmp', `clowdy-ssh-${crypto.randomUUID().slice(0, 8)}`),
+            commandOf: () => new Promise(resolve => (found = () => resolve(undefined))),
+        });
+        cleanup.push(() => made.stop());
+        made.bind({
+            signal: new AbortController().signal,
+            close: () => undefined,
+            send: message => void sent.push(message.type),
+        });
+        const client = createConnection(made.socketFor({ kind: 'git' })!, () =>
+            client.write(sshAgentFrame(Uint8Array.of(SSH_AGENT.requestIdentities)))
+        );
+        const looked = found;
+        await waitFor(() => found !== looked, 'the search for its command');
+        client.destroy();
+        await waitFor(() => sent.length > 0, 'the end of the client');
+        found();
+        await Bun.sleep(20);
+        expect(sent).toEqual(['close']);
     });
 
     test('keep the path of a chat and give each its own', () => {
