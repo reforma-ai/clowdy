@@ -2857,6 +2857,7 @@
     "desktop_settings_task_retention_confirm_empty": "Ninguna tarea archivada ha alcanzado este plazo. Las tareas y sus archivos adjuntos se eliminarán definitivamente al alcanzarlo.",
     "desktop_settings_task_retention_confirm_action": "Activar la eliminación automática",
     "desktop_settings_task_storage_title": "Almacenamiento de archivos adjuntos de la organización",
+    "desktop_settings_text_storage_title": "Almacenamiento de tareas de la organización",
     "desktop_settings_task_storage_gib": "{amount} GiB",
     "desktop_settings_task_storage_usage": "{used} de {limit} en uso en todos los espacios",
     "desktop_settings_archive_retention_days": "Después de {days} días",

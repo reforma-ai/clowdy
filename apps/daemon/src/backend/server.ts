@@ -12,6 +12,7 @@ import { BackendClientTrust } from './clientTrust';
 import { digest } from './crypto';
 import { BackendError } from './errors';
 import { BackendGitHub } from './github';
+import { BackendAccountLimits } from './http/accountLimits';
 import { createBackendDispatcher } from './http/dispatch';
 import {
     bodyLimitForRoute,
@@ -53,6 +54,7 @@ import { BackendDaemonTunnel } from './workspace/tunnel';
 
 import type { Server } from 'bun';
 import type { TeamGitHubIssuer } from './github';
+import type { BackendRequestLimits } from './http/accountLimits';
 import type { BackendMailer } from './mail';
 import type { BackendPublicAuthConfig } from './publicAuthConfig';
 import type { BackendSocialOptions } from './social';
@@ -72,6 +74,8 @@ export interface BackendServeOptions {
     allowedHosts?: string[];
     /** Trust `X-Forwarded-Proto` and `X-Forwarded-For` from loopback reverse proxies; requires a loopback `hostname`. */
     trustProxy?: boolean;
+    /** How often one account may call the API; no limit without it. */
+    requestLimits?: BackendRequestLimits;
     /** The web pages to serve (`web.ts`); none without it. */
     web?: BackendWeb;
     /** Public accounts (`publicAuthConfig.ts`); registration, email flows and social sign-in stay off without it. */
@@ -89,6 +93,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         tls,
         allowedHosts = [],
         trustProxy = false,
+        requestLimits,
         githubIssuer,
         web,
         publicAuth,
@@ -117,7 +122,8 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     const settings = new BackendSettingsService(store);
     const memory = new BackendMemory(store, machines);
     const tunnel = new BackendDaemonTunnel(store, machines);
-    const hub = new WorkerHub(store, machines, tasks);
+    const accountLimits = new BackendAccountLimits(requestLimits);
+    const hub = new WorkerHub(store, machines, tasks, accountLimits);
 
     const ensureLocks = new Map<string, Promise<unknown>>();
     const withEnsureLock = async <T>(key: string, work: () => Promise<T>): Promise<T> => {
@@ -135,6 +141,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         store,
         auth,
         limiter: browserAuth.limiter,
+        accountLimits,
         publicAccounts,
         publicAuth,
         github,
@@ -298,6 +305,10 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     const actor = await store.db.read(tx => store.authenticate(tx, token));
                     if (suppliedOrigin !== null && actor.kind !== 'client') throw new BackendError('forbidden');
 
+                    const daemonTunnelMatch = /^\/v1\/machines\/([^/]+)\/daemon\/v1\/(.+)$/.exec(url.pathname);
+                    if (!isWsUpgrade && !daemonTunnelMatch)
+                        await accountLimits.request(store.db, actor, request.method, url.pathname);
+
                     if (url.pathname === '/v1/worker/github/delete-origin' && request.method === 'POST') {
                         return await handleWorkerGitHubDeleteOrigin(services, request, token, actor, activeMachines);
                     }
@@ -324,7 +335,6 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                             decodeSegment(spaceEnsureMatch[2]!)
                         );
                     }
-                    const daemonTunnelMatch = /^\/v1\/machines\/([^/]+)\/daemon\/v1\/(.+)$/.exec(url.pathname);
                     if (daemonTunnelMatch) {
                         return await handleDaemonTunnelRequest(
                             services,

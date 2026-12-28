@@ -24,7 +24,7 @@ const GiB = 1024 ** 3;
 
 function formatStorage(bytes: number): string {
     const locale = getLocale();
-    if (bytes < GiB) return formatFileSize(bytes);
+    if (bytes < GiB) return formatFileSize(bytes).replace('.0 ', ' ');
     const amount = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(bytes / GiB);
     return m.desktop_settings_task_storage_gib({ amount });
 }
@@ -176,6 +176,15 @@ export function TaskStorageSettings({ connectionId, spaceId }: { connectionId: s
                         description={m.desktop_settings_task_storage_usage({
                             used: formatStorage(usage.usedBytes),
                             limit: formatStorage(usage.limitBytes),
+                        })}
+                    />
+                )}
+                {usage?.text && (
+                    <SettingsLayout.Row
+                        title={m.desktop_settings_text_storage_title()}
+                        description={m.desktop_settings_task_storage_usage({
+                            used: formatStorage(usage.text.usedBytes),
+                            limit: formatStorage(usage.text.limitBytes),
                         })}
                     />
                 )}

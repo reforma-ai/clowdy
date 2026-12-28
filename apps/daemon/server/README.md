@@ -348,6 +348,20 @@ Clowdy Cloud and backends with public registration default to a 1 GiB allowance 
 
 Hosted backends can set `CLOWDY_BACKEND_ATTACHMENT_QUOTA_BYTES` and `CLOWDY_BACKEND_ATTACHMENT_RESERVE_BYTES` in `backend.env`. Both take nonnegative integer byte counts. Set a value to `0` to disable that limit. Private hosted backends default to both limits disabled.
 
+## Text storage and request limits
+
+Clowdy Cloud and backends with public registration also bound what one Organization stores as text and how often one account calls the API. Other backends have these limits off. Set them in `backend.env` as nonnegative integers, where `0` turns a limit off:
+
+| Setting | Default in the cloud | What it bounds |
+| --- | --- | --- |
+| `CLOWDY_BACKEND_TEXT_QUOTA_BYTES` | 268435456 (256 MiB) | Tasks, comments, history, labels, Space notes and icons of one Organization, with the answers kept for repeated requests |
+| `CLOWDY_BACKEND_READS_PER_MINUTE` | 1200 | API reads of one account |
+| `CLOWDY_BACKEND_WRITES_PER_MINUTE` | 300 | API changes of one account; an import counts as 30, a change of a Space itself as 10 |
+
+An Organization over its text quota keeps everything it has. New tasks, comments, notes and Spaces are refused, edits go on up to 10% over the quota, tasks can still be archived past that, and reading, deleting and the retention settings always work. The size is measured from time to time and estimated in between. An answer stored for a repeated request is dropped after seven days, or after an hour when the Organization is full.
+
+All windows and machines of an account share its request limits. The live connection of each machine has the same allowance of its own: past it the machine stays connected, and its reports on chats are written more slowly. Over a request limit the backend answers `429` with `Retry-After`, and the app and the agent tools send the change again later. Requests forwarded to a machine are not counted here: the tunnel has limits of its own.
+
 ## Where things are
 
 | Path | What |

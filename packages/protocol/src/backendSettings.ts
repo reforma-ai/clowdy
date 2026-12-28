@@ -64,4 +64,6 @@ export interface BackendTaskRetentionPreview {
 export interface BackendTaskAttachmentUsage {
     usedBytes: number;
     limitBytes: number | null;
+    /** Tasks, comments, notes and other text of the Organization; absent when the backend does not limit it. */
+    text?: { usedBytes: number; limitBytes: number };
 }
