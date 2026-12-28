@@ -228,6 +228,7 @@ export function ServerUpdateMenuSection({ targetKey, request }: { targetKey: str
         setPending(true);
         const progress = toast.progress({
             title: m.desktop_connections_updating_server(),
+            icon: Refresh,
             total: 1,
             initialValue: null,
         });

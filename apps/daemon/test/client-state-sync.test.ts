@@ -438,7 +438,7 @@ describe('client state sync (Stage 1)', () => {
         expect(events.filter(e => e.data.type === 'newChatDraft.deleted')).toHaveLength(1);
     });
 
-    test('merges worktree path aliases and keeps renames and clears through a restart and stale import', async () => {
+    test('merges worktree path aliases and keeps renames and clears through a restart', async () => {
         const h = await startHarness();
         cleanup.push(() => h.stop());
 
@@ -495,54 +495,28 @@ describe('client state sync (Stage 1)', () => {
         cleanup.push(() => restarted.stop());
         expect(projectSnapshot(restarted.store, project.id).worktreeNames).toEqual(renamedDocument);
 
-        const imported = { keys: ['/worktrees/four'], name: 'From storage' };
-        const migration = {
-            import: true,
-            names: [
-                { keys: ['/worktrees/one', '/worktrees/two'], name: 'Stale shared alias' },
-                { keys: ['/worktrees/one'], name: 'Stale name' },
-                { keys: ['/worktrees/two', '/alias/two'], name: 'Cleared on device' },
-                imported,
-            ],
-        };
-        const result = await save(restarted, migration);
-        expect(result).toEqual({
+        const learnAlias = (alias: string) => save(restarted, { names: [{ keys: ['/worktrees/two', alias] }] });
+        const result = await learnAlias('/alias/two');
+        expect(result).toMatchObject({
             status: 200,
             data: {
                 names: expect.arrayContaining([
-                    { ...cleared, keys: ['/worktrees/two', '/alias/two'], editedRevision: 1 },
-                    { keys: ['/alias/one', '/worktrees/one'], name: 'Renamed on device', editedRevision: 4 },
-                    { ...other, editedRevision: expect.any(Number) },
-                    imported,
+                    { keys: ['/worktrees/two', '/alias/two'], name: '', editedRevision: 1 },
                 ]),
                 revision: 5,
             },
         });
-        expect(await save(restarted, migration)).toEqual(result);
-        expect(projectSnapshot(restarted.store, project.id).worktreeNames).toEqual(
-            result.data as WorktreeNamesDocument
-        );
+        expect(await learnAlias('/alias/two')).toEqual(result);
 
-        const lateAlias = '/late/two';
         const newAlias = '/new/two';
-        const learnAlias = (alias: string) => save(restarted, { names: [{ keys: ['/worktrees/two', alias] }] });
-        await save(restarted, { import: true, names: [{ keys: [lateAlias], name: 'Stale legacy name' }] });
-        expect(await learnAlias(lateAlias)).toMatchObject({
-            data: {
-                names: expect.arrayContaining([
-                    { keys: ['/worktrees/two', lateAlias, '/alias/two'], name: '', editedRevision: 1 },
-                ]),
-            },
-        });
-
         await save(restarted, { names: [{ keys: [newAlias], name: 'Latest rename' }] });
         expect(await learnAlias(newAlias)).toMatchObject({
             data: {
                 names: expect.arrayContaining([
                     {
-                        keys: ['/worktrees/two', newAlias, lateAlias, '/alias/two'],
+                        keys: ['/worktrees/two', newAlias, '/alias/two'],
                         name: 'Latest rename',
-                        editedRevision: 8,
+                        editedRevision: 6,
                     },
                 ]),
             },

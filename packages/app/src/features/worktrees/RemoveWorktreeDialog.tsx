@@ -5,7 +5,7 @@ import { Show } from '@clowdy/components/Show';
 import { Switch } from '@clowdy/components/Switch';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { AttentionCircle } from '@clowdy/icons/14';
+import { AttentionCircle, Trash } from '@clowdy/icons/14';
 import { errorMessage } from '@clowdy/lib';
 import { type Chat, isTerminalRunStatus } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
@@ -310,6 +310,7 @@ const ReadRemoval = observer(function ReadRemoval({
                         : worktreeLabel(worktree);
                 const progress = toast.progress({
                     title: m.desktop_worktree_removing_label({ name: label }),
+                    icon: Trash,
                     total: 1,
                     initialValue: null,
                     format: () => m.desktop_worktree_removing_label({ name: label }),

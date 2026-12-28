@@ -950,10 +950,10 @@ describe('client state sync routes and bodies', () => {
     test('validates a worktree name update before it reaches the worker', () => {
         const route = 'project-worktree-names-put';
         const payload = {
-            import: true,
             names: [{ keys: ['/worktrees/one', '/alias/one'], name: '' }, { keys: ['/worktrees/two'] }],
         };
         expect(JSON.parse(parseBackendWorkspaceBody(route, JSON.stringify(payload))!)).toEqual(payload);
+        expect(parseBackendWorkspaceBody(route, JSON.stringify({ ...payload, import: true }))).toBeNull();
         expect(parseBackendWorkspaceBody(route, '{"names":[{"keys":[],"name":"Name"}]}')).toBeNull();
         expect(
             parseBackendWorkspaceBody(route, '{"names":[{"keys":["/other"],"name":"Name","projectId":"prj_2"}]}')

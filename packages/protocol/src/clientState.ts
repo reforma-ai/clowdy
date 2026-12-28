@@ -241,7 +241,6 @@ export const worktreeNamesUpdateSchema = z.strictObject({
             })
         )
         .max(5000),
-    import: z.boolean().optional(),
 });
 
 /** Prefer the latest explicit edit when a worktree's paths have separate entries. */
@@ -253,7 +252,7 @@ export function preferredWorktreeName(names: Iterable<WorktreeName>): WorktreeNa
     return selected;
 }
 
-/** Merge entries that share a path. Imports and alias discovery preserve names already on the device. */
+/** Merge worktree paths, keeping the latest explicit edit when aliases are discovered. */
 export function applyWorktreeNames(
     names: readonly WorktreeName[],
     update: WorktreeNamesUpdate,
@@ -269,16 +268,8 @@ export function applyWorktreeNames(
         );
         const saved = preferredWorktreeName(matches);
         const replacement = change.name?.trim();
-        const preserveName = update.import || replacement === undefined;
-        const name = (preserveName ? saved?.name : undefined) ?? replacement;
-        if (name === undefined || (update.import && !saved && name === '')) continue;
-        // A legacy import cannot join conflicting entries. Live path aliases can use their latest explicit edit.
-        if (
-            preserveName &&
-            (update.import || saved?.editedRevision === undefined) &&
-            [...matches].some(entry => entry.name !== name)
-        )
-            continue;
+        const name = replacement ?? saved?.name;
+        if (name === undefined) continue;
         if (matches.size === 1 && saved?.name === name && change.keys.every(key => byKey.get(key) === saved)) continue;
 
         const keys = new Set(change.keys);
@@ -286,7 +277,7 @@ export function applyWorktreeNames(
             entries.delete(match);
             for (const key of match.keys) keys.add(key);
         }
-        const editedRevision = preserveName ? saved?.editedRevision : revision;
+        const editedRevision = replacement === undefined ? saved?.editedRevision : revision;
         const entry = { keys: [...keys], name, ...(editedRevision !== undefined && { editedRevision }) };
         entries.add(entry);
         for (const key of keys) byKey.set(key, entry);

@@ -1,5 +1,6 @@
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
+import { GitFolder } from '@clowdy/icons/14';
 
 import { type Transport, TransportError } from '../daemon/transport';
 import { showGitFailure } from '../features/changes/GitFailureDialog';
@@ -102,6 +103,7 @@ export class CloneJob {
             ? undefined
             : toast.progress({
                   title: m.desktop_settings_clone_pending(),
+                  icon: GitFolder,
                   total: 100,
                   initialValue: null,
                   format: () => {

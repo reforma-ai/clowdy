@@ -3,6 +3,7 @@ import { openConfirmModal } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
+import { Broom } from '@clowdy/icons/14';
 import { errorMessage } from '@clowdy/lib';
 import { useCallback, useEffect, useState } from 'react';
 
@@ -92,6 +93,7 @@ export function DatabaseMaintenanceRow() {
 
         const progress = toast.progress({
             title: m.desktop_settings_database_compacting(),
+            icon: Broom,
             total: 1,
             initialValue: null,
             format: () => m.desktop_settings_database_unavailable(),
