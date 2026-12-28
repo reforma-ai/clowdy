@@ -65,6 +65,8 @@ body:has([data-mobile-shell]) [data-toast] {
     padding: var(--toast-inset);
     border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
     pointer-events: auto;
+    /* A swipe up takes it away, and the page has nothing to scroll here. */
+    touch-action: none;
     animation-name: toast-drop;
 }
 

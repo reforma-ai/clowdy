@@ -100,9 +100,14 @@ const queue = new AriaToastQueue<ToastOptions>();
 
 type ToastInput = ToastProps<ToastOptions> & { wheelInversion?: (event: WheelEvent) => boolean | undefined };
 
+/** How far up a finger takes a toast before letting go of it closes it, in pixels. A toast is low, so this is most of it. */
+const SWIPE_UP = 20;
+/** How long a toast that was swiped up takes to leave, in milliseconds. */
+const LEAVE_MS = 160;
+
 export function Toast({ wheelInversion, ...props }: ToastInput) {
     const ref = useRef<HTMLDivElement>(null);
-    const touch = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
+    const touch = useRef<{ id: number; x: number; y: number; canGoUp: boolean; moved?: 'right' | 'up' } | null>(null);
     const suppressClick = useRef(false);
 
     useEffect(() => {
@@ -149,31 +154,42 @@ export function Toast({ wheelInversion, ...props }: ToastInput) {
             // React Aria makes a toast a non-modal `alertdialog`; this mark lets the page tell it from a dialog that has taken it over.
             data-toast=""
             className={cn(styles.toast, props.className)}
-            onPointerDown={event => {
+            // A button in the toast keeps the event to itself, and a swipe may start on it.
+            onPointerDownCapture={event => {
                 suppressClick.current = false;
                 if (props.toast.content.cancel || event.pointerType !== 'touch') return;
-                touch.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
+                // A toast leaves over the edge it stands at: to the right always, and up from the top of the screen.
+                const canGoUp = event.currentTarget.getBoundingClientRect().top < window.innerHeight / 2;
+                touch.current = { id: event.pointerId, x: event.clientX, y: event.clientY, canGoUp };
+                event.currentTarget.style.transition = '';
             }}
             onPointerMove={event => {
                 const start = touch.current;
                 if (!start || start.id !== event.pointerId) return;
                 const dx = event.clientX - start.x;
                 const dy = event.clientY - start.y;
-                if (!start.moved && dx > 8 && dx > Math.abs(dy) * 1.3) {
-                    start.moved = true;
-                    event.currentTarget.setPointerCapture(event.pointerId);
+                if (!start.moved) {
+                    if (dx > 8 && dx > Math.abs(dy) * 1.3) start.moved = 'right';
+                    else if (start.canGoUp && dy < -8 && -dy > Math.abs(dx) * 1.3) start.moved = 'up';
+                    if (start.moved) event.currentTarget.setPointerCapture(event.pointerId);
                 }
-                if (start.moved) event.currentTarget.style.transform = `translateX(${Math.max(0, dx)}px)`;
+                if (start.moved === 'right') event.currentTarget.style.transform = `translateX(${Math.max(0, dx)}px)`;
+                if (start.moved === 'up') event.currentTarget.style.transform = `translateY(${Math.min(0, dy)}px)`;
             }}
             onPointerUp={event => {
                 const start = touch.current;
                 if (!start || start.id !== event.pointerId) return;
                 touch.current = null;
-                if (start.moved) {
-                    suppressClick.current = true;
-                    if (event.clientX - start.x >= 70) queue.close(props.toast.key);
-                    else event.currentTarget.style.transform = '';
-                }
+                if (!start.moved) return;
+                suppressClick.current = true;
+                const { style } = event.currentTarget;
+                if (start.moved === 'right' && event.clientX - start.x >= 70) queue.close(props.toast.key);
+                else if (start.moved === 'up' && start.y - event.clientY >= SWIPE_UP) {
+                    style.transition = `transform ${LEAVE_MS}ms ease-in, opacity ${LEAVE_MS}ms ease-in`;
+                    style.transform = 'translateY(-150%)';
+                    style.opacity = '0';
+                    setTimeout(() => queue.close(props.toast.key), LEAVE_MS);
+                } else style.transform = '';
             }}
             onPointerCancel={event => {
                 touch.current = null;
