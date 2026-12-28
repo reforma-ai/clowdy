@@ -1,3 +1,11 @@
+.organizationList {
+    --clowdy-listbox-gap: var(--spacing-md);
+    --clowdy-listbox-item-radius: var(--radius-xl);
+    --clowdy-listbox-item-padding: 0;
+    /* The settings pane provides the card surface so the list's sliding plate remains visible. */
+    --clowdy-card-row-background: transparent;
+}
+
 /* The room of a small avatar, so the names of people, invitations and Spaces start on one line. */
 .mark {
     display: grid;
