@@ -98,7 +98,7 @@ export function recordImageOutputs(
         if (!source) return;
 
         const root = rootChatOf(store, source);
-        let held = listChatOutputs(store.db, root.id).length + listChatImageOutputs(store.db, root.id).length;
+        let held = listChatImageOutputs(store.db, root.id).length;
         let added = false;
 
         for (const { id, mimeType, file } of images) {
@@ -173,7 +173,7 @@ export function addChatOutput(
 
         if (image && !existing) return { image };
 
-        if (!existing && held.length + images.length >= MAX_CHAT_OUTPUTS) {
+        if (!existing && held.length >= MAX_CHAT_OUTPUTS) {
             throw invalid(`A chat holds at most ${MAX_CHAT_OUTPUTS} outputs. Remove one that no longer matters first`);
         }
 

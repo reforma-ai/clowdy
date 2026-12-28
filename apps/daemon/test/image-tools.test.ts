@@ -284,13 +284,25 @@ describe('images of the agents’ own tools', () => {
         ).toContainEqual({ type: 'chat.outputs.changed', chatId: chat.id });
     });
 
-    test('go when the stream is cut, and one past the limit is left out without a failure', async () => {
+    test('have a limit of their own, past which one is left out without a failure', async () => {
         const { h, runId, chat, listed } = await setup();
         const writer = new TurnWriter(h.store, h.run(runId));
 
         for (let i = 0; i < MAX_CHAT_OUTPUTS - 1; i++) addChatOutput(h.store, chat.id, `https://example.com/${i}`);
+        for (let i = 0; i < MAX_CHAT_OUTPUTS / 2; i++) writer.tool(native([png, gif], { toolCallId: `call-${i}` }));
+        expect(listed()).toHaveLength(MAX_CHAT_OUTPUTS);
+
+        writer.tool(native([png], { toolCallId: 'one-more' }));
+        expect(listed()).toHaveLength(MAX_CHAT_OUTPUTS);
+        expect(() => addChatOutput(h.store, chat.id, 'https://example.com/last')).not.toThrow();
+    });
+
+    test('go when the stream is cut', async () => {
+        const { h, runId, listed } = await setup();
+        const writer = new TurnWriter(h.store, h.run(runId));
+
         writer.tool(native([png, gif]));
-        expect(listed()).toHaveLength(1);
+        expect(listed()).toHaveLength(2);
 
         cutStream(h.store, h.run(runId), 1);
         expect(listed()).toEqual([]);

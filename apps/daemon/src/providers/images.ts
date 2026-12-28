@@ -108,18 +108,21 @@ export class ImageGeneration {
         throw new ImageGenerationError(failed.map(({ name, reason }) => FAILURES[reason](name)).join(', and '));
     }
 
-    /** Who to ask, in order: the chosen provider, or the first that is ready, and then the fallback. */
+    /** Who to ask, in order: the chosen provider, or the first that is ready, and then the fallback. Automatic takes the fallback first only when no other is ready, so it stays a second try. */
     async #candidates(edits: boolean): Promise<Provider[]> {
         const choice = this.#options.agents.imageGeneration();
 
         if (choice.mode === 'off') throw new ImageGenerationError('Image generation is turned off');
 
         const able = this.#options.agents.imageProviders().filter(provider => !edits || provider.images!.edits);
+        const fallback = able.find(provider => provider.spec.id === choice.fallback);
         const first =
             choice.mode === 'provider'
                 ? able.find(provider => provider.spec.id === choice.provider)
-                : await this.#firstReady(able);
-        const fallback = able.find(provider => provider.spec.id === choice.fallback);
+                : await this.#firstReady([
+                      ...able.filter(provider => provider !== fallback),
+                      ...(fallback ? [fallback] : []),
+                  ]);
         const candidates = [...new Set([first, fallback])].filter(provider => provider !== undefined);
 
         if (candidates.length === 0 || (choice.mode === 'automatic' && !first)) {

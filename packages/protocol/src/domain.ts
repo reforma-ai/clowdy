@@ -1137,7 +1137,7 @@ export type TaskReference =
 
 export type TaskOutput = TaskReference;
 
-/** How many outputs one chat holds, those of its threads included. */
+/** How many outputs one chat holds, those of its threads included. Generated images are counted apart, with the same limit, so they never keep a file or a link out. */
 export const MAX_CHAT_OUTPUTS = 100;
 
 /**

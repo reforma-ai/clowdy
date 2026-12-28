@@ -218,6 +218,18 @@ describe('ImageGeneration', () => {
         }
     });
 
+    test('automatic keeps the fallback for the second try, and asks it first only when no other is ready', async () => {
+        const both = setup({ a: good, b: fails('limit') }, automatic('a'));
+
+        expect((await both.generate()).provider).toEqual({ id: 'a', name: 'A', fallbackFrom: 'B' });
+        expect(both.asked).toEqual(['b', 'a']);
+
+        const alone = setup({ a: good, b: good }, automatic('a'), ['a']);
+
+        expect((await alone.generate()).provider).toEqual({ id: 'a', name: 'A' });
+        expect(alone.asked).toEqual(['a']);
+    });
+
     test('a chosen provider that is signed out is read again and then gives way to the fallback', async () => {
         const { generate, asked, read } = setup(
             { a: good, b: good },
