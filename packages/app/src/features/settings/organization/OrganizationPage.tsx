@@ -2,11 +2,13 @@ import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
 import { GridList, GridListItem } from '@clowdy/components/List';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
+import { Slot } from '@clowdy/components/Slot';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronRight } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 
+import { CardRow } from '../../../shared/CardRow';
 import { OrganizationIcon } from '../../../shared/OrganizationIcon';
 import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { useRootStore } from '../../../stores';
@@ -116,15 +118,29 @@ export const OrganizationPage = observer(function OrganizationPage({
             <SettingsLayout.Page>
                 {!openId && loadError}
                 {data.organizations.length ? (
-                    <GridList aria-label={m.web_organizations()} size="md" items={data.organizations}>
+                    <GridList
+                        aria-label={m.web_organizations()}
+                        className={styles.organizationList}
+                        items={data.organizations}
+                    >
                         {item => (
                             <GridListItem
                                 id={item.id}
-                                text={item.name}
-                                icon={<OrganizationIcon organization={item} />}
-                                endAffix={<ChevronRight />}
+                                textValue={item.name}
                                 onAction={() => root.ui.setSettingsOrganization(item.id)}
-                            />
+                            >
+                                <Slot as="div" slot="label">
+                                    <CardRow
+                                        icon={<OrganizationIcon organization={item} size={20} />}
+                                        title={
+                                            <Text variant="md" weight="medium" truncate>
+                                                {item.name}
+                                            </Text>
+                                        }
+                                        trailing={<ChevronRight aria-hidden />}
+                                    />
+                                </Slot>
+                            </GridListItem>
                         )}
                     </GridList>
                 ) : (
