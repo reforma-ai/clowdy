@@ -486,6 +486,7 @@ export const SummaryOutputs = observer(function SummaryOutputs({ chat }: { chat:
                 showTaskFilter && (
                     <Checkbox
                         size="xs"
+                        color="contrast"
                         className={styles.taskFilter}
                         isSelected={showTaskOutputs}
                         onChange={shown => infoPanelPreferences.setShowTaskOutputs(shown)}

@@ -135,7 +135,7 @@
    ============================================ */
 
     .root[data-size='xs'] {
-        --clowdy-checkbox-size: var(--spacing-12);
+        --clowdy-checkbox-size: var(--spacing-14);
         --clowdy-checkbox-radius: var(--radius-xs);
         --clowdy-checkbox-gap: var(--spacing-xs);
     }
@@ -145,8 +145,8 @@
     }
 
     .root[data-size='xs'] .icon > svg {
-        width: var(--spacing-8);
-        height: var(--spacing-8);
+        width: var(--spacing-10);
+        height: var(--spacing-10);
     }
 
     .root[data-size='sm'] {
