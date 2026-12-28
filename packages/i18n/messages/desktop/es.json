@@ -4753,5 +4753,6 @@
     "desktop_device_tabs_saved": "Abrir la página guardada en una pestaña nueva",
     "desktop_device_tabs_this_device": "este dispositivo",
     "desktop_device_tabs_local_description": "Esta página no tiene dirección web y no se puede abrir desde aquí",
-    "desktop_device_tabs_stale": "No se pudo actualizar la lista de pestañas"
+    "desktop_device_tabs_stale": "No se pudo actualizar la lista de pestañas",
+    "desktop_device_tabs_streamed": "Aquí las páginas se abren en el navegador de {v0}, no en el tuyo. Ves una imagen en directo, y tus clics y lo que escribes se envían a ese dispositivo."
 }

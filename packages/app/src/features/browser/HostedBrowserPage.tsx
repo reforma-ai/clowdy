@@ -23,6 +23,7 @@ import { HostedBrowserSurface } from './HostedBrowserSurface';
 import { onHostedBrowserLink } from './hostedBrowserLinks';
 import { createHostedPollViewer } from './hostedPollViewer';
 import { HostedStreamViewer, retainedHostedSession } from './hostedStreamViewer';
+import { StreamedDeviceChip } from './StreamedDeviceChip';
 
 import type { HostedBrowserTarget, ProjectId } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
@@ -39,6 +40,8 @@ function isBrowserMissing(error: unknown): boolean {
 type PageProps = {
     transport: Transport;
     projectId: ProjectId;
+    /** The device whose browser has the page, named in the address field. */
+    deviceName?: string;
     place?: Place;
     target?: HostedBrowserTarget;
     onTargetClosed?: () => void;
@@ -85,6 +88,7 @@ export default function HostedBrowserPage(props: PageProps) {
 function HostedBrowserViewer({
     transport,
     projectId,
+    deviceName,
     place,
     request,
     closePage,
@@ -342,7 +346,16 @@ function HostedBrowserViewer({
                         value={address}
                         onChange={setDraft}
                         onSubmit={open}
-                    />
+                    >
+                        {deviceName && (
+                            <StreamedDeviceChip
+                                slot="suffix"
+                                className={styles.controlBadge}
+                                deviceName={deviceName}
+                                daemonId={daemonId}
+                            />
+                        )}
+                    </BrowserAddress>
                 </div>
                 <PanelHeader.Actions>
                     <ViewportButton

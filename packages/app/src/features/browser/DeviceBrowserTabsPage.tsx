@@ -330,6 +330,7 @@ export default function DeviceBrowserTabsPage({
             key={shownTarget?.sessionId ?? 'new'}
             transport={transport}
             projectId={projectId}
+            deviceName={deviceName}
             place={place}
             target={shownTarget}
             deviceAttachment

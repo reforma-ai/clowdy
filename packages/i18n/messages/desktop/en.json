@@ -4751,5 +4751,6 @@
     "desktop_device_tabs_saved": "Open saved page in a new tab",
     "desktop_device_tabs_this_device": "this device",
     "desktop_device_tabs_local_description": "This page has no web address and cannot be opened from here",
-    "desktop_device_tabs_stale": "The tab list could not be updated"
+    "desktop_device_tabs_stale": "The tab list could not be updated",
+    "desktop_device_tabs_streamed": "Pages here run in the browser on {v0}, not in yours. You see a live picture, and your clicks and typing go to that device."
 }

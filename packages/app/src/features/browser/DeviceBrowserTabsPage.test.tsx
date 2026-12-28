@@ -146,6 +146,13 @@ async function enter(address: string) {
     });
 }
 
+it('says in the address field which device the page comes from', async () => {
+    await mount();
+    const chip = container.querySelector<HTMLElement>('[slot="suffix"]')!;
+    expect(chip.textContent).toBe("Max's Mac");
+    expect(chip.getAttribute('role')).toBe('img');
+});
+
 it('lists app tabs and starts from its selection, keeping the web selection independent', async () => {
     const f = await mount();
     expect(tabs().map(tab => tab.textContent)).toEqual(['First page', 'Second page']);

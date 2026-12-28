@@ -76,6 +76,11 @@
     max-width: 50%;
 }
 
+/* As far from the end of the field as from its top and bottom. */
+.controlBadge[slot]:last-child {
+    margin-inline-end: calc(var(--spacing-4) * -1);
+}
+
 .addressPreview input {
     color: transparent;
 }

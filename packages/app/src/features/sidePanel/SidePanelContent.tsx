@@ -50,12 +50,14 @@ export function SidePanelContent({ tab: chosen }: { tab: SidePanelTab }) {
     const clearTarget = () => {
         if (binding && targetPlace) clearHostedBrowserTarget(binding.transport, binding.project.id, targetPlace);
     };
+    const deviceName = binding && (root?.daemonLabel(binding.daemonId) ?? m.desktop_device_tabs_this_device());
     const hostedPage = (target?: HostedBrowserTarget) =>
         binding && (
             <HostedBrowserPage
                 key={JSON.stringify([binding.daemonId, binding.project.id, browserPlace && placeKey(browserPlace)])}
                 transport={binding.transport}
                 projectId={binding.project.id}
+                deviceName={deviceName}
                 place={browserPlace}
                 target={target}
                 onTargetClosed={target && clearTarget}
@@ -121,10 +123,7 @@ export function SidePanelContent({ tab: chosen }: { tab: SidePanelTab }) {
                                             ])}
                                             transport={binding.transport}
                                             projectId={binding.project.id}
-                                            deviceName={
-                                                root?.daemonLabel(binding.daemonId) ??
-                                                m.desktop_device_tabs_this_device()
-                                            }
+                                            deviceName={deviceName ?? m.desktop_device_tabs_this_device()}
                                             place={browserPlace}
                                             savedTarget={hostedTarget}
                                             clearSavedTarget={clearTarget}

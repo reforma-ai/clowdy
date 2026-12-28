@@ -4901,5 +4901,6 @@
     "desktop_device_tabs_saved": "Открыть сохранённую страницу в новой вкладке",
     "desktop_device_tabs_this_device": "это устройство",
     "desktop_device_tabs_local_description": "У этой страницы нет веб-адреса, её нельзя открыть отсюда",
-    "desktop_device_tabs_stale": "Не удалось обновить список вкладок"
+    "desktop_device_tabs_stale": "Не удалось обновить список вкладок",
+    "desktop_device_tabs_streamed": "Страницы здесь открыты в браузере на устройстве {v0}, а не в вашем. Вы видите живую картинку, а клики и ввод передаются на это устройство."
 }
