@@ -73,6 +73,7 @@ export function AppearancePage() {
                     <SettingsLayout.Row title={m.desktop_language()} description={m.desktop_language_description()}>
                         <Select
                             aria-label={m.desktop_language()}
+                            size="sm"
                             selectedKey={getLocaleChoice()}
                             onSelectionChange={(key: unknown) => {
                                 if (isLocaleChoice(key)) {

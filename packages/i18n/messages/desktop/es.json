@@ -4370,7 +4370,7 @@
     ],
     "desktop_connections_could_not_read_release_channel": "No se pudo leer el canal de actualización",
     "desktop_settings_release_channel": "Canal de versiones",
-    "desktop_settings_release_channel_description": "Las actualizaciones se aplican al reiniciar Clowdy. Stable puede esperar hasta alcanzar a Dev",
+    "desktop_settings_release_channel_description": "Las actualizaciones se aplican al reiniciar Clowdy. Stable puede esperar hasta alcanzar a Nightly",
     "desktop_connections_server_versions": "Instalada {current}, disponible {available}",
     "desktop_connections_server_operation": "Actualización {version}: {status}",
     "desktop_connections_waits_for_sync": "Aún se está guardando. Inténtalo de nuevo cuando vuelva la conexión",

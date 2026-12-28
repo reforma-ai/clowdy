@@ -4505,7 +4505,7 @@
     ],
     "desktop_connections_could_not_read_release_channel": "Не удалось прочитать канал обновлений",
     "desktop_settings_release_channel": "Канал обновлений",
-    "desktop_settings_release_channel_description": "Обновления применяются после перезапуска Clowdy. Stable может ждать, пока догонит Dev",
+    "desktop_settings_release_channel_description": "Обновления применяются после перезапуска Clowdy. Stable может ждать, пока догонит Nightly",
     "desktop_connections_server_versions": "Установлена {current}, доступна {available}",
     "desktop_connections_server_operation": "Обновление {version}: {status}",
     "desktop_connections_waits_for_sync": "Изменение ещё сохраняется. Повторите, когда появится связь",

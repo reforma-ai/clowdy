@@ -149,6 +149,8 @@ To try the macOS script without a public repository, download `latest-mac.yml` a
 
 ## Daily Dev publication
 
+The app shows this channel as **Nightly**. Its ID, workflow and assets keep the name `dev`.
+
 `release-dev.yml` runs daily at 06:00 in `America/Montevideo` and by manual dispatch. Install the
 workflow on the default branch: GitHub schedules run there, but checkout explicitly
 selects `next` with full history. Release targets use that checkout's HEAD SHA,
