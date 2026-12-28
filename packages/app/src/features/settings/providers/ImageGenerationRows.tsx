@@ -112,7 +112,8 @@ export function ImageGenerationRows({ agents, isDisabled }: { agents: readonly A
 
     function onSelectProvider(key: unknown) {
         if (typeof key !== 'string') return;
-        const keptFallback = choice.mode === 'off' ? null : choice.fallback;
+        // A fallback this device no longer has would be refused with the new choice.
+        const keptFallback = selectedFallback?.imageGeneration ? selectedFallback.id : null;
         if (key === AUTOMATIC) {
             void choose({ mode: 'automatic', fallback: keptFallback });
             return;

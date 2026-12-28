@@ -335,7 +335,8 @@ export const COMMIT_MESSAGE_SETTING_ID = 'commitMessage';
 export type CommitMessageProvider = string;
 
 /**
- * Who generates an image for an agent that cannot do it itself. `automatic` is the first provider that is ready and signed in, in the daemon's order. `fallback` is asked when the first one
+ * Who generates an image for an agent that cannot do it itself. `automatic` is the first provider that is ready and signed in, in the daemon's order, with the
+ * `fallback` last so that it stays a second try. `fallback` is asked when the first one
  * could not (signed out, out of limits, failed or timed out), and not when it refused the content.
  */
 export type ImageGenerationChoice =

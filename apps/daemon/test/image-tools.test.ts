@@ -3,9 +3,10 @@ import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { MAX_CHAT_OUTPUTS, ROUTES, STOPPED_TOOL } from '@clowdy/protocol';
 
+import { listItems } from '../src/db/items';
 import { addChatOutput, chatImageOutputs, chatOutputs, removeChatOutput } from '../src/domain/chatOutputs';
 import { createChat, deleteChat } from '../src/domain/chats';
-import { cutStream } from '../src/domain/items';
+import { cutStream, updateItem } from '../src/domain/items';
 import { ImageGenerationError } from '../src/providers/images';
 import { toolsFor } from '../src/runs/tools';
 import { TurnWriter } from '../src/runs/writer';
@@ -214,6 +215,27 @@ describe('image_generate', () => {
         expect((await stopped.items())[0]!.body).toMatchObject({ state: 'error', error: STOPPED_TOOL });
     });
 
+    test('a stop while the image is saved leaves no output and no file', async () => {
+        let stop = () => {};
+        const { h, repo, runId, call, items, listed } = await setup(async () => ({
+            provider: { id: 'codex', name: 'Codex' },
+            // Read once the image is there and its files are about to be written.
+            get images() {
+                stop();
+                return [png];
+            },
+        }));
+        stop = () => {
+            const [item] = listItems(h.store.db, runId, 0).filter(each => each.body.kind === 'tool');
+            updateItem(h.store, runId, item!.seq, { ...item!.body, state: 'error', error: STOPPED_TOOL } as never);
+        };
+
+        await expect(call({ prompt: 'x', save: 'late.png' })).rejects.toThrow(STOPPED_TOOL);
+        expect((await items())[0]!.body).toMatchObject({ state: 'error', error: STOPPED_TOOL });
+        expect(listed()).toEqual([]);
+        expect(existsSync(join(repo.path, 'late.png'))).toBe(false);
+    });
+
     test('is not offered when it is off or the agent has its own, and a session that is open is refused', async () => {
         const { h, runId, generation, toolsOf, call } = await setup();
         const offered = toolsOf().find(tool => tool.name === 'image_generate')!;
@@ -284,7 +306,7 @@ describe('images of the agents’ own tools', () => {
         ).toContainEqual({ type: 'chat.outputs.changed', chatId: chat.id });
     });
 
-    test('have a limit of their own, past which one is left out without a failure', async () => {
+    test('have a limit of their own, past which the oldest leaves the list', async () => {
         const { h, runId, chat, listed } = await setup();
         const writer = new TurnWriter(h.store, h.run(runId));
 
@@ -292,8 +314,12 @@ describe('images of the agents’ own tools', () => {
         for (let i = 0; i < MAX_CHAT_OUTPUTS / 2; i++) writer.tool(native([png, gif], { toolCallId: `call-${i}` }));
         expect(listed()).toHaveLength(MAX_CHAT_OUTPUTS);
 
-        writer.tool(native([png], { toolCallId: 'one-more' }));
+        const [oldest, second] = listed();
+        writer.tool(native([png], { toolCallId: 'one-more', input: { prompt: 'the newest' } }));
         expect(listed()).toHaveLength(MAX_CHAT_OUTPUTS);
+        expect(listed()[0]).toEqual(second!);
+        expect(listed().some(entry => entry.id === oldest!.id)).toBe(false);
+        expect(listed().at(-1)!.image.title).toBe('the newest');
         expect(() => addChatOutput(h.store, chat.id, 'https://example.com/last')).not.toThrow();
     });
 

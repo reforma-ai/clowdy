@@ -80,8 +80,8 @@ export interface GeneratedImage extends ToolImageRef {
 }
 
 /**
- * Lists images an agent generated in the outputs of the top-level chat of the run: a run without a chat (a native sub-agent's) counts as that of the run at the top. An image past
- * `MAX_CHAT_OUTPUTS` is not listed, and nothing fails: it stays in the conversation.
+ * Lists images an agent generated in the outputs of the top-level chat of the run: a run without a chat (a native sub-agent's) counts as that of the run at the top. Past
+ * `MAX_CHAT_OUTPUTS` images the oldest leaves the list, so a new one is always there; it stays in the conversation.
  */
 export function recordImageOutputs(
     store: Store,
@@ -98,12 +98,9 @@ export function recordImageOutputs(
         if (!source) return;
 
         const root = rootChatOf(store, source);
-        let held = listChatImageOutputs(store.db, root.id).length;
         let added = false;
 
         for (const { id, mimeType, file } of images) {
-            if (held >= MAX_CHAT_OUTPUTS) break;
-
             const isNew = insertChatImageOutput(store.db, {
                 id: newId('cho'),
                 projectId: root.projectId,
@@ -114,10 +111,11 @@ export function recordImageOutputs(
                 createdAt: Date.now(),
             });
 
-            if (isNew) {
-                held++;
-                added = true;
-            }
+            added ||= isNew;
+        }
+
+        for (const { id } of listChatImageOutputs(store.db, root.id).slice(0, -MAX_CHAT_OUTPUTS)) {
+            deleteChatImageOutput(store.db, root.id, id);
         }
 
         if (added) store.emit(root.projectId, { type: 'chat.outputs.changed', chatId: root.id });

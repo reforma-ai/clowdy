@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, realpath, writeFile } from 'node:fs/promises';
+import { open, realpath, rm } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { isTerminalRunStatus, MAX_TOOL_IMAGES, STOPPED_TOOL, STOPPED_TOOL_MESSAGE } from '@clowdy/protocol';
 import { z } from 'zod';
@@ -159,10 +159,19 @@ async function saveImage(target: Target, image: ToolImageData, index: number, co
 
     const full = join(folder.real, basename(path));
 
-    await writeFile(full, Buffer.from(image.data, 'base64'), { flag: 'wx' });
-    // What the write went through is still inside the folder.
-    if (!isBelow(target.root, await realpath(full)) || !(await lstat(full)).isFile())
-        throw invalid(`${path} leaves its folder`);
+    const handle = await open(full, 'wx');
+
+    try {
+        // Nothing is written until the new file is known to be inside the folder: a folder on the way may have become a link since it was looked at.
+        if (!isBelow(target.root, await realpath(full))) throw invalid(`${path} leaves its folder`);
+
+        await handle.writeFile(Buffer.from(image.data, 'base64'));
+    } catch (error) {
+        await rm(full, { force: true }).catch(() => undefined);
+        throw error;
+    } finally {
+        await handle.close();
+    }
 
     return { full, file: { folderId: target.folderId, path } };
 }
@@ -346,15 +355,25 @@ async function settle(
         prepared.findIndex(other => other.id === id) === index ? [{ id, mimeType, file: placed[index]!.file }] : []
     );
 
-    store.tx(() => {
-        const current = getItem(store.db, item.runId, item.seq);
+    const shown = store.tx(() => {
+        const done = change(store, item, () => ({
+            state: 'done',
+            images: kept.map(({ id, mimeType }) => ({ id, mimeType })),
+        }));
 
-        if (current?.id !== item.id) return;
+        if (done) {
+            replaceToolImages(store.db, item.id, prepared);
+            recordImageOutputs(store, run.id, item.id, kept, prompt);
+        }
 
-        replaceToolImages(store.db, item.id, prepared);
-        change(store, item, () => ({ state: 'done', images: kept.map(({ id, mimeType }) => ({ id, mimeType })) }));
-        recordImageOutputs(store, run.id, item.id, kept, prompt);
+        return done;
     });
+
+    // The run was stopped, or the message went, while the files were written: they go too, since nothing shows them.
+    if (!shown) {
+        await Promise.all(placed.map(({ path }) => path && rm(path, { force: true }).catch(() => undefined)));
+        throw new Error(STOPPED_TOOL);
+    }
 
     return {
         provider: provider.name,

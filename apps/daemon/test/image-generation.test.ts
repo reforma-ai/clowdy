@@ -78,6 +78,17 @@ describe.skipIf(process.platform === 'win32')('the image runs of the providers',
         await expect(codexImages.run(request(), target, never(), 10_000)).rejects.toMatchObject({ reason: 'failed' });
     });
 
+    test('codex leaves the images of a conversation that was there before the run', async () => {
+        const { dir, target } = program(at => codex(at, 'thread-0009'));
+        const theirs = join(dir, '.codex/generated_images/thread-0009/theirs.png');
+
+        mkdirSync(join(theirs, '..'), { recursive: true });
+        writeFileSync(theirs, Buffer.from(PNG, 'base64'));
+
+        await expect(codexImages.run(request(), target, never(), 10_000)).rejects.toMatchObject({ reason: 'failed' });
+        expect(existsSync(theirs)).toBe(true);
+    });
+
     test.each<[string, ImageFailureReason]>([
         ['IMAGE_REFUSED', 'refused'],
         ["You've hit your usage limit. Try again later.", 'limit'],
@@ -239,6 +250,19 @@ describe('ImageGeneration', () => {
 
         expect((await generate()).provider).toEqual({ id: 'b', name: 'B', fallbackFrom: 'A' });
         expect([asked, read]).toEqual([['b'], ['a']]);
+    });
+
+    test('a chosen provider that is gone gives way to the chosen fallback alone', async () => {
+        const choice = { mode: 'provider', provider: 'gone', fallback: 'b' } as const;
+        const { generate, asked } = setup({ a: good, b: good }, choice);
+
+        expect((await generate()).provider).toEqual({ id: 'b', name: 'B', fallbackFrom: 'gone' });
+        expect(asked).toEqual(['b']);
+
+        const alone = setup({ a: good, b: good }, { ...choice, fallback: null });
+
+        await expect(alone.generate()).rejects.toThrow(/^gone is not installed or is turned off$/);
+        expect(alone.asked).toEqual([]);
     });
 
     test('a refusal of the content goes to nobody else', async () => {

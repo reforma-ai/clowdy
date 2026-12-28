@@ -1232,7 +1232,7 @@ describe('AgentRegistry', () => {
             reg.setImageGeneration({ mode: 'off' });
             expect(registry(dataDir).imageGeneration()).toEqual({ mode: 'off' });
 
-            // A provider the file names that cannot generate images counts as not chosen.
+            // A provider the file names that cannot generate images any more stays the choice: nobody else is asked in its place.
             writeFileSync(
                 join(dataDir, 'agents.json'),
                 JSON.stringify({
@@ -1240,7 +1240,11 @@ describe('AgentRegistry', () => {
                     imageGeneration: { mode: 'provider', provider: 'claude', fallback: 'gone' },
                 })
             );
-            expect(registry(dataDir).imageGeneration()).toEqual({ mode: 'automatic', fallback: null });
+            expect(registry(dataDir).imageGeneration()).toEqual({
+                mode: 'provider',
+                provider: 'claude',
+                fallback: 'gone',
+            });
         });
 
         test('a stored chat title provider that cannot write titles any more is the first words, without an error', () => {

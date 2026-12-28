@@ -1,4 +1,4 @@
-import { rm } from 'node:fs/promises';
+import { readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { imageFilesIn, readImageFile } from '../../imageFiles';
@@ -56,13 +56,15 @@ function readEvents(stdout: string): { threadId?: string; said: string } {
 
 /**
  * `codex exec` with its built-in image tool (checked on codex-cli 0.180.0). The events do not say where the image is: Codex writes it to `generated_images/<thread id>/` in its home, and the
- * id comes with `thread.started`. The folder is this run's alone, so it goes once the image is read.
+ * id comes with `thread.started`. The folder is this run's alone, so it goes once the image is read; one that was there before the run is another conversation's and is not touched.
  */
 export const codexImages: ImageCapability = {
     priority: 0,
     edits: true,
     run: (request, target, signal, timeoutMs) =>
         inImageFolder(request.references, async ({ cwd, files }) => {
+            const root = join(target.env.CODEX_HOME || join(homeOf(target), '.codex'), 'generated_images');
+            const before = new Set(await readdir(root).catch(() => []));
             const run = await runProgram(
                 target.program,
                 [
@@ -83,8 +85,8 @@ export const codexImages: ImageCapability = {
                 { env: target.env, cwd, timeoutMs, input: imagePrompt(request), signal, untilGone: true }
             );
             const { threadId, said } = readEvents(run.stdout);
-            const root = join(target.env.CODEX_HOME || join(homeOf(target), '.codex'), 'generated_images');
-            const folder = threadId && /^[\w-]{8,64}$/.test(threadId) ? join(root, threadId) : undefined;
+            const folder =
+                threadId && /^[\w-]{8,64}$/.test(threadId) && !before.has(threadId) ? join(root, threadId) : undefined;
 
             try {
                 signal.throwIfAborted();

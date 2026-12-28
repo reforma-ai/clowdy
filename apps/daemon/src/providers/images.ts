@@ -76,8 +76,10 @@ export class ImageGeneration {
         onProvider: (provider: ImageProviderRef) => void
     ): Promise<GeneratedImages> {
         const stop = AbortSignal.any([signal, this.#stopper.signal]);
-        const failed: { name: string; reason: ImageFailureReason }[] = [];
-        const candidates = await this.#candidates(request.references.length > 0);
+        const { candidates, missing } = await this.#candidates(request.references.length > 0);
+        const failed: { name: string; reason: ImageFailureReason }[] = missing
+            ? [{ name: missing, reason: 'unavailable' }]
+            : [];
 
         stop.throwIfAborted();
 
@@ -108,8 +110,8 @@ export class ImageGeneration {
         throw new ImageGenerationError(failed.map(({ name, reason }) => FAILURES[reason](name)).join(', and '));
     }
 
-    /** Who to ask, in order: the chosen provider, or the first that is ready, and then the fallback. Automatic takes the fallback first only when no other is ready, so it stays a second try. */
-    async #candidates(edits: boolean): Promise<Provider[]> {
+    /** Who to ask, in order: the chosen provider, or the first that is ready, and then the fallback. Automatic takes the fallback first only when no other is ready, so it stays a second try. `missing` is a chosen provider this daemon no longer has: the choice is the person's, so only the fallback stands in for it. */
+    async #candidates(edits: boolean): Promise<{ candidates: Provider[]; missing?: string }> {
         const choice = this.#options.agents.imageGeneration();
 
         if (choice.mode === 'off') throw new ImageGenerationError('Image generation is turned off');
@@ -125,13 +127,13 @@ export class ImageGeneration {
                   ]);
         const candidates = [...new Set([first, fallback])].filter(provider => provider !== undefined);
 
-        if (candidates.length === 0 || (choice.mode === 'automatic' && !first)) {
+        if (choice.mode === 'automatic' && !first) {
             throw new ImageGenerationError(
                 `No agent that can ${edits ? 'edit' : 'generate'} images is signed in: sign in to ${new Intl.ListFormat('en', { type: 'disjunction' }).format(able.map(provider => provider.spec.name))}`
             );
         }
 
-        return candidates;
+        return { candidates, ...(choice.mode === 'provider' && !first && { missing: choice.provider }) };
     }
 
     /** The first that is ready by the last reads; when none is, the accounts are read again, since somebody may have signed in meanwhile. */

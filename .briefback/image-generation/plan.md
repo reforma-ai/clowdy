@@ -13,7 +13,7 @@
 
 **Decisions** (confirmed by the user on 2026-12-27)
 
-- The default is Automatic: the first provider that is ready and signed in, in the order Codex, Antigravity, Cursor.
+- The default is Automatic: the first provider that is ready and signed in, in the order Codex, Antigravity, Cursor. The chosen fallback is asked first only when no other is ready, so it stays a second try.
 - One fallback the user picks, or None. It runs when the first provider is signed out, out of limits, fails or times out. A refusal of the content does not go to another provider. The card names the provider that made the image.
 - An agent that can generate images itself uses its own tool. The setting covers the others, such as Claude.
 - The image stays in the chat. The agent saves a file into the project only when the task needs one.
@@ -27,6 +27,7 @@
 - Automatic with a fallback uses the fallback when the automatic choice fails.
 - An image file that an agent added to Outputs by path opens in the same preview.
 - Grok is added once it can be tested with a signed-in account.
+- Outputs lists the newest 100 images of a chat, counted apart from files and links. Older ones stay in the conversation.
 - An image output belongs to the root chat, as other outputs do. A saved copy is a detail of the same output, not a second row.
 
 **Reuse:** `runRecipe` and `Provider` (`apps/daemon/src/providers/`), `appendItem`, `updateItem`, `prepareToolImages`, `replaceToolImages`, `ImageGenerationCard`, `Lightbox`, `requestPreview`, `ChatTitlesRow` as the pattern of the setting.

@@ -753,6 +753,32 @@ describe('clowdy image generate shell row suppression', () => {
         });
     });
 
+    it('pairs a command with the card that came after it, and never with the image of an agent’s own tool', () => {
+        const names = (blocks: ReturnType<typeof streamBlocks>) =>
+            blocks.flatMap(block => (block.kind === 'item' && block.item.body.kind === 'tool' ? [block.item.id] : []));
+        const retried = [
+            user(0),
+            shell(1, 'clowdy image generate --bad', 'error', 'Unknown option'),
+            shell(2, 'clowdy image generate "A cat"', 'error', 'Limit reached'),
+            card(3, 'error', 'Limit reached'),
+        ];
+        expect(names(streamBlocks(retried, true))).toEqual([retried[1]!.id, retried[3]!.id]);
+
+        const own = item(
+            {
+                kind: 'tool',
+                name: 'image_generation',
+                toolCallId: 'own',
+                state: 'error',
+                input: { prompt: 'A cat' },
+                error: 'No image came back',
+            },
+            2
+        );
+        const failed = shell(1, 'clowdy image generate "A cat"', 'error', 'Unknown command');
+        expect(names(streamBlocks([user(0), failed, own], true))).toEqual([failed.id, own.id]);
+    });
+
     it('keeps clowdy image generate --help visible', () => {
         const help = streamBlocks([user(0), shell(1, 'clowdy image generate --help', 'done'), card(2, 'done')], true);
         expect(shape(help)).toEqual(['user', 'tool', 'tool']);

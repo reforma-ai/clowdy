@@ -551,18 +551,9 @@ export class AgentRegistry {
         return this.spec(id)?.nativeImages?.subagentNote;
     }
 
-    /** Who generates images for the agents that cannot. A stored provider that no longer can counts as not chosen. */
+    /** Who generates images for the agents that cannot. A stored provider that no longer can stays the choice, which the app shows as unavailable: a prompt never goes to one the person did not choose. */
     imageGeneration(): ImageGenerationChoice {
-        const stored = this.stored.imageGeneration ?? DEFAULT_IMAGE_GENERATION;
-
-        if (stored.mode === 'off') return stored;
-
-        const able = (id: string | null) => this.imageProviders().some(provider => provider.spec.id === id);
-        const fallback = able(stored.fallback) ? stored.fallback : null;
-
-        return stored.mode === 'provider' && able(stored.provider)
-            ? { ...stored, fallback }
-            : { mode: 'automatic', fallback };
+        return this.stored.imageGeneration ?? DEFAULT_IMAGE_GENERATION;
     }
 
     /** Saves the one choice in `agents.json`, which a restart keeps. */
