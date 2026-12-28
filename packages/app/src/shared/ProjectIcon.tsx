@@ -11,9 +11,11 @@ import type { Project } from '@clowdy/protocol';
 /** The side of the icons a picture stands in for. The picture takes their room, so names line up whatever each project shows. */
 const ICON_ROOM = 14;
 
+const rem = (pixels: number) => `${pixels / 16}rem`;
+
 export interface ProjectIconProps {
     project: Project;
-    /** How large a picture is drawn, in pixels. It takes the room of a 14px icon either way. */
+    /** How large a picture is drawn, in pixels of the usual text size: it grows with the text, as the icons do. It takes the room of a 14px icon either way. */
     size?: number;
 }
 
@@ -22,6 +24,7 @@ export const ProjectIcon = observer(function ProjectIcon({ project, size = 16 }:
     const src = useProjectIcon(project);
     const root = useRootStore();
     const shared = root.allSharedSpaces.find(choice => keyOf(choice) === project.id);
+    const room = { width: rem(size), height: rem(size), margin: rem((ICON_ROOM - size) / 2) };
 
     if (!src) {
         if (project.personal) return <HomeFilled />;
@@ -34,24 +37,10 @@ export const ProjectIcon = observer(function ProjectIcon({ project, size = 16 }:
                 className={styles.initial}
                 aria-hidden="true"
                 data-initial={Array.from(name)[0]?.toLocaleUpperCase() || '?'}
-                style={{
-                    width: size,
-                    height: size,
-                    margin: (ICON_ROOM - size) / 2,
-                    backgroundColor: `hsl(${hash % 360} 52% 78%)`,
-                }}
+                style={{ ...room, backgroundColor: `hsl(${hash % 360} 52% 78%)` }}
             />
         );
     }
 
-    return (
-        <Image
-            className={styles.picture}
-            src={src}
-            alt=""
-            width={size}
-            height={size}
-            style={{ margin: (ICON_ROOM - size) / 2 }}
-        />
-    );
+    return <Image className={styles.picture} src={src} alt="" style={room} />;
 });
