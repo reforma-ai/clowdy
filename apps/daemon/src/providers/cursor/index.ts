@@ -29,7 +29,9 @@ export const cursor: Provider = {
         name: 'Cursor',
         questionToolTitles: ['MCP: tool'],
         programs: ['cursor-agent', 'agent'],
-        launch: { kind: 'binary', args: ['acp'] },
+        // Cursor opens no session in a folder it was not told to trust, and over ACP it has no way to ask. A folder a run works in is one the person gave Clowdy (or a worktree or clone of
+        // it), so it is trusted (checked on 2026.12.23). The permission preset decides what the agent may do there, as before.
+        launch: { kind: 'binary', args: ['--trust', 'acp'] },
         ownImages: true,
         nativeImages: cursorNativeImages,
         login: 'cursor-agent login',

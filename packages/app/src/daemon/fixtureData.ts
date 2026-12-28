@@ -698,7 +698,7 @@ function fixtureAgents(now: number): AgentInfo[] {
             status: 'ready',
             path: '/Users/dev/.local/bin/cursor-agent',
             version: '2026.11.13-eacade1',
-            launch: 'cursor-agent acp',
+            launch: 'cursor-agent --trust acp',
             login: 'cursor-agent login',
             canSignIn: true,
             signIn: { status: 'signed-in', account: { ...account, plan: 'Pro+' }, checkedAt: now },
