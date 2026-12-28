@@ -377,13 +377,15 @@ html[data-space-switch]::view-transition-new(space-panel) {
 
 /*
  * A toast is on a layer of its own (`toast-region`), above the plates' pictures, which would otherwise cover it while they fade. It is not part of the
- * page's picture: it shows as it is now, whole, and does not fade with them.
+ * page's picture: it shows as it is now, whole, and does not fade with them. So does the shade over the chat beside a phone's list (`chat-scrim`).
  */
-html[data-space-switch]::view-transition-old(toast-region) {
+html[data-space-switch]::view-transition-old(toast-region),
+html[data-space-switch]::view-transition-old(chat-scrim) {
     display: none;
 }
 
-html[data-space-switch]::view-transition-new(toast-region) {
+html[data-space-switch]::view-transition-new(toast-region),
+html[data-space-switch]::view-transition-new(chat-scrim) {
     animation: none;
 }
 
