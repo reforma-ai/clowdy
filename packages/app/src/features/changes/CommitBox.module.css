@@ -28,6 +28,11 @@
     padding-inline: var(--spacing-xs);
 }
 
+/* With no files there is no tick to stand over, and the words keep the edge of the form. */
+.root > .header:not(:has(input)) {
+    padding-inline-start: 0;
+}
+
 .header > h3 {
     margin: 0;
 }

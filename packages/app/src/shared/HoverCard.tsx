@@ -51,7 +51,10 @@ export function HoverCard({
         if (!element) return;
 
         const cancel = () => clearTimeout(timer.current);
-        const show = () => {
+        // The focus of a press opens nothing: the press is for the row, and a finger has no way to put the card away.
+        const show = (event: FocusEvent) => {
+            if (!(event.target as Element).matches(':focus-visible')) return;
+
             cancel();
             setOpen(true);
         };
@@ -65,7 +68,9 @@ export function HoverCard({
                 }
             }, CLOSE_DELAY_MS);
         };
-        const enter = () => {
+        const enter = (event: PointerEvent) => {
+            if (event.pointerType === 'touch') return;
+
             hovered.current = true;
             cancel();
             timer.current = setTimeout(() => setOpen(true), OPEN_DELAY_MS);

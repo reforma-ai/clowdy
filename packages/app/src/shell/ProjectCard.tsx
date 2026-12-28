@@ -42,6 +42,9 @@ export function useProjectRow(isOpen: boolean): HTMLElement | null {
         let y = Number.NaN;
 
         const onPointerMove = (event: PointerEvent) => {
+            // A finger does not hover: its press is for the row.
+            if (event.pointerType === 'touch') return;
+
             // The browser repeats the pointer's position as the layout changes under it; only a pointer that moved takes the card back from the keyboard.
             if (event.clientX === x && event.clientY === y) return;
 
