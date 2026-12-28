@@ -44,7 +44,8 @@ export function ConversationHeader({
     const ui = useProjectUi();
     const label = useRunLabel();
     const promptJump = useConversationPromptJump();
-    const showJumpToLastPrompt = canJumpToLastPrompt ?? promptJump?.canJumpToLastPrompt ?? false;
+    // On a phone the line is the title's, and the marks beside the messages lead to any of them.
+    const showJumpToLastPrompt = !root.ui.compact && (canJumpToLastPrompt ?? promptJump?.canJumpToLastPrompt ?? false);
     const jumpToLastPrompt = onJumpToLastPrompt ?? promptJump?.jumpToLastPrompt;
     const [isOpenedOut, setIsOpenedOut] = useState(false);
     const pathRef = useRef<HTMLDivElement>(null);
