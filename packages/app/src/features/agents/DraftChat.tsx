@@ -329,13 +329,7 @@ export const DraftChat = observer(function DraftChat({
     // While devices are still loading on initial Space landing (`deferOpenDraft`), wait for user input or loading to settle so arriving chats are not hijacked into a draft.
     useEffect(() => {
         if (!deferOpenDraft && !ui.draft && !ui.chatId && !ui.runId) {
-            ui.openDraft(
-                [],
-                null,
-                newChatDefaults.worktree === 'new' ? { mode: 'new' } : null,
-                null,
-                defaultDraftDaemonId
-            );
+            ui.settleOnDraft(null, newChatDefaults.worktree === 'new' ? { mode: 'new' } : null, defaultDraftDaemonId);
             if (ui.draftId) onClaimImplicitDraft?.(ui.draftId, ui.navigationVersion);
         }
     }, [deferOpenDraft, ui, defaultDraftDaemonId, onClaimImplicitDraft]);
