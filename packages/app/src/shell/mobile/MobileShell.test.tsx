@@ -214,6 +214,14 @@ describe('MobileShell', () => {
         }
     });
 
+    it('starts a chat in a folder from its page, not from its row in the list', async () => {
+        await press(m.desktop_settings_copy_chats());
+        const row = container.querySelector<HTMLElement>('aside [role="row"][data-chat-move-place]')!;
+        const labels = [...row.querySelectorAll('button')].map(button => button.getAttribute('aria-label'));
+
+        expect(labels).toEqual([expect.stringContaining(m.desktop_conversation_collapse())]);
+    });
+
     it('stays on the list when a space with no chat is shown for the first time', async () => {
         await press(m.desktop_settings_copy_chats());
         const empty = store.projects.find(project => project.personal)!;

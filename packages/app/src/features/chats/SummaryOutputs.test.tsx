@@ -128,6 +128,7 @@ describe('SummaryOutputs', () => {
 
     afterEach(() => {
         act(() => reactRoot.unmount());
+        infoPanelPreferences.setShowTaskOutputs(true);
         root.dispose();
         container.remove();
         vi.clearAllMocks();
@@ -176,6 +177,29 @@ describe('SummaryOutputs', () => {
         const row = button.closest<HTMLElement>('[role="row"]')!;
         await act(async () => row.click());
         expect(vi.mocked(openReference).mock.calls[0]![2]).toEqual(reference);
+    });
+
+    it('can restore outputs when the chat only has outputs from tasks', async () => {
+        await draw('c-6', { getChatOutputs: async () => ({ outputs: [] }) });
+        const project = root.selectedProject!;
+        const task = project.tasks.get('t-24')!;
+        await act(async () =>
+            runInAction(() => {
+                project.tasks.set(task.id, { ...task, references: [plan] });
+                project.chatTaskLinks.set('test', { chatId: 'c-6', taskId: task.id });
+            })
+        );
+        const checkbox = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+        expect(checkbox.checked).toBe(true);
+        expect(texts()).toEqual([`plan.md${task.key}`]);
+
+        await act(async () => checkbox.click());
+        expect(checkbox.isConnected).toBe(true);
+        expect(checkbox.checked).toBe(false);
+        expect(texts()).toEqual(['No outputs from this chat']);
+
+        await act(async () => checkbox.click());
+        expect(texts()).toEqual([`plan.md${task.key}`]);
     });
 
     it('keeps an output that could not be taken off and says so', async () => {

@@ -718,6 +718,8 @@
     "desktop_workspace_status": "Status",
     "desktop_workspace_change_status": "Change status…",
     "desktop_workspace_outputs": "Outputs",
+    "desktop_outputs_from_tasks": "From tasks",
+    "desktop_outputs_no_chat_outputs": "No outputs from this chat",
     "desktop_workspace_relative_path": "Relative path",
     "desktop_workspace_more_task_actions": "More task actions",
     "desktop_workspace_more": "More",

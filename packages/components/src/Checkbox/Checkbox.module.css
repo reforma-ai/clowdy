@@ -91,7 +91,7 @@
         color: var(--clowdy-checkbox-icon-color--selected);
     }
 
-    .root:focus-visible .box {
+    .root:is(:focus-visible, [data-focus-visible]) .box {
         outline: var(--spacing-4) solid var(--color-focus-ring);
         outline-offset: 0;
     }

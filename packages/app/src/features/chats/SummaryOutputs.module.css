@@ -43,6 +43,19 @@
     color: var(--color-secondary-muted-text);
 }
 
+.taskFilter {
+    --clowdy-checkbox-size: var(--spacing-12);
+    --clowdy-checkbox-gap: var(--spacing-xs);
+
+    flex-direction: row-reverse;
+    min-height: var(--spacing-24);
+}
+
+.empty {
+    display: block;
+    padding: var(--spacing-xs) var(--spacing-md);
+}
+
 .task {
     @ruleset typography-text-xs;
     min-height: var(--spacing-24);
