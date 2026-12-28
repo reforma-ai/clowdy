@@ -22,7 +22,7 @@ import { TerminalSocket } from './terminalStream';
 import {
     type CommandInput,
     type CommunicationStatus,
-    type FeedStatus,
+    type FeedStatusListener,
     type GitCloneProgress,
     type GitHubRepositoryAccessMode,
     type GitStashDiff,
@@ -2125,11 +2125,7 @@ export class HttpTransport implements Transport {
         throw failure;
     }
 
-    subscribe(
-        cursor: number,
-        onEvent: (event: ClowdyEvent) => void,
-        onStatus: (status: FeedStatus) => void
-    ): () => void {
+    subscribe(cursor: number, onEvent: (event: ClowdyEvent) => void, onStatus: FeedStatusListener): () => void {
         return this.#background.subscribe(cursor, onEvent, onStatus);
     }
 

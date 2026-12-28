@@ -21,9 +21,12 @@ import type {
     WorktreeStart,
 } from '@clowdy/protocol';
 import type { DaemonEntryKind } from '../daemon/registry';
-import type { CommandInput, FeedStatus, Transport } from '../daemon/transport';
+import type { CommandInput, FeedStatus, FeedStatusListener, Transport } from '../daemon/transport';
 import type { RootPhase, SyncStatus } from './RootStore';
 import type { KeyValueStorage } from './storage';
+
+const ITEMS_RETRY_MS = 2000;
+const ITEMS_RETRY_MAX_MS = 60_000;
 
 /** Fields of an agent that determine which models it offers; usage and release checks are excluded so polls do not reload models. */
 function modelIdentity(agent: AgentInfo): string {
@@ -84,6 +87,10 @@ export class DaemonSession {
     #missed?: ClowdyEvent[];
     #catchUps = 0;
     #catchUpTimer?: ReturnType<typeof setTimeout>;
+    /** The opened streams lack what the feed skipped. */
+    #itemsMissed = false;
+    #itemReads = 0;
+    #itemsTimer?: ReturnType<typeof setTimeout>;
     #cancelBanner?: () => void;
     #feedRecoveryTimer?: ReturnType<typeof setTimeout>;
     offlineStale = false;
@@ -148,17 +155,39 @@ export class DaemonSession {
         });
     }
 
-    follow(cursor: number, onEvent: (event: ClowdyEvent) => void, onStatus: (status: FeedStatus) => void): void {
+    follow(cursor: number, onEvent: (event: ClowdyEvent) => void, onStatus: FeedStatusListener): void {
         if (this.#disposed) return;
         this.stopFeed();
         this.cursor = cursor;
-        this.unsubscribe = this.gatedTransport.subscribe(cursor, onEvent, onStatus);
+        this.unsubscribe = this.gatedTransport.subscribe(cursor, onEvent, (status, itemsSkipped) => {
+            if (itemsSkipped) this.#itemsMissed = true;
+            onStatus(status);
+            if (status === 'connected' && this.#itemsMissed) void this.#readMissedItems();
+        });
+    }
+
+    /** The feed left out what the opened streams said during a long gap: they are read again until that works, over a later connection too. */
+    async #readMissedItems(retryMs = ITEMS_RETRY_MS): Promise<void> {
+        const read = ++this.#itemReads;
+        clearTimeout(this.#itemsTimer);
+        try {
+            await this.streams.reloadAll();
+            if (read === this.#itemReads) this.#itemsMissed = false;
+        } catch {
+            if (this.#disposed || read !== this.#itemReads || !this.#feedLive) return;
+            this.#itemsTimer = setTimeout(
+                () => void this.#readMissedItems(Math.min(retryMs * 2, ITEMS_RETRY_MAX_MS)),
+                retryMs
+            );
+        }
     }
 
     stopFeed(): void {
         this.unsubscribe?.();
         this.unsubscribe = undefined;
         this.#feedLive = false;
+        this.#itemReads++;
+        clearTimeout(this.#itemsTimer);
         this.#pauseCatchUp();
     }
 
@@ -416,7 +445,12 @@ export class DaemonSession {
         runInAction(() => beforeReload(snapshot));
         const [loaded] = await Promise.all([
             Promise.all([...this.states.values()].filter(includeState).map(state => state.load())),
-            this.streams.reloadAll().catch(() => undefined),
+            this.streams.reloadAll().then(
+                () => {
+                    this.#itemsMissed = false;
+                },
+                () => undefined
+            ),
         ]);
         if (!isActive()) return undefined;
         if (loaded.includes(false)) throw new Error('A space did not reload');

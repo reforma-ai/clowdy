@@ -1,8 +1,14 @@
-import { describe, expect, spyOn, test } from 'bun:test';
+import { afterAll, describe, expect, spyOn, test } from 'bun:test';
 import { INTERACTIVE_CLOSE, INTERACTIVE_HIGH_WATER_BYTES, MAX_INTERACTIVE_BUFFERED_BYTES } from '@clowdy/protocol';
 
 import { InteractiveSession, SlowReadGate } from '../src/http/interactive-session';
-import { admitInteractive, daemonInteractiveHost, describeInteractiveRoute } from '../src/http/interactive-socket';
+import {
+    admitInteractive,
+    daemonInteractiveHost,
+    describeInteractiveRoute,
+    storeFeed,
+} from '../src/http/interactive-socket';
+import { cleanTempDirs, startHarness, waitFor } from './helpers';
 
 import type { InteractiveLane, InteractiveLimits } from '@clowdy/protocol';
 import type { InteractiveFeed, InteractiveFeedRow, InteractiveHost } from '../src/http/interactive-session';
@@ -92,6 +98,8 @@ function harness(
         answers: () => frames.filter(frame => frame.type === 'response' || frame.type === 'error'),
     };
 }
+
+afterAll(cleanTempDirs);
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 const jsonResponse = (body: unknown, status = 200) => Response.json(body, { status });
@@ -824,6 +832,58 @@ function arrayFeed() {
 }
 
 describe('subscriptions', () => {
+    test('leaves the messages of a long gap out for a client that asks, and nothing else', async () => {
+        const h = await startHarness();
+        try {
+            const project = h.openRepo();
+            const { chat } = h.ok('chat.create', { projectId: project.id });
+            const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Hello' });
+            await waitFor(() => h.run(runId).status !== 'running' && h.run(runId).status !== 'queued', 'the run');
+            const items = (count: number) =>
+                h.store.tx(() => {
+                    for (let i = 0; i < count; i++) {
+                        const body = { kind: 'assistant' as const, text: 'Text', done: true };
+                        const item = { id: crypto.randomUUID(), runId, seq: 1000 + i, at: 1, body };
+                        h.store.emit(project.id, { type: 'stream.item', item });
+                    }
+                });
+            const follow = async (cursor: number, skipItems?: true) => {
+                const client = harness({ feed: storeFeed(h.store) });
+                client.session.open();
+                client.session.message(JSON.stringify({ v: 1, type: 'subscribe', id: 's', cursor, skipItems }));
+                await settle();
+                const [ready, subscribed, ...events] = client.frames;
+                return { ready, subscribed, types: events.map(frame => frame.event.data.type), client };
+            };
+
+            const long = h.store.headCursor();
+            items(101);
+            h.ok('chat.rename', { chatId: chat.id, title: 'Renamed' });
+            items(1);
+            const skipped = await follow(long, true);
+            expect(skipped.ready.canSkipItems).toBe(true);
+            expect(skipped.subscribed.itemsSkipped).toBe(true);
+            expect(skipped.types).toEqual(['chat.upserted']);
+            // What is said from now on arrives.
+            items(1);
+            await settle();
+            expect(skipped.client.frames.at(-1).event.data.type).toBe('stream.item');
+
+            const all = await follow(long);
+            expect(all.subscribed.itemsSkipped).toBeUndefined();
+            expect(all.types.filter(type => type === 'stream.item')).toHaveLength(103);
+
+            const short = h.store.headCursor();
+            items(100);
+            const replayed = await follow(short, true);
+            expect(replayed.subscribed.itemsSkipped).toBeUndefined();
+            expect(replayed.types).toHaveLength(100);
+            for (const { client } of [skipped, all, replayed]) client.session.closedBySocket();
+        } finally {
+            await h.stop();
+        }
+    });
+
     test('sends the rest of a batch that stopped when the client fell behind', async () => {
         const source = arrayFeed();
         for (let cursor = 1; cursor <= 6; cursor++) source.add(cursor);

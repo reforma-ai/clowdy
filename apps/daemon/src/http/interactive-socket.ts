@@ -172,6 +172,9 @@ export function describeInteractiveRoute(method: InteractiveMethod, pathname: st
     return description;
 }
 
+/** Messages a client missed that are replayed to it one by one; past them, reading the few streams it shows again costs less than every chat's text. */
+const MAX_REPLAYED_ITEMS = 100;
+
 /** The daemon's change feed as a session follows it: the same rows, refusals and wake-ups as `GET /v1/events`. */
 export function storeFeed(store: Store, actor: ActorContext = LOCAL_OWNER_ACTOR): InteractiveFeed {
     const mapRow = (row: { cursor: number; at: number; project_id: string; data: string }) => ({
@@ -183,10 +186,11 @@ export function storeFeed(store: Store, actor: ActorContext = LOCAL_OWNER_ACTOR)
         head: () => store.headCursor(),
         refusal: cursor => resumeRefusal(store, cursor),
         rows: (after, projectId, limit) => store.eventRowsAfter(after, projectId, limit, actor).map(mapRow),
-        batch: (after, projectId, limit) => {
-            const result = store.eventBatchAfter(after, projectId, limit, actor);
+        batch: (after, projectId, limit, skipItemsUpTo) => {
+            const result = store.eventBatchAfter(after, projectId, limit, actor, skipItemsUpTo);
             return { rows: result.rows.map(mapRow), nextCursor: result.nextCursor };
         },
+        skipItemsUpTo: after => (store.hasMoreItemsAfter(after, MAX_REPLAYED_ITEMS) ? store.headCursor() : undefined),
         wait: (ms, signal) =>
             new Promise(resolve => {
                 const finish = () => {

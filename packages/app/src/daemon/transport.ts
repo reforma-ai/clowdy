@@ -154,6 +154,9 @@ export type StreamTarget = { runId: RunId } | { chatId: ChatId };
  */
 export type FeedStatus = 'connected' | 'reconnecting' | 'resync';
 
+/** `itemsSkipped` comes with `connected`: the gap was long, so its `stream.item` events are not sent and the streams on screen have to be read again. */
+export type FeedStatusListener = (status: FeedStatus, itemsSkipped?: boolean) => void;
+
 /** Safe, aggregate diagnostics; never includes request paths, bodies, credentials or file names. */
 export interface CommunicationRequest {
     kind: 'message' | 'attachment' | 'git' | 'files' | 'other';
@@ -620,11 +623,7 @@ export interface Transport {
      */
     getChatWorkspaceRemoval: (chatId: ChatId) => Promise<ChatWorkspaceRemoval>;
     /** Follows the change feed after `cursor`. Returns what ends the subscription. */
-    subscribe: (
-        cursor: number,
-        onEvent: (event: ClowdyEvent) => void,
-        onStatus: (status: FeedStatus) => void
-    ) => () => void;
+    subscribe: (cursor: number, onEvent: (event: ClowdyEvent) => void, onStatus: FeedStatusListener) => () => void;
     /**
      * Sends a command. The request id is made once per call and kept across the transport's own retries, so the
      * daemon acts once. A command the daemon refused resolves with `ok: false`; a daemon out of reach rejects.

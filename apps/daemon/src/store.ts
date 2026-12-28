@@ -373,13 +373,14 @@ export class Store {
     /**
      * Reads up to `limit` visible events strictly after `cursor` together with `nextCursor` (the highest raw event
      * cursor scanned) so stream cursors advance past filtered teammate/inaccessible events without spin-looping or
-     * falling behind `floorCursor()`.
+     * falling behind `floorCursor()`. The `stream.item` events up to `skipItemsUpTo` are left out.
      */
     eventBatchAfter(
         cursor: number,
         projectId: string | undefined,
         limit: number,
-        actor: ActorContext = LOCAL_OWNER_ACTOR
+        actor: ActorContext = LOCAL_OWNER_ACTOR,
+        skipItemsUpTo = 0
     ): { rows: EventRow[]; nextCursor: number } {
         const rows: EventRow[] = [];
         let nextCursor = cursor;
@@ -390,14 +391,14 @@ export class Store {
                 projectId === undefined
                     ? this.db
                           .query(
-                              'SELECT cursor, at, project_id, data, owner_scoped, owner_backend_id, owner_user_id FROM events WHERE cursor > ? ORDER BY cursor LIMIT ?'
+                              "SELECT cursor, at, project_id, data, owner_scoped, owner_backend_id, owner_user_id FROM events WHERE cursor > ? AND NOT (type = 'stream.item' AND cursor <= ?) ORDER BY cursor LIMIT ?"
                           )
-                          .all(nextCursor, pageSize)
+                          .all(nextCursor, skipItemsUpTo, pageSize)
                     : this.db
                           .query(
-                              'SELECT cursor, at, project_id, data, owner_scoped, owner_backend_id, owner_user_id FROM events WHERE cursor > ? AND project_id = ? ORDER BY cursor LIMIT ?'
+                              "SELECT cursor, at, project_id, data, owner_scoped, owner_backend_id, owner_user_id FROM events WHERE cursor > ? AND project_id = ? AND NOT (type = 'stream.item' AND cursor <= ?) ORDER BY cursor LIMIT ?"
                           )
-                          .all(nextCursor, projectId, pageSize)
+                          .all(nextCursor, projectId, skipItemsUpTo, pageSize)
             ) as RawEventRow[];
 
             if (batch.length === 0) break;
@@ -419,7 +420,20 @@ export class Store {
             if (batch.length < pageSize) break;
         }
 
+        // Nothing is left before `skipItemsUpTo` when the log ended: a tail of skipped items must not hold the cursor back.
+        if (rows.length < pageSize) nextCursor = Math.max(nextCursor, skipItemsUpTo);
+
         return { rows, nextCursor };
+    }
+
+    /** Whether more than `count` `stream.item` events follow `cursor`. */
+    hasMoreItemsAfter(cursor: number, count: number): boolean {
+        const { found } = this.db
+            .query(
+                "SELECT COUNT(*) AS found FROM (SELECT 1 FROM events WHERE cursor > ? AND type = 'stream.item' LIMIT ?)"
+            )
+            .get(cursor, count + 1) as { found: number };
+        return found > count;
     }
 
     commandResult(requestId: string, actorKey = 'owner'): CommandResult | undefined {

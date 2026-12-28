@@ -1,4 +1,4 @@
-import { INTERACTIVE_SUBPROTOCOL, terminalTokenProtocol } from '@clowdy/protocol';
+import { INTERACTIVE_LIMITS, INTERACTIVE_SUBPROTOCOL, PROTOCOL_VERSION, terminalTokenProtocol } from '@clowdy/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { interactiveLane } from './interactiveRoutes';
@@ -669,6 +669,30 @@ describe('InteractiveSocket connection loss', () => {
         void socket.request(read());
         expect(sockets).toHaveLength(2);
         expect(at(1).url).toBe('ws://127.0.0.1:4311/v1/interactive?protocol=2');
+    });
+});
+
+describe('InteractiveSocket after a long gap', () => {
+    it.each([true, undefined])('asks to skip messages only when the daemon takes it (%s)', canSkipItems => {
+        const statuses: unknown[] = [];
+        const { socket, at } = session({ lanes: ['background'], name: 'bg' });
+        socket.subscribe(
+            7,
+            () => undefined,
+            (...status) => statuses.push(status)
+        );
+        at(0).readyState = 1;
+        at(0).reply({
+            type: 'ready',
+            session: 's',
+            protocol: PROTOCOL_VERSION,
+            limits: INTERACTIVE_LIMITS,
+            canSkipItems,
+        });
+        const { id, skipItems } = at(0).sent[0]!;
+        expect(skipItems).toBe(canSkipItems);
+        at(0).reply({ type: 'subscribed', id, cursor: 7, itemsSkipped: canSkipItems });
+        expect(statuses).toEqual([['connected', canSkipItems]]);
     });
 });
 

@@ -19,6 +19,7 @@ import type {
     InteractiveRequest,
     InteractiveResync,
     InteractiveSubscribe,
+    InteractiveSubscribed,
 } from '@clowdy/protocol';
 
 /**
@@ -52,8 +53,11 @@ export interface InteractiveFeed {
     batch?(
         after: number,
         projectId: string | undefined,
-        limit: number
+        limit: number,
+        skipItemsUpTo?: number
     ): { rows: InteractiveFeedRow[]; nextCursor: number };
+    /** Up to where `batch` may leave the `stream.item` events after `after` out; `undefined` when they are few enough to replay. */
+    skipItemsUpTo?(after: number): number | undefined;
     /** Resolves when something may have been added, after at most `ms`, or at once when `signal` aborts. */
     wait(ms: number, signal: AbortSignal): Promise<void>;
 }
@@ -141,6 +145,8 @@ interface Subscription {
     id: string;
     projectId?: string;
     position: number;
+    /** The missed `stream.item` events up to here are left out: the client was told and reads the streams it shows. */
+    skipItemsUpTo?: number;
     controller: AbortController;
 }
 
@@ -219,6 +225,7 @@ export class InteractiveSession {
             session: this.id,
             protocol: this.host.protocol,
             limits: this.limits,
+            ...(this.host.feed?.skipItemsUpTo && { canSkipItems: true }),
         };
         this.send(JSON.stringify(ready));
     }
@@ -688,10 +695,18 @@ export class InteractiveSession {
             id: frame.id,
             projectId: frame.projectId,
             position: cursor,
+            skipItemsUpTo: frame.skipItems && feed.skipItemsUpTo?.(cursor),
             controller: new AbortController(),
         };
         this.subscriptions.set(frame.id, subscription);
-        this.send(JSON.stringify({ v: INTERACTIVE_VERSION, type: 'subscribed', id: frame.id, cursor }));
+        const subscribed: InteractiveSubscribed = {
+            v: INTERACTIVE_VERSION,
+            type: 'subscribed',
+            id: frame.id,
+            cursor,
+            ...(subscription.skipItemsUpTo !== undefined && { itemsSkipped: true }),
+        };
+        this.send(JSON.stringify(subscribed));
         void this.follow(feed, subscription);
     }
 
@@ -738,7 +753,7 @@ export class InteractiveSession {
                     return;
                 }
                 const batch = feed.batch
-                    ? feed.batch(subscription.position, subscription.projectId, FEED_BATCH)
+                    ? feed.batch(subscription.position, subscription.projectId, FEED_BATCH, subscription.skipItemsUpTo)
                     : {
                           rows: feed.rows(subscription.position, subscription.projectId, FEED_BATCH),
                           nextCursor: subscription.position,
