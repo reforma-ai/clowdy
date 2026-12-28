@@ -68,19 +68,20 @@ const resize = (small: boolean) =>
         phone = small;
         for (const listener of [...screenListeners]) listener();
     });
-const swipe = (from: number, to: number) =>
+const swipe = (from: number, to: number, { count = 2, target = track() as HTMLElement, back = to } = {}) =>
     act(async () => {
-        const touch = (type: string, at: number, timeStamp: number, fingers = 2) => {
+        const touch = (type: string, at: number, timeStamp: number, fingers = count) => {
             const event = new Event(type, { bubbles: true, cancelable: true });
             const touches = [at, at + 60].slice(0, fingers).map(clientX => ({ clientX, clientY: 300 }));
             Object.defineProperty(event, 'touches', { value: touches });
             Object.defineProperty(event, 'timeStamp', { value: timeStamp });
-            track().dispatchEvent(event);
+            target.dispatchEvent(event);
         };
         touch('touchstart', from, 0);
         touch('touchmove', (from + to) / 2, 40);
         touch('touchmove', to, 80);
-        touch('touchend', to, 90, 1);
+        if (back !== to) touch('touchmove', back, 120);
+        touch('touchend', back, 130, count - 1);
     });
 
 describe('MobileShell', () => {
@@ -127,6 +128,57 @@ describe('MobileShell', () => {
         expect(view()).toBe('chat');
 
         width.mockRestore();
+    });
+
+    describe('with one finger', () => {
+        beforeEach(() => {
+            vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(300);
+        });
+        afterEach(() => {
+            vi.restoreAllMocks();
+        });
+
+        it('opens the list from the left half of the chat and closes it over the chat', async () => {
+            await swipe(40, 240, { count: 1 });
+            expect(view()).toBe('list');
+
+            // Over the list the finger switches the space.
+            await swipe(280, 100, { count: 1 });
+            expect(view()).toBe('list');
+            await swipe(340, 140, { count: 1 });
+            expect(view()).toBe('chat');
+        });
+
+        it('leaves the right half, a swipe to the left and the tools alone', async () => {
+            await swipe(160, 300, { count: 1 });
+            expect(view()).toBe('chat');
+            await swipe(140, 10, { count: 1 });
+            expect(view()).toBe('chat');
+
+            await press(m.desktop_conversation_tools());
+            await swipe(40, 240, { count: 1 });
+            expect(view()).toBe('tools');
+        });
+
+        it('stays on the chat when the finger comes back past its start', async () => {
+            await swipe(120, 200, { count: 1, back: 5 });
+            expect(view()).toBe('chat');
+            expect(track().style.transform).toBe('');
+        });
+
+        it('leaves a field alone while it is typed in', async () => {
+            const field = document.createElement('textarea');
+            container.querySelector('main')!.append(field);
+
+            field.focus();
+            await swipe(40, 240, { count: 1, target: field });
+            expect(view()).toBe('chat');
+
+            field.blur();
+            await swipe(40, 240, { count: 1, target: field });
+            expect(view()).toBe('list');
+            field.remove();
+        });
     });
 
     it('comes back to the chat when one is chosen in the list', async () => {
