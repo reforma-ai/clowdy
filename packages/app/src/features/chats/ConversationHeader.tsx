@@ -3,19 +3,22 @@ import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
 import { ContentColumn } from '@clowdy/components/ContentColumn';
 import { Input } from '@clowdy/components/Input';
+import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import * as m from '@clowdy/i18n/messages';
-import { ArrowUp } from '@clowdy/icons/14';
+import { ArrowUp, More } from '@clowdy/icons/14';
 import { useEffect, useRef, useState } from 'react';
 
 import { useRunLabel } from '../../shared';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { openChat, openRun } from './archiveChat';
+import { ChatMenu } from './ChatMenu';
 import styles from './ConversationHeader.module.css';
 import { perform } from './commands';
 import { conversationHeaderPath, foldedPath, type HeaderTarget } from './conversationHeaderPath';
 import { useConversationPromptJump } from './conversationPromptJump';
+import { useChatActions } from './useChatActions';
 
-import type { Chat, Run } from '@clowdy/protocol';
+import type { Chat, ChatId, Run } from '@clowdy/protocol';
 
 export interface ConversationHeaderProps {
     /** The chat the page belongs to. Absent only for a sub-agent whose chat is gone. */
@@ -32,6 +35,7 @@ export interface ConversationHeaderProps {
  * The header over every conversation, made of the chats' own titles, in the column of the messages (not at the page's edge) and in the type of a heading of a card (`heading-5`), with no border. A chat shows its title; a thread the path down to it (`Chat › Thread`); a native sub-agent the path of
  * its chat and then its own name, with the sub-agents it runs inside between them. Every part but the last opens that page; the last is the page itself. A long path folds its
  * middle into `…`, which opens it out, and titles truncate. It has no status of the run: the stream, the box and the list's dots say it. A sub-agent's own part is what it was asked to do (`runLabel`), so there is no line for it under the path. Stop, the model and the mode are in the message box, not here.
+ * After the title of a chat is the `⋯` with the menu its row in the list has: on a phone the list is out of sight and its rows have no hover.
  */
 export function ConversationHeader({
     chat,
@@ -49,6 +53,9 @@ export function ConversationHeader({
     const jumpToLastPrompt = onJumpToLastPrompt ?? promptJump?.jumpToLastPrompt;
     const [isOpenedOut, setIsOpenedOut] = useState(false);
     const pathRef = useRef<HTMLDivElement>(null);
+    const [renamingId, setRenamingId] = useState<ChatId | null>(null);
+    // The chat the page is, which can be renamed and has the menu: not one in the archive, nor the chat of a sub-agent.
+    const own = chat && !subagent && chat.archivedAt === undefined ? chat : undefined;
 
     const parts = conversationHeaderPath({
         chats: project.chats,
@@ -80,41 +87,53 @@ export function ConversationHeader({
         <header className={styles.root} data-conversation-header="">
             <ContentColumn className={styles.header}>
                 <div className={styles.line}>
-                    <div ref={pathRef} className={styles.path}>
-                        <Breadcrumb variant="heading-5" aria-label={m.desktop_conversation_conversation_path()}>
-                            {foldedPath(parts, isOpenedOut).map((item, index, items) => {
-                                if ('fold' in item)
-                                    return (
-                                        <Breadcrumb.Link key="fold" onPress={() => setIsOpenedOut(true)}>
-                                            <span aria-hidden>…</span>
-                                            <span className={styles.visuallyHidden}>{`Show ${item.hidden} more`}</span>
+                    <div className={styles.title}>
+                        <div ref={pathRef} className={styles.path}>
+                            <Breadcrumb variant="heading-5" aria-label={m.desktop_conversation_conversation_path()}>
+                                {foldedPath(parts, isOpenedOut).map((item, index, items) => {
+                                    if ('fold' in item)
+                                        return (
+                                            <Breadcrumb.Link key="fold" onPress={() => setIsOpenedOut(true)}>
+                                                <span aria-hidden>…</span>
+                                                <span
+                                                    className={styles.visuallyHidden}
+                                                >{`Show ${item.hidden} more`}</span>
+                                            </Breadcrumb.Link>
+                                        );
+
+                                    const { target } = item;
+
+                                    return index === items.length - 1 ? (
+                                        <Breadcrumb.Page key={item.key} className={styles.page}>
+                                            {own ? (
+                                                <ChatTitle
+                                                    chat={own}
+                                                    label={item.label}
+                                                    isRenaming={renamingId === own.id}
+                                                    onRenaming={next => setRenamingId(next ? own.id : null)}
+                                                />
+                                            ) : (
+                                                <span title={item.label}>{item.label}</span>
+                                            )}
+                                        </Breadcrumb.Page>
+                                    ) : (
+                                        <Breadcrumb.Link
+                                            key={item.key}
+                                            isDisabled={target === undefined}
+                                            onPress={target && (() => open(target))}
+                                        >
+                                            {/* A title that is cut short reads in full on hover; a chat in the archive says why it does not open. */}
+                                            <span title={target ? item.label : `${item.label}, in the archive`}>
+                                                {item.label}
+                                            </span>
                                         </Breadcrumb.Link>
                                     );
-
-                                const { target } = item;
-
-                                return index === items.length - 1 ? (
-                                    <Breadcrumb.Page key={item.key} className={styles.page}>
-                                        {chat && !subagent && chat.archivedAt === undefined ? (
-                                            <ChatTitle chat={chat} label={item.label} />
-                                        ) : (
-                                            <span title={item.label}>{item.label}</span>
-                                        )}
-                                    </Breadcrumb.Page>
-                                ) : (
-                                    <Breadcrumb.Link
-                                        key={item.key}
-                                        isDisabled={target === undefined}
-                                        onPress={target && (() => open(target))}
-                                    >
-                                        {/* A title that is cut short reads in full on hover; a chat in the archive says why it does not open. */}
-                                        <span title={target ? item.label : `${item.label}, in the archive`}>
-                                            {item.label}
-                                        </span>
-                                    </Breadcrumb.Link>
-                                );
-                            })}
-                        </Breadcrumb>
+                                })}
+                            </Breadcrumb>
+                        </div>
+                        {own && renamingId !== own.id && (
+                            <TitleMenu key={own.id} chat={own} onRename={() => setRenamingId(own.id)} />
+                        )}
                     </div>
                     {!subagent && chat?.parentChatId && chat.delegationRole && (
                         <Chip
@@ -148,15 +167,47 @@ export function ConversationHeader({
  * The title of the chat the page is, which a double click turns into a field in its own place, as the title of a row in the chat list does: Enter or leaving the field
  * renames the chat, Escape keeps the name, and there is no button to save with.
  */
-function ChatTitle({ chat, label }: { chat: Chat; label: string }) {
-    const [isRenaming, setIsRenaming] = useState(false);
-
+function ChatTitle({
+    chat,
+    label,
+    isRenaming,
+    onRenaming,
+}: {
+    chat: Chat;
+    label: string;
+    isRenaming: boolean;
+    onRenaming: (isRenaming: boolean) => void;
+}) {
     return isRenaming ? (
-        <TitleField chat={chat} onDone={() => setIsRenaming(false)} />
+        <TitleField chat={chat} onDone={() => onRenaming(false)} />
     ) : (
-        <span title={label} onDoubleClick={() => setIsRenaming(true)}>
+        <span title={label} onDoubleClick={() => onRenaming(true)}>
             {label}
         </span>
+    );
+}
+
+/** The `⋯` after the title, with the menu of the chat. */
+function TitleMenu({ chat, onRename }: { chat: Chat; onRename: () => void }) {
+    const project = useProjectState();
+    const [isOpen, setIsOpen] = useState(false);
+    const { actions } = useChatActions({ stateOf: () => project, isOpen: () => true, onRename });
+
+    return (
+        <PopoverTrigger isOpen={isOpen} onOpenChange={setIsOpen}>
+            <Button
+                variant="filling"
+                size="sm"
+                iconOnly
+                className={styles.menu}
+                aria-label={m.desktop_conversation_chat_actions()}
+            >
+                <More aria-hidden />
+            </Button>
+            <Popover placement="bottom start" spacing="xs">
+                <ChatMenu chat={chat} actions={actions} onClose={() => setIsOpen(false)} />
+            </Popover>
+        </PopoverTrigger>
     );
 }
 

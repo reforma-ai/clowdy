@@ -38,9 +38,27 @@
     }
 }
 
-.path {
+/* The path is as wide as its words, so the `⋯` stands right after them, and gives way to it when they do not fit. */
+.title {
+    display: flex;
     flex: 1;
+    align-items: center;
     min-width: 0;
+}
+
+.path {
+    flex: 0 1 auto;
+    min-width: 0;
+}
+
+/* The field of a rename has the whole line. */
+.path:has(input) {
+    flex: 1;
+}
+
+.menu {
+    flex: none;
+    margin-inline-start: var(--spacing-xs);
 }
 
 /*

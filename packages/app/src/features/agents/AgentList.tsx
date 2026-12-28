@@ -32,7 +32,6 @@ import {
 } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { folderNames, isTerminalRunStatus, mainFolder, rebindNewChatDraftKey } from '@clowdy/protocol';
-import { when } from 'mobx';
 import {
     type CSSProperties,
     type KeyboardEvent,
@@ -54,7 +53,6 @@ import { useFileDragHover } from '../../shared/useFileDragHover';
 import { ProjectSelect } from '../../shell/ProjectSelect';
 import { ProjectProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { canDiscardNewChatDraft, type NewChatDraft } from '../../stores/NewChatDrafts';
-import { foldFinishedWork } from '../../stream/turns';
 import { DeviceIcon } from '../backends/DeviceIcon';
 import {
     type BranchPullRequestKey,
@@ -62,22 +60,17 @@ import {
     branchPullRequestsOf,
 } from '../changes/branchPullRequests';
 import { abandonDraftCapture, reconcileAnnotationCaptures } from '../chats/annotationCapture';
-import { archiveChat, archiveRun } from '../chats/archiveChat';
+import { archiveRun } from '../chats/archiveChat';
 import { ChatMenu } from '../chats/ChatMenu';
-import { chatProvider, chatWritability } from '../chats/chatProvider';
-import { isRunActive } from '../chats/chatRun';
 import { perform } from '../chats/commands';
 import { draftOf, hasDraftWords, messageOf, newChatDraftKey, useDraftRevision } from '../chats/composerDrafts';
 import { filesOf, useDraftFilesRevision } from '../chats/composerFiles';
 import { replyQuoteOf, useReplyQuotesRevision } from '../chats/composerQuotes';
-import { deleteChat } from '../chats/deleteChat';
 import { DictationRowStatus, isDictatingChat } from '../chats/dictation/DictationRowStatus';
 import { discardAnnotationDraft } from '../chats/discardAnnotationDraft';
-import { downloadChat } from '../chats/download';
 import { isDraftSending } from '../chats/draftSending';
 import { hasQuestionDraftForChat } from '../chats/existingChatJournal';
-import { forkChat } from '../chats/forkChat';
-import { startHandoff } from '../chats/handoff';
+import { type ChatActions, useChatActions } from '../chats/useChatActions';
 import { workspaceHead } from '../openWith/workspaceHead';
 import { isFolderMissing } from '../settings/projects/projectView';
 import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog';
@@ -210,19 +203,6 @@ const entryKey = (entry: ListEntry) =>
                 ? `${ARCHIVE_PREFIX}${entry.key}`
                 : entry.key;
 
-/** A row's `⋯` button and the right-click menu are the same actions; a rename is a rename of the row it started on. */
-interface ChatActions {
-    rename: (chat: Chat) => void;
-    branch: (chat: Chat, handoff: boolean) => void;
-    download: (chat: Chat) => void;
-    canFork: (chat: Chat) => boolean;
-    archive: (chat: Chat) => void;
-    promote: (chat: Chat) => void;
-    remove: (chat: Chat) => void;
-    /** Why the chat can be neither archived nor deleted now; absent when it can. */
-    busy: (chat: Chat) => string | undefined;
-}
-
 /**
  * The project's agents: the row that starts a chat, then the chats in use in the person's order, each with what works for it below: the native sub-agents it
  * started and the threads its agents started in one list, oldest first, folded until the person opens them, except a compact working summary row (with Show
@@ -262,8 +242,6 @@ export function AgentList({
     const runLabel = useRunLabel();
     const [archiveOpenKey, setArchiveOpenKey] = useState<string | null>(null);
     const [discardingDrafts, setDiscardingDrafts] = useState<ReadonlySet<string>>(new Set());
-    const archiving = useRef(new Set<ChatId>());
-    const [archivingIds, setArchivingIds] = useState<ReadonlySet<ChatId>>(new Set());
     const [renamingId, setRenamingId] = useState<ChatId | null>(null);
     const saveRename = useRef<() => void>(() => {});
     const [menuChat, setMenuChat] = useState<Chat | null>(null);
@@ -298,114 +276,12 @@ export function AgentList({
     }
     const stateOfChat = (chat: Chat) => chatBinding.get(chat.id)?.state ?? project;
     const runOf = (chat: Chat) => orchestratorOf(chat, stateOfChat(chat).runs);
-    const branchBusy = useRef(false);
-    const actions: ChatActions = {
-        download: chat => void downloadChat(root.transportFor({ projectId: chat.projectId, chatId: chat.id }), chat),
-        canFork: chat => {
-            if (!chat.orchestratorRunId) return false;
-            const chatTransport =
-                chatBinding.get(chat.id)?.transport ??
-                root.transportFor({ projectId: chat.projectId, chatId: chat.id });
-            const { agents, status } = root.agentsFor({ transport: chatTransport });
-            return chatWritability(chat, runOf(chat), agents, status).writable;
-        },
-        branch: (chat, handoff) =>
-            void (async () => {
-                if (branchBusy.current || !chat.orchestratorRunId) return;
-                branchBusy.current = true;
-                const version = ui.navigationVersion;
-                const stillOpen = () => ui.navigationVersion === version;
-                const ownerState = stateOfChat(chat);
-                try {
-                    const stream = root
-                        .streamsFor({ projectId: chat.projectId, chatId: chat.id })
-                        .of(chat.orchestratorRunId);
-                    await stream.load();
-                    if (stream.status === 'loading') await when(() => stream.status !== 'loading');
-                    if (!stillOpen()) return;
-                    if (stream.status !== 'ready') {
-                        toast.error({ message: m.desktop_conversation_the_conversation_could_not_be_loaded() });
-                        return;
-                    }
-                    const answer = foldFinishedWork(stream.items, isRunActive(runOf(chat))).findLast(
-                        block => block.kind === 'item' && block.answer
-                    );
-                    if (!answer || answer.kind !== 'item') {
-                        toast.error({ message: m.desktop_conversation_there_is_no_answer_to_fork_yet() });
-                        return;
-                    }
-                    const run = runOf(chat);
-                    const engine = chatProvider(chat, run);
-                    if (!handoff && !answer.item.canFork && !engine) {
-                        toast.error({ message: m.desktop_conversation_the_agent_for_this_answer_is_unknown() });
-                        return;
-                    }
-                    if (!handoff && answer.item.canFork) {
-                        await forkChat({
-                            root,
-                            project: ownerState,
-                            ui,
-                            chatId: chat.id,
-                            itemId: answer.item.id,
-                            stillOpen,
-                        });
-                    } else {
-                        await startHandoff({
-                            root,
-                            ui,
-                            chat,
-                            run,
-                            itemId: answer.item.id,
-                            engine,
-                            stillOpen,
-                        });
-                    }
-                } finally {
-                    branchBusy.current = false;
-                }
-            })(),
-        // The popover hands focus back to its trigger as it closes: starting at once would have that blur end the rename.
-        rename: chat => void setTimeout(() => setRenamingId(chat.id), 150),
-        promote: chat => void perform(root, { type: 'chat.promote', chatId: chat.id }),
-        archive: chat => {
-            if (archiving.current.has(chat.id)) return;
-            archiving.current.add(chat.id);
-            setArchivingIds(new Set(archiving.current));
-            const ownerState = stateOfChat(chat);
-            void (async () => {
-                try {
-                    const archived = await archiveChat(root, ui, chat, selection.chat?.id === chat.id);
-                    if (archived) {
-                        // The command can finish before the event that removes the row. Do not hold it forever if the feed is interrupted.
-                        await when(
-                            () =>
-                                !ownerState.chats.has(chat.id) ||
-                                ownerState.chats.get(chat.id)?.archivedAt !== undefined,
-                            {
-                                timeout: 3000,
-                            }
-                        ).catch(() => {});
-                    }
-                } finally {
-                    archiving.current.delete(chat.id);
-                    setArchivingIds(new Set(archiving.current));
-                }
-            })();
-        },
-        remove: chat =>
-            deleteChat(root, chat, runOf(chat) !== undefined, stateOfChat(chat).threadsBelow(chat.id).length),
-        // The daemon refuses both while an agent of the chat works, or an agent of a thread that would go with it.
-        busy: chat => {
-            if (archivingIds.has(chat.id)) return m.desktop_conversation_archiving_chat();
-            if (isRunActive(runOf(chat))) return m.desktop_conversation_stop_the_chat_first();
-
-            return stateOfChat(chat)
-                .threadsBelow(chat.id)
-                .some(thread => isActiveThread(thread, stateOfChat(chat).runs))
-                ? m.desktop_conversation_stop_its_threads_first()
-                : undefined;
-        },
-    };
+    const { actions, archivingIds } = useChatActions({
+        stateOf: stateOfChat,
+        transportOf: chat => chatBinding.get(chat.id)?.transport,
+        isOpen: chat => selection.chat?.id === chat.id,
+        onRename: chat => setRenamingId(chat.id),
+    });
 
     // The chat of a sub-agent whose page is open is the open chat too, and the sub-agent's row is the selected one (the chat's row is, while that has none). The new-chat page has none.
     const openChatId = selection.draft ? undefined : selection.chat?.id;
@@ -2056,19 +1932,7 @@ export function AgentList({
             <Show when={contextMenu.isOpen ? menuChat : null}>
                 {chat => (
                     <Popover {...contextMenu.popoverProps} placement="bottom start" spacing="xs">
-                        <ChatMenu
-                            busy={actions.busy(chat)}
-                            onClose={contextMenu.close}
-                            canBranch={Boolean(chat.orchestratorRunId)}
-                            canFork={actions.canFork(chat)}
-                            onFork={() => actions.branch(chat, false)}
-                            onHandoff={() => actions.branch(chat, true)}
-                            onDownload={() => actions.download(chat)}
-                            onRename={() => actions.rename(chat)}
-                            onPromote={chat.parentChatId ? () => actions.promote(chat) : undefined}
-                            onArchive={() => actions.archive(chat)}
-                            onDelete={() => actions.remove(chat)}
-                        />
+                        <ChatMenu chat={chat} actions={actions} onClose={contextMenu.close} />
                     </Popover>
                 )}
             </Show>
@@ -2245,19 +2109,7 @@ function RowEnd({
                         tooltip={null}
                     />
                     <Popover placement="bottom end" spacing="xs">
-                        <ChatMenu
-                            busy={busy}
-                            onClose={close}
-                            canBranch={Boolean(chat.orchestratorRunId)}
-                            canFork={actions.canFork(chat)}
-                            onFork={() => actions.branch(chat, false)}
-                            onHandoff={() => actions.branch(chat, true)}
-                            onDownload={() => actions.download(chat)}
-                            onRename={() => actions.rename(chat)}
-                            onPromote={chat.parentChatId ? () => actions.promote(chat) : undefined}
-                            onArchive={() => actions.archive(chat)}
-                            onDelete={() => actions.remove(chat)}
-                        />
+                        <ChatMenu chat={chat} actions={actions} onClose={close} />
                     </Popover>
                 </PopoverTrigger>
                 {!busy && (
