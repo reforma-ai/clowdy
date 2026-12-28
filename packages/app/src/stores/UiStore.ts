@@ -2023,7 +2023,7 @@ export class UiStore {
     /** The project whose own page is open inside Settings > Projects; `null` shows the list of projects. */
     settingsProjectId: ProjectId | null = null;
     settingsProjectLabel: string | null = null;
-    /** Active Organization id or shortId selected inside Settings > Organization. */
+    /** Organization id or short ID whose detail pane is open in Settings. Null shows the list. */
     settingsOrganizationId: string | null = null;
     /** Cloud Space ID requested from a deep link to Settings > Spaces. */
     settingsOrganizationSpaceId: string | null = null;
@@ -2159,16 +2159,11 @@ export class UiStore {
 
     /** Opens Settings, on `page` when given and else on the page last shown. */
     openSettings(page?: SettingsPage): void {
-        this.#followActiveOrganization();
+        if (!this.settingsOpen || page === 'organization') this.settingsOrganizationId = null;
         this.settingsOpen = true;
         this.settingsPageShown = page !== undefined;
 
         if (page) this.settingsPage = page;
-    }
-
-    /** The organization chosen in Settings holds until Settings is closed: opened again, it starts on the one the window is on. */
-    #followActiveOrganization(): void {
-        if (!this.settingsOpen) this.settingsOrganizationId = null;
     }
 
     /** Opens Settings > Organization (or Spaces when a Space deep link is targeted) for a specific Organization. */
@@ -2180,7 +2175,7 @@ export class UiStore {
         this.settingsOpen = true;
         this.settingsPageShown = true;
         this.settingsPage = page;
-        if (organizationId !== null) this.settingsOrganizationId = organizationId;
+        this.settingsOrganizationId = page === 'organization' ? organizationId : null;
         this.settingsOrganizationSpaceId = spaceId;
         if (spaceId === null) {
             this.settingsProjectId = null;
@@ -2193,10 +2188,8 @@ export class UiStore {
         this.settingsPageShown = shown;
     }
 
-    setSettingsOrganization(organizationId: string | null, preserveSpace = false): void {
-        if (this.settingsOrganizationId === organizationId) return;
+    setSettingsOrganization(organizationId: string | null): void {
         this.settingsOrganizationId = organizationId;
-        if (!preserveSpace) this.settingsOrganizationSpaceId = null;
     }
 
     setSettingsOrganizationSpace(spaceId: string | null): void {
@@ -2209,7 +2202,6 @@ export class UiStore {
 
     /** Opens Settings > Projects, on the page of `projectId` or, without one, on the list. */
     openProjectSettings(projectId: ProjectId | null = null, label: string | null = null): void {
-        this.#followActiveOrganization();
         this.settingsOpen = true;
         this.settingsPageShown = true;
         this.settingsPage = 'projects';
@@ -2243,6 +2235,8 @@ export class UiStore {
         this.settingsPageShown = true;
         this.settingsProjectId = null;
         this.settingsProjectLabel = null;
+        this.settingsOrganizationId = null;
+        this.settingsOrganizationSpaceId = null;
     }
 
     /** The project was removed: its window state goes with it, kept or not. */
