@@ -14,6 +14,7 @@ All steps passed twice with the display off and the screen locked, and three tim
 
 - The web says when the app is closed, and lists its tabs once it connects. A local file shows no address or title.
 - A tab on show: a click changes the picture in 88 to 94 ms and typing arrives. The page keeps its 700×500 in the app.
+- A still page has two image pixels for each CSS pixel on a Retina screen, also in a hidden tab. A moving one has 1.5, and is sharp again about 0.3 s after it stops.
 - A hidden tab, or a tab whose window is hidden, takes the size of the web panel, and its own size again afterwards.
 - An agent and a viewer in one tab. A click from the web takes over.
 - An address opens a tab in the app without selecting it there.

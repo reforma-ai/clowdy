@@ -25,6 +25,23 @@ import type {
 
 const { width: WIDTH, height: HEIGHT } = HOSTED_BROWSER_AUTO_SIZE;
 const JPEG_QUALITY = 65;
+/**
+ * How sharp a stream's pictures are: image pixels for each CSS pixel of the page, at most `pixels` in all. Chromium never
+ * draws more than its screen has. A still page is sharp on a high-density display, where a text page of 720×904 takes
+ * about 370 KB. A moving one is lighter, so it keeps up over a slow connection. A picture too large to send takes the next.
+ */
+const STILL = 0;
+const MOVING = 1;
+const DETAILS = [
+    { ratio: 2, quality: 85, pixels: 4_000_000 },
+    { ratio: 1.5, quality: 65, pixels: 2_000_000 },
+    { ratio: 1, quality: 50, pixels: 1_500_000 },
+] as const;
+/** This many pictures within this time are a page that moves, unlike a click or a blinking cursor. */
+const MOVING_FRAMES = 4;
+const MOVING_MS = 300;
+/** How long a page that moved must be still before it is sent sharp. */
+const STILL_MS = 250;
 /** Actions of a stream that may wait for the page. More means that the page stopped taking them. */
 const MAX_WAITING_CONTROLS = 64;
 /** How long after a frame published during a navigation to send the page again. */
@@ -131,6 +148,12 @@ export class HostedTab {
     #verifying?: ReturnType<typeof setInterval>;
     #recaptures = 0;
     #recapturing?: ReturnType<typeof setTimeout>;
+    /** The index in `DETAILS` that the capture runs at. */
+    #detail: number = STILL;
+    #moving = false;
+    /** When the latest pictures of a page that is not known to move came. */
+    #painted: number[] = [];
+    #stilling?: ReturnType<typeof setTimeout>;
     #tail: Promise<unknown> = Promise.resolve();
     #waiting = 0;
 
@@ -378,6 +401,7 @@ export class HostedTab {
                     void this.#cancelPointer();
                     this.#clearFavicon();
                     this.#verified();
+                    this.#still();
                     void this.#stopCast();
                 },
             },
@@ -398,6 +422,7 @@ export class HostedTab {
         // Input is for what this viewer has seen, not the one before.
         this.#invalidate();
         this.#capture = capture;
+        this.#still();
         this.#loadFavicon();
         try {
             await this.#startCast();
@@ -408,16 +433,19 @@ export class HostedTab {
         return stream;
     }
 
-    async #startCast(): Promise<void> {
+    async #startCast(samePage = false): Promise<void> {
         // The upper limit is for a clock that was set back.
         const now = Date.now();
-        this.#since = Math.min(Math.max(this.#since, now), now + REPLACED_MS);
+        if (!samePage) this.#since = Math.min(Math.max(this.#since, now), now + REPLACED_MS);
         this.#verify();
+        const { width, height } = this.#size;
+        const { ratio, quality, pixels } = DETAILS[this.#detail]!;
+        const scale = Math.min(ratio, Math.sqrt(pixels / (width * height)));
         await this.#page('Page.startScreencast', {
             format: 'jpeg',
-            quality: JPEG_QUALITY,
-            maxWidth: WIDTH,
-            maxHeight: HEIGHT,
+            quality,
+            maxWidth: Math.round(width * scale),
+            maxHeight: Math.round(height * scale),
             // Skipping frames can skip the only one of a still page.
             everyNthFrame: this.#recaptures ? 1 : (this.#capture.everyNthFrame ?? 1),
         }).catch(error => {
@@ -427,6 +455,42 @@ export class HostedTab {
         });
         // The viewer can leave or fall behind while a navigation holds the start back.
         if (!this.#stream || this.#stream.paused) await this.#stopCast();
+    }
+
+    /** The page's own size, in CSS pixels. */
+    get #size(): { width: number; height: number } {
+        return this.#pageSize ?? this.#viewport ?? this.#autoSize;
+    }
+
+    /** Takes the page for a still one, so the next capture is sharp. */
+    #still(): void {
+        clearTimeout(this.#stilling);
+        this.#stilling = undefined;
+        this.#moving = false;
+        this.#painted = [];
+        this.#detail = STILL;
+    }
+
+    /** Captures a page that moves with less detail, and again with all of it once it is still. */
+    #followMotion(): void {
+        if (!this.#moving) {
+            const now = performance.now();
+            this.#painted = [...this.#painted.filter(at => now - at < MOVING_MS), now];
+            if (this.#painted.length < MOVING_FRAMES) return;
+            this.#moving = true;
+            this.#painted = [];
+            if (this.#detail < MOVING) {
+                this.#detail = MOVING;
+                void this.#recapture(true);
+            }
+        }
+        clearTimeout(this.#stilling);
+        this.#stilling = setTimeout(() => {
+            // A viewer that fell behind gets a new picture when it reads again, which starts the wait anew.
+            if (!this.#stream || this.#stream.paused) return;
+            this.#still();
+            void this.#recapture(true);
+        }, STILL_MS).unref();
     }
 
     /** Ends the stream if no picture can be shown to be of the page, so the viewer does not wait on an old one. */
@@ -452,13 +516,13 @@ export class HostedTab {
         }, ms).unref();
     }
 
-    /** Sends the page again even if it is still. */
-    async #recapture(): Promise<void> {
+    /** Sends the page again even if it is still. Pictures of the same page that are on their way still count. */
+    async #recapture(samePage = false): Promise<void> {
         const stream = this.#stream;
         if (!stream || stream.paused) return;
         void this.#stopCast();
         // Without a capture the viewer would keep an old picture. Closing lets it attach again.
-        await this.#startCast().catch(() => stream.close());
+        await this.#startCast(samePage).catch(() => stream.close());
     }
 
     async #stopCast(): Promise<void> {
@@ -472,15 +536,21 @@ export class HostedTab {
         const url = this.#url;
         if (!isPresentable(url)) return;
         const { deviceWidth, deviceHeight, pageScaleFactor: scale } = metadata;
-        const { width, height } = this.#pageSize ?? this.#viewport ?? this.#autoSize;
+        const { width, height } = this.#size;
         // A screenshot resizes the page for a moment, and the first frames after a viewport change can show the old size.
         if (Math.abs(deviceWidth - width) > 1 || Math.abs(deviceHeight - height) > 1 || !(scale > 0)) return;
         // Encoding can finish after the page or the capture changed. The time is that of the picture itself, and a
         // picture without a usable one could be of an earlier page.
         const at = typeof metadata.timestamp === 'number' ? metadata.timestamp * 1000 : Number.NaN;
         if (!(at >= this.#since && at <= Date.now() + MAX_LEAD_MS)) return;
-        if (data.length > MAX_HOSTED_BROWSER_JPEG_LENGTH) return;
+        if (data.length > MAX_HOSTED_BROWSER_JPEG_LENGTH) {
+            if (this.#detail === DETAILS.length - 1) return;
+            this.#detail++;
+            void this.#recapture(true);
+            return;
+        }
         this.#verified();
+        this.#followMotion();
         this.#stream.offer({
             sequence: ++this.#sequence,
             revision: this.#revision,

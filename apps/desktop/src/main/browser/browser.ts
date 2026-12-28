@@ -306,7 +306,7 @@ export class BrowserViews {
         if ((backgroundLease && state?.phase === 'active') || keepHost || remoteViewer) {
             const autoSize = remoteViewer && !tab.emulation.viewport ? this.#remoteAutoSizeOf(tab.id) : undefined;
             if (autoSize) {
-                const workArea = screen.getDisplayMatching(this.#window.getBounds()).workArea;
+                const { workArea, scaleFactor } = screen.getDisplayMatching(this.#window.getBounds());
                 const area = {
                     x: 0,
                     y: 0,
@@ -319,7 +319,7 @@ export class BrowserViews {
                         width: autoSize.width,
                         height: autoSize.height,
                         mobile: false,
-                        deviceScaleFactor: 1,
+                        deviceScaleFactor: scaleFactor,
                     },
                 };
             }

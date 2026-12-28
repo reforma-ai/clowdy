@@ -155,6 +155,20 @@ app.whenReady().then(async () => {
         report('connects by itself, lists the tabs, starts at the one selected in the app', { names });
 
         report('on show in the app', { visible: window.isVisible(), size: await shownSize(), hosted: !views.isTabOnShow(shownId) });
+        // A page is as sharp as the screen while it is still, and lighter while it moves.
+        const pictureWidth = () => web(`document.querySelector('#viewer img[src^="blob:"]')?.naturalWidth ?? 0`);
+        const ratio = require('electron').screen.getPrimaryDisplay().scaleFactor;
+        const sharp = Math.round(700 * Math.min(2, ratio));
+        const near = width => async () => Math.abs((await pictureWidth()) - width) <= 2;
+        await until('a sharp picture', near(sharp));
+        await inPage('shown', `void(window.moving=setInterval(()=>{document.querySelector('h1').style.left=20+(performance.now()/5)%200+'px'},16))`);
+        if (ratio >= 2) await until('a lighter picture while the page moves', near(1050));
+        await pause(600);
+        const whileMoving = await pictureWidth();
+        await inPage('shown', `clearInterval(window.moving);document.querySelector('h1').style.left=''`);
+        const stopped = Date.now();
+        await until('a sharp picture of the still page', near(sharp));
+        report('sharp while still, lighter while it moves', { still: sharp, whileMoving, sharpAgainMs: Date.now() - stopped });
         const before = await shownSize();
         await pause(Number(process.env.CLOWDY_TABS_CHECK_SETTLE ?? 700));
         const at = Date.now();
@@ -179,6 +193,8 @@ app.whenReady().then(async () => {
         await pressPage(50, 30, size.w, size.h);
         await until('the red hidden page', () => pictureIs('red'));
         assert.equal(views.state().selectedId, shownId, 'the app keeps its own selection');
+        assert.equal(await inPage('hidden', 'devicePixelRatio'), ratio, 'a hidden tab is drawn as finely as the screen');
+        await until('a sharp picture of the hidden tab', near(Math.round(size.w * Math.min(2, ratio))));
         assert.equal(await shownSize(), before);
         await shoot('3-hidden');
         report('hidden tab takes the size of the panel', size);
