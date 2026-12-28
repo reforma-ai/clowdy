@@ -5,7 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { fixtureSshKeys } from './fixtureSshKeys';
 import { SshApprovals } from './SshApprovals';
-import { SshKeysSection } from './SshKeysSection';
+import { SshKeysDialog } from './SshKeysDialog';
+import { SshKeysRow } from './SshKeysRow';
 import { sshKeySharing } from './sshKeySharing';
 
 import type { BackendMachineView } from '@clowdy/protocol';
@@ -91,36 +92,32 @@ it('asks one question after another', async () => {
     expect(document.querySelector('[role=alertdialog]')!.textContent).toContain('Sign a Git commit or tag?');
 });
 
-it('offers own Linux devices, and the keys once one is on', async () => {
+it('switches on for every device, and names own Linux ones that need an update', async () => {
     const { update } = await start('?sshKeys');
     const machines = [
         machine('machine_linux'),
         machine('old'),
+        machine('asleep', { online: false }),
         machine('mac', { platform: 'darwin' }),
         machine('of-a-colleague', { ownerUserId: 'other' }),
     ].map(item => ({ connection, machine: item }));
-    await act(async () => root.render(<SshKeysSection machines={machines} />));
+    await act(async () => root.render(<SshKeysRow machines={machines} />));
     await act(async () => undefined);
-    const switches = () => [...document.querySelectorAll<HTMLInputElement>('input[role=switch]')];
-    expect(switches()).toHaveLength(2);
-    expect(document.body.textContent).toContain('Update Clowdy on this device');
-    expect(document.body.textContent).not.toContain('Secretive');
-    await press(switches()[0]!);
-    expect(update).toHaveBeenCalledWith({
-        type: 'device',
-        id: 'enrolled:team:machine_linux',
-        name: 'machine_linux',
-        enabled: true,
-    });
-    expect(document.body.textContent).toContain('Secretive, ECDSA');
+    const switches = [...document.querySelectorAll<HTMLInputElement>('input[role=switch]')];
+    expect(switches).toHaveLength(1);
+    expect(document.body.textContent).not.toContain('Update Clowdy');
+    await press(switches[0]!);
+    expect(update).toHaveBeenCalledWith({ type: 'enabled', enabled: true });
+    expect(document.body.textContent).toMatch(/Update Clowdy[^:]*: old$/m);
 });
 
-it('lists the kept answers and forgets one', async () => {
+it('hides a key and forgets a kept answer', async () => {
     const { update } = await start('?sshKeys=on');
-    await act(async () =>
-        root.render(<SshKeysSection machines={[{ connection, machine: machine('machine_linux') }]} />)
-    );
-    await act(async () => undefined);
+    await act(async () => sshKeySharing.refresh());
+    await act(async () => root.render(<SshKeysDialog />));
+    expect(document.body.textContent).toContain('Secretive, ECDSA');
+    await press(document.querySelector<HTMLInputElement>('input[role=switch]')!);
+    expect(update).toHaveBeenCalledWith({ type: 'key', fingerprint: 'SHA256:a', shared: false });
     expect(document.body.textContent).toContain('root on backup.example.com');
     await press(button('Forget'));
     expect(update).toHaveBeenCalledWith({ type: 'forget', rule: '1' });

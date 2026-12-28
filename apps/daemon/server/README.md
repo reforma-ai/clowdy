@@ -402,7 +402,7 @@ The files of the package:
 | `ctl.ts` | The helper the script runs with the bundled Bun, shipped as `lib/ctl.js`: unit text, health, backup |
 | `unit.ts` | The systemd unit as text, with the escaping systemd needs |
 | `test-host/` | A Docker host with systemd and sshd for trying all of this, see `test-host/host.sh` |
-| `test-host/ssh-keys.sh` | Lets two such hosts log in to each other only with the SSH keys of this Mac, to try Settings > Cloud & Devices > This Mac's SSH keys by hand: `up`, then `ssh docker-2` in a chat or terminal of the first |
+| `test-host/ssh-keys.sh` | Lets two such hosts log in to each other only with the SSH keys of this Mac, to try Settings > Cloud & Devices > SSH keys from this Mac by hand: `up`, then `ssh docker-2` in a chat or terminal of the first |
 
 The package's `daemon/` folder also holds the roles' entries: `backend.js`, `backend-admin.js` and `machine.js` (`scripts/server-bundle.ts`). Its `web/` folder holds the backend's web pages, built by `apps/web`'s Vite config (see Web pages).
 
