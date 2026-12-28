@@ -10,6 +10,8 @@ export interface CiWatch {
     title?: string;
     /** The chats whose agents asked to follow it and are not told yet how it ended, and when they asked. */
     asks?: { chatId: string; at: number }[];
+    /** Its agent watches the run with a command of its own and learns the end from it: the card shows it, and no message is sent. */
+    watched?: true;
     /** When what was read last changed. */
     changedAt: number;
     /** The result (`resultOf`) its agent was told. */

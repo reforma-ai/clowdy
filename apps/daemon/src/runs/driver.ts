@@ -128,6 +128,8 @@ export interface DriverDeps {
     compactCommand(engine: EngineId): string | undefined;
     /** The generator the person chose writes the title of a chat that is still unnamed when its first turn is over (`ChatTitles`), and the agent's wait for a title of its own with it. */
     chatTitles: { settled(run: Run): void };
+    /** A tool call of the run or of a sub-agent in it, each time it changes. Must not throw. */
+    onToolCall?(run: Run, call: Extract<EngineEvent, { type: 'tool' }>): void;
 }
 
 interface LiveRun {
@@ -1778,6 +1780,8 @@ export class RunDriver {
                         if (isQuestionTool(event.name, this.deps.agents.questionToolTitles(run.engine))) {
                             break;
                         }
+
+                        this.deps.onToolCall?.(run, event);
 
                         if (event.agentId === undefined) {
                             // The card of a sub-agent's call is bookkeeping of the sub-agent that may have just come back, not something the agent did.

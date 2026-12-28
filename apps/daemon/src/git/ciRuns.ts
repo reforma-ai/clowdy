@@ -64,6 +64,14 @@ export interface CiSnapshot {
     closed?: boolean;
 }
 
+/** A workflow run that has not ended. */
+export interface ActiveRun {
+    id: number;
+    /** 0 when it is not known. */
+    createdAt: number;
+    commit?: string;
+}
+
 const MAX_STEPS = 50;
 /** Logs read in one go: the rest follows with the next read. */
 const MAX_LOGS = 5;
@@ -477,6 +485,23 @@ export class CiReader {
             await this.#addFailures(api, repo, snapshot, known);
 
             return snapshot;
+        });
+    }
+
+    /** The newest workflow runs of a repository that have not ended. */
+    activeRuns(place: Place | undefined, repo: GitHubRepo): Promise<ActiveRun[]> {
+        return this.forges.withActionsApi(place, repo, async api => {
+            const answer = okBody(await api.call('GET', `${repoPath(repo)}/actions/runs?per_page=30`));
+
+            return asArray(asObject(answer)?.workflow_runs).flatMap(item => {
+                const run = asObject(item);
+                const commit = asString(run?.head_sha);
+                const createdAt = timeOf(run?.created_at) ?? 0;
+
+                return typeof run?.id === 'number' && !isCiFinished(ciStateOf(run.status, run.conclusion))
+                    ? [{ id: run.id, createdAt, ...(commit && { commit }) }]
+                    : [];
+            });
         });
     }
 

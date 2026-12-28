@@ -315,6 +315,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 ),
             compactCommand: engine => agents.compactCommand(engine),
             chatTitles,
+            onToolCall: (run, call) => ciRuns?.noticeCall(run, call),
         });
         // Before the recovery: a turn the restart interrupted holds its chat's queue.
         const queue = new ChatQueue({ store, runs, driver, attachments, agents, dataDir: config.dataDir });

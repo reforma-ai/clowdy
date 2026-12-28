@@ -38,7 +38,7 @@ const firstText = (input: unknown, keys: string[]): string | undefined =>
     isRecord(input) ? keys.map(key => text(input[key])).find(found => found !== undefined) : undefined;
 
 /** The command an input names: text, or a list of words (an argument vector) that is joined. */
-function commandOf(input: unknown): string | undefined {
+export function commandOf(input: unknown): string | undefined {
     if (text(input)) {
         return (input as string).trim();
     }

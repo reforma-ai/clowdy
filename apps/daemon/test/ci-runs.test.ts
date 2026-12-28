@@ -2,14 +2,15 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:tes
 import { defaultAutopilotPolicy, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
 
 import { updateChatPullRequestTriage } from '../src/db/chatPullRequests';
+import { getChat } from '../src/db/chats';
 import { listCiRuns } from '../src/db/ciRuns';
 import { linkChatPullRequest, unlinkChatPullRequest } from '../src/domain/chatPullRequests';
 import { createChat } from '../src/domain/chats';
 import { buildCiPrompt, CiRuns, chatCiRuns, MAX_CI_WAKES, waitsForCi } from '../src/runs/ciRuns';
 import { cleanTempDirs, Harness, ScriptEngine, scriptEngines, startHarness, waitFor } from './helpers';
 
-import type { AutopilotPolicy, Chat, CiJob, CiState } from '@clowdy/protocol';
-import type { CiSnapshot } from '../src/git/ciRuns';
+import type { AutopilotPolicy, Chat, CiJob, CiState, Run } from '@clowdy/protocol';
+import type { ActiveRun, CiSnapshot } from '../src/git/ciRuns';
 import type { CiSource } from '../src/runs/ciRuns';
 
 afterAll(cleanTempDirs);
@@ -56,6 +57,7 @@ describe('CiRuns', () => {
     let pullRequest: CiSnapshot | Error;
     let reads: number;
     let reran: number[][];
+    let active: ActiveRun[];
     const wakes: string[] = [];
     let release: (() => void) | undefined;
 
@@ -70,6 +72,7 @@ describe('CiRuns', () => {
             if (pullRequest instanceof Error) throw pullRequest;
             return pullRequest;
         },
+        activeRuns: async () => active,
         rerunFailed: async (_place, _repo, ids) => {
             reran.push([...ids]);
         },
@@ -83,6 +86,7 @@ describe('CiRuns', () => {
         wakes.length = 0;
         reads = 0;
         reran = [];
+        active = [];
         run = snapshot('running');
         pullRequest = none('c1');
         release = undefined;
@@ -93,6 +97,14 @@ describe('CiRuns', () => {
                 engines: scriptEngines(
                     new ScriptEngine(async function* (turn) {
                         wakes.push(turn.options.prompt);
+                        if (turn.options.prompt.includes('watch the run'))
+                            yield {
+                                type: 'tool',
+                                toolCallId: 'call_1',
+                                name: 'Bash',
+                                input: { command: 'gh run watch 7 -R acme/app' },
+                                state: 'running',
+                            };
                         if (release === undefined && turn.options.prompt.includes('work for a while'))
                             await new Promise<void>(resolve => {
                                 release = resolve;
@@ -286,6 +298,148 @@ describe('CiRuns', () => {
             expect(await ci.unfollow(chat.id, '7')).toBe(true);
             expect(await ci.unfollow(chat.id, RUN_URL)).toBe(false);
             expect(shown(chat)).toEqual([]);
+        });
+    });
+
+    describe('a run the agent watches with a command of its own', () => {
+        const watch = (chat: Chat, command: string, state: 'running' | 'done' | 'error' = 'running', id = 'run_1') =>
+            ci.noticeCall({ id, chatId: chat.id } as Run, {
+                type: 'tool',
+                toolCallId: 'call_1',
+                name: 'Bash',
+                input: { command },
+                state,
+            });
+        const COMMAND = `gh run watch 7 -R acme/app --exit-status`;
+
+        test('is shown to its end without a message, and leaves when the person writes', async () => {
+            const chat = chatWith(defaultAutopilotPolicy('safe'));
+            watch(chat, COMMAND);
+            await pass(0);
+            expect(shown(chat)).toMatchObject([{ kind: 'run', url: RUN_URL, state: 'running' }]);
+            // Autopilot has no message to wait for.
+            expect(waitsForCi(h.store, chat, now)).toBe(false);
+
+            run = snapshot('failed');
+            await pass(15_000);
+            await pass(4 * 60_000);
+            expect(shown(chat)).toMatchObject([{ state: 'failed', canRerun: true }]);
+            expect(wakes).toHaveLength(0);
+
+            ci.personWrote(chat.id);
+            expect(shown(chat)).toEqual([]);
+            expect(listCiRuns(h.store.db, chat.id)).toEqual([]);
+        });
+
+        test('is noticed among the tool calls of a turn', async () => {
+            const chat = chatWith();
+            h.daemon.services.ciRuns.noticeCall = (...call) => ci.noticeCall(...call);
+            h.ok('chat.send', { chatId: chat.id, text: 'watch the run' });
+            await rests(chat);
+            await pass(0);
+            expect(shown(chat)).toMatchObject([{ url: RUN_URL }]);
+        });
+
+        test('tells the agent once it asks, or once the person starts the failed jobs again', async () => {
+            const chat = chatWith();
+            watch(chat, COMMAND);
+            await pass(0);
+            await ci.follow(chat.id, RUN_URL);
+            run = snapshot('failed');
+            await pass(15_000);
+            await waitFor(() => wakes.length === 1, 'the agent that asked is told');
+            await rests(chat);
+
+            run = snapshot('running', { attempt: 2 });
+            watch(chat, COMMAND, 'done');
+            watch(chat, COMMAND);
+            await pass(0);
+            run = snapshot('failed', { attempt: 2 });
+            await pass(15_000);
+            await pass(4 * 60_000);
+            expect(wakes).toHaveLength(1);
+
+            await ci.rerun(chat.id, shown(chat)[0]!.id);
+            run = snapshot('passed', { attempt: 3 });
+            await pass(15_000);
+            await waitFor(() => wakes.length === 2, 'the agent is told of the re-run');
+        });
+
+        test('is found when the command leaves it to the shell and all that runs is of one commit', async () => {
+            const chat = chatWith();
+            watch(chat, 'git push && sleep 20 && gh run watch -R acme/app $(gh run list --limit 1 --json databaseId)');
+            await pass(0);
+            expect(shown(chat)).toEqual([]);
+
+            // One that went on before the push is not the one the push starts.
+            active = [{ id: 5, commit: 'c0', createdAt: now - 60_000 }];
+            await pass(10_000);
+            expect(shown(chat)).toEqual([]);
+
+            active = [
+                { id: 8, commit: 'c2', createdAt: now },
+                { id: 7, commit: 'c1', createdAt: now },
+            ];
+            await pass(20_000);
+            expect(shown(chat)).toEqual([]);
+
+            active = [{ id: 7, commit: 'c1', createdAt: now }];
+            await pass(40_000);
+            expect(shown(chat)).toMatchObject([{ url: RUN_URL }]);
+        });
+
+        test('is not looked for any more once the command failed, or after a few tries', async () => {
+            const chat = chatWith();
+            watch(chat, COMMAND);
+            watch(chat, COMMAND, 'error');
+            await pass(0);
+            expect(reads).toBe(0);
+
+            run = new Error('not there');
+            watch(chat, COMMAND);
+            for (let i = 0; i < 10; i++) await pass(60_000);
+            expect(reads).toBe(4);
+        });
+
+        test('is looked for as long as its command goes on', async () => {
+            const chat = chatWith();
+            h.ok('chat.send', { chatId: chat.id, text: 'work for a while' });
+            const agent = await waitFor(() => release && getChat(h.store.db, chat.id)?.orchestratorRunId, 'it works');
+            run = new Error('not there');
+            watch(chat, COMMAND, 'running', agent);
+            for (let i = 0; i < 10; i++) await pass(60_000);
+
+            run = snapshot('running');
+            await pass(60_000);
+            expect(shown(chat)).toMatchObject([{ url: RUN_URL }]);
+        });
+
+        test('is found once it goes on again', async () => {
+            const chat = chatWith();
+            run = snapshot('failed');
+            watch(chat, `gh run rerun 7 --failed && ${COMMAND}`);
+            await pass(0);
+            expect(shown(chat)).toEqual([]);
+
+            run = snapshot('running', { attempt: 2 });
+            await pass(10_000);
+            expect(shown(chat)).toMatchObject([{ state: 'running' }]);
+        });
+
+        test('has no second card when it ended already or is of a linked pull request', async () => {
+            const chat = chatWith();
+            run = snapshot('passed');
+            watch(chat, COMMAND);
+            await pass(0);
+            expect(shown(chat)).toEqual([]);
+
+            linkChatPullRequest(h.store, { chatId: chat.id, url: PR_URL });
+            pullRequest = checks('running');
+            run = snapshot('running', { pullRequests: [12] });
+            watch(chat, COMMAND, 'done');
+            watch(chat, COMMAND);
+            await pass(0);
+            expect(shown(chat)).toMatchObject([{ kind: 'checks' }]);
         });
     });
 
