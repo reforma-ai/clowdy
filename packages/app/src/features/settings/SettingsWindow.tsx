@@ -337,6 +337,8 @@ const WEB_AUTH_SETTINGS_PAGES = new Set<SettingsPage>(['account', 'organization'
 export const SettingsWindow = observer(function SettingsWindow() {
     const root = useRootStore();
     const { ui, projects: localProjects, allSharedSpaces: sharedSpaces } = root;
+    // A phone has no keys to press a shortcut with.
+    const { compact } = ui;
     const [searchQuery, setSearchQuery] = useState('');
     const [headerTarget, setHeaderTarget] = useState<HTMLDivElement | null>(null);
     const [footerTarget, setFooterTarget] = useState<HTMLDivElement | null>(null);
@@ -346,10 +348,11 @@ export const SettingsWindow = observer(function SettingsWindow() {
         () =>
             PAGES.filter(candidate => {
                 if (root.cloudOnly && WEB_EXCLUDED_SETTINGS_PAGES.has(candidate.id)) return false;
+                if (compact && candidate.id === 'shortcuts') return false;
                 if (!hasWebAuth && WEB_AUTH_SETTINGS_PAGES.has(candidate.id)) return false;
                 return true;
             }),
-        [root.cloudOnly, hasWebAuth]
+        [root.cloudOnly, hasWebAuth, compact]
     );
     const spaces = root.inSpaceOrder([...localProjects, ...sharedSpaces.map(choice => root.sharedProject(choice))]);
     const scopedTransport = selectedSettingsTransport(root);

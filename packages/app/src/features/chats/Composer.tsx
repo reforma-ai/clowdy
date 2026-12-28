@@ -10,6 +10,7 @@ import {
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { Clip, CollapseAll, ExpandAll, SignIn } from '@clowdy/icons/14';
+import { usesScreenKeyboard } from '@clowdy/lib/screenKeyboard';
 import {
     chatModeForAutopilotLevel,
     rebindNewChatDraftKey,
@@ -473,7 +474,7 @@ export function Composer({
     useLayoutEffect(() => {
         const returningFromQuestion = !hidden && hiddenDraftKey.current === key;
         hiddenDraftKey.current = hidden ? key : undefined;
-        if (!returningFromQuestion || draftLocked) return;
+        if (!returningFromQuestion || draftLocked || usesScreenKeyboard()) return;
 
         const active = box.current?.ownerDocument.activeElement;
         if (active && active !== active.ownerDocument.body && !active.closest('[inert], :disabled')) return;
@@ -1901,7 +1902,8 @@ export function Composer({
                                 triggers={triggers}
                                 renderMention={MentionChip}
                                 serializeMention={serializeMention}
-                                autoFocus={!hidden && !draftLocked}
+                                // A chat that opens is to be read first: the focus would bring a keyboard on the screen up over it. An edit was asked for.
+                                autoFocus={!hidden && !draftLocked && (Boolean(editMode) || !usesScreenKeyboard())}
                                 revealSelection={collapsed}
                                 className={styles.field}
                                 minHeight={minLines ? minLines * LINE_HEIGHT : undefined}
