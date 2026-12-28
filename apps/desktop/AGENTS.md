@@ -254,7 +254,7 @@ An enrolled Linux device can ask this Mac to sign with its SSH keys (`src/main/s
 - **Refused without a question:** an agent forwarded from another server, data that is neither a login nor an SSH signature, hidden keys, adding or removing keys.
 - **Kept answers** (`sharing.ts`): consent is for one device, key, server and account. A refusal covers the login with any key, as `ssh` goes on to its next one. Questions and Touch ID prompts are limited to eight for a device, a question ends after 60 s, and what was allowed is checked again before the signature is sent.
 - **Keys** (`keySources.ts`): Secretive, 1Password, the system agent and key files with a `.pub` beside them. A key file goes into a private agent of the app at its first use, which asks for its passphrase.
-- **To check it:** `bun run test src/main/ssh`; the fixture page takes `&sshKeys=on` (the settings) and `&sshAsk=login|unknown|unverified|git|many` (the dialog).
+- **To check it:** `bun run test src/main/ssh`; the fixture page takes `&sshKeys=on` (the settings) and `&sshAsk=login|unknown|unverified|git|many` (the dialog). By hand with two Docker devices: `apps/daemon/server/test-host/ssh-keys.sh up`.
 - **Shell boundary:** main and preload are the shell's, so this needs a shell release. The backend relays the channel, so it needs this version too.
 - **Not verified:** a signature by a real Secretive, 1Password or hardware key, the Touch ID and passphrase prompts, and the notification.
 
