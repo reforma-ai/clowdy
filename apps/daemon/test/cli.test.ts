@@ -14,6 +14,7 @@ import { getChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
 import { appendItem, cutStream, updateItem } from '../src/domain/items';
 import { ToolBridge } from '../src/engine/acp/bridge';
+import { imageTools } from '../src/runs/image-tools';
 import { memoryTools } from '../src/runs/memory-tools';
 import { planUpdateTool } from '../src/runs/plan-tool';
 import { toolsFor } from '../src/runs/tools';
@@ -1535,6 +1536,17 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             ...memoryTools(toolDeps(h.daemon.services), h.run(chat.orchestratorRunId as string), 'write'),
             worktreeNameTool(toolDeps(h.daemon.services), h.run(chat.orchestratorRunId as string), chat.id),
             planUpdateTool(toolDeps(h.daemon.services), h.run(chat.orchestratorRunId as string)),
+            // There only for an agent without an image tool of its own.
+            ...imageTools(
+                {
+                    ...toolDeps(h.daemon.services),
+                    images: {
+                        generation: { enabled: true, generate: () => Promise.reject(new Error('not run')) },
+                        attachments: h.daemon.services.attachments,
+                    },
+                },
+                h.run(chat.orchestratorRunId as string)
+            ),
         ];
         const commands = new Map(
             all.filter(candidate => candidate.cli).map(candidate => [candidate.name, candidate as unknown as CliTool])
@@ -1556,6 +1568,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             'computer_cleanup',
             'git_post_commit',
             'git_pr_attribution',
+            'image_generate',
             'lock_acquire',
             'lock_release',
             'memory_delete',
