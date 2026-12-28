@@ -86,8 +86,8 @@ try {
     if (webDirectory && !web) throw new Error('CLOWDY_BACKEND_WEB_DIR has no index.html');
     const publicAuth = readBackendPublicAuth(process.env, { web: !!web });
     const publicCloud = publicAuth.registration || publicAuth.publicOrigin === DEFAULT_CLOUD_BACKEND_URL;
-    const { textLimitBytes, requestLimits } = readBackendLimits(process.env, publicCloud);
-    const limits = { attachmentQuota: readBackendAttachmentQuota(process.env, publicCloud), textLimitBytes };
+    const { requestLimits, ...storeLimits } = readBackendLimits(process.env, publicCloud);
+    const limits = { attachmentQuota: readBackendAttachmentQuota(process.env, publicCloud), ...storeLimits };
     const opened =
         postgresUrl === undefined
             ? await BackendStore.openSqlite(directory, limits)

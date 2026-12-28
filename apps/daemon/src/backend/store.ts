@@ -70,10 +70,11 @@ export interface BackendBootstrap {
     team: BackendTeam;
 }
 
-/** What one Organization may store; nothing is limited without them. */
+/** What one Organization may store and how many machines one account may have; nothing is limited without them. */
 export interface BackendStoreLimits {
     attachmentQuota?: BackendAttachmentQuotaOptions;
     textLimitBytes?: number | null;
+    machineLimit?: number | null;
 }
 
 /** A new database, deliberately unrelated to the execution daemon's database. */
@@ -81,6 +82,7 @@ export class BackendStore {
     readonly access: BackendAccess;
     readonly attachmentQuota: BackendAttachmentQuota;
     readonly textQuota: BackendTextQuota;
+    readonly machineLimit: number | null;
 
     private constructor(
         readonly db: BackendDatabase,
@@ -92,6 +94,7 @@ export class BackendStore {
         this.access = new BackendAccess();
         this.attachmentQuota = new BackendAttachmentQuota(directory, limits.attachmentQuota);
         this.textQuota = new BackendTextQuota(limits.textLimitBytes);
+        this.machineLimit = limits.machineLimit ?? null;
     }
 
     static async open(

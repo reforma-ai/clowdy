@@ -73,21 +73,28 @@ export async function requireOwnMachineChat(
     if (!owned) throw new BackendError('not_found', 'Chat not found');
 }
 
-/** Chats one machine may register: far more than a person opens, and a bound for a machine that makes them up. */
-const MAX_MACHINE_CHATS = 20_000;
+/**
+ * Chats the machines of one account may register: far more than a person opens, and a bound for a machine that makes them
+ * up. Those of removed machines stay and count, or replacing a machine would start over.
+ */
+const MAX_ACCOUNT_CHATS = 50_000;
 /** Tasks one report may link a chat to, and all tasks a chat is linked to by reports. */
 export const MAX_LINKED_TASKS = 500;
 
 async function machineChatRoom(tx: BackendTransaction, machineId: string): Promise<number> {
-    const row = await queryOne<{ n: number }>(tx, 'SELECT count(*) AS n FROM machine_chats WHERE "machineId"=$1', [
-        machineId,
-    ]);
-    return MAX_MACHINE_CHATS - row!.n;
+    const row = await queryOne<{ n: number }>(
+        tx,
+        `SELECT count(*) AS n FROM machine_chats WHERE "machineId" IN (
+            SELECT id FROM machines WHERE "ownerUserId"=(SELECT "ownerUserId" FROM machines WHERE id=$1)
+        )`,
+        [machineId]
+    );
+    return MAX_ACCOUNT_CHATS - row!.n;
 }
 
 async function assertMachineChatRoom(tx: BackendTransaction, machineId: string): Promise<void> {
     if ((await machineChatRoom(tx, machineId)) <= 0)
-        throw new BackendError('conflict', 'This machine has too many chats');
+        throw new BackendError('conflict', 'The machines of this account have too many chats');
 }
 
 /** Registers or updates a single native chat on a granted machine before claiming or linking tasks. */

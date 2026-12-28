@@ -418,6 +418,40 @@ describe.each<Dialect>(postgresUrl ? ['sqlite', 'postgres'] : ['sqlite'])('limit
         expect((await create(alice.token)).status).toBe(200);
     });
 
+    // Break: let one account pair any number of machines, count removed ones, or lock out a machine that pairs again.
+    test('an account has a limited number of machines, and removing one makes room', async () => {
+        const { store, call, alice, eve, machines } = await fixture(dialect, { machineLimit: 2 });
+        const pair = async (token: string, machineKey: string) =>
+            call(token, 'POST', 'pair', {
+                code: (await call(token, 'POST', 'pairings', {})).body.code,
+                machineKey,
+                name: machineKey,
+                platform: 'linux',
+                arch: 'x64',
+            });
+        const first = await pair(alice.token, 'first');
+        expect([first.status, (await pair(alice.token, 'second')).status]).toEqual([200, 200]);
+        const refused = await pair(alice.token, 'third');
+        expect([refused.status, refused.body]).toEqual([
+            409,
+            {
+                error: 'conflict',
+                message:
+                    'This account has reached its limit of 2 devices. Remove one you no longer use to add another.',
+                messageDescriptor: { key: 'daemon_device_limit', values: { limit: 2 } },
+            },
+        ]);
+        // The same machine again is no new one, and other accounts have their own limit.
+        const again = await pair(alice.token, 'first');
+        expect([again.status, again.body.machine.id]).toEqual([200, first.body.machine.id]);
+        expect((await pair(eve.credential.token, 'eve')).status).toBe(200);
+
+        await store.db.write(tx => machines.revoke(tx, alice.principal, first.body.machine.id));
+        expect((await pair(alice.token, 'third')).status).toBe(200);
+        // A removed machine that comes back takes a place again.
+        expect((await pair(alice.token, 'first')).status).toBe(409);
+    });
+
     // Break: keep every answer of personal notes, every finished machine request or every chat a machine reports.
     test('answers of personal notes, machine requests and registered chats are bounded', async () => {
         const { store, alice, user, space, machines, pair } = await fixture(dialect, {});
@@ -471,7 +505,7 @@ describe.each<Dialect>(postgresUrl ? ['sqlite', 'postgres'] : ['sqlite'])('limit
         await store.db.write(tx =>
             tx.execute(
                 `INSERT INTO machine_chats (id,"spaceId","machineId","projectId","ownerUserId","createdAt","updatedAt")
-                WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<19999)
+                WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<49999)
                 SELECT 'made_' || i, $1, $2, '', $3, 0, 0 FROM n`,
                 [space.id, machine.id, user.id]
             )
@@ -481,7 +515,7 @@ describe.each<Dialect>(postgresUrl ? ['sqlite', 'postgres'] : ['sqlite'])('limit
         await store.db.write(tx =>
             tasks.upsertMachineChats(tx, machine.id, [entry('chat_a'), entry('chat_b'), entry('made_1')])
         );
-        expect(await count('machine_chats')).toBe(20_000);
+        expect(await count('machine_chats')).toBe(50_000);
 
         // Requests that ran out on a machine that is off make room, and what finished last stays longest.
         await store.db.write(tx => tx.execute('DELETE FROM machine_requests'));
@@ -495,6 +529,15 @@ describe.each<Dialect>(postgresUrl ? ['sqlite', 'postgres'] : ['sqlite'])('limit
         );
         await ask('next');
         expect((await ask('off-0')).state).toBe('completed');
+
+        // Another machine of the account, even in place of a removed one, does not start over.
+        await store.db.write(tx => machines.revoke(tx, alice.principal, machine.id));
+        const { machine: replacement } = await pair();
+        await store.db.write(tx => tasks.upsertMachineChats(tx, replacement.id, [entry('chat_c')]));
+        expect(await count('machine_chats')).toBe(50_000);
+        await store.db.write(tx => tx.execute("DELETE FROM machine_chats WHERE id='made_2'"));
+        await store.db.write(tx => tasks.upsertMachineChats(tx, replacement.id, [entry('chat_c')]));
+        expect(await count('machine_chats')).toBe(50_000);
     }, 30_000);
 });
 
@@ -511,18 +554,28 @@ test('a machine that sends too much is slowed down, and long messages weigh more
 });
 
 test('limits are on for a public cloud, off elsewhere, and set by the environment', () => {
-    const cloud = { textLimitBytes: 256 * 1024 ** 2, requestLimits: { readsPerMinute: 1200, writesPerMinute: 300 } };
-    const off = { textLimitBytes: null, requestLimits: { readsPerMinute: null, writesPerMinute: null } };
+    const cloud = {
+        textLimitBytes: 256 * 1024 ** 2,
+        machineLimit: 5,
+        requestLimits: { readsPerMinute: 1200, writesPerMinute: 300 },
+    };
+    const off = {
+        textLimitBytes: null,
+        machineLimit: null,
+        requestLimits: { readsPerMinute: null, writesPerMinute: null },
+    };
     expect(readBackendLimits({}, true)).toEqual(cloud);
     expect(readBackendLimits({}, false)).toEqual(off);
     const env = {
         CLOWDY_BACKEND_TEXT_QUOTA_BYTES: '0',
         CLOWDY_BACKEND_READS_PER_MINUTE: '0',
         CLOWDY_BACKEND_WRITES_PER_MINUTE: '5',
+        CLOWDY_BACKEND_MACHINES_PER_ACCOUNT: '9',
     };
     for (const publicCloud of [true, false])
         expect(readBackendLimits(env, publicCloud)).toEqual({
             textLimitBytes: null,
+            machineLimit: 9,
             requestLimits: { readsPerMinute: null, writesPerMinute: 5 },
         });
     expect(() => readBackendLimits({ CLOWDY_BACKEND_WRITES_PER_MINUTE: '-1' }, true)).toThrow(
