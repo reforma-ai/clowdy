@@ -4,22 +4,22 @@ import {
     type BackendClientTrustStatus,
     type BackendIdentity,
     type BackendUser,
+    type BackendWorkspaceOperation,
     BROWSER_TUNNEL_OPERATION,
     MAX_ATTACHMENT_BYTES,
     PROTOCOL_VERSION,
     REMOTE_BROWSER_CONTROL_OPERATION,
     ROUTES,
+    SSH_RELAY_OPERATION,
 } from '@clowdy/protocol';
 
 import { CLOUD_BACKEND_CONNECTION_ID, CLOUD_BACKEND_NAME } from '../../shared/backends';
 import { enrolledDaemonId, parseEnrolledDaemonId } from '../../shared/daemons';
 import { type DaemonCall, daemonCaller } from '../localProcess';
 import { CloudBrowserTunnelError, openCloudBrowserProxy } from '../remote/browserCloudProxy';
-import {
-    CloudBrowserControlClient,
-    CloudBrowserControlError,
-    type CloudBrowserControlHandlers,
-} from '../remote/browserControlCloud';
+import { CloudBrowserControlClient, type CloudBrowserControlHandlers } from '../remote/browserControlCloud';
+import { CloudSocketError } from '../remote/cloudSocket';
+import { openCloudSshRelay } from '../remote/sshRelayCloud';
 import { administrationAvailable } from './administration';
 import { BACKEND_BUSY, type BackendLane, BackendPool, type BackendTarget } from './client';
 import { newBackendConnectionId } from './ids';
@@ -47,6 +47,7 @@ import type {
 } from '../../shared/backends';
 import type { BrowserCarrier, BrowserProxy, DaemonAddress } from '../remote/connection';
 import type { RemoteBrowserRoute } from '../remote/service';
+import type { CloudSshRelay, CloudSshRelayHandlers } from '../remote/sshRelayCloud';
 import type { BackendCall } from './client';
 
 export const BACKEND_METHODS: readonly BackendMethod[] = ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'];
@@ -194,11 +195,15 @@ export interface BackendServiceDeps {
     remoteBrowserControlEnabled?: boolean;
     /** Opens the authenticated Cloud browser controller WebSocket for one enrolled device (defaults to `CloudBrowserControlClient.connect`). */
     openCloudBrowserControl?: typeof CloudBrowserControlClient.connect;
+    /** Lets this desktop lend its SSH keys to enrolled devices (defaults to `false`). */
+    sshRelayEnabled?: boolean;
+    /** Opens the SSH key channel to one enrolled device (defaults to `openCloudSshRelay`). */
+    openCloudSshRelay?: typeof openCloudSshRelay;
     log?: (message: string) => void;
 }
 
-/** One eligible enrolled workspace ready to host a scoped remote Desktop browser controller. */
-export interface RemoteBrowserControlTarget {
+/** One enrolled device, connected on a verified saved account, that offers a channel the desktop opens to it. */
+export interface DeviceChannelTarget {
     readonly daemonId: string;
     readonly deviceKey: string;
     readonly connected: AbortSignal;
@@ -317,6 +322,8 @@ export class BackendService implements BackendsBridge {
     readonly #openCloudBrowserProxy: typeof openCloudBrowserProxy;
     readonly #remoteBrowserControlEnabled: boolean;
     readonly #openCloudBrowserControl: typeof CloudBrowserControlClient.connect;
+    readonly #sshRelayEnabled: boolean;
+    readonly #openCloudSshRelay: typeof openCloudSshRelay;
     /** Enrolled devices (`connectionId\0backendId\0userId\0machineId`) observed advertising `browser-tunnel` on their saved account. */
     readonly #cloudBrowserAdvertised = new Set<string>();
     /** Browser routes being opened or in use, by the machine binding they rely on. */
@@ -353,6 +360,8 @@ export class BackendService implements BackendsBridge {
         openCloudBrowserProxy: openCloudProxy = openCloudBrowserProxy,
         remoteBrowserControlEnabled = false,
         openCloudBrowserControl: openCloudControl = CloudBrowserControlClient.connect,
+        sshRelayEnabled = false,
+        openCloudSshRelay: openSshRelay = openCloudSshRelay,
         log = () => undefined,
     }: BackendServiceDeps) {
         this.#tunnels = tunnels;
@@ -387,6 +396,8 @@ export class BackendService implements BackendsBridge {
         this.#openCloudBrowserProxy = openCloudProxy;
         this.#remoteBrowserControlEnabled = remoteBrowserControlEnabled === true;
         this.#openCloudBrowserControl = openCloudControl;
+        this.#sshRelayEnabled = sshRelayEnabled === true;
+        this.#openCloudSshRelay = openSshRelay;
         this.#log = log;
     }
 
@@ -760,25 +771,8 @@ export class BackendService implements BackendsBridge {
      * Enrolled workspaces currently connected on a verified saved account whose worker advertises
      * `remote-browser-control`. Always empty while `remoteBrowserControlEnabled` is off.
      */
-    remoteBrowserControlTargets(): readonly RemoteBrowserControlTarget[] {
-        if (!this.#remoteBrowserControlEnabled || this.#closed) return [];
-        const targets: RemoteBrowserControlTarget[] = [];
-        for (const [key, workspace] of this.#workspaces) {
-            if (typeof key !== 'string' || !parseEnrolledDaemonId(key)) continue;
-            const binding = this.#browserSelection(key);
-            if (!binding || binding.workspace !== workspace) continue;
-            const connected = workspace.connectedSignal;
-            if (
-                workspace.status === 'connected' &&
-                connected &&
-                !connected.aborted &&
-                workspace.capabilities !== undefined &&
-                workspace.operations.includes(REMOTE_BROWSER_CONTROL_OPERATION)
-            ) {
-                targets.push({ daemonId: key, deviceKey: browserDeviceKey(binding.selection), connected });
-            }
-        }
-        return targets;
+    remoteBrowserControlTargets(): readonly DeviceChannelTarget[] {
+        return this.#remoteBrowserControlEnabled ? this.#channelTargets(REMOTE_BROWSER_CONTROL_OPERATION) : [];
     }
 
     /**
@@ -790,9 +784,79 @@ export class BackendService implements BackendsBridge {
         handlers: CloudBrowserControlHandlers,
         signal: AbortSignal
     ): Promise<RemoteBrowserControlHandle> {
+        const { channel, ...rest } = await this.#openChannel(
+            {
+                daemonId,
+                operation: REMOTE_BROWSER_CONTROL_OPERATION,
+                enabled: this.#remoteBrowserControlEnabled,
+                connect: (target, lifetime) => this.#openCloudBrowserControl({ ...target, handlers }, lifetime),
+            },
+            signal
+        );
+        return { client: channel, ...rest };
+    }
+
+    /** Connected devices whose programs can use SSH keys of a desktop. */
+    sshRelayTargets(): readonly DeviceChannelTarget[] {
+        return this.#sshRelayEnabled ? this.#channelTargets(SSH_RELAY_OPERATION) : [];
+    }
+
+    /** Opens the channel on which one device asks for signatures. It ends with `signal`, the connection to the device, or the account. */
+    async openSshRelay(daemonId: string, handlers: CloudSshRelayHandlers, signal: AbortSignal): Promise<CloudSshRelay> {
+        const { channel } = await this.#openChannel(
+            {
+                daemonId,
+                operation: SSH_RELAY_OPERATION,
+                enabled: this.#sshRelayEnabled,
+                connect: (target, lifetime) => this.#openCloudSshRelay({ ...target, handlers }, lifetime),
+            },
+            signal
+        );
+        return channel;
+    }
+
+    #channelTargets(operation: BackendWorkspaceOperation): readonly DeviceChannelTarget[] {
+        if (this.#closed) return [];
+        const targets: DeviceChannelTarget[] = [];
+        for (const [key, workspace] of this.#workspaces) {
+            if (typeof key !== 'string' || !parseEnrolledDaemonId(key)) continue;
+            const binding = this.#browserSelection(key);
+            if (!binding || binding.workspace !== workspace) continue;
+            const connected = workspace.connectedSignal;
+            if (
+                workspace.status === 'connected' &&
+                connected &&
+                !connected.aborted &&
+                workspace.capabilities !== undefined &&
+                workspace.operations.includes(operation)
+            ) {
+                targets.push({ daemonId: key, deviceKey: browserDeviceKey(binding.selection), connected });
+            }
+        }
+        return targets;
+    }
+
+    /** Opens a socket the desktop answers on, for the account and connection the device has now. `unsupported` means that another try would be refused as well. */
+    async #openChannel<T extends { close(reason?: string): void }>(
+        {
+            daemonId,
+            operation,
+            enabled,
+            connect,
+        }: {
+            daemonId: string;
+            operation: BackendWorkspaceOperation;
+            enabled: boolean;
+            connect: (
+                target: { url: string; token: string; machineId: string; ca?: string | null },
+                lifetime: AbortSignal
+            ) => Promise<T>;
+        },
+        signal: AbortSignal
+    ): Promise<{ channel: T; deviceKey: string; connected: AbortSignal }> {
         signal.throwIfAborted();
-        if (!this.#remoteBrowserControlEnabled || this.#closed) {
-            throw new BrowserRouteError('unsupported', 'Remote browser controller is not enabled');
+        if (!enabled || this.#closed) {
+            throw new BrowserRouteError('unsupported', 'The device channel is not enabled');
         }
         const binding = this.#browserSelection(daemonId);
         const workspace = binding?.workspace;
@@ -804,9 +868,9 @@ export class BackendService implements BackendsBridge {
             !connected ||
             connected.aborted ||
             !workspace.capabilities ||
-            !workspace.operations.includes(REMOTE_BROWSER_CONTROL_OPERATION)
+            !workspace.operations.includes(operation)
         ) {
-            throw new BrowserRouteError('unsupported', 'This device does not advertise a remote browser controller');
+            throw new BrowserRouteError('unsupported', 'This device does not offer the channel');
         }
         const { selection } = binding;
         const { backendId, userId, machineId, connectionId } = selection;
@@ -826,36 +890,28 @@ export class BackendService implements BackendsBridge {
             if ('failure' in resolved) {
                 const refused = resolved.failure.status === 401 || resolved.failure.status === 403;
                 throw refused
-                    ? new BrowserRouteError('unsupported', 'This account cannot control browsers on this device')
+                    ? new BrowserRouteError('unsupported', 'This account cannot open the device channel')
                     : new BrowserRouteError('unavailable', 'The workspace backend is unavailable');
             }
             if (!resolved.target.token) {
-                throw new BrowserRouteError('unsupported', 'This account cannot control browsers on this device');
+                throw new BrowserRouteError('unsupported', 'This account cannot open the device channel');
             }
             const currentWorkspace = this.#workspaces.get(daemonId);
             if (
                 !this.#isSavedAccount(selection) ||
                 currentWorkspace?.connectedSignal !== connected ||
                 !currentWorkspace.capabilities ||
-                !currentWorkspace.operations.includes(REMOTE_BROWSER_CONTROL_OPERATION)
+                !currentWorkspace.operations.includes(operation)
             ) {
                 throw new BrowserRouteError('unavailable', 'The workspace connection changed');
             }
-            const client = await this.#openCloudBrowserControl(
-                {
-                    url: resolved.target.url,
-                    token: resolved.target.token,
-                    machineId,
-                    ca: resolved.target.ca,
-                    handlers,
-                },
-                lifetime
-            );
+            const { url, token, ca } = resolved.target;
+            const channel = await connect({ url, token, machineId, ca }, lifetime);
             if (lifetime.aborted) {
-                client.close('aborted');
+                channel.close('aborted');
                 lifetime.throwIfAborted();
             }
-            return { client, deviceKey, connected };
+            return { channel, deviceKey, connected };
         } catch (error) {
             signal.throwIfAborted();
             if (lifetime.aborted) {
@@ -863,23 +919,17 @@ export class BackendService implements BackendsBridge {
                 throw new BrowserRouteError('unavailable', 'The connection to this device was lost');
             }
             if (error instanceof BrowserRouteError) throw error;
-            if (error instanceof CloudBrowserControlError) {
-                if (
-                    error.statusCode === 400 ||
-                    error.statusCode === 401 ||
-                    error.statusCode === 403 ||
-                    error.statusCode === 404
-                ) {
-                    throw new BrowserRouteError('unsupported', 'This device refused the remote browser controller');
-                }
-                throw new BrowserRouteError('unavailable', 'The remote browser controller is not ready');
+            if (error instanceof CloudSocketError) {
+                throw [400, 401, 403, 404].includes(error.statusCode ?? 0)
+                    ? new BrowserRouteError('unsupported', 'This device refused the channel')
+                    : new BrowserRouteError('unavailable', 'The device channel is not ready');
             }
             const refused =
                 error instanceof BackendInputError ||
                 (error instanceof BackendCheckError && error.status === 'unauthorized');
             throw refused
-                ? new BrowserRouteError('unsupported', 'This account cannot control browsers on this device')
-                : new BrowserRouteError('unavailable', 'The remote browser controller could not be verified');
+                ? new BrowserRouteError('unsupported', 'This account cannot open the device channel')
+                : new BrowserRouteError('unavailable', 'The device channel could not be verified');
         }
     }
 

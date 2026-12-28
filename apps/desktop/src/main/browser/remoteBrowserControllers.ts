@@ -11,7 +11,7 @@ import { BrowserRouteError } from '../backends/service';
 import type { BrowserContext, BrowserResult } from '@clowdy/protocol';
 import type { BrowserWindow } from 'electron';
 import type { BrowserPanelContext } from '../../shared/bridge';
-import type { BackendService, RemoteBrowserControlHandle, RemoteBrowserControlTarget } from '../backends/service';
+import type { BackendService, DeviceChannelTarget, RemoteBrowserControlHandle } from '../backends/service';
 import type { CloudBrowserControlClient, CloudBrowserControlHandlers } from '../remote/browserControlCloud';
 import type {
     DeviceBrowserAgent,
@@ -149,7 +149,7 @@ export class RemoteBrowserControllers {
     sync(): void {
         if (this.#disposed) return;
         const targets = this.deps.backends.remoteBrowserControlTargets();
-        const eligible = new Map<string, RemoteBrowserControlTarget>();
+        const eligible = new Map<string, DeviceChannelTarget>();
         for (const target of targets) {
             if (!target.connected.aborted) eligible.set(target.daemonId, target);
         }
@@ -233,7 +233,7 @@ export class RemoteBrowserControllers {
         return matches.length === 1 ? matches[0] : undefined;
     }
 
-    #startSlot(target: RemoteBrowserControlTarget): void {
+    #startSlot(target: DeviceChannelTarget): void {
         const { daemonId, deviceKey, connected } = target;
         const abort = new AbortController();
         const controllerSignal = AbortSignal.any([abort.signal, connected]);

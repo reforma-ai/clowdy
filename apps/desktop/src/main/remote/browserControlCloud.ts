@@ -1,5 +1,4 @@
 import {
-    BACKEND_PROTOCOL_VERSION,
     BROWSER_ACTION_TYPES,
     BROWSER_CONTRACT_VERSION,
     type BrowserContext,
@@ -20,24 +19,14 @@ import {
 } from '@clowdy/protocol';
 import { WebSocket } from 'ws';
 
-const MACHINE_ID = /^[A-Za-z0-9_-]{1,200}$/;
-const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
-const DEFAULT_HANDSHAKE_TIMEOUT_MS = 12_000;
-const DEFAULT_HEARTBEAT_INTERVAL_MS = 25_000;
-const DEFAULT_HEARTBEAT_TIMEOUT_MS = 10_000;
-const MAX_ERROR_BODY_BYTES = 16 * 1024;
-const WS_BUFFERED_LIMIT = REMOTE_BROWSER_CONTROL_MAX_MESSAGE_BYTES + 64 * 1024;
+import {
+    DEFAULT_HEARTBEAT_INTERVAL_MS,
+    DEFAULT_HEARTBEAT_TIMEOUT_MS,
+    openCloudSocket,
+    startCloudHeartbeat,
+} from './cloudSocket';
 
-export class CloudBrowserControlError extends Error {
-    constructor(
-        message: string,
-        readonly statusCode?: number,
-        readonly body?: string
-    ) {
-        super(message);
-        this.name = 'CloudBrowserControlError';
-    }
-}
+const WS_BUFFERED_LIMIT = REMOTE_BROWSER_CONTROL_MAX_MESSAGE_BYTES + 64 * 1024;
 
 export interface CloudBrowserControlHandlers {
     /** Executes one strictly browser-scoped action against the caller's live routed tab adapter for its bound place. */
@@ -73,99 +62,6 @@ export interface CloudBrowserControlOptions {
     heartbeatTimeoutMs?: number;
 }
 
-function validateControlEndpoint(url: string, machineId: string, token: string): string {
-    if (!MACHINE_ID.test(machineId)) throw new CloudBrowserControlError('Invalid machine identity');
-    if (typeof token !== 'string' || !token.trim() || /[\r\n]/.test(token)) {
-        throw new CloudBrowserControlError('A valid desktop bearer token is required');
-    }
-    let parsed: URL;
-    try {
-        parsed = new URL(url);
-    } catch {
-        throw new CloudBrowserControlError('Invalid backend URL');
-    }
-    if (parsed.username || parsed.password || parsed.search || parsed.hash) {
-        throw new CloudBrowserControlError('Backend URL must not contain credentials, query parameters, or fragments');
-    }
-    const isHttps = parsed.protocol === 'https:';
-    const isLoopbackHttp = parsed.protocol === 'http:' && LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
-    if (!isHttps && !isLoopbackHttp) {
-        throw new CloudBrowserControlError('A backend URL must use https, or http on loopback only');
-    }
-    const wsProtocol = isHttps ? 'wss:' : 'ws:';
-    const basePath = parsed.pathname.replace(/\/+$/, '');
-    return `${wsProtocol}//${parsed.host}${basePath}/v1/machines/${encodeURIComponent(machineId)}/daemon/v1/${REMOTE_BROWSER_CONTROL_REST}`;
-}
-
-function startWsHeartbeat(
-    ws: WebSocket,
-    intervalMs: number,
-    timeoutMs: number
-): { activity: () => void; stop: () => void } {
-    const tickMs = Math.max(1, Math.min(intervalMs, Math.floor(timeoutMs / 2)));
-    const sleepGapMs = Math.max(timeoutMs * 2, tickMs * 4);
-    let stopped = false;
-    let lastActivityAt = Date.now();
-    let lastTickAt = lastActivityAt;
-    let awaitingPongAt: number | undefined;
-    let timer: ReturnType<typeof setInterval> | undefined;
-
-    const activity = () => {
-        awaitingPongAt = undefined;
-        lastActivityAt = Date.now();
-    };
-
-    const fail = () => {
-        stop();
-        try {
-            ws.terminate();
-        } catch {
-            // Closed already.
-        }
-    };
-
-    const sendPing = (timestamp: number) => {
-        try {
-            ws.ping();
-            awaitingPongAt = timestamp;
-        } catch {
-            fail();
-        }
-    };
-
-    const tick = () => {
-        if (stopped || ws.readyState !== WebSocket.OPEN) return;
-        const current = Date.now();
-        const gap = current - lastTickAt;
-        lastTickAt = current;
-
-        if (gap >= sleepGapMs) {
-            sendPing(current);
-            return;
-        }
-        if (awaitingPongAt !== undefined) {
-            if (current - awaitingPongAt >= timeoutMs) fail();
-            return;
-        }
-        if (current - lastActivityAt >= intervalMs) {
-            sendPing(current);
-        }
-    };
-
-    const stop = () => {
-        if (stopped) return;
-        stopped = true;
-        if (timer !== undefined) clearInterval(timer);
-        timer = undefined;
-        ws.off('pong', activity);
-    };
-
-    ws.on('pong', activity);
-    timer = setInterval(tick, tickMs);
-    timer.unref?.();
-    return { activity, stop };
-}
-
 /**
  * Main-process scoped Desktop browser controller transport over the authenticated Cloud workspace relay.
  *
@@ -193,7 +89,7 @@ export class CloudBrowserControlClient {
     ) {
         this.#ws = ws;
         this.#handlers = handlers;
-        const heartbeat = startWsHeartbeat(ws, heartbeatIntervalMs, heartbeatTimeoutMs);
+        const heartbeat = startCloudHeartbeat(ws, heartbeatIntervalMs, heartbeatTimeoutMs);
         this.#stopHeartbeat = heartbeat.stop;
 
         const onLifetimeAbort = () => this.close('aborted');
@@ -327,104 +223,32 @@ export class CloudBrowserControlClient {
         options: CloudBrowserControlOptions,
         lifetime: AbortSignal
     ): Promise<CloudBrowserControlClient> {
-        lifetime.throwIfAborted();
-        const wsUrl = validateControlEndpoint(options.url, options.machineId, options.token);
-        const handshakeTimeoutMs = options.handshakeTimeoutMs ?? DEFAULT_HANDSHAKE_TIMEOUT_MS;
-        const heartbeatIntervalMs = options.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
-        const heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? DEFAULT_HEARTBEAT_TIMEOUT_MS;
-        const hello: BrowserHello = {
-            type: 'hello',
-            version: options.version ?? BROWSER_CONTRACT_VERSION,
-            actions: [...(options.actions ?? BROWSER_ACTION_TYPES)],
-        };
-
-        return new Promise<CloudBrowserControlClient>((resolve, reject) => {
-            let settled = false;
-            const ws = new WebSocket(wsUrl, [REMOTE_BROWSER_CONTROL_SUBPROTOCOL], {
-                headers: {
-                    authorization: `Bearer ${options.token}`,
-                    'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION),
-                },
-                handshakeTimeout: handshakeTimeoutMs,
+        return openCloudSocket(
+            {
+                url: options.url,
+                token: options.token,
+                machineId: options.machineId,
+                ca: options.ca,
+                rest: REMOTE_BROWSER_CONTROL_REST,
+                subprotocol: REMOTE_BROWSER_CONTROL_SUBPROTOCOL,
                 maxPayload: REMOTE_BROWSER_CONTROL_MAX_REQUEST_BYTES,
-                perMessageDeflate: false,
-                rejectUnauthorized: true,
-                ...(options.ca ? { ca: options.ca } : {}),
-            });
-
-            const handshakeTimer = setTimeout(() => {
-                finish(new CloudBrowserControlError('Cloud browser control handshake timed out'));
-            }, handshakeTimeoutMs);
-
-            const finish = (err?: Error) => {
-                if (settled) return;
-                settled = true;
-                clearTimeout(handshakeTimer);
-                lifetime.removeEventListener('abort', onAbort);
-                if (err) {
-                    ws.terminate();
-                    reject(err);
-                } else {
-                    resolve(
-                        new CloudBrowserControlClient(
-                            ws,
-                            options.handlers,
-                            hello,
-                            heartbeatIntervalMs,
-                            heartbeatTimeoutMs,
-                            lifetime
-                        )
-                    );
-                }
-            };
-
-            const onAbort = () => finish(new CloudBrowserControlError('Cloud browser control connection aborted'));
-            lifetime.addEventListener('abort', onAbort, { once: true });
-
-            ws.once('unexpected-response', (_req, res) => {
-                const chunks: Buffer[] = [];
-                let total = 0;
-                res.on('data', (chunk: Buffer) => {
-                    if (total < MAX_ERROR_BODY_BYTES) {
-                        const take = chunk.subarray(0, MAX_ERROR_BODY_BYTES - total);
-                        chunks.push(take);
-                        total += take.byteLength;
-                    }
-                });
-                res.on('end', () => {
-                    const body = Buffer.concat(chunks).toString('utf8');
-                    finish(
-                        new CloudBrowserControlError(
-                            `Cloud relay rejected remote browser controller (${res.statusCode})`,
-                            res.statusCode,
-                            body
-                        )
-                    );
-                });
-                res.on('error', () => {
-                    finish(
-                        new CloudBrowserControlError(
-                            `Cloud relay rejected remote browser controller (${res.statusCode})`,
-                            res.statusCode
-                        )
-                    );
-                });
-            });
-
-            ws.once('error', error => {
-                finish(new CloudBrowserControlError(error.message));
-            });
-
-            ws.once('open', () => {
-                if (ws.protocol !== REMOTE_BROWSER_CONTROL_SUBPROTOCOL) {
-                    finish(
-                        new CloudBrowserControlError('Relay did not negotiate the remote browser control subprotocol')
-                    );
-                    return;
-                }
-                finish();
-            });
-        });
+                handshakeTimeoutMs: options.handshakeTimeoutMs,
+            },
+            lifetime,
+            ws =>
+                new CloudBrowserControlClient(
+                    ws,
+                    options.handlers,
+                    {
+                        type: 'hello',
+                        version: options.version ?? BROWSER_CONTRACT_VERSION,
+                        actions: [...(options.actions ?? BROWSER_ACTION_TYPES)],
+                    },
+                    options.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS,
+                    options.heartbeatTimeoutMs ?? DEFAULT_HEARTBEAT_TIMEOUT_MS,
+                    lifetime
+                )
+        );
     }
 
     get signal(): AbortSignal {
