@@ -205,8 +205,11 @@ test('ask_user keeps the preview of an option and refuses HTML that is not a pla
     ] as never);
 
     await expect(ask('<!DOCTYPE html><html></html>')).rejects.toThrow('must be an HTML fragment');
-    await expect(ask('<div><script>1</script></div>')).rejects.toThrow('must not contain <script> or <style>');
+    await expect(ask('<div><script src="http://x.test/a.js"></script></div>')).rejects.toThrow('cannot load a script');
     await expect(ask('<div><link rel="preconnect" href="http://x.test"></div>')).rejects.toThrow('must not load');
+    captured = undefined;
+    await ask('<div><style>.a{}</style><script>1</script></div>').catch(() => undefined);
+    expect(captured).toBeDefined();
     // Code about a page is not a page.
     captured = undefined;
     await ask('```html\n<script>1</script>\n```').catch(() => undefined);

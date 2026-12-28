@@ -4,7 +4,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { asciiPreview, htmlPreviewPage } from './optionPreview';
+import { asciiPreview, hasClasses, htmlPreviewPage, type PreviewPage } from './optionPreview';
+import { previewCss } from './previewTailwind';
 import { AnsweredQuestion, QuestionPanel } from './QuestionPanel';
 import { dropQuestionDraft } from './questionDrafts';
 
@@ -40,82 +41,138 @@ const question = (fields: Partial<QuestionBody> = {}): QuestionBody => ({
     options: OPTIONS,
     ...fields,
 });
-const shown = () => container.querySelector('[data-slot="option-previews"] [data-shown]')?.getAttribute('aria-label');
 const row = (id: string) => container.querySelector<HTMLElement>(`[data-option-id="${id}"]`)!;
-const fire = (target: Element, type: string, init: PointerEventInit = {}) =>
-    act(async () => {
-        target.dispatchEvent(new PointerEvent(type, { bubbles: true, ...init }));
-    });
-
-/** Longer than the pointer has to rest on an option. */
-const rest = () => act(async () => new Promise(resolve => setTimeout(resolve, 150)));
+const cards = () => [...container.querySelectorAll('[data-slot="option-preview"]')];
+const dialog = () => document.querySelector<HTMLElement>('[data-modal-window]');
+const openLarge = (index: number) => act(async () => cards()[index]!.querySelector('button')!.click());
+const page = (html: string, fields: Partial<PreviewPage> = {}) =>
+    htmlPreviewPage(html, { colors: [['--text', 'red']], dark: false, viewport: 360, ...fields });
 
 describe('the previews of a question', () => {
-    it('keeps the preview while the pointer crosses other options on its way to it', async () => {
+    it('stand in the cards of their options, and a question without them stays a list', async () => {
         await act(async () => root.render(<QuestionPanel question={question()} onAnswer={vi.fn()} />));
-        await fire(row('top'), 'pointerover');
-        await fire(container.querySelector('[data-slot="option-previews"]')!, 'pointerover');
-        await rest();
-        expect(shown()).toBe('Preview of At the side');
-    });
+        expect(cards()).toHaveLength(2);
+        expect(row('top').textContent).toContain('[top]');
+        expect(row('side').querySelector('iframe')?.getAttribute('srcdoc')).toContain('<div>side</div>');
+        expect(row('none').querySelector('[data-slot="option-preview"]')).toBeNull();
 
-    it('follows an option picked with its number', async () => {
-        await act(async () => root.render(<QuestionPanel question={question()} onAnswer={vi.fn()} />));
-        await act(async () => row('side').focus());
-        await act(async () => {
-            row('side').dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true }));
-        });
-        expect(shown()).toBe('Preview of At the top');
-    });
-
-    it('shows the recommended option, then the one pointed at, then the picked one', async () => {
-        await act(async () => root.render(<QuestionPanel question={question()} onAnswer={vi.fn()} />));
-        expect(shown()).toBe('Preview of At the side');
-
-        await fire(row('top'), 'pointerover');
-        await rest();
-        expect(shown()).toBe('Preview of At the top');
-
-        // An option without a preview has nothing to show in the place.
-        await fire(row('none'), 'pointerover');
-        await rest();
-        expect(shown()).toBe('Preview of At the side');
-
-        await act(async () => row('top').click());
-        await fire(row('top').closest('[role="group"]')!, 'pointerout', { relatedTarget: document.body });
-        expect(shown()).toBe('Preview of At the top');
-    });
-
-    it('draws nothing for a question without previews', async () => {
         const options = OPTIONS.map(({ preview: _preview, ...option }) => option);
         await act(async () => root.render(<QuestionPanel question={question({ options })} onAnswer={vi.fn()} />));
-        expect(container.querySelector('[data-slot="option-previews"]')).toBeNull();
+        expect(cards()).toHaveLength(0);
     });
 
-    it('brings the previews of an answered question back with its other options', async () => {
+    it('open large without picking, step with the arrows, and are chosen there', async () => {
+        const onAnswer = vi.fn();
+        await act(async () => root.render(<QuestionPanel question={question()} onAnswer={onAnswer} />));
+        await openLarge(1);
+        expect(dialog()?.querySelector('h2')?.textContent).toBe('At the side');
+        expect(row('side').hasAttribute('data-selected')).toBe(false);
+
+        await act(async () => {
+            document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+        });
+        expect(dialog()?.querySelector('h2')?.textContent).toBe('At the top');
+
+        const choose = [...dialog()!.querySelectorAll('button')].find(b => b.textContent === 'Choose this option')!;
+        await act(async () => choose.click());
+        expect(row('top').getAttribute('data-selected')).toBe('true');
+        expect(onAnswer).not.toHaveBeenCalled();
+    });
+
+    it('come back with the other options of an answered question, to look at only', async () => {
         await act(async () => root.render(<AnsweredQuestion question={question({ answer: 'At the top' })} />));
-        expect(shown()).toBeUndefined();
+        expect(cards()).toHaveLength(0);
 
         await act(async () => container.querySelector<HTMLElement>('button[aria-expanded]')!.click());
-        expect(shown()).toBe('Preview of At the top');
+        expect(cards()).toHaveLength(2);
+        await openLarge(0);
+        expect(dialog()?.textContent).not.toContain('Choose this option');
+    });
+});
+
+describe('the page of an HTML preview', () => {
+    it('has no scripts, links or anything from the network', () => {
+        const html = page(
+            '<div style="min-height:50vh"><link rel="preconnect" href="http://x.test"><a href="http://y.test">y</a><iframe srcdoc="z"></iframe>' +
+                '<svg><a xlink:href="http://z.test"><set attributeName="href" to="http://z.test"></set></a></svg></div>'
+        );
+        expect(html).toContain("default-src 'none'");
+        expect(html).toContain('<body><div style="min-height:180px"><a>y</a><svg><a></a></svg></div></body>');
+        // Words about CSS are not CSS.
+        expect(page('<code>height: 100vh</code>')).toContain('<code>height: 100vh</code>');
     });
 
-    it('frames HTML without scripts, presses or anything from the network', async () => {
+    it('is read in no time whatever it holds', () => {
+        const started = performance.now();
+        page(`<div style="width:${'1'.repeat(40_000)}">a</div>`);
+        expect(performance.now() - started).toBeLessThan(1000);
+    });
+
+    it('keeps its scripts when it runs, and says how tall it is', () => {
+        const mockup = `<style>.a{height:100vh}</style><a href="#x">x</a><link rel="preconnect" href="http://x.test"><script>go()</script>`;
+        expect(page(mockup)).not.toContain('<script>');
+        expect(page(mockup)).toContain('.a{height:360px}');
+
+        const live = page(mockup, { live: true });
+        expect(live).toContain('<script>go()</script>');
+        expect(live).toContain('<a href="#x">x</a>');
+        expect(live).toContain('previewHeight');
+        expect(live).not.toContain('preconnect');
+    });
+
+    it('runs cut off from the app, and hears only the height and the keys of the dialog', async () => {
+        await act(async () => root.render(<QuestionPanel question={question()} onAnswer={vi.fn()} />));
+        await openLarge(1);
+        const frame = dialog()!.querySelector('iframe')!;
+        expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-forms');
+        expect(frame.getAttribute('src')).toBe('/preview-frame');
+
+        const say = (data: unknown, source: unknown = frame.contentWindow) =>
+            act(async () => {
+                window.dispatchEvent(new MessageEvent('message', { data, source: source as Window }));
+            });
+        await say({ previewHeight: 90 }, window);
+        expect(frame.dataset.ready).toBeUndefined();
+        await say({ previewHeight: 120 });
+        expect(frame.style.height).toBe('120px');
+        await say({ previewHeight: 1e9 });
+        expect(Number.parseInt(frame.style.height)).toBeLessThanOrEqual(window.innerHeight);
+        await say({ previewKey: 'ArrowRight' });
+        expect(dialog()?.querySelector('h2')?.textContent).toBe('At the top');
+    });
+
+    it('frames its picture without scripts', async () => {
         await act(async () => root.render(<QuestionPanel question={question()} onAnswer={vi.fn()} />));
         const frame = container.querySelector('iframe')!;
-
         expect(frame.getAttribute('sandbox')).toBe('allow-same-origin');
-        expect(frame.hasAttribute('inert')).toBe(true);
+        expect(frame.closest('[inert]')).not.toBeNull();
+    });
 
-        const page = htmlPreviewPage(
-            '<div style="min-height:50vh"><link rel="preconnect" href="http://x.test"><a href="http://y.test">y</a><iframe srcdoc="z"></iframe></div>',
-            [['--text', 'red']],
-            true
-        );
-        expect(page).toContain("default-src 'none'");
-        expect(page).toContain('<body><div style="min-height:180px"><a>y</a></div></body>');
-        // Words about CSS are not CSS.
-        expect(htmlPreviewPage('<code>height: 100vh</code>', [], false)).toContain('<code>height: 100vh</code>');
+    it('has the rules of its Tailwind classes, with the colours of the app', async () => {
+        const html = `<div class="flex h-screen bg-surface dark:bg-fill hover:text-muted before:content-['</style><link>']">a</div>`;
+        expect(hasClasses(html)).toBe(true);
+        expect(hasClasses('<div style="a">class = b</div>')).toBe(false);
+
+        // Vitest gives CSS files as empty, so only the app's own colours are known here.
+        const css = await previewCss(html);
+        expect(css).toContain('display: flex');
+        expect(css).toContain('background-color: var(--surface)');
+        expect(css).toContain('color: var(--muted)');
+        // A class only the script sets has its rule too.
+        expect(await previewCss(`<b></b><script>b.className='italic'</script>`)).toContain('font-style: italic');
+        // Heights are counted from the viewport, and the names of classes stay as the HTML has them.
+        const sized = page('', { css: await previewCss('<b class="h-[50vh] max-[40rem]:hidden"></b>') });
+        expect(sized).toContain('.h-\\[50vh\\]');
+        expect(sized).toContain('height: 180px');
+        expect(sized).toContain('width < 40rem');
+        expect(css).toMatch(/dark\\:bg-fill/);
+
+        const framed = page(html, { css, dark: true });
+        expect(framed).toContain('<html class="dark">');
+        expect(framed).toContain('height: 360px');
+        // A class cannot end the style element.
+        expect(framed.split('</style>')[0]).toContain('display: flex');
+        expect(framed.slice(0, framed.indexOf('<body>'))).not.toContain('</style><link>');
     });
 });
 

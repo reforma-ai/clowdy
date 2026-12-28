@@ -13,7 +13,8 @@
         "./browserDevices": "./src/browserDevices.ts",
         "./browserEmulation": "./src/browserEmulation.ts",
         "./browserTunnelMux": "./src/browserTunnelMux.ts",
-        "./hostedBrowserStream": "./src/hostedBrowserStream.ts"
+        "./hostedBrowserStream": "./src/hostedBrowserStream.ts",
+        "./previewFrame": "./src/previewFrame.ts"
     },
     "scripts": {
         "clean": "rm -rf node_modules/{*,.*} .turbo 2>/dev/null || true",

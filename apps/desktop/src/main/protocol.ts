@@ -1,5 +1,6 @@
 import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { PREVIEW_FRAME_PAGE, PREVIEW_FRAME_PATH, PREVIEW_FRAME_POLICY } from '@clowdy/protocol/previewFrame';
 
 import { type BundleFiles, sha256 } from './bundleManifest';
 import { APP_HOST } from './security';
@@ -14,13 +15,13 @@ export const CONTENT_SECURITY_POLICY = [
     "media-src 'self' data: blob:",
     // Loopback only: the daemon listens there with a local token (see spec §5).
     "connect-src 'self' data: blob: http://127.0.0.1:* ws://127.0.0.1:*",
-    // `blob:` for the file manager's PDF preview, which frames the file as a PDF blob.
+    // `'self'` for the page an agent's mockup runs in; `blob:` for the file manager's PDF preview, which frames the file as a PDF blob.
     "frame-src 'self' blob:",
     "worker-src 'self' blob:",
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'self'",
-    // No page of the app is ever framed.
+    // No page of the app is ever framed. The one for mockups has a policy of its own.
     "frame-ancestors 'none'",
 ].join('; ');
 
@@ -53,6 +54,12 @@ export function createProtocolHandler(root: string, files: BundleFiles | null = 
         const url = new URL(request.url);
 
         if (url.host !== APP_HOST) return respond('Not found', 404);
+
+        if (url.pathname === PREVIEW_FRAME_PATH) {
+            return new Response(PREVIEW_FRAME_PAGE, {
+                headers: { 'content-type': CONTENT_TYPES['.html']!, 'content-security-policy': PREVIEW_FRAME_POLICY },
+            });
+        }
 
         const file = await resolveFile(root, url.pathname);
 

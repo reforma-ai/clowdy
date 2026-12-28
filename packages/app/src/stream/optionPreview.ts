@@ -21,27 +21,37 @@ export function asciiPreview(preview: string): string | undefined {
     return undefined;
 }
 
-/** The height a preview's frame is measured at, which is also what `100vh` in it means. */
-export const PREVIEW_VIEWPORT = 360;
+/** What `100vh` means in the small picture of a preview, whose frame is as tall as its content. */
+export const THUMBNAIL_VIEWPORT = 360;
 
-/** Elements that load something, or hold a page of their own. The frame's policy does not cover the hints of a `<link>` (`preconnect`, `dns-prefetch`). */
-const LOADERS = 'link, meta, base, script, style, iframe, frame, object, embed, template, math';
+/**
+ * Elements that load something, or hold a page of their own. The frame's policy does not cover the hints of a `<link>` (`preconnect`, `dns-prefetch`), and an animation
+ * can give a link back the address taken from it.
+ */
+const LOADERS = 'link, meta, base, iframe, frame, object, embed, math, animate, set';
 
 /** An agent's HTML without what could reach the network by itself. A stored preview may come from a daemon that did not check it, so this does not rely on the tool. */
-function inertHtml(html: string): string {
+function cleanHtml(html: string, viewport: number, live: boolean): string {
     let clean = html;
 
     // Text made from a cleaned tree can be read back as another tree, so it is clean only once a reading finds nothing to remove.
     for (let round = 0; round < 5; round++) {
-        const { body } = new DOMParser().parseFromString(clean, 'text/html');
-        const loaders = body.querySelectorAll(LOADERS);
+        // Without the tag a style or script that comes first would land in the head.
+        const { body } = new DOMParser().parseFromString(`<body>${clean}`, 'text/html');
+        const loaders = body.querySelectorAll(live ? LOADERS : `${LOADERS}, script, template`);
 
         for (const element of loaders) element.remove();
-        // Nothing in the frame can be pressed, and a browser may look up the host of a link it only shows.
-        for (const link of body.querySelectorAll('a, area')) link.removeAttribute('href');
-        // The frame is as tall as its content, so a height taken from the frame would grow with it.
+        // A link leads nowhere outside the mockup, and a browser may look up the host of one it only shows.
+        for (const link of body.querySelectorAll('a, area')) {
+            for (const name of ['href', 'xlink:href']) {
+                if (!link.getAttribute(name)?.startsWith('#')) link.removeAttribute(name);
+            }
+        }
+        for (const sheet of body.querySelectorAll('style')) {
+            sheet.textContent = fixedViewport(sheet.textContent ?? '', viewport);
+        }
         for (const element of body.querySelectorAll('[style]')) {
-            element.setAttribute('style', fixedViewport(element.getAttribute('style') ?? ''));
+            element.setAttribute('style', fixedViewport(element.getAttribute('style') ?? '', viewport));
         }
 
         clean = body.innerHTML;
@@ -51,20 +61,93 @@ function inertHtml(html: string): string {
     return '';
 }
 
-function fixedViewport(style: string): string {
-    return style.replace(/(\d*\.?\d+)[dls]?vh\b/gi, (_, share) => `${(Number(share) * PREVIEW_VIEWPORT) / 100}px`);
+/** The frame is as tall as its content, so a height taken from the frame would grow with it: it is taken from `viewport` instead. */
+function fixedViewport(css: string, viewport: number): string {
+    return css.replace(
+        /(?<![\d.])(\d+(?:\.\d+)?|\.\d+)[dls]?vh\b/gi,
+        (_, share) => `${(Number(share) * viewport) / 100}px`
+    );
 }
 
-/** The page of the frame an HTML preview is drawn in: the app's colours, and a policy that loads nothing. */
-export function htmlPreviewPage(html: string, colors: readonly (readonly [string, string])[], dark: boolean): string {
+/** Whether a preview has classes, which are Tailwind's (`previewTailwind.ts`), in its tags or set by its script. */
+export function hasClasses(html: string): boolean {
+    return /<[^>]*\sclass\s*=|\bclass(?:Name|List)\b/i.test(html);
+}
+
+export interface PreviewPage {
+    colors: readonly (readonly [string, string])[];
+    dark: boolean;
+    /** The rules of the classes in the HTML. */
+    css?: string;
+    viewport: number;
+    /** The scripts of the mockup run, in the page of `@clowdy/protocol/previewFrame`; else there are none. */
+    live?: boolean;
+}
+
+/** The lowest edge of what is seen of an element: its own, or that of a descendant it does not clip. Positioned elements take no room in the body, so they count too. */
+export function lowestEdge(element: Element): number {
+    const own = element.getBoundingClientRect().bottom;
+    const view = element.ownerDocument.defaultView;
+    if (element !== element.ownerDocument.body && view?.getComputedStyle(element).overflowY !== 'visible') return own;
+
+    return Math.max(own, ...[...element.children].map(lowestEdge));
+}
+
+/** What a live mockup tells the window around it. The mockup's own script can say the same, so neither is trusted with more than it does. */
+export interface LiveMessage {
+    /** Grows with the content; it never shrinks, so the dialog does not jump. */
+    previewHeight?: number;
+    previewKey?: string;
+}
+
+/** The keys that stay the dialog's while the focus is in the mockup. */
+export const DIALOG_KEYS = ['Escape', 'ArrowLeft', 'ArrowRight'];
+
+/** The window cannot look into a live mockup, so the page measures itself. */
+const REPORTER = `<script>(() => {
+const lowestEdge = ${lowestEdge};
+let height = 0;
+const measure = () => {
+    const next = Math.ceil(lowestEdge(document.body));
+    if (next > height) parent.postMessage({ previewHeight: (height = next) }, '*');
+};
+addEventListener('load', () => {
+    measure();
+    new ResizeObserver(measure).observe(document.body);
+    // A dialog that lies over the content takes no room in the body.
+    new MutationObserver(measure).observe(document.body, { subtree: true, childList: true, attributes: true });
+    addEventListener('resize', measure);
+});
+// The policy stops a form from being sent, and the frame would show that as an error in place of the mockup.
+addEventListener('submit', event => event.preventDefault());
+addEventListener('keydown', event => {
+    if (event.defaultPrevented || !${JSON.stringify(DIALOG_KEYS)}.includes(event.key)) return;
+    if (event.key !== 'Escape' && event.target.closest?.('input, textarea, select, [contenteditable]')) return;
+    if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+    parent.postMessage({ previewKey: event.key }, '*');
+});
+})()</script>`;
+
+/** The page of the frame an HTML preview is drawn in: the app's colours, the rules of its classes, and a policy that loads nothing. */
+export function htmlPreviewPage(html: string, { colors, dark, css = '', viewport, live = false }: PreviewPage): string {
     const variables = colors.map(([name, value]) => `${name}:${value}`).join(';');
+    // A class can carry any text (`content-['…']`), and none of it may end the style element.
+    // Only a line with a declaration has a height: the name of a class such as `h-[50vh]` stays as the HTML has it.
+    const rules = css.replace(/^.*;$/gm, line => fixedViewport(line, viewport)).replaceAll('</', '<\\/');
 
     return [
-        '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="x-dns-prefetch-control" content="off">',
-        `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">`,
+        `<!doctype html><html class="${dark ? 'dark' : ''}"><head><meta charset="utf-8">`,
+        '<meta http-equiv="x-dns-prefetch-control" content="off">',
+        // The page a live mockup is written into came with a policy of its own.
+        live
+            ? REPORTER
+            : `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">`,
+        `<style>${rules}</style>`,
         `<style>:root{color-scheme:${dark ? 'dark' : 'light'};${variables}}`,
         '*{box-sizing:border-box}',
+        // The place of an icon that could not be had keeps its room.
+        '[data-lucide]:empty{display:inline-block;width:24px;height:24px;border-radius:6px;background:var(--fill)}',
         'body{display:flow-root;margin:0;color:var(--text);font:14px/1.4 system-ui,sans-serif}</style></head>',
-        `<body>${inertHtml(html)}</body></html>`,
+        `<body>${cleanHtml(html, viewport, live)}</body></html>`,
     ].join('');
 }

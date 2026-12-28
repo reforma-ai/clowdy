@@ -1,30 +1,42 @@
 @reference '@clowdy/styles/rulesets';
 
-/* One plate above the options. Every preview lies in the same cell, so the plate is as tall as the tallest and does not move between them. */
-.previews {
-    display: grid;
+/* The picture of an option: as tall as the tallest of its row, up to a limit. */
+.plate {
+    position: relative;
+    display: flex;
     min-width: 0;
+    padding: var(--spacing-md);
+    border: 1px solid var(--color-secondary-muted-border);
     border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
-    background-color: var(--color-secondary-muted-light);
+    background-color: var(--color-surface);
+    transition: border-color var(--transition-duration-fast);
 }
 
-.preview {
-    grid-area: 1 / 1;
+.view {
+    position: relative;
+    flex: 1;
     min-width: 0;
-    max-height: min(480px, 60vh);
-    padding: var(--spacing-md) var(--spacing-lg) var(--spacing-lg);
-    overflow: auto;
-    visibility: hidden;
+    min-height: min(var(--preview-height, 7.5rem), 17.5rem);
+    overflow: hidden;
 }
 
-.preview[data-shown] {
-    visibility: visible;
+.view[data-cut] {
+    mask-image: linear-gradient(to bottom, #000 calc(100% - var(--spacing-40)), transparent);
 }
 
-.caption {
-    display: block;
-    margin-block-end: var(--spacing-md);
+.stage {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: 0 0;
+}
+
+.open {
+    position: absolute;
+    right: var(--spacing-xs);
+    bottom: var(--spacing-xs);
+    background-color: var(--color-surface-float);
 }
 
 .ascii {
@@ -41,4 +53,33 @@
     width: 100%;
     height: 0;
     border: 0;
+}
+
+.mockup {
+    min-width: 0;
+    outline: none;
+}
+
+.live {
+    display: block;
+    width: 100%;
+    border: 0;
+    opacity: 0;
+    transition: opacity var(--transition-duration-fast);
+}
+
+.live[data-ready] {
+    opacity: 1;
+}
+
+.large {
+    min-width: 0;
+    overflow: auto;
+}
+
+.steps {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+    margin-inline-end: auto;
 }

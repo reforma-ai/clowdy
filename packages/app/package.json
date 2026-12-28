@@ -70,6 +70,7 @@
         "react-aria-components": "^1.17.0",
         "react-dom": "^19.2.8",
         "streamdown": "2.7.1",
+        "tailwindcss": "4.3.5",
         "tinykeys": "4.0.1"
     },
     "devDependencies": {

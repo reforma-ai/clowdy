@@ -12,6 +12,11 @@ import babel from 'vite-plugin-babel';
 import svgr from 'vite-plugin-svgr';
 
 import { compileMessages } from '../../packages/i18n/scripts/vite.ts';
+import {
+    PREVIEW_FRAME_PAGE,
+    PREVIEW_FRAME_PATH,
+    PREVIEW_FRAME_POLICY,
+} from '../../packages/protocol/src/previewFrame.ts';
 import { pinCssLayerOrderPlugin } from '../../packages/styles/layer-order.ts';
 import { observingComponents } from '../../scripts/observing-components.ts';
 
@@ -88,6 +93,17 @@ export default defineConfig({
         }),
         svgr(),
         react(),
+        {
+            // The app serves this page itself (`src/main/protocol.ts`); the dev server has to for a screenshot.
+            name: 'clowdy-preview-frame',
+            configureServer(server) {
+                server.middlewares.use(PREVIEW_FRAME_PATH, (_request, response) => {
+                    response.setHeader('content-type', 'text/html; charset=utf-8');
+                    response.setHeader('content-security-policy', PREVIEW_FRAME_POLICY);
+                    response.end(PREVIEW_FRAME_PAGE);
+                });
+            },
+        },
     ],
     server: {
         host: '127.0.0.1',

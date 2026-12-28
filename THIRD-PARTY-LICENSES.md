@@ -196,7 +196,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 
 ## npm packages
 
-542 packages from the production dependencies of the desktop app, the daemon and the backend's web pages, with the license each declares in its `package.json`. The copyright column is the notice from the package's own license file, line by line.
+543 packages from the production dependencies of the desktop app, the daemon and the backend's web pages, with the license each declares in its `package.json`. The copyright column is the notice from the package's own license file, line by line.
 
 | Package | Version | License | Copyright | Source |
 | --- | --- | --- | --- | --- |
@@ -711,6 +711,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `stylis` | 4.4.0 | MIT | Copyright (c) 2016-present Sultan Tarimo | https://github.com/thysultan/stylis.js |
 | `supports-color` | 7.2.0 | MIT | Copyright (c) Sindre Sorhus \<sindresorhus@gmail.com\> (sindresorhus.com) | https://github.com/chalk/supports-color |
 | `tailwind-merge` | 3.7.0 | MIT | Copyright (c) 2021 Dany Castillo | https://github.com/dcastil/tailwind-merge |
+| `tailwindcss` | 4.3.5 | MIT | Copyright (c) Tailwind Labs, Inc. | https://github.com/tailwindlabs/tailwindcss |
 | `tiny-typed-emitter` | 2.1.0 | MIT | Copyright (c) 2020 Zurab Benashvili (binier) \<zura.bena@gmail.com\> | https://github.com/binier/tiny-typed-emitter |
 | `tinyexec` | 1.3.1 | MIT | Copyright (c) 2024 Tinylibs | https://github.com/tinylibs/tinyexec |
 | `tinykeys` | 4.0.1 | MIT | Copyright (c) 2020 Jamie Kyle | https://github.com/jamiebuilds/tinykeys |
