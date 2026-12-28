@@ -226,6 +226,7 @@ No page max-width or marketing grid in the product shell. Workspace and editor a
 A phone is `COMPACT_SCREEN_QUERY` in `@clowdy/lib/compactScreen`: a screen under 768px, or a short touch one. The desktop window is never that narrow. `AppShell` gives it `MobileShell`, which is made of the same screens as the wide shell.
 
 - Three views slide: the chat list over the left part, the chat, the tools over the whole screen. The app opens on the chat. Buttons at the top of the chat open the sides, and so does a swipe with two fingers. One finger keeps its own swipes: reply, switch the space, scroll wide content.
+- The chat list has no row of Spaces, whatever Settings say: its title is the menu of them, and a swipe over the list goes to the next one.
 - The tools are Info, Changes, Tasks, Files and Docs, in a bar at the bottom with Chat first. Files and Docs are view only. Ask `ui.hasPanelTab(tab)` before offering a tool, so nothing leads to one that is not there.
 - A feature does not ask for the screen size. What differs lives in the shell and the layout components: `ScreenLayout`, `SplitView` (one column at a time), `Modal` (a bottom drawer, unless `compact: 'window'`) and `SettingsLayout` (the list, then the page with Back).
 - The root size is 115% on a phone, so everything in `rem` is larger: text, spacing, controls and icons. Code that lays out by numbers takes them through `remPixels` (`@clowdy/lib/css-units`).
