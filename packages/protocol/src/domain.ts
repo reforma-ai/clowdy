@@ -1556,6 +1556,8 @@ export interface Run {
     worktree?: RunWorktree;
     /** Final report on success, error message on failure. */
     result?: string;
+    /** A sub-agent's `result` that a snapshot read with `omitResults` left out: `GET /v1/runs/:id/child-results` of its parent has it. */
+    hasResult?: boolean;
     error?: string;
     errorMessage?: MessageDescriptor;
     /**

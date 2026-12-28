@@ -164,6 +164,15 @@ export function listRuns(db: Database, projectId: string, actor?: ActorContext):
     ).map(toRun);
 }
 
+/** What the sub-agents this run started reported, by their ids. */
+export function childResults(db: Database, parentRunId: string): Record<string, string> {
+    const rows = db
+        .query('SELECT id, result FROM runs WHERE parent_run_id = ? AND result IS NOT NULL')
+        .all(parentRunId) as Array<{ id: string; result: string }>;
+
+    return Object.fromEntries(rows.map(row => [row.id, row.result]));
+}
+
 /** Writes the run. `archivedAt` goes in with a new row only: a run saved again, from a copy that may be older than the archive, keeps the flag the row has (`setRunArchivedAt`). */
 export function upsertRun(db: Database, run: Run): void {
     db.query(`

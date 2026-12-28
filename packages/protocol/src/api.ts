@@ -112,6 +112,7 @@ export interface RunPromptSuggestion {
  *                                            until the local desktop closes the response. The first line is a JSON command result.
  * POST /v1/commands                       -> body Command, answers CommandResult
  * GET  /v1/runs/:id/prompt-suggestion    -> RunPromptSuggestion | null (volatile, only for its current successful completion)
+ * GET  /v1/runs/:id/child-results        -> Record<RunId, string> (the `result` of the sub-agents this run started)
  * GET  /v1/runs/:id/items?history=changes&cursor=CURSOR -> HistoryChanges
  * GET  /v1/runs/:id/items?history=page&before=SEQ -> HistoryPage (before optional, latest by default)
  * GET  /v1/runs/:id/items?after=SEQ       -> StreamItem[] (a run's stream, also an orchestrator's chat)
@@ -289,6 +290,7 @@ export const ROUTES = {
     events: '/v1/events',
     commands: '/v1/commands',
     runPromptSuggestion: (runId: string) => `/v1/runs/${encodeURIComponent(runId)}/prompt-suggestion`,
+    runChildResults: (runId: string) => `/v1/runs/${encodeURIComponent(runId)}/child-results`,
     runItems: (runId: string) => `/v1/runs/${encodeURIComponent(runId)}/items`,
     toolImage: (runId: string, itemId: string, imageId: string) =>
         `/v1/runs/${encodeURIComponent(runId)}/items/${encodeURIComponent(itemId)}/images/${encodeURIComponent(imageId)}`,

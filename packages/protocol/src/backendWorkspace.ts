@@ -613,7 +613,7 @@ const OPERATION_SPECS = [
         operation: 'project-snapshot',
         method: 'GET',
         path: `${P}/snapshot`,
-        query: { omitTasks: boolFlag },
+        query: { omitTasks: boolFlag, omitResults: boolFlag },
     }),
     defineOp({
         operation: 'project-folder-removal',
@@ -686,6 +686,7 @@ const OPERATION_SPECS = [
         method: 'GET',
         path: `/v1/runs/${ID_TEXT}/prompt-suggestion`,
     }),
+    defineOp({ operation: 'run-child-results', method: 'GET', path: `/v1/runs/${ID_TEXT}/child-results` }),
 
     // --- Attachments & browser annotations ---
     defineOp({

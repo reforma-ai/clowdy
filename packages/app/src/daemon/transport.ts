@@ -211,6 +211,8 @@ export type AnnotationDraftStatus = { state: 'unbound' | 'discarded' } | { state
 
 export interface ProjectSnapshotQuery {
     omitTasks?: boolean;
+    /** Leaves `Run.result` out; a sub-agent that has one says so with `hasResult`, and `getChildResults` reads it. An older device sends them all. */
+    omitResults?: boolean;
 }
 
 /** The only way the UI talks to a daemon. */
@@ -629,6 +631,8 @@ export interface Transport {
      * daemon acts once. A command the daemon refused resolves with `ok: false`; a daemon out of reach rejects.
      */
     command: (command: CommandInput) => Promise<CommandResult>;
+    /** What the sub-agents a run started reported, by their run. */
+    getChildResults: (runId: RunId) => Promise<Record<RunId, string>>;
     getPromptSuggestion: (runId: string) => Promise<RunPromptSuggestion | null>;
     getHistoryChanges?: (
         runId: string,

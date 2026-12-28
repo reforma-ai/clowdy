@@ -409,7 +409,7 @@ export class HttpTransport implements Transport {
     readonly #watchTimers = new Map<symbol, ReturnType<typeof setTimeout>>();
     /** The bodies of the shared reads under way, by route (`#shared`). */
     readonly #underWay = new Map<string, { answer: Promise<unknown>; taken: boolean }>();
-    #omitTasksSupported = true;
+    #snapshotQuerySupported = true;
     readonly #foreground: InteractiveSocket;
     readonly #background: InteractiveSocket;
     readonly #files = new Set<WeakRef<HttpFileSystem>>();
@@ -692,6 +692,7 @@ export class HttpTransport implements Transport {
             body?: unknown;
             signal?: AbortSignal;
             headers?: Record<string, string>;
+            httpOnly?: boolean;
         } = {}
     ): Promise<T> {
         const answer = await this.#answer(method, path, options);
@@ -830,7 +831,7 @@ export class HttpTransport implements Transport {
         };
         // A refresh must never share a read that belonged to the previous daemon address.
         this.#underWay.clear();
-        this.#omitTasksSupported = true;
+        this.#snapshotQuerySupported = true;
         this.#foreground.reset();
         this.#background.reset();
     }
@@ -841,7 +842,7 @@ export class HttpTransport implements Transport {
         this.#token = token;
         this.#headers = headersFor(token, this.#channel);
         this.#underWay.clear();
-        this.#omitTasksSupported = true;
+        this.#snapshotQuerySupported = true;
         // Keep already-open sockets and streamed pages connected; only revive sockets that stopped after a 401 refusal.
         this.#foreground.reviveAuth();
         this.#background.reviveAuth();
@@ -1441,16 +1442,24 @@ export class HttpTransport implements Transport {
 
     async getProjectSnapshot(projectId: ProjectId, query?: ProjectSnapshotQuery): Promise<ProjectSnapshot> {
         const route = ROUTES.projectSnapshot(projectId);
-        if (!query?.omitTasks || !this.#omitTasksSupported) return this.#shared(route);
+        // The one answer that grows with a device's whole history: Cloud compresses it over HTTP, and on the socket it would hold back the feed and the
+        // answers that show the connection lives.
+        const options = { httpOnly: this.#channel.kind === 'cloud-web' };
+        const params = Object.entries(query ?? {}).flatMap(([name, value]) => (value ? [`${name}=1`] : []));
+        if (params.length === 0 || !this.#snapshotQuerySupported) return this.#shared(route, options);
         try {
-            return await this.#shared(`${route}?omitTasks=1`);
+            return await this.#shared(`${route}?${params.join('&')}`, options);
         } catch (error) {
             if (isUnknownRequest(error)) {
-                this.#omitTasksSupported = false;
-                return this.#shared(route);
+                this.#snapshotQuerySupported = false;
+                return this.#shared(route, options);
             }
             throw error;
         }
+    }
+
+    getChildResults(runId: RunId): Promise<Record<RunId, string>> {
+        return this.#get(ROUTES.runChildResults(runId));
     }
 
     getPromptSuggestion(runId: string): Promise<RunPromptSuggestion | null> {
@@ -2142,10 +2151,10 @@ export class HttpTransport implements Transport {
     }
 
     /** Share in-flight reads, giving each caller its own mutable decoded copy. The copy is only made for the second caller on: a big answer takes longer to copy than to parse. */
-    #shared<T>(route: string): Promise<T> {
+    #shared<T>(route: string, options?: { httpOnly?: boolean }): Promise<T> {
         let read = this.#underWay.get(route);
         if (!read) {
-            const pending = { answer: this.#rpc<unknown>('GET', route), taken: false };
+            const pending = { answer: this.#rpc<unknown>('GET', route, options), taken: false };
             read = pending;
             this.#underWay.set(route, pending);
             const forget = () => {

@@ -210,6 +210,23 @@ test('TunnelRequestProxy returns unified DaemonErrorEnvelope on pre-response wor
     }
 });
 
+test('a JSON answer of a device is compressed for a client that takes it, and only then', async () => {
+    const f = await fixture();
+    const project = f.h.openRepo();
+    const read = (encoding: string) =>
+        f.remote(f.client.token, `projects/${project.id}/snapshot`, 'GET', {
+            headers: { 'accept-encoding': encoding },
+            decompress: false,
+        } as RequestInit);
+    const plain = await read('identity');
+    expect(plain.headers.get('content-encoding')).toBeNull();
+    const packed = await read('gzip, br');
+    expect(packed.headers.get('content-encoding')).toBe('gzip');
+    expect(packed.headers.get('vary')).toBe('Accept-Encoding');
+    const text = new TextDecoder().decode(Bun.gunzipSync(await packed.arrayBuffer()));
+    expect(JSON.parse(text)).toEqual(await plain.json());
+});
+
 test('INTERACTIVE_HIGH_WATER_BYTES constant is 1 MiB', () => {
     expect(INTERACTIVE_HIGH_WATER_BYTES).toBe(1024 * 1024);
 });

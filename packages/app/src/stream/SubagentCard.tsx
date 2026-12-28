@@ -1,7 +1,7 @@
 import * as m from '@clowdy/i18n/messages';
 import { shownRunStatus } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
-import { use } from 'react';
+import { use, useEffect } from 'react';
 
 import { AgentMark } from '../features/agents/AgentMark';
 import { useProjectState } from '../stores';
@@ -44,6 +44,13 @@ export const SubagentCard = observer(function SubagentCard({ call, active, paren
     // The child run, when there is one, says how it ended; a call that never ended is over once its run is, though the run may work again.
     const outcome = agentOutcome(call, child, active);
     const live = outcome === undefined;
+    // A snapshot says only that there is a report: the cards of the parent's stream read theirs together.
+    const reportOf = child?.hasResult && child.result === undefined ? child.parentRunId : undefined;
+    const { chatExtrasReload } = project;
+    useEffect(() => {
+        if (reportOf) void project.readChildResults(reportOf);
+    }, [project, reportOf, chatExtrasReload]);
+    const reported = child && { error: child.error, result: child.result ?? project.childResults.get(child.id) };
     const engine = child?.engine ?? (parentRunId ? project.runs.get(parentRunId)?.engine : undefined);
     const { activity } = useAgentActivity(live ? child?.id : undefined);
     const status = child && shownRunStatus(child);
@@ -63,7 +70,7 @@ export const SubagentCard = observer(function SubagentCard({ call, active, paren
             outcome={outcome}
             icon={live && engine !== undefined ? <AgentMark engine={engine} /> : undefined}
             activity={live ? liveActivity : undefined}
-            report={agentReport(outcome, call, child)}
+            report={agentReport(outcome, call, reported)}
             onOpen={child && onOpenRun && (() => onOpenRun(child.id))}
         />
     );

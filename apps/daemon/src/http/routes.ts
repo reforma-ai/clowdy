@@ -74,7 +74,7 @@ import {
     upsertWorktreeNames,
 } from '../db/clientState';
 import { getProject } from '../db/projects';
-import { getRun } from '../db/runs';
+import { childResults, getRun } from '../db/runs';
 import { getToolImage } from '../db/toolImages';
 import { clearViewed, listViewed, setViewed } from '../db/viewed';
 import { readWorkflowConcurrency } from '../db/workflowSettings';
@@ -931,8 +931,8 @@ export function createRoutes(context: RouteContext): Route[] {
             handle: (request, url, [id]) => {
                 const { dataDir } = services.config;
                 const worker = WorkerStore.exists(dataDir) ? workerStoreFor(dataDir) : undefined;
-                const omitTasks = url.searchParams.get('omitTasks') === '1';
-                return json(projectSnapshot(store, id, actorOf(request), worker, { omitTasks }));
+                const omitResults = url.searchParams.get('omitResults') === '1';
+                return json(projectSnapshot(store, id, actorOf(request), worker, { omitResults }));
             },
         },
         {
@@ -1045,6 +1045,21 @@ export function createRoutes(context: RouteContext): Route[] {
                 } finally {
                     if (changes) forgetTreeReads();
                 }
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/runs\/([^/]+)\/child-results$/,
+            handle: (request, _url, [id]) => {
+                const actor = actorOf(request);
+                const run = getRun(store.db, id);
+                if (
+                    !run ||
+                    !canAccessProject(actor, run.projectId) ||
+                    !isOwnerVisible(getRunOwner(store.db, run.id), actor)
+                )
+                    throw notFound('Run', id);
+                return json(childResults(store.db, id));
             },
         },
         {

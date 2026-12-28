@@ -956,7 +956,7 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 50));
         });
 
-        expect(snapshotSpy).toHaveBeenCalledWith(remoteProjectId, { omitTasks: true });
+        expect(snapshotSpy).toHaveBeenCalledWith(remoteProjectId, { omitTasks: true, omitResults: true });
         expect(itemsSpy).toHaveBeenCalled();
         expect(root.secondaryDataReady).toBe(false);
         expect(worktreesSpy).not.toHaveBeenCalled();

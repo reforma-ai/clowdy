@@ -322,6 +322,8 @@ describe('standard project operations', () => {
         ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=', 'path-resolve'],
         ['GET', '/v1/projects/prj_1/snapshot', 'project-snapshot'],
         ['GET', '/v1/projects/prj_1/snapshot?omitTasks=1', 'project-snapshot'],
+        ['GET', '/v1/projects/prj_1/snapshot?omitTasks=1&omitResults=1', 'project-snapshot'],
+        ['GET', '/v1/runs/run_1/child-results', 'run-child-results'],
         ['GET', '/v1/projects/prj_1/worktrees', 'project-worktrees'],
         ['GET', '/v1/projects/prj_1/worktrees?fresh=1', 'project-worktrees'],
         ['GET', '/v1/projects/prj_1/docs?workspaceId=wsp_1', 'project-docs'],

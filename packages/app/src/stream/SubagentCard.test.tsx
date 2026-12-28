@@ -173,9 +173,12 @@ describe("the card of an agent's own sub-agent", () => {
         });
         expect(cards()).toHaveLength(1);
         expect(card().getAttribute('data-outcome')).toBe('finished');
-        expect(text()).not.toContain(child.result);
+        // The snapshot said only that there is a report: the card read it.
+        expect(child.result).toBeUndefined();
+        const report = createFixtureData().runs.find(run => run.id === child.id)!.result!;
+        expect(text()).not.toContain(report);
         await expand();
-        expect(text()).toContain(child.result);
+        expect(text()).toContain(report);
         await act(async () => opener()!.click());
         expect(opened).toHaveBeenCalledWith(child.id);
         expect(container.textContent).toContain('Task: unrelated');

@@ -36,6 +36,7 @@ import type {
     ActivitySnapshot,
     ProjectSnapshot,
     RootSnapshot,
+    Run,
     WorkPlan,
 } from '@clowdy/protocol';
 import type { WorkerStore } from '../backend/worker/store';
@@ -145,17 +146,21 @@ function activitySnapshot(store: Store, actor: ActorContext): ActivitySnapshot {
     };
 }
 
+/** Results are most of a long history's weight, and only the card of a sub-agent in an open chat shows one. */
+function withoutResult({ result, ...run }: Run): Run {
+    return result && run.parentRunId ? { ...run, hasResult: true } : run;
+}
+
 export function projectSnapshot(
     store: Store,
     projectId: string,
     actor: ActorContext = LOCAL_OWNER_ACTOR,
     worker?: WorkerStore,
-    options?: { omitTasks?: boolean }
+    options?: { omitResults?: boolean }
 ): ProjectSnapshot {
     return store.read(() => {
         assertProjectAccess(actor, projectId);
 
-        void options;
         const chats = listChats(store.db, projectId, actor);
         const chatIds = new Set(chats.map(chat => chat.id));
         const backendLinks = worker?.projectTaskLinks(projectId, actor.backendId) ?? [];
@@ -167,7 +172,7 @@ export function projectSnapshot(
             labels: [],
             chats,
             tasks: [],
-            runs: listRuns(store.db, projectId, actor),
+            runs: listRuns(store.db, projectId, actor).map(options?.omitResults ? withoutResult : run => run),
             chatTaskLinks: backendLinks.filter(link => chatIds.has(link.chatId)),
             runTaskLinks: [],
             composerDrafts: listProjectComposerDrafts(store.db, projectId, actor),

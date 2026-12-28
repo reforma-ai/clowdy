@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { SSE_EVENT } from '@clowdy/protocol';
 
+import { upsertRun } from '../src/db/runs';
 import { appendItem, cutStream, updateItem } from '../src/domain/items';
 import { isAllowedOrigin, isLoopbackHost, tokenMatches } from '../src/http/guard';
 import { cleanTempDirs, command, Harness, restartHarness, startHarness, waitFor } from './helpers';
@@ -542,20 +543,27 @@ describe('project snapshot', () => {
         expect(full.chats.map(entry => entry.id)).toContain(chat.id);
         expect(full.runs.length).toBeGreaterThan(0);
 
-        const light = (await (
-            await h.fetch(`/v1/projects/${project.id}/snapshot?omitTasks=1`)
-        ).json()) as ProjectSnapshot;
-        expect(light).toEqual({
-            ...full,
-            statuses: [],
-            labels: [],
-            tasks: [],
-        });
+        // An app that asks for its tasks to be left out gets the same: there are none.
+        expect(await (await h.fetch(`/v1/projects/${project.id}/snapshot?omitTasks=1`)).json()).toEqual(full);
+    });
 
-        const unchanged = (await (
-            await h.fetch(`/v1/projects/${project.id}/snapshot?omitTasks=0`)
+    test('leaves results out on request, says which sub-agents have one and reads those by their parent', async () => {
+        const project = h.openRepo();
+        const { chat } = h.ok('chat.create', { projectId: project.id });
+        const root = { ...h.run(await settledRun(chat.id, 'Look around')), result: 'All done' };
+        const child = { ...root, id: 'run_found', chatId: undefined, parentRunId: root.id, result: 'It is in a.ts' };
+        const silent = { ...child, id: 'run_silent', result: undefined };
+        for (const run of [root, child, silent]) upsertRun(h.store.db, run);
+
+        const { runs } = (await (
+            await h.fetch(`/v1/projects/${project.id}/snapshot?omitResults=1`)
         ).json()) as ProjectSnapshot;
-        expect(unchanged).toEqual(full);
+        expect(runs.some(run => 'result' in run)).toBe(false);
+        expect(runs.filter(run => run.hasResult).map(run => run.id)).toEqual(['run_found']);
+        expect(await (await h.fetch(`/v1/runs/${root.id}/child-results`)).json()).toEqual({
+            run_found: 'It is in a.ts',
+        });
+        expect((await h.fetch('/v1/runs/run_nope/child-results')).status).toBe(404);
     });
 });
 

@@ -126,8 +126,12 @@ export class ProjectState implements TaskHost {
     chatOutputsRevisions = new Map<ChatId, number>();
     /** Bumped on `chat.ci.changed` events, by top-level chat, so the conversation reads the CI it follows again. */
     chatCiRevisions = new Map<ChatId, number>();
-    /** Counts the snapshots: after one, what chats hold beside them (pull requests, outputs, CI) is read again. */
+    /** Counts the snapshots: after one, what chats hold beside them (pull requests, outputs, CI, sub-agents' reports) is read again. */
     chatExtrasReload = 0;
+    /** The reports of sub-agents whose run says only that it has one (`Run.hasResult`), by run. A card of an open chat asks for them (`readChildResults`). */
+    childResults = new Map<RunId, string>();
+    /** The runs whose sub-agents' reports were asked for, with the snapshot that was held then. Plain. */
+    readonly #childResultsRead = new Map<RunId, number>();
     /**
      * The archived tasks this window has read or seen archived, by id, in memory only: the snapshot leaves the archive out, and a mention, a dependency or the history
      * names an archived task by its id or its key. The ones read longest ago are let go past `ARCHIVED_MEMORY_LIMIT`, and a task that is restored or deleted is dropped
@@ -186,6 +190,7 @@ export class ProjectState implements TaskHost {
             chatPullRequestsRevisions: observableShallow,
             chatOutputsRevisions: observableShallow,
             chatCiRevisions: observableShallow,
+            childResults: observableShallow,
             backendExtras: observableShallow,
             source: observableRef,
             archivedKnown: observableShallow,
@@ -206,10 +211,10 @@ export class ProjectState implements TaskHost {
         if (this.status !== 'ready') this.status = 'loading';
 
         try {
-            const snapshot = await this.transport.getProjectSnapshot(
-                this.id,
-                this.source ? { omitTasks: true } : undefined
-            );
+            const snapshot = await this.transport.getProjectSnapshot(this.id, {
+                omitResults: true,
+                ...(this.source && { omitTasks: true }),
+            });
 
             // A newer load took over while this one was in flight.
             if (loadId === this.#loadId) this.applySnapshot(snapshot);
@@ -226,6 +231,21 @@ export class ProjectState implements TaskHost {
             }
 
             return false;
+        }
+    }
+
+    /** Reads what the sub-agents of a run reported, once per snapshot however many cards ask. A failed read is asked again by the next card or snapshot. */
+    async readChildResults(parentRunId: RunId): Promise<void> {
+        const reload = this.chatExtrasReload;
+        if (this.#childResultsRead.get(parentRunId) === reload) return;
+        this.#childResultsRead.set(parentRunId, reload);
+        try {
+            const results = await this.transport.getChildResults(parentRunId);
+            runInAction(() => {
+                for (const [runId, result] of Object.entries(results)) this.childResults.set(runId, result);
+            });
+        } catch {
+            if (this.#childResultsRead.get(parentRunId) === reload) this.#childResultsRead.delete(parentRunId);
         }
     }
 

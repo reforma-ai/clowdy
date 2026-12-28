@@ -2512,7 +2512,13 @@ export class FixtureTransport implements Transport {
             tasks: omitTasks
                 ? []
                 : data.tasks.filter(task => task.projectId === projectId && task.archivedAt === undefined),
-            runs: data.runs.filter(run => run.projectId === projectId),
+            runs: data.runs
+                .filter(run => run.projectId === projectId)
+                .map(({ result, ...run }) =>
+                    query?.omitResults && run.parentRunId
+                        ? { ...run, ...(result && { hasResult: true }) }
+                        : { ...run, ...(result !== undefined && { result }) }
+                ),
             chatTaskLinks: data.chatTaskLinks.filter(link => chatIds.has(link.chatId)),
             runTaskLinks: data.runTaskLinks.filter(link => runIds.has(link.runId)),
             ...((this.#draftSyncEnabled || this.#composerDrafts.size > 0 || this.#newChatDrafts.size > 0) && {
@@ -2559,6 +2565,12 @@ export class FixtureTransport implements Transport {
         return outcome.ok
             ? { ok: true, requestId, data: outcome.data }
             : { ok: false, requestId, error: outcome.error };
+    }
+
+    async getChildResults(runId: RunId): Promise<Record<RunId, string>> {
+        return Object.fromEntries(
+            this.#data.runs.flatMap(run => (run.parentRunId === runId && run.result ? [[run.id, run.result]] : []))
+        );
     }
 
     async getPromptSuggestion(): Promise<null> {
