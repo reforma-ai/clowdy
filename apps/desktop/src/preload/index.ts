@@ -258,6 +258,12 @@ const desktop: DesktopBridge = {
         device: {
             open: target => ipcRenderer.invoke(IPC_CHANNELS.deviceBrowserOpen, target),
             command: (target, command) => ipcRenderer.invoke(IPC_CHANNELS.deviceBrowserCommand, target, command),
+            annotation: (target, command) => ipcRenderer.invoke(IPC_CHANNELS.deviceBrowserAnnotation, target, command),
+            onAnnotationResult: listener => {
+                const handler = (_event: unknown, ...values: Parameters<typeof listener>) => listener(...values);
+                ipcRenderer.on(IPC_CHANNELS.deviceBrowserAnnotationResult, handler);
+                return () => void ipcRenderer.removeListener(IPC_CHANNELS.deviceBrowserAnnotationResult, handler);
+            },
             freeze: target => ipcRenderer.invoke(IPC_CHANNELS.deviceBrowserFreeze, target),
             onState: listener => {
                 const handler = (_event: unknown, ...values: Parameters<typeof listener>) => listener(...values);

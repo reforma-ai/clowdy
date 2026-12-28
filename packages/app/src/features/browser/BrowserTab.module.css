@@ -79,12 +79,16 @@
     @ruleset typography-text-sm;
 
     position: absolute;
-    inset: 0 var(--spacing-36) 0 var(--spacing-8);
+    inset: 0 var(--spacing-8);
     display: flex;
     align-items: center;
     overflow: hidden;
     white-space: nowrap;
     pointer-events: none;
+}
+
+.addressPreview:has([slot='suffix'][data-input-affix='control']) .addressText {
+    inset-inline-end: var(--spacing-36);
 }
 
 .addressText span {

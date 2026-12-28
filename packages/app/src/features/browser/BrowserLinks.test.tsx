@@ -520,6 +520,8 @@ describe('BrowserLinks with a second device', () => {
                     device: {
                         open: vi.fn(async () => 'native'),
                         command: deviceCommand,
+                        annotation: async () => ({ active: false }),
+                        onAnnotationResult: off,
                         freeze: async () => null,
                         onState: off,
                         onRouteChanged: off,

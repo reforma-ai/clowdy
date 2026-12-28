@@ -14,6 +14,7 @@ import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectUi, useRootStore } from '../../stores';
 import { useOptionalProjectState } from '../../stores/hooks';
 import { resolveSelection, visibleChats } from '../agents/agentTree';
+import { openNewChatIn } from '../agents/openNewChat';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import { useCloseTarget } from '../sidePanel/closeTarget';
 import { closeWithLastTab } from '../sidePanel/closeWithLastTab';
@@ -146,9 +147,12 @@ export default function BrowserTab({ device }: { device?: DeviceTabs }) {
     // The page on show, for the message the person sends beside it: not the new tab page, a blank page or the offer that covers the panel.
     const shownUrl = current && !welcomeOpen && current.url !== 'about:blank' ? current.url : null;
     const shownTitle = current?.title ?? '';
-    // Match the chat actually shown by Agents, including a remembered chat that
-    // has disappeared and the first chat shown in its place. A sub-agent has no composer.
-    const project = useOptionalProjectState();
+    // The browser can show a pinned place while the visible composer belongs to another device.
+    const panelProject = useOptionalProjectState();
+    const pinned = projectUi.sidePanelPlace !== null && projectUi.sidePanelPlace !== undefined;
+    const composerBinding = pinned ? root.activePlaceBinding(projectUi.projectId) : undefined;
+    const project = pinned ? composerBinding?.state : panelProject;
+    const annotationTransport = pinned ? composerBinding?.transport : transport;
     const projectMatchesUi =
         project !== undefined &&
         (project.id === projectUi.projectId || root.uiProjectIdFor(project.id) === projectUi.projectId);
@@ -165,7 +169,7 @@ export default function BrowserTab({ device }: { device?: DeviceTabs }) {
         : undefined;
     const daemonProjectId = projectMatchesUi
         ? project.id
-        : projectUi.draft && projectUi.draftDaemonId
+        : pinned || (projectUi.draft && projectUi.draftDaemonId)
           ? undefined
           : projectUi.projectId;
     const chatId = selection?.chat?.id ?? (selection ? null : projectUi.chatId);
@@ -175,29 +179,27 @@ export default function BrowserTab({ device }: { device?: DeviceTabs }) {
         (chatId || daemonProjectId === projectUi.projectId
             ? owner
             : rebindNewChatDraftKey(owner, projectUi.projectId, daemonProjectId));
+    const annotatable = current && shownUrl && !current.control && !current.error && !current.loading;
+    const checkout = projectUi.checkout;
 
     const comments = useBrowserAnnotations(
         bridge?.annotation,
-        transport,
-        daemonProjectId &&
-            nativeDraftId &&
-            current &&
-            shownUrl &&
-            !current.control &&
-            !current.error &&
-            !current.loading
+        annotationTransport,
+        daemonProjectId && nativeDraftId && annotatable
             ? { owner, draftId: nativeDraftId, projectId: daemonProjectId, tabId: current.id }
             : undefined,
         !owner &&
-            projectUi.projectId &&
+            daemonProjectId &&
             !projectUi.runId &&
             !selection?.run &&
-            current &&
-            shownUrl &&
-            !current.control &&
-            !current.error &&
-            !current.loading
-            ? () => projectUi.openDraft()
+            annotatable &&
+            (!checkout ||
+                (projectMatchesUi && project.project.folders.some(folder => folder.id === checkout.folder.id)))
+            ? () => {
+                  if (checkout && project)
+                      openNewChatIn(project, projectUi, checkout.folder, checkout.workspace, checkout.daemonId);
+                  else projectUi.openDraft([], null, null, null, composerBinding?.daemonId);
+              }
             : undefined,
         bridge?.onAnnotationResult,
         viewportFit ?? { x: 0, y: 0, ...area }

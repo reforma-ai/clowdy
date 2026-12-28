@@ -953,6 +953,7 @@ it('holds lost SSH tabs on their error across panel remount and space switches e
                 };
             };
             return {
+                annotation: async () => ({ active: false }),
                 execute: cmd => {
                     if (cmd.type === 'space') space = cmd.space;
                     if (cmd.type === 'new') {

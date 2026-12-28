@@ -1,3 +1,4 @@
+import type { BrowserAnnotationCommand, BrowserAnnotationEvent, BrowserAnnotationResult } from './browserAnnotation';
 import type { BrowserViewport } from './browserDevices';
 
 /** The search of a page, while its bar is open. */
@@ -69,6 +70,8 @@ export interface DeviceBrowserBridge {
     /** Opens the device's route, once, for a panel that is on show. */
     open: (target: DeviceBrowserTarget) => Promise<DeviceBrowserStatus>;
     command: (target: DeviceBrowserTarget, command: BrowserCommand) => Promise<BrowserState>;
+    annotation: (target: DeviceBrowserTarget, command: BrowserAnnotationCommand) => Promise<BrowserAnnotationResult>;
+    onAnnotationResult: (listener: (target: DeviceBrowserTarget, result: BrowserAnnotationEvent) => void) => () => void;
     freeze: (target: DeviceBrowserTarget) => Promise<string | null>;
     onState: (listener: (target: DeviceBrowserTarget, state: BrowserState) => void) => () => void;
     /** A device that `open` found unavailable is worth another try. */
