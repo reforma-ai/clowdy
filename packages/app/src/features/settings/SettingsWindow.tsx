@@ -372,6 +372,7 @@ export const SettingsWindow = observer(function SettingsWindow() {
                   cloudOnly: root.cloudOnly,
                   hasRemoteAccess: Boolean(backends.bridge && cloud),
                   hasRemoteDevices: Boolean(!root.cloudOnly && window.desktop?.backends?.setRemoteDevicesPaused),
+                  hasSshKeys: Boolean(!root.cloudOnly && !root.remoteDevicesPaused && window.desktop?.sshKeys),
                   hasReleaseChannel: Boolean(window.desktop?.setReleaseChannel),
                   canClearBrowsingData: canClearBrowsingData(),
                   hasComputerUse: Boolean(window.desktop?.platform === 'darwin' && window.desktop.computerAccess),

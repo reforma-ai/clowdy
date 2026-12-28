@@ -1,0 +1,128 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import { fixtureSshKeys } from './fixtureSshKeys';
+import { SshApprovals } from './SshApprovals';
+import { SshKeysSection } from './SshKeysSection';
+import { sshKeySharing } from './sshKeySharing';
+
+import type { BackendMachineView } from '@clowdy/protocol';
+import type { BackendConnection } from '../../bridge/backends';
+
+const connection = { id: 'team', user: { id: 'max', name: 'Max' } } as BackendConnection;
+const machine = (id: string, change: Partial<BackendMachineView> = {}): BackendMachineView => ({
+    id,
+    name: id,
+    ownerUserId: 'max',
+    platform: 'linux',
+    arch: 'x64',
+    capabilities: null,
+    online: true,
+    lastSeenAt: 0,
+    ...change,
+});
+
+let root: Root;
+let stop: () => void;
+beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const host = document.body.appendChild(document.createElement('div'));
+    root = createRoot(host);
+});
+afterEach(() => {
+    act(() => root.unmount());
+    stop();
+    vi.useRealTimers();
+    document.body.replaceChildren();
+});
+
+async function start(search: string) {
+    const bridge = fixtureSshKeys(search)!;
+    const answer = vi.spyOn(bridge, 'answer');
+    const update = vi.spyOn(bridge, 'update');
+    stop = sshKeySharing.start(bridge);
+    await act(async () => undefined);
+    return { answer, update };
+}
+const button = (name: string) =>
+    [...document.querySelectorAll('button')].find(element => element.textContent?.trim() === name)!;
+const press = (element: HTMLElement) => act(async () => element.click());
+const pass = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms));
+
+it('asks what the login is, and takes Allow only after a moment', async () => {
+    const { answer } = await start('?sshAsk=login');
+    await act(async () => root.render(<SshApprovals />));
+    await pass(50);
+    const dialog = document.querySelector('[role=alertdialog]')!;
+    expect(dialog.textContent).toContain('Log in to prod.example.com as deploy?');
+    expect(dialog.textContent).toContain('Release 2.4 to production');
+    expect(dialog.textContent).not.toContain('SHA256');
+    expect(document.activeElement).not.toBe(button('Allow'));
+    expect(button('Allow').disabled).toBe(true);
+    await pass(700);
+    await press(button('Allow'));
+    expect(answer).toHaveBeenCalledWith('login', { allow: true, remember: 'once' });
+    // Closing by itself afterwards is not a second answer.
+    await pass(1000);
+    expect(answer).toHaveBeenCalledOnce();
+});
+
+it('warns about a server this Mac does not know and shows its fingerprint', async () => {
+    await start('?sshAsk=unverified');
+    await act(async () => root.render(<SshApprovals />));
+    await pass(50);
+    const { textContent } = document.querySelector('[role=alertdialog]')!;
+    expect(textContent).toContain('did not prove its identity');
+    expect(textContent).toContain('SHA256:');
+    expect(textContent).not.toContain('Only this time');
+});
+
+it('asks one question after another', async () => {
+    const { answer } = await start('?sshAsk=many');
+    await act(async () => root.render(<SshApprovals />));
+    await pass(50);
+    expect(document.body.textContent).toContain('More requests waiting: 1');
+    await press(button('Deny'));
+    await pass(1000);
+    expect(answer).toHaveBeenCalledExactlyOnceWith('login', { allow: false, remember: 'once' });
+    expect(document.querySelector('[role=alertdialog]')!.textContent).toContain('Sign a Git commit or tag?');
+});
+
+it('offers own Linux devices, and the keys once one is on', async () => {
+    const { update } = await start('?sshKeys');
+    const machines = [
+        machine('machine_linux'),
+        machine('old'),
+        machine('mac', { platform: 'darwin' }),
+        machine('of-a-colleague', { ownerUserId: 'other' }),
+    ].map(item => ({ connection, machine: item }));
+    await act(async () => root.render(<SshKeysSection machines={machines} />));
+    await act(async () => undefined);
+    const switches = () => [...document.querySelectorAll<HTMLInputElement>('input[role=switch]')];
+    expect(switches()).toHaveLength(2);
+    expect(document.body.textContent).toContain('Update Clowdy on this device');
+    expect(document.body.textContent).not.toContain('Secretive');
+    await press(switches()[0]!);
+    expect(update).toHaveBeenCalledWith({
+        type: 'device',
+        id: 'enrolled:team:machine_linux',
+        name: 'machine_linux',
+        enabled: true,
+    });
+    expect(document.body.textContent).toContain('Secretive, ECDSA');
+});
+
+it('lists the kept answers and forgets one', async () => {
+    const { update } = await start('?sshKeys=on');
+    await act(async () =>
+        root.render(<SshKeysSection machines={[{ connection, machine: machine('machine_linux') }]} />)
+    );
+    await act(async () => undefined);
+    expect(document.body.textContent).toContain('root on backup.example.com');
+    await press(button('Forget'));
+    expect(update).toHaveBeenCalledWith({ type: 'forget', rule: '1' });
+    expect(document.body.textContent).not.toContain('deploy on prod.example.com');
+});

@@ -24,6 +24,7 @@ import { thisComputerInSentence, thisComputerName } from '../remote/remoteView';
 import { DatabaseMaintenanceRow } from '../settings/DatabaseMaintenanceRow';
 import { DeviceSettingsSection } from '../settings/SettingsDaemonScope';
 import { SleepModeRow } from '../settings/SleepModeRow';
+import { SshKeysSection } from '../sshKeys/SshKeysSection';
 import styles from './Backends.module.css';
 import { CloudSection } from './BackendsPage';
 import {
@@ -942,6 +943,7 @@ export const MachinesPage = observer(function MachinesPage() {
                     }}
                 </RemoteDevicesSection>
             )}
+            {!root?.cloudOnly && !remoteDevicesPaused && <SshKeysSection machines={remoteMachines} />}
             {root && deviceChoices(root).devices.length > 0 && (
                 <DeviceSettingsSection>
                     <SleepModeRow />

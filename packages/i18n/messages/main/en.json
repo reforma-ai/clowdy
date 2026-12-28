@@ -154,5 +154,12 @@
     "main_popup_address_placeholder": "Search or enter address",
     "main_popup_invalid_address": "Enter a valid address",
     "main_mcp_oauth_complete": "Authorization complete",
-    "main_mcp_oauth_return_to_clowdy": "You can close this tab and return to Clowdy"
+    "main_mcp_oauth_return_to_clowdy": "You can close this tab and return to Clowdy",
+    "main_ssh_log_in": "Log in to {host} as {user}?",
+    "main_ssh_log_in_somewhere": "Log in to a server as {user}?",
+    "main_ssh_sign": "Sign for {device}?",
+    "main_ssh_device_asks": "{device} asks to use your SSH key “{key}”",
+    "main_ssh_unknown_server": "This Mac does not know this server, and the device gave its name",
+    "main_ssh_touch_log_in": "log in to {host} as {user}",
+    "main_ssh_touch_sign": "sign for {device}"
 }

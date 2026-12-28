@@ -27,6 +27,7 @@ export interface SettingsSearchContext {
     cloudOnly?: boolean;
     hasRemoteAccess?: boolean;
     hasRemoteDevices?: boolean;
+    hasSshKeys?: boolean;
     hasReleaseChannel?: boolean;
     canClearBrowsingData?: boolean;
     hasComputerUse?: boolean;
@@ -677,6 +678,15 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         description: m.desktop_connections_connect_to_remote_devices_description,
         keywords: 'ssh host server',
         when: context => context.hasRemoteDevices !== false,
+    },
+    {
+        id: 'machines.ssh-keys',
+        pageId: 'machines',
+        targetId: 'machines.ssh-keys',
+        label: m.desktop_ssh_share,
+        description: m.desktop_ssh_share_description,
+        keywords: 'secretive 1password yubikey agent forward sign touch id',
+        when: context => context.hasSshKeys === true,
     },
     {
         id: 'machines.sleep-mode',
