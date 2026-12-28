@@ -131,6 +131,8 @@
 
 .page {
     --page-bottom-inset: var(--spacing-md);
+    /* A phone has no width to spare at the sides of the chat. The words, one step further in than the message box, start under the button of the list. */
+    --page-inline-inset: var(--spacing-10);
 
     position: relative;
     display: flex;
