@@ -42,12 +42,12 @@
     margin-inline-start: auto;
 }
 
-/* Eight jobs with their gaps. More scroll. In a low window the whole card does. */
+/* Eight jobs of two lines with their gaps. More scroll. In a low window the whole card does. */
 .jobs {
     flex-shrink: 0;
     /* The room of a row around its words counts: as far from the bars as the head is. */
     margin-top: calc(-1 * var(--spacing-xs));
-    max-height: calc(8 * var(--spacing-20) + 7 * var(--spacing-xs));
+    max-height: calc(8 * (var(--spacing-20) + var(--spacing-xxs) + var(--leading-xs)) + 7 * var(--spacing-xs));
 }
 
 .note {

@@ -118,9 +118,10 @@ export function CiRunSummary({
 /** The step a job is at or failed in, or what it waits for: the line under its name. */
 function jobNote(job: CiJob): string | undefined {
     if (job.state === 'waiting' && job.waitsFor) return m.desktop_ci_after_jobs({ jobs: job.waitsFor.join(', ') });
-    if (job.state === 'skipped' || job.state === 'cancelled') return STATE_WORDS[job.state]();
+    // Between two steps none runs, and the row keeps its height.
+    if (job.state === 'running' && job.steps.length > 0) return currentStep(job)?.name ?? STATE_WORDS.running();
 
-    return job.state === 'running' || job.state === 'failed' ? currentStep(job)?.name : undefined;
+    return job.state === 'failed' ? currentStep(job)?.name : undefined;
 }
 
 /** Its own clock: only the times that count are drawn again every second. */
@@ -137,21 +138,27 @@ function Duration({ of: item }: { of: CiStep }) {
     );
 }
 
-/** The name of a job, and what it is at or waits for. */
-function JobWords({ job }: { job: CiJob }) {
-    const note = jobNote(job);
-
+/** The name of a job, with a word on one that did not run to its end. */
+function JobName({ job }: { job: CiJob }) {
     return (
         <>
             <span className={styles.jobName} title={job.name}>
                 {job.name}
             </span>
-            {note && (
-                <Text variant="xs" color="secondary" truncate className={styles.note}>
-                    {job.state === 'running' ? <Shimmer duration={1}>{note}</Shimmer> : note}
+            {(job.state === 'skipped' || job.state === 'cancelled') && (
+                <Text variant="xs" color="secondary">
+                    {STATE_WORDS[job.state]()}
                 </Text>
             )}
         </>
+    );
+}
+
+function JobNote({ job, note }: { job: CiJob; note: string }) {
+    return (
+        <Text variant="xs" color="secondary" truncate className={styles.note} title={note}>
+            {job.state === 'running' ? <Shimmer duration={1}>{note}</Shimmer> : note}
+        </Text>
     );
 }
 
@@ -159,16 +166,23 @@ function JobWords({ job }: { job: CiJob }) {
 export function JobList({ jobs }: { jobs: readonly CiJob[] }) {
     return (
         <ul className={styles.list} aria-label={m.desktop_ci_jobs()}>
-            {jobs.map(job => (
-                <li key={job.id} className={styles.listItem} data-job={job.state}>
-                    <CiStateIcon state={job.state} decorative />
-                    <span className={styles.stateWord}>{STATE_WORDS[job.state]()}</span>
-                    <Text variant="xs" className={cn(styles.job, styles.listWords)}>
-                        <JobWords job={job} />
-                    </Text>
-                    <Duration of={job} />
-                </li>
-            ))}
+            {jobs.map(job => {
+                const note = jobNote(job);
+
+                return (
+                    <li key={job.id} className={styles.listItem} data-job={job.state}>
+                        <CiStateIcon state={job.state} decorative />
+                        <span className={styles.stateWord}>{STATE_WORDS[job.state]()}</span>
+                        <span className={styles.listWords}>
+                            <Text variant="xs" className={styles.job}>
+                                <JobName job={job} />
+                            </Text>
+                            {note && <JobNote job={job} note={note} />}
+                        </span>
+                        <Duration of={job} />
+                    </li>
+                );
+            })}
         </ul>
     );
 }
@@ -206,6 +220,10 @@ function JobRows({
                                 .join(', ')}
                             plateless={hasSteps ? undefined : 'always'}
                             expanded={hasSteps ? expanded : undefined}
+                            align={note === undefined ? undefined : 'start'}
+                            stacked={note !== undefined}
+                            className={note === undefined ? undefined : styles.twoLines}
+                            description={note && <JobNote job={job} note={note} />}
                             icon={<CiStateIcon state={job.state} />}
                             endAffix={
                                 <span className={styles.end}>
@@ -221,7 +239,7 @@ function JobRows({
                             }
                         >
                             <Text slot="label" variant="xs" className={styles.job}>
-                                <JobWords job={job} />
+                                <JobName job={job} />
                             </Text>
                         </GridListItem>
                         {expanded &&
