@@ -261,6 +261,9 @@ function EffortFooter({
     onFast?: () => void;
     disabled?: boolean;
 }) {
+    // The stop under the pointer while the slider is dragged: the level picked there comes back as `held.level` a moment later.
+    const [preview, setPreview] = useState<string>();
+    const shownLevel = disabled ? undefined : (preview ?? held.level);
     const showFast = Boolean(!disabled && onFast && held.model?.supportsFast);
     const hasLevel = disabled || held.level !== undefined;
     const fastButton = showFast ? (
@@ -282,26 +285,34 @@ function EffortFooter({
     return (
         <Show when={hasLevel || showFast}>
             <div className={styles.reasoning} data-disabled={disabled || undefined}>
-                {/* The level is there for a model with levels: a slider to move along them, or its only one as text. */}
+                {/* The level is named beside the heading, since a narrow composer drops it; a model with several has a slider to move along them. */}
                 {hasLevel ? (
                     <>
                         <div className={styles.reasoningHead}>
-                            <Text variant="label" color="secondary">
-                                {m.desktop_conversation_reasoning_effort()}
-                            </Text>
+                            <span className={styles.reasoningTitle}>
+                                <Text variant="label" color="secondary">
+                                    {m.desktop_conversation_reasoning_effort()}
+                                </Text>
+                                <Show when={shownLevel}>
+                                    {level => (
+                                        <Text variant="label" truncate>
+                                            {levelLabel(level)}
+                                        </Text>
+                                    )}
+                                </Show>
+                            </span>
                             {fastButton}
                         </div>
                         {disabled ? (
                             <ReasoningSlider levels={['1', '2', '3', '4', '5']} value="3" onChange={onLevel} disabled />
                         ) : (
-                            <Show when={held.level}>
-                                {level =>
-                                    held.levels.length > 1 ? (
-                                        <ReasoningSlider levels={held.levels} value={level} onChange={onLevel} />
-                                    ) : (
-                                        <Text className={styles.effortText}>{levelLabel(level)}</Text>
-                                    )
-                                }
+                            <Show when={held.levels.length > 1}>
+                                <ReasoningSlider
+                                    levels={held.levels}
+                                    value={held.level}
+                                    onChange={onLevel}
+                                    onPreviewChange={setPreview}
+                                />
                             </Show>
                         )}
                     </>

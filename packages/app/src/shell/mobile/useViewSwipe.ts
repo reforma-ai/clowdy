@@ -13,9 +13,17 @@ const VIEWS: readonly MobileView[] = ['list', 'chat', 'tools'];
 /** How much of a pull past the last view shows. */
 const RESISTANCE = 0.15;
 
+/** What a finger moves in on its own: a field that is being typed in, where it moves the caret, and a slider. */
+function movesInside(target: EventTarget | null): boolean {
+    if (!(target instanceof Element)) return false;
+    const field = target.closest('input, textarea, [contenteditable="true"]');
+    return Boolean(target.closest('[role="slider"], input[type="range"]') || field?.contains(document.activeElement));
+}
+
 /**
- * Slides between the views with two fingers, since one finger already replies to a message, switches the space and scrolls wide content. The track follows the fingers and the
- * view changes when they let go; the stylesheet moves it the rest of the way. Returns whether the fingers hold the track now.
+ * Slides between the views with two fingers, since one finger already replies to a message, switches the space and scrolls wide content. One finger does what is left of that:
+ * to the right from the left half of the chat it opens the list, and to the left over the chat beside the list it closes it. The track follows the fingers and the view changes
+ * when they let go; the stylesheet moves it the rest of the way. Returns whether the fingers hold the track now.
  */
 export function useViewSwipe(
     track: RefObject<HTMLElement | null>,
@@ -71,7 +79,14 @@ export function useViewSwipe(
                 },
                 cancel: letGo,
             },
-            { fingers: 2 }
+            {
+                fingers: 2,
+                alone: ({ x, target }, pull) => {
+                    const { view, offsetOf } = latest.current;
+                    if (view === 'list') return pull < 0 && x > offsetOf('list');
+                    return view === 'chat' && pull > 0 && x < node.offsetWidth / 2 && !movesInside(target);
+                },
+            }
         );
 
         return () => swipe.dispose();

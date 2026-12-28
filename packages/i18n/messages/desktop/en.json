@@ -4379,6 +4379,8 @@
     "desktop_connections_gate_title": "Sign in to Clowdy",
     "desktop_connections_gate_caption": "Your tasks, Spaces and devices, together everywhere",
     "desktop_connections_gate_hint": "Sign-in opens in your browser",
+    "desktop_connections_gate_continue_locally": "Continue without signing in",
+    "desktop_connections_gate_local_limits": "Open folders and chat with your configured agents. Sign in for tasks, shared memory, sync and collaboration.",
     "desktop_connections_gate_server": "Use another server",
     "desktop_connections_gate_server_hint": "The address of a Clowdy server you or your team host",
     "desktop_connections_gate_reading_failed": "Couldn't read your connections",

@@ -146,6 +146,7 @@ export const WAKE_DEBOUNCE_MS = 5000;
 /** What woke the window: the computer resumed from sleep, the network came back, or a browser tab became visible again. */
 export type WakeReason = 'resume' | 'online' | 'visible';
 const SELECTED_PROJECT_KEY = 'clowdy:selected-project';
+const CONTINUE_WITHOUT_ACCOUNT_KEY = 'clowdy:continue-without-account';
 const SELECTED_ORG_PREFIX = 'clowdy:selected-organization:';
 const HIDDEN_SPACES_KEY = 'clowdy:hidden-spaces';
 const SPACE_ORDER_KEY = 'clowdy:space-order';
@@ -1509,6 +1510,7 @@ export class RootStore {
     #unsubscribeCommunication: (() => void) | undefined;
     disposed = false;
     readonly cloudOnly: boolean;
+    private allowLocalWorkspace: boolean;
     readonly #explicitWebAuth: WebAuthBridge | undefined;
     #desktopCloudAuth: { key: string; bridge: WebAuthBridge } | undefined;
     readonly #disposeCallbacks = new Set<() => void>();
@@ -1534,6 +1536,7 @@ export class RootStore {
         }: RootStoreOptions = {}
     ) {
         this.cloudOnly = cloudOnly;
+        this.allowLocalWorkspace = !cloudOnly && readStored(storage, CONTINUE_WITHOUT_ACCOUNT_KEY) === true;
         this.remoteDevicesPaused = !cloudOnly && remoteDevicesPaused;
         this.#explicitWebAuth = webAuth;
         this.#backends = backends;
@@ -2173,6 +2176,16 @@ export class RootStore {
 
     get backends(): Backends | undefined {
         return this.#backends;
+    }
+
+    get isUsingLocalWorkspace(): boolean {
+        return this.allowLocalWorkspace && !this.#backends?.hasSignedInAccount;
+    }
+
+    continueWithoutAccount(): void {
+        if (this.cloudOnly) return;
+        this.allowLocalWorkspace = true;
+        writeStored(this.#storage, CONTINUE_WITHOUT_ACCOUNT_KEY, true);
     }
 
     /** Maps a daemon-local project ID to its Space/sidebar UI project ID when represented inside a Space. `peers` are the devices that may have it. */
@@ -3494,10 +3507,16 @@ export class RootStore {
                         this.#syncedSpaceFolders.delete(key);
                         return;
                     }
-                    if (this.#folderPublishingReady && this.#syncedSpaceFolders.get(key) !== signature) {
+                    if (
+                        this.#folderPublishingReady &&
+                        this.#syncedSpaceFolders.get(key) !== signature &&
+                        !this.#attachingSpaceFolders.has(JSON.stringify([link.backendId, link.spaceId]))
+                    ) {
                         this.#syncedSpaceFolders.set(key, signature);
-                        if (!this.#attachingSpaceFolders.has(JSON.stringify([link.backendId, link.spaceId])))
-                            void this.syncProjectFolders(session.gatedTransport, state.project);
+                        void this.syncProjectFolders(session.gatedTransport, state.project).then(synced => {
+                            if (!synced && this.#syncedSpaceFolders.get(key) === signature)
+                                this.#syncedSpaceFolders.delete(key);
+                        });
                     }
                     if (!state.project.personal) void this.#syncLinkedSpaceIcon(backends, session, state.project, link);
                 });
@@ -3615,7 +3634,11 @@ export class RootStore {
      */
     async addProject(
         input: { name?: string; folders: string[]; teamId?: string },
-        { select = true, daemonId }: { select?: boolean; daemonId?: string } = {}
+        {
+            select = true,
+            daemonId,
+            localOnly = this.isUsingLocalWorkspace,
+        }: { select?: boolean; daemonId?: string; localOnly?: boolean } = {}
     ): Promise<CommandResult<AddedProject>> {
         let backend: { backendId: string; spaceId: string } | undefined;
         let session: DaemonSession | undefined;
@@ -3637,10 +3660,9 @@ export class RootStore {
                       )
                     : undefined;
             const backends = this.#backends;
-            const link = known && this.#linkOfSession(session, known.id);
-            const linked = link && link.backendId !== 'local' && backends?.connectionOfBackend(link.backendId);
-            if (backends?.available && !known?.personal && !linked) {
-                const name = input.name || known?.name || input.folders[0]?.split(/[\\/]/).filter(Boolean).at(-1);
+            const createOnBackend = !localOnly || Boolean(session.connectionId);
+            if (backends?.available && createOnBackend && !known) {
+                const name = input.name || input.folders[0]?.split(/[\\/]/).filter(Boolean).at(-1);
                 if (!name) throw new Error('Enter a Space name');
                 const connection = session.connectionId
                     ? backends.connectionOf(session.connectionId)
@@ -3657,21 +3679,6 @@ export class RootStore {
                               input.teamId,
                               session.gatedTransport
                           );
-                if (known) {
-                    try {
-                        await session.gatedTransport.linkProjectToBackend(known.id, backend);
-                    } catch (error) {
-                        // A transport error may mean the link succeeded, so only a definitive refusal may remove it.
-                        if (!isMachineConnectivityError(error))
-                            await discardSpace(
-                                backends,
-                                backend,
-                                session.gatedTransport,
-                                isUnknownRequest(error) ? 'no' : undefined
-                            );
-                        throw error;
-                    }
-                }
             }
         } catch (error) {
             return {
@@ -3698,6 +3705,7 @@ export class RootStore {
         if (!known) await this.#discardUnusedSpace(backend, result, session.gatedTransport);
         if (!result.ok) return result;
         const { project, existing } = result.data;
+        if (existing) backend = undefined;
         if (session === this.primarySession && backend) await this.#backends?.refreshWorker();
         try {
             await session.refreshProjects(() => !this.disposed);
@@ -3753,26 +3761,26 @@ export class RootStore {
     async syncProjectFolders(
         transport: Transport,
         target: ProjectId | Pick<Project, 'id' | 'folders' | 'personal'>
-    ): Promise<void> {
-        if (!this.#backends || this.disposed) return;
+    ): Promise<boolean> {
+        if (!this.#backends || this.disposed) return false;
         const session = this.sessionForTransport(transport);
-        if (!session || this.daemons.entryOf(session.daemonId)?.status !== 'connected') return;
+        if (!session || this.daemons.entryOf(session.daemonId)?.status !== 'connected') return false;
         const project =
             typeof target === 'string' ? session.projects.find(candidate => candidate.id === target) : target;
-        if (!project) return;
+        if (!project) return false;
         const linkOf = (id: ProjectId) => this.#linkOfSession(session, id);
         const isAttaching = () => {
             const link = linkOf(project.id);
             return link && this.#attachingSpaceFolders.has(JSON.stringify([link.backendId, link.spaceId]));
         };
-        if (isAttaching()) return;
+        if (isAttaching()) return false;
         const infos = await transport.getProjectsInfo?.(project.id).catch(() => undefined);
-        if (this.disposed || isAttaching()) return;
+        if (this.disposed || isAttaching()) return false;
         const info = infos?.find(candidate => candidate.projectId === project.id) ?? infos?.[0];
         const folderRemoteUrls = new Map(
             (info?.folders ?? []).map(folder => [folder.folderId, portableGitUrl(folder.remoteUrl)])
         );
-        await syncLocalSpaceFolders({
+        return syncLocalSpaceFolders({
             backends: this.#backends,
             transport,
             linkOf,

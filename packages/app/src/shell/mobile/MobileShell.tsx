@@ -61,7 +61,7 @@ function useLinger(active: boolean): boolean {
 
 /**
  * The shell of a phone: the list of chats, the chat and the tools are three views side by side, one on show at a time. The window opens on the chat. The list slides in over its left
- * part and the tools take its whole place; buttons at the top of the chat open them, and so does a swipe with two fingers. The views draw the same screens the wide shell does.
+ * part and the tools take its whole place; buttons at the top of the chat open them, and so does a swipe with two fingers. One finger opens and closes the list. The views draw the same screens the wide shell does.
  */
 export const MobileShell = observer(function MobileShell() {
     useAppLocale();

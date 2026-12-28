@@ -68,6 +68,7 @@ export const AddProjectForm = observer(function AddProjectForm({
     const device = useDevice(root, daemonId);
     const latestDaemonId = useRef(daemonId);
     latestDaemonId.current = daemonId;
+    const localOnly = useRef(root.isUsingLocalWorkspace);
     const accountId = devices.find(choice => choice.daemonId === daemonId)?.connectionId;
     const targetConnection = accountId
         ? root.backends?.connectionOf(accountId)
@@ -146,7 +147,7 @@ export const AddProjectForm = observer(function AddProjectForm({
                     folders: [folder],
                     ...(targetTeamRef.current && { teamId: targetTeamRef.current }),
                 },
-                { select: false, daemonId: target }
+                { select: false, daemonId: target, localOnly: localOnly.current }
             );
 
             if (!result.ok) {
@@ -188,6 +189,7 @@ export const AddProjectForm = observer(function AddProjectForm({
         if (!canSubmit || isPending || isWaiting) return;
 
         active.current = false;
+        localOnly.current = root.isUsingLocalWorkspace;
 
         // Nothing is there yet to make the space of: the first clone that ends does.
         if (waitsForClones) {
@@ -215,7 +217,7 @@ export const AddProjectForm = observer(function AddProjectForm({
         const result = await inOrder(async () => {
             const added = await root.addProject(
                 { ...(name && { name }), folders: ready, ...(targetTeam?.id && { teamId: targetTeam.id }) },
-                { daemonId: latestDaemonId.current }
+                { daemonId: latestDaemonId.current, localOnly: localOnly.current }
             );
 
             if (added.ok) space.current.project = added.data.project;

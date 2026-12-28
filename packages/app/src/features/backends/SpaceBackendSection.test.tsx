@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
+import * as m from '@clowdy/i18n/messages';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -35,7 +36,8 @@ vi.mock('./backendsStore', async importOriginal => {
 });
 
 const store = () => shared.store as Backends;
-const Section = watching(() => <SpaceSyncRow projectId="p1" projectName="Website" />);
+const onConnected = vi.fn();
+const Section = watching(() => <SpaceSyncRow projectId="p1" projectName="Website" onConnected={onConnected} />);
 
 let container: HTMLDivElement;
 let root: Root;
@@ -82,6 +84,7 @@ beforeEach(() => {
     document.body.append(container);
     root = createRoot(container);
     toasts.success.mockReset();
+    onConnected.mockClear();
 
     const create = Modal.create.bind(Modal);
 
@@ -305,7 +308,14 @@ describe('Space backend section', () => {
     });
 
     it('asks which organization to connect into when the backend has multiple admin organizations', async () => {
-        await draw([TEAM_BACKEND], []);
+        await draw([CLOUD_OUT], []);
+        const signIn = [...container.querySelectorAll('button')].find(
+            item => item.textContent === m.desktop_connections_sign_in()
+        );
+        expect(signIn).toBeDefined();
+        await act(async () => bridge.send([TEAM_BACKEND]));
+        await settle();
+        expect(daemon.linkProjectToBackend).not.toHaveBeenCalled();
         bridge.request.mockImplementation(async sent => {
             if (sent.path === '/v1/teams')
                 return ok([
@@ -350,5 +360,6 @@ describe('Space backend section', () => {
             backendId: 'backend_team',
             spaceId: 's_ref_connected',
         });
+        expect(onConnected).toHaveBeenCalledOnce();
     });
 });

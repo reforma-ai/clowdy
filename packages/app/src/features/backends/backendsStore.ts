@@ -122,6 +122,10 @@ export class Backends {
         return this.connections.filter(isConnected);
     }
 
+    get hasSignedInAccount(): boolean {
+        return this.connections.some(connection => isConnected(connection) || isAway(connection));
+    }
+
     /**
      * The active collaboration backend: one that answers, else one the person is signed in to, else the one to sign in to. A configured self-hosted server
      * goes before Clowdy Cloud each time.

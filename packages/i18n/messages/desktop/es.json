@@ -4380,6 +4380,8 @@
     "desktop_connections_gate_title": "Inicia sesión en Clowdy",
     "desktop_connections_gate_caption": "Tus tareas, Spaces y dispositivos, juntos en todas partes",
     "desktop_connections_gate_hint": "El inicio de sesión se abre en tu navegador",
+    "desktop_connections_gate_continue_locally": "Continuar sin iniciar sesión",
+    "desktop_connections_gate_local_limits": "Abre carpetas y chatea con tus agentes configurados. Inicia sesión para usar las tareas, la memoria compartida, la sincronización y la colaboración.",
     "desktop_connections_gate_server": "Usar otro servidor",
     "desktop_connections_gate_server_hint": "La dirección de un servidor de Clowdy que alojas tú o tu equipo",
     "desktop_connections_gate_reading_failed": "No se pudieron leer tus conexiones",

@@ -86,7 +86,20 @@ export const ProjectDetail = observer(function ProjectDetail({
                                 />
                             )}
                             {choice && !project.personal && <OrganizationRow choice={choice} admin={admin} />}
-                            {isUnsynced && <SpaceSyncRow projectId={project.id} projectName={project.name} />}
+                            {isUnsynced && (
+                                <SpaceSyncRow
+                                    projectId={project.id}
+                                    projectName={project.name}
+                                    onConnected={() => {
+                                        const daemonId = root.daemonIdForTransport(root.transport);
+                                        if (!daemonId) return;
+                                        void root
+                                            .refreshAttachedSpace(daemonId)
+                                            .then(() => root.syncProjectFolders(root.transport, project.id))
+                                            .catch(() => root.scheduleSharedRefresh());
+                                    }}
+                                />
+                            )}
                             {!project.personal && <ShownHereRow project={project} />}
                         </SettingsLayout.Card>
                     )}

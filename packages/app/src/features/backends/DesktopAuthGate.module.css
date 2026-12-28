@@ -11,10 +11,15 @@
     --auth-figure: var(--color-secondary-800);
 }
 
-.actions {
+.actions,
+.local {
     display: flex;
     flex-direction: column;
     gap: var(--spacing-12);
+}
+
+.local {
+    margin-top: var(--spacing-8);
 }
 
 /* Over the pattern, which takes no pointer; in a window too narrow for it, over the page's own corner. */
