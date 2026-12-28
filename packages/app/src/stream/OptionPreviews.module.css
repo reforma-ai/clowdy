@@ -34,45 +34,12 @@
 
 .open {
     position: absolute;
+    top: var(--spacing-xs);
     right: var(--spacing-xs);
-    bottom: var(--spacing-xs);
+}
+
+.expand {
     background-color: var(--color-surface-float);
-}
-
-/* Over the middle of a mockup while the pointer is on it; a press beside the button is still the card's own. */
-.run {
-    position: absolute;
-    inset: 0;
-    display: grid;
-    place-items: center;
-    border-radius: inherit;
-    corner-shape: inherit;
-    background-color: var(--color-black-a10);
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity var(--transition-duration-fast);
-}
-
-.plate:hover .run,
-.run:has(:focus-visible) {
-    opacity: 1;
-}
-
-.run button {
-    pointer-events: auto;
-}
-
-.run svg {
-    width: var(--spacing-16);
-    height: var(--spacing-16);
-}
-
-/* A finger has no hover: the button is always there, and the mockup stays clear. */
-@media (hover: none) {
-    .run {
-        background-color: transparent;
-        opacity: 1;
-    }
 }
 
 .ascii {

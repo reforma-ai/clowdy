@@ -6,6 +6,7 @@ import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { Expand, Play } from '@clowdy/icons/12';
 import { ChevronLeft, ChevronRight } from '@clowdy/icons/14';
+import { cn } from '@clowdy/lib';
 import { isHtmlPreview } from '@clowdy/protocol';
 import { PREVIEW_FRAME_PATH, PREVIEW_FRAME_SANDBOX } from '@clowdy/protocol/previewFrame';
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -53,26 +54,25 @@ export function OptionPreview({ option, onOpen }: { option: PreviewedOption; onO
                 </div>
             </div>
             {isHtmlPreview(preview) ? (
-                <div className={styles.run}>
-                    <Button
-                        type="button"
-                        color="primary"
-                        rounded
-                        iconOnly
-                        aria-label={m.desktop_conversation_option_preview_run({ label })}
-                        tooltip={m.desktop_conversation_option_preview_run_short()}
-                        onPress={onOpen}
-                    >
-                        <Play />
-                    </Button>
-                </div>
+                <Button
+                    type="button"
+                    size="xs"
+                    color="primary"
+                    rounded
+                    className={styles.open}
+                    aria-label={m.desktop_conversation_option_preview_run({ label })}
+                    onPress={onOpen}
+                >
+                    <Play />
+                    {m.desktop_conversation_option_preview_run_short()}
+                </Button>
             ) : (
                 <Button
                     type="button"
                     size="xs"
                     variant="bordered"
                     iconOnly
-                    className={styles.open}
+                    className={cn(styles.open, styles.expand)}
                     aria-label={m.desktop_conversation_option_preview_open({ label })}
                     tooltip={m.desktop_conversation_option_preview_open_short()}
                     onPress={onOpen}
