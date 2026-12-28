@@ -354,6 +354,8 @@ export interface DesktopBridge {
         ) => Promise<import('./computerAccess').ComputerAccessSettings>;
         onChanged: (listener: (settings: import('./computerAccess').ComputerAccessSettings) => void) => () => void;
     };
+    /** Lends the SSH keys of this Mac to the user's devices. Absent where the app cannot. */
+    sshKeys?: import('./sshKeys').SshKeysBridge;
     /** Reports sanitized daemon communication state to the process that launched the app. */
     reportCommunication?: (status: {
         requests: readonly CommunicationDiagnostic[];

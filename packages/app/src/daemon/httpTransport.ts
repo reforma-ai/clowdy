@@ -1,5 +1,8 @@
 import * as m from '@clowdy/i18n/messages';
 import {
+    deviceBrowserTabReplySchema,
+    deviceBrowserTabRequestSchema,
+    deviceBrowserTabsSchema,
     hostedBrowserReplySchema,
     hostedBrowserTargetReplySchema,
     INTERACTIVE_SOCKET_PATH,
@@ -439,6 +442,9 @@ export class HttpTransport implements Transport {
                 ...this.#channel,
                 capabilities: {
                     ...this.#channel.capabilities,
+                    deviceBrowserTabs: ['device-browser-tabs', 'device-browser-tab', 'hosted-browser-stream'].every(
+                        operation => workspaceOperations.includes(operation)
+                    ),
                     hostedBrowserStream: workspaceOperations.includes('hosted-browser-stream'),
                     hostedBrowserTargets:
                         workspaceOperations.includes('hosted-browser-target') &&
@@ -813,6 +819,9 @@ export class HttpTransport implements Transport {
             ...this.#channel,
             capabilities: {
                 ...this.#channel.capabilities,
+                deviceBrowserTabs: ['device-browser-tabs', 'device-browser-tab', 'hosted-browser-stream'].every(
+                    operation => workspaceOperations?.includes(operation)
+                ),
                 hostedBrowserStream: workspaceOperations?.includes('hosted-browser-stream') ?? false,
                 hostedBrowserTargets:
                     !!workspaceOperations?.includes('hosted-browser-target') &&
@@ -1777,6 +1786,22 @@ export class HttpTransport implements Transport {
         if (!this.capabilities.hostedBrowserTargets) throw new Error('Hosted target resolution is not advertised');
         return hostedBrowserTargetReplySchema.parse(
             await this.#write(`/v1/projects/${encodeURIComponent(projectId)}/browser-target`, request, signal)
+        );
+    }
+
+    async getDeviceBrowserTabs(projectId: ProjectId, signal?: AbortSignal) {
+        if (!this.capabilities.deviceBrowserTabs) throw new Error('Device browser tabs are not advertised');
+        return deviceBrowserTabsSchema.parse(await this.#get(ROUTES.deviceBrowserTabs(projectId), undefined, signal));
+    }
+
+    async deviceBrowserTab(
+        projectId: ProjectId,
+        request: import('@clowdy/protocol').DeviceBrowserTabRequest,
+        signal?: AbortSignal
+    ) {
+        if (!this.capabilities.deviceBrowserTabs) throw new Error('Device browser tabs are not advertised');
+        return deviceBrowserTabReplySchema.parse(
+            await this.#write(ROUTES.deviceBrowserTabs(projectId), deviceBrowserTabRequestSchema.parse(request), signal)
         );
     }
 

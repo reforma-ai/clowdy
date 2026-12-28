@@ -777,6 +777,15 @@ export interface Transport {
         request: import('@clowdy/protocol').HostedBrowserRunTargetRequest,
         signal?: AbortSignal
     ) => Promise<import('@clowdy/protocol').HostedBrowserTarget>;
+    getDeviceBrowserTabs?: (
+        projectId: ProjectId,
+        signal?: AbortSignal
+    ) => Promise<import('@clowdy/protocol').DeviceBrowserTabs>;
+    deviceBrowserTab?: (
+        projectId: ProjectId,
+        request: import('@clowdy/protocol').DeviceBrowserTabRequest,
+        signal?: AbortSignal
+    ) => Promise<import('@clowdy/protocol').DeviceBrowserTabReply>;
     hostedBrowser?: (
         projectId: ProjectId,
         request: import('@clowdy/protocol').HostedBrowserRequest,

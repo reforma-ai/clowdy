@@ -27,6 +27,12 @@
                     "name": "plus",
                     "sourceHash": "487cbe6d8a4a883881bd221bb3c140fd6d71b0c5227cdf16ddfe5a01ae1c753d"
                 },
+                "17088:115068": {
+                    "file": "minus.svg",
+                    "fingerprint": "c297a09f8512443f3650c5edb4e98090cff26bb19f5e0d094fcf5470516a8388",
+                    "name": "minus",
+                    "sourceHash": "3ae80616bb2c597294b156f2a1b88fb12dc6bf19af810416cd9ba32b8fd1f3e8"
+                },
                 "17087:332": {
                     "file": "arrow-up.svg",
                     "fingerprint": "8d1b90eaa9fda9a03cbc5def3aceeb5d47e55f4f0e03fa1edb40d11a38a47df7",
@@ -2624,9 +2630,9 @@
                 },
                 "16827:129039": {
                     "file": "diff.svg",
-                    "fingerprint": "3c37cd6624af0a1a67e39d5ce599f0c10fa0768f840657d1889c572eb9186902",
+                    "fingerprint": "f756697f4e308d576c28c0a2862cb48157df4912f2a9ada79071ee6424d036d8",
                     "name": "diff",
-                    "sourceHash": "ba00f8860658f74f48de42c4e10750dbe1ed3a000920f47d9c38fb571fe21db0"
+                    "sourceHash": "aa91321a176329c64169d8eb4a2fb18aeb03d17b58ae5bec15c27201acef6311"
                 },
                 "12365:119400": {
                     "file": "camera.svg",
@@ -2963,6 +2969,18 @@
                     "fingerprint": "0c64868f3cec5746046facf62c7732553e097630fc2967e5ca279037cda0d602",
                     "name": "umbrella",
                     "sourceHash": "f6ca61b93e7a89588433d3ebe920dd45c049c86761179b0e13d91e670f07eef5"
+                },
+                "17165:2": {
+                    "file": "fingerprint.svg",
+                    "fingerprint": "f7db5194df5994c1ed2e34a93a19db10489cec67208bfb67a7299d4b2bff4a20",
+                    "name": "fingerprint",
+                    "sourceHash": "760cc41882f8591055a84ddf31dd20618f070917b64b9f8b4fe47993a7421440"
+                },
+                "17165:129158": {
+                    "file": "fingerprint-scan.svg",
+                    "fingerprint": "b9269e740cbfa498acfa3d6e5dc2beba57238fb97ea2ff380d9a02e9a9587f1f",
+                    "name": "fingerprint-scan",
+                    "sourceHash": "974374386759a51ca1dda7a464b02f8bf0de882b6f636f1dc1a581b3d3d9b27d"
                 }
             },
             "nodeId": "12522:118247"

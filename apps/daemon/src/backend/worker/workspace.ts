@@ -12,6 +12,7 @@ import {
     negotiateExecutionGrantVersion,
     REMOTE_BROWSER_CONTROL_OPERATION,
     REMOTE_BROWSER_TURN_OPERATION,
+    SSH_RELAY_OPERATION,
     validateBackendWorkspaceJsonBody,
     WORKSPACE_CONTRACT_REVISION,
 } from '@clowdy/protocol';
@@ -99,6 +100,8 @@ export interface ConnectWorkspaceOptions {
     hostedBrowserTargets?: boolean;
     /** Advertises and admits `remote-browser-control` only when `true` and `executionGrantVersion >= 1` is negotiated. */
     remoteBrowserControl?: boolean;
+    /** Advertises and admits `ssh-agent-relay`: this machine has stand-in SSH agents that can ask a desktop. */
+    sshAgentRelay?: boolean;
 }
 
 export function connectWorkspace(
@@ -296,6 +299,7 @@ export function connectWorkspace(
                 operations = negotiated.filter(
                     op =>
                         (allowHostedTargets || op !== 'hosted-browser-target') &&
+                        (options?.sshAgentRelay === true || op !== SSH_RELAY_OPERATION) &&
                         (allowRemoteControl ||
                             (op !== REMOTE_BROWSER_CONTROL_OPERATION && op !== REMOTE_BROWSER_TURN_OPERATION))
                 );

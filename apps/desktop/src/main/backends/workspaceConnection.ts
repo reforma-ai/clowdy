@@ -34,6 +34,7 @@ import {
     type RemoteBrowserTurn,
     remoteBrowserTurnOf,
     remoteBrowserTurnReplySchema,
+    SSH_RELAY_OPERATION,
     supportsWorkspace,
     TERMINAL_SUBPROTOCOL,
     tokenFromTerminalProtocols,
@@ -534,9 +535,12 @@ export class WorkspaceConnection {
             this.#abortStreams('direct');
         }
 
-        const hadRemoteBrowserControl =
-            this.#target !== undefined &&
-            this.#capabilities?.operations.includes(REMOTE_BROWSER_CONTROL_OPERATION) === true;
+        // Channels the desktop opens itself, so it has to hear when the device begins or stops to offer one.
+        const offered = () =>
+            ([REMOTE_BROWSER_CONTROL_OPERATION, SSH_RELAY_OPERATION] as const)
+                .filter(operation => this.#target && this.#capabilities?.operations.includes(operation))
+                .join();
+        const before = offered();
         if (targetHealthy) {
             this.#target = targetOutcome.target;
             this.#capabilities = targetOutcome.capabilities;
@@ -546,16 +550,13 @@ export class WorkspaceConnection {
             this.#capabilities = targetOutcome.reason === 'incompatible' ? targetOutcome.capabilities : undefined;
             this.#operations = new Set();
         }
-        const hasRemoteBrowserControl =
-            this.#target !== undefined &&
-            this.#capabilities?.operations.includes(REMOTE_BROWSER_CONTROL_OPERATION) === true;
         if (nextDirect && !sameDirect(this.#lastDirect, nextDirect)) {
             this.#directGeneration++;
             this.#lastDirect = { url: nextDirect.url, token: nextDirect.token };
         }
         this.#direct = sameDirect(this.#direct, nextDirect) ? this.#direct : nextDirect;
         this.#offlineAttempts = 0;
-        if (this.#status !== 'connected' || hadRemoteBrowserControl !== hasRemoteBrowserControl) {
+        if (this.#status !== 'connected' || before !== offered()) {
             this.#set('connected');
         }
         this.#schedule();

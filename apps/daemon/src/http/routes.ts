@@ -9,6 +9,9 @@ import {
     browserSettingsUpdateSchema,
     chatReadUpdateSchema,
     commandSchema,
+    deviceBrowserTabReplySchema,
+    deviceBrowserTabRequestSchema,
+    deviceBrowserTabsSchema,
     GIT_BRANCH_MERGE_STRATEGIES,
     GITHUB_TOOL_IDS,
     hostedBrowserRequestSchema,
@@ -70,6 +73,7 @@ import {
     upsertProjectUiOrder,
     upsertWorktreeNames,
 } from '../db/clientState';
+import { getProject } from '../db/projects';
 import { getRun } from '../db/runs';
 import { getToolImage } from '../db/toolImages';
 import { clearViewed, listViewed, setViewed } from '../db/viewed';
@@ -131,6 +135,7 @@ import type {
     WorkflowRunDetail,
     WorkflowRunsPage,
 } from '@clowdy/protocol';
+import type { HostedSessionScope } from '../browser/hosted';
 import type { Services } from '../commands';
 import type { ViewedPlace } from '../db/viewed';
 import type { Place } from '../domain/places';
@@ -169,6 +174,7 @@ const OWNER_ONLY_ROUTES: readonly RegExp[] = [
     /^\/v1\/browser-settings$/,
     /^\/v1\/browser-preview\/setup$/,
     /^\/v1\/projects\/[^/]+\/browser-preview$/,
+    /^\/v1\/projects\/[^/]+\/browser-tabs$/,
     /^\/v1\/archive-retention(?:\/preview)?$/,
     /^\/v1\/git-auto-sync$/,
     /^\/v1\/server-update$/,
@@ -468,6 +474,86 @@ export function createRoutes(context: RouteContext): Route[] {
         return scope;
     };
 
+    const desktopTabsScope = (actor: ActorContext, projectId: string): HostedSessionScope | undefined => {
+        const workerScope = actor.workerScope;
+        if (!workerScope) return undefined;
+        const { backendId, machineId, enrollmentId, spaceIds } = workerScope;
+        const worker = workerStoreFor(services.config.dataDir);
+        const initialLink = worker.linkOf(projectId);
+        const linked =
+            !!initialLink &&
+            initialLink.membership.backendId === backendId &&
+            initialLink.membership.machineId === machineId;
+        const closed = new AbortController();
+        const assertCurrent = () => {
+            closed.signal.throwIfAborted();
+            if (!getProject(store.db, projectId) || worker.isClosed)
+                throw unavailable('The browser preview has closed');
+            if (enrollmentId && worker.membershipGeneration(backendId) !== enrollmentId)
+                throw unavailable('The browser preview has closed');
+            const membership = worker.membership(backendId);
+            if (!membership || membership.machineId !== machineId) throw unavailable('The browser preview has closed');
+            if (linked) {
+                const currentLink = worker.linkOf(projectId);
+                if (
+                    !currentLink ||
+                    currentLink.membership.backendId !== backendId ||
+                    currentLink.membership.machineId !== machineId ||
+                    currentLink.spaceId !== initialLink.spaceId ||
+                    !spaceIds.has(currentLink.spaceId)
+                )
+                    throw unavailable('The browser preview has closed');
+            }
+        };
+        let disposed = false;
+        let offMembership = () => {};
+        let offLink = () => {};
+        let offProject = () => {};
+        const dispose = () => {
+            if (disposed) return;
+            disposed = true;
+            offMembership();
+            offLink();
+            offProject();
+            if (!closed.signal.aborted) closed.abort();
+        };
+        const check = () => {
+            try {
+                assertCurrent();
+            } catch {
+                dispose();
+            }
+        };
+        offMembership = worker.subscribeMemberships(changedId => {
+            if (changedId === backendId) check();
+        });
+        if (linked) {
+            offLink = worker.subscribeLinks(changedId => {
+                if (changedId === projectId) check();
+            });
+        }
+        offProject = store.subscribe(events => {
+            if (events.some(event => event.data.type === 'project.deleted' && event.projectId === projectId)) check();
+        });
+        check();
+        return {
+            lifetime: closed.signal,
+            assertCurrent,
+            authorize: async currentActor => {
+                assertCurrent();
+                if (
+                    !currentActor.owner ||
+                    currentActor.userId !== actor.userId ||
+                    currentActor.workerScope?.backendId !== backendId ||
+                    currentActor.workerScope?.machineId !== machineId ||
+                    currentActor.workerScope?.enrollmentId !== enrollmentId
+                )
+                    throw unavailable('The browser preview has closed');
+            },
+            closed: dispose,
+        };
+    };
+
     const baseRoutes: Route[] = [
         ...serverRoutes(context),
         ...worktreeRemovalRoutes(context),
@@ -570,6 +656,60 @@ export function createRoutes(context: RouteContext): Route[] {
                 if (!services.hostedBrowser) throw unavailable('Browser preview is unavailable on this device');
                 const result = await services.hostedBrowser.request(actorOf(request), id, action, request.signal);
                 return Response.json(result, { headers: { 'cache-control': 'no-store' } });
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/browser-tabs$/,
+            handle: async (request, _url, [id]) => {
+                requireProject(store, id);
+                if (!readBrowserEnabled(store.db)) throw unavailable('The built-in browser is turned off in Settings');
+                if (!services.desktopTabs)
+                    return Response.json({ state: 'none' }, { headers: { 'cache-control': 'no-store' } });
+                const result = await services.desktopTabs.list(id, request.signal);
+                return Response.json(deviceBrowserTabsSchema.parse(result), {
+                    headers: { 'cache-control': 'no-store' },
+                });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/projects\/([^/]+)\/browser-tabs$/,
+            handle: async (request, _url, [id]) => {
+                const action = await readJson(
+                    request,
+                    deviceBrowserTabRequestSchema,
+                    backendWorkspaceMaxBodyBytes('device-browser-tab')
+                );
+                requireProject(store, id);
+                if (!readBrowserEnabled(store.db)) throw unavailable('The built-in browser is turned off in Settings');
+                if (!services.desktopTabs || !services.hostedBrowser)
+                    throw unavailable('Desktop browser tabs are unavailable on this device');
+                if (action.action === 'close') {
+                    const result = await services.desktopTabs.closeTab(id, action.tabId, request.signal);
+                    return Response.json(deviceBrowserTabReplySchema.parse(result), {
+                        headers: { 'cache-control': 'no-store' },
+                    });
+                }
+                const actor = actorOf(request);
+                const scope = desktopTabsScope(actor, id);
+                const result = await services.hostedBrowser.attachDesktop(
+                    actor,
+                    id,
+                    action.sessionId,
+                    async (signal, onClose) => {
+                        const tabId =
+                            action.action === 'open'
+                                ? (await services.desktopTabs!.open(id, action.url, signal)).tabId
+                                : action.tabId;
+                        return services.desktopTabs!.attach(id, tabId, signal, onClose);
+                    },
+                    request.signal,
+                    scope
+                );
+                return Response.json(deviceBrowserTabReplySchema.parse(result), {
+                    headers: { 'cache-control': 'no-store' },
+                });
             },
         },
         {

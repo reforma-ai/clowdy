@@ -548,7 +548,7 @@ export class AcpSession implements EngineSession {
                 : undefined;
 
         const full = withCli(
-            buildAgentEnv({ daemonEnv: this.deps.env, path, set: agent.env }),
+            buildAgentEnv({ daemonEnv: this.deps.env, path, set: { ...this.options.env, ...agent.env } }),
             this.access?.cli,
             this.deps.shim,
             agent.id

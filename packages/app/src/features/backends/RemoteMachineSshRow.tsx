@@ -538,11 +538,7 @@ export function RemoteMachineSshRow({
         !managedUpdate && status.state === 'connected' && !updating && !isUninstalling && updateCheck?.available
     );
     const showNotice = Boolean(
-        !installing &&
-            !isUninstalling &&
-            (status.state === 'needs-trust' ||
-                status.state === 'reconnecting' ||
-                (status.state === 'connected' && Boolean(status.notice)))
+        !installing && !isUninstalling && (status.state === 'needs-trust' || status.state === 'reconnecting')
     );
     const showDetails = showNotInstalled || showFailureRow || showUpdateAvailable || showNotice;
     const failureText =

@@ -13,6 +13,7 @@ import { reportNotificationFailure, reportTestNotificationFailure } from './feat
 import { showNotificationToast } from './features/notifications/notificationToast';
 import { notifyActivity } from './features/notifications/notifyActivity';
 import { remoteEnvironments } from './features/remote/remoteStore';
+import { sshKeySharing } from './features/sshKeys/sshKeySharing';
 import { type Notice, RootStore, type WakeReason } from './stores/RootStore';
 import { type InitialProjectUi, initialUiFromSearch } from './stores/UiStore';
 import { watchUpdates } from './updateOffer';
@@ -120,6 +121,11 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
         fixtureBackendsBridge = (await import('./features/backends/fixtureBackends')).fixtureBackends(location.search);
     }
 
+    let sshKeysBridge = window.desktop?.sshKeys;
+    if (import.meta.env.DEV && config.kind === 'fixtures')
+        sshKeysBridge = (await import('./features/sshKeys/fixtureSshKeys')).fixtureSshKeys(location.search);
+    const stopSshKeys = sshKeySharing.start(sshKeysBridge);
+
     const backendsStarted = backends.start(bridge ?? fixtureBackendsBridge, transport);
     let disposed = false;
 
@@ -181,6 +187,7 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
         stopUpdates?.();
         stopDictation();
         remote.stop();
+        stopSshKeys();
         backendsStarted.stop();
         stopRemoteRefresh();
         stopWatchingLinks();

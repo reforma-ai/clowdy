@@ -83,7 +83,7 @@ function isTrustedSender({ sender, senderFrame }: Sender, trustedOrigin: string)
 }
 
 /** Every call is checked against the frame it came from: only the app's own top-level page may use the bridge. */
-function assertTrustedSender(event: Sender, trustedOrigin: string): void {
+export function assertTrustedSender(event: Sender, trustedOrigin: string): void {
     if (!isTrustedSender(event, trustedOrigin)) {
         throw new Error('Untrusted sender');
     }

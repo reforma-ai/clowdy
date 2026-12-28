@@ -19,6 +19,7 @@ import {
     worktreeNamesUpdateSchema,
 } from './clientState';
 import { type CommandType, commandSchema } from './commands';
+import { deviceBrowserTabRequestSchema } from './desktopTabs';
 import { MAX_FS_QUERY_LENGTH } from './fs';
 import { MAX_GIT_COMMIT_PATHS, MAX_GIT_DISCARD_PATHS, MAX_GIT_MESSAGE_CHARS, parseGitScope } from './git';
 import { GITHUB_TOOL_IDS } from './github';
@@ -39,6 +40,7 @@ import {
 } from './remoteBrowserControl';
 import { serverInputSubmissionSchema } from './servers';
 import { SSH_KEY_TYPES } from './sshKey';
+import { SSH_RELAY_OPERATION, SSH_RELAY_PATH } from './sshRelay';
 import { isTerminalSize } from './terminals';
 
 export type BackendWorkspaceTransport = 'http' | 'sse' | 'websocket';
@@ -578,6 +580,21 @@ const OPERATION_SPECS = [
         required: ['sessionId', 'version'],
         body: 'bytes',
     }),
+    // The tabs of the device's own desktop app. A tab is attached to a session, which `hosted-browser-stream` then shows.
+    defineOp({
+        operation: 'device-browser-tabs',
+        method: 'GET',
+        path: `${P}/browser-tabs`,
+        ownerOnly: true,
+    }),
+    defineOp({
+        operation: 'device-browser-tab',
+        method: 'POST',
+        path: `${P}/browser-tabs`,
+        ownerOnly: true,
+        bodySchema: deviceBrowserTabRequestSchema,
+        maxBodyBytes: 4096,
+    }),
     defineOp({
         operation: 'hosted-browser-setup-get',
         method: 'GET',
@@ -1085,6 +1102,15 @@ const OPERATION_SPECS = [
         method: 'GET',
         transport: 'websocket',
         path: REMOTE_BROWSER_CONTROL_PATH,
+        ownerOnly: true,
+        desktopOnly: true,
+        body: 'bytes',
+    }),
+    defineOp({
+        operation: SSH_RELAY_OPERATION,
+        method: 'GET',
+        transport: 'websocket',
+        path: SSH_RELAY_PATH,
         ownerOnly: true,
         desktopOnly: true,
         body: 'bytes',

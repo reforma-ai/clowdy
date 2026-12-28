@@ -66,7 +66,6 @@ function parseStatus(value: unknown): RemoteStatus | undefined {
                       state: 'connected',
                       serverVersion: value.serverVersion,
                       protocol: value.protocol,
-                      ...(typeof value.notice === 'string' && { notice: value.notice }),
                   }
                 : undefined;
         case 'reconnecting':

@@ -25,6 +25,10 @@ export interface TerminalServiceOptions {
     shell?: () => Shell;
     /** What a shell inherits; the daemon's own environment. */
     env?: () => Record<string, string | undefined>;
+    /** What one shell gets on top, by the terminal's id: the socket of its SSH agent. */
+    envOf?: (id: string, actor: ActorContext) => Record<string, string>;
+    /** Told when a terminal is gone. */
+    onRemoved?: (id: string) => void;
     /** Starts the program on a PTY; Bun's. */
     spawn?: SpawnPty;
     maxTerminals?: number;
@@ -117,7 +121,11 @@ export class TerminalService {
             ...(place?.workspace && { workspaceId: place.workspace.id }),
             cwd: directoryIn(place?.path ?? folder.path, request.path, place?.workspace ? 'worktree' : 'folder'),
             shell,
-            env: { ...terminalEnvironment(this.#options.env?.() ?? process.env), ...server?.env },
+            env: {
+                ...terminalEnvironment(this.#options.env?.() ?? process.env),
+                ...this.#options.envOf?.(id, actor),
+                ...server?.env,
+            },
             cols: request.cols,
             rows: request.rows,
             ...(this.#options.logsDir && { logPath: join(this.#options.logsDir, project.id, `${id}.log`) }),
@@ -242,6 +250,7 @@ export class TerminalService {
     remove(id: string, actor?: ActorContext): void {
         this.require(id, actor).dispose();
         this.#sessions.delete(id);
+        this.#options.onRemoved?.(id);
         this.#servers.delete(id);
     }
 
@@ -271,6 +280,7 @@ export class TerminalService {
             if (!this.#servers.has(id) && session.endedAt !== undefined && Date.now() - session.endedAt > ttl) {
                 session.dispose();
                 this.#sessions.delete(id);
+                this.#options.onRemoved?.(id);
             }
         }
     }

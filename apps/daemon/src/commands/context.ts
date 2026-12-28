@@ -2,6 +2,7 @@ import type { Command, CommandType, Project } from '@clowdy/protocol';
 import type { ActorContext } from '../actor';
 import type { AttachmentsService } from '../attachments/service';
 import type { BrowserBroker } from '../browser/broker';
+import type { DesktopTabs } from '../browser/desktop-tabs';
 import type { HostedBrowser } from '../browser/hosted';
 import type { HostedExecutions } from '../browser/hostedExecution';
 import type { HostedBrowserTargets } from '../browser/hostedTargets';
@@ -63,6 +64,7 @@ export interface Services {
     /** Caller identity for actor-scoped queries, command ownership, and command idempotency caching. */
     actor?: ActorContext;
     browser: BrowserBroker;
+    desktopTabs?: DesktopTabs;
     hostedExecutions?: HostedExecutions;
     remoteBrowserTurns?: RemoteBrowserTurns;
     /** Request-scoped authority for the exact direct command that presented a Cloud reservation. */

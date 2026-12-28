@@ -11,7 +11,9 @@ vi.mock('electron', () => ({
 }));
 
 import { BrowserAgent } from './browserAgent';
+import { TabDebugger } from './tabDebugger';
 
+import type { WebContents } from 'electron';
 import type { BrowserViews } from './browser';
 
 class Socket {
@@ -264,8 +266,10 @@ it('updates and clears the live lease title through the browser transport', asyn
         getURL: () => 'https://example.test',
         getTitle: () => 'Example',
     });
+    const session = new TabDebugger(contents as unknown as WebContents);
     const view = {
         agentTab: () => ({ id: 'tab', contents }),
+        tabDebugger: () => session,
         agentVisible: () => true,
         agentChanged: () => {},
     } as unknown as BrowserViews;

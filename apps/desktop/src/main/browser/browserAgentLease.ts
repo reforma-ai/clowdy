@@ -3,6 +3,7 @@ import type { WebContents } from 'electron';
 import type { BrowserViews } from './browser';
 import type { BrowserCursor } from './browserCursor';
 import type { BrowserFrameInventory } from './browserFrameInventory';
+import type { TabDebuggerHold } from './tabDebugger';
 
 export interface BrowserAgentLease {
     id: string;
@@ -55,4 +56,5 @@ export interface BrowserAgentLease {
     cursorFault: boolean;
     resourceCleanupFailed: boolean;
     detaching: boolean;
+    debuggerHold: TabDebuggerHold;
 }

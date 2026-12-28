@@ -12,9 +12,9 @@ import { HostedBrowserStream } from './hosted-stream';
 import { isPresentable, isWebPage } from './hosted-url';
 
 import type { BrowserInputHost } from '@clowdy/lib/browserInput';
-import type { HostedBrowserReply, HostedBrowserRequest } from '@clowdy/protocol';
+import type { DesktopTabSize, HostedBrowserReply, HostedBrowserRequest } from '@clowdy/protocol';
 import type { BrowserViewport } from '@clowdy/protocol/browserDevices';
-import type { CdpPipe } from './cdp-pipe';
+import type { CdpPipe, HostedTabPipe } from './cdp-pipe';
 import type {
     CapturedFrame,
     HostedBrowserCapture,
@@ -78,14 +78,32 @@ interface PageFrame {
     unreachableUrl?: string;
 }
 
+export interface HostedTabOptions {
+    /** Desktop app tabs skip daemon-owned `HostedAgent` and isolated-world favicon scripts. */
+    desktop?: boolean;
+    /** Initial page address for an already-open tab. */
+    url?: string;
+    /** Initial page CSS size and device viewport for an already-open tab. */
+    size?: DesktopTabSize;
+    /** Sizes the page through the desktop app's `viewport` request instead of direct Emulation calls. */
+    setViewport?: (
+        viewport: BrowserViewport | null,
+        autoSize: { width: number; height: number }
+    ) => Promise<DesktopTabSize>;
+}
+
 /** One page of a device's browser: the picture its viewer sees, and the user's input. */
 export class HostedTab {
-    readonly agent: HostedAgent;
+    readonly #agent?: HostedAgent;
     /** The user took over with deliberate input, or the page can no longer take any. */
     onManualInput?: () => void;
     /** Input was left half done, for one a button without a release. The owner ends the tab. */
     onUnsafeInput?: () => Promise<void>;
     #unsafe = false;
+    readonly #desktop: boolean;
+    readonly #setViewport?: HostedTabOptions['setViewport'];
+    #mainFrameId: string;
+    #pageSize?: { width: number; height: number };
     readonly #input: BrowserInputHost;
     #pointerDocument = 0;
     #pointerAdmission = 0;
@@ -117,25 +135,36 @@ export class HostedTab {
     #waiting = 0;
 
     constructor(
-        private readonly pipe: CdpPipe,
+        private readonly pipe: HostedTabPipe,
         private readonly targetId: string,
         private readonly sessionId: string,
-        private readonly chromeMajor: string
+        private readonly chromeMajor: string,
+        options: HostedTabOptions = {}
     ) {
+        this.#desktop = options.desktop === true;
+        this.#setViewport = options.setViewport;
+        this.#mainFrameId = targetId;
+        if (options.url !== undefined) this.#url = options.url;
+        if (options.size) {
+            this.#pageSize = { width: options.size.width, height: options.size.height };
+            this.#viewport = options.size.viewport;
+        }
         this.#input = {
             // Releases run on this original session even after admission ends.
             send: (method, params) => pipe.send(method, params, sessionId),
             failClosed: () => this.#failClosed(),
         };
-        this.agent = new HostedAgent({
-            pipe,
-            targetId,
-            sessionId,
-            input: this.#input,
-            url: () => this.#url,
-            unsafe: () => this.#unsafe,
-            cancelPointer: () => this.#cancelPointer(),
-        });
+        if (!this.#desktop) {
+            this.#agent = new HostedAgent({
+                pipe: pipe as CdpPipe,
+                targetId,
+                sessionId,
+                input: this.#input,
+                url: () => this.#url,
+                unsafe: () => this.#unsafe,
+                cancelPointer: () => this.#cancelPointer(),
+            });
+        }
         this.#pointer = new HostedPointer({
             send: (method, params) => pipe.send(method, params, sessionId),
             cleanup: (method, params) => pipe.optional(method, params, sessionId, AbortSignal.timeout(1000)),
@@ -159,8 +188,31 @@ export class HostedTab {
         this.#favicon = undefined;
     }
 
+    get agent(): HostedAgent {
+        if (!this.#agent) throw unavailable('The browser preview is unavailable for agent control');
+        return this.#agent;
+    }
+
+    /** Applies an asynchronous size change reported by the desktop app. */
+    updateSize(size: DesktopTabSize): void {
+        const sameViewport = JSON.stringify(this.#viewport) === JSON.stringify(size.viewport);
+        if (
+            this.#pageSize &&
+            this.#pageSize.width === size.width &&
+            this.#pageSize.height === size.height &&
+            sameViewport
+        )
+            return;
+        this.#pageSize = { width: size.width, height: size.height };
+        this.#viewport = size.viewport;
+        this.#visible = undefined;
+        this.#invalidate();
+        void this.#recapture();
+    }
+
     /** Best-effort metadata stays outside the frame and action lines. */
     #loadFavicon(): void {
+        if (this.#desktop) return;
         const viewer = this.#stream;
         if (!viewer || viewer.closed || this.#navigating) return;
         this.#clearFavicon();
@@ -186,7 +238,7 @@ export class HostedTab {
 
     /** Follows the navigation of the page itself. The main frame has the target's ID, and child frames change nothing. */
     #observe(method: string, params: Record<string, unknown>): void {
-        this.agent.observe(method, params);
+        this.#agent?.observe(method, params);
         if (method === 'Page.frameDetached') {
             this.#pointerDocument++;
             void this.#cancelPointer();
@@ -197,12 +249,16 @@ export class HostedTab {
             void this.pipe.send('Page.handleJavaScriptDialog', { accept }, this.sessionId).catch(() => undefined);
         }
         if (method === 'Page.frameNavigated') {
-            const frame = params.frame as PageFrame;
+            const frame = params.frame as PageFrame | undefined;
+            if (!frame || typeof frame.url !== 'string') return;
             this.#pointerDocument++;
             void this.#cancelPointer();
             if (frame.parentId) return;
             this.#clearFavicon();
-            this.#faviconFrameId = frame.id;
+            if (typeof frame.id === 'string' && frame.id) {
+                this.#faviconFrameId = frame.id;
+                this.#mainFrameId = frame.id;
+            }
             this.#url = frame.unreachableUrl ?? frame.url + (frame.urlFragment ?? '');
             this.#navigating = false;
             this.#invalidate();
@@ -211,7 +267,7 @@ export class HostedTab {
             this.#recaptureIn(REPLACED_MS);
         }
         if (method === 'Page.domContentEventFired') this.#loadFavicon();
-        if (params.frameId !== this.targetId) return;
+        if (params.frameId !== this.#mainFrameId) return;
         if (method === 'Page.frameStartedLoading') this.#clearFavicon();
         if (method === 'Page.frameStoppedLoading') {
             this.#navigating = false;
@@ -303,6 +359,7 @@ export class HostedTab {
         active: () => void,
         assertCurrent?: () => void
     ): Promise<HostedBrowserStream> {
+        let onPipeStopped: (() => void) | undefined;
         const stream = new HostedBrowserStream(
             {
                 present: captured => this.#present(captured),
@@ -315,6 +372,7 @@ export class HostedTab {
                 assertCurrent,
                 active,
                 closed: closing => {
+                    if (onPipeStopped) this.pipe.stopped.removeEventListener('abort', onPipeStopped);
                     if (this.#stream !== closing) return;
                     this.#stream = undefined;
                     void this.#cancelPointer();
@@ -323,9 +381,18 @@ export class HostedTab {
                     void this.#stopCast();
                 },
             },
-            [signal, this.pipe.stopped]
+            [signal]
         );
         if (stream.closed) return stream;
+        onPipeStopped = () => {
+            if (this.pipe.stopped.reason instanceof CommandError) stream.fail(this.pipe.stopped.reason);
+            else stream.close();
+        };
+        if (this.pipe.stopped.aborted) {
+            onPipeStopped();
+            return stream;
+        }
+        this.pipe.stopped.addEventListener('abort', onPipeStopped, { once: true });
         this.#stream?.close();
         this.#stream = stream;
         // Input is for what this viewer has seen, not the one before.
@@ -399,13 +466,13 @@ export class HostedTab {
     }
 
     #captured({ data, sessionId, metadata }: ScreencastFrame): void {
-        if (!this.#stream) return;
+        if (!this.#stream || !metadata || typeof data !== 'string') return;
         // Chromium holds frames back until they are acknowledged. A slow viewer replaces them here instead.
         void this.pipe.send('Page.screencastFrameAck', { sessionId }, this.sessionId).catch(() => undefined);
         const url = this.#url;
         if (!isPresentable(url)) return;
         const { deviceWidth, deviceHeight, pageScaleFactor: scale } = metadata;
-        const { width, height } = this.#viewport ?? this.#autoSize;
+        const { width, height } = this.#pageSize ?? this.#viewport ?? this.#autoSize;
         // A screenshot resizes the page for a moment, and the first frames after a viewport change can show the old size.
         if (Math.abs(deviceWidth - width) > 1 || Math.abs(deviceHeight - height) > 1 || !(scale > 0)) return;
         // Encoding can finish after the page or the capture changed. The time is that of the picture itself, and a
@@ -540,6 +607,15 @@ export class HostedTab {
 
     async viewport(viewport: BrowserViewport | null, autoSize = HOSTED_BROWSER_AUTO_SIZE): Promise<void> {
         await this.#cancelPointer();
+        if (this.#setViewport) {
+            const size = await this.#setViewport(viewport, autoSize);
+            this.#pageSize = { width: size.width, height: size.height };
+            this.#viewport = size.viewport;
+            this.#visible = undefined;
+            this.#invalidate();
+            await this.#recapture();
+            return;
+        }
         // Auto has an explicit content size: headless window dimensions include browser chrome.
         const commands = viewport
             ? emulationCommands(viewport, 1, this.chromeMajor)

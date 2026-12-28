@@ -11,4 +11,4 @@ docker run --pull never --rm --init --network none --cap-drop ALL --cap-add SYS_
   --shm-size 256m \
   --mount "type=bind,src=$here/bench.mjs,dst=/bench/bench.mjs,readonly" \
   --mount "type=bind,src=$scratch/node_modules,dst=/bench/node_modules,readonly" \
-  clo1013-bench-chromium node /bench/bench.mjs --path="$path" --scenario="$scenario" "$@"
+  ${IMAGE:-clo1013-bench-chromium} node /bench/bench.mjs --path="$path" --scenario="$scenario" "$@"

@@ -602,7 +602,6 @@ const steps: Step[] = [
             const address = base();
             const health = (await (await api(ROUTES.health, { token: null })).json()) as { pid: number };
             const power = await api(ROUTES.power);
-            const connected = status() as Extract<RemoteStatus, { state: 'connected' }>;
             const states = history.slice(mark).map(entry => entry.status.state);
             const reasons = history
                 .slice(mark)
@@ -621,9 +620,6 @@ const steps: Step[] = [
                 throw new Error('The window kept the old address or token');
             }
 
-            if (!connected.notice?.includes('interrupted'))
-                throw new Error(`No honest notice: ${JSON.stringify(connected)}`);
-
             // A restart closes the daemon's terminals: say so.
             const gone = await api(ROUTES.terminals);
 
@@ -631,7 +627,7 @@ const steps: Step[] = [
                 `daemon pid ${before.pid} (port ${before.port}) -> ${after.pid} (port ${after.port}); token changed: ${after.token !== before.token}`,
                 `states: ${[...new Set(states)].join(' -> ')}; reason: "${reasons.at(-1) ?? ''}"`,
                 `daemonChanged to the window: url ${daemonChanges.at(-1)?.url} (same local port ${original.local}: ${Number(new URL(address.url).port) === original.local}), new token: ${daemonChanges.at(-1)?.token !== original.token}`,
-                `old token now: ${old.status}; new token /v1/power: ${power.status}; connected notice: "${connected.notice}"`,
+                `old token now: ${old.status}; new token /v1/power: ${power.status}`,
                 `terminals on the new daemon: ${gone.status === 200 ? ((await gone.json()) as unknown[]).length : gone.status} (the old shell ended with the old daemon)`,
                 `ssh -N processes: ${tunnels().length}`,
             ];

@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type WebSocket, WebSocketServer } from 'ws';
 
 import { enrolledDaemonId } from '../../shared/daemons';
-import { BrowserRouteError, type RemoteBrowserControlTarget } from '../backends/service';
+import { BrowserRouteError, type DeviceChannelTarget } from '../backends/service';
 import { CloudBrowserControlClient } from '../remote/browserControlCloud';
 import { parseBrowserPanelContext, RemoteBrowserControllers } from './remoteBrowserControllers';
 
@@ -160,7 +160,7 @@ describe('RemoteBrowserControllers', () => {
         const connA = new AbortController();
         const connB = new AbortController();
 
-        const targets: RemoteBrowserControlTarget[] = [
+        const targets: DeviceChannelTarget[] = [
             { daemonId: daemonA, deviceKey: 'key_a', connected: connA.signal },
             { daemonId: daemonB, deviceKey: 'key_b', connected: connB.signal },
         ];
@@ -364,7 +364,7 @@ describe('RemoteBrowserControllers', () => {
         const win1 = fakeWindow(21);
         const win2 = fakeWindow(22);
         const connA = new AbortController();
-        const targetA: RemoteBrowserControlTarget = { daemonId: daemonA, deviceKey: 'key_a', connected: connA.signal };
+        const targetA: DeviceChannelTarget = { daemonId: daemonA, deviceKey: 'key_a', connected: connA.signal };
 
         // Executor double mirrors DeviceBrowserAgent: keeps the lease on paused first open and rejects window drift.
         const boundWindows = new Map<string, BrowserWindow>();
@@ -471,7 +471,7 @@ describe('RemoteBrowserControllers', () => {
         const relay = await startMultiMachineRelay();
         const win1 = fakeWindow(10);
         const connA = new AbortController();
-        const targetA: RemoteBrowserControlTarget = { daemonId: daemonA, deviceKey: 'key_a', connected: connA.signal };
+        const targetA: DeviceChannelTarget = { daemonId: daemonA, deviceKey: 'key_a', connected: connA.signal };
 
         let resolvePending!: (result: BrowserResult) => void;
         let firstController: RoutedBrowserController | undefined;

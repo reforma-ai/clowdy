@@ -68,6 +68,8 @@ function createRecorder(isLocal = false) {
         if (url.pathname.endsWith('/browser-preview')) {
             return Response.json({});
         }
+        if (url.pathname.endsWith('/browser-tabs'))
+            return Response.json(method === 'GET' ? { state: 'open', tabs: [] } : { closed: true });
         if (url.pathname.endsWith('/browser-target')) {
             const parsed = body ? (JSON.parse(body) as { action?: string }) : {};
             if (parsed.action === 'select') return Response.json({ generation: 'gen_1' });
@@ -98,7 +100,12 @@ function createRecorder(isLocal = false) {
         url: 'http://127.0.0.1:4310',
         token: 'parity-token',
         isLocal,
-        workspaceOperations: ['hosted-browser-stream', 'hosted-browser-target'],
+        workspaceOperations: [
+            'hosted-browser-stream',
+            'hosted-browser-target',
+            'device-browser-tabs',
+            'device-browser-tab',
+        ],
         fetch: fetchImpl,
         sleep: async () => undefined,
     });
@@ -226,6 +233,8 @@ const SAMPLE_COMMANDS: { [K in CommandType]: Extract<CommandInput, { type: K }> 
  * Adding a method to `HttpTransport` fails the parity test until it is placed here or in `LOCAL_ONLY_HTTP_METHODS`.
  */
 const ADMITTED_HTTP_METHODS: Record<string, (t: TestHttpTransport) => Promise<unknown>> = {
+    getDeviceBrowserTabs: t => t.getDeviceBrowserTabs('prj_1'),
+    deviceBrowserTab: t => t.deviceBrowserTab('prj_1', { action: 'close', tabId: 'tab_1' }),
     getRootSnapshot: t => t.getRootSnapshot(),
     getProjectsInfo: t => t.getProjectsInfo('prj_1'),
     getFolderRemovalPreview: t => t.getFolderRemovalPreview('prj_1', 'fld_1'),

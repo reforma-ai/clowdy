@@ -69,6 +69,7 @@ import { installBrowserPermissions } from './browser/browserPermissions';
 import { popupAction, refreshBrowserPopupLocales } from './browser/browserPopup';
 import { attachBrowserRendererLifecycle } from './browser/browserRendererLifecycle';
 import { BrowserSessionStore } from './browser/browserSessionStore';
+import { DesktopTabs } from './browser/desktopTabs';
 import { DeviceBrowserAgent } from './browser/deviceBrowserAgent';
 import { parseWindowBrowserCommand, registerDeviceBrowserIpc } from './browser/deviceBrowserIpc';
 import { isDeviceBrowserSession, openDeviceBrowserProfile } from './browser/deviceBrowserProfile';
@@ -83,7 +84,7 @@ import { showDaemonError } from './daemonDialog';
 import { daemonHoldsLock } from './daemonFiles';
 import { type DaemonKeeper, daemonBundle } from './daemonKeeper';
 import { connectDaemon, daemonRuntime, forwardConnectionLogs, startKeeper } from './daemonLifecycle';
-import { registerIpc } from './ipc';
+import { assertTrustedSender, registerIpc } from './ipc';
 import { initLocale } from './locale';
 import { daemonCaller } from './localProcess';
 import { createMcpOAuthBroker } from './mcpOAuth';
@@ -112,6 +113,7 @@ import {
     windowsBuild,
 } from './security';
 import { createSpeechService, microphoneAccess } from './speech';
+import { startSshKeyLending } from './ssh';
 
 disableSpeculativeDns(app.commandLine);
 
@@ -969,11 +971,22 @@ function start(): void {
             usable: routedWindowUsable,
         });
         remoteBrowserControllers = routedControllers;
+        const sshKeys =
+            process.platform === 'darwin'
+                ? startSshKeyLending({
+                      ipcMain,
+                      backends,
+                      assertTrusted: event => assertTrustedSender(event, trustedOrigin),
+                      windows: trustedAppWindows,
+                      showApp: () => showActivityWindow(),
+                  })
+                : undefined;
 
         backends.onWorkspaceStatus(event => {
             toAppWindows(BACKEND_CHANNELS.workspaceStatus, event);
             routedBrowsers.routesChanged();
             routedControllers.sync();
+            sshKeys?.sync();
         });
         app.on('will-quit', () => {
             routedControllers.dispose();
@@ -982,6 +995,7 @@ function start(): void {
         backends.onChange(connections => {
             toAppWindows(BACKEND_CHANNELS.changed, connections);
             routedControllers.sync();
+            sshKeys?.sync();
         });
         backends.onSignInChange(pending => toAppWindows(BACKEND_CHANNELS.signInChanged, pending));
         const remotePauseFile = path.join(app.getPath('userData'), 'remote-devices-paused');
@@ -1077,6 +1091,22 @@ function start(): void {
                 await browserAgent.closeCreatedTab(chatId, spaceId, tabId, browser, signal);
             }
         );
+        const desktopTabs = new DesktopTabs({
+            views: async () => {
+                if (quitRequested || restartRequested || !browserSession || browserSessionGate?.busy) return [];
+                const windows = trustedAppWindows().filter(window => !closingBrowserWindows.has(window.id));
+                const local: BrowserViews[] = [];
+                for (const window of windows) {
+                    if (!browsers.has(window.id) && browserInitializations.has(window.id))
+                        await browserInitializations.get(window.id)?.catch(() => undefined);
+                    if (window.isDestroyed() || closingBrowserWindows.has(window.id)) continue;
+                    const browser = browsers.get(window.id);
+                    if (browser && !browser.closingAll) local.push(browser);
+                }
+                return local;
+            },
+            enabled: () => !quitRequested && !restartRequested && !!browserSession && !browserSessionGate?.busy,
+        });
         let controlRefresh = false;
         const refreshControl = async () => {
             if (controlRefresh) return;
@@ -1084,8 +1114,10 @@ function start(): void {
             try {
                 const address = await attachDaemon(context).then(info => info && daemonAddress(info));
                 browserControl.setDaemon(address, false);
+                desktopTabs.setDaemon(address);
             } catch {
                 browserControl.setDaemon(undefined, false);
+                desktopTabs.setDaemon(undefined);
             } finally {
                 controlRefresh = false;
             }
@@ -1095,6 +1127,7 @@ function start(): void {
         app.on('will-quit', () => {
             clearInterval(controlTimer);
             browserControl.close();
+            desktopTabs.close();
         });
         // Set when the keeper starts, below; a page cannot ask for a replacement before it has loaded.
         let keeper: DaemonKeeper | undefined;

@@ -98,15 +98,6 @@ export function EnvironmentNotice({ environment, status, isBusy, onTrust, onCanc
         case 'connected':
             return (
                 <div className={styles.notice} data-notice="connected">
-                    {status.notice && (
-                        <Alert color="warning" role="status">
-                            <AlertIcon>
-                                <AttentionCircle />
-                            </AlertIcon>
-                            <AlertTitle>{m.desktop_connections_the_server_restarted()}</AlertTitle>
-                            <AlertDescription>{status.notice}</AlertDescription>
-                        </Alert>
-                    )}
                     <Text variant="sm" color="secondary">
                         {`Clowdy server ${status.serverVersion}`}
                     </Text>

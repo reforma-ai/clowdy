@@ -153,5 +153,12 @@
     "main_popup_address_placeholder": "Busca o introduce una dirección",
     "main_popup_invalid_address": "Introduce una dirección válida",
     "main_mcp_oauth_complete": "Autorización completada",
-    "main_mcp_oauth_return_to_clowdy": "Puedes cerrar esta pestaña y volver a Clowdy"
+    "main_mcp_oauth_return_to_clowdy": "Puedes cerrar esta pestaña y volver a Clowdy",
+    "main_ssh_log_in": "¿Iniciar sesión en {host} como {user}?",
+    "main_ssh_log_in_somewhere": "¿Iniciar sesión en un servidor como {user}?",
+    "main_ssh_sign": "¿Firmar para {device}?",
+    "main_ssh_device_asks": "{device} pide usar tu clave SSH «{key}»",
+    "main_ssh_touch_log_in": "iniciar sesión en {host} como {user}",
+    "main_ssh_touch_log_in_somewhere": "iniciar sesión en un servidor desconocido como {user}",
+    "main_ssh_touch_sign": "firmar para {device}"
 }

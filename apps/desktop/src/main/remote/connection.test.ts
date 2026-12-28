@@ -4,7 +4,7 @@ import path from 'node:path';
 import { PROTOCOL_VERSION, ROUTES } from '@clowdy/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 
-import { type ConnectionDeps, type DaemonAddress, RESTART_NOTICE, RemoteConnection } from './connection';
+import { type ConnectionDeps, type DaemonAddress, RemoteConnection } from './connection';
 import { DISCOVERY_COMMAND, parseHostKey, type SshExit, type SshProcess, type SshRunner, sshPaths } from './ssh';
 import { KnownHosts } from './trust';
 
@@ -851,7 +851,7 @@ describe('keeping the connection', () => {
         await until(() => host.held.size === 0, 'nothing held');
     });
 
-    test('a daemon that restarted with another port and token is found again, the window is told, and the notice says runs were interrupted', async () => {
+    test('a daemon that restarted with another port and token is found again and the window is told', async () => {
         const { connection, host, addresses } = await harness();
 
         await connection.start();
@@ -875,8 +875,8 @@ describe('keeping the connection', () => {
         );
         expect(connection.address).toEqual({ url: `http://127.0.0.1:${port}`, token: NEW_TOKEN });
         expect(addresses).toEqual([{ url: `http://127.0.0.1:${port}`, token: NEW_TOKEN }]);
-        expect(connection.status).toMatchObject({ state: 'connected', notice: RESTART_NOTICE });
-        expect(RESTART_NOTICE).toContain('interrupted');
+        expect(connection.status).toMatchObject({ state: 'connected' });
+        expect(connection.status).not.toHaveProperty('notice');
         expect(connection.daemonRestarted).toBe(true);
         expect(host.liveTunnels).toHaveLength(1);
     });
@@ -893,7 +893,9 @@ describe('keeping the connection', () => {
 
         await until(() => connection.status.state === 'connected', 'connected again');
 
-        expect(connection.status).toMatchObject({ notice: RESTART_NOTICE });
+        expect(connection.status).toMatchObject({ state: 'connected' });
+        expect(connection.status).not.toHaveProperty('notice');
+        expect(connection.daemonRestarted).toBe(true);
     });
 
     test('a daemon that stops answering for three checks is lost, and the reason says it may be restarting', async () => {

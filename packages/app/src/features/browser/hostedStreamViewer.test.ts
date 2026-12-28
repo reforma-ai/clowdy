@@ -30,7 +30,9 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-function fixture(options: { target?: HostedBrowserTarget; place?: PlaceRef; transport?: Transport } = {}) {
+function fixture(
+    options: { target?: HostedBrowserTarget; deviceAttachment?: boolean; place?: PlaceRef; transport?: Transport } = {}
+) {
     const streams: { session: string; handlers: HostedBrowserStreamHandlers; close: ReturnType<typeof vi.fn> }[] = [];
     let id = 0;
     const acknowledge = vi.fn((_sequence: number) => true);
@@ -55,6 +57,7 @@ function fixture(options: { target?: HostedBrowserTarget; place?: PlaceRef; tran
         projectId: 'prj_fixture',
         scope: `${transport.hostedBrowserGeneration}|fixture`,
         target: options.target,
+        deviceAttachment: options.deviceAttachment,
         place: options.place,
         events,
     });
@@ -405,4 +408,26 @@ it('keeps an emulated device while the panel resizes, and leaves it for the meas
     expect(f.control).not.toHaveBeenCalled();
     f.viewer.command({ action: 'viewport', viewport: null });
     expect(f.control.mock.calls[0]![0]).toMatchObject({ viewport: null, autoSize: { width: 320, height: 602 } });
+});
+
+it('fits an app tab that keeps its size and accepts changes in its size without a resize loop', async () => {
+    const f = fixture({
+        deviceAttachment: true,
+        target: { sessionId: crypto.randomUUID(), tabId: 'native', url: first.url },
+    });
+    f.viewer.surface(f.image);
+    f.show();
+    f.viewer.resize({ width: 320, height: 602 });
+    f.result(1);
+    f.show({ sequence: 2, revision: 1, crop: { x: 0, y: 0, width: 1200, height: 800 } });
+    expect(f.control.mock.calls.filter(([action]) => action.action === 'viewport')).toHaveLength(1);
+    expect(f.viewer.pointer(down)).toBe(true);
+    f.result(2);
+    f.show({ sequence: 3, revision: 2, crop: { x: 0, y: 0, width: 600, height: 1000 } });
+    expect(f.events.onDisarm).toHaveBeenCalled();
+    f.result(3);
+    expect(f.viewer.pointer(move)).toBe(true);
+    expect(f.control.mock.calls.filter(([action]) => action.action === 'viewport')).toHaveLength(1);
+    f.viewer.detach();
+    expect(retainedHostedSession(f.transport, '0|fixture')).toBeUndefined();
 });
