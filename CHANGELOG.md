@@ -4,6 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-28
 
+- Use the SSH keys of your Mac on your Linux devices, with no private key on them. When a chat, a terminal or Clowdy's Git on a device logs in to a server or signs a commit, your Mac shows who asks, the server, the command and the key, and signs only after you allow it: once, for the chat, or always for that server. Works with key files in `~/.ssh` and the keys of Secretive, 1Password and other SSH agents. Switch it on for each device in **Settings → Cloud & Devices → This Mac's SSH keys**, hide keys there, or ask for Touch ID every time (macOS and devices connected through Cloud, awaiting integration).
 - Continue without signing in on Desktop to open folders and chat with configured agents. Sign in later and connect an existing local Space from its settings to enable tasks, shared memory, sync and collaboration (awaiting integration).
 
 ## 2026-12-27
