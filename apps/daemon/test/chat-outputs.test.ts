@@ -129,7 +129,7 @@ describe('chat outputs', () => {
         addChatOutput(h.store, root.id, 'docs/plan.md');
         const [entry] = chatOutputs(h.store, root.id);
 
-        expect(await (await h.fetch(path)).json()).toEqual({ outputs: [entry] });
+        expect(await (await h.fetch(path)).json()).toEqual({ outputs: [entry], images: [] });
         expect((await h.fetch(`/v1/projects/prj_other/chats/${root.id}/outputs`)).status).toBe(404);
 
         const removed = await h.fetch(`${path}?id=${entry!.id}`, { method: 'DELETE' });

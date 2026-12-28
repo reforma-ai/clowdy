@@ -1,6 +1,7 @@
 import { afterAll, afterEach, expect, test } from 'bun:test';
 import { ROUTES } from '@clowdy/protocol';
 
+import { chatImageOutputs } from '../src/domain/chatOutputs';
 import { cleanTempDirs, restartHarness, ScriptEngine, scriptEngines, startHarness, waitFor } from './helpers';
 
 import type { Chat, StreamItem } from '@clowdy/protocol';
@@ -17,7 +18,7 @@ test('image references survive stream reads and forks without storing bytes in e
         yield {
             type: 'tool',
             toolCallId: 'call',
-            name: 'Image',
+            name: 'imageGeneration',
             input: {},
             state: 'done',
             images: [{ mimeType: 'image/png', data: png }],
@@ -58,6 +59,18 @@ test('image references survive stream reads and forks without storing bytes in e
     const { chat: fork } = (await h.okAsync('chat.fork', { chatId: chat.id, itemId: answer.id })) as { chat: Chat };
     const forkRun = fork.orchestratorRunId as string;
     const copied = (await (await h.fetch(ROUTES.runItems(forkRun))).json()) as StreamItem[];
+    // The copy lists its own copy of the image.
+    expect(chatImageOutputs(h.store, fork.id)).toEqual([
+        expect.objectContaining({
+            chatId: fork.id,
+            image: expect.objectContaining({
+                runId: forkRun,
+                itemId: copied.find(item => item.body.kind === 'tool')?.id,
+                imageId: id,
+            }),
+        }),
+    ]);
+    expect(chatImageOutputs(h.store, chat.id)).toHaveLength(1);
     const forkItem = copied.find(item => item.body.kind === 'tool');
     if (!forkItem) throw new Error('No copied tool');
     expect(

@@ -14,6 +14,7 @@ import {
     getWorkflowRunOwner,
     isOwnerVisible,
 } from '../actor';
+import { chatsListingImagesOf } from '../db/chatOutputs';
 import {
     deleteChatAndRuns,
     detachChat,
@@ -375,6 +376,11 @@ export function deleteChat(store: Store, chatId: string, attachments: Attachment
         store.assertIdleSessionsStopped({ chatIds: new Set(chats.map(chat => chat.id)) });
         for (const each of chats) assertChatAvailable(store, each.id);
         const workspaceIds = new Set(chats.flatMap(each => (each.workspace ? [each.workspace.id] : [])));
+        // The images of a thread are listed on the top-level chat, which stays.
+        const listing = chatsListingImagesOf(
+            store.db,
+            chats.flatMap(each => runsOfChat(store.db, each.id).map(run => run.id))
+        ).filter(({ chatId: id }) => !chats.some(each => each.id === id));
         const runIds = chats.reverse().flatMap(each => {
             const owner = getChatOwner(store.db, each.id);
             const runIdsOfChat = runsOfChat(store.db, each.id).map(run => run.id);
@@ -390,6 +396,9 @@ export function deleteChat(store: Store, chatId: string, attachments: Attachment
 
             return runIdsOfChat;
         });
+
+        for (const { projectId, chatId: id } of listing)
+            store.emit(projectId, { type: 'chat.outputs.changed', chatId: id });
 
         for (const workspaceId of workspaceIds) {
             const workspace = getWorkspace(store.db, workspaceId);
