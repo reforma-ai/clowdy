@@ -1,6 +1,7 @@
 import {
     createFixtureData,
     withFixtureBrowser,
+    withFixtureImages,
     withFixtureLastRun,
     withFixtureWorkspace,
     withFixtureWorktrees,
@@ -41,6 +42,7 @@ export interface FixtureOptions {
     worktree?: true;
     worktrees?: true;
     browser?: true;
+    images?: true;
     clean?: true;
     base?: true;
     commit?: FixtureCommitScript;
@@ -115,6 +117,7 @@ export function fixtureOptions(search: string): FixtureOptions {
         ...(params.has('worktree') && { worktree: true as const }),
         ...(params.has('worktrees') && { worktrees: true as const }),
         ...(params.has('browser') && { browser: true as const }),
+        ...(params.has('images') && { images: true as const }),
         ...(params.has('clean') && { clean: true as const }),
         ...(params.has('base') && { base: true as const }),
         ...(commit && { commit }),
@@ -164,7 +167,8 @@ export function createFixtureTransport(options: FixtureOptions): FixtureTranspor
         : options.worktree
           ? withFixtureLastRun(withFixtureWorkspace(createFixtureData()))
           : createFixtureData();
-    const data = options.browser ? withFixtureBrowser(fixtures) : fixtures;
+    const withBrowser = options.browser ? withFixtureBrowser(fixtures) : fixtures;
+    const data = options.images ? withFixtureImages(withBrowser) : withBrowser;
 
     // The worktree's branch is the branch the work is compared with, which is where a commit goes straight to the base.
     if (base) for (const chat of data.chats) if (chat.workspace) chat.workspace.branch = 'main';
