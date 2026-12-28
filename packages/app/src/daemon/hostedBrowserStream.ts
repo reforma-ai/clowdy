@@ -156,10 +156,7 @@ export class HostedBrowserSocket implements HostedBrowserViewerStream {
         this.#controls.clear();
         this.#socket?.close();
     }
-    /** Transport identity/auth changes retire accepted streams; initial 401 refresh can still finish. */
-    setToken(): void {
-        if (this.#opened) this.#fail();
-    }
+    /** The transport now points at another device or account. A renewed token of the same account changes nothing here. */
     invalidate(): void {
         this.#fail();
     }

@@ -838,13 +838,11 @@ export class HttpTransport implements Transport {
     /** Updates the bearer token without changing the target URL (e.g. a refreshed browser session token). */
     setToken(token: string): void {
         if (this.#token === token) return;
-        // The account and the device stay the same, so a page that is opening goes on.
-        for (const reference of this.#hosted) reference.deref()?.setToken();
         this.#token = token;
         this.#headers = headersFor(token, this.#channel);
         this.#underWay.clear();
         this.#omitTasksSupported = true;
-        // Keep already-open sockets connected; only revive sockets that stopped after a 401 refusal.
+        // Keep already-open sockets and streamed pages connected; only revive sockets that stopped after a 401 refusal.
         this.#foreground.reviveAuth();
         this.#background.reviveAuth();
         this.#visitSockets('setToken');

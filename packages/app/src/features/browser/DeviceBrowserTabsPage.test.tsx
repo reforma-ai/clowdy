@@ -386,19 +386,6 @@ it('shows why the list keeps failing', async () => {
     expect(f.streams[0]!.close).not.toHaveBeenCalled();
 });
 
-it.each(['Retry', 'Reload'])('reattaches a dead viewing session on %s', async action => {
-    const f = await mount();
-    const old = f.streams[0]!.sessionId;
-    await act(async () => f.streams[0]!.handlers.onError(new TransportError('Viewing session ended', 503)));
-    const button = [...container.querySelectorAll('button')].find(button =>
-        action === 'Retry' ? button.textContent === action : button.getAttribute('aria-label')?.startsWith(action)
-    )!;
-    await act(async () => button.click());
-    expect(f.streams).toHaveLength(2);
-    expect(f.streams[1]!.sessionId).not.toBe(old);
-    expect(f.post.mock.calls.at(-1)![1]).toMatchObject({ action: 'attach', tabId: 'one' });
-});
-
 const picture = (sessionId: string, url: string) => ({
     type: 'frame' as const,
     sequence: 1,
@@ -409,6 +396,115 @@ const picture = (sessionId: string, url: string) => ({
     crop: { width: 800, height: 600 },
     data: new Uint8Array([0xff, 0xd8, 0xff]),
 });
+
+const lose = (f: Awaited<ReturnType<typeof mount>>) =>
+    act(async () => f.streams.at(-1)!.handlers.onError(new Error('The browser stream disconnected')));
+/** Loses the viewing until the page stops taking it up again by itself. */
+async function loseForGood(f: Awaited<ReturnType<typeof mount>>) {
+    for (let round = 0; round < 4; round++) {
+        await lose(f);
+        if (round < 3) await act(async () => vi.advanceTimersByTimeAsync(2000));
+    }
+}
+it('takes viewing up again by itself in a fresh session, however often it breaks off after working', async () => {
+    const f = await mount();
+    for (let round = 1; round <= 6; round++) {
+        const stream = f.streams.at(-1)!;
+        await act(async () => stream.handlers.onFrame(picture(stream.sessionId, first.url!) as never));
+        await act(async () => vi.advanceTimersByTimeAsync(10_000));
+        await lose(f);
+        expect(f.streams).toHaveLength(round + 1);
+        expect(f.streams.at(-1)!.sessionId).not.toBe(stream.sessionId);
+        expect(f.release).toHaveBeenCalledWith('prj_test', { action: 'close', sessionId: stream.sessionId });
+        expect(container.textContent).not.toContain('Retry');
+    }
+});
+it('stops after a few tries that show nothing for long, and says so', async () => {
+    const f = await mount();
+    await loseForGood(f);
+    expect(f.streams).toHaveLength(4);
+    expect(container.textContent).toContain('Retry');
+    await act(async () => vi.advanceTimersByTimeAsync(20_000));
+    expect(f.streams).toHaveLength(4);
+});
+it('waits for a device that is away and takes the page up once it answers', async () => {
+    const f = await mount();
+    const offline = new TransportError('Device offline', 503);
+    f.get.mockRejectedValue(offline);
+    f.post.mockRejectedValue(offline);
+    await lose(f);
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(f.streams).toHaveLength(1);
+    expect(f.post.mock.calls.filter(([, request]) => request.action === 'attach')).toHaveLength(2);
+    expect(container.textContent).toContain('Device offline');
+    f.get.mockResolvedValue({ state: 'open', tabs: [first, second] });
+    f.post.mockImplementation(async (_project, request) => ({ tabId: 'tabId' in request ? request.tabId : 'new' }));
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(f.streams).toHaveLength(2);
+    expect(container.textContent).not.toContain('Device offline');
+});
+const opens = (stream: { control: ReturnType<typeof vi.fn> }) =>
+    stream.control.mock.calls.map(([action]) => action).filter(action => action.action === 'open');
+it('goes to an address entered on a live page when viewing breaks off before it is on show', async () => {
+    const f = await mount();
+    const [old] = f.streams;
+    await act(async () => old!.handlers.onFrame(picture(old!.sessionId, first.url!) as never));
+    await enter('https://next.test/');
+    await lose(f);
+    const next = f.streams[1]!;
+    await act(async () => next.handlers.onFrame(picture(next.sessionId, first.url!) as never));
+    expect(opens(next)).toMatchObject([{ url: 'https://next.test/' }]);
+});
+it('never takes an address meant for a closed tab to its neighbor', async () => {
+    const f = await mount();
+    await loseForGood(f);
+    f.post.mockRejectedValueOnce(new TransportError('Gone', 503));
+    await enter('https://next.test/');
+    f.get.mockRejectedValueOnce(new TransportError('Device offline', 503));
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    await f.poll({ state: 'open', tabs: [second] });
+    const other = f.streams.at(-1)!;
+    expect(f.post.mock.calls.at(-1)![1]).toMatchObject({ action: 'attach', tabId: 'two' });
+    await act(async () => other.handlers.onFrame(picture(other.sessionId, second.url!) as never));
+    expect(opens(other)).toEqual([]);
+});
+it('does not take viewing up again over a tab that is being opened', async () => {
+    const f = await mount();
+    let finish!: (reply: { tabId: string }) => void;
+    f.post.mockImplementationOnce(() => new Promise(resolve => (finish = resolve)));
+    const link = { uiProjectId: 'prj_test', daemonId: 'remote', nativeProjectId: 'prj_test' } as const;
+    await act(async () => void openHostedBrowserLink(link, 'https://chat.test/'));
+    await lose(f);
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(f.streams).toHaveLength(1);
+    await act(async () => finish({ tabId: 'new' }));
+    expect(tabs().find(tab => tab.getAttribute('aria-selected') === 'true')?.textContent).toContain('chat.test');
+});
+it('leaves a page in the background alone until the user is back', async () => {
+    const f = await mount();
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    await lose(f);
+    await act(async () => vi.advanceTimersByTimeAsync(20_000));
+    expect(f.streams).toHaveLength(1);
+    hidden.mockReturnValue(false);
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    expect(f.streams).toHaveLength(2);
+});
+
+it.each(['Retry', 'Reload'])('reattaches a dead viewing session on %s', async action => {
+    const f = await mount();
+    await loseForGood(f);
+    const count = f.streams.length;
+    const old = f.streams.at(-1)!.sessionId;
+    const button = [...container.querySelectorAll('button')].find(button =>
+        action === 'Retry' ? button.textContent === action : button.getAttribute('aria-label')?.startsWith(action)
+    )!;
+    await act(async () => button.click());
+    expect(f.streams).toHaveLength(count + 1);
+    expect(f.streams.at(-1)!.sessionId).not.toBe(old);
+    expect(f.post.mock.calls.at(-1)![1]).toMatchObject({ action: 'attach', tabId: 'one' });
+});
+
 it('reloads the page itself while it is on show', async () => {
     const f = await mount();
     const stream = f.streams[0]!;
@@ -424,18 +520,21 @@ it('reloads the page itself while it is on show', async () => {
 });
 it('goes to an address entered after the viewing ended, in the same tab and only there', async () => {
     const f = await mount();
-    await act(async () => f.streams[0]!.handlers.onError(new TransportError('Viewing session ended', 503)));
+    await loseForGood(f);
+    const count = f.streams.length;
     await enter('https://next.test/');
     expect(f.post.mock.calls.at(-1)![1]).toMatchObject({ action: 'attach', tabId: 'one' });
-    expect(f.streams).toHaveLength(2);
-    const stream = f.streams[1]!;
-    expect(stream.sessionId).not.toBe(f.streams[0]!.sessionId);
+    expect(f.streams).toHaveLength(count + 1);
+    // The address survives a loss before the page is on show.
+    await lose(f);
+    expect(f.streams).toHaveLength(count + 2);
+    const stream = f.streams.at(-1)!;
     await act(async () => stream.handlers.onFrame(picture(stream.sessionId, first.url!) as never));
     expect(stream.control.mock.calls.map(([action]) => action)).toContainEqual(
         expect.objectContaining({ action: 'open', url: 'https://next.test/' })
     );
     await select(1);
-    const other = f.streams[2]!;
+    const other = f.streams.at(-1)!;
     await act(async () => other.handlers.onFrame(picture(other.sessionId, second.url!) as never));
     expect(other.control.mock.calls.filter(([action]) => action.action === 'open')).toEqual([]);
 });

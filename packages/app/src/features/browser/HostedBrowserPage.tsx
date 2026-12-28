@@ -52,6 +52,11 @@ type PageProps = {
     openTab?: (url: string) => void;
     /** Views the page again in a new session, and then goes to the address if there is one. */
     reattach?: (url?: string) => void;
+    /**
+     * Viewing broke off after it had shown the page for so long, before it went to the address if there is one.
+     * True when it is taken up again without the user, who then sees no error.
+     */
+    onLost?: (shownMs: number, url?: string) => boolean;
     /** An address to go to as soon as the page is on show. */
     startUrl?: string;
 };
@@ -99,6 +104,7 @@ function HostedBrowserViewer({
     deviceAttachment,
     openTab,
     reattach,
+    onLost,
     startUrl,
 }: PageProps & { request?: Transport['hostedBrowser']; closePage: () => void; scope: string }) {
     const viewer = useRef<HostedViewer | null>(null);
@@ -186,6 +192,8 @@ function HostedBrowserViewer({
             }
             setDraft(null);
             setReopened(false);
+            // Viewing can break off before the page is here, and the next one then goes to it.
+            if (reattach) start.current = address;
             load(address);
             addressInput.current?.blur();
         },
@@ -214,10 +222,12 @@ function HostedBrowserViewer({
             return;
         }
         let visitedUrl: string | undefined;
+        let shownAt: number | undefined;
         const events: HostedViewerEvents = {
             onPage(page) {
                 history.record({ url: page.url, title: '', favicon: page.favicon }, visitedUrl !== page.url);
                 visitedUrl = page.url;
+                shownAt ??= Date.now();
                 start.current = undefined;
                 setRequested(page.url);
                 setPage(page);
@@ -226,6 +236,7 @@ function HostedBrowserViewer({
             onSettled: () => setLoading(false),
             onError(error) {
                 failed.current = true;
+                if (onLost?.(shownAt === undefined ? 0 : Date.now() - shownAt, start.current)) return;
                 setPage(null);
                 setLoading(false);
                 setBrowserMissing(isBrowserMissing(error) && canSetUpHostedBrowser(transport));
@@ -281,6 +292,7 @@ function HostedBrowserViewer({
         history,
         target,
         deviceAttachment,
+        onLost,
         place?.folder.id,
         place?.workspace?.id,
     ]);

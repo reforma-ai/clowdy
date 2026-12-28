@@ -305,15 +305,34 @@ app.whenReady().then(async () => {
         await until('back to a page', async () => (await address()) === `${base}/hidden` && web('!!document.querySelector(\'#viewer img[src^="blob:"]\')'));
         report('local page');
 
+        const live = () => web('streams.filter(stream => stream.readyState === 1).length');
+        const streamCount = () => web('streams.length');
+        await until('one stream', async () => (await live()) === 1);
+        const beforeRenewal = await streamCount();
+        await web('renewToken()');
+        await pause(1500);
+        assert.deepEqual([await live(), await streamCount()], [1, beforeRenewal], 'a renewed token leaves the stream alone');
+        report('a renewed sign-in leaves the picture alone');
+
+        // Nobody presses Retry from here on.
+        const comesBack = async what => {
+            await until(`the page again after ${what}`, async () => (await streamCount()) > streamsBefore && (await live()) === 1 && (await address()) === `${base}/hidden` && web('!!document.querySelector(\'#viewer img[src^="blob:"]\')'));
+            assert.ok(!(await text()).includes('Retry'), 'nothing to press');
+        };
+        let streamsBefore = await streamCount();
+        const cut = Date.now();
+        await web('streams.at(-1).close()');
+        await comesBack('a cut stream');
+        const cutMs = Date.now() - cut;
+
         // Faster than the web looks: the session ends while the tab stays.
+        streamsBefore = await streamCount();
+        const away = Date.now();
         client.close();
         client.setDaemon(info.daemon);
-        await until('an error to act on', async () => /Retry|not open/.test(await text()) || (await pictureIs('white')));
+        await comesBack('the app was away');
+        const awayMs = Date.now() - away;
         await shoot('6-reconnected');
-        const said = await text();
-        const retry = `[...document.querySelectorAll('#viewer button')].find(button => button.innerText === 'Retry')`;
-        if (await web(`!!${retry}`)) await pressElement(retry);
-        await until('the page again', async () => (await address()) === `${base}/hidden` && web('!!document.querySelector(\'#viewer img[src^="blob:"]\')'));
         const clicks = await inPage('hidden', 'clicks');
         // The panel takes no input while the page still has another size.
         await until('the size of the panel again', async () => (await inPage('hidden', 'innerWidth')) === size.w);
@@ -321,7 +340,7 @@ app.whenReady().then(async () => {
         const now = await inPage('hidden', '[innerWidth,innerHeight]');
         await pressPage(50, 30, ...now);
         await until('a click after the connection came back', async () => (await inPage('hidden', 'clicks')) === clicks + 1);
-        report('short connection loss', { said: said.split('\n').slice(-3) });
+        report('comes back by itself', { cutMs, awayMs });
 
         client.close();
         await until('closed again', async () => (await text()).includes('Clowdy is not open'));

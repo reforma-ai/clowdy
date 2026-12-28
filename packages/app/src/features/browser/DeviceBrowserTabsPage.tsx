@@ -21,6 +21,10 @@ import type { Place } from '../sidePanel/currentPlace';
 
 /** A single lost answer is no reason to say anything: the next one comes in two seconds. */
 const FAILURES_TO_SHOW = 3;
+/** How many times viewing that broke off is taken up again before the user has to ask for it. */
+const MAX_RESUMES = 3;
+/** Viewing that lasted this long works, so its loss is a new one. */
+const STEADY_MS = 10_000;
 
 interface Props {
     transport: Transport;
@@ -59,6 +63,13 @@ export default function DeviceBrowserTabsPage({
     const operation = useRef(0);
     /** Where to go once the tab is on show again: the address was entered after the viewing had ended. */
     const nextUrl = useRef<string | undefined>(undefined);
+    /** Viewing of a tab that broke off, and how many times in a row it was taken up again. */
+    const loss = useRef<{ tabId?: string | null; resumes: number; lost: boolean; url?: string }>({
+        resumes: 0,
+        lost: false,
+    });
+    /** The next answer of the device takes the viewing up again. */
+    const [waiting, setWaiting] = useState(false);
     const openedSession = useRef<HostedBrowserTarget | undefined>(undefined);
     const alive = useRef(true);
     const opening = useRef(false);
@@ -67,6 +78,25 @@ export default function DeviceBrowserTabsPage({
             void transport.hostedBrowser?.(projectId, { action: 'close', sessionId }).catch(() => undefined);
         },
         [transport, projectId]
+    );
+
+    const resume = useCallback(() => {
+        loss.current.resumes++;
+        nextUrl.current = loss.current.url;
+        setRetry(value => value + 1);
+    }, []);
+    const onLost = useCallback(
+        (shownMs: number, url?: string) => {
+            const current = loss.current;
+            if (shownMs >= STEADY_MS) current.resumes = 0;
+            current.lost = true;
+            current.url = url;
+            if (current.resumes >= MAX_RESUMES) return false;
+            if (!current.resumes && !document.hidden && !opening.current) resume();
+            else setWaiting(true);
+            return true;
+        },
+        [resume]
     );
 
     useEffect(() => {
@@ -80,6 +110,13 @@ export default function DeviceBrowserTabsPage({
             try {
                 const next = await transport.getDeviceBrowserTabs!(projectId, abort.signal);
                 if (abort.signal.aborted || version !== mutation.current) return;
+                if (loss.current.lost && next.state === 'open') {
+                    // The device was away, so what failed meanwhile says nothing about now.
+                    if (failures) loss.current.resumes = 0;
+                    // Another tab may be about to take its place: a new one, or a neighbor of one that is gone.
+                    const listed = next.tabs.some(tab => tab.tabId === loss.current.tabId);
+                    if (listed && !opening.current && loss.current.resumes < MAX_RESUMES) resume();
+                }
                 failures = 0;
                 setListing(next);
                 setReadError(undefined);
@@ -127,13 +164,14 @@ export default function DeviceBrowserTabsPage({
             clearTimeout(timer);
             document.removeEventListener('visibilitychange', visible);
         };
-    }, [transport, projectId]);
+    }, [transport, projectId, resume]);
 
     const tabs = listing?.state === 'open' ? listing.tabs : [];
     const tab = tabs.find(tab => tab.tabId === selected);
     const attachable = !!tab?.url;
     const shownTarget = target?.tabId === selected ? target : undefined;
     const reattach = useCallback((url?: string) => {
+        loss.current.resumes = 0;
         nextUrl.current = url;
         setRetry(value => value + 1);
     }, []);
@@ -141,6 +179,9 @@ export default function DeviceBrowserTabsPage({
         const attempt = ++operation.current;
         const startUrl = nextUrl.current;
         nextUrl.current = undefined;
+        if (loss.current.tabId !== selected) loss.current = { tabId: selected, resumes: 0, lost: false };
+        loss.current.lost = false;
+        setWaiting(false);
         setError(undefined);
         setTarget(undefined);
         setPending(false);
@@ -168,7 +209,9 @@ export default function DeviceBrowserTabsPage({
                 cause => {
                     if (abort.signal.aborted || attempt !== operation.current) return;
                     setPending(false);
-                    setError(failureMessage(cause));
+                    // A refusal of what the user asked for is said at once.
+                    if (!loss.current.resumes) loss.current.resumes = MAX_RESUMES;
+                    if (!onLost(0, startUrl)) setError(failureMessage(cause));
                 }
             );
         }
@@ -176,7 +219,7 @@ export default function DeviceBrowserTabsPage({
             abort.abort();
             release(sessionId);
         };
-    }, [transport, projectId, selected, attachable, release, retry]);
+    }, [transport, projectId, selected, attachable, release, retry, onLost]);
 
     const open = useCallback(
         async (url: string) => {
@@ -318,11 +361,11 @@ export default function DeviceBrowserTabsPage({
                 />
             </div>
         );
-    if (pending || (selected && !shownTarget && !error))
+    if (pending || waiting || (selected && !shownTarget && !error))
         return (
             <div className={styles.root}>
                 {strip}
-                <PanelLoadingState />
+                {waiting && readError ? <PanelEmptyState label={readError} /> : <PanelLoadingState />}
             </div>
         );
     return (
@@ -335,6 +378,7 @@ export default function DeviceBrowserTabsPage({
             target={shownTarget}
             deviceAttachment
             reattach={reattach}
+            onLost={onLost}
             startUrl={shownTarget?.startUrl}
             tabStrip={strip}
             notice={

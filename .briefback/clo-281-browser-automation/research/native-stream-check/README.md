@@ -19,7 +19,7 @@ All steps passed twice with the display off and the screen locked, and three tim
 - An agent and a viewer in one tab. A click from the web takes over.
 - An address opens a tab in the app without selecting it there.
 - Closing a tab, also when the page refuses. Leaving and reloading a page that asks to stay opens no question in the app.
-- After a lost connection Retry brings the page back. Nothing stays attached at the end.
+- A renewed sign-in token leaves the stream alone. A cut stream, or an app that was away for a moment, comes back without a press. Nothing stays attached at the end.
 
 ## What it found
 
