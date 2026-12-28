@@ -233,7 +233,6 @@ export const SummaryOutputs = observer(function SummaryOutputs({ chat }: { chat:
         id => project.chats.get(id)?.title,
         source && displayReferenceIn(place.folder.id, deviceFolders)
     ).filter(entry => !savedCopyKeys.has(entry.key));
-    const hasTaskOutputs = allEntries.some(entry => entry.task);
     const { showTaskOutputs } = infoPanelPreferences;
     const entries = showTaskOutputs ? allEntries : allEntries.filter(entry => !entry.task);
 
@@ -477,12 +476,14 @@ export const SummaryOutputs = observer(function SummaryOutputs({ chat }: { chat:
 
     if (allEntries.length === 0 && images.length === 0) return null;
 
+    const showTaskFilter = !infoPanelPreferences.isCollapsed('outputs') && allEntries.some(entry => entry.task);
+
     return (
         <SummaryGroup
             title={m.desktop_workspace_outputs()}
             collapseId="outputs"
             summary={
-                hasTaskOutputs && (
+                showTaskFilter && (
                     <Checkbox
                         size="sm"
                         className={styles.taskFilter}
