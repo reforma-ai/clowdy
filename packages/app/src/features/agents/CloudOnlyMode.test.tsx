@@ -18,6 +18,7 @@ vi.mock('../chats/InfoTab', async importOriginal => ({
     InfoTab: observer((await importOriginal<typeof import('../chats/InfoTab')>()).InfoTab),
 }));
 
+import { resolveChannelConfig } from '../../daemon/channelConfig';
 import { createUnavailableTransport } from '../../daemon/config';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { deviceStatusText } from '../../shell/deviceStatusText.testing';
@@ -30,7 +31,6 @@ import { createWebBackendsBridge } from '../backends/webBackends';
 import { draftOf, hasDraftWords, newChatDraftKey } from '../chats/composerDrafts';
 import { buttonNamed, press, settle, type } from '../remote/testing';
 import { SettingsWindow } from '../settings/SettingsWindow';
-import { SidePanelRail } from '../sidePanel/SidePanelRail';
 import { spaceSwitcher } from './spaceSwitcherPreference';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -539,7 +539,7 @@ describe('cloudOnly workspace UI', () => {
         desktopRoot.dispose();
     });
 
-    it('renders the right SidePanelRail tabs when a cloud Space has a bound online machine', async () => {
+    it('opens a streamed browser from the web tools rail on the bound device', async () => {
         container = document.createElement('div');
         document.body.append(container);
         reactRoot = createRoot(container);
@@ -555,8 +555,8 @@ describe('cloudOnly workspace UI', () => {
             '/v1/machines': [
                 {
                     id: 'mach_1',
-                    name: 'Studio Mac',
-                    platform: 'darwin',
+                    name: 'Linux worker',
+                    platform: 'linux',
                     ownerUserId: 'usr_1',
                     online: true,
                     spaceIds: ['spc_1'],
@@ -584,7 +584,17 @@ describe('cloudOnly workspace UI', () => {
             fetch: fetchMock,
         });
 
-        const remoteTransport = new FixtureTransport();
+        const hostedBrowser = vi.fn(async () => ({}));
+        const openHostedBrowserStream = vi.fn(() => ({
+            close: vi.fn(),
+            acknowledge: vi.fn(),
+            control: vi.fn(),
+        }));
+        const remoteTransport = Object.assign(new FixtureTransport(), {
+            capabilities: { ...resolveChannelConfig({ backendTunnel: true }).capabilities, hostedBrowserStream: true },
+            hostedBrowser,
+            openHostedBrowserStream,
+        });
         const remoteSnap = await remoteTransport.getRootSnapshot();
         const remoteProjectId = remoteSnap.projects[0]!.id;
         vi.spyOn(remoteTransport, 'getRootSnapshot').mockResolvedValue({
@@ -626,12 +636,32 @@ describe('cloudOnly workspace UI', () => {
         await act(async () => {
             reactRoot.render(
                 <RootStoreProvider value={root}>
-                    <SidePanelRail />
+                    <Shell />
                 </RootStoreProvider>
             );
         });
 
-        expect(container.querySelector('nav[aria-label="Panel tabs"]')).not.toBeNull();
+        await press(container.querySelector('nav[aria-label="Panel tabs"] button[data-drag-hover-key="browser"]'));
+        const address = await vi.waitFor(() => {
+            const input = container.querySelector<HTMLInputElement>('input[aria-label="Address or search"]');
+            expect(input).not.toBeNull();
+            return input!;
+        });
+        const url = 'http://localhost:5173/';
+        await type(address, url);
+        await act(async () =>
+            address.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+        );
+        expect(hostedBrowser).toHaveBeenCalledExactlyOnceWith(
+            remoteProjectId,
+            { action: 'open', url, sessionId: expect.any(String) },
+            expect.any(AbortSignal)
+        );
+        expect(openHostedBrowserStream).toHaveBeenCalledExactlyOnceWith(
+            remoteProjectId,
+            expect.any(String),
+            expect.any(Object)
+        );
     });
 
     it('shows staged Reforma loaders during spaces, devices, and machine snapshot loading and opens the first chat instead of DraftChat', async () => {

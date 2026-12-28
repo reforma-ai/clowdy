@@ -1617,12 +1617,14 @@ export class RootStore {
         this.#unavailableSession.agentsError = m.desktop_the_daemon_cannot_be_reached();
         this.daemons.setEnrolledPaused(this.remoteDevicesPaused);
         this.browserSettings = new BrowserSettingsStore(transport, storage, { forcedDisabled: this.cloudOnly });
+        // Web opens the selected device's preview without a primary daemon or its browser settings.
+        const browserTabEnabled = () => this.cloudOnly || this.browserSettings.enabled;
         this.memory = new MemorySettingsStore(backends);
         this.ui = new UiStore(
             storage,
             initialUi,
             projectId => this.projectState(projectId)?.tasks,
-            () => this.browserSettings.enabled,
+            browserTabEnabled,
             {
                 placeKey: (projectId, ui) => {
                     const project = this.activePlaceBinding(projectId)?.state ?? this.projectState(projectId);
@@ -1781,11 +1783,9 @@ export class RootStore {
         this.history = new NavHistory(this);
         // The rail, its keys and the panel's order settings list the tabs of `panelOrder`, which has no Browser tab while the built-in browser is off.
         this.#disposeCallbacks.add(
-            reaction(
-                () => this.browserSettings.enabled,
-                enabled => panelOrder.setHidden(enabled ? [] : ['browser']),
-                { fireImmediately: true }
-            )
+            reaction(browserTabEnabled, enabled => panelOrder.setHidden(enabled ? [] : ['browser']), {
+                fireImmediately: true,
+            })
         );
         // The model starts the selected conversation before secondary reads, including when no ChatView is mounted yet.
         this.#disposeCallbacks.add(
