@@ -234,7 +234,7 @@ A phone is `COMPACT_SCREEN_QUERY` in `@clowdy/lib/compactScreen`: a screen under
 - An action shown on hover is always shown on `(hover: none)`, or has another way there. A chevron that takes the place of an icon stands beside it. Hover cards ignore a finger and open for `:focus-visible` only.
 - A popover that opens at the side of its trigger, a submenu for one, opens under it on a narrow screen. `Popover` does this.
 
-What depends on the keyboard asks `usesScreenKeyboard()` (`@clowdy/lib/screenKeyboard`), not the screen size or the touch: a tablet has the wide layout and a drawn keyboard, and may have a real one connected. With a drawn keyboard an opened chat or list takes no focus, Enter is a new line, a message to a busy agent waits in the queue unless Settings say otherwise, and no shortcut is shown (`html[data-screen-keyboard]`).
+What depends on the keyboard asks `usesScreenKeyboard()` (`@clowdy/lib/screenKeyboard`), not the screen size or the touch: a tablet has the wide layout and a drawn keyboard, and may have a real one connected. With a drawn keyboard an opened chat or list takes no focus, Enter is a new line, a message to a busy agent waits in the queue unless Settings say otherwise, and neither a shortcut nor the Shortcuts page is shown (`html[data-screen-keyboard]`).
 
 ## Elevation & Depth
 

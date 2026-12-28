@@ -76,12 +76,18 @@ export function watchScreenKeyboard(win: Window = window): () => void {
     isDrawn();
     show();
 
+    // A tablet put on a stand with a trackpad, or taken off it.
+    const pointer = win.matchMedia(TOUCH_QUERY);
+
+    pointer.addEventListener('change', show);
+
     const view: EventTarget = win.visualViewport ?? win;
 
     view.addEventListener('resize', onResize);
     win.addEventListener('keydown', onKeyDown, true);
 
     return () => {
+        pointer.removeEventListener('change', show);
         view.removeEventListener('resize', onResize);
         win.removeEventListener('keydown', onKeyDown, true);
         page.removeAttribute('data-screen-keyboard');

@@ -14,7 +14,13 @@ function device({ touch = true, stored = new Map<string, string>() } = {}) {
     };
     const flags = new Set<string>();
     const win = {
-        matchMedia: () => ({ matches: touch }),
+        matchMedia: () => ({
+            get matches() {
+                return touch;
+            },
+            addEventListener: (_: string, listener: () => void) => listeners.set('pointer', listener),
+            removeEventListener: () => listeners.delete('pointer'),
+        }),
         visualViewport: view,
         localStorage: {
             getItem: (key: string) => stored.get(key) ?? null,
@@ -36,6 +42,10 @@ function device({ touch = true, stored = new Map<string, string>() } = {}) {
 
     return {
         stored,
+        point: (next: boolean) => {
+            touch = next;
+            listeners.get('pointer')?.();
+        },
         flagged: () => flags.has('data-screen-keyboard'),
         resize: (height: number, width = view.width) => {
             Object.assign(view, { height, width });
@@ -92,6 +102,16 @@ describe('the keyboard in use', () => {
 
         resize(460);
         expect(usesScreenKeyboard()).toBe(true);
+    });
+
+    it('follows a device that changes from a finger to a trackpad and back', () => {
+        const { flagged, point } = device();
+
+        point(false);
+        expect([usesScreenKeyboard(), flagged()]).toEqual([false, false]);
+
+        point(true);
+        expect([usesScreenKeyboard(), flagged()]).toEqual([true, true]);
     });
 
     it('is not told by turning the device over', () => {
