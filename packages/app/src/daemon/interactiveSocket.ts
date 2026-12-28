@@ -246,6 +246,11 @@ export class InteractiveSocket {
         return { inFlight: this.#inFlight.size, queued: this.#queue.length, subscriptions: this.#subscriptions.size };
     }
 
+    /** The daemon refused this session, so nothing connects until `reset`, or `reviveAuth` after a 401. */
+    get stopped(): boolean {
+        return this.#fatal !== undefined;
+    }
+
     /** Serialized bytes of the requests waiting to be sent: for tests and diagnostics. */
     get queuedBytes(): number {
         return this.#queuedBytes;

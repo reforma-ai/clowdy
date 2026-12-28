@@ -5021,8 +5021,9 @@ export class RootStore {
         if (session.phase === 'ready' && !session.reloadFailing) {
             session.transport.wake?.();
             // Without a network for a while the cursor is as good as it was, and the daemon answers `resync` when it is not. Everything again would be
-            // megabytes from a device with a long history.
-            if (startedAt === undefined) return this.#followSession(session, session.cursor);
+            // megabytes from a device with a long history. A refused feed never comes back this way: the reload fails, and the device is opened again.
+            if (startedAt === undefined && !session.transport.feedStopped)
+                return this.#followSession(session, session.cursor);
         }
         void this.#reloadSession(session, true);
     }

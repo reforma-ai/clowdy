@@ -46,10 +46,10 @@ export const SubagentCard = observer(function SubagentCard({ call, active, paren
     const live = outcome === undefined;
     // A snapshot says only that there is a report: the cards of the parent's stream read theirs together.
     const reportOf = child?.hasResult && child.result === undefined ? child.parentRunId : undefined;
-    const { chatExtrasReload } = project;
+    const { chatExtrasReload, childResultsRetry } = project;
     useEffect(() => {
         if (reportOf) void project.readChildResults(reportOf);
-    }, [project, reportOf, chatExtrasReload]);
+    }, [project, reportOf, chatExtrasReload, childResultsRetry]);
     const reported = child && { error: child.error, result: child.result ?? project.childResults.get(child.id) };
     const engine = child?.engine ?? (parentRunId ? project.runs.get(parentRunId)?.engine : undefined);
     const { activity } = useAgentActivity(live ? child?.id : undefined);

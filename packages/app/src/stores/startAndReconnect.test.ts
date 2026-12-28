@@ -67,6 +67,7 @@ function device(isLocal: boolean, chats: Chat[] = [], runs: Run[] = []) {
         cursor: 100,
         status: (_status: FeedStatus, _itemsSkipped?: boolean): void => undefined,
         connects: true,
+        stopped: false,
         subscribed: (_cursor: number): void => undefined,
         emit: (_event: ClowdyEvent): void => undefined,
         push: (cursor: number, data: ClowdyEvent['data']) =>
@@ -101,6 +102,7 @@ function device(isLocal: boolean, chats: Chat[] = [], runs: Run[] = []) {
         }),
         { isLocal }
     );
+    Object.defineProperty(base, 'feedStopped', { get: () => control.stopped });
     return { transport, control };
 }
 
@@ -315,6 +317,17 @@ describe('a feed that was lost', () => {
         expect(cursors).toEqual([140, 140, 140]);
         expect(mac.snapshots).toBe(snapshots);
         expect(root.syncStatus).toBe('reconnecting');
+    });
+
+    it('reloads when the device refused the feed, which the cursor cannot bring back', async () => {
+        const { root, mac } = await setup();
+        await root.load();
+        await pause(200);
+        const { snapshots } = mac;
+        mac.stopped = true;
+        mac.status('reconnecting');
+        await pause(FEED_RECOVERY_MS);
+        expect(mac.snapshots).toBe(snapshots + 1);
     });
 
     it('reads the opened streams again until that works when the feed skipped their messages', async () => {
