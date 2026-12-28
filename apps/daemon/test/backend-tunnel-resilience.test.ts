@@ -225,6 +225,8 @@ test('a JSON answer of a device is compressed for a client that takes it, and on
     expect(packed.headers.get('vary')).toBe('Accept-Encoding');
     const text = new TextDecoder().decode(Bun.gunzipSync(await packed.arrayBuffer()));
     expect(JSON.parse(text)).toEqual(await plain.json());
+    // Admitted on the whole way to the device, which does not have the run.
+    expect((await f.remote(f.client.token, 'runs/run_nope/child-results')).status).toBe(404);
 });
 
 test('INTERACTIVE_HIGH_WATER_BYTES constant is 1 MiB', () => {

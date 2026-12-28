@@ -176,7 +176,8 @@ describe('opening a reference', () => {
             page.store,
             FIXTURE_PROJECT_ID,
             { folder: expect.objectContaining({ id: FOLDER }) },
-            'src/booking/price.ts'
+            'src/booking/price.ts',
+            expect.objectContaining({ transport: expect.anything() })
         );
 
         await click(section().querySelector('[title="src/booking"]'));
@@ -185,7 +186,8 @@ describe('opening a reference', () => {
             page.store,
             FIXTURE_PROJECT_ID,
             { folder: expect.objectContaining({ id: FOLDER }) },
-            'src/booking'
+            'src/booking',
+            expect.objectContaining({ transport: expect.anything() })
         );
         expect(toasts.error).not.toHaveBeenCalled();
     });
@@ -200,7 +202,8 @@ describe('opening a reference', () => {
             page.store,
             FIXTURE_PROJECT_ID,
             { folder: expect.objectContaining({ id: FOLDER }), workspace: expect.objectContaining({ ready: true }) },
-            'src/booking/price.ts'
+            'src/booking/price.ts',
+            expect.objectContaining({ transport: expect.anything() })
         );
     });
 
