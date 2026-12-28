@@ -297,6 +297,21 @@ Chat chips: 20px tall, `sm` squircle, muted stone fill, 11px type (`text-xs`); a
 - **Border:** 1px; active/selected uses Terracotta
 - **Internal Padding:** caller-owned (Box), not baked into Card
 
+#### Head and rows
+
+Two layouts cover a small card with a head. Start from the one that fits instead of adding up paddings by eye.
+
+- **Card with pressable rows** (Shortcuts of a new browser tab, `BrowserServers.module.css`): 4px of card padding around the plates of the rows, 8px of inline padding in the head and in each row, a head 40px high with its text and button centred, `sm` (30px) icon buttons in the head. Each further section repeats the 40px head under a 1px line.
+- **Card to read** (Space card, work progress; `ProjectCard.module.css`, `WorkProgressPill.module.css`): 12px on every side, 1px line under the head with 12px above and below it, rows 6–8px apart. One line, under the head; the rows after it are not divided.
+
+In both:
+
+- **The text or the control sets the height, not both.** A button or key capsule taller than the heading gets a negative margin or a fixed head height, so it does not push the heading down.
+- **A corner control has equal room at the top and at the right**, measured to its hover plate, not to its glyph.
+- **One left line** for the heading, the icons of the rows and the text of a note; **one left line** for the texts after the icons, also when a row has a dot in place of an icon.
+- **One centre line** for every control at the right end, whatever its size: a 24px and a 30px button share the middle, so the larger one has 3px less inset.
+- **The room that shows is what counts.** The line box adds about 4px above the capitals and nested paddings add up: compare the distance from the card's edge to the letters with the distance to the left edge and to the first row.
+
 ### Inputs / Fields
 
 - **Style:** filled Warm Stone, squircle, 36px at `md`, body type. Prefix/suffix sit inside the plate.
