@@ -166,6 +166,57 @@
         flex: 1;
     }
 
+    /*
+     * On a phone a field or a select is always under the text, as wide as the row, so rows do not differ by the length of what is chosen. A switch or a checkbox
+     * is always at the end.
+     */
+    @media (max-width: 767px) {
+        .row:has(> .control :is([role='switch'], [type='checkbox'])):not(:has(> .control :is(button, a)))
+            :is(.leading, .text) {
+            flex-basis: 0;
+        }
+
+        .row:has(
+                > .control
+                    :is(
+                        select,
+                        textarea,
+                        [role='radiogroup'],
+                        input:not([type='checkbox'], [type='file'], [type='hidden'])
+                    )
+            ) {
+            & .leading,
+            & .text {
+                flex-basis: 100%;
+            }
+
+            & > .control {
+                --clowdy-select-width: 100%;
+
+                flex: 1 1 100%;
+                width: 100%;
+            }
+
+            & > .control > :has(select, textarea, input:not([type='checkbox'], [type='file'], [type='hidden'])),
+            & > .control > :is(textarea, [role='radiogroup']) {
+                flex: 1;
+                min-width: 0;
+            }
+        }
+
+        /* So is what a section is chosen with. A button of the section keeps its place at the end. */
+        .sectionAction:has(select, [aria-haspopup]:not([data-icon-only])) {
+            --clowdy-select-width: 100%;
+
+            flex: 1 1 100%;
+            margin-inline-start: 0;
+
+            & > :is(button, :has(select)) {
+                width: 100%;
+            }
+        }
+    }
+
     .footer {
         flex-basis: 100%;
     }
