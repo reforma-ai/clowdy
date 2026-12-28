@@ -106,11 +106,28 @@ function fixture(overrides: Partial<SshKeySharingDeps> = {}) {
         return {
             ask,
             close: () => handlers!.onMessage({ type: 'close', connection }),
-            login: async (options: { user?: string; on?: typeof server; bind?: boolean; forwarded?: boolean } = {}) => {
+            login: async (
+                options: {
+                    user?: string;
+                    on?: typeof server;
+                    bind?: boolean;
+                    /** An older server, which the signed data does not name. */
+                    old?: boolean;
+                    forwarded?: boolean;
+                    key?: Uint8Array;
+                } = {}
+            ) => {
                 const session = testSession();
                 const on = options.on ?? server;
                 if (options.bind !== false) await ask(bindMessage(on, session, options.forwarded));
-                return ask(loginMessage({ key: key.blob, session, user: options.user, server: on.blob }));
+                return ask(
+                    loginMessage({
+                        key: options.key ?? key.blob,
+                        session,
+                        user: options.user,
+                        server: options.old ? undefined : on.blob,
+                    })
+                );
             },
         };
     };
@@ -224,6 +241,54 @@ it('keeps an answer for the same server, account and key, and only in that chat'
     expect((await sharing.state()).rules).toEqual([]);
 });
 
+it('does not answer a login on an unproven server with what was kept for a proven one', async () => {
+    const f = fixture();
+    await f.enable();
+    const unproven = f.client().login({ bind: false });
+    const old = f.client().login({ old: true });
+    await f.question(2);
+    const proven = f.client().login();
+    sharing.answer((await f.question(3)).id, { allow: true, remember: 'always' });
+    expect(await proven).toEqual(SIGNED);
+    expect(sharing.requests().map(({ id }) => id)).toEqual(f.shown.slice(0, 2).map(({ id }) => id));
+    for (const { id } of sharing.requests()) sharing.answer(id, { allow: false, remember: 'once' });
+    for (const reply of await Promise.all([unproven, old])) refused(reply);
+});
+
+it('does not save the name a device gives an unknown server', async () => {
+    const f = fixture();
+    await f.enable();
+    const unknown = testKey();
+    const answer = f.client({ host: 'github.com' }).login({ on: unknown });
+    sharing.answer((await f.question()).id, { allow: true, remember: 'always' });
+    await answer;
+    expect((await sharing.state()).rules).toMatchObject([{ host: sshFingerprint(unknown.blob) }]);
+});
+
+it('gives no signature when the key is taken back while its own prompt is open', async () => {
+    const f = fixture();
+    await f.enable();
+    let sign = (_: Uint8Array) => {};
+    f.sign.mockImplementationOnce(() => new Promise(resolve => (sign = resolve)));
+    const answer = f.client().login();
+    sharing.answer((await f.question()).id, { allow: true, remember: 'once' });
+    await vi.waitFor(() => expect(f.sign).toHaveBeenCalled());
+    await sharing.update({ type: 'key', fingerprint: sshFingerprint(key.blob), shared: false });
+    sign(SIGNED);
+    refused(await answer);
+});
+
+it('lets go of a device that sends without waiting for answers', async () => {
+    const f = fixture();
+    await f.enable();
+    const client = f.client();
+    void client.login();
+    await f.question();
+    for (let i = 0; i < 40; i++) void client.ask(Uint8Array.of(SSH_AGENT.requestIdentities));
+    expect(sharing.requests()).toEqual([]);
+    await vi.waitFor(() => expect(f.openSshRelay).toHaveBeenCalledTimes(2));
+});
+
 it('keeps "always" across launches, refusals too, until it is taken back', async () => {
     const f = fixture();
     await f.enable();
@@ -244,6 +309,33 @@ it('keeps "always" across launches, refusals too, until it is taken back', async
     await sharing.update({ type: 'forget', rule: rule!.id });
     void next.client().login();
     await next.question();
+});
+
+it('takes one refusal for every key the login is tried with', async () => {
+    const f = fixture();
+    await f.enable();
+    const client = f.client();
+    const answer = client.login();
+    sharing.answer((await f.question()).id, { allow: false, remember: 'once' });
+    refused(await answer);
+    refused(await client.login({ key: hiddenKey.blob }));
+    expect(f.shown).toHaveLength(1);
+
+    const again = f.client().login();
+    sharing.answer((await f.question(2)).id, { allow: false, remember: 'always' });
+    refused(await again);
+    refused(await f.client().login({ key: hiddenKey.blob }));
+    expect(f.shown).toHaveLength(2);
+});
+
+it('does not take consent for one key as consent for another', async () => {
+    const f = fixture();
+    await f.enable();
+    const answer = f.client().login();
+    sharing.answer((await f.question()).id, { allow: true, remember: 'always' });
+    await answer;
+    void f.client().login({ key: hiddenKey.blob });
+    expect(await f.question(2)).toMatchObject({ key: { name: 'home' } });
 });
 
 it('refuses a forwarded agent and unknown data without asking', async () => {
@@ -310,6 +402,21 @@ it('does not let a device bury the user in questions', async () => {
     await f.question(8);
     refused(await f.client().login({ user: 'ninth' }));
     expect(sharing.requests()).toHaveLength(8);
+});
+
+it('counts Touch ID prompts as questions', async () => {
+    const f = fixture();
+    await f.enable();
+    const answer = f.client().login();
+    sharing.answer((await f.question()).id, { allow: true, remember: 'always' });
+    await answer;
+    await sharing.update({ type: 'touchId', enabled: true });
+    f.askTouchId.mockImplementation(() => new Promise(() => {}));
+    for (let i = 0; i < 8; i++) void f.client().login();
+    await vi.waitFor(() => expect(f.askTouchId).toHaveBeenCalledTimes(8));
+    refused(await f.client().login());
+    refused(await f.client().login({ user: 'root' }));
+    expect(f.askTouchId).toHaveBeenCalledTimes(8);
 });
 
 it('forgets what was allowed when another machine or account comes under the same name', async () => {

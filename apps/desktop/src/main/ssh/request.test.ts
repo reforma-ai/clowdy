@@ -41,14 +41,27 @@ describe('sign requests', () => {
     it('reads a login on a server that proved its key', () => {
         const session = testSession();
         const bindings = bound(bindMessage(server, session));
-        for (const named of [server.blob, undefined])
-            expect(readSshSignRequest(loginMessage({ key: key.blob, session, server: named }), bindings)).toEqual({
-                key: key.blob,
-                kind: 'login',
-                user: 'deploy',
-                host: server.blob,
-                verified: true,
-            });
+        expect(readSshSignRequest(loginMessage({ key: key.blob, session, server: server.blob }), bindings)).toEqual({
+            key: key.blob,
+            kind: 'login',
+            user: 'deploy',
+            host: server.blob,
+            verified: true,
+        });
+    });
+
+    it('does not believe a binding when the signed data names no server', () => {
+        // The device can have a real binding of one server and use the answer on another.
+        const session = testSession();
+        const bindings = bound(bindMessage(server, session));
+        const login = readSshSignRequest(loginMessage({ key: key.blob, session }), bindings);
+        expect(login).toMatchObject({ kind: 'login', verified: false });
+        expect(login).not.toHaveProperty('host');
+    });
+
+    it('keeps each binding once', () => {
+        const message = bindMessage(server, testSession());
+        expect(bound(message, message).messages).toEqual([message]);
     });
 
     it('takes a server nobody proved for the word of the device', () => {

@@ -61,6 +61,11 @@ export class SshSharingStore {
     }
 }
 
+/** The same thing asked for, maybe with another key. */
+export function sameRequest(a: SshSubject, b: SshSubject): boolean {
+    return (['deviceId', 'kind', 'server', 'user', 'namespace'] as const).every(field => a[field] === b[field]);
+}
+
 export function sameSubject(a: SshSubject, b: SshSubject): boolean {
-    return (['deviceId', 'kind', 'key', 'server', 'user', 'namespace'] as const).every(field => a[field] === b[field]);
+    return a.key === b.key && sameRequest(a, b);
 }

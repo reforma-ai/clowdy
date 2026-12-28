@@ -75,7 +75,7 @@ it('warns about a server this Mac does not know and shows its fingerprint', asyn
     await act(async () => root.render(<SshApprovals />));
     await pass(50);
     const { textContent } = document.querySelector('[role=alertdialog]')!;
-    expect(textContent).toContain('did not prove its identity');
+    expect(textContent).toContain('cannot confirm which server this is');
     expect(textContent).toContain('SHA256:');
     expect(textContent).not.toContain('Only this time');
 });

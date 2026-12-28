@@ -41,8 +41,13 @@ function rememberLabel(remember: SshRemember, { kind, origin }: SshApprovalReque
     return kind === 'login' ? m.desktop_ssh_ask_always_server() : m.desktop_ssh_ask_always();
 }
 
-function originLabel({ kind }: SshApprovalRequest['origin']): string {
-    if (kind === 'git') return m.desktop_ssh_ask_from();
+function originLabel({ kind, title }: SshApprovalRequest['origin']): string {
+    if (!title) return m.desktop_ssh_ask_from();
+    return kind === 'terminal' ? m.desktop_ssh_ask_terminal() : m.desktop_ssh_ask_chat();
+}
+
+function originName({ kind }: SshApprovalRequest['origin']): string {
+    if (kind === 'git') return m.desktop_ssh_ask_clowdy_git();
     return kind === 'terminal' ? m.desktop_ssh_ask_terminal() : m.desktop_ssh_ask_chat();
 }
 
@@ -85,9 +90,7 @@ function SshApproval({ request, waiting }: { request: SshApprovalRequest; waitin
     return (
         <DialogLayout title={titleOf(request)} description={m.desktop_ssh_ask_description({ device: deviceName })}>
             <dl className={styles.details}>
-                {(origin.title || origin.kind === 'git') && (
-                    <Detail label={originLabel(origin)}>{origin.title ?? m.desktop_ssh_ask_clowdy_git()}</Detail>
-                )}
+                <Detail label={originLabel(origin)}>{origin.title ?? originName(origin)}</Detail>
                 {command && (
                     <Detail label={m.desktop_ssh_ask_command()} code>
                         {command}

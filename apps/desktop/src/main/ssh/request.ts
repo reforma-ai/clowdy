@@ -92,14 +92,23 @@ export function verifySshSignature(blob: Uint8Array, data: Uint8Array, signature
     }
 }
 
-/** The servers a client of the agent has proved it talks to. One for each connection to the agent. */
+/**
+ * The servers a client of the agent says it talks to, each with the server's signature. A binding alone proves little: a device can have a real one of a server and send it for a
+ * login on another. It counts together with the server's name inside the signed data (`readSshSignRequest`). One for each connection to the agent.
+ */
 export class SshBindings {
     readonly #hosts = new Map<string, Uint8Array>();
+    readonly #messages: Uint8Array[] = [];
     #forwarded = false;
 
     /** A client handed the agent on to another server: what comes after may be that server's, so nothing on this connection is signed. */
     get forwarded(): boolean {
         return this.#forwarded;
+    }
+
+    /** The bindings as they came, for the agent that signs. */
+    get messages(): readonly Uint8Array[] {
+        return this.#messages;
     }
 
     /** Takes an extension request in. True when it is a binding whose signature is the server's. */
@@ -115,6 +124,7 @@ export class SshBindings {
             if (known) return sameSshKey(known, host);
             if (this.#hosts.size >= 16) return false;
             this.#hosts.set(id, Uint8Array.from(host));
+            this.#messages.push(message);
             return true;
         } catch {
             return false;
@@ -132,7 +142,10 @@ export type SshSignRequest = {
     | {
           kind: 'login';
           user: string;
-          /** The server's key. `verified` when that server signed this very session, so the answer opens nothing on another one. Else it is the device's word. */
+          /**
+           * The server's key, as the signed data names it: older servers (OpenSSH before 8.9, GitLab.com, Bitbucket) have none there. `verified` when that server also signed this
+           * very session, so the answer opens nothing on another one. Else which server it is, is the device's word.
+           */
           host?: Uint8Array;
           verified: boolean;
       }
@@ -172,9 +185,8 @@ export function readSshSignRequest(message: Uint8Array, bindings: SshBindings): 
         const boundHost = bindings.hostOf(session);
         // Named one server and bound to another: no client of its own accord does that.
         if (signedHost && boundHost && !sameSshKey(signedHost, boundHost)) return undefined;
-        const verified = boundHost !== undefined;
-        const host = signedHost ?? boundHost;
-        return { key, kind: 'login', user, ...(host && { host }), verified };
+        const verified = signedHost !== undefined && boundHost !== undefined;
+        return { key, kind: 'login', user, ...(signedHost && { host: signedHost }), verified };
     } catch {
         return undefined;
     }

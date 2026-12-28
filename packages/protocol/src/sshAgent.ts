@@ -57,7 +57,8 @@ export class SshReader {
     }
 
     text(): string {
-        return new TextDecoder('utf-8', { fatal: true }).decode(this.string());
+        // Everything that was signed is read as it is, a byte order mark too.
+        return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(this.string());
     }
 }
 

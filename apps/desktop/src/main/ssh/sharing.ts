@@ -11,7 +11,7 @@ import {
 
 import { BrowserRouteError } from '../backends/service';
 import { readSshSignRequest, SshBindings, sshFingerprint } from './request';
-import { type SshSharingStore, type SshSubject, sameSubject } from './store';
+import { type SshSharingStore, type SshSubject, sameRequest, sameSubject } from './store';
 
 import type { SshApprovalAnswer, SshApprovalRequest, SshSharingState, SshSharingUpdate } from '../../shared/sshKeys';
 import type { BackendService, DeviceChannelTarget } from '../backends/service';
@@ -21,8 +21,10 @@ import type { SshKey, SshKeySources } from './keySources';
 /** Time for the key's own prompt, after the user has answered ours. */
 const SIGN_TIMEOUT_MS = 45_000;
 const KEYS_FRESH_MS = 5_000;
-/** Dialogs one device can have waiting. More are refused, so a device cannot bury the user in them. */
+/** Dialogs and Touch ID prompts one device can have waiting. More are refused, so a device cannot bury the user in them. */
 const MAX_WAITING = 8;
+/** Messages of one client that wait for their turn. An SSH client sends the next one after the answer. */
+const MAX_QUEUED = 32;
 const RETRY_BASE_MS = 1_000;
 const RETRY_MAX_MS = 30_000;
 /** A channel that stayed open this long was a good one, and the next loss is tried again at once. */
@@ -34,9 +36,10 @@ type OpenMessage = Extract<SshRelayDeviceMessage, { type: 'open' }>;
 interface Client {
     about: OpenMessage;
     bindings: SshBindings;
-    /** The bindings as they came, for the agent that signs. */
-    bound: Uint8Array[];
+    /** What the user refused. A client then tries its next key, which would only ask the same again. */
+    refused: SshSubject[];
     queue: Promise<void>;
+    queued: number;
     abort: AbortController;
 }
 
@@ -79,6 +82,8 @@ export class SshKeySharing {
     /** Connections whose device refused the channel: another try would be refused as well. */
     readonly #refused = new WeakSet<AbortSignal>();
     readonly #waiting = new Map<string, Waiting>();
+    /** The device of each open Touch ID prompt. */
+    readonly #prompts = new Map<symbol, string>();
     /** Answers kept for one chat or terminal, until the app quits. */
     #chatRules: { chat: string; allow: boolean; subject: SshSubject }[] = [];
     #keys: { at: number; list: Promise<SshKey[]> } | undefined;
@@ -162,13 +167,17 @@ export class SshKeySharing {
             const { store } = this.#deps;
             const others = store.value.rules.filter(rule => !sameSubject(rule.subject, subject));
             store.save({
-                rules: [...others, { id: randomUUID(), allow, subject, ...(request.host && { host: request.host }) }],
+                rules: [
+                    ...others,
+                    { id: randomUUID(), allow, subject, ...(request.known && request.host && { host: request.host }) },
+                ],
             });
             void this.state().then(this.#deps.changed);
         }
         answered.settle(allow);
         // The same question from another client is answered by what was kept.
         for (const waiting of [...this.#waiting.values()]) {
+            if (!waiting.request.verified) continue;
             const kept = this.#kept(waiting.subject, waiting.chat);
             if (kept !== undefined) waiting.settle(kept);
         }
@@ -285,8 +294,9 @@ export class SshKeySharing {
             channel.clients.set(message.connection, {
                 about: message,
                 bindings: new SshBindings(),
-                bound: [],
+                refused: [],
                 queue: Promise.resolve(),
+                queued: 0,
                 abort: new AbortController(),
             });
             return;
@@ -297,8 +307,11 @@ export class SshKeySharing {
             channel.clients.delete(message.connection);
             return;
         }
+        if (client.queued >= MAX_QUEUED) return this.#lost(channel);
+        client.queued++;
         // In order: a request to sign counts on the binding before it.
         client.queue = client.queue.then(async () => {
+            client.queued--;
             if (client.abort.signal.aborted) return;
             const data = Uint8Array.from(Buffer.from(message.data, 'base64'));
             const reply = await this.#reply(channel, client, data).catch(() => SSH_AGENT_FAILURE);
@@ -318,9 +331,7 @@ export class SshKeySharing {
             return encodeSshAgentKeys(keys.map(key => ({ blob: key.blob, comment: key.name })));
         }
         if (message[0] === SSH_AGENT.extension) {
-            if (!client.bindings.add(message)) return SSH_AGENT_FAILURE;
-            client.bound.push(message);
-            return SSH_AGENT_SUCCESS;
+            return client.bindings.add(message) ? SSH_AGENT_SUCCESS : SSH_AGENT_FAILURE;
         }
         // Adding, removing and locking keys: a device has no say in those of this Mac.
         if (message[0] !== SSH_AGENT.signRequest) return SSH_AGENT_FAILURE;
@@ -328,7 +339,7 @@ export class SshKeySharing {
     }
 
     async #sign(channel: Channel, client: Client, message: Uint8Array): Promise<Uint8Array | undefined> {
-        const { store, keys, serverName, touchId } = this.#deps;
+        const { store, keys, serverName } = this.#deps;
         const signal = client.abort.signal;
         const asked = readSshSignRequest(message, client.bindings);
         if (!asked || client.bindings.forwarded) return undefined;
@@ -370,18 +381,54 @@ export class SshKeySharing {
 
         // Only what the server itself proved can be answered by an earlier answer.
         const kept = verified ? this.#kept(subject, chat) : undefined;
-        if (!(kept ?? (await this.#ask(request, subject, chat, signal)))) return undefined;
-        if (store.value.touchId) await touchId.ask(request);
-        // The user may have switched it off while the question was open.
-        if (signal.aborted || !this.#isShared(fingerprint) || !store.value.devices[deviceId]?.enabled) return undefined;
-        return keys.sign(key, message, client.bound, AbortSignal.any([signal, AbortSignal.timeout(SIGN_TIMEOUT_MS)]));
+        if (client.refused.some(refused => sameRequest(refused, subject))) return undefined;
+        if (!(kept ?? (await this.#ask(request, subject, chat, signal)))) {
+            client.refused.push(subject);
+            return undefined;
+        }
+        if (store.value.touchId && !(await this.#confirm(request, deviceId))) return undefined;
+        // The user may switch it off while a question is open, ours or the key's own.
+        const isAllowed = () =>
+            !signal.aborted && this.#isShared(fingerprint) && store.value.devices[deviceId]?.enabled === true;
+        if (!isAllowed()) return undefined;
+        const signed = await keys.sign(
+            key,
+            message,
+            client.bindings.messages,
+            AbortSignal.any([signal, AbortSignal.timeout(SIGN_TIMEOUT_MS)])
+        );
+        return isAllowed() ? signed : undefined;
+    }
+
+    /** Touch ID, also for what an earlier answer allows. False when the user cancels it. */
+    async #confirm(request: SshApprovalRequest, deviceId: string): Promise<boolean> {
+        if (this.#isBusy(deviceId)) return false;
+        const prompt = Symbol();
+        this.#prompts.set(prompt, deviceId);
+        try {
+            await this.#deps.touchId.ask(request);
+            return true;
+        } catch {
+            return false;
+        } finally {
+            this.#prompts.delete(prompt);
+        }
+    }
+
+    #isBusy(deviceId: string): boolean {
+        const devices = [
+            ...[...this.#waiting.values()].map(({ subject }) => subject.deviceId),
+            ...this.#prompts.values(),
+        ];
+        return devices.filter(id => id === deviceId).length >= MAX_WAITING;
     }
 
     #kept(subject: SshSubject, chat: string | undefined): boolean | undefined {
-        return (
-            this.#chatRules.find(rule => rule.chat === chat && sameSubject(rule.subject, subject)) ??
-            this.#deps.store.value.rules.find(rule => sameSubject(rule.subject, subject))
-        )?.allow;
+        const rules = [...this.#chatRules.filter(rule => rule.chat === chat), ...this.#deps.store.value.rules];
+        const exact = rules.find(rule => sameSubject(rule.subject, subject));
+        if (exact) return exact.allow;
+        // A refusal is about the login, whichever key is tried for it. Consent is for the one key it was given for.
+        return rules.some(rule => !rule.allow && sameRequest(rule.subject, subject)) ? false : undefined;
     }
 
     #ask(
@@ -390,8 +437,7 @@ export class SshKeySharing {
         chat: string | undefined,
         signal: AbortSignal
     ): Promise<boolean> {
-        const ofDevice = [...this.#waiting.values()].filter(waiting => waiting.subject.deviceId === subject.deviceId);
-        if (signal.aborted || ofDevice.length >= MAX_WAITING) return Promise.resolve(false);
+        if (signal.aborted || this.#isBusy(subject.deviceId)) return Promise.resolve(false);
         return new Promise(resolve => {
             const settle = (allow: boolean) => {
                 clearTimeout(timer);

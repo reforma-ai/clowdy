@@ -158,7 +158,7 @@
     "main_ssh_log_in_somewhere": "¿Iniciar sesión en un servidor como {user}?",
     "main_ssh_sign": "¿Firmar para {device}?",
     "main_ssh_device_asks": "{device} pide usar tu clave SSH «{key}»",
-    "main_ssh_unknown_server": "Este Mac no conoce este servidor y el nombre lo dio el dispositivo",
     "main_ssh_touch_log_in": "iniciar sesión en {host} como {user}",
+    "main_ssh_touch_log_in_somewhere": "iniciar sesión en un servidor desconocido como {user}",
     "main_ssh_touch_sign": "firmar para {device}"
 }

@@ -158,7 +158,7 @@
     "main_ssh_log_in_somewhere": "Войти на сервер как {user}?",
     "main_ssh_sign": "Подписать для {device}?",
     "main_ssh_device_asks": "{device} просит использовать ваш SSH-ключ «{key}»",
-    "main_ssh_unknown_server": "Этот Mac не знает этот сервер, а имя сообщило устройство",
     "main_ssh_touch_log_in": "войти на {host} как {user}",
+    "main_ssh_touch_log_in_somewhere": "войти на неизвестный сервер как {user}",
     "main_ssh_touch_sign": "подписать для {device}"
 }

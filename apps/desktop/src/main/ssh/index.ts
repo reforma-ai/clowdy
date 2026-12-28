@@ -35,6 +35,33 @@ function titleOf(request: SshApprovalRequest): string {
     return request.host ? m.main_ssh_log_in({ host: request.host, user }) : m.main_ssh_log_in_somewhere({ user });
 }
 
+/** The question in words, for a dialog that has only text. */
+function detailOf({ kind, namespace, known, verified, origin, command, ...request }: SshApprovalRequest): string {
+    const place = {
+        git: m.desktop_ssh_ask_clowdy_git,
+        terminal: m.desktop_ssh_ask_terminal,
+        chat: m.desktop_ssh_ask_chat,
+    }[origin.kind]();
+    const lines = [
+        m.main_ssh_device_asks({ device: request.deviceName, key: request.key.name }),
+        kind === 'signature' && namespace !== 'git' && m.desktop_ssh_ask_sign({ namespace: namespace ?? '' }),
+        origin.title ? `${place}: ${origin.title}` : place,
+        command && `${m.desktop_ssh_ask_command()}: ${command}`,
+        request.hostFingerprint && `${m.desktop_ssh_ask_fingerprint()}: ${request.hostFingerprint}`,
+        kind === 'login' && !verified && m.desktop_ssh_ask_unverified_server(),
+        kind === 'login' && verified && !known && m.desktop_ssh_ask_unknown_server(),
+    ];
+    return lines.filter(Boolean).join('\n');
+}
+
+/** What Touch ID is asked for. A name only the device gave does not go there, where nothing says so. */
+function touchIdText(request: SshApprovalRequest): string {
+    const { kind, known, host, hostFingerprint, user = '' } = request;
+    if (kind === 'signature') return m.main_ssh_touch_sign({ device: request.deviceName });
+    const server = known ? host : hostFingerprint;
+    return server ? m.main_ssh_touch_log_in({ host: server, user }) : m.main_ssh_touch_log_in_somewhere({ user });
+}
+
 export interface SshKeyLendingDeps {
     ipcMain: IpcMain;
     backends: BackendService;
@@ -76,11 +103,7 @@ export function startSshKeyLending({
         const { response } = await dialog.showMessageBox({
             type: 'question',
             message: titleOf(request),
-            detail: [
-                m.main_ssh_device_asks({ device: request.deviceName, key: request.key.name }),
-                ...(request.kind === 'login' && !request.known ? [m.main_ssh_unknown_server()] : []),
-                ...(request.hostFingerprint ? [request.hostFingerprint] : []),
-            ].join('\n'),
+            detail: detailOf(request),
             buttons: [m.main_deny(), m.main_allow()],
             defaultId: 0,
             cancelId: 0,
@@ -96,15 +119,7 @@ export function startSshKeyLending({
         serverName: (key, claimed) => knownServerName(knownHosts, key, claimed),
         touchId: {
             available: () => systemPreferences.canPromptTouchID(),
-            ask: request =>
-                systemPreferences.promptTouchID(
-                    request.kind === 'signature'
-                        ? m.main_ssh_touch_sign({ device: request.deviceName })
-                        : m.main_ssh_touch_log_in({
-                              host: request.host ?? request.hostFingerprint ?? '',
-                              user: request.user ?? '',
-                          })
-                ),
+            ask: request => systemPreferences.promptTouchID(touchIdText(request)),
         },
         focused: () => BrowserWindow.getFocusedWindow() !== null,
         changed: state => send(SSH_KEYS_CHANNELS.changed, state),
