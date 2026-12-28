@@ -824,6 +824,33 @@ function arrayFeed() {
 }
 
 describe('subscriptions', () => {
+    test('sends the rest of a batch that stopped when the client fell behind', async () => {
+        const source = arrayFeed();
+        for (let cursor = 1; cursor <= 6; cursor++) source.add(cursor);
+        source.feed.batch = (after, projectId, limit) => ({
+            rows: source.feed.rows(after, projectId, limit),
+            nextCursor: 6,
+        });
+        const h = harness({
+            feed: source.feed,
+            onSend: (setBuffered, frame) => {
+                if (frame.type === 'event') setBuffered(INTERACTIVE_HIGH_WATER_BYTES / 2 + 1);
+                return undefined;
+            },
+        });
+        h.session.message(JSON.stringify({ v: 1, type: 'subscribe', id: 's', cursor: 0 }));
+        for (let drained = 0; drained < 6; drained++) {
+            await settle();
+            h.setBuffered(0);
+            h.session.drain();
+        }
+        await settle();
+        expect(h.frames.filter(frame => frame.type === 'event').map(frame => frame.event.cursor)).toEqual([
+            1, 2, 3, 4, 5, 6,
+        ]);
+        h.session.closedBySocket();
+    });
+
     test('follows the feed from the cursor in order, then live events', async () => {
         const source = arrayFeed();
         source.add(1);

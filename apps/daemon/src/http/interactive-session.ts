@@ -743,19 +743,22 @@ export class InteractiveSession {
                           rows: feed.rows(subscription.position, subscription.projectId, FEED_BATCH),
                           nextCursor: subscription.position,
                       };
-                if (batch.nextCursor > subscription.position) {
-                    subscription.position = batch.nextCursor;
-                }
                 if (batch.rows.length === 0) {
+                    subscription.position = Math.max(subscription.position, batch.nextCursor);
                     await feed.wait(FEED_IDLE_MS, signal);
                     continue;
                 }
+                let sent = 0;
                 for (const row of batch.rows) {
                     if (signal.aborted || !this.send(`${prefix}${row.json}}`)) return;
                     subscription.position = Math.max(subscription.position, row.cursor);
+                    sent++;
                     // Stop mid-batch when the client falls behind; the loop waits for the drain and goes on from this cursor.
                     if (!this.canSendBackground()) break;
                 }
+                // Only a batch that went out whole passes the rows filtered out behind it: the rest of a stopped one is still to be sent.
+                if (sent === batch.rows.length)
+                    subscription.position = Math.max(subscription.position, batch.nextCursor);
                 // Let requests and other subscriptions run between batches.
                 await new Promise(resolve => setImmediate(resolve));
             }
