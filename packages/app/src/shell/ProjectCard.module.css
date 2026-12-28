@@ -1,10 +1,30 @@
-/* The capsule of the keys is the tallest thing in the top line, so the card's 10px of top padding would leave it nearer the edge above than the one at its right (12px): 2px more evens them. */
+/* The same room on every side and around the line under the head, as in the card of the work progress. */
+.card[data-project-card] {
+    gap: var(--spacing-12);
+    padding: var(--spacing-12);
+}
+
 .head {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--spacing-lg);
-    margin-top: var(--spacing-2);
+}
+
+/* The capsule of the keys is taller than the name. It reaches out of the line by the difference, as far to the right as up and down, so the name alone makes the height of the head. */
+.head > [data-hotkey],
+.head > [data-hotkey-sequence] {
+    flex-shrink: 0;
+    margin-block: calc((var(--leading-sm) - var(--hotkey-height)) / 2);
+    margin-inline-end: calc((var(--leading-sm) - var(--hotkey-height)) / 2);
+}
+
+.rows {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+    border-top: 1px solid var(--color-surface-border);
+    padding-top: var(--spacing-12);
 }
 
 .name {
@@ -19,8 +39,8 @@
 .folders {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-xxs);
-    margin: 0 0 var(--spacing-2);
+    gap: var(--spacing-md);
+    margin: 0;
     padding: 0;
     list-style: none;
 }
@@ -51,17 +71,19 @@
     gap: var(--spacing-sm);
 }
 
-.activity[data-separated] {
-    border-top: 1px solid var(--color-surface-border);
-    padding-top: var(--spacing-sm);
+/* As wide as the icon of a folder, so the texts of the two start at one line. */
+.mark {
+    display: inline-flex;
+    flex-shrink: 0;
+    justify-content: center;
+    width: var(--spacing-14);
+}
+
+.mark:empty {
+    display: none;
 }
 
 .compactCard[data-placement='top'] {
     width: fit-content;
     max-width: min(18rem, calc(100vw - 16px));
-}
-
-/* The paginator card omits folders and often has only this row, so drop the extra top offset to keep its icon and capsule centred. */
-.compactCard[data-placement='top'] .head {
-    margin-top: 0;
 }
