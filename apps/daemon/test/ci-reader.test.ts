@@ -10,7 +10,6 @@ import {
     plannedJobs,
     withPlannedJobs,
 } from '../src/git/ciRuns';
-import { nodeOf } from '../src/gitlab/mergeRequests';
 
 import type { CiForges, GitHubActionsApi } from '../src/git/ciRuns';
 
@@ -291,47 +290,6 @@ describe('the checks of a pull request', () => {
         expect(parsePullRequestChecks(undefined)).toBeUndefined();
         expect(parsePullRequestChecks(pullRequest([], { state: 'MERGED' }))?.closed).toBe(true);
     });
-
-    test('reads the jobs of a GitLab merge request', () => {
-        const node = nodeOf(
-            {
-                iid: 3,
-                title: 'Fix',
-                state: 'opened',
-                web_url: 'https://gitlab.com/acme/app/-/merge_requests/3',
-                sha: 'abc',
-            },
-            {
-                pipeline: { status: 'running' },
-                jobs: [
-                    {
-                        id: 5,
-                        name: 'test',
-                        status: 'failed',
-                        started_at: at(1),
-                        finished_at: at(9),
-                        web_url: 'https://gitlab.com/j/5',
-                    },
-                    { id: 6, name: 'deploy', status: 'created', created_at: at(1) },
-                ],
-            }
-        );
-        const run = parsePullRequestChecks(node);
-
-        expect(run?.jobs).toEqual([
-            {
-                id: '5',
-                name: 'test',
-                state: 'failed',
-                startedAt: ms(1),
-                finishedAt: ms(9),
-                url: 'https://gitlab.com/j/5',
-                steps: [],
-            },
-            { id: '6', name: 'deploy', state: 'waiting', steps: [] },
-        ]);
-        expect(run).toMatchObject({ state: 'running', failedRunIds: [] });
-    });
 });
 
 describe('CiReader', () => {
@@ -352,8 +310,8 @@ describe('CiReader', () => {
         };
         const forges: CiForges = {
             withActionsApi: (_place, _repo, run) => run(api),
-            pullRequestRepo: async () => ({ repo, gitlab: false }),
-            mergeRequestNode: async () => undefined,
+            pullRequestRepo: async () => repo,
+            gitLabCi: async () => undefined,
         };
 
         return { reader: new CiReader(forges), asked };

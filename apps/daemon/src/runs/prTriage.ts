@@ -201,7 +201,7 @@ export function buildMergePrompt(link: ChatPullRequestLink, details: PullRequest
         'Merge when ready is on for this chat, which is the user’s permission to merge this PR. Clowdy does not merge it: do it yourself, then see it through (orchestrate/references/git.md, Merging a pull request).',
         '1. Read the PR and its comments as they are now, and hold the merge if one asks for it. Make sure the checks you expect have run, and wait for any that have not started. If it holds commits you do not know, review them and correct the description before you merge.',
         `2. Merge it the way the project’s rules say, pinned to the commit you checked: \`${command}\` (or \`--squash\`, \`--rebase\`). Never bypass branch protection or a required approval. If the merge is refused, report why and stop.`,
-        '3. Find what the merge started (workflow runs of the merge commit, deployments, releases, published packages) and hand its workflow runs to `clowdy chat ci-follow <run url>`: you get a message when each one ends. Investigate a failure and fix it with a new PR, or report it.',
+        '3. Find what the merge started (workflow runs or the pipeline of the merge commit, deployments, releases, published packages) and hand its runs to `clowdy chat ci-follow <run url>`: you get a message when each one ends. Investigate a failure and fix it with a new PR, or report it.',
         '4. Do the project’s other steps after a merge. When a release needs another PR, such as the version PR of Changesets, link it with `chat_pr_link` and take it through the same steps. Leave a step that is the user’s to them and say so.',
         'Finish with what was merged, what ran after it and how it ended.',
     ].join('\n');

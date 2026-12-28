@@ -52,6 +52,7 @@ import type {
 } from '@clowdy/protocol';
 import type { Place } from '../domain/places';
 import type { GitLabMergeRequests } from '../gitlab/mergeRequests';
+import type { GitLabPipelines } from '../gitlab/pipelines';
 import type { RunResult } from '../process/run';
 import type { Store } from '../store';
 import type { CiForges, GitHubActionsApi } from './ciRuns';
@@ -81,6 +82,7 @@ const READ_TIMEOUT_MS = 30_000;
 const READ_MAX_CHARS = 2 * 1024 * 1024;
 
 /** The most of a job's log that is read. */
+const NOT_GITLAB_MS = 60_000;
 const LOG_MAX_CHARS = 16 * 1024 * 1024;
 
 /** How many pull requests of one branch are read: a branch name that was used again and again has more, and the newest are what counts. */
@@ -1149,19 +1151,30 @@ export class PullRequests implements CiForges {
         });
     }
 
-    async pullRequestRepo(
-        place: Place | undefined,
-        link: PullRequestAddress
-    ): Promise<{ repo: GitHubRepo; gitlab: boolean } | undefined> {
-        const repo = await this.#resolveTriage(place, link);
-
-        return repo && { repo, gitlab: this.#gitlabOf(repo) !== undefined };
+    async pullRequestRepo(place: Place | undefined, link: PullRequestAddress): Promise<GitHubRepo | undefined> {
+        return this.#resolveTriage(place, link);
     }
 
-    async mergeRequestNode(repo: GitHubRepo, number: number): Promise<unknown> {
-        const gitlab = this.#gitlabOf(repo);
+    /** Until when a host that `glab` does not know is believed to be no GitLab: its CI is read every few seconds. */
+    readonly #notGitLab = new Map<string, number>();
 
-        return gitlab && (await gitlab.access(repo)) === 'ready' ? gitlab.node(repo, number) : undefined;
+    /** What reads the CI of a repository on GitLab (`CiForges`). */
+    async gitLabCi(repo: GitHubRepo): Promise<GitLabPipelines | undefined> {
+        // A host that only `glab` knows is forgotten when the daemon restarts.
+        if (!this.#gitlabOf(repo) && (this.#notGitLab.get(repo.host) ?? 0) < Date.now()) {
+            await this.#gitlab?.refreshFor(repo);
+            this.#notGitLab.set(repo.host, Date.now() + NOT_GITLAB_MS);
+        }
+
+        const gitlab = this.#gitlabOf(repo);
+        if (!gitlab) return undefined;
+
+        const access = await gitlab.access(repo);
+
+        if (access === 'no_gh') throw unavailable('GitLab CLI (glab) is not on this computer');
+        if (access !== 'ready') throw unavailable(`GitLab CLI (glab) is not signed in to ${repo.host}`);
+
+        return gitlab.pipelines;
     }
 
     /** The title of a pull request by its number, or nothing when the site cannot be asked. */

@@ -14,6 +14,7 @@ describe('LinkIcon', () => {
     it('draws the logo of a service the app knows, also for a pull request', () => {
         expect(draw('https://github.com/acme/app/pull/7', true)).toContain('data-service="GitHub"');
         expect(draw('https://git.example.com/acme/app/-/merge_requests/7', true)).toContain('data-service="GitLab"');
+        expect(draw('https://git.example.com/acme/web/app/-/pipelines/7')).toContain('data-service="GitLab"');
         expect(draw('https://www.figma.com/design/abc')).toContain('data-service="Figma"');
     });
 

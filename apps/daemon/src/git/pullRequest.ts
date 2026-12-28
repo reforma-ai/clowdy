@@ -49,6 +49,7 @@ import type {
 } from '@clowdy/protocol';
 import type { Place } from '../domain/places';
 import type { GitHubTokens } from '../github/access';
+import type { GitLabPipelines } from '../gitlab/pipelines';
 import type { Store } from '../store';
 import type { CiForges, GitHubActionsApi } from './ciRuns';
 import type { PullRequests as NativePullRequests } from './nativePullRequest';
@@ -749,21 +750,18 @@ export class PullRequests implements CiForges {
         );
     }
 
-    async pullRequestRepo(
-        place: Place | undefined,
-        link: PullRequestAddress
-    ): Promise<{ repo: GitHubRepo; gitlab: boolean } | undefined> {
+    async pullRequestRepo(place: Place | undefined, link: PullRequestAddress): Promise<GitHubRepo | undefined> {
         const repo = await resolveTriageRepo(place, link);
 
         if (await this.#isNative(place, repo, link.provider === 'gitlab')) {
             return this.options.native!.pullRequestRepo(place, link);
         }
 
-        return repo && !hostAccess(repo) ? { repo, gitlab: false } : undefined;
+        return repo && !hostAccess(repo) ? repo : undefined;
     }
 
-    async mergeRequestNode(repo: GitHubRepo, number: number): Promise<unknown> {
-        return this.options.native?.mergeRequestNode(repo, number);
+    async gitLabCi(repo: GitHubRepo): Promise<GitLabPipelines | undefined> {
+        return this.options.native?.gitLabCi(repo);
     }
 
     async readTriageDetails(

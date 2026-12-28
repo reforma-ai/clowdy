@@ -87,7 +87,8 @@ const MAX_TOLD_JOBS = 10;
 /** How often in a row a pull request's checks may fail and wake the agent by themselves, until the person writes. */
 export const MAX_CI_WAKES = 5;
 
-const RUN_URL = /^\/([^/]+)\/([^/]+)\/actions\/runs\/(\d+)(?:\/|$)/;
+const RUN_PATH = /^\/([^/]+\/[^/]+)\/actions\/runs\/(\d+)(?:\/|$)/;
+const PIPELINE_PATH = /^\/(.+?)\/-\/pipelines\/(\d+)(?:\/|$)/;
 
 /** What a finished snapshot says, to tell one result from the next. A re-run gives its jobs new IDs. */
 export function resultOf(snapshot: CiSnapshot): string | undefined {
@@ -95,7 +96,10 @@ export function resultOf(snapshot: CiSnapshot): string | undefined {
 
     const failed = snapshot.jobs.filter(job => job.state === 'failed' || job.state === 'cancelled').map(job => job.id);
 
-    return [snapshot.commit ?? '', snapshot.attempt ?? '', snapshot.state, ...failed.sort()].join(':');
+    // Once somebody starts the job that a pipeline stopped at, its end is another result.
+    const byHand = snapshot.byHand ? ['by hand', ...snapshot.byHand] : [];
+
+    return [snapshot.commit ?? '', snapshot.attempt ?? '', snapshot.state, ...failed.sort(), ...byHand].join(':');
 }
 
 const endStateOf = (snapshot: CiSnapshot): CiEndState =>
@@ -194,6 +198,15 @@ export function buildCiPrompt(run: ChatCiRun, snapshot: CiSnapshot, failures = 0
     }
 
     if (failed.length > MAX_TOLD_JOBS) lines.push(`- and ${failed.length - MAX_TOLD_JOBS} more`);
+
+    if (snapshot.byHand) {
+        const names = snapshot.byHand.slice(0, MAX_TOLD_JOBS).map(name => `“${oneLine(name)}”`);
+        const more = snapshot.byHand.length - names.length;
+
+        lines.push(
+            `It stopped at jobs that somebody has to start by hand, so what comes after them did not run: ${names.join(', ')}${more > 0 ? ` and ${more} more` : ''}. Do not start them unless the user asked for it.`
+        );
+    }
 
     if (run.state === 'failed') {
         lines.push(
@@ -447,7 +460,7 @@ export class CiRuns {
         const root = rootChatOf(store, chat);
         const wanted = target.trim();
         const pullRequest = parsePullRequestUrl(wanted);
-        const runId = /^\d+$/.exec(wanted)?.[0] ?? RUN_URL.exec(pathOf(wanted) ?? '')?.[3];
+        const runId = /^\d+$/.exec(wanted)?.[0] ?? runAt(wanted)?.id;
 
         return store.tx(() => {
             const record = listCiRuns(store.db, root.id).find(({ id, target: followed, watch }) =>
@@ -556,16 +569,15 @@ export class CiRuns {
 
         const place = this.#placeOf(chat);
         const id = run.id ?? 0;
-        const [name, owner, host = 'github.com'] = run.repo?.split('/').reverse() ?? [];
-        const { repo } = await this.#runNamed(
-            place,
-            name ? `https://${host}/${owner}/${name}/actions/runs/${id}` : String(id)
-        );
+        const { repo } = await this.#runNamed(place, (await this.#addressOf(place, run)) ?? String(id));
         let ids = [id];
 
         if (run.id === undefined) {
             const { startedWithin } = run;
-            const active = (await source.activeRuns(place, repo)).filter(
+            const branch =
+                run.gitlab &&
+                (run.branch ?? (place && (await gitAnswer(place.path, ['branch', '--show-current']))?.trim()));
+            const active = (await source.activeRuns(place, repo, branch)).filter(
                 ({ createdAt }) => startedWithin === undefined || createdAt >= since - startedWithin
             );
 
@@ -580,6 +592,24 @@ export class CiRuns {
         if (wanted()) for (const snapshot of going) this.#show(chat, repo, snapshot.runIds[0]!, snapshot);
 
         return going.length > 0;
+    }
+
+    /** An address in the repository that the command names, or nothing when it is the chat's own. */
+    async #addressOf(
+        place: Place | undefined,
+        { id = 0, repo, host, gitlab }: WatchedRun
+    ): Promise<string | undefined> {
+        if (!repo) return undefined;
+
+        if (gitlab) {
+            const origin = await this.#originRepo(place);
+
+            return `https://${host ?? origin?.host ?? 'gitlab.com'}/${repo}/-/pipelines/${id}`;
+        }
+
+        const [name, owner, site = 'github.com'] = repo.split('/').reverse();
+
+        return `https://${site}/${owner}/${name}/actions/runs/${id}`;
     }
 
     #show(chat: Chat, repo: GitHubRepo, id: number, snapshot: CiSnapshot): void {
@@ -638,10 +668,16 @@ export class CiRuns {
 
     /** The linked pull request that a run is one of the checks of. */
     #linkOfRun(root: Chat, repo: GitHubRepo, snapshot: CiSnapshot): ChatPullRequestLink | undefined {
+        const host = hostOf(snapshot.url);
+
         return listChatPullRequestLinks(this.deps.store.db, root.id).find(
             link =>
-                snapshot.pullRequests?.includes(link.number) &&
-                link.repo?.toLowerCase() === `${repo.owner}/${repo.name}`.toLowerCase()
+                hostOf(link.url) === host &&
+                link.repo?.toLowerCase() === `${repo.owner}/${repo.name}`.toLowerCase() &&
+                (snapshot.pullRequests?.includes(link.number) ||
+                    // The pipeline of a branch may be the one of its merge request, and does not say so.
+                    (link.provider === 'gitlab' &&
+                        this.#recordOfLink(link)?.snapshot?.runIds.some(id => snapshot.runIds.includes(id))))
         );
     }
 
@@ -1140,36 +1176,54 @@ export class CiRuns {
         const wanted = target.trim();
 
         if (/^\d+$/.test(wanted)) {
-            const origin = place && (await gitAnswer(place.path, ['remote', 'get-url', 'origin']));
-            const repo = origin ? parseRemote(origin) : undefined;
+            const repo = await this.#originRepo(place);
 
-            if (!repo) throw invalid('This chat has no GitHub repository. Give the full address of the run');
+            if (!repo) throw invalid('This chat has no GitHub or GitLab repository. Give the full address of the run');
 
             return { repo, id: Number(wanted) };
         }
 
-        const [, owner, name, id] = RUN_URL.exec(pathOf(wanted) ?? '') ?? [];
+        const run = runAt(wanted);
 
-        if (!owner || !name) {
-            throw invalid('Give the address or the ID of a GitHub Actions run, or the address of a pull request');
+        if (!run) {
+            throw invalid(
+                'Give the address or the ID of a GitHub Actions run or a GitLab pipeline, or the address of a pull or merge request'
+            );
         }
 
-        // The host is checked as one of a linked pull request is: only GitHub, or the host this repository is on.
+        // The host is checked as one of a linked pull request is: only GitHub, a GitLab host that is set up, or the host this repository is on.
         const repo = await this.deps.source.repoOf(place, {
             url: wanted,
-            repo: `${owner}/${name}`,
+            repo: run.repo,
             number: 0,
-            provider: 'github',
+            provider: run.provider,
         });
 
         if (!repo) throw invalid("Clowdy doesn't read CI on this host");
 
-        return { repo, id: Number(id) };
+        return { repo, id: Number(run.id) };
+    }
+
+    async #originRepo(place: Place | undefined): Promise<GitHubRepo | undefined> {
+        const origin = place && (await gitAnswer(place.path, ['remote', 'get-url', 'origin']));
+
+        return origin ? parseRemote(origin) : undefined;
     }
 }
 
 const titleOf = (input: unknown): unknown =>
     typeof input === 'object' && input !== null && 'title' in input ? input.title : undefined;
+
+/** The run of GitHub Actions or the GitLab pipeline an address names. */
+function runAt(address: string): { provider: 'github' | 'gitlab'; repo: string; id: string } | undefined {
+    const path = pathOf(address) ?? '';
+    const pipeline = PIPELINE_PATH.exec(path);
+    const [, repo, id] = pipeline ?? RUN_PATH.exec(path) ?? [];
+
+    return repo?.includes('/') && id ? { provider: pipeline ? 'gitlab' : 'github', repo, id } : undefined;
+}
+
+const hostOf = (address: string): string | undefined => URL.parse(address)?.hostname;
 
 function pathOf(address: string): string | undefined {
     try {

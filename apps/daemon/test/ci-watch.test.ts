@@ -2,7 +2,9 @@ import { expect, test } from 'bun:test';
 
 import { watchedRuns } from '../src/runs/ciWatch';
 
-test.each([
+import type { WatchedRun } from '../src/runs/ciWatch';
+
+test.each<[string, WatchedRun[]]>([
     ['gh run watch 123', [{ id: 123 }]],
     ['gh run watch --interval 30 123 --exit-status 2>&1 | tail -5', [{ id: 123 }]],
     ['cd app && GH_PAGER= gh run watch 123 -R acme/app', [{ id: 123, repo: 'acme/app' }]],
@@ -38,6 +40,24 @@ test.each([
     ['git commit -m "docs: no gh run watch 123"', []],
     ["cat > a.md <<'EOT'\ngh run watch 123\nEOT\nls", []],
     ['# gh run watch 123', []],
+    ['glab ci status --live', [{ gitlab: true }]],
+    ['glab ci status --wait -b main', [{ gitlab: true, branch: 'main' }]],
+    ['glab ci status -cw --branch=release/1.0 2>&1 | tail', [{ gitlab: true, branch: 'release/1.0' }]],
+    ['glab ci status -w -b "$(git branch --show-current)"', [{ gitlab: true }]],
+    ['glab pipeline status --live -R acme/web/app', [{ gitlab: true, repo: 'acme/web/app' }]],
+    [
+        'glab -R https://git.acme.dev/acme/app.git ci status --wait',
+        [{ gitlab: true, repo: 'acme/app', host: 'git.acme.dev' }],
+    ],
+    ['git push && glab ci status --wait', [{ gitlab: true, startedWithin: 30_000 }]],
+    ['glab ci status -w -b $(git rev-parse --abbrev-ref HEAD)', [{ gitlab: true }]],
+    ['for B in main rel; do glab ci status --wait -b $B; done', []],
+    ['glab ci status --wait -b "$(cat target)"', []],
+    ['glab ci status', []],
+    ['glab ci status -b live', []],
+    ['glab ci status --compact', []],
+    ['glab ci status --wait -R "$REPO"', []],
+    ['git commit -m "docs: no glab ci status --wait"', []],
 ])('%s', (command, runs) => {
     expect(watchedRuns(command)).toEqual(runs);
 });

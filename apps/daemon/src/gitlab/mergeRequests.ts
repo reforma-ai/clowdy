@@ -5,7 +5,8 @@ import { readRecentBranchPullRequests, summarizeHistory } from '../git/branchPul
 import { forgeBranchOf, PROTECTION_TIMEOUT_MS } from '../git/comparisonBranch';
 import { asObject, asString, choosePullRequest, readPullRequest } from '../git/pullRequestRollup';
 import { failureWords, GITLAB_WORDS } from './glab';
-import { hostnameOf } from './hosts';
+import { hostnameOf, projectId } from './hosts';
+import { GitLabPipelines } from './pipelines';
 
 import type { GitBranchPullRequestView, GitHubAccess, GitHubRepo, GitPullRequestSummary } from '@clowdy/protocol';
 import type { Json } from '../git/pullRequestRollup';
@@ -21,11 +22,6 @@ const MAX_HISTORY_PAGES = 50;
 
 /** What a read of a branch's merge requests found, in the shape the pull request reads take: nodes `readPullRequest` reads. */
 export type Found = { signedIn: false } | { signedIn: true; defaultBranch?: string; pullRequests: unknown[] };
-
-/** The project id GitLab's REST API takes: the full path, nested groups included, encoded as one segment. */
-export function projectId(repo: GitHubRepo): string {
-    return encodeURIComponent(`${repo.owner}/${repo.name}`);
-}
 
 const STATES: Record<string, string> = { opened: 'OPEN', merged: 'MERGED', closed: 'CLOSED', locked: 'CLOSED' };
 
@@ -145,10 +141,14 @@ export function nodeOf(
  * answers are in the shape of GitHub's pull request query (`nodeOf`), so the pull request reads choose, keep and show them as they do pull requests. `glab` holds the login.
  */
 export class GitLabMergeRequests {
+    readonly pipelines: GitLabPipelines;
+
     constructor(
         private readonly glab: Glab,
         private readonly hosts: Pick<GitLabHosts, 'holds'> & Partial<Pick<GitLabHosts, 'refresh' | 'isRegistered'>>
-    ) {}
+    ) {
+        this.pipelines = new GitLabPipelines(glab);
+    }
 
     /** Whether the repository's host is GitLab.com or explicitly added in Settings, without `glab` discovery. */
     isRegistered(repo: GitHubRepo): boolean {
@@ -300,11 +300,6 @@ export class GitLabMergeRequests {
             optional: true,
         });
         return { detail, notes: notes ?? [] };
-    }
-
-    /** A merge request with the jobs of its head pipeline, or nothing when the login is no good. */
-    node(repo: GitHubRepo, iid: number): Promise<Json | undefined> {
-        return this.#detail(repo, iid, {});
     }
 
     /** The title of a merge request by its number. */

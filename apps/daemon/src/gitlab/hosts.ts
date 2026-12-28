@@ -17,6 +17,11 @@ export function hostnameOf(repo: Pick<GitHubRepo, 'host'>): string {
     return repo.host.replace(/:\d+$/, '');
 }
 
+/** The project id GitLab's REST API takes: the full path, nested groups included, encoded as one segment. */
+export function projectId(repo: GitHubRepo): string {
+    return encodeURIComponent(`${repo.owner}/${repo.name}`);
+}
+
 /**
  * GitLab.com, explicitly registered hosts, and hosts glab confirms are configured and signed in. Discovery stays in memory.
  */
