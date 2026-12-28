@@ -55,6 +55,20 @@ describe('archiveChat', () => {
         }
     });
 
+    it('has an Undo button where the keyboard is drawn on the screen', async () => {
+        vi.stubGlobal('window', { matchMedia: () => ({ matches: true }) });
+        try {
+            await archiveChat(store, ui(), project().chats.get('c-4')!, false);
+            await archived('c-4', true);
+            const shown = vi.mocked(toast.show).mock.lastCall?.[0];
+            expect(shown).toMatchObject({ message: 'Archived chat' });
+            shown!.action!.onPress();
+            await archived('c-4', false);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
     it('restores the chat and only the threads archived with it', async () => {
         await store.command({ type: 'run.cancel', runId: 'r-orch-6a' });
         await store.command({ type: 'run.cancel', runId: 'r-orch-6e' });

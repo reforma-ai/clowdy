@@ -1,5 +1,6 @@
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
+import { usesScreenKeyboard } from '@clowdy/lib/screenKeyboard';
 import { when } from 'mobx';
 
 import { hotkeys } from '../../hotkeys';
@@ -62,7 +63,8 @@ export async function archiveChat(root: RootStore, ui: ProjectUi, chat: Chat, is
                     showUndone(label);
                     return true;
                 },
-                `Press ${hotkeys.family === 'mac' ? '⌘Z' : 'Ctrl+Z'} to undo`
+                // Without keys to press the toast has an Undo button.
+                usesScreenKeyboard() ? undefined : `Press ${hotkeys.family === 'mac' ? '⌘Z' : 'Ctrl+Z'} to undo`
             );
         }
     }

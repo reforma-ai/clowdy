@@ -460,6 +460,57 @@ describe('ConversationHeader, renaming the chat', () => {
     });
 });
 
+describe('ConversationHeader, the menu of the chat', () => {
+    const trigger = () => container.querySelector<HTMLButtonElement>('button[aria-label="Chat actions"]');
+    const items = () => [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    const choose = async (name: string) => {
+        await act(async () => trigger()!.click());
+        await act(async () =>
+            items()
+                .find(item => item.textContent === name)!
+                .click()
+        );
+    };
+
+    it('archives the chat on show and goes on to the next one', async () => {
+        const chat = chatOf('c-2');
+        const command = vi.spyOn(store, 'command');
+
+        ui().openChat(chat.id);
+        await draw(chat);
+        await choose('Archive');
+
+        expect(command).toHaveBeenCalledWith({ type: 'chat.setArchived', chatId: chat.id, archived: true });
+        await vi.waitFor(() => expect(ui().chatId).not.toBe(chat.id));
+    });
+
+    it('renames the chat in its title', async () => {
+        await draw(chatOf('c-2'));
+        await choose('Rename');
+        await vi.waitFor(async () => {
+            await act(async () => new Promise(resolve => setTimeout(resolve, 20)));
+            expect(container.querySelector('input[aria-label="Chat title"]')).not.toBeNull();
+        });
+        expect(trigger()).toBeNull();
+    });
+
+    it('offers to move a thread to the top, and archives nothing that works', async () => {
+        await draw(chatOf('c-6a'));
+        await act(async () => trigger()!.click());
+
+        const named = (name: string) => items().find(item => item.textContent === name);
+        expect(named('Move to root chats')).toBeDefined();
+        expect(named('Archive')!.getAttribute('aria-disabled')).toBe('true');
+    });
+
+    it('is not there on a sub-agent or a chat in the archive', async () => {
+        await draw(chatOf('c-1'), runOf('r-na-02'));
+        expect(trigger()).toBeNull();
+        await draw({ ...chatOf('c-2'), archivedAt: 1 });
+        expect(trigger()).toBeNull();
+    });
+});
+
 describe('ConversationHeader, Info access', () => {
     it('does not show the former summary button on a chat, thread, or sub-agent', async () => {
         await draw(chatOf('c-1'));
