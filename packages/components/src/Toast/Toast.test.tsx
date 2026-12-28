@@ -37,6 +37,33 @@ it('shows a progress description only when it differs from the title', async () 
     element.remove();
 });
 
+it('has an icon for its type, unless a spinner or a bar shows what is going on', async () => {
+    const element = document.createElement('div');
+    document.body.append(element);
+    const root = createRoot(element);
+    await act(async () => root.render(<ToastRegion />));
+    const icons = () => document.querySelectorAll('[data-toast-icon] svg').length;
+    const keys: string[] = [];
+
+    await act(async () => void keys.push(toast.show({ message: 'Archived' })));
+    await act(async () => void keys.push(toast.info({ message: 'Creating', spinner: true })));
+    let progress!: ReturnType<typeof toast.progress>;
+    await act(async () => {
+        progress = toast.progress({ title: 'Uploading', total: 1 });
+    });
+    expect(icons()).toBe(0);
+
+    await act(async () => void keys.push(toast.error({ message: 'Failed' })));
+    expect(icons()).toBe(1);
+
+    await act(async () => {
+        progress.close();
+        for (const key of keys) toast.queue.close(key);
+    });
+    act(() => root.unmount());
+    element.remove();
+});
+
 it('keeps a toast and its action available when opening its link', async () => {
     const element = document.createElement('div');
     document.body.append(element);

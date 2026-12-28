@@ -1,5 +1,5 @@
 import * as m from '@clowdy/i18n/messages';
-import { Close as CloseIcon } from '@clowdy/icons/14';
+import { AttentionCircle, AttentionTriangle, Close as CloseIcon, Completed, Info } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useSyncExternalStore } from 'react';
@@ -18,7 +18,7 @@ import { Show } from '../Show';
 import { Spinner } from '../Spinner';
 import styles from './Toast.module.css';
 
-import type { ReactElement, ReactNode } from 'react';
+import type { ComponentType, ReactElement, ReactNode, SVGProps } from 'react';
 
 /** Options for toast.show / toast.error / toast.success / toast.info / toast.warning */
 export type ToastOptions = {
@@ -40,6 +40,15 @@ export type ToastOptions = {
     press?: { label: string; onPress: () => void };
     /** Dark on a light page, light on a dark page. On unless set to false. */
     contrast?: boolean;
+};
+
+/** What a toast is about, as a mark. A host with rounded toasts shows it in the place of the line (`data-toast-icon`). An error has no cross: beside the close button it would look like another one. */
+const TYPE_ICONS: Partial<Record<NonNullable<ToastOptions['type']>, ComponentType<SVGProps<SVGSVGElement>>>> = {
+    info: Info,
+    accent: AttentionCircle,
+    warning: AttentionTriangle,
+    success: Completed,
+    error: AttentionCircle,
 };
 
 interface ToastProgress {
@@ -181,6 +190,9 @@ export const ToastRegion = observer(function ToastRegion({
     return (
         <AriaToastRegion queue={queue} className={styles.region} data-toast-region="">
             {({ toast: t }) => {
+                // The spinner and the bar already say what is going on.
+                const TypeIcon =
+                    t.content.spinner || t.content.progress ? undefined : TYPE_ICONS[t.content.type ?? 'default'];
                 const node = (
                     <Toast
                         toast={t}
@@ -200,7 +212,12 @@ export const ToastRegion = observer(function ToastRegion({
                             />
                         )}
                         <div className={styles.body}>
-                            <div className={styles.line} aria-hidden />
+                            <div className={styles.line} data-toast-line="" aria-hidden />
+                            {TypeIcon && (
+                                <span className={styles.typeIcon} data-toast-icon="" aria-hidden>
+                                    <TypeIcon width={16} height={16} />
+                                </span>
+                            )}
                             {t.content.spinner && <Spinner size="xs" aria-hidden="true" />}
                             <div className={styles.content}>
                                 <AriaToastContent>
