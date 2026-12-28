@@ -58,9 +58,12 @@ function checkRunOf(job: unknown): Json | undefined {
     return {
         __typename: 'CheckRun',
         name,
-        status: conclusion[status] ? 'COMPLETED' : 'IN_PROGRESS',
+        status: conclusion[status] ? 'COMPLETED' : status === 'running' ? 'IN_PROGRESS' : 'QUEUED',
         ...(conclusion[status] && { conclusion: conclusion[status] }),
         ...(startedAt && { startedAt }),
+        ...(asString(object.finished_at) && { completedAt: asString(object.finished_at) }),
+        ...(asString(object.web_url) && { detailsUrl: asString(object.web_url) }),
+        ...(typeof object.id === 'number' && { databaseId: object.id }),
     };
 }
 
@@ -297,6 +300,11 @@ export class GitLabMergeRequests {
             optional: true,
         });
         return { detail, notes: notes ?? [] };
+    }
+
+    /** A merge request with the jobs of its head pipeline, or nothing when the login is no good. */
+    node(repo: GitHubRepo, iid: number): Promise<Json | undefined> {
+        return this.#detail(repo, iid, {});
     }
 
     /** The title of a merge request by its number. */

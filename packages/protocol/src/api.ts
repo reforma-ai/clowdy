@@ -314,6 +314,10 @@ export const ROUTES = {
         `/v1/projects/${encodeURIComponent(projectId)}/chats/${encodeURIComponent(chatId)}/pull-requests`,
     projectChatOutputs: (projectId: string, chatId: string) =>
         `/v1/projects/${encodeURIComponent(projectId)}/chats/${encodeURIComponent(chatId)}/outputs`,
+    projectChatCi: (projectId: string, chatId: string) =>
+        `/v1/projects/${encodeURIComponent(projectId)}/chats/${encodeURIComponent(chatId)}/ci`,
+    projectChatCiRerun: (projectId: string, chatId: string) =>
+        `/v1/projects/${encodeURIComponent(projectId)}/chats/${encodeURIComponent(chatId)}/ci/rerun`,
     projectGitCommit: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/commit`,
     projectGitInit: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/init`,
     projectGitPublish: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/publish`,

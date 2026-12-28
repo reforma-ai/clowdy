@@ -8,7 +8,7 @@ import { getItem, itemSeqOf, listMessagesBefore } from '../db/items';
 import { getRun } from '../db/runs';
 import { addChatOutput, chatOutputs, removeChatOutput, spellChatOutput } from '../domain/chatOutputs';
 import { linkChatPullRequest, unlinkChatPullRequest } from '../domain/chatPullRequests';
-import { conflict, invalid, notFound } from '../errors';
+import { conflict, invalid, notFound, unavailable } from '../errors';
 import { threadState } from './threads';
 import { defineTool, taskRef } from './tool-kit';
 
@@ -502,6 +502,70 @@ export function chatOutputTools({ store }: ToolDeps, run: Run): ToolDefinition[]
                 };
             },
             { cli: {} }
+        ),
+    ];
+}
+
+export function chatCiTools({ ciRuns }: ToolDeps, run: Run): ToolDefinition[] {
+    const own = () => {
+        if (!run.chatId) throw invalid('This run is not associated with a chat');
+        if (!ciRuns) throw unavailable('CI cannot be followed here');
+        return { chatId: run.chatId, ciRuns };
+    };
+
+    return [
+        defineTool(
+            'chat_ci_follow',
+            'Follow CI instead of watching it: a GitHub Actions run, or the checks of a pull request after a push. The user sees its live progress in the chat, and you get a message with the result and the failed log lines when it ends, so end your turn once nothing else is left. Answers with where it stands now: a result that is final comes at once and brings no message.',
+            z.object({
+                run: z
+                    .string()
+                    .min(1)
+                    .max(2048)
+                    .describe(
+                        "The URL of a GitHub Actions run, its ID in this chat's repository, or the URL of a pull or merge request"
+                    ),
+                title: z
+                    .string()
+                    .min(1)
+                    .max(100)
+                    .optional()
+                    .describe(
+                        'What the user should read it as, such as "Release 1.4.0". The name of the workflow by default'
+                    ),
+            }),
+            async ({ run: target, title }) => {
+                const { chatId, ciRuns: service } = own();
+                const followed = await service.follow(chatId, target, title);
+
+                if (!('jobs' in followed))
+                    return { ...followed, note: 'No checks yet. You get a message when they end' };
+
+                const { url, title: name, state, jobs } = followed;
+
+                return {
+                    url,
+                    title: name,
+                    state,
+                    jobs: jobs.map(job => ({
+                        name: job.name,
+                        state: job.state,
+                        ...(job.failure?.length && { failure: job.failure }),
+                    })),
+                };
+            },
+            { cli: { positional: ['run'] } }
+        ),
+        defineTool(
+            'chat_ci_unfollow',
+            'Stop following a GitHub Actions run, or waiting for the checks of a pull request.',
+            z.object({ run: z.string().min(1).max(2048).describe('The run or pull request as it was followed') }),
+            async ({ run: target }) => {
+                const { chatId, ciRuns: service } = own();
+
+                return { removed: await service.unfollow(chatId, target) };
+            },
+            { cli: { positional: ['run'] } }
         ),
     ];
 }

@@ -7,6 +7,7 @@ import { getRun } from '../db/runs';
 import { countWorkflowRuns } from '../db/workflowRuns';
 import { queueOf } from '../domain/queue';
 import { errorMessage } from '../errors';
+import { waitsForCi } from './ciRuns';
 import { sendMessage } from './messages';
 
 import type {
@@ -317,7 +318,9 @@ export class Autopilot {
                     const threadRun = thread.orchestratorRunId ? getRun(store.db, thread.orchestratorRunId) : undefined;
 
                     return !threadRun || !isTerminalRunStatus(threadRun.status);
-                }) || countWorkflowRuns(store.db, { originChatId: chatId, states: ['queued', 'running'] }) > 0,
+                }) ||
+                countWorkflowRuns(store.db, { originChatId: chatId, states: ['queued', 'running'] }) > 0 ||
+                waitsForCi(store, chat),
             queued: queueOf(chat).length > 0 || chat.queuePaused !== undefined,
             tasks,
             level: this.deps.runs.policyOf(run).level,

@@ -246,7 +246,7 @@ describe('evaluatePullRequestTriage', () => {
             })
         ).toEqual({ action: 'stop' });
 
-        // Safe wakes on checks without merging when mergeWhenReady was passed above ceiling.
+        // Safe does not merge when mergeWhenReady was passed above ceiling.
         expect(
             evaluatePullRequestTriage({
                 policy: {
@@ -355,9 +355,9 @@ describe('evaluatePullRequestTriage', () => {
             expect(allAutoReply.prompt).toContain('Auto-reply is enabled');
         }
 
-        // Granular flags: disabling conflicts or CI ignores those signals independently; humans without bots only fixes human comments.
+        // Granular flags: conflicts that are switched off are ignored, and failing checks never are its business (`CiRuns`); humans without bots only fixes human comments.
         const ignoreConflicts = evaluatePullRequestTriage({
-            policy: prPolicy({ conflicts: false, ci: true, bots: false, humans: false }),
+            policy: prPolicy({ conflicts: false, bots: true, humans: false }),
             isThread: false,
             archived: false,
             chatBusy: false,
@@ -366,18 +366,18 @@ describe('evaluatePullRequestTriage', () => {
         });
         expect(ignoreConflicts).toEqual({ action: 'noop' });
 
-        const ignoreCi = evaluatePullRequestTriage({
-            policy: prPolicy({ conflicts: true, ci: false, bots: false, humans: false }),
+        const leavesChecks = evaluatePullRequestTriage({
+            policy: prPolicy({ conflicts: true, bots: false, humans: false }),
             isThread: false,
             archived: false,
             chatBusy: false,
             link: sampleLink(),
             details: cleanDetails({ failingChecks: ['typecheck'] }),
         });
-        expect(ignoreCi).toEqual({ action: 'noop' });
+        expect(leavesChecks).toEqual({ action: 'noop' });
 
         const humansOnly = evaluatePullRequestTriage({
-            policy: prPolicy({ conflicts: false, ci: false, bots: false, humans: true, autoReply: false }),
+            policy: prPolicy({ conflicts: false, bots: false, humans: true, autoReply: false }),
             isThread: false,
             archived: false,
             chatBusy: false,
@@ -392,7 +392,7 @@ describe('evaluatePullRequestTriage', () => {
 
         // Enabling conflicts after an earlier poll cycle with conflicts disabled still wakes on the same commit.
         const commentWhileConflictsOff = evaluatePullRequestTriage({
-            policy: prPolicy({ conflicts: false, ci: false, bots: true, humans: false }),
+            policy: prPolicy({ conflicts: false, bots: true, humans: false }),
             isThread: false,
             archived: false,
             chatBusy: false,
@@ -403,7 +403,7 @@ describe('evaluatePullRequestTriage', () => {
         const fpAfterBotOnly =
             commentWhileConflictsOff.action === 'wake' ? commentWhileConflictsOff.fingerprint : undefined;
         const wakeWhenConflictsTurnedOn = evaluatePullRequestTriage({
-            policy: prPolicy({ conflicts: true, ci: false, bots: false, humans: false }),
+            policy: prPolicy({ conflicts: true, bots: false, humans: false }),
             isThread: false,
             archived: false,
             chatBusy: false,
@@ -493,7 +493,7 @@ describe('evaluatePullRequestTriage', () => {
             archived: false,
             chatBusy: false,
             link: sampleLink({ triageCycles: MAX_TRIAGE_CYCLES, triageFingerprint: 'prev' }),
-            details: cleanDetails({ failingChecks: ['build'] }),
+            details: cleanDetails({ mergeable: 'conflicting' }),
         });
         expect(decision.action).toBe('pause');
     });
@@ -535,9 +535,8 @@ describe('evaluatePullRequestTriage', () => {
                 { triageFingerprint: ready.action === 'wake' ? ready.fingerprint : '' },
                 { failingChecks: ['build'] }
             );
-            if (failed.action !== 'wake') throw new Error(`expected a wake, got ${failed.action}`);
-            expect(failed.prompt).toContain('build');
-            expect(failed.prompt).toContain('Clowdy tells you when the PR is ready to merge');
+            if (failed.action !== 'noop' || !failed.fingerprint)
+                throw new Error('expected what was told to be forgotten');
             expect(evaluate({ triageFingerprint: failed.fingerprint }).action).toBe('wake');
         });
 
@@ -599,7 +598,7 @@ describe('evaluatePullRequestTriage', () => {
 });
 
 describe('PrTriageService daemon integration', () => {
-    test('wakes root chat on CI failures & conflicts, caps at 5 cycles, resets on human message, and asks for the merge once', async () => {
+    test('wakes root chat on comments & conflicts, leaves failing checks to the CI card, caps at 5 cycles, resets on human message, and asks for the merge once', async () => {
         const wakes: string[] = [];
         const engine = new ScriptEngine(async function* (turn) {
             wakes.push(turn.options.prompt);
@@ -609,6 +608,7 @@ describe('PrTriageService daemon integration', () => {
         let currentDetails: PullRequestTriageDetails = cleanDetails({
             headCommit: 'c1',
             failingChecks: ['ci/test'],
+            comments: [{ id: 'c1', author: 'lint[bot]', isBot: true, body: 'Null deref', updatedAt: 1 }],
         });
 
         const triageProvider: PullRequestTriageProvider = {
@@ -667,10 +667,11 @@ describe('PrTriageService daemon integration', () => {
         };
 
         try {
-            // Cycle 1: CI check failure wakes the chat once.
+            // Cycle 1: a bot's comment wakes the chat once.
             await triage.pollOnce();
             await waitTurnDone(1);
-            expect(wakes[0]).toContain('ci/test');
+            expect(wakes[0]).toContain('Null deref');
+            expect(wakes[0]).not.toContain('ci/test');
             expect(listChatPullRequestLinks(h.store.db, root.id)[0]?.triageCycles).toBe(1);
 
             // Identical poll does not re-wake.
@@ -685,7 +686,8 @@ describe('PrTriageService daemon integration', () => {
             expect(listChatPullRequestLinks(h.store.db, root.id)[0]?.triageCycles).toBe(2);
 
             // Cycle 3 hits maxCycles = 2 and pauses without waking.
-            currentDetails = cleanDetails({ headCommit: 'c2', failingChecks: ['lint'], mergeable: 'mergeable' });
+            const comments = [{ id: 'c2', author: 'lint[bot]', isBot: true, body: 'Typo', updatedAt: 2 }];
+            currentDetails = cleanDetails({ headCommit: 'c2', comments });
             await triage.pollOnce();
             expect(wakes).toHaveLength(2);
             const paused = listChatPullRequestLinks(h.store.db, root.id)[0];
@@ -696,7 +698,7 @@ describe('PrTriageService daemon integration', () => {
             expect(wakes).toHaveLength(2);
 
             // New external commit resets cycles and wakes again.
-            currentDetails = cleanDetails({ headCommit: 'c3', failingChecks: ['lint'], mergeable: 'mergeable' });
+            currentDetails = cleanDetails({ headCommit: 'c3', mergeable: 'conflicting' });
             await triage.pollOnce();
             await waitTurnDone(3);
             expect(listChatPullRequestLinks(h.store.db, root.id)[0]?.triageCycles).toBe(1);
@@ -741,7 +743,7 @@ describe('PrTriageService daemon integration', () => {
                     triageProvider: {
                         readTriageDetails: async () => {
                             await readGate;
-                            return cleanDetails({ headCommit: 'c1', failingChecks: ['test'] });
+                            return cleanDetails({ headCommit: 'c1', mergeable: 'conflicting' });
                         },
                     },
                 },

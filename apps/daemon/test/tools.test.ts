@@ -228,6 +228,8 @@ describe('the tool vocabulary', () => {
             'chat_output_add',
             'chat_output_remove',
             'chat_output_list',
+            'chat_ci_follow',
+            'chat_ci_unfollow',
             'worktree_move',
         ]);
 
@@ -271,6 +273,8 @@ describe('the tool vocabulary', () => {
             'chat_output_add',
             'chat_output_remove',
             'chat_output_list',
+            'chat_ci_follow',
+            'chat_ci_unfollow',
             'worktree_move',
             'ask_user',
         ]);
@@ -366,6 +370,8 @@ describe('the tool vocabulary', () => {
             'chat_output_add',
             'chat_output_remove',
             'chat_output_list',
+            'chat_ci_follow',
+            'chat_ci_unfollow',
             'worktree_move',
         ];
 

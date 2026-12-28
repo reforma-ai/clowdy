@@ -103,6 +103,7 @@ import { placeStatus } from '../git/status';
 import { checkRevision, checkViewedPath, viewedScopeKey } from '../git/viewed';
 import { compactDatabase, databaseInfo } from '../maintenance/database';
 import { detectLinuxDistro } from '../osRelease';
+import { chatCiRuns } from '../runs/ciRuns';
 import { briefbackStatus, checkBriefbackUpdate, installBriefback } from '../skills/briefback';
 import { backendWorkerRoutes } from './backendWorker';
 import { BodyTooLarge, declaredLength, JSON_BODY_LIMIT, readJson, readText } from './body';
@@ -1302,6 +1303,30 @@ export function createRoutes(context: RouteContext): Route[] {
                 const chat = requireChat(store, chatId, actor);
                 if (chat.projectId !== id) throw notFound('Chat', chatId);
                 return json({ removed: removeChatOutput(store, chatId, url.searchParams.get('id') ?? '') });
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/chats\/([^/]+)\/ci$/,
+            handle: (request, _url, [id, chatId]) => {
+                const actor = actorOf(request);
+                assertProjectAccess(actor, id);
+                const chat = requireChat(store, chatId, actor);
+                if (chat.projectId !== id) throw notFound('Chat', chatId);
+                return json({ runs: chatCiRuns(store, chatId) });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/projects\/([^/]+)\/chats\/([^/]+)\/ci\/rerun$/,
+            handle: async (request, _url, [id, chatId]) => {
+                const actor = actorOf(request);
+                assertProjectAccess(actor, id);
+                const chat = requireChat(store, chatId, actor);
+                if (chat.projectId !== id) throw notFound('Chat', chatId);
+                const run = await readJson(request, z.strictObject({ id: z.string().min(1).max(100) }));
+                await services.ciRuns.rerun(chatId, run.id);
+                return json({ ok: true });
             },
         },
         {

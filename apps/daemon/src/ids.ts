@@ -22,7 +22,8 @@ export type IdPrefix =
     | 'wks'
     | 'wfr'
     | 'cpr'
-    | 'cho';
+    | 'cho'
+    | 'cci';
 
 let lastTime = 0;
 let lastRandom = 0n;

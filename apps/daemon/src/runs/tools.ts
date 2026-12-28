@@ -10,7 +10,7 @@ import { tryLinkChatPullRequest } from '../domain/chatPullRequests';
 import { folderIdForPath } from '../domain/places';
 import { backendTaskTools } from './backend-task-tools';
 import { browserTools, computerCleanupTool } from './browser-tools';
-import { chatContactTools, chatOutputTools, chatPullRequestTools, chatReadTool } from './chat-tools';
+import { chatCiTools, chatContactTools, chatOutputTools, chatPullRequestTools, chatReadTool } from './chat-tools';
 import { coordinationTools } from './coordination-tools';
 import { gitTools } from './git-tools';
 import { mcpRegisterTool } from './mcp-tools';
@@ -203,6 +203,7 @@ function allTools(
                   ...chatContactTools(deps, run),
                   ...chatPullRequestTools(deps, run),
                   ...chatOutputTools(deps, run),
+                  ...chatCiTools(deps, run),
                   ...worktreeTools(deps, run),
                   ...workerTools(deps, run),
               ]

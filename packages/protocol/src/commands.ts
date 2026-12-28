@@ -81,6 +81,7 @@ export const autopilotPolicySchema = z
                     .object({
                         enabled: z.boolean(),
                         conflicts: z.boolean().optional(),
+                        // Older clients still send it. The checks of a linked PR are followed on their own (`ChatCiRun`).
                         ci: z.boolean().optional(),
                         bots: z.boolean().optional(),
                         humans: z.boolean().optional(),
@@ -236,6 +237,8 @@ export const DELEGATION_TOOL_CATEGORIES = [
             'chat_output_add',
             'chat_output_remove',
             'chat_output_list',
+            'chat_ci_follow',
+            'chat_ci_unfollow',
         ],
     },
     {

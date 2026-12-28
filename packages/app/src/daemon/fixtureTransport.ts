@@ -54,6 +54,7 @@ import {
     type FixtureData,
     fixtureChatOutputs,
     fixtureChatWorkspace,
+    fixtureCiRuns,
     fixtureFolderGit,
     fixtureGitChanges,
     fixtureGitFile,
@@ -107,6 +108,7 @@ import type {
     BrowserSettings,
     BrowserSiteAccess,
     Chat,
+    ChatCiRun,
     ChatId,
     ChatOutput,
     ChatPullRequestItem,
@@ -457,6 +459,7 @@ export class FixtureTransport implements Transport {
     readonly #archivedPullRequests = new Map<string, boolean>();
     readonly #chatPullRequests = new Map<ChatId, ChatPullRequestLink[]>();
     #chatOutputs: ChatOutput[] = fixtureChatOutputs();
+    #ciRuns: ChatCiRun[] = fixtureCiRuns(Date.now());
     readonly #chatCompletions: boolean;
     readonly #readSyncEnabled: boolean;
     readonly #readStates = new Map<ProjectId, ChatReadState>();
@@ -2112,6 +2115,27 @@ export class FixtureTransport implements Transport {
         this.#chatOutputs = next;
         if (removed) this.#emit(projectId, { type: 'chat.outputs.changed', chatId: rootId });
         return { removed };
+    }
+
+    async getChatCi(projectId: ProjectId, chatId: ChatId): Promise<{ runs: ChatCiRun[] }> {
+        const rootId = this.#rootChatId(projectId, chatId);
+        const runs = this.#ciRuns.filter(
+            run => run.chatId === rootId && (chatId === rootId || run.sourceChatId === chatId)
+        );
+        return { runs: structuredClone(runs) };
+    }
+
+    async rerunChatCi(projectId: ProjectId, chatId: ChatId, id: string): Promise<void> {
+        const rootId = this.#rootChatId(projectId, chatId);
+        this.#ciRuns = this.#ciRuns.map(run => {
+            if (run.id !== id || run.chatId !== rootId) return run;
+            const { finishedAt: _, canRerun: __, ...rest } = run;
+            const jobs = run.jobs.map(job =>
+                job.state === 'failed' ? { id: job.id, name: job.name, state: 'waiting' as const, steps: [] } : job
+            );
+            return { ...rest, state: 'running' as const, startedAt: Date.now(), jobs };
+        });
+        this.#emit(projectId, { type: 'chat.ci.changed', chatId: rootId });
     }
 
     /** The folder a git read names and what the fixture's git says of it, and the worktree when the read names one (judged as the daemon judges a place). */

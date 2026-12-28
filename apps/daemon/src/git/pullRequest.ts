@@ -50,6 +50,7 @@ import type {
 import type { Place } from '../domain/places';
 import type { GitHubTokens } from '../github/access';
 import type { Store } from '../store';
+import type { CiForges, GitHubActionsApi } from './ciRuns';
 import type { PullRequests as NativePullRequests } from './nativePullRequest';
 
 /** How long one answer about a branch is kept: windows that ask within it share it, and a check that finishes shows within it. */
@@ -234,7 +235,7 @@ async function movedPast(cwd: string, headCommit: string): Promise<boolean> {
  * a branch (a few seconds, by repository, branch and the commit the place is at) and, for a branch that is not read, whether the repository is granted. The address of `origin`
  * is read to get the owner and the name, and goes no further.
  */
-export class PullRequests {
+export class PullRequests implements CiForges {
     readonly #api: GitHubApi;
     readonly #github: GitHubTokens;
     readonly #access: TtlCache<GitHubAccess>;
@@ -727,14 +728,51 @@ export class PullRequests {
         });
     }
 
+    /** Whether the repository is read through the person's own `gh` or `glab` and not with the GitHub App. */
+    async #isNative(place: Place | undefined, repo: GitHubRepo | undefined, gitlab: boolean): Promise<boolean> {
+        const forced = gitlab || (repo !== undefined && hostAccess(repo) !== undefined);
+
+        return this.options.native !== undefined && (forced || !place || !(await this.options.useApp!(place)));
+    }
+
+    /** GitHub's API of a repository with the credential it is read with, for its CI (`CiForges`). */
+    async withActionsApi<T>(
+        place: Place | undefined,
+        repo: GitHubRepo,
+        run: (api: GitHubActionsApi) => Promise<T>
+    ): Promise<T> {
+        if (await this.#isNative(place, repo, false)) return this.options.native!.withActionsApi(place, repo, run);
+        if (hostAccess(repo)) throw unavailable(`Clowdy can't read CI on ${repo.host}`);
+
+        return this.#api.repository(repo.owner, repo.name, call =>
+            run({ call, text: path => this.#api.file(repo.owner, repo.name, path) })
+        );
+    }
+
+    async pullRequestRepo(
+        place: Place | undefined,
+        link: PullRequestAddress
+    ): Promise<{ repo: GitHubRepo; gitlab: boolean } | undefined> {
+        const repo = await resolveTriageRepo(place, link);
+
+        if (await this.#isNative(place, repo, link.provider === 'gitlab')) {
+            return this.options.native!.pullRequestRepo(place, link);
+        }
+
+        return repo && !hostAccess(repo) ? { repo, gitlab: false } : undefined;
+    }
+
+    async mergeRequestNode(repo: GitHubRepo, number: number): Promise<unknown> {
+        return this.options.native?.mergeRequestNode(repo, number);
+    }
+
     async readTriageDetails(
         place: Place | undefined,
         link: ChatPullRequestLink
     ): Promise<PullRequestTriageDetails | undefined> {
         const repo = await resolveTriageRepo(place, link);
-        const forceNative = link.provider === 'gitlab' || (repo !== undefined && hostAccess(repo) !== undefined);
-        if (this.options.native && (forceNative || !place || !(await this.options.useApp!(place)))) {
-            return this.options.native.readTriageDetails(place, link);
+        if (await this.#isNative(place, repo, link.provider === 'gitlab')) {
+            return this.options.native!.readTriageDetails(place, link);
         }
 
         if (!repo || hostAccess(repo)) return undefined;

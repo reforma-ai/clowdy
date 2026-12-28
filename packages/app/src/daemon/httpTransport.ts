@@ -42,6 +42,7 @@ import type {
     Attachment,
     BrowserSettings,
     BrowserSiteAccess,
+    ChatCiRun,
     ChatId,
     ChatOutput,
     ChatPullRequestItem,
@@ -1402,6 +1403,14 @@ export class HttpTransport implements Transport {
             'DELETE',
             `${ROUTES.projectChatOutputs(projectId, chatId)}?id=${encodeURIComponent(outputId)}`
         );
+    }
+
+    getChatCi(projectId: ProjectId, chatId: ChatId): Promise<{ runs: ChatCiRun[] }> {
+        return this.#get(ROUTES.projectChatCi(projectId, chatId));
+    }
+
+    async rerunChatCi(projectId: ProjectId, chatId: ChatId, id: string): Promise<void> {
+        await this.#rpc('POST', ROUTES.projectChatCiRerun(projectId, chatId), { body: { id } });
     }
 
     getChatWorkspaceRemoval(chatId: ChatId): Promise<ChatWorkspaceRemoval> {
