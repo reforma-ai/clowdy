@@ -1836,9 +1836,12 @@ describe('merging branches from the sync menu', () => {
         await press(button('Merge'));
         await settle();
         expect(dialog()).toBeNull();
-        expect(error.mock.calls.at(-1)?.[0].message).toContain('Network is offline');
+        // The toast names the failure alone; the reason is behind Details.
+        expect(error.mock.calls.at(-1)?.[0].title).toBe('Sync failed');
+        expect(error.mock.calls.at(-1)?.[0].message).toBeUndefined();
         act(() => error.mock.calls.at(-1)?.[0].action?.onPress());
         await settle();
+        expect(dialog()?.textContent).toContain('Network is offline');
         await press(button('Sync main'));
         await settle();
         expect(sync).toHaveBeenCalledTimes(2);
@@ -2010,7 +2013,8 @@ describe('merging branches from the sync menu', () => {
         await press(button('Merge'));
         await settle();
         expect(dialog()).toBeNull();
-        expect(failure.mock.calls.at(-1)?.[0].message).toContain('The branches moved');
+        expect(failure.mock.calls.at(-1)?.[0].title).toBe('Merge failed');
+        expect(failure.mock.calls.at(-1)?.[0].message).toBeUndefined();
         await open('Merge into branch…');
         const count = merge.mock.calls.length;
         await choose('main');

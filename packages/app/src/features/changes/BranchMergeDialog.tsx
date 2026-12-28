@@ -709,7 +709,6 @@ const BranchMergeDialog = observer(function BranchMergeDialog({
                                 notice = () =>
                                     toast.error({
                                         title: m.desktop_workspace_sync_failed(),
-                                        message: failure.message,
                                         timeout: 0,
                                         action: {
                                             get label() {
@@ -788,6 +787,7 @@ const BranchMergeDialog = observer(function BranchMergeDialog({
             } catch (error) {
                 const cause = failureOf(error);
                 const saved = outcome;
+                // Git's own words are for Details: their first line alone says little.
                 notice = () =>
                     toast.error({
                         title: saved
@@ -795,7 +795,6 @@ const BranchMergeDialog = observer(function BranchMergeDialog({
                             : strategy === 'rebase'
                               ? m.desktop_workspace_rebase_failed()
                               : m.desktop_workspace_merge_failed(),
-                        message: cause.message,
                         timeout: 0,
                         action: {
                             get label() {
