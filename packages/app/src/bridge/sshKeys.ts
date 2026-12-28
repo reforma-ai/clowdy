@@ -26,11 +26,10 @@ export interface SshRule {
 export interface SshSharingState {
     /** False where the system has no agent the app can use (only macOS for now). */
     supported: boolean;
-    devices: {
-        id: string;
-        enabled: boolean /** It is connected, and it and the backend can carry requests. */;
-        ready?: boolean;
-    }[];
+    /** Whether the user's own devices may ask. */
+    enabled: boolean;
+    /** Devices that are connected and, with their backend, can carry requests. */
+    readyDevices: string[];
     keys: SshSharedKey[];
     rules: SshRule[];
     touchId: boolean;
@@ -39,7 +38,7 @@ export interface SshSharingState {
 }
 
 export type SshSharingUpdate =
-    | { type: 'device'; id: string; name: string; enabled: boolean }
+    | { type: 'enabled'; enabled: boolean }
     | { type: 'key'; fingerprint: string; shared: boolean }
     | { type: 'touchId'; enabled: boolean }
     | { type: 'forget'; rule: string };

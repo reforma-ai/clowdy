@@ -679,6 +679,15 @@ export class BackendService implements BackendsBridge {
     }
 
     async selectWorkspace(connectionId: string, machineId: string, signal?: AbortSignal): Promise<WorkspaceSelection> {
+        return (await this.#selectMachine(connectionId, machineId, signal)).selection;
+    }
+
+    /** A machine of this account's own, with the name its backend has for it. */
+    async #selectMachine(
+        connectionId: string,
+        machineId: string,
+        signal?: AbortSignal
+    ): Promise<{ selection: WorkspaceSelection; name?: string }> {
         if (!/^[A-Za-z0-9_-]{1,200}$/.test(connectionId) || !/^[A-Za-z0-9_-]{1,200}$/.test(machineId))
             throw new BackendInputError('Invalid machine selection');
         return this.#concurrent(async () => {
@@ -707,6 +716,7 @@ export class BackendService implements BackendsBridge {
                       id?: unknown;
                       backendId?: unknown;
                       ownerUserId?: unknown;
+                      name?: unknown;
                       workspace?: { access?: unknown };
                   })
                 : undefined;
@@ -719,7 +729,7 @@ export class BackendService implements BackendsBridge {
                 userId: identity.principal.userId,
             };
             this.#assertWorkspace(selected, this.#workspaceEpochs.get(connectionId));
-            return selected;
+            return { selection: selected, ...(typeof machine.name === 'string' && { name: machine.name }) };
         });
     }
 
@@ -784,7 +794,7 @@ export class BackendService implements BackendsBridge {
         handlers: CloudBrowserControlHandlers,
         signal: AbortSignal
     ): Promise<RemoteBrowserControlHandle> {
-        const { channel, ...rest } = await this.#openChannel(
+        const { channel, deviceKey, connected } = await this.#openChannel(
             {
                 daemonId,
                 operation: REMOTE_BROWSER_CONTROL_OPERATION,
@@ -793,7 +803,7 @@ export class BackendService implements BackendsBridge {
             },
             signal
         );
-        return { client: channel, ...rest };
+        return { client: channel, deviceKey, connected };
     }
 
     /** Connected devices whose programs can use SSH keys of a desktop. */
@@ -802,8 +812,12 @@ export class BackendService implements BackendsBridge {
     }
 
     /** Opens the channel on which one device asks for signatures. It ends with `signal`, the connection to the device, or the account. */
-    async openSshRelay(daemonId: string, handlers: CloudSshRelayHandlers, signal: AbortSignal): Promise<CloudSshRelay> {
-        const { channel } = await this.#openChannel(
+    async openSshRelay(
+        daemonId: string,
+        handlers: CloudSshRelayHandlers,
+        signal: AbortSignal
+    ): Promise<{ relay: CloudSshRelay; name?: string }> {
+        const { channel, name } = await this.#openChannel(
             {
                 daemonId,
                 operation: SSH_RELAY_OPERATION,
@@ -812,7 +826,7 @@ export class BackendService implements BackendsBridge {
             },
             signal
         );
-        return channel;
+        return { relay: channel, name };
     }
 
     #channelTargets(operation: BackendWorkspaceOperation): readonly DeviceChannelTarget[] {
@@ -853,7 +867,7 @@ export class BackendService implements BackendsBridge {
             ) => Promise<T>;
         },
         signal: AbortSignal
-    ): Promise<{ channel: T; deviceKey: string; connected: AbortSignal }> {
+    ): Promise<{ channel: T; deviceKey: string; connected: AbortSignal; name?: string }> {
         signal.throwIfAborted();
         if (!enabled || this.#closed) {
             throw new BrowserRouteError('unsupported', 'The device channel is not enabled');
@@ -879,9 +893,9 @@ export class BackendService implements BackendsBridge {
         const ended = Promise.withResolvers<never>();
         lifetime.addEventListener('abort', () => ended.reject(lifetime.reason), { once: true });
         try {
-            const selected = await Promise.race([
+            const { selection: selected, name } = await Promise.race([
                 ended.promise,
-                this.selectWorkspace(connectionId, machineId, lifetime),
+                this.#selectMachine(connectionId, machineId, lifetime),
             ]);
             if (selected.backendId !== backendId || selected.userId !== userId) {
                 throw new BrowserRouteError('unsupported', 'The workspace selection changed');
@@ -911,7 +925,7 @@ export class BackendService implements BackendsBridge {
                 channel.close('aborted');
                 lifetime.throwIfAborted();
             }
-            return { channel, deviceKey, connected };
+            return { channel, deviceKey, connected, name };
         } catch (error) {
             signal.throwIfAborted();
             if (lifetime.aborted) {

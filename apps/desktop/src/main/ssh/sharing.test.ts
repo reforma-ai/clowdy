@@ -46,13 +46,14 @@ function fixture(overrides: Partial<SshKeySharingDeps> = {}) {
     const replies = new Map<string, (data: string) => void>();
     const openSshRelay = vi.fn(async (_id: string, opened: CloudSshRelayHandlers) => {
         handlers = opened;
-        return {
+        const relay = {
             send: (message: SshRelayDesktopMessage) => {
                 sent.push(message);
                 if (message.type === 'reply') replies.get(`${message.connection}:${message.seq}`)?.(message.data);
             },
             close: () => undefined,
         };
+        return { relay, name: 'build-box' };
     });
     const sign = vi.fn<SshKeySharingDeps['keys']['sign']>(async () => SIGNED);
     const shown: SshApprovalRequest[] = [];
@@ -132,7 +133,7 @@ function fixture(overrides: Partial<SshKeySharingDeps> = {}) {
         };
     };
     const enable = async (enabled = true) => {
-        await sharing.update({ type: 'device', id: DEVICE, name: 'build-box', enabled });
+        await sharing.update({ type: 'enabled', enabled });
         await Promise.resolve();
     };
     const question = async (count = 1) => {
@@ -157,11 +158,11 @@ function fixture(overrides: Partial<SshKeySharingDeps> = {}) {
 
 const refused = (reply: Uint8Array) => expect([...reply]).toEqual([SSH_AGENT.failure]);
 
-it('shares nothing until a device is switched on, and lets go when it is switched off', async () => {
+it('shares nothing until it is switched on, and lets go when it is switched off', async () => {
     const f = fixture();
     sharing.sync();
     expect(f.openSshRelay).not.toHaveBeenCalled();
-    expect((await sharing.state()).devices).toEqual([{ id: DEVICE, enabled: false, ready: true }]);
+    expect(await sharing.state()).toMatchObject({ enabled: false, readyDevices: [DEVICE] });
     await f.enable();
     expect(f.openSshRelay).toHaveBeenCalledOnce();
     void f.client().login();
@@ -427,8 +428,10 @@ it('forgets what was allowed when another machine or account comes under the sam
     await answer;
     f.targets[0] = { ...f.targets[0]!, deviceKey: 'another', connected: new AbortController().signal };
     sharing.sync();
-    expect(await sharing.state()).toMatchObject({ devices: [{ enabled: false }], rules: [] });
-    expect(f.openSshRelay).toHaveBeenCalledOnce();
+    expect((await sharing.state()).rules).toEqual([]);
+    await vi.waitFor(() => expect(f.openSshRelay).toHaveBeenCalledTimes(2));
+    void f.client().login();
+    await f.question(2);
 });
 
 it('opens a lost channel again, but not one the device refused', async () => {
@@ -452,8 +455,8 @@ it('tells the devices when the user comes to this Mac', async () => {
 });
 
 it('shares nothing when its file cannot be read', async () => {
-    writeFileSync(path.join(folder, 'sharing.json'), '{"devices":{"x":true}}');
+    writeFileSync(path.join(folder, 'sharing.json'), '{"enabled":true,"devices":{"x":true}}');
     fixture();
-    expect(await sharing.state()).toMatchObject({ rules: [], touchId: false });
+    expect(await sharing.state()).toMatchObject({ enabled: false, rules: [], touchId: false });
     expect(readFileSync(path.join(folder, 'sharing.json'), 'utf8')).toContain('"x"');
 });

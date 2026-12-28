@@ -72,7 +72,7 @@ export interface SshKeySharingDeps {
 }
 
 /**
- * Lends this Mac's SSH keys to the devices the user switched on. A device sends what its programs ask an SSH agent; the answer is a signature or a refusal and never a key. What
+ * Lends this Mac's SSH keys to the user's own devices, once that is switched on. A device sends what its programs ask an SSH agent; the answer is a signature or a refusal and never a key. What
  * the device says about a request is shown as its word. Which server a login is for is read from the request itself.
  */
 export class SshKeySharing {
@@ -96,15 +96,11 @@ export class SshKeySharing {
     async state(): Promise<SshSharingState> {
         const { store, backends, touchId } = this.#deps;
         const keys = await this.#listKeys(true);
-        const { devices, hiddenKeys, rules, touchId: askTouchId } = store.value;
-        const ready = new Set(backends.sshRelayTargets().map(target => target.daemonId));
+        const { enabled, devices, hiddenKeys, rules, touchId: askTouchId } = store.value;
         return {
             supported: true,
-            devices: [...new Set([...Object.keys(devices), ...ready])].map(id => ({
-                id,
-                enabled: devices[id]?.enabled === true,
-                ready: ready.has(id),
-            })),
+            enabled,
+            readyDevices: backends.sshRelayTargets().map(target => target.daemonId),
             keys: keys.map(({ fingerprint, name, type, source }) => ({
                 fingerprint,
                 name,
@@ -127,15 +123,9 @@ export class SshKeySharing {
 
     async update(update: SshSharingUpdate): Promise<SshSharingState> {
         const { store } = this.#deps;
-        const { devices, hiddenKeys, rules } = store.value;
-        if (update.type === 'device') {
-            const known = devices[update.id];
-            store.save({
-                devices: {
-                    ...devices,
-                    [update.id]: { ...known, name: plain(update.name, 200) || update.id, enabled: update.enabled },
-                },
-            });
+        const { hiddenKeys, rules } = store.value;
+        if (update.type === 'enabled') {
+            store.save({ enabled: update.enabled });
             this.sync();
         } else if (update.type === 'key') {
             const others = hiddenKeys.filter(key => key !== update.fingerprint);
@@ -183,23 +173,16 @@ export class SshKeySharing {
         }
     }
 
-    /** Opens and closes channels to match the devices that are connected and switched on. */
+    /** Opens and closes channels to match the devices that are connected, and none while it is switched off. */
     sync(): void {
         if (this.#stopped) return;
         const { store, backends } = this.#deps;
         const wanted = new Map<string, DeviceChannelTarget>();
-        for (const target of backends.sshRelayTargets()) {
+        for (const target of store.value.enabled ? backends.sshRelayTargets() : []) {
+            if (target.connected.aborted) continue;
             const device = store.value.devices[target.daemonId];
-            if (!device?.enabled || target.connected.aborted) continue;
-            if (device.deviceKey && device.deviceKey !== target.deviceKey) {
-                // Another account or machine under the same name: what was allowed was not for it.
-                this.#forgetDevice(target.daemonId);
-                continue;
-            }
-            if (!device.deviceKey)
-                store.save({
-                    devices: { ...store.value.devices, [target.daemonId]: { ...device, deviceKey: target.deviceKey } },
-                });
+            // Another account or machine under the same name: what was allowed was not for it.
+            if (device && device.deviceKey !== target.deviceKey) this.#forgetDevice(target.daemonId);
             wanted.set(target.daemonId, target);
         }
         for (const [id, channel] of [...this.#channels])
@@ -240,7 +223,7 @@ export class SshKeySharing {
         this.#channels.set(id, channel);
         const openedAt = Date.now();
         try {
-            const relay = await this.#deps.backends.openSshRelay(
+            const { relay, name = '' } = await this.#deps.backends.openSshRelay(
                 id,
                 {
                     onMessage: message => this.#receive(channel, message),
@@ -253,6 +236,11 @@ export class SshKeySharing {
             );
             if (channel.abort.signal.aborted) return relay.close();
             channel.relay = relay;
+            const { store } = this.#deps;
+            const device = { name: plain(name, 200) || id, deviceKey: target.deviceKey };
+            const known = store.value.devices[id];
+            if (known?.name !== device.name || known.deviceKey !== device.deviceKey)
+                store.save({ devices: { ...store.value.devices, [id]: device } });
             if (this.#deps.focused()) relay.send({ type: 'active' });
         } catch (error) {
             if (error instanceof BrowserRouteError && error.reason === 'unsupported')
@@ -388,8 +376,7 @@ export class SshKeySharing {
         }
         if (store.value.touchId && !(await this.#confirm(request, deviceId))) return undefined;
         // The user may switch it off while a question is open, ours or the key's own.
-        const isAllowed = () =>
-            !signal.aborted && this.#isShared(fingerprint) && store.value.devices[deviceId]?.enabled === true;
+        const isAllowed = () => !signal.aborted && this.#isShared(fingerprint) && store.value.enabled;
         if (!isAllowed()) return undefined;
         const signed = await keys.sign(
             key,

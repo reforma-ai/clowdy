@@ -18,23 +18,24 @@ const subjectSchema = z.strictObject({
 export type SshSubject = z.infer<typeof subjectSchema>;
 
 const settingsSchema = z.strictObject({
+    /** Whether the user's own devices may ask at all. */
+    enabled: z.boolean(),
     touchId: z.boolean(),
     /** Fingerprints of the keys that no device sees. */
     hiddenKeys: z.array(text),
-    devices: z.record(
-        text,
-        z.strictObject({
-            name: text,
-            enabled: z.boolean(),
-            /** The account and machine it was switched on for. Known from its first connection. */
-            deviceKey: text.optional(),
-        })
-    ),
+    /** The devices that connected, each with the account and machine its answers are for. */
+    devices: z.record(text, z.strictObject({ name: text, deviceKey: text })),
     rules: z.array(z.strictObject({ id: text, allow: z.boolean(), host: text.optional(), subject: subjectSchema })),
 });
 export type SshSharingSettings = z.infer<typeof settingsSchema>;
 
-const NOTHING_SHARED: SshSharingSettings = { touchId: false, hiddenKeys: [], devices: {}, rules: [] };
+const NOTHING_SHARED: SshSharingSettings = {
+    enabled: false,
+    touchId: false,
+    hiddenKeys: [],
+    devices: {},
+    rules: [],
+};
 
 /** Who may ask for this Mac's SSH keys. Written by the main process alone. A file that cannot be read shares nothing. */
 export class SshSharingStore {

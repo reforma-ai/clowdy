@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Two Docker devices that can log in to each other only with the SSH keys of this Mac, to try "This Mac's SSH keys" by hand.
+# Two Docker devices that can log in to each other only with the SSH keys of this Mac, to try "SSH keys from this Mac" by hand.
 #
 #   ssh-keys.sh up [first] [second]     add the test login to both devices (default clowdy-linux-1 clowdy-linux-2)
 #   ssh-keys.sh log [first] [second]    who logged in, and who was turned away

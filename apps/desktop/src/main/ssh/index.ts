@@ -22,7 +22,7 @@ import type { BackendService } from '../backends/service';
 
 const text = z.string().min(1).max(500);
 const updateSchema = z.discriminatedUnion('type', [
-    z.strictObject({ type: z.literal('device'), id: text, name: text, enabled: z.boolean() }),
+    z.strictObject({ type: z.literal('enabled'), enabled: z.boolean() }),
     z.strictObject({ type: z.literal('key'), fingerprint: text, shared: z.boolean() }),
     z.strictObject({ type: z.literal('touchId'), enabled: z.boolean() }),
     z.strictObject({ type: z.literal('forget'), rule: text }),
@@ -71,7 +71,7 @@ export interface SshKeyLendingDeps {
     showApp: () => void;
 }
 
-/** Lends the SSH keys of this Mac to devices the user switched on, and gives the windows their settings and questions. */
+/** Lends the SSH keys of this Mac to the user's own devices once that is switched on, and gives the windows their settings and questions. */
 export function startSshKeyLending({
     ipcMain,
     backends,

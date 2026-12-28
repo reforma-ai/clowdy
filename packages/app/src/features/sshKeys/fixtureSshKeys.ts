@@ -1,7 +1,7 @@
 import type { SshApprovalRequest, SshKeysBridge, SshSharingState } from '../../bridge/sshKeys';
 
 /**
- * A development page with `&sshKeys` lends keys in memory: `&sshKeys=on` has a device switched on, with kept answers. `&sshAsk=` opens the dialog:
+ * A development page with `&sshKeys` lends keys in memory: `&sshKeys=on` has them switched on, with kept answers. `&sshAsk=` opens the dialog:
  * `login`, `unknown`, `unverified`, `git` or `many`.
  */
 export function fixtureSshKeys(search: string): SshKeysBridge | undefined {
@@ -11,7 +11,8 @@ export function fixtureSshKeys(search: string): SshKeysBridge | undefined {
     const device = 'enrolled:team:machine_linux';
     let state: SshSharingState = {
         supported: true,
-        devices: [{ id: device, enabled, ready: true }],
+        enabled,
+        readyDevices: [device],
         keys: [
             { fingerprint: 'SHA256:a', name: 'Production', type: 'ECDSA', source: 'secretive', shared: true },
             { fingerprint: 'SHA256:b', name: 'GitHub', type: 'ED25519', source: 'onepassword', shared: true },
@@ -86,14 +87,7 @@ export function fixtureSshKeys(search: string): SshKeysBridge | undefined {
             if (update.type === 'touchId') state = { ...state, touchId: update.enabled };
             if (update.type === 'forget')
                 state = { ...state, rules: state.rules.filter(({ id }) => id !== update.rule) };
-            if (update.type === 'device')
-                state = {
-                    ...state,
-                    devices: [
-                        ...state.devices.filter(({ id }) => id !== update.id),
-                        { id: update.id, enabled: update.enabled, ready: true },
-                    ],
-                };
+            if (update.type === 'enabled') state = { ...state, enabled: update.enabled };
             if (update.type === 'key')
                 state = {
                     ...state,
