@@ -50,6 +50,11 @@ body:has([data-mobile-shell]) [data-toast-region] {
     pointer-events: none;
 }
 
+/* The buttons for selected text have the same place (`SelectionReply`): a toast comes under them. */
+body:has([data-mobile-shell]):has([data-selection-toolbar='pinned'][data-edge='top']) [data-toast-region] {
+    top: calc(env(safe-area-inset-top) + var(--spacing-48) + var(--spacing-56));
+}
+
 body:has([data-mobile-shell]) [data-toast] {
     border-radius: var(--spacing-20);
     corner-shape: round;

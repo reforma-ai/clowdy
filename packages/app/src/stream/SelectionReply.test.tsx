@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { hotkeys, installDispatcher } from '../hotkeys';
 import { SelectionReply } from './SelectionReply';
-import { placeToolbar, readSelection } from './selectedMessage';
+import { pinnedEdge, placeToolbar, readSelection } from './selectedMessage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -21,7 +21,13 @@ const onReply = vi.fn();
  * A list of two messages, a third one outside the list's scope, and a field that is no message; `SelectionReply` watches the list. The row of actions
  * under a message is left out: it is `user-select: none`, which a browser leaves out of `Selection.toString()` and happy-dom does not.
  */
-function Page({ onSideChat }: { onSideChat?: (itemId: string, text: string) => void }) {
+function Page({
+    onSideChat,
+    bottomInset,
+}: {
+    onSideChat?: (itemId: string, text: string) => void;
+    bottomInset?: number;
+}) {
     const list = useRef<HTMLDivElement>(null);
 
     return (
@@ -42,7 +48,7 @@ function Page({ onSideChat }: { onSideChat?: (itemId: string, text: string) => v
             <div contentEditable data-testid="field">
                 Words in the message box
             </div>
-            <SelectionReply scope={list} onReply={onReply} onSideChat={onSideChat} />
+            <SelectionReply scope={list} bottomInset={bottomInset} onReply={onReply} onSideChat={onSideChat} />
         </>
     );
 }
@@ -351,31 +357,6 @@ describe('SelectionReply', () => {
             expect(toolbar()).not.toBeNull();
         });
 
-        it('goes when anything scrolls, the list or the message box', async () => {
-            await shown();
-            await act(async () => {
-                part('list').dispatchEvent(new Event('scroll'));
-            });
-
-            expect(toolbar()).toBeNull();
-
-            await shown();
-            await act(async () => {
-                part('field').dispatchEvent(new Event('scroll'));
-            });
-
-            expect(toolbar()).toBeNull();
-        });
-
-        it('goes when the window is resized', async () => {
-            await shown();
-            await act(async () => {
-                window.dispatchEvent(new Event('resize'));
-            });
-
-            expect(toolbar()).toBeNull();
-        });
-
         it('goes when the selection collapses or leaves the message', async () => {
             await shown();
             select(textOf('first'), 6, textOf('first'), 6);
@@ -390,15 +371,99 @@ describe('SelectionReply', () => {
             expect(toolbar()).toBeNull();
         });
 
-        it('does not come back for a scroll that hid it, when a read was already waiting', async () => {
+        it('does not come back for a scroll after Escape', async () => {
             await shown();
-            select(textOf('first'), 0, textOf('first'), 5);
             await act(async () => {
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
                 part('list').dispatchEvent(new Event('scroll'));
             });
             await paint();
 
             expect(toolbar()).toBeNull();
+        });
+    });
+
+    describe('while the list scrolls', () => {
+        /** Draws the selection on another line, as a scroll or a new size of the window leaves it. */
+        const move = async (top: number, event: () => void) => {
+            const rect = { left: 300, right: 500, top, bottom: top + 20, width: 200, height: 20 };
+
+            vi.spyOn(Range.prototype, 'getClientRects').mockImplementation(() => [rect] as unknown as DOMRectList);
+            vi.spyOn(Range.prototype, 'getBoundingClientRect').mockImplementation(() => rect as DOMRect);
+            await act(async () => event());
+        };
+        const scroll = () => part('list').dispatchEvent(new Event('scroll'));
+
+        beforeEach(async () => {
+            select(textOf('first'), 6, textOf('first'), 13);
+            await paint();
+        });
+
+        it('goes with the words at once, and when the window gets another size', async () => {
+            await move(300, scroll);
+            expect(toolbar()?.style.top).toBe('294px');
+
+            await move(200, () => window.dispatchEvent(new Event('resize')));
+            expect(toolbar()?.style.top).toBe('194px');
+        });
+
+        it('stops at the edge the words went over, and stays on its side of them', async () => {
+            await move(-300, scroll);
+            expect(toolbar()?.style.top).toBe('8px');
+
+            await move(2000, scroll);
+            expect(toolbar()?.style.top).toBe('760px');
+
+            await move(300, scroll);
+            expect(toolbar()?.style.top).toBe('294px');
+        });
+
+        it('stops over the message box, which covers the bottom of the list', async () => {
+            await act(async () => root.render(<Page bottomInset={100} />));
+            await move(2000, scroll);
+
+            expect(toolbar()?.style.top).toBe('660px');
+        });
+    });
+
+    describe('for a selection made with a finger', () => {
+        const touch = () =>
+            act(async () => {
+                part('first').dispatchEvent(
+                    new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'touch' })
+                );
+            });
+
+        beforeEach(async () => {
+            await touch();
+            select(textOf('first'), 6, textOf('first'), 13);
+            await paint();
+        });
+
+        it("has a fixed place in the page, away from the system's menu at the words", async () => {
+            expect(toolbar()?.dataset.selectionToolbar).toBe('pinned');
+            expect(toolbar()?.style.top).toBe('');
+            expect(container.contains(toolbar())).toBe(true);
+        });
+
+        it('stays under a finger that scrolls or moves an end of the selection', async () => {
+            await touch();
+            expect(toolbar()).not.toBeNull();
+
+            select(textOf('first'), 0, textOf('first'), 13);
+            await paint();
+            await act(async () => replyButton()!.click());
+
+            expect(onReply).toHaveBeenCalledExactlyOnceWith('First message');
+        });
+
+        it('goes back to the words for the mouse', async () => {
+            await press('pointerdown', part('first'));
+            await press('pointerup', part('first'));
+            await paint();
+
+            expect(toolbar()?.dataset.selectionToolbar).toBe('floating');
+            expect(toolbar()?.style.top).toBe('94px');
         });
     });
 
@@ -465,7 +530,8 @@ describe('SelectionReply', () => {
 
             expect(added.filter(type => type === 'selectionchange')).toHaveLength(1);
             expect(added.filter(type => type === 'pointerdown')).toHaveLength(1);
-            expect(added.filter(type => type === 'scroll')).toHaveLength(1);
+            // A scroll moves the toolbar, so it is listened for only while there is one.
+            expect(added.filter(type => type === 'scroll')).toHaveLength(0);
 
             await act(async () => root.render(null));
 
@@ -517,6 +583,17 @@ describe('placeToolbar', () => {
         expect(placeToolbar({ x: 400, above: 69, below: 89 }, size, list)).toEqual({ left: 350, top: 95 });
         expect(placeToolbar({ x: 210, above: 300, below: 320 }, size, list).left).toBe(208);
         expect(placeToolbar({ x: 400, above: 60, below: 800 }, size, list).top).toBe(656);
+    });
+});
+
+describe('pinnedEdge', () => {
+    const within = { left: 0, top: 50, right: 400, bottom: 700 };
+
+    it('is the top, unless the menu of the system over the first line would reach it', () => {
+        expect(pinnedEdge({ above: 400 }, 40, within)).toBe('top');
+        expect(pinnedEdge({ above: 162 }, 40, within)).toBe('top');
+        expect(pinnedEdge({ above: 161 }, 40, within)).toBe('bottom');
+        expect(pinnedEdge({ above: -200 }, 40, within)).toBe('bottom');
     });
 });
 
