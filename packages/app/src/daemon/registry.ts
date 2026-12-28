@@ -32,6 +32,19 @@ export interface DaemonRegistryOptions {
     createEnrolledTransport?: (binding: BackendWorkspaceBinding) => Transport;
 }
 
+/** The one way to a device through its backend, for the desktop app and the web: both must hear what the device can do. */
+export function enrolledTransport(binding: BackendWorkspaceBinding): Transport {
+    return new HttpTransport({
+        url: binding.url,
+        token: binding.token,
+        isLocal: false,
+        workspaceOperations: binding.capabilities?.operations,
+        ...(binding.workspaceTurnPinning && { workspaceTurnPinning: true }),
+        ...(binding.backendTunnel && { backendTunnel: true }),
+        ...(binding.refreshToken && { refreshToken: binding.refreshToken }),
+    });
+}
+
 function statusMessage(status: DaemonEntryStatus, error?: string): string {
     if (error) return error;
     switch (status) {
@@ -79,18 +92,7 @@ export class DaemonRegistry {
         this.primaryId = primaryId;
         this.#ensureWorkspace = options.ensureWorkspace;
         this.#wrap = options.wrapTransport ?? (t => t);
-        this.#createEnrolledTransport =
-            options.createEnrolledTransport ??
-            (binding =>
-                new HttpTransport({
-                    url: binding.url,
-                    token: binding.token,
-                    isLocal: false,
-                    workspaceOperations: binding.capabilities?.operations,
-                    ...(binding.workspaceTurnPinning && { workspaceTurnPinning: true }),
-                    ...(binding.backendTunnel && { backendTunnel: true }),
-                    ...(binding.refreshToken && { refreshToken: binding.refreshToken }),
-                }));
+        this.#createEnrolledTransport = options.createEnrolledTransport ?? enrolledTransport;
         if (options.registerPrimary !== false) {
             this.entries.set(primaryId, {
                 daemonId: primaryId,

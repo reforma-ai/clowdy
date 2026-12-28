@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { BACKEND_WORKSPACE_LIVE_OPERATIONS, WORKSPACE_CONTRACT_REVISION } from '@clowdy/protocol';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createWebBackendsBridge } from './features/backends/webBackends';
@@ -57,6 +58,33 @@ describe('createWebRoot', () => {
             expireNextDaemonHealth = true;
             await expect(entry.transport.getHealth()).resolves.toMatchObject({ ok: true });
             expect(refreshToken).toHaveBeenCalledTimes(1);
+        } finally {
+            dispose();
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('knows what a device can do from its first connection', async () => {
+        const workspace = {
+            operations: BACKEND_WORKSPACE_LIVE_OPERATIONS,
+            revision: WORKSPACE_CONTRACT_REVISION,
+        };
+        const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
+            String(input).endsWith('/daemon/v1/health')
+                ? Response.json({ ok: true, protocol: 2, workspace })
+                : Response.json([])
+        ) as unknown as typeof fetch;
+        const { bridge, onToken } = createWebBackendsBridge({
+            origin: 'https://cloud.clowdy.app',
+            getToken: () => 'token',
+            fetch: fetchMock,
+        });
+        vi.stubGlobal('fetch', fetchMock);
+        const { root, dispose } = createWebRoot({ backendsBridge: bridge, onTokenChange: onToken });
+        try {
+            const entry = await root.daemons.openEnrolled({ connectionId: 'cloud', machineId: 'mach_1' });
+            expect(entry.status).toBe('connected');
+            expect(entry.transport.capabilities).toMatchObject({ deviceBrowserTabs: true, hostedBrowserStream: true });
         } finally {
             dispose();
             vi.unstubAllGlobals();
