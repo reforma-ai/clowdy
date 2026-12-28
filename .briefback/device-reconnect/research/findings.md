@@ -16,13 +16,16 @@ the code and the network, and differ in size: 1901 chats and a 2.9 GB database a
 
 ## Reproduction (`tools/repro.tsx`, real backend, daemon and stores, synthetic data)
 
-| Scenario | Small device | MacBook-sized device |
+| Scenario, MacBook-sized device | Before | After |
 | --- | --- | --- |
-| Full reload, 5 Mbit/s | 0.6 s | 15.1 s, 8.7 MB |
-| Full reload, 1.2 Mbit/s | – | 59.7 s |
-| Full reload, 0.8 Mbit/s | – | 89.0 s |
-| No network for 40 s, 20 Mbit/s | 0.2 MB again | 8.7 MB again |
-| Asleep, 10 MB missed, 5 Mbit/s | – | the last change never arrives |
+| Full reload, 5 Mbit/s | 15.1 s, 8.7 MB | 0.6 s, 0.1 MB |
+| Full reload, 1.2 Mbit/s | 59.7 s, 8.7 MB | 1.2 s, 0.1 MB |
+| No network for 40 s, 20 Mbit/s | 8.7 MB again | 0.1 MB |
+| Asleep, 10 MB missed, 5 Mbit/s | the last change never arrives | current after 1.8 s |
+| Asleep, 40 MB missed, 5 Mbit/s | the last change never arrives (at 20 Mbit/s) | current after 1.8 s |
+
+A small device needed 0.6 s for a full reload before the change. Synthetic chats repeat themselves and compress better than real ones: the real
+snapshots below are the honest sizes.
 
 Real snapshots of all Spaces: 11.47 MB; gzip 3.44; without results 3.99; without results and gzip 0.75.
 
