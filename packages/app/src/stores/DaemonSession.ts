@@ -1,6 +1,7 @@
 import { makeAutoObservable, observable, observableRef, runInAction } from 'mobx';
 
 import { keepEqual } from '../features/changes/keepEqual';
+import { pullRequestCiOf } from '../features/ciRuns/pullRequestCi';
 import { afterVisible } from '../shared/afterVisible';
 import { GitHubStore } from './GitHubStore';
 import { GitLabStore } from './GitLabStore';
@@ -274,6 +275,10 @@ export class DaemonSession {
             this.github.changed();
         } else if (data.type === 'gitlab.changed') {
             this.gitlab.changed();
+        } else if (data.type === 'pullRequest.ci.changed') {
+            // Panels read through either of the two.
+            for (const transport of new Set([this.transport, this.gatedTransport]))
+                pullRequestCiOf(transport).note(data.url, data.checks);
         } else if (data.type === 'settings.worktreeStart.changed') {
             this.setWorktreeStart(data.value);
         } else if (data.type === 'settings.autopilotProfiles.changed') {

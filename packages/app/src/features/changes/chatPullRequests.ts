@@ -3,6 +3,7 @@ import { useCallback, useEffect } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useRootStore } from '../../stores';
+import { pullRequestCiOf } from '../ciRuns/pullRequestCi';
 import { pullRequestNumber } from './forgeWords';
 
 import type { ChatId, ChatPullRequestItem, ProjectId } from '@clowdy/protocol';
@@ -32,6 +33,8 @@ class ChatPullRequestFact {
     /** Whether a read has ended, also in a failure: until then an empty list says nothing. */
     settled = false;
     readonly unlinking = new Set<string>();
+    /** Where the read that gave `known` stands among what the device said of CI. */
+    readSeq = 0;
     #pending?: { revision: number; request: Promise<void> };
 
     constructor(
@@ -48,19 +51,28 @@ class ChatPullRequestFact {
     }
 
     get items(): readonly ChatPullRequestItem[] {
-        return this.unlinking.size ? this.known.filter(item => !this.unlinking.has(item.link.url)) : this.known;
+        const ci = pullRequestCiOf(this.transport);
+        const shown = this.unlinking.size ? this.known.filter(item => !this.unlinking.has(item.link.url)) : this.known;
+
+        return shown.map(item => {
+            const checks = item.pr && ci.latest(item.link.url, item.pr.checks, this.readSeq);
+
+            return item.pr && checks !== item.pr.checks ? { ...item, pr: { ...item.pr, checks } } : item;
+        });
     }
 
     refresh(revision: number, force = false): Promise<void> {
         if (!force && this.#pending?.revision === revision) return this.#pending.request;
 
+        const seq = pullRequestCiOf(this.transport).next();
         const request = this.transport
             .getChatPullRequests(this.projectId, this.chatId)
             .then(({ items }) => {
                 if (this.#pending?.request !== request) return;
 
-                const previous = new Map(this.known.map(item => [item.link.url, item.pr]));
+                const previous = new Map(this.items.map(item => [item.link.url, item.pr]));
                 runInAction(() => {
+                    this.readSeq = seq;
                     this.known = items.map(item => {
                         const lastKnown = previous.get(item.link.url);
                         return item.stale && lastKnown && (!item.pr?.base || lastKnown.updatedAt >= item.pr.updatedAt)

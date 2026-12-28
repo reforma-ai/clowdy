@@ -67,7 +67,6 @@
 }
 
 .end,
-.indicators,
 .checkCounts,
 .checkCount {
     display: inline-flex;
@@ -77,6 +76,12 @@
 
 .end {
     gap: var(--spacing-4);
+}
+
+/* Its plate shows on hover and reaches into the inset of the row, so the counts keep to the grid of the row. */
+.checks {
+    margin-inline: calc(-1 * var(--spacing-xs));
+    padding-inline: var(--spacing-xs);
 }
 
 .controls {
@@ -91,10 +96,6 @@
     }
 }
 
-.indicators {
-    gap: var(--spacing-xs);
-}
-
 .checkCounts {
     gap: var(--spacing-6);
     margin-inline-start: auto;
@@ -103,6 +104,12 @@
 .checkCount {
     gap: var(--spacing-2);
     font-size: var(--text-xs);
+}
+
+.running {
+    width: var(--spacing-14);
+    height: var(--spacing-14);
+    color: var(--color-accent);
 }
 
 .failed {

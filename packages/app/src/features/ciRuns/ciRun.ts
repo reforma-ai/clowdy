@@ -1,16 +1,23 @@
 import * as m from '@clowdy/i18n/messages';
 import { isCiFinished } from '@clowdy/protocol';
 
-import type { ChatCiRun, CiJob, CiState, CiStep } from '@clowdy/protocol';
+import type { CiJob, CiRun, CiState, CiStep, GitChecks } from '@clowdy/protocol';
 
 /** More jobs than this do not fit the card: what matters now goes first. */
 const MANY_JOBS = 8;
 
 const URGENCY: Record<CiState, number> = { failed: 0, running: 1, waiting: 2, cancelled: 3, passed: 4, skipped: 5 };
 
-export const finishedJobs = (run: ChatCiRun): number => run.jobs.filter(job => isCiFinished(job.state)).length;
+/** Whether a pull request has checks to show. */
+export const hasChecks = (checks: GitChecks | undefined): checks is GitChecks =>
+    checks !== undefined && checks.state !== 'none';
 
-export const failedJobs = (run: ChatCiRun): CiJob[] => run.jobs.filter(job => job.state === 'failed');
+/** Whether checks are still to end. One that failed while others go on is not the end of it. */
+export const areChecksRunning = (checks: GitChecks): boolean => checks.state === 'pending' || checks.pending > 0;
+
+export const finishedJobs = (run: CiRun): number => run.jobs.filter(job => isCiFinished(job.state)).length;
+
+export const failedJobs = (run: CiRun): CiJob[] => run.jobs.filter(job => job.state === 'failed');
 
 /** Whether its time still counts. */
 export const isTiming = ({ state, startedAt }: Pick<CiStep, 'state' | 'startedAt'>): boolean =>
@@ -35,7 +42,7 @@ export function orderedJobs(jobs: readonly CiJob[]): readonly CiJob[] {
 const MAX_TOLD_JOBS = 10;
 
 /** What the person asks the agent to fix, in Markdown: each failed job with its step and what its log said, marked as words of the CI and not of the person. */
-export function failureDetails(run: ChatCiRun): string {
+export function failureDetails(run: CiRun): string {
     const failed = failedJobs(run);
     if (failed.length === 0) return '';
 
@@ -63,3 +70,7 @@ export function failureDetails(run: ChatCiRun): string {
         ...(more > 0 ? [`- ${m.desktop_ci_fix_more({ count: more })}`] : []),
     ].join('\n');
 }
+
+/** What the agent is asked when the person wants CI fixed: from the card in the chat and from the row of the pull request. */
+export const fixRequest = (run: CiRun): string =>
+    `${m.desktop_ci_fix_request({ title: run.title })}\n${run.url}\n\n${failureDetails(run)}`.trim();
