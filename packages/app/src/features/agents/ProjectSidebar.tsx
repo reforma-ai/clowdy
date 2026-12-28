@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { attachHorizontalSwipe } from '../../gestures/horizontalSwipe';
 import { swipeDecision } from '../../gestures/swipeTracker';
+import { MobileListActions } from '../../shell/mobile/MobileListActions';
 import { Unreachable } from '../../shell/Unreachable';
 import { ProjectProvider, ProjectUiProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { AgentList } from './AgentList';
@@ -15,6 +16,7 @@ import { HiddenFoldersButton } from './HiddenFoldersPopover';
 import { ProjectDots } from './ProjectDots';
 import styles from './ProjectSidebar.module.css';
 import { SpaceArchivePopover } from './SpaceMenu';
+import { SpaceSwitcher } from './SpaceSwitcher';
 import { spaceSwitcher } from './spaceSwitcherPreference';
 import { type SpaceBindingsData, useSpaceBindingsData } from './useSpaceBindingsData';
 
@@ -91,8 +93,8 @@ function Preview({
 }
 
 /**
- * The selected panel and its immediate neighbors share a viewport, while the main screen keeps its selection. The plate, its edge and the dots
- * under the lists are drawn once, outside the track, so they stay put while the lists slide.
+ * The selected panel and its immediate neighbors share a viewport, while the main screen keeps its selection. The plate, its edge, the dots
+ * under the lists and the spaces over them on a phone are drawn once, outside the track, so they stay put while the lists slide.
  */
 export function ProjectSidebar({ children, covered }: { children: ReactNode; covered: boolean }) {
     const root = useRootStore();
@@ -293,8 +295,11 @@ export function ProjectSidebar({ children, covered }: { children: ReactNode; cov
             </div>
         );
     };
+    const { compact } = root.ui;
+
     return (
         <Panel side="left" className={covered ? styles.covered : undefined}>
+            {compact && <SpaceSwitcher touch />}
             <div className={styles.viewport} ref={viewport} data-project-sidebar>
                 {[previous, next].map(id =>
                     id ? <PrepareBindings key={id} id={id} onRead={rememberWorktrees} /> : null
@@ -314,20 +319,19 @@ export function ProjectSidebar({ children, covered }: { children: ReactNode; cov
             </div>
             <div className={styles.footer} data-sidebar-footer>
                 <div className={styles.footerStart}>
-                    <ArchivedChatsButton />
+                    <ArchivedChatsButton size={compact ? 'md' : 'sm'} />
+                    {compact && <HiddenFoldersButton size="md" />}
                 </div>
                 <div className={styles.footerCenter}>
                     {spaceSwitcher.modeIn(root.ui) === 'selector' && <ProjectDots />}
                 </div>
-                <div className={styles.footerEnd}>
-                    <HiddenFoldersButton />
-                </div>
+                <div className={styles.footerEnd}>{compact ? <MobileListActions /> : <HiddenFoldersButton />}</div>
             </div>
         </Panel>
     );
 }
 
-const ArchivedChatsButton = observer(function ArchivedChatsButton() {
+const ArchivedChatsButton = observer(function ArchivedChatsButton({ size }: { size: 'sm' | 'md' }) {
     const current = useProjectState();
     const [archiveOpen, setArchiveOpen] = useState(false);
     const archiveButton = useRef<HTMLButtonElement>(null);
@@ -341,7 +345,7 @@ const ArchivedChatsButton = observer(function ArchivedChatsButton() {
             <Button
                 ref={archiveButton}
                 iconOnly
-                size="sm"
+                size={size}
                 variant="filling"
                 color="secondary"
                 aria-label={m.desktop_space_open_archived_chats()}

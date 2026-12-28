@@ -50,7 +50,6 @@ import { undoStack } from '../../hotkeys/undo';
 import { SidebarHeading, useRunLabel } from '../../shared';
 import { displayError } from '../../shared/i18nDaemon';
 import { useFileDragHover } from '../../shared/useFileDragHover';
-import { MobileListActions } from '../../shell/mobile/MobileListActions';
 import { ProjectSelect } from '../../shell/ProjectSelect';
 import { ProjectProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { canDiscardNewChatDraft, type NewChatDraft } from '../../stores/NewChatDrafts';
@@ -1790,18 +1789,11 @@ export function AgentList({
 
     return (
         <div className={styles.list}>
+            {/* A phone has the spaces to pick from over the list (`ProjectSidebar`), so the title is the name alone. */}
             <SidebarHeading
-                title={
-                    spaceSwitcher.modeIn(root.ui) !== 'rail' ? (
-                        <ProjectSelect compact={compact} />
-                    ) : (
-                        project.project.name
-                    )
-                }
+                title={compact || spaceSwitcher.modeIn(root.ui) === 'rail' ? project.project.name : <ProjectSelect />}
                 className={styles.heading}
-                compact={compact}
             >
-                {compact && <MobileListActions />}
                 <ProjectMenu size={compact ? 'md' : 'sm'} />
             </SidebarHeading>
 

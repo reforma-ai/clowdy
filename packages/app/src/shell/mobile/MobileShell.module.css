@@ -110,18 +110,13 @@
     view-transition-name: chat-scrim;
 }
 
-/* An empty or unavailable Space can open the list without a chat list heading. */
+/* Where the footer of a list has them (`ProjectSidebar`). */
 .fallbackActions {
     display: flex;
     flex: none;
     align-items: center;
     justify-content: flex-end;
-    gap: var(--spacing-xs);
-    padding: var(--spacing-md);
-}
-
-.list:has(.slot :global([data-mobile-list-settings])) .fallbackActions {
-    display: none;
+    padding: var(--spacing-8);
 }
 
 .slot {

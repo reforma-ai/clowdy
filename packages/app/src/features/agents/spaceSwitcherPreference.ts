@@ -18,9 +18,9 @@ class SpaceSwitcherPreference {
         makeAutoObservable(this);
     }
 
-    /** The layout a window has. A phone has room for neither the tabs nor the rail, so its list of chats always has the menu of Spaces and the dots under it. */
+    /** The layout a window has. A phone has no title band and no rail: its list of chats always has the tabs over it. */
     modeIn({ compact }: { compact: boolean }): SpaceSwitcherMode {
-        return compact ? 'selector' : this.mode;
+        return compact ? 'tabs' : this.mode;
     }
 
     setMode(mode: SpaceSwitcherMode) {
