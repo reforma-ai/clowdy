@@ -878,7 +878,7 @@ export class ProjectUi {
         const openIdBefore = this.draft ? this.draftId : null;
         this.newChatDrafts.reconcileRemoteSnapshot(daemonId, daemonProjectId, remoteDrafts);
         if (openIdBefore && !this.newChatDrafts.get(openIdBefore)) {
-            this.openDraft([], this.draftFolderId, this.draftWorkspace, null, this.draftDaemonId);
+            this.settleOnDraft(this.draftFolderId, this.draftWorkspace, this.draftDaemonId);
             return;
         }
         if (this.draft && this.draftId) this.#syncOpenDraftHeader(this.draftId);
@@ -888,7 +888,7 @@ export class ProjectUi {
     applyRemoteNewChatDraftDelete(draftId: string, daemonId?: string, daemonProjectId?: ProjectId): boolean {
         const deleted = this.newChatDrafts.applyRemoteDelete(draftId, daemonId, daemonProjectId);
         if (deleted && this.draft && this.draftId === draftId) {
-            this.openDraft([], this.draftFolderId, this.draftWorkspace, null, this.draftDaemonId);
+            this.settleOnDraft(this.draftFolderId, this.draftWorkspace, this.draftDaemonId);
         }
         return deleted;
     }
@@ -1247,7 +1247,7 @@ export class ProjectUi {
         engine: string | null = null,
         daemonId: string | null = this.#defaultDaemonId() ?? null
     ): void {
-        this.#showDraft(
+        this.#setDraft(
             this.newChatDrafts.createOrOpen(folderId, workspace, daemonId ?? undefined).id,
             folderId,
             workspace,
@@ -1255,6 +1255,20 @@ export class ProjectUi {
             attach,
             daemonId
         );
+        this.showChat();
+    }
+
+    /**
+     * Puts a new-chat draft in the chat's place when there is nothing else to have there: a Space that is shown for the first time, or an open draft that was removed elsewhere.
+     * Nobody asked for the chat, so what is on screen (a phone's list of chats, a panel over the chat) stays.
+     */
+    settleOnDraft(
+        folderId: FolderId | null,
+        workspace: ChatWorkspaceChoice | null,
+        daemonId: string | null = this.#defaultDaemonId() ?? null
+    ): void {
+        const { id } = this.newChatDrafts.createOrOpen(folderId, workspace, daemonId ?? undefined);
+        this.#setDraft(id, folderId, workspace, null, [], daemonId);
     }
 
     /**
@@ -1283,10 +1297,11 @@ export class ProjectUi {
     openDraftId(id: string): void {
         const item = this.newChatDrafts.get(id);
         if (!item) return;
-        this.#showDraft(id, item.folderId, item.workspace, null, [], item.daemonId ?? null);
+        this.#setDraft(id, item.folderId, item.workspace, null, [], item.daemonId ?? null);
+        this.showChat();
     }
 
-    #showDraft(
+    #setDraft(
         id: string,
         folderId: FolderId | null,
         workspace: ChatWorkspaceChoice | null,
@@ -1308,7 +1323,6 @@ export class ProjectUi {
         this.draftEngine = engine ?? this.newChatDrafts.get(id)?.engine ?? null;
 
         if (attach.length > 0) this.pendingByDraft.set(id, [...this.pendingFiles, ...attach]);
-        this.showChat();
     }
 
     /** Changes the daemon owning the current new-chat draft, resetting folder and workspace because paths differ across machines. */

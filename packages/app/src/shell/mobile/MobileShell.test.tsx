@@ -195,6 +195,22 @@ describe('MobileShell', () => {
         }
     });
 
+    it('stays on the list when a space with no chat is shown for the first time', async () => {
+        await press(m.desktop_settings_copy_chats());
+        const empty = store.projects.find(project => project.personal)!;
+
+        await act(async () => {
+            store.selectProject(empty.id, { instant: true, remember: false });
+        });
+        await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 50));
+        });
+
+        expect(store.selectedProjectUi!.draft).toBe(true);
+        expect(store.selectedProjectId).toBe(empty.id);
+        expect(view()).toBe('list');
+    });
+
     it('comes back to the chat when one is chosen in the list', async () => {
         await press(m.desktop_settings_copy_chats());
         await act(async () => store.selectedProjectUi!.showChat());
