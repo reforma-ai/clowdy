@@ -48,36 +48,30 @@
 }
 
 .section + .recent {
-    padding-block-start: var(--spacing-4);
     border-block-start: 1px solid var(--color-surface-border);
 }
 
-/* The capitals of a heading stand as far from the top of the card as from its left edge: the 4px of the card and these 8px, with no room of the line on top of them. */
 .header,
 .recentHeading {
-    padding: var(--spacing-8);
-}
-
-.header > h2,
-.recentHeading {
-    text-box: trim-both cap alphabetic;
+    display: flex;
+    align-items: center;
+    height: var(--spacing-40);
+    padding-inline: var(--spacing-8);
 }
 
 .header {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
     justify-content: space-between;
     gap: var(--spacing-8);
 }
 
-/* The button is taller than the heading and reaches out of its line, so the heading alone makes the height. Its middle is over the middle of the 30px buttons of the rows. */
+/* As far from the right edge of the card as from its top: the room the head leaves above the button, without the padding that the head has for its text. */
 .header > .edit {
-    margin-block: calc(-1 * var(--spacing-8));
-    margin-inline-end: calc((var(--spacing-30) - var(--spacing-24)) / 2);
+    margin-inline-end: calc((var(--spacing-40) - var(--spacing-30)) / 2 - var(--spacing-8));
 }
 
 .list {
+    /* The 30px buttons of the servers stand over the same middle as the 24px ones of the recent pages and the button of the head. */
+    --server-row-end-inset: calc(var(--spacing-8) - (var(--spacing-30) - var(--spacing-24)) / 2);
     --clowdy-listbox-item-end-inset: var(--spacing-8);
     --clowdy-listbox-item-padding-inline: var(--spacing-8);
     --clowdy-listbox-item-stacked-padding-block: var(--spacing-4);

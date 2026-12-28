@@ -269,7 +269,7 @@ export function BrowserServersCard({
             <Button
                 variant={bare ? 'filled' : 'filling'}
                 color={bare ? 'contrast' : 'secondary'}
-                size="xs"
+                size={bare ? 'xs' : 'sm'}
                 iconOnly={!bare}
                 aria-label={m.desktop_connections_edit_shortcuts()}
                 tooltip={bare ? undefined : m.desktop_connections_edit_shortcuts()}
