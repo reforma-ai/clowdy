@@ -419,6 +419,15 @@
         pointer-events: none;
     }
 
+    /* A finger does not hover, so what waits for it is always there, unless it shares its place with what the row shows at rest. */
+    @media (hover: none) {
+        .item:not(:has([data-show='item-rest'])) [data-show='item-hover'],
+        .item [data-show='item-both'] {
+            opacity: 1;
+            pointer-events: auto;
+        }
+    }
+
     .item[data-selected] [data-show='item-selected'] {
         opacity: 1;
         pointer-events: auto;

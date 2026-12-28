@@ -1,4 +1,5 @@
 import { cn, mergeRefs, type SelectionInput, toSet } from '@clowdy/lib';
+import { remPixels } from '@clowdy/lib/css-units';
 import { useCallback, useMemo, useRef } from 'react';
 import {
     GridList as AriaGridList,
@@ -28,8 +29,8 @@ export type { GridListProps, GridListSectionProps } from 'react-aria-components'
 
 export type GridListSize = ListBoxSize;
 
-/** The rows of a virtualized list by size: their height and the gap between them, as the CSS of the size draws them. */
-const VIRTUAL_ROWS: Record<GridListSize, ListLayoutOptions> = {
+/** The rows of a virtualized list by size: their height and the gap between them, as the CSS of the size draws them, in px of the design (`remPixels`). */
+const VIRTUAL_ROWS: Record<GridListSize, { rowSize: number; gap: number }> = {
     sm: { rowSize: 30, gap: 2 },
     md: { rowSize: 36, gap: 2 },
     lg: { rowSize: 56, gap: 2 },
@@ -111,7 +112,13 @@ export function GridList<T extends object>({
         () => (selectedKeys instanceof Set ? selectedKeys : toSet(selectedKeys)),
         [selectedKeys]
     );
-    const virtual = virtualized ? { ...VIRTUAL_ROWS[size], ...(virtualized === true ? {} : virtualized) } : undefined;
+    const virtual = virtualized
+        ? {
+              rowSize: remPixels(VIRTUAL_ROWS[size].rowSize),
+              gap: remPixels(VIRTUAL_ROWS[size].gap),
+              ...(virtualized === true ? {} : virtualized),
+          }
+        : undefined;
     const rowSize = virtual?.rowSize;
     const gap = virtual?.gap;
     const padding = virtual?.padding;

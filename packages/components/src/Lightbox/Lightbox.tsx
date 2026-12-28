@@ -1,16 +1,28 @@
 import * as m from '@clowdy/i18n/messages';
 import { Gallery } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
-import { createContext, type ReactNode, use, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+    createContext,
+    type ReactNode,
+    type RefObject,
+    use,
+    useCallback,
+    useEffect,
+    useLayoutEffect,
+    useRef,
+    useState,
+} from 'react';
 
 import { Box } from '../Box';
 import { For } from '../For';
 import { Image } from '../Image';
 import { Dialog } from '../Modal';
+import { useModalContext } from '../Modal/hooks/useModalProvider';
 import { Show } from '../Show';
 import { Spinner } from '../Spinner';
 import { Text } from '../Text';
 import styles from './Lightbox.module.css';
+import { usePullToClose } from './usePullToClose';
 
 export type LightboxOpen = () => void;
 
@@ -64,6 +76,7 @@ const LONG_IMAGE_SCROLL_STEP = 80;
  * Image preview over a frosted backdrop via Clowdy modal overlay (`Dialog` + `reactHost`, portaled to `body`).
  * With a `gallery` it lists thumbnails beside the image and steps between images by click and arrow keys.
  * A very tall image scrolls with the overlay; up and down then scroll it instead of stepping.
+ * On a phone it fills the screen with the image in the middle, and a pull down with a finger closes it.
  */
 export const Lightbox = observer(function Lightbox({
     id,
@@ -189,6 +202,7 @@ export const Lightbox = observer(function Lightbox({
                 isOpen={isOpen}
                 onOpenChange={setOpen}
                 type="overlay"
+                compact="window"
                 scrollable="overlay"
                 class={styles.window}
                 overlayClass={styles.overlay}
@@ -198,7 +212,7 @@ export const Lightbox = observer(function Lightbox({
                 closeButton
                 ariaLabel={current.label ?? current.alt}
             >
-                <div ref={viewerRef} className={styles.viewer}>
+                <LightboxViewer ref={viewerRef}>
                     <Show when={images.length > 1}>
                         <Box className={styles.thumbs} role="group" aria-label={m.common_images()}>
                             <For each={images}>
@@ -253,13 +267,26 @@ export const Lightbox = observer(function Lightbox({
                             </Show>
                         </Box>
                     </div>
-                </div>
+                </LightboxViewer>
             </Dialog>
         </>
     );
 });
 
 Lightbox.displayName = 'Lightbox';
+
+/** What the modal holds: it is inside it, so it can close it. */
+function LightboxViewer({ ref, children }: { ref: RefObject<HTMLDivElement | null>; children: ReactNode }) {
+    const { modal } = useModalContext();
+
+    usePullToClose(ref, () => modal.cancel());
+
+    return (
+        <div ref={ref} className={styles.viewer}>
+            {children}
+        </div>
+    );
+}
 
 /**
  * Shared overlay host for uncontrolled {@link Lightbox} triggers inside volatile lists (such as a live message stream),

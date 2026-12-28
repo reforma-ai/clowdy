@@ -134,7 +134,7 @@ export function ConversationHeader({
                             onPress={jumpToLastPrompt}
                         >
                             <ArrowUp aria-hidden />
-                            {m.desktop_conversation_jump_to_last_prompt()}
+                            <span className={styles.jumpLabel}>{m.desktop_conversation_jump_to_last_prompt()}</span>
                         </Button>
                     )}
                 </div>

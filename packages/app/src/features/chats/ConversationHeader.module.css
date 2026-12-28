@@ -3,6 +3,7 @@
 /* The title of the page: the path of titles, in the column of the messages, with no border. */
 .root {
     flex-shrink: 0;
+    container-type: inline-size;
 }
 
 /* The sides are the column's 20px, the same edge as the messages and the composer. The top matches the chat list heading. */
@@ -28,6 +29,13 @@
 .jumpToLastPrompt {
     @ruleset typography-label-sm;
     flex: none;
+}
+
+/* The title has the first say in a narrow page: the arrow alone is left of the button, and its words stay for a screen reader. */
+@container (max-width: 480px) {
+    .jumpLabel {
+        @ruleset visually-hidden;
+    }
 }
 
 .path {

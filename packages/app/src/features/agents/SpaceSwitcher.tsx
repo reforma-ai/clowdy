@@ -109,6 +109,8 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                 setCardRow(null);
             }}
             onFocusCapture={event => {
+                // A press focuses the button too. The card is for the keyboard's focus: a finger has no way to put it away.
+                if (!(event.target as Element).matches(':focus-visible')) return;
                 if (overlayOpen || document.querySelector(SWIPE_OVERLAYS)) return;
                 setCardRow((event.target as Element).closest<HTMLElement>('[data-space-card-row]'));
             }}

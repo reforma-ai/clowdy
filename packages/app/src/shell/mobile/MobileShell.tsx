@@ -7,8 +7,6 @@ import { observer } from 'mobx-react-lite';
 import { createContext, use, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { SpaceSwitcher } from '../../features/agents/SpaceSwitcher';
-import { spaceSwitcher } from '../../features/agents/spaceSwitcherPreference';
 import { ClientTrustNotice } from '../../features/backends/ClientTrustNotice';
 import { ActivePlaceProvider, PanelTabItems, SidePanelContent, useSidePanel } from '../../features/sidePanel';
 import { PanelIcon } from '../../features/sidePanel/PanelIcon';
@@ -119,7 +117,6 @@ export const MobileShell = observer(function MobileShell() {
                                     <Settings aria-hidden />
                                 </Button>
                             </div>
-                            {spaceSwitcher.mode !== 'selector' && <SpaceSwitcher />}
                         </header>
                     )}
                     <div ref={setSlot} className={styles.slot} />

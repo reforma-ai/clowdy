@@ -350,14 +350,56 @@
     padding: 0;
 }
 
-.group:is(:hover, [data-hovered], [data-focus-visible], :has(:focus-visible)) .groupFold {
-    opacity: 1;
-    pointer-events: auto;
+@media (hover: hover) {
+    .group:is(:hover, [data-hovered], [data-focus-visible], :has(:focus-visible)) .groupFold {
+        opacity: 1;
+        pointer-events: auto;
+    }
+
+    .group:is(:hover, [data-hovered], [data-focus-visible], :has(:focus-visible)) .groupIcon {
+        opacity: 0;
+        pointer-events: none;
+    }
 }
 
-.group:is(:hover, [data-hovered], [data-focus-visible], :has(:focus-visible)) .groupIcon {
-    opacity: 0;
-    pointer-events: none;
+/* A finger does not hover: the icon stays, the chevron stands after the name, as in the Space's title above, and the whole title is the button. */
+@media (hover: none) {
+    .groupTitle {
+        position: relative;
+        padding-inline-end: var(--spacing-20);
+    }
+
+    .groupIcon {
+        opacity: 1;
+    }
+
+    .groupFold {
+        position: absolute;
+        inset: 0;
+        width: auto;
+        height: auto;
+        opacity: 1;
+        pointer-events: auto;
+    }
+
+    .groupToggle {
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        translate: none;
+        color: var(--color-secondary-muted-text);
+    }
+
+    .groupToggle::before {
+        content: none;
+    }
+
+    .groupToggle svg {
+        position: absolute;
+        top: 50%;
+        right: var(--spacing-6);
+        translate: 0 -50%;
+    }
 }
 
 /* The archive or new-chat action row of an empty group: drawn in the muted colour, hoverable like a row. */
@@ -417,7 +459,17 @@
     height: var(--spacing-24);
 }
 
-/* A finger does not hover: on a touch screen the shortcut is always there. */
+/* A finger does not hover: on a touch screen the shortcut is always there, last in the row, so it stands in one column whatever else a row has. */
+@media (hover: none) {
+    .worktreeNewChat {
+        order: 1;
+    }
+
+    .worktreeActions {
+        gap: var(--spacing-md);
+    }
+}
+
 @media (hover: hover) {
     /* Keep the shortcut's tooltip anchor measurable while it is hidden. */
     .worktreeHeader:not(:is(:hover, [data-focus-visible], :has(:focus-visible), [data-open])) .worktreeNewChat {

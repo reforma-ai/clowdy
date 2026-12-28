@@ -58,7 +58,6 @@ export function ActivityMenuBody({ onSelect }: { onSelect: () => void }) {
                         )}
                         {entry.unread && (
                             <RowControls
-                                onPointerUp={event => event.stopPropagation()}
                                 onMouseUp={event => event.stopPropagation()}
                                 onKeyDown={event => {
                                     if (event.key === 'Tab' && event.shiftKey) {

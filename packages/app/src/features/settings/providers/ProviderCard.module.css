@@ -70,4 +70,9 @@
     .actions {
         grid-column: 2 / -1;
     }
+
+    /* At the end of the line, over the switches of the rows below. */
+    .switch {
+        margin-inline-start: auto;
+    }
 }
