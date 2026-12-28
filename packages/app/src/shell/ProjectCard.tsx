@@ -155,7 +155,7 @@ export function ProjectCard({
     return createPortal(
         <div
             ref={cardRef}
-            className={cn(cardStyles.card, placement === 'top' && styles.compactCard)}
+            className={cn(cardStyles.card, styles.card, placement === 'top' && styles.compactCard)}
             data-project-card=""
             data-placement={placement}
             aria-hidden="true"
@@ -167,32 +167,38 @@ export function ProjectCard({
                 </Text>
                 {slot !== undefined && <CommandHotkey id={projectSwitchCommand(slot)} />}
             </div>
-            {showFolders && (
-                <ul className={styles.folders}>
-                    {project.folders.map(folder => (
-                        <li key={folder.id} className={styles.folder}>
-                            <span className={styles.icon}>
-                                <Folder />
-                            </span>
-                            <Text variant="sm" color="secondary" className={styles.path}>
-                                <PathText path={tildePath(folder.path, home)} emphasizeName={false} />
-                            </Text>
-                        </li>
-                    ))}
-                </ul>
-            )}
-            {label && (
-                <div className={styles.activity} data-separated={showFolders || undefined}>
-                    {counts && (
-                        <ActivityIndicator
-                            working={counts.working > 0}
-                            unread={counts.unread > 0}
-                            attention={counts.attention > 0}
-                        />
+            {(showFolders || label) && (
+                <div className={styles.rows}>
+                    {showFolders && (
+                        <ul className={styles.folders}>
+                            {project.folders.map(folder => (
+                                <li key={folder.id} className={styles.folder}>
+                                    <span className={styles.icon}>
+                                        <Folder />
+                                    </span>
+                                    <Text variant="sm" color="secondary" className={styles.path}>
+                                        <PathText path={tildePath(folder.path, home)} emphasizeName={false} />
+                                    </Text>
+                                </li>
+                            ))}
+                        </ul>
                     )}
-                    <Text variant="sm" color="secondary">
-                        {label}
-                    </Text>
+                    {label && (
+                        <div className={styles.activity} data-card-activity="">
+                            {counts && (
+                                <span className={styles.mark}>
+                                    <ActivityIndicator
+                                        working={counts.working > 0}
+                                        unread={counts.unread > 0}
+                                        attention={counts.attention > 0}
+                                    />
+                                </span>
+                            )}
+                            <Text variant="sm" color="secondary">
+                                {label}
+                            </Text>
+                        </div>
+                    )}
                 </div>
             )}
         </div>,

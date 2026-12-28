@@ -166,7 +166,7 @@ describe('ProjectSelect', () => {
         const card = document.querySelector('[data-project-card]')!;
         expect(card.textContent).toContain('1 agent, 1 unread');
         expect(card.querySelector('ul')?.textContent).toContain('car-rental');
-        expect(card.querySelector('[data-separated]')?.textContent).toContain('1 agent, 1 unread');
+        expect(card.querySelector('[data-card-activity]')?.textContent).toContain('1 agent, 1 unread');
     });
 
     it('shows attention instead of the unread dot while keeping the working dot', async () => {
@@ -339,12 +339,12 @@ describe('ProjectSelect', () => {
             act(() => setLocale('ru'));
             await point(items()[1], 1);
 
-            expect(card()?.querySelector('[data-separated]')?.textContent).toBe('1 агент, 1 непрочитано');
+            expect(card()?.querySelector('[data-card-activity]')?.textContent).toBe('1 агент, 1 непрочитано');
 
             await point(items()[2], 2);
 
             expect(cardFolders()).toEqual(['~/clowdy']);
-            expect(card()?.querySelector('[data-separated]')).toBeNull();
+            expect(card()?.querySelector('[data-card-activity]')).toBeNull();
         });
 
         it('keeps the card across the gap between rows and drops it once the pointer is off the menu', async () => {
