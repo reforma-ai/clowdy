@@ -111,9 +111,7 @@ const ComparisonAheadMenuLoaded = observer(function ComparisonAheadMenuLoaded({
             const progress = toast.progress({
                 title: progressLabel,
                 icon: CommitPush,
-                total: 1,
                 initialValue: null,
-                format: () => progressLabel,
             });
             void remote
                 .push(pushTarget, { report: false })

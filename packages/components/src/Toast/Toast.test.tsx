@@ -7,7 +7,7 @@ import { ToastRegion, toast } from './Toast';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-it('shows a progress description only when it differs from the title', async () => {
+it('shows a bar only while progress is measured and avoids repeating the title', async () => {
     const element = document.createElement('div');
     document.body.append(element);
     const root = createRoot(element);
@@ -17,18 +17,22 @@ it('shows a progress description only when it differs from the title', async () 
     await act(async () => {
         progress = toast.progress({
             title: 'Creating pull request',
-            total: 1,
+            total: 3,
             initialValue: null,
             format: () => description,
         });
     });
     expect(document.body.textContent?.match(/Creating pull request/g)).toHaveLength(1);
-    expect(document.body.querySelector('[role="progressbar"]')).not.toBeNull();
+    const bar = () => document.body.querySelector('[role="progressbar"]');
+    expect(bar()).toBeNull();
     description = 'Syncing changes';
-    await act(async () => progress.update(null));
+    await act(async () => progress.update(1));
     expect(document.body.textContent).toContain('Syncing changes');
+    expect(bar()?.getAttribute('aria-valuenow')).toBe('1');
+    expect(bar()?.getAttribute('aria-valuemax')).toBe('3');
     description = 'Creating pull request';
     await act(async () => progress.update(null));
+    expect(bar()).toBeNull();
     expect(document.body.textContent?.match(/Creating pull request/g)).toHaveLength(1);
     await act(async () => {
         progress.close();
@@ -65,10 +69,7 @@ it('uses one leading tile for messages, status, results, and progress', async ()
         merge = toast.progress({
             title: 'Merging branches',
             icon: OperationIcon,
-            total: 1,
-            initialValue: null,
-            shimmerTitle: true,
-            format: () => phase,
+            phase: () => phase,
         });
     });
     const operation = document.querySelector('[data-operation-icon]')?.closest('[data-toast]');

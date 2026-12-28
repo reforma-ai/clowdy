@@ -179,7 +179,6 @@ function RemoveMachineModal({
                 const progress = toast.progress({
                     title: m.desktop_ssh_uninstalling_server(),
                     icon: Trash,
-                    total: 1,
                     initialValue: null,
                 });
                 try {
@@ -416,7 +415,6 @@ export function RemoteMachineSshRow({
                     const progress = toast.progress({
                         title: m.desktop_connections_installing_server(),
                         icon: Download,
-                        total: 1,
                         initialValue: null,
                     });
                     try {
@@ -436,7 +434,6 @@ export function RemoteMachineSshRow({
                 const progress = toast.progress({
                     title: m.desktop_connections_updating_server(),
                     icon: Refresh,
-                    total: 1,
                     initialValue: null,
                 });
                 try {
@@ -456,7 +453,6 @@ export function RemoteMachineSshRow({
         const progress = toast.progress({
             title: m.desktop_connections_check_for_server_updates(),
             icon: Refresh,
-            total: 1,
             initialValue: null,
         });
         void bridge

@@ -227,7 +227,7 @@
         --clowdy-progress-fill: currentColor;
     }
 
-    .toast[data-toast-shimmer] {
+    .toast[data-toast-progress] {
         --toast-icon: var(--spacing-12);
     }
 

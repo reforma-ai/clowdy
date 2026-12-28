@@ -94,7 +94,6 @@ export function DatabaseMaintenanceRow() {
         const progress = toast.progress({
             title: m.desktop_settings_database_compacting(),
             icon: Broom,
-            total: 1,
             initialValue: null,
             format: () => m.desktop_settings_database_unavailable(),
         });
