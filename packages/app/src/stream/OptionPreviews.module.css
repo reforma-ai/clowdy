@@ -38,6 +38,18 @@
     right: var(--spacing-xs);
 }
 
+/* The button is there while the pointer or the keyboard is on the option's card, not only on its picture. A finger has neither, so there it stays. */
+@media (hover: hover) {
+    .open {
+        opacity: 0;
+    }
+
+    [data-option-id]:is(:hover, [data-focus-visible]) .open,
+    .open:focus-visible {
+        opacity: 1;
+    }
+}
+
 .expand {
     background-color: var(--color-surface-float);
 }
