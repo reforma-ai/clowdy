@@ -66,6 +66,31 @@ Confirmed by the user.
 **Evidence:** commit `88d298bef`. Failed, manual and passed pipelines and two merge requests of a real self-managed server were read right. The review gave nine findings, all fixed.
 **Not checked:** a re-run on a real GitLab server, which needs the user's permission.
 
+## Stage 5 — One source for the CI of a pull request
+
+**Stage task:** `CLO-1090`
+**Depends on:** Stage 4.
+
+- [x] Complete
+
+**Done when:** the card, the row in Changes and Info, its popover and Merge when ready take the CI of a pull request from one reading, counted by one function, and change together.
+**Decisions:** `PullRequestCi` in the daemon is the only reader and keeper. The device tells each change with `pullRequest.ci.changed`. In the app an event wins over a read that began before it.
+**Verify:** focused daemon tests, counts compared with `gh` on real public pull requests, independent review.
+**Evidence:** commit `763dbcc3f`. The counts of six public pull requests matched `gh`. The review of stages 5 and 6 gave ten findings. Nine are fixed. Re-run stays visible to those who do not own the device, as Sync and Create PR do.
+
+## Stage 6 — CI in the row of a pull request
+
+**Stage task:** `CLO-1089`
+**Depends on:** Stage 5.
+
+- [x] Complete
+
+**Done when:** the counter in the row opens a popover with the jobs, steps, failure and actions of the card, for GitHub and GitLab.
+**Decisions:** confirmed by the user: a popover, and Fix with the agent puts the request into the message box of the current chat without sending it. The row shows progress while CI runs. The jobs are read only while the popover is open.
+**Verify:** app typecheck, focused tests, screenshots in both themes and narrow windows, independent review.
+**Evidence:** commit `69942efb3`.
+**Not checked:** a re-run on real GitHub or GitLab, which needs the user's permission.
+
 ## Review
 
 Two independent reviewers read the daemon and the card. All 25 findings are fixed. What the fixes settled:
