@@ -712,6 +712,8 @@
     "desktop_workspace_status": "Estado",
     "desktop_workspace_change_status": "Cambiar estado…",
     "desktop_workspace_outputs": "Entregables",
+    "desktop_outputs_from_tasks": "De tareas",
+    "desktop_outputs_no_chat_outputs": "No hay entregables de este chat",
     "desktop_workspace_relative_path": "Ruta relativa",
     "desktop_workspace_more_task_actions": "Más acciones de la tarea",
     "desktop_workspace_more": "Más",

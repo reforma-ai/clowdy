@@ -113,7 +113,7 @@
 }
 
 /* Keep a heading action's focus ring visible and align its text and hover box with the 12px grid and 8px edges. */
-.summary:has(button, [tabindex]) {
+.summary:has(button, input, [tabindex]) {
     overflow: visible;
 }
 

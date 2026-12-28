@@ -26,6 +26,7 @@ export const INFO_PANEL_GROUPS: readonly InfoPanelGroupId[] = [...INFO_PANEL_BLO
 const ORDER_KEY = 'clowdy:info-panel-order';
 const VISIBLE_KEY = 'clowdy:info-panel-visible';
 const COLLAPSED_KEY = 'clowdy:info-panel-collapsed';
+const TASK_OUTPUTS_KEY = 'clowdy:info-panel-task-outputs';
 
 function normalizedOrder(value: unknown): InfoPanelBlock[] {
     const order: InfoPanelBlock[] = [];
@@ -97,6 +98,7 @@ export class InfoPanelPreferences {
     order: InfoPanelBlock[];
     visible: Record<InfoPanelSection, boolean>;
     collapsed: Record<InfoPanelGroupId, boolean>;
+    showTaskOutputs: boolean;
     readonly #storage: KeyValueStorage | undefined;
 
     constructor(storage?: KeyValueStorage) {
@@ -104,6 +106,7 @@ export class InfoPanelPreferences {
         this.order = normalizedOrder(readStored(storage, ORDER_KEY));
         this.visible = normalizedVisibility(readStored(storage, VISIBLE_KEY));
         this.collapsed = normalizedCollapsed(readStored(storage, COLLAPSED_KEY));
+        this.showTaskOutputs = readStored(storage, TASK_OUTPUTS_KEY) !== false;
         makeAutoObservable(this);
     }
 
@@ -131,6 +134,11 @@ export class InfoPanelPreferences {
         this.setCollapsed(group, !this.collapsed[group]);
     }
 
+    setShowTaskOutputs(shown: boolean): void {
+        this.showTaskOutputs = shown;
+        writeStored(this.#storage, TASK_OUTPUTS_KEY, shown);
+    }
+
     setOrder(order: readonly InfoPanelBlock[]): void {
         this.order = normalizedOrder(order);
         writeStored(this.#storage, ORDER_KEY, this.order);
@@ -140,6 +148,7 @@ export class InfoPanelPreferences {
         this.order = [...INFO_PANEL_BLOCKS];
         this.visible = defaultVisibility();
         this.collapsed = defaultCollapsed();
+        this.setShowTaskOutputs(true);
         writeStored(this.#storage, ORDER_KEY, this.order);
         writeStored(this.#storage, VISIBLE_KEY, this.visible);
         writeStored(this.#storage, COLLAPSED_KEY, this.collapsed);

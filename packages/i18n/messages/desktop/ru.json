@@ -727,6 +727,8 @@
     "desktop_workspace_status": "Статус",
     "desktop_workspace_change_status": "Изменить статус…",
     "desktop_workspace_outputs": "Материалы",
+    "desktop_outputs_from_tasks": "Из задач",
+    "desktop_outputs_no_chat_outputs": "В этом чате пока нет материалов",
     "desktop_workspace_relative_path": "Относительный путь",
     "desktop_workspace_more_task_actions": "Другие действия с задачей",
     "desktop_workspace_more": "Ещё",

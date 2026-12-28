@@ -1,4 +1,5 @@
 import { Button } from '@clowdy/components/Button';
+import { Checkbox } from '@clowdy/components/Checkbox';
 import { Collapsible } from '@clowdy/components/Collapsible';
 import { Lightbox, type LightboxImage } from '@clowdy/components/Lightbox';
 import { GridListItem, listBoxItemDataShow, RowActionButton, RowControls } from '@clowdy/components/List';
@@ -11,6 +12,8 @@ import { observer } from 'mobx-react-lite';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
+import { TaskPreview } from '../../shared/TaskPreview';
+import { useTaskPreviewStart } from '../../shared/useTaskPreviewStart';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { requestPreview } from '../../stream/previewRequests';
 import { chatFolder } from '../agents/agentTree';
@@ -181,6 +184,7 @@ export const SummaryOutputs = observer(function SummaryOutputs({ chat }: { chat:
     const ui = useProjectUi();
     const transport = usePlaceTransport();
     const closeSummary = useCloseSummary();
+    const previewStart = useTaskPreviewStart();
     const { outputs, images, remove } = useChatOutputs(chat.id);
     const { items: requests, settled } = useChatPullRequests({ projectId: project.id, chatId: chat.id });
     const { source } = project;
@@ -221,7 +225,7 @@ export const SummaryOutputs = observer(function SummaryOutputs({ chat }: { chat:
         () => new Set(images.flatMap(image => (image.file ? [referenceKey(image.file)] : []))),
         [images]
     );
-    const entries = chatOutputEntries(
+    const allEntries = chatOutputEntries(
         outputs,
         tasks,
         // Until the first read ends, a pull request waits, so it does not show here and then move.
@@ -229,6 +233,9 @@ export const SummaryOutputs = observer(function SummaryOutputs({ chat }: { chat:
         id => project.chats.get(id)?.title,
         source && displayReferenceIn(place.folder.id, deviceFolders)
     ).filter(entry => !savedCopyKeys.has(entry.key));
+    const hasTaskOutputs = allEntries.some(entry => entry.task);
+    const { showTaskOutputs } = infoPanelPreferences;
+    const entries = showTaskOutputs ? allEntries : allEntries.filter(entry => !entry.task);
 
     // Build all previewable gallery sources (generated images + ordinary image file outputs in the chat's place).
     const gallerySources = useMemo(() => {
@@ -468,12 +475,34 @@ export const SummaryOutputs = observer(function SummaryOutputs({ chat }: { chat:
 
     const activeLightbox = lightboxKey ? lightboxGallery.find(item => item.id === lightboxKey) : undefined;
 
-    if (entries.length === 0 && images.length === 0) return null;
+    if (allEntries.length === 0 && images.length === 0) return null;
 
     return (
-        <SummaryGroup title={m.desktop_workspace_outputs()} collapseId="outputs">
+        <SummaryGroup
+            title={m.desktop_workspace_outputs()}
+            collapseId="outputs"
+            summary={
+                hasTaskOutputs && (
+                    <Checkbox
+                        size="sm"
+                        className={styles.taskFilter}
+                        isSelected={showTaskOutputs}
+                        onChange={shown => infoPanelPreferences.setShowTaskOutputs(shown)}
+                    >
+                        <Text variant="xs">{m.desktop_outputs_from_tasks()}</Text>
+                    </Checkbox>
+                )
+            }
+        >
             <Collapsible as="Fragment" defaultOpen>
-                <ComposerBannerList label={m.desktop_workspace_outputs()}>
+                <ComposerBannerList
+                    label={m.desktop_workspace_outputs()}
+                    renderEmptyState={() => (
+                        <Text variant="xs" color="secondary" className={styles.empty}>
+                            {m.desktop_outputs_no_chat_outputs()}
+                        </Text>
+                    )}
+                >
                     {entries.map(entry => {
                         const { key, displayReference: reference, origin, own, task } = entry;
                         const sharedFile = source && task && !isUrlReference(entry.reference) ? entry.reference : null;
@@ -487,6 +516,9 @@ export const SummaryOutputs = observer(function SummaryOutputs({ chat }: { chat:
                         const { name, icon, hint } = view;
                         const opens = view.opens || sharedFile !== null;
                         const sourceName = task?.key ?? origin;
+                        const currentTask = task && project.taskById(task.id);
+                        const status =
+                            currentTask && project.statuses.find(status => status.id === currentTask.statusId);
 
                         return (
                             <GridListItem
@@ -501,17 +533,27 @@ export const SummaryOutputs = observer(function SummaryOutputs({ chat }: { chat:
                                         <span className={styles.end}>
                                             {task && (
                                                 <RowControls>
-                                                    <Button
-                                                        variant="inline"
-                                                        className={styles.task}
-                                                        tooltip={task.title}
-                                                        onPress={() => {
-                                                            ui.openTask(task.id);
-                                                            closeSummary();
-                                                        }}
+                                                    <TaskPreview
+                                                        title={currentTask?.title ?? task.title}
+                                                        description={currentTask?.description}
+                                                        status={status}
+                                                        start={previewStart(task.id, closeSummary)}
+                                                        placement="left"
                                                     >
-                                                        {task.key}
-                                                    </Button>
+                                                        {previewId => (
+                                                            <Button
+                                                                variant="inline"
+                                                                className={styles.task}
+                                                                aria-describedby={previewId}
+                                                                onPress={() => {
+                                                                    ui.openTask(task.id);
+                                                                    closeSummary();
+                                                                }}
+                                                            >
+                                                                {task.key}
+                                                            </Button>
+                                                        )}
+                                                    </TaskPreview>
                                                 </RowControls>
                                             )}
                                             {origin && (
