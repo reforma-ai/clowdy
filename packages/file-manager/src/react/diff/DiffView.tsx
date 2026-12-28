@@ -41,6 +41,27 @@ const DIFF_TIMEOUT_MS = 200;
 const hostExtensions = new Compartment();
 const lineWrapping = new Compartment();
 
+/** The views whose next scroll is only asked for to have them measured (`measureNow`), and is dropped. */
+const measuring = new WeakSet<EditorView>();
+const dropMeasuringScroll = EditorView.scrollHandler.of(view => measuring.delete(view));
+
+/**
+ * Gives the editor its real height before it is painted, wherever it stands. CodeMirror does not measure an editor outside the window: it
+ * counts its lines at 14px until the editor scrolls in, and then the whole of it grows at once and throws what is on screen away by
+ * thousands of pixels. It does measure one that is asked to scroll, so it is asked to and the scroll itself is dropped.
+ */
+function measureNow(view: EditorView): void {
+    const { top, bottom } = view.dom.getBoundingClientRect();
+
+    if (bottom <= 0 || top >= window.innerHeight) {
+        measuring.add(view);
+        view.dispatch({ effects: EditorView.scrollIntoView(0) });
+    }
+
+    // Reading a height makes the measure that is due happen now.
+    view.elementAtHeight(0);
+}
+
 export interface DiffViewProps {
     /** The file's path: its name picks the language and labels the text for screen readers. */
     path: string;
@@ -57,6 +78,8 @@ export interface DiffViewProps {
     /** Wrap long lines to fit the view. */
     wrap?: boolean;
     className?: string;
+    /** The editor stands at its measured height, before it is painted: a host that held the place of the diff lets go of it. */
+    onDrawn?: () => void;
 }
 
 /** The language for the file: `undefined` while it loads or while the view is not wanted, `null` for plain text. */
@@ -196,6 +219,7 @@ function createState(
                       collapseUnchanged: { margin: COLLAPSE_MARGIN, minSize: COLLAPSE_MIN_LINES },
                   })
                 : allAdded,
+            dropMeasuringScroll,
             hostExtensions.of(host),
             lineWrapping.of([]),
         ],
@@ -215,8 +239,13 @@ export function DiffView({
     estimatedLines,
     wrap = false,
     className,
+    onDrawn,
 }: DiffViewProps) {
     const [view, setView] = useState<EditorView | null>(null);
+    const onDrawnRef = useRef(onDrawn);
+
+    onDrawnRef.current = onDrawn;
+
     const hostRef = useRef<Extension>([]);
     const label = useCallback((locale: AppLocale) => m.common_changes_in({ name: basename(path) }, { locale }), [path]);
 
@@ -269,6 +298,14 @@ export function DiffView({
             view.dispatch({ effects: lineWrapping.reconfigure(wrap ? EditorView.lineWrapping : []) });
         }
     }, [view, wrap, path, original, modified, language]);
+
+    // Last, so it measures the state with the extensions and the wrapping it is shown with.
+    useLayoutEffect(() => {
+        if (view && language !== undefined) {
+            measureNow(view);
+            onDrawnRef.current?.();
+        }
+    }, [view, wrap, original, modified, language]);
 
     return (
         <ScrollChromeRoot
