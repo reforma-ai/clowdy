@@ -1,5 +1,5 @@
 import * as m from '@clowdy/i18n/messages';
-import { AttentionCircle, AttentionTriangle, Close as CloseIcon, Completed, Info } from '@clowdy/icons/14';
+import { AttentionCircle, AttentionTriangle, Close as CloseIcon, Completed, Info, Oclock } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useSyncExternalStore } from 'react';
@@ -44,8 +44,11 @@ export type ToastOptions = {
     contrast?: boolean;
 };
 
-/** What a toast is about, as an icon in the tile at its start. An error has no cross: beside the close button it would look like another one. */
-const TYPE_ICONS: Partial<Record<NonNullable<ToastOptions['type']>, ComponentType<SVGProps<SVGSVGElement>>>> = {
+type ToastIcon = ComponentType<SVGProps<SVGSVGElement>>;
+
+/** An error uses an alert icon so the close button is the only cross. */
+const TYPE_ICONS: Record<NonNullable<ToastOptions['type']>, ToastIcon> = {
+    default: Info,
     info: Info,
     accent: AttentionCircle,
     warning: AttentionTriangle,
@@ -60,6 +63,7 @@ interface ToastStatus {
 
 interface ToastProgress {
     total: number;
+    icon?: ToastIcon;
     format?: (value: number | null) => string;
     subscribe: (listener: () => void) => () => void;
     getSnapshot: () => { value: number | null };
@@ -217,9 +221,9 @@ export const ToastRegion = observer(function ToastRegion({
     return (
         <AriaToastRegion queue={queue} className={styles.region} data-toast-region="">
             {({ toast: t }) => {
-                // The spinner and the bar already say what is going on.
-                const TypeIcon =
-                    t.content.spinner || t.content.progress ? undefined : TYPE_ICONS[t.content.type ?? 'default'];
+                const Icon = t.content.progress
+                    ? (t.content.progress.icon ?? Oclock)
+                    : TYPE_ICONS[t.content.type ?? 'default'];
                 const node = (
                     <Toast
                         toast={t}
@@ -240,14 +244,13 @@ export const ToastRegion = observer(function ToastRegion({
                             />
                         )}
                         <div className={styles.body}>
-                            {TypeIcon && (
-                                <span className={styles.mark} data-toast-icon="" aria-hidden>
-                                    <TypeIcon />
-                                </span>
-                            )}
-                            {t.content.spinner && (
+                            {t.content.spinner ? (
                                 <span className={styles.mark} data-toast-spinner="">
                                     <Spinner size="xs" aria-hidden="true" />
+                                </span>
+                            ) : (
+                                <span className={styles.mark} data-toast-icon="" aria-hidden>
+                                    <Icon />
                                 </span>
                             )}
                             <div className={styles.content}>
@@ -350,12 +353,15 @@ export const toast = {
     progress: ({
         title,
         total,
+        icon,
         format,
         cancel,
         initialValue = 0,
     }: {
         title: string;
         total: number;
+        /** The operation shown in the leading tile. */
+        icon?: ToastIcon;
         format?: (value: number | null) => string;
         cancel?: { label: string; onPress: () => void };
         initialValue?: number | null;
@@ -364,10 +370,11 @@ export const toast = {
         const listeners = new Set<() => void>();
         const key = queue.add({
             title,
-            type: 'info',
+            type: 'default',
             cancel,
             progress: {
                 total,
+                icon,
                 format,
                 subscribe: listener => {
                     listeners.add(listener);

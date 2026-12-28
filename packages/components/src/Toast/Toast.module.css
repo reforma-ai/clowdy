@@ -143,12 +143,7 @@
         min-width: 0;
     }
 
-    /* Words with no tile before them keep off the edge themselves. */
-    .body:not(:has(.mark)) {
-        padding-left: var(--toast-gap);
-    }
-
-    /* The tile at the start: an icon in the color of the type, or a spinner in the color of the text. */
+    /* The tile uses the toast's text color unless its type supplies a status color. */
     .mark {
         display: flex;
         align-items: center;

@@ -37,13 +37,14 @@ it('shows a progress description only when it differs from the title', async () 
     element.remove();
 });
 
-it('has an icon for its type, unless a spinner or a bar shows what is going on', async () => {
+it('uses one leading tile for messages, status, results, and progress', async () => {
     const element = document.createElement('div');
     document.body.append(element);
     const root = createRoot(element);
     await act(async () => root.render(<ToastRegion />));
     const icons = () => document.querySelectorAll('[data-toast-icon] svg').length;
     const keys: string[] = [];
+    const OperationIcon = () => <svg data-operation-icon="" aria-hidden="true" />;
 
     await act(async () => void keys.push(toast.show({ message: 'Archived' })));
     await act(async () => void keys.push(toast.info({ message: 'Creating', spinner: true })));
@@ -51,12 +52,25 @@ it('has an icon for its type, unless a spinner or a bar shows what is going on',
     await act(async () => {
         progress = toast.progress({ title: 'Uploading', total: 1 });
     });
-    expect(icons()).toBe(0);
+    expect(icons()).toBe(2);
+    expect(document.querySelectorAll('[data-toast-spinner]')).toHaveLength(1);
+    expect(document.querySelectorAll('[role="progressbar"]')).toHaveLength(1);
 
     await act(async () => void keys.push(toast.error({ message: 'Failed' })));
-    expect(icons()).toBe(1);
+    expect(icons()).toBe(3);
+
+    let merge!: ReturnType<typeof toast.progress>;
+    await act(async () => {
+        merge = toast.progress({ title: 'Merging branches', icon: OperationIcon, total: 1, initialValue: null });
+    });
+    const operation = document.querySelector('[data-operation-icon]')?.closest('[data-toast]');
+    expect(operation).toBeDefined();
+    expect(operation?.querySelector('[data-toast-icon]')).not.toBeNull();
+    expect(operation?.querySelector('[role="progressbar"]')).not.toBeNull();
+    expect(operation?.querySelector('[data-toast-spinner]')).toBeNull();
 
     await act(async () => {
+        merge.close();
         progress.close();
         for (const key of keys) toast.queue.close(key);
     });
