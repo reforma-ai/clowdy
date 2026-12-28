@@ -94,6 +94,11 @@
     background-color: var(--color-modal-overlay);
 }
 
+/* The pictures of a switch of space are drawn above the page, so the shade over the chat has one too, or the chat would shine through it (`base.css`). */
+:global(html[data-space-switch]) .scrim {
+    view-transition-name: chat-scrim;
+}
+
 .listBar {
     display: flex;
     flex: none;
