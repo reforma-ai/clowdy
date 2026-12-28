@@ -49,7 +49,10 @@ export function TaskPreview({
             card.current?.querySelectorAll<HTMLElement>('[data-description], [data-start]:not([disabled])') ?? []
         );
     const cancel = () => clearTimeout(timer.current);
-    const show = () => {
+    // The focus of a press opens nothing: the press is for the task, and a finger has no way to put the card away.
+    const show = (event: { target: EventTarget | null }) => {
+        if (!(event.target instanceof Element) || !event.target.matches(':focus-visible')) return;
+
         cancel();
         setOpen(true);
     };
@@ -73,7 +76,9 @@ export function TaskPreview({
     useEffect(() => {
         if (!row || !target.current) return;
         const element = target.current;
-        const enter = () => {
+        const enter = (event: PointerEvent) => {
+            if (event.pointerType === 'touch') return;
+
             hovered.current = true;
             scheduleShow();
         };
@@ -119,7 +124,9 @@ export function TaskPreview({
             onPointerEnter={
                 row
                     ? undefined
-                    : () => {
+                    : event => {
+                          if (event.pointerType === 'touch') return;
+
                           hovered.current = true;
                           scheduleShow();
                       }

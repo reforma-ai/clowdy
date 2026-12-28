@@ -10,6 +10,7 @@ import {
 } from '@clowdy/components/Scrollable';
 import { Show } from '@clowdy/components/Show';
 import * as m from '@clowdy/i18n/messages';
+import { remPixels } from '@clowdy/lib/css-units';
 import { computed } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -648,8 +649,8 @@ export const Explorer = observer(function Explorer({
                                 data={data}
                                 width={width}
                                 height={height}
-                                rowHeight={ROW_HEIGHT}
-                                indent={INDENT}
+                                rowHeight={remPixels(ROW_HEIGHT)}
+                                indent={remPixels(INDENT)}
                                 openByDefault={false}
                                 initialOpenState={initialOpenState}
                                 // Filtered, the tree shows the files the filter found, the inline new row, and the folders above them, open.

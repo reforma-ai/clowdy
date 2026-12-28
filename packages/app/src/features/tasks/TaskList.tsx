@@ -1,6 +1,7 @@
 import { GridList, GridListItem, RowControls } from '@clowdy/components/List';
 import { FoldButton } from '@clowdy/components/Panel';
 import * as m from '@clowdy/i18n/messages';
+import { remPixels } from '@clowdy/lib/css-units';
 import { createContext, memo, use, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
 
 import { AgentChip } from '../../shared';
@@ -17,7 +18,7 @@ import type { CSSProperties, Ref } from 'react';
 import type { TaskNotes } from './scopeView';
 import type { TreeRow } from './taskTree';
 
-/** The height of a row and the gap between rows, in px: the virtualized list places its rows by them, so the CSS draws the same. */
+/** The height of a row and the gap between rows, in px of the design (`remPixels`): the virtualized list places its rows by them, so the CSS draws the same. */
 const ROW_HEIGHT = 30;
 const ROW_GAP = 2;
 /** The room above the first row and below the last. */
@@ -138,11 +139,12 @@ export function TaskList({
 
         if (!element) return;
 
-        const top = LIST_PADDING + index * (ROW_HEIGHT + ROW_GAP);
+        const rowHeight = remPixels(ROW_HEIGHT);
+        const top = remPixels(LIST_PADDING + index * (ROW_HEIGHT + ROW_GAP));
 
         if (top < element.scrollTop) element.scrollTop = index === 0 ? 0 : top;
-        else if (top + ROW_HEIGHT > element.scrollTop + element.clientHeight)
-            element.scrollTop = top + ROW_HEIGHT - element.clientHeight;
+        else if (top + rowHeight > element.scrollTop + element.clientHeight)
+            element.scrollTop = top + rowHeight - element.clientHeight;
     };
 
     useImperativeHandle(
@@ -195,7 +197,13 @@ export function TaskList({
                     dependencies={[openId]}
                     selectionMode="multiple"
                     selectedKeys={selectedIds}
-                    virtualized={virtual.current && { rowSize: ROW_HEIGHT, gap: ROW_GAP, padding: LIST_PADDING }}
+                    virtualized={
+                        virtual.current && {
+                            rowSize: remPixels(ROW_HEIGHT),
+                            gap: remPixels(ROW_GAP),
+                            padding: remPixels(LIST_PADDING),
+                        }
+                    }
                 >
                     {row => <TaskRow id={row.task.id} row={row} isOpen={row.task.id === openId} />}
                 </GridList>

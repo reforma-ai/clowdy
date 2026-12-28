@@ -1,5 +1,6 @@
 import { Search } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
+import { usesScreenKeyboard } from '@clowdy/lib/screenKeyboard';
 import { useCallback, useMemo, useState } from 'react';
 import { Autocomplete as RACAutocomplete, type AutocompleteProps as RACAutocompleteProps } from 'react-aria-components';
 
@@ -67,7 +68,8 @@ export function Autocomplete({
                         variant="inline"
                         placeholder={placeholder}
                         aria-label={placeholder ?? ariaLabel}
-                        autoFocus={autoFocus}
+                        // A keyboard on the screen would come up over the list that was asked for.
+                        autoFocus={autoFocus && !usesScreenKeyboard()}
                         isDisabled={isDisabled}
                         onKeyDown={onKeyDown}
                         className={cn(styles.searchInput, inputClassName)}

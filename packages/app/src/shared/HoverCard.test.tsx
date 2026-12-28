@@ -78,6 +78,14 @@ it('opens at once for the keyboard, and closes on Escape without letting the key
     const outside = vi.fn();
 
     document.addEventListener('keydown', outside);
+
+    // The focus of a press is not the keyboard's.
+    const matches = vi.spyOn(row(), 'matches').mockReturnValue(false);
+    await fire(row(), 'focusin');
+
+    expect(card()).toBeNull();
+
+    matches.mockImplementation(selector => selector === ':focus-visible');
     await fire(row(), 'focusin');
 
     expect(card()).not.toBeNull();

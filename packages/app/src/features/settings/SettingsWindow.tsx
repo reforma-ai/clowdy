@@ -23,6 +23,7 @@ import {
     WorktreeFolder,
 } from '@clowdy/icons/14';
 import { AiProviders, Keyboard, Logout, Microphone, Notifications } from '@clowdy/icons/16';
+import { usesScreenKeyboard } from '@clowdy/lib/screenKeyboard';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -337,6 +338,8 @@ const WEB_AUTH_SETTINGS_PAGES = new Set<SettingsPage>(['account', 'organization'
 export const SettingsWindow = observer(function SettingsWindow() {
     const root = useRootStore();
     const { ui, projects: localProjects, allSharedSpaces: sharedSpaces } = root;
+    // A keyboard on the screen has no keys to press a shortcut with.
+    const hasShortcuts = !usesScreenKeyboard();
     const [searchQuery, setSearchQuery] = useState('');
     const [headerTarget, setHeaderTarget] = useState<HTMLDivElement | null>(null);
     const [footerTarget, setFooterTarget] = useState<HTMLDivElement | null>(null);
@@ -346,10 +349,11 @@ export const SettingsWindow = observer(function SettingsWindow() {
         () =>
             PAGES.filter(candidate => {
                 if (root.cloudOnly && WEB_EXCLUDED_SETTINGS_PAGES.has(candidate.id)) return false;
+                if (!hasShortcuts && candidate.id === 'shortcuts') return false;
                 if (!hasWebAuth && WEB_AUTH_SETTINGS_PAGES.has(candidate.id)) return false;
                 return true;
             }),
-        [root.cloudOnly, hasWebAuth]
+        [root.cloudOnly, hasWebAuth, hasShortcuts]
     );
     const spaces = root.inSpaceOrder([...localProjects, ...sharedSpaces.map(choice => root.sharedProject(choice))]);
     const scopedTransport = selectedSettingsTransport(root);

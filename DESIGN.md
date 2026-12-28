@@ -226,9 +226,15 @@ No page max-width or marketing grid in the product shell. Workspace and editor a
 A phone is `COMPACT_SCREEN_QUERY` in `@clowdy/lib/compactScreen`: a screen under 768px, or a short touch one. The desktop window is never that narrow. `AppShell` gives it `MobileShell`, which is made of the same screens as the wide shell.
 
 - Three views slide: the chat list over the left part, the chat, the tools over the whole screen. The app opens on the chat. Buttons at the top of the chat open the sides, and so does a swipe with two fingers. One finger keeps its own swipes: reply, switch the space, scroll wide content.
+- The chat list has no row of Spaces, whatever Settings say: its title is the menu of them, and a swipe over the list goes to the next one.
 - The tools are Info, Changes, Tasks, Files and Docs, in a bar at the bottom with Chat first. Files and Docs are view only. Ask `ui.hasPanelTab(tab)` before offering a tool, so nothing leads to one that is not there.
 - A feature does not ask for the screen size. What differs lives in the shell and the layout components: `ScreenLayout`, `SplitView` (one column at a time), `Modal` (a bottom drawer, unless `compact: 'window'`) and `SettingsLayout` (the list, then the page with Back).
-- Bar buttons are 40px and fields have 16px text, below which Safari zooms into them. An action shown on hover needs another way on `(hover: none)`.
+- The root size is 115% on a phone, so everything in `rem` is larger: text, spacing, controls and icons. Code that lays out by numbers takes them through `remPixels` (`@clowdy/lib/css-units`).
+- Fields have 16px text in Safari on iOS, below which it zooms into them. Other browsers keep the size of the text around them.
+- An action shown on hover is always shown on `(hover: none)`, or has another way there. A chevron that takes the place of an icon stands beside it. Hover cards ignore a finger and open for `:focus-visible` only.
+- A popover that opens at the side of its trigger, a submenu for one, opens under it on a narrow screen. `Popover` does this.
+
+What depends on the keyboard asks `usesScreenKeyboard()` (`@clowdy/lib/screenKeyboard`), not the screen size or the touch: a tablet has the wide layout and a drawn keyboard, and may have a real one connected. With a drawn keyboard an opened chat or list takes no focus, Enter is a new line, a message to a busy agent waits in the queue unless Settings say otherwise, and neither a shortcut nor the Shortcuts page is shown (`html[data-screen-keyboard]`).
 
 ## Elevation & Depth
 

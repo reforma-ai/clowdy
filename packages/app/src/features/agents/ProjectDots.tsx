@@ -34,7 +34,11 @@ export function ProjectDots() {
                 position.current = { x: Number.NaN, y: Number.NaN };
                 setRow(null);
             }}
-            onFocusCapture={event => setRow((event.target as Element).closest<HTMLElement>('[data-project-dot]'))}
+            onFocusCapture={event => {
+                const target = event.target as Element;
+
+                if (target.matches(':focus-visible')) setRow(target.closest<HTMLElement>('[data-project-dot]'));
+            }}
             onBlurCapture={event => {
                 if (!event.currentTarget.contains(event.relatedTarget)) setRow(null);
             }}
