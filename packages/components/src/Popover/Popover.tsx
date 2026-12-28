@@ -10,6 +10,8 @@ import {
     type PopoverProps as RACPopoverProps,
 } from 'react-aria-components';
 
+import { ModalContext } from '../Modal/hooks/useModalProvider';
+import { Z_INDEX } from '../modals/layers';
 import { type OverlayWidth, resolveOverlayWidth } from '../utils/resolveOverlayWidth';
 import styles from './Popover.module.css';
 
@@ -53,6 +55,15 @@ function usePlacement(asked: RACPopoverProps['placement']): RACPopoverProps['pla
     return isNarrow && /^(left|right|start|end)/.test(placement ?? '') ? 'bottom start' : asked;
 }
 
+/** A popover opened from a dialog of a layer above popovers (a confirmation) goes over that dialog. */
+function useLayer(): CSSProperties | undefined {
+    const zIndex = useContext(ModalContext)?.modal.options.zIndex;
+
+    return zIndex !== undefined && zIndex >= Z_INDEX.popover
+        ? ({ '--z-popover': zIndex + 1 } as CSSProperties)
+        : undefined;
+}
+
 export function PopoverTrigger(props: DialogTriggerProps) {
     return <DialogTrigger {...props} />;
 }
@@ -74,7 +85,8 @@ export function Popover({
     const placement = usePlacement(asked);
     const paddingClass = PADDING_CLASSES[spacing as Spacing];
 
-    const style = widthStyle != null || styleProp != null ? { ...styleProp, ...widthStyle } : undefined;
+    const layer = useLayer();
+    const style = { ...layer, ...styleProp, ...widthStyle };
 
     return (
         <RACPopover

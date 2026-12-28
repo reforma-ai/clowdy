@@ -4705,7 +4705,7 @@
     "desktop_ssh_ask_command": "Command",
     "desktop_ssh_ask_key": "Key",
     "desktop_ssh_ask_fingerprint": "Fingerprint",
-    "desktop_ssh_ask_unknown_server": "This Mac does not know this server. The device gave its name, so check the fingerprint if you are not sure.",
+    "desktop_ssh_ask_unknown_server": "This Mac has not connected to this server before, so Clowdy cannot confirm its name. Allow this only if you expected the login.",
     "desktop_ssh_ask_unverified_server": "Clowdy cannot confirm which server this is. The device gave the name, so allow this only if you started the login.",
     "desktop_ssh_ask_remember": "Remember this answer",
     "desktop_ssh_ask_once": "Only this time",

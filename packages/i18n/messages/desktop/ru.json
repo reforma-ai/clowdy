@@ -4853,7 +4853,7 @@
     "desktop_ssh_ask_command": "Команда",
     "desktop_ssh_ask_key": "Ключ",
     "desktop_ssh_ask_fingerprint": "Отпечаток",
-    "desktop_ssh_ask_unknown_server": "Этот Mac не знает этот сервер. Имя сообщило устройство, поэтому при сомнениях проверьте отпечаток.",
+    "desktop_ssh_ask_unknown_server": "Этот Mac раньше не подключался к этому серверу, поэтому Clowdy не может подтвердить его имя. Разрешайте, только если ожидали этот вход.",
     "desktop_ssh_ask_unverified_server": "Clowdy не может подтвердить, что это за сервер. Имя сообщило устройство, поэтому разрешайте, только если вы сами начали вход.",
     "desktop_ssh_ask_remember": "Запомнить ответ",
     "desktop_ssh_ask_once": "Только сейчас",
