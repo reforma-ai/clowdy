@@ -742,6 +742,7 @@ export const StreamView = observer(function StreamView({
                                 {onQuote => (
                                     <SelectionReply
                                         scope={scroller}
+                                        bottomInset={inset}
                                         onReply={onQuote}
                                         onSideChat={messageActions?.onSideChat}
                                     />
