@@ -112,11 +112,13 @@ Choose how far the agent can go on its own:
 
 - **Manual** finishes the current request, delivers changes locally if configured, and waits for your next message.
 - **Copilot** can carry work through verification, open a pull request and address feedback when configured. You decide when to merge.
-- **Autopilot** can also post replies to pull request comments and merge once checks pass and review rules allow it, if you enable those actions.
+- **Autopilot** can also post replies to pull request comments and merge once checks pass and review rules allow it, if you enable those actions. The agent does the merge itself and follows the deployments and releases it starts.
 
 Set when the agent asks you to make a decision, which reviews to run and how to deliver the changes. You can step in at any point.
 
 **Steer or queue — your choice.** Keep writing while an agent is working. Steer sends new instructions as soon as the agent can receive them; Queue lets it finish its current turn before starting the next. Queue several follow-ups, reorder or edit them, or send one early. Choose your preferred behavior in Settings → Chat and use Cmd+Enter on macOS or Ctrl+Enter on Windows for the other option.
+
+**Outputs in one place** (awaiting integration): The Info panel lists the files, folders and links a chat, its threads and its tasks produced, so a plan, report or preview is one click away.
 
 **Live work progress** (awaiting integration): When an agent reports a structured checklist, the Info panel shows every step above Tasks and Agents, the message box can show the same panel based on Settings → Chat, and chat rows plus the activity menu wrap their status dot in a progress pill with a step-list card on hover. Short requests without a checklist show the regular working indicator.
 

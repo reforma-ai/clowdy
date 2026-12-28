@@ -10,6 +10,8 @@ import type { BackendTransaction } from './database';
 
 export const IDEMPOTENCY_KEY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const IDEMPOTENCY_CLEANUP_INTERVAL_MS = 60_000;
+/** Answers kept for one person's own notes. Those of a Space count against the text quota of its Organization. */
+const MAX_PERSONAL_ANSWERS = 200;
 
 export const idempotencyKeySchema = z.string().regex(BACKEND_IDEMPOTENCY_KEY_PATTERN);
 
@@ -67,6 +69,12 @@ export interface IdempotencyRunOptions<T> {
  */
 export class BackendIdempotency {
     private nextCleanup = 0;
+    private readonly repeats = new WeakSet<BackendTransaction>();
+
+    /** Whether the transaction only gave a stored answer again, so nothing was written. */
+    repeated(tx: BackendTransaction): boolean {
+        return this.repeats.has(tx);
+    }
 
     /** Combines and validates the optional header and body idempotency keys. */
     resolveKey(headerKey: string | undefined, bodyKey: unknown): string | undefined {
@@ -98,6 +106,7 @@ export class BackendIdempotency {
             if (existing.route !== route || existing.requestHash !== hash) {
                 throw new BackendError('conflict', 'Idempotency key was already used for a different request');
             }
+            this.repeats.add(tx);
             return JSON.parse(existing.response) as T;
         }
 
@@ -114,6 +123,13 @@ export class BackendIdempotency {
                 "expiresAt"=excluded."expiresAt"`,
             [scope, principal, key, route, hash, JSON.stringify(result), now, expiresAt]
         );
+        if (!scope.startsWith('space:'))
+            await tx.execute(
+                `DELETE FROM idempotency_keys WHERE scope=$1 AND "createdAt"<(
+                    SELECT "createdAt" FROM idempotency_keys WHERE scope=$1 ORDER BY "createdAt" DESC LIMIT 1 OFFSET ${MAX_PERSONAL_ANSWERS - 1}
+                )`,
+                [scope]
+            );
         return result;
     }
 }

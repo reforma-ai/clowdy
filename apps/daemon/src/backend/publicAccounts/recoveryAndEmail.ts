@@ -94,6 +94,8 @@ export async function requestAccountEmailChange(
     const row = await runtime.db.read(tx =>
         queryOne<{ password: string }>(tx, 'SELECT password FROM account_passwords WHERE "userId"=$1', [userId])
     );
+    // The same limit as sign-in: a borrowed session must not become a way to guess the password.
+    await runtime.auth.reserveAttempts([[`email-change:${userId}`, 8]]);
     if (!row || !(await Bun.password.verify(password, row.password)))
         throw new BackendError('forbidden', 'The password is incorrect', { key: 'daemon_4fe4e97f0f01' });
     const message = await runtime.db.write(async tx => {

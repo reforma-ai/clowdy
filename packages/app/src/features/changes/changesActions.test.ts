@@ -222,6 +222,7 @@ describe('syncButton', () => {
             kind: 'no_origin',
             label: 'No origin',
             line: 'Resolve conflicts first',
+            tone: 'danger',
             title: 'Resolve conflicts first',
         });
         // A repository that has an origin never offers it, and Publish branch is a different state.
@@ -250,6 +251,7 @@ describe('syncButton', () => {
         expect(sync(status({ merging: { conflicts: 2 } }))).toMatchObject({
             kind: 'blocked',
             line: 'Resolve conflicts first',
+            tone: 'danger',
             title: 'Resolve conflicts first',
         });
         expect(sync(status({ rebasing: true }))).toMatchObject({
@@ -259,7 +261,7 @@ describe('syncButton', () => {
         });
     });
 
-    it('prefers upstream work to a base update, then fetches when both are level', () => {
+    it('pulls incoming upstream work first, updates from the base before pushing, and fetches when both are level', () => {
         const base = { ...READY, behind: 6 };
         expect(sync(status())).toMatchObject({
             kind: 'fetch',
@@ -275,6 +277,12 @@ describe('syncButton', () => {
             title: '6 commits to merge from main',
         });
         expect(sync(status({ base }, { ahead: 3 }))).toMatchObject({
+            kind: 'update',
+            action: 'update',
+            behind: 6,
+            title: '6 commits to merge from main',
+        });
+        expect(sync(status({}, { ahead: 3 }))).toMatchObject({
             kind: 'push',
             label: 'Push 3 commits',
             action: 'sync',
@@ -288,7 +296,7 @@ describe('syncButton', () => {
             behind: 2,
             title: '2 commits to pull',
         });
-        expect(sync(status({ lastFetchedAt: FETCHED }, { ahead: 1, behind: 2 }))).toMatchObject({
+        expect(sync(status({ base, lastFetchedAt: FETCHED }, { ahead: 1, behind: 2 }))).toMatchObject({
             kind: 'sync',
             label: 'Pull & Push 1 commit',
             action: 'sync',

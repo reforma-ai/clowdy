@@ -122,7 +122,10 @@ export class ProjectState implements TaskHost {
     eventsReload = 0;
     /** Bumped on `chat.pullRequests.changed` events so sidebars and summaries reload chat-linked PRs. */
     chatPullRequestsRevisions = new Map<ChatId, number>();
-    chatPullRequestsReload = 0;
+    /** Bumped on `chat.outputs.changed` events, by top-level chat, so the Info panel reads its outputs again. */
+    chatOutputsRevisions = new Map<ChatId, number>();
+    /** Counts the snapshots: after one, what chats hold beside them (pull requests, outputs) is read again. */
+    chatExtrasReload = 0;
     /**
      * The archived tasks this window has read or seen archived, by id, in memory only: the snapshot leaves the archive out, and a mention, a dependency or the history
      * names an archived task by its id or its key. The ones read longest ago are let go past `ARCHIVED_MEMORY_LIMIT`, and a task that is restored or deleted is dropped
@@ -179,6 +182,7 @@ export class ProjectState implements TaskHost {
             commentsRevisions: observableShallow,
             eventsRevisions: observableShallow,
             chatPullRequestsRevisions: observableShallow,
+            chatOutputsRevisions: observableShallow,
             backendExtras: observableShallow,
             source: observableRef,
             archivedKnown: observableShallow,
@@ -266,7 +270,7 @@ export class ProjectState implements TaskHost {
         this.error = '';
         this.commentsReload++;
         this.eventsReload++;
-        this.chatPullRequestsReload++;
+        this.chatExtrasReload++;
         this.onSnapshot?.(snapshot);
 
         const queued = this.#queue.splice(0);
@@ -331,6 +335,7 @@ export class ProjectState implements TaskHost {
 
                 this.chats.delete(data.chatId);
                 this.chatPullRequestsRevisions.delete(data.chatId);
+                this.chatOutputsRevisions.delete(data.chatId);
                 gone.forEach(runId => this.runs.delete(runId));
 
                 for (const [key, link] of this.chatTaskLinks)
@@ -389,6 +394,9 @@ export class ProjectState implements TaskHost {
                 break;
             case 'chat.pullRequests.changed':
                 this.#bumpChatPullRequests(data.chatId);
+                break;
+            case 'chat.outputs.changed':
+                this.chatOutputsRevisions.set(data.chatId, (this.chatOutputsRevisions.get(data.chatId) ?? 0) + 1);
                 break;
             case 'run.upserted':
                 this.runs.set(data.run.id, data.run);
@@ -845,7 +853,11 @@ export class ProjectState implements TaskHost {
     }
 
     chatPullRequestsRevision(chatId: ChatId): number {
-        return this.chatPullRequestsReload + (this.chatPullRequestsRevisions.get(chatId) ?? 0);
+        return this.chatExtrasReload + (this.chatPullRequestsRevisions.get(chatId) ?? 0);
+    }
+
+    chatOutputsRevision(chatId: ChatId): number {
+        return this.chatExtrasReload + (this.chatOutputsRevisions.get(chatId) ?? 0);
     }
 
     // The links of a task the map does not hold (an archived one, whose links the daemon keeps) are ignored by the four lists below and by `linksOfRun`.

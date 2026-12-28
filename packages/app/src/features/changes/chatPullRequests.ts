@@ -10,7 +10,8 @@ import type { Transport } from '../../daemon/transport';
 import type { ProjectState } from '../../stores/ProjectState';
 import type { PullRequestRow } from './BranchPullRequestList';
 
-function rootChatIdOf(project: ProjectState | undefined, chatId: ChatId | undefined): ChatId | undefined {
+/** The top-level chat of a chat, which holds what its threads link and add. */
+export function rootChatIdOf(project: ProjectState | undefined, chatId: ChatId | undefined): ChatId | undefined {
     if (!chatId) return undefined;
     let current = project?.chats.get(chatId);
     const seen = new Set<ChatId>();
@@ -28,6 +29,8 @@ const MAX_IDLE = 32;
 
 class ChatPullRequestFact {
     known: ChatPullRequestItem[] = [];
+    /** Whether a read has ended, also in a failure: until then an empty list says nothing. */
+    settled = false;
     readonly unlinking = new Set<string>();
     #pending?: { revision: number; request: Promise<void> };
 
@@ -73,7 +76,11 @@ class ChatPullRequestFact {
                 });
             })
             .finally(() => {
-                if (this.#pending?.request === request) this.#pending = undefined;
+                if (this.#pending?.request !== request) return;
+                this.#pending = undefined;
+                runInAction(() => {
+                    this.settled = true;
+                });
             });
         this.#pending = { revision, request };
         return request;
@@ -164,7 +171,7 @@ export function useChatPullRequests({
     }, [fact, revision, refreshKey]);
 
     const unlink = useCallback((url: string) => fact?.unlink(url, revision), [fact, revision]);
-    return { items: fact?.items ?? [], unlink };
+    return { items: fact?.items ?? [], settled: fact?.settled ?? true, unlink };
 }
 
 /** Combine current-branch PR rows with deduplicated chat-linked PR rows. */

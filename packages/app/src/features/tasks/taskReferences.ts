@@ -41,8 +41,10 @@ export interface LinkView {
     description?: string;
 }
 
-/** What the row of a URL says. The address alone tells a pull request, which is only a matter of its icon and its name: nothing is asked of the site. */
-export function linkView({ url, title }: UrlReference): LinkView {
+/**
+ * What the row of a URL says. The address alone tells a pull request, which goes by its number and its title: the one it has on its site (`requestTitle`), else the one it was given here.
+ */
+export function linkView({ url, title }: UrlReference, requestTitle?: string): LinkView {
     if (!isSafeTaskOutputUrl(url)) return { isPullRequest: false, name: title || url };
 
     const { href, host, pathname, search, hash } = new URL(url);
@@ -52,9 +54,15 @@ export function linkView({ url, title }: UrlReference): LinkView {
     if (request) {
         const [, repository, kind, number] = request;
         const words = forgeWords(kind === 'merge_requests' ? 'gitlab' : undefined);
-        const label = `${repository} ${words.reference(Number(number))}`;
+        const reference = words.reference(Number(number));
+        const shown = requestTitle || title;
 
-        return { href, isPullRequest: true, name: title || label, description: title ? `${label} (${site})` : site };
+        return {
+            href,
+            isPullRequest: true,
+            name: shown ? `${reference} ${shown}` : `${repository} ${reference}`,
+            description: shown ? `${repository} (${site})` : site,
+        };
     }
 
     const address = `${site}${pathname.replace(/\/+$/, '')}${search}${hash}`;

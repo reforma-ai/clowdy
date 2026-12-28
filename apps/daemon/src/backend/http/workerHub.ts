@@ -1,7 +1,8 @@
 import { BackendError } from '../errors';
 import { EphemeralGitChannel } from '../githubChannel';
+import { MAX_LINKED_TASKS } from '../tasks/machineChats';
 
-import type { BackendServerMessage, BackendWorkerMessage } from '@clowdy/protocol';
+import type { BackendChatActivityEntry, BackendServerMessage, BackendWorkerMessage } from '@clowdy/protocol';
 import type { ServerWebSocket } from 'bun';
 import type { InteractiveSession } from '../../http/interactive-session';
 import type { BackendTransaction } from '../database';
@@ -10,15 +11,30 @@ import type { BackendMachines } from '../machines';
 import type { BackendStore } from '../store';
 import type { BackendTasks } from '../tasks';
 import type { TunnelSocketBridge } from '../workspace/socket';
+import type { BackendAccountLimits } from './accountLimits';
 
 export interface WorkerSocketData {
     tunnelSocket?: { bridge: TunnelSocketBridge; response: Response };
     workspaceToken?: string;
     interactive?: InteractiveSession;
+    /** The account an `interactive` socket counts against. */
+    interactiveUserId?: string;
     workerToken?: string;
     machineId: string;
     ready: boolean;
     git?: EphemeralGitChannel;
+}
+
+/** Past its limit a machine goes on with one message, or one batch of its chats, in this time. */
+const SLOWDOWN_MS = 1000;
+const MAX_REPORTED_CHATS = 500;
+/** More than this waiting for its turn ends the connection; a machine reports all its chats when it connects again. */
+const MAX_HELD_BYTES = 8 * 1024 * 1024;
+
+/** Reports on chats past the limit, the newest of each chat, until they are written. */
+interface HeldReports {
+    chats: Map<string, { entry: BackendChatActivityEntry; bytes: number }>;
+    bytes: number;
 }
 
 /** Keeps the live connection of each machine and puts its requests on it. */
@@ -28,11 +44,13 @@ export class WorkerHub {
         ServerWebSocket<WorkerSocketData>,
         { tail: Promise<void>; jobs: number; bytes: number }
     >();
+    private readonly held = new WeakMap<ServerWebSocket<WorkerSocketData>, HeldReports>();
 
     constructor(
         private readonly store: BackendStore,
         private readonly machines: BackendMachines,
-        private readonly tasks: BackendTasks
+        private readonly tasks: BackendTasks,
+        private readonly limits: BackendAccountLimits
     ) {}
 
     online = (machineId: string) => this.sockets.get(machineId)?.data.ready === true;
@@ -144,6 +162,12 @@ export class WorkerHub {
         if (!message || typeof message !== 'object' || typeof message.type !== 'string') {
             throw new BackendError('invalid');
         }
+        // Reports on chats wait on the side, so they hold up nothing else. Git results answer what an account asked for.
+        const counted = message.type !== 'chat-activity' && message.type !== 'github.git.result';
+        if (counted && !this.limits.worker(machineId)) {
+            await Bun.sleep(SLOWDOWN_MS);
+            if (!this.current(socket)) return;
+        }
         if (message.type === 'hello') {
             const committed = await this.store.db.write(async tx => {
                 if (!(await this.authorized(tx, socket))) return false;
@@ -170,6 +194,15 @@ export class WorkerHub {
                 socket.data.git?.receive(message);
             return;
         }
+        if (message.type === 'chat-activity') {
+            const { entries } = message;
+            if (!Array.isArray(entries) || entries.length > MAX_REPORTED_CHATS) throw new BackendError('invalid');
+            if (this.held.has(socket) || !this.limits.worker(machineId, reportSize(entries)))
+                await this.hold(socket, entries);
+            else await this.writeChats(socket, entries);
+            if (this.current(socket)) this.send(socket, { type: 'chat-activity-ack', id: message.id });
+            return;
+        }
         const reply = await this.store.db.write(async tx => {
             if (!(await this.authorized(tx, socket))) return;
             await this.machines.seen(tx, machineId);
@@ -178,12 +211,102 @@ export class WorkerHub {
             } else if (message.type === 'result') {
                 await this.machines.result(tx, machineId, message);
                 return { type: 'result-ack', id: message.id } as const;
-            } else if (message.type === 'chat-activity') {
-                if (!Array.isArray(message.entries) || message.entries.length > 500) throw new BackendError('invalid');
-                await this.tasks.upsertMachineChats(tx, machineId, message.entries);
-                return { type: 'chat-activity-ack', id: message.id } as const;
             }
         });
         if (reply && this.current(socket)) this.send(socket, reply);
     }
+
+    private async writeChats(socket: ServerWebSocket<WorkerSocketData>, entries: BackendChatActivityEntry[]) {
+        const { machineId } = socket.data;
+        await this.store.db.write(async tx => {
+            if (!(await this.authorized(tx, socket))) return;
+            await this.machines.seen(tx, machineId);
+            await this.tasks.upsertMachineChats(tx, machineId, entries);
+        });
+    }
+
+    private async hold(
+        socket: ServerWebSocket<WorkerSocketData>,
+        entries: readonly BackendChatActivityEntry[]
+    ): Promise<void> {
+        const waiting = this.held.get(socket);
+        const held = waiting ?? { chats: new Map(), bytes: 0 };
+        const deleted: BackendChatActivityEntry[] = [];
+        for (const reported of entries) {
+            const entry = heldEntry(reported);
+            if (!entry) continue;
+            const earlier = held.chats.get(entry.id);
+            held.chats.delete(entry.id);
+            held.bytes -= earlier?.bytes ?? 0;
+            if (entry.deleted) {
+                deleted.push(entry);
+                continue;
+            }
+            const taskIds = [...new Set([...linkedTasks(earlier?.entry), ...linkedTasks(entry)])];
+            if (taskIds.length) entry.taskIds = taskIds.slice(0, MAX_LINKED_TASKS);
+            const bytes = JSON.stringify(entry).length;
+            held.chats.set(entry.id, { entry, bytes });
+            held.bytes += bytes;
+        }
+        if (held.bytes > MAX_HELD_BYTES) {
+            this.close(socket);
+            socket.close(1013, 'Worker is reporting too many chats');
+            return;
+        }
+        if (!waiting && held.chats.size) {
+            this.held.set(socket, held);
+            this.writeHeldSoon(socket, held);
+        }
+        // A deletion is reported once, never again on the next connection: it is not left to a list that ends with this one.
+        if (!deleted.length) return;
+        await Bun.sleep(SLOWDOWN_MS);
+        await this.writeChats(socket, deleted);
+    }
+
+    /** Writes what waits batch by batch, one in each `SLOWDOWN_MS`, in the order of the connection's other messages. */
+    private writeHeldSoon(socket: ServerWebSocket<WorkerSocketData>, held: HeldReports): void {
+        const timer = setTimeout(() => {
+            if (!this.current(socket)) return;
+            void this.enqueue(socket, 0, async () => {
+                const batch = [...held.chats.values()].slice(0, MAX_REPORTED_CHATS);
+                for (const { entry, bytes } of batch) {
+                    held.chats.delete(entry.id);
+                    held.bytes -= bytes;
+                }
+                if (!held.chats.size) this.held.delete(socket);
+                await this.writeChats(
+                    socket,
+                    batch.map(({ entry }) => entry)
+                );
+                if (held.chats.size) this.writeHeldSoon(socket, held);
+            });
+        }, SLOWDOWN_MS);
+        timer.unref();
+    }
 }
+
+const isShort = (value: unknown): value is string => typeof value === 'string' && value.length <= 200;
+
+/** Only what is written of a report, so nothing else a machine sends waits in memory. */
+function heldEntry(entry: BackendChatActivityEntry): BackendChatActivityEntry | undefined {
+    if (!entry || typeof entry !== 'object' || !isShort(entry.id) || !isShort(entry.spaceId)) return undefined;
+    if (entry.ownerUserId !== undefined && !isShort(entry.ownerUserId)) return undefined;
+    return {
+        id: entry.id,
+        spaceId: entry.spaceId,
+        projectId: isShort(entry.projectId) ? entry.projectId : '',
+        ...(entry.ownerUserId !== undefined && { ownerUserId: entry.ownerUserId }),
+        runStatus: isShort(entry.runStatus) ? entry.runStatus : null,
+        taskIds: linkedTasks(entry).slice(0, MAX_LINKED_TASKS).filter(isShort),
+        ...(entry.deleted && { deleted: true }),
+        createdAt: Number(entry.createdAt),
+        updatedAt: Number(entry.updatedAt),
+    };
+}
+
+const linkedTasks = (entry: BackendChatActivityEntry | undefined): readonly string[] =>
+    Array.isArray(entry?.taskIds) ? entry.taskIds : [];
+
+/** What a report weighs: its chats, and the tasks each of them is linked to. */
+const reportSize = (entries: readonly BackendChatActivityEntry[]) =>
+    entries.reduce((size, entry) => size + 1 + linkedTasks(entry).length, 0);

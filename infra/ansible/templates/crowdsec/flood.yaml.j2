@@ -1,0 +1,12 @@
+# 2000 requests at once or more than 100 a second for long. An app in normal use, or an office behind one address, stays far below.
+type: leaky
+name: clowdy/flood
+description: Too many requests from one address
+filter: evt.Meta.log_type == 'clowdy_http'
+groupby: evt.Meta.source_ip
+capacity: 2000
+leakspeed: 10ms
+blackhole: 1m
+labels:
+  service: http
+  remediation: true

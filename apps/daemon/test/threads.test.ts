@@ -1135,7 +1135,7 @@ describe('thread_spawn', () => {
     });
 
     test('applies a mode changed while the orchestrator works from its next turn', async () => {
-        const { h, project, root, on, turnOf, runOf, chatOf } = await setup();
+        const { h, engine, project, root, onPrompt, turnOf, runOf, chatOf } = await setup();
         h.ok('project.update', {
             projectId: project.id,
             settings: {
@@ -1153,15 +1153,17 @@ describe('thread_spawn', () => {
 
         gate.release();
         await waitFor(() => runOf(parent.chat.id).status === 'succeeded', 'the first turn to finish');
-        on('Go on', says('Going on'));
+        const next = () => engine.turns.find(turn => turn.prompt.startsWith('Go on'));
+        onPrompt(prompt => prompt.startsWith('Go on'), says('Going on'));
         h.ok('chat.send', { chatId: parent.chat.id, text: 'Go on' });
-        await waitFor(() => turnOf('Go on'), 'the next turn to start');
+        await waitFor(next, 'the next turn to start');
 
+        expect(next()?.prompt).toContain('These are the current settings of this chat');
         expect(toolsOf('Settle the plan')).toContain('ask_user');
         expect(framed(turnOf('Settle the plan')?.systemPrompt)).toContain('ask_user');
-        expect(toolsOf('Go on')).not.toContain('ask_user');
-        expect(framed(turnOf('Go on')?.systemPrompt)).not.toContain('ask_user');
-        expect(framed(turnOf('Go on')?.systemPrompt)).toContain('assumption');
+        expect(next()?.tools?.map(tool => tool.name)).not.toContain('ask_user');
+        expect(framed(next()?.systemPrompt)).not.toContain('ask_user');
+        expect(framed(next()?.systemPrompt)).toContain('assumption');
     });
 
     test("works in the folder of its parent's chat, and the run's own cwd still wins", async () => {

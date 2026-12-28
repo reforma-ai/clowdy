@@ -68,6 +68,13 @@ function createRecorder(isLocal = false) {
         if (url.pathname.endsWith('/browser-preview')) {
             return Response.json({});
         }
+        if (url.pathname.endsWith('/browser-target')) {
+            const parsed = body ? (JSON.parse(body) as { action?: string }) : {};
+            if (parsed.action === 'select') return Response.json({ generation: 'gen_1' });
+            return Response.json({
+                target: { sessionId: DRAFT_UUID, tabId: 'tab_1', url: 'http://localhost:3000/' },
+            });
+        }
         if (url.pathname.includes('/git/stash')) {
             const parsed = body ? (JSON.parse(body) as { action?: string }) : {};
             if (parsed.action === 'list') return Response.json({ stashes: [] });
@@ -91,6 +98,7 @@ function createRecorder(isLocal = false) {
         url: 'http://127.0.0.1:4310',
         token: 'parity-token',
         isLocal,
+        workspaceOperations: ['hosted-browser-stream', 'hosted-browser-target'],
         fetch: fetchImpl,
         sleep: async () => undefined,
     });
@@ -287,6 +295,7 @@ const ADMITTED_HTTP_METHODS: Record<string, (t: TestHttpTransport) => Promise<un
     getWorktreeRemovalOptions: t => t.getWorktreeRemovalOptions('prj_1', 'fld_1', 'wsp_1'),
     getProjectWorktrees: t => t.getProjectWorktrees('prj_1'),
     getGitPullRequest: t => t.getGitPullRequest('prj_1', PLACE),
+    getPullRequestTitle: t => t.getPullRequestTitle('prj_1', 'https://github.com/acme/app/pull/1'),
     getGitBranchPullRequests: t => t.getGitBranchPullRequests('prj_1', 'fld_1', 'main'),
     setGitPullRequestArchived: t =>
         t.setGitPullRequestArchived('prj_1', {
@@ -299,6 +308,8 @@ const ADMITTED_HTTP_METHODS: Record<string, (t: TestHttpTransport) => Promise<un
     getChatPullRequests: t => t.getChatPullRequests('prj_1', 'cht_1'),
     linkChatPullRequest: t => t.linkChatPullRequest('prj_1', 'cht_1', 'https://github.com/acme/app/pull/1', 'main'),
     unlinkChatPullRequest: t => t.unlinkChatPullRequest('prj_1', 'cht_1', 'https://github.com/acme/app/pull/1'),
+    getChatOutputs: t => t.getChatOutputs('prj_1', 'cht_1'),
+    removeChatOutput: t => t.removeChatOutput('prj_1', 'cht_1', 'cho_1'),
     getChatWorkspaceRemoval: t => t.getChatWorkspaceRemoval('cht_1'),
     getProjectSnapshot: t => t.getProjectSnapshot('prj_1', { omitTasks: true }),
     getPromptSuggestion: t => t.getPromptSuggestion('run_1'),
@@ -338,6 +349,15 @@ const ADMITTED_HTTP_METHODS: Record<string, (t: TestHttpTransport) => Promise<un
     getPowerSettings: t => t.getPowerSettings(),
     setSleepMode: t => t.setSleepMode('while-working'),
     hostedBrowser: t => t.hostedBrowser('prj_1', { action: 'frame', sessionId: DRAFT_UUID }),
+    resolveHostedRunTarget: t => t.resolveHostedRunTarget('prj_1', { runId: 'run_1', tabId: 'tab_1', place: PLACE }),
+    openHostedBrowserTarget: t =>
+        t.openHostedBrowserTarget('prj_1', {
+            sessionId: DRAFT_UUID,
+            url: 'http://localhost:3000/',
+            place: PLACE,
+        }),
+    selectHostedBrowserTarget: t =>
+        t.selectHostedBrowserTarget('prj_1', { sessionId: DRAFT_UUID, tabId: 'tab_1', place: PLACE }),
     getHostedBrowserSetup: t => t.getHostedBrowserSetup(),
     installHostedBrowser: t => t.installHostedBrowser(),
     getGitAutoSync: t => t.getGitAutoSync(),

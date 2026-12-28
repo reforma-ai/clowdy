@@ -231,7 +231,12 @@ export function ChatPage() {
             <SettingsLayout.Section title={m.desktop_settings_copy_agents_list()} searchId="chat.agents-list">
                 <SettingsLayout.Card divided>
                     {CHAT_LIST_OPTIONS.map(option => (
-                        <SettingsLayout.Row key={option.id} title={option.title} description={option.description}>
+                        <SettingsLayout.Row
+                            key={option.id}
+                            searchId={`chat.agents-list.${option.id}`}
+                            title={option.title}
+                            description={option.description}
+                        >
                             <Switch size="sm" isSelected={option.isOn()} onChange={on => option.set(on)} />
                         </SettingsLayout.Row>
                     ))}

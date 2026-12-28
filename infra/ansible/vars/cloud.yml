@@ -5,3 +5,7 @@ clowdy_restore_state: /var/lib/clowdy-ansible
 clowdy_server: "{{ clowdy_home }}/.local/bin/clowdy-server"
 clowdy_backend_port: 7810
 clowdy_pg_port: 5432
+clowdy_access_log: /var/log/caddy/access.log
+# Decoy answers carry this Server header, and CrowdSec bans whoever got one. Nothing real on the host sends it.
+clowdy_decoy_server: nginx/1.18.0
+clowdy_crowdsec_key_sha256: cd5729fe6f95d29efc48f1cfe63e0d4a3088506cf99f3cf74b572c4b70429980

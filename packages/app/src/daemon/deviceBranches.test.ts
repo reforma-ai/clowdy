@@ -29,22 +29,33 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
     'daemon/transport.ts': [2, 'Declares the fields.'],
     'daemon/usePlaceTransport.ts': [1, 'Outside a place, the default device.'],
     'features/agents/AgentList.tsx': [
-        8,
+        4,
         'This computer keeps its unlabelled sidebar group and stays visible while other devices are paused.',
     ],
-    'features/agents/DraftChat.tsx': [1, 'The device select is hidden when this computer is the only choice.'],
-    'features/agents/DraftMachineSelect.tsx': [
+    'features/agents/ChatFolder.tsx': [1, 'Worktree names on another device are kept by its Space in the account.'],
+    'features/agents/DraftChat.tsx': [
         2,
-        'Other devices can be off limits to the agent, this computer cannot.',
+        'The device select is hidden when this computer is the only choice. Worktree names on another device are kept by its Space in the account.',
+    ],
+    'features/agents/DraftMachineSelect.tsx': [
+        3,
+        'Other devices can be off limits to the agent, this computer cannot. The chip marks another device.',
     ],
     'features/agents/Screen.tsx': [
-        3,
-        'Other devices can be off limits to the agent; those that are offline are listed by the account.',
+        4,
+        'Other devices can be off limits to the agent; those that are offline are listed by the account. A chat names its device, except this computer.',
     ],
-    'features/agents/WorktreeCardHeader.tsx': [4, 'Names the device of a card, except this computer.'],
+    'features/agents/WorktreeCardHeader.tsx': [
+        2,
+        'Worktree names on another device are kept by its Space in the account. A card without a device is of this computer.',
+    ],
     'features/agents/draftDeviceTarget.ts': [1, 'A missing folder is placed by the person on this computer.'],
     'features/agents/hiddenFoldersView.ts': [7, 'This computer comes first and has no header.'],
-    'features/agents/worktreeCards.ts': [1, 'Carries the answer to the card header.'],
+    'features/agents/syncingDevices.ts': [5, 'This computer comes first, and the title band names only the others.'],
+    'features/agents/worktreeCards.ts': [
+        3,
+        'Carries the answer to the card header, and keys worktree names by the machine in the ID of a device.',
+    ],
     'features/backends/useDevice.ts': [
         8,
         'A window without a daemon has no such device; the others are reached through their account.',
@@ -84,6 +95,10 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
     'features/tasks/commands.ts': [1, 'A Space on another device may have to be opened there first.'],
     'root.ts': [2, "Opens the connection to this computer's daemon and to the others."],
     'shared/homeFolder.ts': [1, 'The home folder known before the first answer is the one of this computer.'],
+    'shell/DeviceStatusPill.tsx': [
+        2,
+        'Names the other devices that are connecting; this computer out of reach has a message of its own.',
+    ],
     'stores/ActivityStore.ts': [18, 'Whose notifications and read marks a call without a device means.'],
     'stores/RootStore.ts': [
         96,

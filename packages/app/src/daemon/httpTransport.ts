@@ -43,6 +43,7 @@ import type {
     BrowserSettings,
     BrowserSiteAccess,
     ChatId,
+    ChatOutput,
     ChatPullRequestItem,
     ChatPullRequestLink,
     ChatReadState,
@@ -611,7 +612,7 @@ export class HttpTransport implements Transport {
         )
             return http();
         const forgeRead =
-            (gitRead && /\/pull-requests?$/.test(routePath)) ||
+            (gitRead && /\/pull-request(?:s|-title)?$/.test(routePath)) ||
             (method === 'GET' &&
                 (routePath === ROUTES.gitlab ||
                     routePath === ROUTES.gitLabAccount ||
@@ -1349,6 +1350,10 @@ export class HttpTransport implements Transport {
         return this.#read(`${ROUTES.projectGitPullRequest(projectId)}?${query}`);
     }
 
+    getPullRequestTitle(projectId: ProjectId, url: string): Promise<{ title?: string }> {
+        return this.#read(`${ROUTES.projectGitPullRequestTitle(projectId)}?url=${encodeURIComponent(url)}`);
+    }
+
     getGitBranchPullRequests(
         projectId: ProjectId,
         folderId: FolderId,
@@ -1386,6 +1391,17 @@ export class HttpTransport implements Transport {
     async unlinkChatPullRequest(projectId: ProjectId, chatId: ChatId, url: string): Promise<{ removed: boolean }> {
         const route = `${ROUTES.projectChatPullRequests(projectId, chatId)}?url=${encodeURIComponent(url)}`;
         return this.#rpc('DELETE', route);
+    }
+
+    getChatOutputs(projectId: ProjectId, chatId: ChatId): Promise<{ outputs: ChatOutput[] }> {
+        return this.#get(ROUTES.projectChatOutputs(projectId, chatId));
+    }
+
+    removeChatOutput(projectId: ProjectId, chatId: ChatId, outputId: string): Promise<{ removed: boolean }> {
+        return this.#rpc(
+            'DELETE',
+            `${ROUTES.projectChatOutputs(projectId, chatId)}?id=${encodeURIComponent(outputId)}`
+        );
     }
 
     getChatWorkspaceRemoval(chatId: ChatId): Promise<ChatWorkspaceRemoval> {

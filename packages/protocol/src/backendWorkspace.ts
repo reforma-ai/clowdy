@@ -816,6 +816,14 @@ const OPERATION_SPECS = [
         deadlineMs: SLOW_DEADLINE_MS,
     }),
     defineOp({
+        operation: 'git-pull-request-title',
+        method: 'GET',
+        path: `${P}/git/pull-request-title`,
+        query: { url: value => value.length >= 1 && text(2048)(value) },
+        required: ['url'],
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({
         operation: 'git-pull-requests',
         method: 'GET',
         path: `${P}/git/pull-requests`,
@@ -855,6 +863,18 @@ const OPERATION_SPECS = [
         path: `${P}/chats/${ID_TEXT}/pull-requests`,
         query: { url: value => value.length >= 1 && text(2048)(value) },
         required: ['url'],
+    }),
+    defineOp({
+        operation: 'chat-outputs-list',
+        method: 'GET',
+        path: `${P}/chats/${ID_TEXT}/outputs`,
+    }),
+    defineOp({
+        operation: 'chat-outputs-remove',
+        method: 'DELETE',
+        path: `${P}/chats/${ID_TEXT}/outputs`,
+        query: { id },
+        required: ['id'],
     }),
 
     // --- Owner-only GitHub/remote Git operations (blocked for granted members at both tunnel endpoints) ---

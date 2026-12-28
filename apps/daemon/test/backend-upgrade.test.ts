@@ -316,6 +316,11 @@ test('a populated v9 database upgrades with a backup and keeps identities, data 
             actor: { kind: 'system' },
             detail: { from: 39, to: 40, backup: expect.stringMatching(/^backend\.v39-/) },
         }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            actor: { kind: 'system' },
+            detail: { from: 40, to: 41, backup: expect.stringMatching(/^backend\.v40-/) },
+        }),
     ]);
 
     // A second start opens cleanly: no second backup.
@@ -787,6 +792,7 @@ test('v36 upgrades cleanly through v37 with persistent idempotency_keys table an
         { detail: expect.stringContaining('"from":37,"to":38') },
         { detail: expect.stringContaining('"from":38,"to":39') },
         { detail: expect.stringContaining('"from":39,"to":40') },
+        { detail: expect.stringContaining('"from":40,"to":41') },
     ]);
 
     const actual = withSqlite(

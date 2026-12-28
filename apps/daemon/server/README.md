@@ -52,7 +52,7 @@ Take a PostgreSQL-native backup before upgrades. Rehearse restoring it to a sepa
 
 ### Backend administration
 
-Sign-in and enrollment requests are rate limited by peer address and account. Users on a shared network may encounter a temporary limit; retry after 60 seconds. Admin and worker credentials do not yet support automatic expiry or rotation. Credential reset revokes user sessions without changing the password.
+Sign-in and enrollment requests are rate limited by peer (an IPv4 address or an IPv6 /64 network) and account. Users on a shared network may encounter a temporary limit; retry after 60 seconds. Admin and worker credentials do not yet support automatic expiry or rotation. Credential reset revokes user sessions without changing the password.
 
 Administration and pairing, on the host:
 
@@ -180,7 +180,7 @@ On a Linux device, Clowdy looks for Chrome or Chromium when it opens a page. If 
 
 When a root daemon discovers Chromium automatically, its first preview creates the local `clowdy-browser` system account to run the browser. This needs `useradd`, `setpriv` and a policy that permits Chromium's unprivileged namespace sandbox. Set `CLOWDY_HOSTED_BROWSER` in `~/.config/clowdy/server.env` to use an explicit executable or launcher with its own sandboxed configuration. Restart the daemon to apply the override. A remote connection needs a daemon and Cloud relay that support the preview and setup workspace operations.
 
-As the machine owner, open **Browser** on a worktree served by that device and enter a URL. The hosted tab opens `localhost` on the Linux device. Back and Forward use Chromium's history and Reload refreshes the current page. The device-size picker applies emulation on the device. Auto uses the preview's 800 × 600 viewport. The temporary profile is discarded when the viewer closes. Text entry inside the page, saved tabs and agent actions are outside this preview.
+As the machine owner, open **Browser** on a worktree served by that device and enter a URL. The hosted tab opens `localhost` on the Linux device. Back and Forward use Chromium's history and Reload refreshes the current page. The device-size picker applies emulation on the device. Auto follows the size of the Browser panel while the preview streams, and uses an 800 × 600 viewport otherwise. You can type, select text and drag within the page. A device keeps at most three hosted tabs open. A tab closes after 60 seconds without use, and its temporary profile is discarded with it. On a supported device connected through Cloud, an agent can open a page or attach to the selected tab after site approval. Saved tabs are outside this preview.
 
 ## Agents on the server
 
@@ -347,6 +347,23 @@ use development mail settings for real accounts.
 Clowdy Cloud and backends with public registration default to a 1 GiB allowance for each Organization, including an account's personal Organization, and a 5 GiB free-space reserve on the attachment volume. All Spaces in an Organization share the allowance. The charge includes detached attachments, an estimate for filesystem allocation, and files awaiting deletion. When an Organization exceeds its allowance, existing attachments remain accessible and new uploads are refused. An upload also fails if the attachment volume would fall below the reserve.
 
 Hosted backends can set `CLOWDY_BACKEND_ATTACHMENT_QUOTA_BYTES` and `CLOWDY_BACKEND_ATTACHMENT_RESERVE_BYTES` in `backend.env`. Both take nonnegative integer byte counts. Set a value to `0` to disable that limit. Private hosted backends default to both limits disabled.
+
+## Text storage and request limits
+
+Clowdy Cloud and backends with public registration also bound what one Organization stores as text, how often one account calls the API and how many machines it has. Other backends have these limits off. Set them in `backend.env` as nonnegative integers, where `0` turns a limit off:
+
+| Setting | Default in the cloud | What it bounds |
+| --- | --- | --- |
+| `CLOWDY_BACKEND_TEXT_QUOTA_BYTES` | 268435456 (256 MiB) | Tasks, comments, history, labels, Space notes and icons of one Organization, with the answers kept for repeated requests |
+| `CLOWDY_BACKEND_READS_PER_MINUTE` | 1200 | API reads of one account |
+| `CLOWDY_BACKEND_WRITES_PER_MINUTE` | 300 | API changes of one account; an import counts as 30, a change of a Space itself as 10 |
+| `CLOWDY_BACKEND_MACHINES_PER_ACCOUNT` | 5 | Machines paired by one account, also those connected over SSH |
+
+An Organization over its text quota keeps everything it has. New tasks, comments, notes and Spaces are refused, edits go on up to 10% over the quota, tasks can still be archived past that, and reading, deleting and the retention settings always work. The size is measured from time to time and estimated in between. An answer stored for a repeated request is dropped after seven days, or after an hour when the Organization is full.
+
+An account over its machine limit keeps the machines it has and can pair them again. A new one is refused until another is removed.
+
+All windows and machines of an account share its request limits. The live connection of each machine has the same allowance of its own: past it the machine stays connected, and its reports on chats are written more slowly. Over a request limit the backend answers `429` with `Retry-After`, and the app and the agent tools send the change again later. Requests forwarded to a machine are not counted here: the tunnel has limits of its own.
 
 ## Where things are
 

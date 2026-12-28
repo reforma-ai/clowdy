@@ -6,7 +6,8 @@ import { BackendError } from '../errors';
 import { parseIdempotencyHeader } from '../idempotency';
 import { MAX_SPACE_ICON_BYTES } from '../store/spaceIcons';
 import { BackendTaskFileEffects, NeedsSpaceInitError } from '../tasks';
-import { isSpaceImportRoute, jsonResponse, STATUS } from './guards';
+import { textWrite } from '../textQuota';
+import { errorResponse, isSpaceImportRoute, jsonResponse } from './guards';
 import { AUTH_RATE_ACCOUNT_LIMIT, AUTH_RATE_PEER_LIMIT } from './rateLimit';
 import { executeSpaceGitHub } from './routes/githubExecution';
 import { AfterBackendCommit, type BackendRouteServices, type RouteEntry } from './routes/types';
@@ -33,6 +34,10 @@ const clientTrustRecoverySchema = z.strictObject({
 });
 
 const CLIENT_TRUST_RECOVERY_ROUTE = '/v1/client-trust/recovery';
+
+const MAX_INTERACTIVE_SOCKETS = 1024;
+/** One account's part of the sockets, so it cannot keep everyone else out. */
+const MAX_USER_INTERACTIVE_SOCKETS = 32;
 
 const TASK_ROUTE = /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)$/;
 const GITHUB_EXECUTE_ROUTE = /^\/v1\/spaces\/([^/]+)\/github\/execute$/;
@@ -117,23 +122,26 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
         if (request.method === 'DELETE' && taskMatch) {
             const spaceId = decodeSegment(taskMatch[1]!);
             const taskRef = decodeSegment(taskMatch[2]!);
+            const remove = async (tx: BackendTransaction, files: BackendTaskFileEffects) => {
+                const actor = await store.authenticate(tx, token);
+                if (!idempotencyKey) return tasks.remove(tx, files, actor, spaceId, taskRef);
+                const { machine } = await store.spaceFor(tx, actor, spaceId);
+                if (machine || actor.kind !== 'client')
+                    throw new BackendError('forbidden', 'Only a member can do this');
+                await store.assertSpaceExists(tx, spaceId);
+                return services.idempotency.run(tx, {
+                    scope: `space:${spaceId}`,
+                    actor,
+                    key: idempotencyKey,
+                    route: `DELETE /v1/spaces/${spaceId}/tasks/${taskRef}`,
+                    payload: null,
+                    work: () => tasks.remove(tx, files, actor, spaceId, taskRef),
+                });
+            };
             return Response.json(
-                await withTaskFileEffects(async (tx, files) => {
-                    const actor = await store.authenticate(tx, token);
-                    if (!idempotencyKey) return tasks.remove(tx, files, actor, spaceId, taskRef);
-                    const { machine } = await store.spaceFor(tx, actor, spaceId);
-                    if (machine || actor.kind !== 'client')
-                        throw new BackendError('forbidden', 'Only a member can do this');
-                    await store.assertSpaceExists(tx, spaceId);
-                    return services.idempotency.run(tx, {
-                        scope: `space:${spaceId}`,
-                        actor,
-                        key: idempotencyKey,
-                        route: `DELETE /v1/spaces/${spaceId}/tasks/${taskRef}`,
-                        payload: null,
-                        work: () => tasks.remove(tx, files, actor, spaceId, taskRef),
-                    });
-                })
+                await withTaskFileEffects((tx, files) =>
+                    store.textQuota.around(tx, { spaceId, kind: 'delete' }, () => remove(tx, files))
+                )
             );
         }
         const uploadAttachmentMatch = UPLOAD_ATTACHMENT_ROUTE.exec(url.pathname);
@@ -165,11 +173,18 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
             const spaceId = decodeSegment(spaceIconMatch[1]!);
             const bytes = await readBytes(request, MAX_SPACE_ICON_BYTES);
             return Response.json(
-                await store.db.write(async tx =>
-                    store.setSpaceIcon(tx, await store.authenticate(tx, token), spaceId, {
-                        bytes,
-                        mediaType: request.headers.get('content-type'),
-                    })
+                await store.db.write(tx =>
+                    store.textQuota.around(
+                        tx,
+                        { spaceId, kind: 'add' },
+                        async () =>
+                            store.setSpaceIcon(tx, await store.authenticate(tx, token), spaceId, {
+                                bytes,
+                                mediaType: request.headers.get('content-type'),
+                            }),
+                        // Kept as Base64.
+                        () => Math.ceil((bytes.byteLength * 4) / 3)
+                    )
                 )
             );
         }
@@ -230,21 +245,33 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
             const params = match.slice(1).map(segment => decodeSegment(segment, 'The path is not valid'));
             const execution = executionHeaders(request);
             const transaction = method === 'GET' && scope !== 'write' ? 'read' : 'write';
+            const written =
+                store.textQuota.limitBytes === null ? undefined : textWrite(request.method, url.pathname, body);
             const runRoute = () =>
-                store.db[transaction](async tx =>
-                    route({
-                        tx,
-                        token,
-                        actor: await store.authenticate(tx, token),
-                        credentialId: await store.credentialId(tx, token),
-                        machines: activeMachines,
-                        params,
-                        body,
-                        query: url.searchParams,
-                        execution,
-                        idempotencyKey,
-                    })
-                );
+                store.db[transaction](async tx => {
+                    const answer = async () =>
+                        route({
+                            tx,
+                            token,
+                            actor: await store.authenticate(tx, token),
+                            credentialId: await store.credentialId(tx, token),
+                            machines: activeMachines,
+                            params,
+                            body,
+                            query: url.searchParams,
+                            execution,
+                            idempotencyKey,
+                        });
+                    if (!written) return answer();
+                    return store.textQuota.around(tx, written, answer, result => {
+                        if (services.idempotency.repeated(tx)) return undefined;
+                        // What is measured needs no estimate, and may be large.
+                        if (written.measure) return 0;
+                        // The answer to a request with a key is stored too, and may be far larger than the request.
+                        const stored = idempotencyKey || body.idempotencyKey ? [body, result] : body;
+                        return Buffer.byteLength(JSON.stringify(stored));
+                    });
+                });
             let result: unknown;
             try {
                 result = await runRoute();
@@ -272,6 +299,7 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
     };
 
     let interactiveCount = 0;
+    const interactiveByUser = new Map<string, number>();
     const interactiveSockets = new Set<ServerWebSocket<WorkerSocketData>>();
     const pendingInteractive = new Map<InteractiveSession, (socket: ServerWebSocket<WorkerSocketData>) => void>();
 
@@ -282,6 +310,8 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
         pendingInteractive.delete(session);
         interactiveSockets.add(socket);
         interactiveCount++;
+        const userId = socket.data.interactiveUserId!;
+        interactiveByUser.set(userId, (interactiveByUser.get(userId) ?? 0) + 1);
         session.open();
     };
 
@@ -290,6 +320,10 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
         if (!session) return;
         interactiveSockets.delete(socket);
         interactiveCount--;
+        const userId = socket.data.interactiveUserId!;
+        const left = (interactiveByUser.get(userId) ?? 1) - 1;
+        if (left > 0) interactiveByUser.set(userId, left);
+        else interactiveByUser.delete(userId);
         session.closedBySocket();
     };
 
@@ -309,8 +343,12 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
     ): Response | undefined => {
         if (actor.kind !== 'client') throw new BackendError('forbidden');
         if (!isWsUpgrade || !offeredProtocols.includes(INTERACTIVE_SUBPROTOCOL)) throw new BackendError('invalid');
-        if (interactiveCount >= 64) return Response.json({ error: 'busy' }, { status: 503 });
-        const data: WorkerSocketData = { machineId: '', ready: false };
+        if (
+            interactiveCount >= MAX_INTERACTIVE_SOCKETS ||
+            (interactiveByUser.get(actor.userId) ?? 0) >= MAX_USER_INTERACTIVE_SOCKETS
+        )
+            return Response.json({ error: 'busy' }, { status: 503 });
+        const data: WorkerSocketData = { machineId: '', ready: false, interactiveUserId: actor.userId };
         // Bound to the upgraded socket below; no client headers or worker execution identity are accepted.
         let native: ServerWebSocket<WorkerSocketData>;
         data.interactive = new InteractiveSession(
@@ -343,6 +381,7 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
                 dispatch: async req => {
                     try {
                         const path = new URL(req.url).pathname;
+                        services.accountLimits.user(actor.userId, req.method, path);
                         if (
                             req.method === 'POST' &&
                             (path === '/v1/pairings' ||
@@ -357,10 +396,7 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
                         if (req.method !== 'GET') void services.tunnel.sweep();
                         return answer;
                     } catch (error) {
-                        return Response.json(
-                            { error: error instanceof BackendError ? error.code : 'internal' },
-                            { status: error instanceof BackendError ? STATUS[error.code] : 500 }
-                        );
+                        return errorResponse(error);
                     }
                 },
             },

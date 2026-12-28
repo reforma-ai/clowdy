@@ -340,6 +340,19 @@ export interface RunWork {
     process?: RunProcess;
     /** What the run had open in the background when a restart ended its session: the next turn's message names it, then the record is cleared. */
     lostBackground?: BackgroundItem[];
+    /** The chat's Autopilot settings the agent was last told: the next turn's message says when they changed. */
+    toldPolicy?: ToldPolicy;
+}
+
+/** `key` is `autopilotPolicyKey`; `notice` says that a message of this session told them, not only the system prompt it started with. */
+export interface ToldPolicy {
+    key: string;
+    notice: boolean;
+}
+
+/** What is still told in a copy of a session cut at an earlier point: the cut may have dropped the notice, so the next turn repeats it. */
+export function toldPolicyAfterCut(told: ToldPolicy | undefined): ToldPolicy | undefined {
+    return told?.notice ? { key: '', notice: true } : told;
 }
 
 interface WorkRow {
@@ -352,12 +365,13 @@ interface WorkRow {
     pgid: number | null;
     process_started_at: number | null;
     lost_background: string | null;
+    told_policy: string | null;
 }
 
 export function getRunWork(db: Database, runId: string): RunWork {
     const row = db
         .query(
-            'SELECT cwd, next_prompt, pending_edit_item_id, next_attachments, pid, pgid, process_started_at, lost_background, strict_model FROM runs WHERE id = ?'
+            'SELECT cwd, next_prompt, pending_edit_item_id, next_attachments, pid, pgid, process_started_at, lost_background, strict_model, told_policy FROM runs WHERE id = ?'
         )
         .get(runId) as WorkRow | null;
 
@@ -374,6 +388,7 @@ export function getRunWork(db: Database, runId: string): RunWork {
         process:
             row.pid === null ? undefined : clean({ pid: row.pid, pgid: row.pgid, startedAt: row.process_started_at }),
         lostBackground: parseJson<BackgroundItem[]>(row.lost_background),
+        toldPolicy: parseJson<ToldPolicy>(row.told_policy),
     }) as RunWork;
 }
 
@@ -407,6 +422,10 @@ export function setRunWork(db: Database, runId: string, work: WorkPatch): void {
 
     if (work.lostBackground !== undefined) {
         columns.push(['lost_background', work.lostBackground === null ? null : toJson(work.lostBackground)]);
+    }
+
+    if (work.toldPolicy !== undefined) {
+        columns.push(['told_policy', work.toldPolicy === null ? null : toJson(work.toldPolicy)]);
     }
 
     if (work.nextAttachments !== undefined) {

@@ -28,6 +28,7 @@ import {
     MAX_ACTOR_REQUESTS,
     MAX_ACTOR_STREAMS,
     MAX_MACHINE_REQUESTS,
+    MAX_USER_REQUESTS,
     pickHeaders,
     REQUEST_HEADERS,
     RESPONSE_HEADERS,
@@ -142,8 +143,10 @@ export class TunnelRequestProxy {
         let onMachine = 0;
         let forActor = 0;
         let actorStreams = 0;
+        let forUser = 0;
         for (const p of this.requests.values()) {
             if (p.peer === peer) onMachine++;
+            if (p.userId === access.userId) forUser++;
             if (p.machineId === machineId && p.userId === access.userId) {
                 forActor++;
                 if (p.stream) actorStreams++;
@@ -154,6 +157,7 @@ export class TunnelRequestProxy {
             this.requests.size >= MAX_TUNNEL_REQUESTS ||
             onMachine >= MAX_MACHINE_REQUESTS ||
             forActor >= MAX_ACTOR_REQUESTS ||
+            forUser >= MAX_USER_REQUESTS ||
             (isStream && actorStreams >= MAX_ACTOR_STREAMS)
         )
             throw new BackendError('conflict', 'Too many tunnel requests');

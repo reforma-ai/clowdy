@@ -716,6 +716,60 @@ describe('granular Autopilot policies', () => {
         expect(reloaded?.autopilotPolicy).toEqual(restored.autopilotPolicy);
     });
 
+    test('tells the agent once when the settings of its chat changed since its last turn', async () => {
+        const { h, engine, chat, send, settle } = await setup(stopsWith([]));
+        const made = chat({ autopilotPolicy: defaultAutopilotPolicy('off') });
+        const turn = async (text: string) => {
+            const before = engine.turns.length;
+            send(made.id, text);
+            await waitFor(() => engine.turns.length === before + 1, `the turn of "${text}"`);
+            await settle();
+            return engine.turns[before]!.prompt;
+        };
+        const notice = 'These are the current settings of this chat';
+
+        expect(await turn('One')).not.toContain(notice);
+        expect(await turn('Two')).not.toContain(notice);
+
+        const full = defaultAutopilotPolicy('full');
+        const merging = {
+            ...full,
+            delivery: { mode: 'pr' as const, triage: { ...full.delivery.triage, mergeWhenReady: true } },
+        };
+        h.ok('settings.setAutopilotProfiles', { profiles: { full: preferencesFromAutopilotPolicy(merging) } });
+        h.ok('chat.setAutopilot', { chatId: made.id, policy: merging });
+
+        const told = await turn('Three');
+        expect(told.startsWith('Three')).toBe(true);
+        expect(told).toContain(notice);
+        expect(told).toContain('Autopilot Full mode');
+        expect(told).toContain('Clowdy never merges the PR itself');
+        expect(await turn('Four')).not.toContain(notice);
+    });
+
+    test('tells changed settings again when the agent failed before it said anything', async () => {
+        const { h, engine, chat, send } = await setup(async function* ({ number }) {
+            yield { type: 'session', sessionId: 's1' };
+            if (number === 2) throw new Error('Not signed in');
+            yield { type: 'text', delta: 'Done', done: true };
+            yield { type: 'done', result: 'Done' };
+        });
+        const made = chat({ autopilotPolicy: defaultAutopilotPolicy('off') });
+        const turn = async (text: string, status: string) => {
+            const before = engine.turns.length;
+            const { runId } = send(made.id, text);
+            await waitFor(() => engine.turns.length > before && h.run(runId).status === status, `"${text}" to end`);
+            return engine.turns[before]!.prompt;
+        };
+        const notice = 'These are the current settings of this chat';
+
+        await turn('One', 'succeeded');
+        h.ok('chat.setAutopilot', { chatId: made.id, policy: defaultAutopilotPolicy('safe') });
+        expect(await turn('Two', 'failed')).toContain(notice);
+        expect(await turn('Three', 'succeeded')).toContain(notice);
+        expect(await turn('Four', 'succeeded')).not.toContain(notice);
+    });
+
     test('gates browser site approvals on visual review or full level', async () => {
         const gate = latch();
         const { h, chat, send } = await setup(
@@ -927,6 +981,8 @@ describe('granular Autopilot policies', () => {
             },
         });
         expect(fullAutoMergePrompt).toContain('merge when ready: enabled');
+        expect(fullAutoMergePrompt).toContain('merge it yourself and watch what the merge starts');
+        expect(fullPrompt).not.toContain('merge it yourself');
 
         const localOnlyPrompt = systemPrompt(
             'autopilot',

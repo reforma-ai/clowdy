@@ -180,9 +180,15 @@ it('gives up on a site that does not answer when the browser leaves', async () =
     const waiting: AbortSignal[] = [];
     const { proxy, authorization } = await fixture(
         () => {},
-        (_socket, signal) => {
+        (socket, signal) => {
             waiting.push(signal);
-            return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('left'))));
+            return new Promise((_resolve, reject) =>
+                signal.addEventListener('abort', () => {
+                    // The site waits for this connection when it closes, and only its opener can end it.
+                    socket.destroy();
+                    reject(new Error('left'));
+                })
+            );
         }
     );
     const outgoing = request({

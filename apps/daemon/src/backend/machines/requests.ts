@@ -18,6 +18,10 @@ import type { MachinePolicyContext, MachineRow } from './access';
 const REQUEST_TTL = 5 * 60000;
 const MAX_PAYLOAD = 64 * 1024;
 const MAX_RESULT = 256 * 1024;
+/** Requests of one machine that may wait at once, and finished ones that are kept. */
+const MAX_OPEN_REQUESTS = 100;
+const MAX_FINISHED_REQUESTS = 100;
+const FINISHED = "state IN ('completed','failed','expired')";
 
 /** Reasons a request never reached its machine; a chat command after one of them is not delivered either (except a withdrawal). */
 export const REVOKED = 'Access to the machine was revoked';
@@ -156,6 +160,19 @@ export async function createMachineRequest(
     }
     const capabilities = machine.capabilities ? (JSON.parse(machine.capabilities) as BackendMachineCapabilities) : null;
     if (!capabilities?.ops.includes(op)) throw new BackendError('invalid', `The machine does not support ${op}`);
+    await expireMachineRequests(tx, ctx, machineId);
+    const open = await queryOne<{ n: number }>(
+        tx,
+        `SELECT count(*) AS n FROM machine_requests WHERE "machineId"=$1 AND NOT ${FINISHED}`,
+        [machineId]
+    );
+    if (open!.n >= MAX_OPEN_REQUESTS) throw new BackendError('conflict', 'The machine has too many waiting requests');
+    await tx.execute(
+        `DELETE FROM machine_requests WHERE "machineId"=$1 AND ${FINISHED} AND seq NOT IN (
+            SELECT seq FROM machine_requests WHERE "machineId"=$1 AND ${FINISHED} ORDER BY "updatedAt" DESC, seq DESC LIMIT ${MAX_FINISHED_REQUESTS}
+        )`,
+        [machineId]
+    );
     const now = Date.now();
     await tx.execute(
         'INSERT INTO machine_requests (id, "machineId", "requesterUserId", op, payload, "spaceId", "chatId", "runId", state, "createdAt", "updatedAt", "expiresAt")\n                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,\'pending\',$9,$10,$11)',

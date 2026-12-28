@@ -51,6 +51,23 @@ export async function createMachinePairing(
     return { code, expiresAt };
 }
 
+/** Limits per machine only bound an account when it cannot have any number of them. Removed machines do not count. */
+async function assertMachineRoom(tx: BackendTransaction, ctx: MachinePolicyContext, owner: string): Promise<void> {
+    const limit = ctx.store.machineLimit;
+    if (limit === null) return;
+    const machines = await queryOne<{ n: number }>(
+        tx,
+        'SELECT count(*) AS n FROM machines WHERE "ownerUserId"=$1 AND "revokedAt" IS NULL',
+        [owner]
+    );
+    if (machines!.n >= limit)
+        throw new BackendError(
+            'conflict',
+            `This account has reached its limit of ${limit} devices. Remove one you no longer use to add another.`,
+            { key: 'daemon_device_limit', values: { limit } }
+        );
+}
+
 /** Redeems a pairing code; the code is spent only when the machine is paired. */
 export async function redeemMachinePairing(
     tx: BackendTransaction,
@@ -88,6 +105,8 @@ export async function redeemMachinePairing(
     let machineId: string;
     if (existing && !existing.revokedAt && existing.ownerUserId !== owner)
         throw new BackendError('conflict', 'The machine is paired with another user, who must remove it first');
+    // Pairing a machine the account already has keeps working past the limit.
+    if (!existing || existing.revokedAt) await assertMachineRoom(tx, ctx, owner);
     if (existing && !existing.revokedAt) {
         // The owner pairs the same worker again: it keeps its identity, shares and Spaces, with a new credential.
         machineId = existing.id;

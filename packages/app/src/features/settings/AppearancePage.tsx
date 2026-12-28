@@ -245,7 +245,7 @@ export function AppearancePage() {
             </SettingsLayout.Section>
             <SettingsLayout.Section title={m.desktop_settings_copy_mascot()} searchId="appearance.mascot">
                 <SettingsLayout.Card divided>
-                    <SettingsLayout.Row title={m.desktop_settings_copy_shape()}>
+                    <SettingsLayout.Row searchId="appearance.mascot-shape" title={m.desktop_settings_copy_shape()}>
                         <div
                             className={styles.choices}
                             role="group"
@@ -279,7 +279,7 @@ export function AppearancePage() {
                             ))}
                         </div>
                     </SettingsLayout.Row>
-                    <SettingsLayout.Row title={m.desktop_settings_copy_color()}>
+                    <SettingsLayout.Row searchId="appearance.mascot-color" title={m.desktop_settings_copy_color()}>
                         <div
                             className={styles.choices}
                             role="group"

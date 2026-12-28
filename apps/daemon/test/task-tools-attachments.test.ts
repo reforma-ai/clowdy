@@ -61,6 +61,23 @@ describe('the CLI text', () => {
         expect(other.paths).toEqual(['x']);
     });
 
+    test('resolves the path of a chat output, and leaves a link and an ID as they are', () => {
+        const resolved = (output: string) => {
+            const input: Record<string, unknown> = { output };
+
+            resolveTaskFilePaths('chat_output_add', input, '/work/apps');
+
+            return input.output;
+        };
+
+        expect(resolved('docs/plan.md')).toBe('/work/apps/docs/plan.md');
+        expect(resolved('../designs/')).toBe('/work/designs/');
+        expect(resolved('/abs/spec.pdf')).toBe('/abs/spec.pdf');
+
+        for (const other of ['https://example.com/a', '[Report](https://example.com/a)', 'cho_1'])
+            expect(resolved(other)).toBe(other);
+    });
+
     test('prints one line per attached file and one for a detach', () => {
         expect(
             taskFilesText('task_attach', {

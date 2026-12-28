@@ -170,7 +170,7 @@ export interface SyncView {
     behind?: number;
     action?: 'sync' | 'update' | 'fetch' | 'init' | 'clone' | 'publish_repository';
     reason?: string;
-    tone?: 'warning';
+    tone?: 'warning' | 'danger';
     /** Extra detail for a tooltip, when the button's words alone do not explain the action or its counts. */
     title?: string;
 }
@@ -245,7 +245,7 @@ export function cloneRepositoryButton(
     };
 }
 
-/** Show progress, then prefer the branch's origin over its base. Fetch is the fallback. */
+/** Show progress, prefer publishing or pulling incoming upstream commits, then update from the base before pushing. Fetch is the fallback. */
 export function syncButton(
     status: GitStatus | undefined,
     running: RemoteActionId | undefined,
@@ -277,6 +277,7 @@ export function syncButton(
                 return m.desktop_workspace_no_origin_text();
             },
             line: hasConflicts ? m.desktop_workspace_resolve_conflicts_first_text() : 'Nothing to sync with',
+            ...(hasConflicts && { tone: 'danger' as const }),
             reason: hasConflicts
                 ? m.desktop_workspace_resolve_conflicts_first_text()
                 : m.desktop_workspace_no_origin_text(),
@@ -314,6 +315,7 @@ export function syncButton(
                           merging.conflicts > 0
                               ? m.desktop_workspace_resolve_conflicts_first_text()
                               : m.desktop_workspace_merge_in_progress_text(),
+                      ...(merging.conflicts > 0 && { tone: 'danger' as const }),
                       get title() {
                           return merging.conflicts > 0
                               ? m.desktop_workspace_resolve_conflicts_first_text()
@@ -381,6 +383,8 @@ export function syncButton(
         };
 
     const { ahead, behind } = tracking.upstream;
+    if (behind === 0 && updateView) return updateView;
+
     if (ahead > 0 || behind > 0) {
         const kind = ahead > 0 ? (behind > 0 ? 'sync' : 'push') : 'pull';
         const label =
@@ -403,16 +407,14 @@ export function syncButton(
         };
     }
 
-    return (
-        updateView ?? {
-            kind: 'fetch',
-            get label() {
-                return m.desktop_workspace_fetch_origin_text();
-            },
-            line: fetched,
-            action: 'fetch',
-        }
-    );
+    return {
+        kind: 'fetch',
+        get label() {
+            return m.desktop_workspace_fetch_origin_text();
+        },
+        line: fetched,
+        action: 'fetch',
+    };
 }
 
 /** Incoming changes take precedence. An unknown nondefault target keeps the normal Sync action. */

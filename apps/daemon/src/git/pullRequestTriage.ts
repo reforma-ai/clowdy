@@ -19,8 +19,6 @@ export interface PullRequestTriageComment {
 }
 
 export interface PullRequestTriageDetails {
-    /** GraphQL node id on GitHub when available. */
-    nodeId?: string;
     /** Login of the PR author / authenticated viewer when available, for auto-reply loop prevention. */
     prAuthor?: string;
     viewerLogin?: string;
@@ -43,7 +41,7 @@ export const GITHUB_TRIAGE_QUERY = [
     'viewer { login }',
     'repository(owner: $owner, name: $name) {',
     'pullRequest(number: $number) {',
-    'id number url state isDraft baseRefName headRefName headRefOid mergeable mergeStateStatus reviewDecision',
+    'number url state isDraft baseRefName headRefName headRefOid mergeable mergeStateStatus reviewDecision',
     'author { login }',
     'commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 50) {',
     'nodes { __typename ... on CheckRun { name status conclusion } ... on StatusContext { context state } }',
@@ -55,8 +53,13 @@ export const GITHUB_TRIAGE_QUERY = [
     '} } }',
 ].join(' ');
 
-export const GITHUB_MERGE_PR_MUTATION =
-    'mutation($pullRequestId: ID!) { mergePullRequest(input: { pullRequestId: $pullRequestId, mergeMethod: MERGE }) { pullRequest { merged } } }';
+/** What tells a pull request without the branch it is from: its address, its repository, its number and the kind of site. */
+export type PullRequestAddress = Pick<ChatPullRequestLink, 'url' | 'repo' | 'number' | 'provider'>;
+
+export const GITHUB_TITLE_QUERY = [
+    'query($owner: String!, $name: String!, $number: Int!) {',
+    'repository(owner: $owner, name: $name) { pullRequest(number: $number) { title } } }',
+].join(' ');
 
 const BOT_LOGIN =
     /\[bot\]$|^(?:dependabot|renovate|github-actions|codecov|coderabbit|copilot|vercel|netlify|linear|sonarcloud|sentry)(?:[-_]|$)|(?:^|[-_])bot$/i;
@@ -113,7 +116,7 @@ function isValidRepoSlug(repo: GitHubRepo, isGitLab: boolean): boolean {
  */
 export async function resolveTriageRepo(
     place: Place | undefined,
-    link: ChatPullRequestLink,
+    link: PullRequestAddress,
     isKnownGitLabHost?: (repo: GitHubRepo) => boolean
 ): Promise<GitHubRepo | undefined> {
     const originAddress = place ? await gitAnswer(place.path, ['remote', 'get-url', 'origin']) : undefined;
@@ -240,9 +243,7 @@ export function parseGitHubPullRequestTriageNode(
         }
     }
 
-    const nodeId = asString(node.id);
     return {
-        ...(nodeId && { nodeId }),
         ...(prAuthor && { prAuthor }),
         ...(viewerLogin && { viewerLogin }),
         url,

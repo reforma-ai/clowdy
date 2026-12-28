@@ -218,8 +218,9 @@ describe('changesSummary, the words of the sync button', () => {
         expect(line(baseBehind(4, { upstream: { name: 'fork/feature', ahead: 1, behind: 0 } }))).toBe(
             '4 commits to merge from main'
         );
-        // What the button has to push or pull comes before the base's commits.
-        expect(line(baseBehind(5, upstream(2, 0)))).toBe('2 commits to push');
+        // Base updates come before pushing local commits; incoming upstream pulls come first.
+        expect(line(baseBehind(5, upstream(2, 0)))).toBe('5 commits to merge from main');
+        expect(line(baseBehind(5, upstream(0, 2)))).toBe('2 commits to pull');
     });
 
     it('says nothing while the button counts nothing: level, not published, or stopped in a merge or a rebase', () => {
