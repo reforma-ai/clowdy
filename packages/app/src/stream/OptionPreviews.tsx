@@ -53,17 +53,19 @@ export function OptionPreview({ option, onOpen }: { option: PreviewedOption; onO
                 </div>
             </div>
             {isHtmlPreview(preview) ? (
-                <Button
-                    type="button"
-                    size="xs"
-                    variant="bordered"
-                    className={styles.open}
-                    aria-label={m.desktop_conversation_option_preview_run({ label })}
-                    onPress={onOpen}
-                >
-                    <Play />
-                    {m.desktop_conversation_option_preview_run_short()}
-                </Button>
+                <div className={styles.run}>
+                    <Button
+                        type="button"
+                        color="primary"
+                        rounded
+                        iconOnly
+                        aria-label={m.desktop_conversation_option_preview_run({ label })}
+                        tooltip={m.desktop_conversation_option_preview_run_short()}
+                        onPress={onOpen}
+                    >
+                        <Play />
+                    </Button>
+                </div>
             ) : (
                 <Button
                     type="button"
