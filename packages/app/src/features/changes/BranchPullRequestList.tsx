@@ -62,13 +62,14 @@ export function BranchPullRequestList({
 }) {
     const [expanded, setExpanded] = useState(false);
     const [checksOf, setChecksOf] = useState<string>();
-    const checksButton = useRef<Element | null>(null);
+    /** The row whose checks are open: the popover stands at its edge, whatever is in the row. */
+    const checksRow = useRef<Element | null>(null);
     const { visible, archived } = partitionPullRequests(rows);
     const checked = rows.find(pr => pr.url === checksOf && hasChecks(pr.checks));
 
-    // A push takes the checks away, and an archived row its button: the popover has nothing to stand at, and is not to open again by itself.
+    // A push takes the checks away, and an archived row itself: the popover has nothing to stand at, and is not to open again by itself.
     useEffect(() => {
-        if (checksOf !== undefined && !(checked && checksButton.current?.isConnected)) setChecksOf(undefined);
+        if (checksOf !== undefined && !(checked && checksRow.current?.isConnected)) setChecksOf(undefined);
     });
     if (!rows.length) return null;
 
@@ -87,7 +88,7 @@ export function BranchPullRequestList({
             checksOpen={pr === checked}
             onOpen={onOpen}
             onShowChecks={button => {
-                checksButton.current = button;
+                checksRow.current = button.closest('[role="row"]') ?? button;
                 setChecksOf(pr.url);
             }}
             onUnlink={pr.onUnlink}
@@ -134,7 +135,7 @@ export function BranchPullRequestList({
                     projectId={projectId}
                     url={checked.url}
                     title={checked.title || pullRequestNumber(checked.number, providerOf(checked))}
-                    triggerRef={checksButton}
+                    triggerRef={checksRow}
                     onClose={() => setChecksOf(undefined)}
                 />
             )}

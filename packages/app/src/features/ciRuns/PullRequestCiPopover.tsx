@@ -19,7 +19,8 @@ import { usePullRequestCi } from './usePullRequestCi';
 import type { ProjectId } from '@clowdy/protocol';
 import type { RefObject } from 'react';
 
-const WIDTH = 360;
+/** As wide as the row it opens under, within what the names of the jobs need and what they can use. */
+const WIDTH = 'clamp(17.5rem, var(--trigger-width), 22.5rem)';
 
 export interface PullRequestCiPopoverProps {
     projectId: ProjectId;
@@ -29,7 +30,7 @@ export interface PullRequestCiPopoverProps {
     onClose: () => void;
 }
 
-/** The CI of a pull request, opened from the counter in its row. It is read only while the popover is open. */
+/** The CI of a pull request, opened from the counter in its row, which `triggerRef` is. It is read only while the popover is open. */
 export function PullRequestCiPopover({ triggerRef, onClose, ...ci }: PullRequestCiPopoverProps) {
     return (
         <Popover
@@ -37,10 +38,9 @@ export function PullRequestCiPopover({ triggerRef, onClose, ...ci }: PullRequest
             isOpen
             onOpenChange={open => !open && onClose()}
             placement="bottom end"
-            // Clear of the row the counter is in, which is taller than the counter.
-            offset={14}
+            offset={4}
             spacing="none"
-            width={WIDTH}
+            style={{ width: WIDTH, maxWidth: WIDTH }}
         >
             <Dialog className={styles.dialog} aria-label={m.desktop_ci_checks_of({ title: ci.title })}>
                 <PullRequestCi {...ci} onClose={onClose} />

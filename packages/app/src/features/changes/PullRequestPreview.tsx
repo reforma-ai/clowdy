@@ -42,7 +42,7 @@ export const PullRequestPreview = observer(function PullRequestPreview({
 
     return (
         <>
-            <div className={styles.header}>
+            <div className={styles.header} data-line={jobs.length === 0 || undefined}>
                 <Site size={14} className={styles.site} aria-hidden="true" />
                 <div className={styles.copy}>
                     <Text variant="sm" weight="medium" className={styles.title}>
