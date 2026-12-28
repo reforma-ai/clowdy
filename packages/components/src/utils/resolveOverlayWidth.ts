@@ -15,7 +15,10 @@ export function resolveOverlayWidth(width: OverlayWidth | undefined): CSSPropert
         };
     }
 
-    const resolvedWidth = typeof width === 'number' ? `${width / 16}rem` : width;
+    if (typeof width === 'string') return { width, minWidth: width };
 
-    return { width: resolvedWidth, minWidth: resolvedWidth };
+    // A number grows with the root size, which is larger on a phone, and must still fit the screen: `min-width` would win over the overlay's own `max-width`.
+    const fitted = `min(${width / 16}rem, calc(100vw - var(--spacing-16)))`;
+
+    return { width: fitted, minWidth: fitted };
 }
