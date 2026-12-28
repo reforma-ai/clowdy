@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -15,11 +15,13 @@ afterAll(() => rmSync(home, { recursive: true, force: true }));
 
 describe("an agent's own question tool", () => {
     test('Codex: the key joins the configuration that is there', () => {
-        const key = 'tools.experimental_request_user_input.enabled';
-        expect(JSON.parse(codexWithoutQuestions({})!.CODEX_CONFIG!)).toEqual({ [key]: false });
-        expect(JSON.parse(codexWithoutQuestions({ CODEX_CONFIG: '{"model":"x"}' })!.CODEX_CONFIG!)).toEqual({
+        const config = (raw?: string) =>
+            JSON.parse(codexWithoutQuestions(raw === undefined ? {} : { CODEX_CONFIG: raw })!.CODEX_CONFIG!);
+        const off = { experimental_request_user_input: { enabled: false } };
+        expect(config()).toEqual({ tools: off });
+        expect(config('{"model":"x","tools":{"web_search":true},"tools.view_image":false}')).toEqual({
             model: 'x',
-            [key]: false,
+            tools: { web_search: true, view_image: false, ...off },
         });
         expect(codexWithoutQuestions({ CODEX_CONFIG: '[1]' })).toBeUndefined();
     });
@@ -33,6 +35,13 @@ describe("an agent's own question tool", () => {
         expect(permission('{"permission":"allow"}')).toEqual({ '*': 'allow', question: 'deny' });
         expect(Object.keys(permission('{"permission":{"question":"allow","*":"ask"}}'))).toEqual(['*', 'question']);
         expect(permission('nonsense')).toBeUndefined();
+
+        const all = { action: '*', resource: '*', effect: 'allow' };
+        const listed = openCodeWithoutQuestions({ OPENCODE_CONFIG_CONTENT: JSON.stringify({ permissions: [all] }) })!;
+        expect(JSON.parse(listed.OPENCODE_CONFIG_CONTENT!).permissions).toEqual([
+            all,
+            { action: 'question', resource: '*', effect: 'deny' },
+        ]);
 
         const asking = openCodeWithoutQuestions({ OPENCODE_CONFIG_CONTENT: OPENCODE_ASK_CONFIG })!;
         expect(JSON.parse(openCodeInstructionsEnv('/p.md', asking)!.OPENCODE_CONFIG_CONTENT!)).toEqual({
@@ -49,6 +58,14 @@ describe("an agent's own question tool", () => {
         writeFileSync(join(home, 'config.toml'), '[tools]\ndisabled = ["Agent", "mcp__x__*"]\n');
         expect(disabled()).toBe('Agent,mcp__x__*,AskUserQuestion');
         expect(disabled({ KIMI_CODE_TOOLS_DISABLED: 'Bash, AskUserQuestion' })).toBe('Bash,AskUserQuestion');
+
+        const user = join(home, 'user');
+        mkdirSync(join(user, '.kimi-code'), { recursive: true });
+        writeFileSync(join(user, '.kimi-code', 'config.toml'), '[tools]\ndisabled = ["Bash"]\n');
+        expect(kimiWithoutQuestions({ HOME: '/elsewhere', USERPROFILE: user }, 'win32')).toEqual({
+            KIMI_CODE_TOOLS_DISABLED: 'Bash,AskUserQuestion',
+        });
+
         writeFileSync(join(home, 'config.toml'), 'not = [toml');
         expect(disabled()).toBeUndefined();
     });

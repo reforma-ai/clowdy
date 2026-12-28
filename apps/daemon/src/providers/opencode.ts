@@ -67,7 +67,14 @@ export function openCodeWithoutQuestions(env: Readonly<Record<string, string>>):
     const { question: _question, ...others } = rules as Record<string, unknown>;
 
     return {
-        OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...config, permission: { ...others, question: 'deny' } }),
+        OPENCODE_CONFIG_CONTENT: JSON.stringify({
+            ...config,
+            permission: { ...others, question: 'deny' },
+            // 2.x reads its own list after the object, so a rule for every tool in it would bring the question back.
+            ...(Array.isArray(config.permissions) && {
+                permissions: [...config.permissions, { action: 'question', resource: '*', effect: 'deny' }],
+            }),
+        }),
     };
 }
 

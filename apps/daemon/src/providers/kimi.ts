@@ -10,14 +10,17 @@ const QUESTION_TOOL = 'AskUserQuestion';
  * Adds Kimi's own question tool to the tools that are off. `KIMI_CODE_TOOLS_DISABLED` (2.11.0 and newer, ignored before) replaces `[tools] disabled` of the person's
  * `config.toml`, so their list is carried over. A file that cannot be read leaves everything as it is: the question is then dismissed when it comes (`cancelPermissionRequest`).
  */
-export function kimiWithoutQuestions(env: Readonly<Record<string, string>>): Record<string, string> | undefined {
+export function kimiWithoutQuestions(
+    env: Readonly<Record<string, string>>,
+    platform: NodeJS.Platform = process.platform
+): Record<string, string> | undefined {
     let disabled = env.KIMI_CODE_TOOLS_DISABLED?.split(',')
         .map(name => name.trim())
         .filter(Boolean);
 
     if (!disabled?.length) {
         try {
-            disabled = configuredDisabled(env);
+            disabled = configuredDisabled(env, platform);
         } catch {
             return undefined;
         }
@@ -26,8 +29,10 @@ export function kimiWithoutQuestions(env: Readonly<Record<string, string>>): Rec
     return { KIMI_CODE_TOOLS_DISABLED: [...new Set([...disabled, QUESTION_TOOL])].join(',') };
 }
 
-function configuredDisabled(env: Readonly<Record<string, string>>): string[] {
-    const home = env.KIMI_CODE_HOME || join(env.HOME || env.USERPROFILE || homedir(), '.kimi-code');
+function configuredDisabled(env: Readonly<Record<string, string>>, platform: NodeJS.Platform): string[] {
+    // As Node's `homedir()`, which Kimi asks: a `HOME` that Git Bash sets on Windows is not where its files are.
+    const user = platform === 'win32' ? env.USERPROFILE : env.HOME;
+    const home = env.KIMI_CODE_HOME || join(user || homedir(), '.kimi-code');
     let text: string;
 
     try {
