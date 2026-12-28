@@ -7,7 +7,8 @@ import { upsertChat } from '../db/chats';
 import { itemRef, latestForkItemId, listItemsWithRefs } from '../db/items';
 import { effectiveAutopilotProfiles } from '../db/projects';
 import { countRunsWithRole, getRunWork, setRunWork, toldPolicyAfterCut, upsertRun } from '../db/runs';
-import { choiceOf, DEFAULT_CHAT_TITLE, requireChat } from '../domain/chats';
+import { copyImageOutputs } from '../domain/chatOutputs';
+import { choiceOf, DEFAULT_CHAT_TITLE, requireChat, rootChatOf } from '../domain/chats';
 import { copyItems, streamItem } from '../domain/items';
 import { assertChatAvailable, beginChatChange } from '../domain/workspaces';
 import { conflict, EngineFailure, invalid, notFound, unavailable } from '../errors';
@@ -218,7 +219,9 @@ export async function prepareFork(services: ForkDeps, chatId: string, itemId?: s
         try {
             if (annotationIds.some(id => !files.copies.has(id)))
                 throw unavailable('A browser comment image could not be copied');
-            copyItems(store, stored, runId, body => inherited(body, files.copies, chatId));
+            const items = copyItems(store, stored, runId, body => inherited(body, files.copies, chatId));
+            // A thread's fork is listed on the top-level chat, which has these images already.
+            if (!thread) copyImageOutputs(store, rootChatOf(store, source).id, { chat, runId }, items);
             store.emit(chat.projectId, { type: 'chat.upserted', chat });
 
             return { chat };

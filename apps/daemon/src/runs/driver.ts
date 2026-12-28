@@ -852,6 +852,7 @@ export class RunDriver {
                   supportsNativeSubagents
                       ? 'Native sub-agents are disabled. Do not use provider-native sub-agent tools or follow instructions recommending them.'
                       : 'Native sub-agents are disabled for this provider in Clowdy because it does not report child sessions here. Do not use provider-native sub-agent tools (such as invoke_subagent, define_subagent, manage_subagents, spawn_subagent, Agent, Task) or follow instructions recommending them.',
+                  this.deps.agents.imageSubagentNote(run.engine),
                   chat && !chat.worker && 'Use Clowdy threads (`clowdy thread spawn`) instead when delegating work.',
               ]
                   .filter(Boolean)

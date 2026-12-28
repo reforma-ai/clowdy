@@ -11,6 +11,7 @@ import type { GitNetwork } from '../github/gitTransport';
 import type { McpService } from '../mcp/service';
 import type { Store } from '../store';
 import type { WorkflowService } from '../workflows/service';
+import type { ImageToolDeps } from './image-tools';
 import type { RunService } from './service';
 import type { ThreadService } from './threads';
 
@@ -47,6 +48,8 @@ export interface ToolDeps {
         | 'workspacesDir'
         | 'timings'
     >;
+    /** Generates images with another provider, for a run whose own agent has no image tool. */
+    images?: ImageToolDeps;
     directQuestionDefault?: boolean;
     pauseQuestion?: (runId: string, question: AskQuestionPayload) => void;
 }

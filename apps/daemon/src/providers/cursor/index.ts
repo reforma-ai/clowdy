@@ -1,7 +1,9 @@
 import { commitMessageSetting } from '../../engine/acp/catalog';
 import { cursorAccount } from './account';
 import { cursorCommitMessage } from './commitRecipe';
+import { cursorImages } from './image';
 import { cursorModels } from './models';
+import { cursorNativeImages } from './native-images';
 import { cursorPullRequest } from './prRecipe';
 import { cursorSubagents } from './subagents';
 import { cursorChatTitle } from './titleRecipe';
@@ -21,12 +23,15 @@ export const cursor: Provider = {
     pullRequest: { kind: 'comparison', outputLimitIsTooLarge: true, run: cursorPullRequest },
     commitMessage: { kind: 'custom', run: cursorCommitMessage },
     chatTitle: { kind: 'custom', run: cursorChatTitle },
+    images: cursorImages,
     spec: {
         id: 'cursor',
         name: 'Cursor',
         questionToolTitles: ['MCP: tool'],
         programs: ['cursor-agent', 'agent'],
         launch: { kind: 'binary', args: ['acp'] },
+        ownImages: true,
+        nativeImages: cursorNativeImages,
         login: 'cursor-agent login',
         planTools: 'cli',
         settings: [commitMessageSetting('Cursor')],

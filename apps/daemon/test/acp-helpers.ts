@@ -62,6 +62,7 @@ export interface RigOptions {
     /** What the agent is told it can do in `initialize`, as the built-in catalog gives it to Cursor. */
     clientMeta?: Record<string, unknown>;
     v1Subagents?: ResolvedAgent['v1Subagents'];
+    nativeImages?: ResolvedAgent['nativeImages'];
     /** The agent supports `session/fork` on ACP (`AgentSpec.fork`, e.g. Antigravity on v1). */
     fork?: boolean;
     /** The permission preset the agent runs on (`ResolvedAgent.permission`): what its permission requests are answered with, and the mode sent. Without it the agent runs on Full access, and every request it makes is allowed. */
@@ -97,6 +98,7 @@ export function rig(options: RigOptions = {}): Rig {
                 ...(options.systemPromptEnv && { systemPromptEnv: options.systemPromptEnv }),
                 ...(options.clientMeta && { clientMeta: options.clientMeta }),
                 ...(options.v1Subagents && { v1Subagents: options.v1Subagents }),
+                ...(options.nativeImages && { nativeImages: options.nativeImages }),
                 ...(options.fork && { fork: true }),
                 ...(options.permission && { permission: options.permission }),
             },

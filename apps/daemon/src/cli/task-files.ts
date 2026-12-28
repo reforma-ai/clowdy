@@ -15,7 +15,7 @@ const PATH_ARGUMENTS: Readonly<Record<string, string>> = {
     task_update: 'attach',
 };
 
-/** Makes the file paths of a task or output command absolute, from `cwd`. The slash that ends a folder stays. */
+/** Makes the file paths of a task, output or image command absolute, from `cwd`. The slash that ends a folder stays. */
 export function resolveTaskFilePaths(toolName: string, input: Record<string, unknown>, cwd: string): void {
     if (OUTPUT_TOOLS.has(toolName) && typeof input.output === 'string') {
         const output = input.output.trim();
@@ -23,6 +23,19 @@ export function resolveTaskFilePaths(toolName: string, input: Record<string, unk
         if (output && !NOT_A_PATH.test(output)) {
             input.output = `${resolve(cwd, output)}${/[\\/]$/.test(output) ? '/' : ''}`;
         }
+
+        return;
+    }
+
+    if (toolName === 'image_generate') {
+        // An attachment is named by its ID too.
+        const full = (path: unknown) =>
+            typeof path === 'string' && !/^att_\w+$/.test(path.trim())
+                ? `${resolve(cwd, path.trim())}${/[\\/]$/.test(path.trim()) ? '/' : ''}`
+                : path;
+
+        if (Array.isArray(input.reference)) input.reference = input.reference.map(full);
+        if (input.save !== undefined) input.save = full(input.save);
 
         return;
     }

@@ -13,6 +13,7 @@ import { browserTools, computerCleanupTool } from './browser-tools';
 import { chatContactTools, chatOutputTools, chatPullRequestTools, chatReadTool } from './chat-tools';
 import { coordinationTools } from './coordination-tools';
 import { gitTools } from './git-tools';
+import { imageTools } from './image-tools';
 import { mcpRegisterTool } from './mcp-tools';
 import { memoryRoleOf, memoryTools } from './memory-tools';
 import { planUpdateTool } from './plan-tool';
@@ -203,6 +204,7 @@ function allTools(
                   ...chatContactTools(deps, run),
                   ...chatPullRequestTools(deps, run),
                   ...chatOutputTools(deps, run),
+                  ...imageTools(deps, run),
                   ...worktreeTools(deps, run),
                   ...workerTools(deps, run),
               ]

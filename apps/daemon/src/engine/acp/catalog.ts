@@ -131,6 +131,10 @@ export interface AgentSpec {
      * model, a refusal of the value) ends the run before its prompt, as a model that is not offered does. A new session and an agent without this are not affected.
      */
     resumeModelConfigId?: string;
+    /** The agent has an image tool of its own, so Clowdy does not offer it `image_generate`. */
+    ownImages?: true;
+    /** ACP v1 only: how the calls of the agent's own image tool are recognized, and where their images are, for an agent that sends no image content (`NativeImages`). */
+    nativeImages?: import('./native-images').NativeImageAdapter;
     /** Provider-specific ACP v1 child-session wire extension. */
     v1Subagents?: import('./v1-subagents').V1SubagentAdapter;
     /** Cancel provider-specific requests that cannot be represented faithfully by Clowdy's approval UI. */
