@@ -1,4 +1,5 @@
 import type { GlobalPermissionPresetId } from './agents';
+import type { CiEndState } from './ciRuns';
 import type { MessageDescriptor } from './messages';
 
 /**
@@ -39,12 +40,10 @@ export interface AutopilotReviewPolicy {
 }
 
 export interface AutopilotTriagePolicy {
-    /** Poll and fix CI failures, merge conflicts, and review comments on linked open PRs. */
+    /** Poll and fix merge conflicts and review comments on linked open PRs. Their checks are followed whether this is on or not (`ChatCiRun`). */
     enabled: boolean;
     /** Resolve merge conflicts on linked PRs. */
     conflicts?: boolean;
-    /** Fix failing CI checks on linked PRs. */
-    ci?: boolean;
     /** Address PR review comments left by bots. */
     bots?: boolean;
     /** Address PR review comments left by human reviewers. */
@@ -60,7 +59,6 @@ export interface AutopilotTriagePolicy {
 export interface ResolvedAutopilotTriage {
     enabled: boolean;
     conflicts: boolean;
-    ci: boolean;
     bots: boolean;
     humans: boolean;
     comments: AutopilotTriageComments;
@@ -69,20 +67,14 @@ export interface ResolvedAutopilotTriage {
 }
 
 export function resolveAutopilotTriage(triage: AutopilotTriagePolicy): ResolvedAutopilotTriage {
-    const hasGranular =
-        triage.conflicts !== undefined ||
-        triage.ci !== undefined ||
-        triage.bots !== undefined ||
-        triage.humans !== undefined;
+    const hasGranular = triage.conflicts !== undefined || triage.bots !== undefined || triage.humans !== undefined;
     if (hasGranular) {
         const conflicts = Boolean(triage.conflicts);
-        const ci = Boolean(triage.ci);
         const bots = Boolean(triage.bots);
         const humans = Boolean(triage.humans);
         return {
-            enabled: conflicts || ci || bots || humans,
+            enabled: conflicts || bots || humans,
             conflicts,
-            ci,
             bots,
             humans,
             comments: humans ? 'all' : 'bots',
@@ -95,7 +87,6 @@ export function resolveAutopilotTriage(triage: AutopilotTriagePolicy): ResolvedA
     return {
         enabled: triage.enabled,
         conflicts: triage.enabled,
-        ci: triage.enabled,
         bots,
         humans,
         comments: humans ? 'all' : 'bots',
@@ -150,7 +141,6 @@ function disabledTriage(): ResolvedAutopilotTriage {
     return {
         enabled: false,
         conflicts: false,
-        ci: false,
         bots: false,
         humans: false,
         comments: 'bots',
@@ -217,7 +207,6 @@ export function clampAutopilotPolicyForLevel(policy: AutopilotPolicy): Autopilot
             mode === policy.delivery.mode &&
             !policy.delivery.triage.enabled &&
             !policy.delivery.triage.conflicts &&
-            !policy.delivery.triage.ci &&
             !policy.delivery.triage.bots &&
             !policy.delivery.triage.humans &&
             !policy.delivery.triage.autoReply &&
@@ -236,7 +225,6 @@ export function clampAutopilotPolicyForLevel(policy: AutopilotPolicy): Autopilot
             !policy.delivery.triage.mergeWhenReady &&
             policy.delivery.triage.enabled === triage.enabled &&
             policy.delivery.triage.conflicts === triage.conflicts &&
-            policy.delivery.triage.ci === triage.ci &&
             policy.delivery.triage.bots === triage.bots &&
             policy.delivery.triage.humans === triage.humans;
         return unchanged
@@ -250,7 +238,6 @@ export function clampAutopilotPolicyForLevel(policy: AutopilotPolicy): Autopilot
     const unchanged =
         policy.delivery.triage.enabled === resolved.enabled &&
         policy.delivery.triage.conflicts === resolved.conflicts &&
-        policy.delivery.triage.ci === resolved.ci &&
         policy.delivery.triage.bots === resolved.bots &&
         policy.delivery.triage.humans === resolved.humans;
     return unchanged ? policy : { ...policy, delivery: { mode: policy.delivery.mode, triage: resolved } };
@@ -288,7 +275,6 @@ export function defaultAutopilotPolicy(level: AutopilotLevel = 'off'): Autopilot
                 triage: {
                     enabled: true,
                     conflicts: true,
-                    ci: true,
                     bots: true,
                     humans: true,
                     comments: 'all',
@@ -313,7 +299,6 @@ export function defaultAutopilotPolicy(level: AutopilotLevel = 'off'): Autopilot
                 triage: {
                     enabled: true,
                     conflicts: true,
-                    ci: true,
                     bots: true,
                     humans: false,
                     comments: 'bots',
@@ -337,7 +322,6 @@ export function defaultAutopilotPolicy(level: AutopilotLevel = 'off'): Autopilot
             triage: {
                 enabled: false,
                 conflicts: false,
-                ci: false,
                 bots: false,
                 humans: false,
                 comments: 'bots',
@@ -457,7 +441,6 @@ export function normalizeAutopilotPolicy(policy: AutopilotPolicy | undefined): A
         clamped.tests === policy.tests &&
         clamped.delivery.mode === policy.delivery.mode &&
         clamped.delivery.triage.conflicts === policy.delivery.triage.conflicts &&
-        clamped.delivery.triage.ci === policy.delivery.triage.ci &&
         clamped.delivery.triage.bots === policy.delivery.triage.bots &&
         clamped.delivery.triage.humans === policy.delivery.triage.humans &&
         clamped.delivery.triage.enabled === policy.delivery.triage.enabled &&
@@ -1013,14 +996,16 @@ export interface ThreadNotice {
  * Where a message came from when the person did not write it. `thread` is a message another thread of the same tree sent (`clowdy thread tell`, or the
  * first message a parent gave when it started the thread); `threadNotice` is what a parent is told when threads below it stop, one entry per thread;
  * `autopilot` is the daemon's own nudge to an orchestrator that stopped with its tasks still open; `workflow` is what the chat that started a workflow run is
- * told, once, when the run ends (`runId` and the workflow's `name`, so the line can be drawn without the run).
+ * told, once, when the run ends (`runId` and the workflow's `name`, so the line can be drawn without the run); `ci` is what a chat is told when CI it follows ends
+ * (`ChatCiRun`).
  */
 export type MessageSource =
     | { kind: 'thread'; chatId: ChatId; title: string }
     | { kind: 'chat'; chatId: ChatId; title: string }
     | { kind: 'threadNotice'; threads: ThreadNotice[] }
     | { kind: 'autopilot' }
-    | { kind: 'workflow'; runId: WorkflowRunId; name: string; state: WorkflowEndState };
+    | { kind: 'workflow'; runId: WorkflowRunId; name: string; state: WorkflowEndState }
+    | { kind: 'ci'; title: string; url: string; state: CiEndState };
 
 /** How a message written while the orchestrator works reaches it: `steer` hands it to the turn in flight when the agent can take one, `queue` waits for the next turn. */
 export type QueuedMessageMode = 'steer' | 'queue';

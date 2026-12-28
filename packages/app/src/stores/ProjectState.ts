@@ -124,7 +124,9 @@ export class ProjectState implements TaskHost {
     chatPullRequestsRevisions = new Map<ChatId, number>();
     /** Bumped on `chat.outputs.changed` events, by top-level chat, so the Info panel reads its outputs again. */
     chatOutputsRevisions = new Map<ChatId, number>();
-    /** Counts the snapshots: after one, what chats hold beside them (pull requests, outputs) is read again. */
+    /** Bumped on `chat.ci.changed` events, by top-level chat, so the conversation reads the CI it follows again. */
+    chatCiRevisions = new Map<ChatId, number>();
+    /** Counts the snapshots: after one, what chats hold beside them (pull requests, outputs, CI) is read again. */
     chatExtrasReload = 0;
     /**
      * The archived tasks this window has read or seen archived, by id, in memory only: the snapshot leaves the archive out, and a mention, a dependency or the history
@@ -183,6 +185,7 @@ export class ProjectState implements TaskHost {
             eventsRevisions: observableShallow,
             chatPullRequestsRevisions: observableShallow,
             chatOutputsRevisions: observableShallow,
+            chatCiRevisions: observableShallow,
             backendExtras: observableShallow,
             source: observableRef,
             archivedKnown: observableShallow,
@@ -336,6 +339,7 @@ export class ProjectState implements TaskHost {
                 this.chats.delete(data.chatId);
                 this.chatPullRequestsRevisions.delete(data.chatId);
                 this.chatOutputsRevisions.delete(data.chatId);
+                this.chatCiRevisions.delete(data.chatId);
                 gone.forEach(runId => this.runs.delete(runId));
 
                 for (const [key, link] of this.chatTaskLinks)
@@ -397,6 +401,9 @@ export class ProjectState implements TaskHost {
                 break;
             case 'chat.outputs.changed':
                 this.chatOutputsRevisions.set(data.chatId, (this.chatOutputsRevisions.get(data.chatId) ?? 0) + 1);
+                break;
+            case 'chat.ci.changed':
+                this.chatCiRevisions.set(data.chatId, (this.chatCiRevisions.get(data.chatId) ?? 0) + 1);
                 break;
             case 'run.upserted':
                 this.runs.set(data.run.id, data.run);
@@ -858,6 +865,10 @@ export class ProjectState implements TaskHost {
 
     chatOutputsRevision(chatId: ChatId): number {
         return this.chatExtrasReload + (this.chatOutputsRevisions.get(chatId) ?? 0);
+    }
+
+    chatCiRevision(chatId: ChatId): number {
+        return this.chatExtrasReload + (this.chatCiRevisions.get(chatId) ?? 0);
     }
 
     // The links of a task the map does not hold (an archived one, whose links the daemon keeps) are ignored by the four lists below and by `linksOfRun`.

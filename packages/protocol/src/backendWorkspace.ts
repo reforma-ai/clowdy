@@ -879,6 +879,11 @@ const OPERATION_SPECS = [
         query: { id },
         required: ['id'],
     }),
+    defineOp({
+        operation: 'chat-ci-list',
+        method: 'GET',
+        path: `${P}/chats/${ID_TEXT}/ci`,
+    }),
 
     // --- Owner-only GitHub/remote Git operations (blocked for granted members at both tunnel endpoints) ---
     defineOp({
@@ -943,6 +948,14 @@ const OPERATION_SPECS = [
         operation: 'git-pull-request-create',
         method: 'POST',
         path: `${P}/git/pull-request/create`,
+        ownerOnly: true,
+        deadlineMs: GIT_WRITE_DEADLINE_MS,
+        bodySchema: jsonRecord$,
+    }),
+    defineOp({
+        operation: 'chat-ci-rerun',
+        method: 'POST',
+        path: `${P}/chats/${ID_TEXT}/ci/rerun`,
         ownerOnly: true,
         deadlineMs: GIT_WRITE_DEADLINE_MS,
         bodySchema: jsonRecord$,

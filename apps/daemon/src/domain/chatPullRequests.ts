@@ -91,7 +91,8 @@ function decorateLink(store: Store, link: ChatPullRequestLink): ChatPullRequestL
     return source ? { ...link, sourceTitle: source.title } : link;
 }
 
-function placeForLink(store: Store, link: ChatPullRequestLink) {
+/** The folder or worktree a linked pull request is worked on in, or nothing when it is gone. */
+export function placeForLink(store: Store, link: ChatPullRequestLink) {
     const project = getProject(store.db, link.projectId);
     if (!project) return undefined;
     const source = link.sourceChatId ? getChat(store.db, link.sourceChatId) : getChat(store.db, link.chatId);

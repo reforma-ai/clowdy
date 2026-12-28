@@ -126,7 +126,6 @@ describe('chatModeMemory', () => {
                 triage: {
                     enabled: true,
                     conflicts: true,
-                    ci: true,
                     bots: true,
                     humans: false,
                     comments: 'bots' as const,

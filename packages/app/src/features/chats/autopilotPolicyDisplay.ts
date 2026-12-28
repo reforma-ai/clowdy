@@ -51,7 +51,6 @@ export function triageTags(triage: ReturnType<typeof resolveAutopilotTriage>): s
     if (!triage.enabled) return [];
     const tags: string[] = [];
     if (triage.conflicts) tags.push(m.desktop_autopilot_triage_conflicts());
-    if (triage.ci) tags.push(m.desktop_autopilot_triage_ci());
     if (triage.bots) tags.push(m.desktop_autopilot_triage_bots_short());
     if (triage.humans) tags.push(m.desktop_autopilot_triage_humans_short());
     if (triage.autoReply) tags.push(m.desktop_autopilot_auto_reply());
@@ -60,7 +59,7 @@ export function triageTags(triage: ReturnType<typeof resolveAutopilotTriage>): s
 
 export function triageSummaryLabel(triage: ReturnType<typeof resolveAutopilotTriage>): string {
     if (!triage.enabled) return m.desktop_conversation_off();
-    if (triage.conflicts && triage.ci && triage.bots && triage.humans) {
+    if (triage.conflicts && triage.bots && triage.humans) {
         return triage.autoReply ? m.desktop_autopilot_triage_all_auto_reply() : m.desktop_autopilot_triage_all();
     }
     return triageTags(triage).join(', ');
@@ -99,14 +98,13 @@ function deliveryClause(policy: AutopilotPolicy, gitContext?: AutopilotGitContex
             ? m.desktop_autopilot_summary_pr_merge()
             : m.desktop_autopilot_summary_pr({ branch: gitContext?.baseBranch || 'main' });
         if (!triage.enabled) return base;
-        if (triage.conflicts && triage.ci && triage.bots && triage.humans) {
+        if (triage.conflicts && triage.bots && triage.humans) {
             return triage.autoReply
                 ? m.desktop_autopilot_summary_pr_triage_all_reply({ base })
                 : m.desktop_autopilot_summary_pr_triage_all({ base });
         }
         const items: (string | undefined)[] = [
             triage.conflicts ? m.desktop_autopilot_summary_triage_conflicts() : undefined,
-            triage.ci ? m.desktop_autopilot_summary_triage_ci() : undefined,
             triage.bots ? m.desktop_autopilot_summary_triage_bots() : undefined,
             triage.humans ? m.desktop_autopilot_summary_triage_humans() : undefined,
             triage.autoReply ? m.desktop_autopilot_summary_triage_auto_reply() : undefined,

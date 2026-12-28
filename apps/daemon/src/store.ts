@@ -47,6 +47,7 @@ function resolveEventOwner(
             return { scoped: true, owner: explicitOwner ?? getChatOwner(db, data.chatId) };
         case 'chat.pullRequests.changed':
         case 'chat.outputs.changed':
+        case 'chat.ci.changed':
             return { scoped: true, owner: explicitOwner ?? getChatOwner(db, data.chatId) };
         case 'run.upserted':
             return {

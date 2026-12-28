@@ -11,6 +11,7 @@ import type { GitNetwork } from '../github/gitTransport';
 import type { McpService } from '../mcp/service';
 import type { Store } from '../store';
 import type { WorkflowService } from '../workflows/service';
+import type { CiRuns } from './ciRuns';
 import type { ImageToolDeps } from './image-tools';
 import type { RunService } from './service';
 import type { ThreadService } from './threads';
@@ -29,6 +30,7 @@ export interface ToolDeps {
     browserAdmission?: HostedAdmissionRuntime;
     gitNetwork?: GitNetwork;
     gitRemote?: Pick<GitRemote, 'push'>;
+    ciRuns?: Pick<CiRuns, 'follow' | 'unfollow'>;
     mcp?: McpService;
     store: Store;
     runs: RunService;

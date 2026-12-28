@@ -53,6 +53,8 @@ const CHAT_COMMANDS = new Set([
     'output-add',
     'output-remove',
     'output-list',
+    'ci-follow',
+    'ci-unfollow',
 ]);
 /** The commands of `clowdy workflow`, the daemon's workflow tools marked as shell commands; checked against the daemon like `TASK_COMMANDS`. */
 const WORKFLOW_COMMANDS = new Set(['validate', 'run', 'status', 'history', 'list', 'stop']);

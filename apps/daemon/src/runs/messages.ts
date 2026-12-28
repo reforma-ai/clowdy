@@ -26,6 +26,7 @@ import type { Config } from '../config';
 import type { AgentRegistry } from '../engine/acp/registry';
 import type { Store } from '../store';
 import type { Autopilot } from './autopilot';
+import type { CiRuns } from './ciRuns';
 import type { RunDriver } from './driver';
 import type { PrTriageService } from './prTriage';
 import type { ChatQueue } from './queue';
@@ -48,6 +49,8 @@ export interface MessageDeps {
     autopilot?: Pick<Autopilot, 'personWrote'>;
     /** Told when the person writes, so paused PR triage cycles reset. */
     prTriage?: Pick<PrTriageService, 'personWrote'>;
+    /** Told when the person writes, so CI that has ended leaves the chat. */
+    ciRuns?: Pick<CiRuns, 'personWrote'>;
 }
 
 export interface MessageInput {
@@ -256,6 +259,7 @@ export function sendMessage(
     if (!input.from) {
         autopilot?.personWrote(chatId);
         prTriage?.personWrote(chatId);
+        deps.ciRuns?.personWrote(chatId);
     }
 
     const chatOwner = getChatOwner(store.db, chat.id);

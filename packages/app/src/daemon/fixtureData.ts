@@ -28,11 +28,15 @@ import type {
     Artifact,
     Attachment,
     Chat,
+    ChatCiRun,
     ChatImageOutput,
     ChatOutput,
     ChatTaskLink,
     ChatWorkspace,
     ChatWorktreeChoice,
+    CiJob,
+    CiState,
+    CiStep,
     DocNode,
     DocsSource,
     FolderGit,
@@ -4118,5 +4122,106 @@ export function fixtureChatOutputs(): ChatOutput[] {
             sourceChatId: 'c-6b',
             sourceTitle: 'Write the refund tests',
         },
+    ];
+}
+
+/** The CI the fixture's chats follow: a release that goes on, the failed checks of a pull request, and a run that passed. */
+export function fixtureCiRuns(now: number): ChatCiRun[] {
+    const at = (seconds: number) => now + seconds * 1000;
+    const steps = (from: number, list: Array<[name: string, seconds: number, state?: CiState]>): CiStep[] => {
+        let clock = from;
+
+        return list.map(([name, seconds, state = 'passed']) => {
+            const startedAt = at(clock);
+            clock += seconds;
+
+            return state === 'waiting'
+                ? { name, state }
+                : { name, state, startedAt, ...(state !== 'running' && { finishedAt: at(clock) }) };
+        });
+    };
+    const job = (
+        name: string,
+        state: CiState,
+        from: number,
+        seconds: number | undefined,
+        rest: Partial<CiJob> = {}
+    ): CiJob => ({
+        id: name,
+        name,
+        state,
+        startedAt: at(from),
+        ...(seconds !== undefined && { finishedAt: at(from + seconds) }),
+        steps: steps(from, [
+            ['Set up job', 3],
+            ['Check out the code', 6],
+            ['Install dependencies', 12],
+            [name.includes('test') ? 'Run the tests' : 'Build the app', Math.max(1, (seconds ?? 40) - 24), state],
+            ['Complete job', 3, state === 'running' ? 'waiting' : undefined],
+        ]),
+        ...rest,
+    });
+    const waiting = (name: string, waitsFor: string[]): CiJob => ({
+        id: `planned:${name}`,
+        name,
+        state: 'waiting',
+        steps: [],
+        waitsFor,
+    });
+    const run = (
+        id: string,
+        chatId: string,
+        rest: Omit<ChatCiRun, 'id' | 'projectId' | 'chatId' | 'url' | 'kind'>
+    ) => ({
+        id,
+        projectId: FIXTURE_PROJECT_ID,
+        chatId,
+        kind: 'run' as const,
+        url: 'https://github.com/example/car-rental/actions/runs/1',
+        ...rest,
+    });
+    const jobs = [
+        job('decide', 'passed', -490, 19),
+        job('macos-test', 'passed', -467, 138),
+        job('windows-test', 'passed', -469, 192),
+        job('windows', 'passed', -469, 172),
+    ];
+
+    return [
+        run('cci_1', FIXTURE_LAST_RUN_CHAT_ID, {
+            title: 'Release 1.4.0',
+            state: 'running',
+            startedAt: at(-490),
+            jobs: [...jobs, job('macos', 'running', -467, undefined), waiting('publish', ['macos'])],
+        }),
+        {
+            ...run('cci_2', FIXTURE_QUIET_CHAT_ID, {
+                title: '#42 Round prices once',
+                state: 'failed',
+                startedAt: at(-490),
+                finishedAt: at(-240),
+                canRerun: true,
+                jobs: [
+                    job('typecheck', 'passed', -490, 48),
+                    job('unit-tests', 'failed', -488, 138, {
+                        failure: [
+                            'FAIL src/pricing/round.test.ts > rounds a weekend rate once',
+                            'AssertionError: expected 119.99 to be 120',
+                        ],
+                    }),
+                    job('build', 'passed', -488, 172),
+                    { id: 'deploy', name: 'deploy', state: 'skipped', steps: [] },
+                ],
+            }),
+            kind: 'checks',
+            url: 'https://github.com/example/car-rental/pull/42',
+        },
+        run('cci_3', 'c-1', {
+            title: 'Deploy preview',
+            state: 'passed',
+            startedAt: at(-700),
+            finishedAt: at(-508),
+            jobs: jobs.slice(0, 3),
+        }),
     ];
 }

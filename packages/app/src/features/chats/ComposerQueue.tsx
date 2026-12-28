@@ -21,7 +21,7 @@ import {
     resolveFileMention,
     scanQuotedFenceLine,
 } from '../../stream/personMarkdown';
-import { workflowLine, worstOutcome } from '../../stream/threadMessages';
+import { ciLine, workflowLine, worstOutcome } from '../../stream/threadMessages';
 import { AgentMark } from '../agents/AgentMark';
 import {
     ADJACENT_REFERENCE_RUN,
@@ -37,6 +37,7 @@ import type {
     Attachment,
     BrowserAnnotation,
     Chat,
+    CiEndState,
     EngineId,
     MessageSource,
     QueuedMessage,
@@ -56,6 +57,13 @@ const WORKFLOW_OUTCOME: Record<WorkflowEndState, ThreadOutcome> = {
     failed: 'failed',
     cancelled: 'interrupted',
     interrupted: 'interrupted',
+};
+
+const CI_OUTCOME: Record<CiEndState, ThreadOutcome> = {
+    passed: 'finished',
+    failed: 'failed',
+    cancelled: 'interrupted',
+    missing: 'interrupted',
 };
 
 const filesLabel = (count: number) => m.common_file_count({ count });
@@ -185,6 +193,7 @@ export function queuedLabel(item: QueuedMessage, lookups: QueuedLabelLookups = {
               : m.desktop_conversation_queued_message());
 
     if (item.from?.kind === 'workflow') return workflowLine(item.from);
+    if (item.from?.kind === 'ci') return ciLine(item.from);
 
     return item.from?.kind === 'thread' || item.from?.kind === 'chat' ? `${item.from.title}: ${words}` : words;
 }
@@ -561,6 +570,7 @@ function ThreadRowMark({ from }: { from: ThreadSource }) {
     }
 
     if (from.kind === 'workflow') return <OutcomeMark outcome={WORKFLOW_OUTCOME[from.state]} />;
+    if (from.kind === 'ci') return <OutcomeMark outcome={CI_OUTCOME[from.state]} />;
 
     return <AgentMark engine={chatEngine(project.chats, project.runs, from.chatId)} />;
 }

@@ -14,7 +14,7 @@ const HARMLESS_ROUTES = [
     /^\/v1\/projects\/[^/]+\/annotation-capture-pins\/[^/]+$/,
     /^\/v1\/projects\/[^/]+\/annotation-images(?:\/[^/]+)?$/,
     /^\/v1\/projects\/[^/]+\/attachments(?:\/[^/]+)?$/,
-    /^\/v1\/projects\/[^/]+\/chats\/[^/]+\/(?:pull-requests|outputs)$/,
+    /^\/v1\/projects\/[^/]+\/chats\/[^/]+\/(?:pull-requests|outputs|ci\/rerun)$/,
     /^\/v1\/projects\/[^/]+\/git\/viewed$/,
     /^\/v1\/projects\/[^/]+\/git\/message$/,
     /^\/v1\/projects\/[^/]+\/git\/pull-requests\/archive$/,

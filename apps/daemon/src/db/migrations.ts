@@ -1369,6 +1369,25 @@ export const MIGRATIONS: Migration[] = [
     {
         version: 79,
         up(db) {
+            // CI that a chat follows (`runs/ciRuns.ts`): what was last read of it, and what its agent was told.
+            db.run(`
+                CREATE TABLE chat_ci_runs (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                    chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+                    source_chat_id TEXT,
+                    target TEXT NOT NULL,
+                    snapshot TEXT,
+                    watch TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    UNIQUE(chat_id, target)
+                );
+            `);
+        },
+    },
+    {
+        version: 80,
+        up(db) {
             // The images the agents of a chat generated, listed with its outputs. The bytes stay in `tool_images`, so an item that goes takes its row along.
             db.run(`
                 CREATE TABLE chat_image_outputs (
