@@ -278,6 +278,7 @@ function CommitFileList({
             }}
         >
             <GridList
+                className={styles.fileList}
                 aria-label={
                     mergeGroup === 'conflicts'
                         ? m.desktop_workspace_conflicting_files()
