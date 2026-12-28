@@ -136,8 +136,8 @@ export const BANNER_DELAY_MS = 3000;
 export const ENROLLED_OFFLINE_STALE_MS = 30_000;
 const RESYNC_RETRY_MS = 2000;
 /**
- * The feed has been down this long while the window is loaded: whatever the sockets and the resync are doing, the window takes everything again
- * from the daemon and follows anew, and does so again each time this passes until the feed is back. A reconnect that works never waits for it.
+ * The feed has been down this long: whatever the sockets are doing, the window follows anew, and does so again each time this passes until the feed
+ * is back. A loaded window goes on from its cursor; one whose last read did not end takes everything again. A reconnect that works never waits for it.
  */
 export const FEED_RECOVERY_MS = 30_000;
 /** A resync still running is left alone by the recovery until it has run this long: a big snapshot over a slow link may need more than one period. */
@@ -5018,7 +5018,12 @@ export class RootStore {
         if (this.disposed || this.daemons.entryOf(session.daemonId)?.status !== 'connected') return;
         const startedAt = session.reloadStartedAt;
         if (startedAt !== undefined && Date.now() - startedAt < RESYNC_STALL_MS) return;
-        if (session.phase === 'ready' && !session.reloadFailing) session.transport.wake?.();
+        if (session.phase === 'ready' && !session.reloadFailing) {
+            session.transport.wake?.();
+            // Without a network for a while the cursor is as good as it was, and the daemon answers `resync` when it is not. Everything again would be
+            // megabytes from a device with a long history.
+            if (startedAt === undefined) return this.#followSession(session, session.cursor);
+        }
         void this.#reloadSession(session, true);
     }
 
