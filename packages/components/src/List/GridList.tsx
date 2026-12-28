@@ -1,5 +1,5 @@
 import { cn, mergeRefs, type SelectionInput, toSet } from '@clowdy/lib';
-import { useMemo, useRef } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import {
     GridList as AriaGridList,
     GridListHeader as AriaGridListHeader,
@@ -86,6 +86,8 @@ export type GridListItemProps<T extends object = object> = AriaGridListItemProps
          * A row that is a label, such as a group's heading: the pointer draws no hover plate under it. The keyboard focus still does, so the focus is seen.
          */
         plateless?: boolean | 'always';
+        /** The row shows or hides rows of its own under it: a screen reader hears whether they are there. */
+        expanded?: boolean;
     };
 
 export function GridList<T extends object>({
@@ -160,6 +162,7 @@ export function GridListItem<T extends object>({
     stacked,
     scrollActive = true,
     plateless,
+    expanded,
     ref,
     ...props
 }: GridListItemProps<T> & { ref?: Ref<HTMLDivElement> }) {
@@ -167,6 +170,15 @@ export function GridListItem<T extends object>({
     const textValue = text || props.textValue || (typeof children === 'string' ? children : undefined);
 
     const scrollRef = useScrollActiveListItem(itemRef, scrollActive);
+
+    // React Aria passes no `aria-expanded` on to the row, and mounts the row itself after this component.
+    const expandedRef = useCallback(
+        (row: HTMLDivElement | null) => {
+            if (expanded === undefined) row?.removeAttribute('aria-expanded');
+            else row?.setAttribute('aria-expanded', String(expanded));
+        },
+        [expanded]
+    );
 
     const slotFields: ListRowItemSlotFields = {
         icon,
@@ -179,7 +191,7 @@ export function GridListItem<T extends object>({
 
     return (
         <AriaGridListItem
-            ref={mergeRefs(scrollRef, ref)}
+            ref={mergeRefs(scrollRef, expandedRef, ref)}
             className={cn(styles.item, stacked && styles.itemStacked, isDanger && styles.itemDanger, className)}
             data-align={align}
             data-plateless={plateless === 'always' ? 'always' : plateless || undefined}

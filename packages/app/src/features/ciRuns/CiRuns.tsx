@@ -25,7 +25,7 @@ export function CiRuns({ chat, run, writable }: { chat: Chat; run: Run | undefin
         perform(root, {
             type: 'chat.send',
             chatId: chat.id,
-            text: `${m.desktop_ci_fix_request({ title: ci.title })}\n${ci.url}\n\n${failureDetails(ci)}`,
+            text: `${m.desktop_ci_fix_request({ title: ci.title })}\n${ci.url}\n\n${failureDetails(ci)}`.trim(),
         });
     const rerun = async (ci: ChatCiRun) => {
         try {

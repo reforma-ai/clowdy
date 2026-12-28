@@ -1284,5 +1284,8 @@ describe('autopilot policies', () => {
             autoReply: false,
             mergeWhenReady: false,
         });
+        // An older version may have stored a triage of CI alone, which asks for nothing any more.
+        const ciOnly = { enabled: true, ci: true, autoReply: false, mergeWhenReady: false };
+        expect(resolveAutopilotTriage(ciOnly)).toMatchObject({ enabled: false, conflicts: false, bots: false });
     });
 });

@@ -16,11 +16,12 @@ import { ComposerBanner, ComposerBannerHeader } from '../chats/ComposerBanner';
 import { openEffects } from '../openWith';
 import { LinkIcon } from '../tasks/LinkIcon';
 import styles from './CiRunCard.module.css';
-import { currentStep, durationOf, failedJobs, finishedJobs, orderedJobs } from './ciRun';
+import { currentStep, durationOf, failedJobs, finishedJobs, isTiming, orderedJobs } from './ciRun';
+import { cardViewOf, rememberCardView } from './ciRunMemory';
 
-import type { ChatCiRun, CiJob, CiState } from '@clowdy/protocol';
+import type { ChatCiRun, CiJob, CiState, CiStep } from '@clowdy/protocol';
 
-/** A finished run shows nothing that counts, so it is drawn again only now and then. */
+/** A time that no longer counts is drawn again only now and then. */
 const LIVE_MS = 1000;
 const STILL_MS = 60 * 60_000;
 
@@ -66,11 +67,13 @@ function runSummary(run: ChatCiRun): string {
         case 'waiting':
             return m.desktop_ci_waiting();
         case 'running':
-            return m.desktop_ci_jobs_done({ done: finishedJobs(run), total });
-        case 'failed':
-            return total > 1
-                ? m.desktop_ci_jobs_failed({ failed: failedJobs(run).length, total })
-                : m.desktop_ci_failed();
+            return total > 0 ? m.desktop_ci_jobs_done({ done: finishedJobs(run), total }) : m.desktop_ci_running();
+        case 'failed': {
+            // GitHub may name none: the run did not start, or the job is one of more than are read.
+            const failed = failedJobs(run).length;
+
+            return total > 1 && failed > 0 ? m.desktop_ci_jobs_failed({ failed, total }) : m.desktop_ci_failed();
+        }
         case 'cancelled':
             return m.desktop_ci_cancelled();
         default: {
@@ -90,7 +93,11 @@ function jobNote(job: CiJob): string | undefined {
     return job.state === 'running' || job.state === 'failed' ? currentStep(job)?.name : undefined;
 }
 
-function Duration({ value }: { value: number | undefined }) {
+/** Its own clock: only the times that count are drawn again every second. */
+function Duration({ of: item }: { of: CiStep }) {
+    const now = useNow(isTiming(item) ? LIVE_MS : STILL_MS);
+    const value = durationOf(item, now);
+
     if (value === undefined) return null;
 
     return (
@@ -100,22 +107,21 @@ function Duration({ value }: { value: number | undefined }) {
     );
 }
 
-function JobRows({ jobs, now }: { jobs: readonly CiJob[]; now: number }) {
-    const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-    const toggle = (id: string) =>
-        setOpen(current => {
-            const next = new Set(current);
-            if (!next.delete(id)) next.add(id);
-
-            return next;
-        });
-
+function JobRows({
+    jobs,
+    open,
+    onToggle,
+}: {
+    jobs: readonly CiJob[];
+    open: ReadonlySet<string>;
+    onToggle: (id: string) => void;
+}) {
     return (
         <GridList
             aria-label={m.desktop_ci_jobs()}
             size="sm"
             className={styles.jobs}
-            onAction={key => toggle(String(key))}
+            onAction={key => onToggle(String(key))}
         >
             {jobs.map(job => {
                 const note = jobNote(job);
@@ -126,13 +132,15 @@ function JobRows({ jobs, now }: { jobs: readonly CiJob[]; now: number }) {
                     <Fragment key={job.id}>
                         <GridListItem
                             id={job.id}
-                            textValue={[...new Set([job.name, STATE_WORDS[job.state](), note])].filter(Boolean).join(', ')}
+                            textValue={[...new Set([job.name, STATE_WORDS[job.state](), note])]
+                                .filter(Boolean)
+                                .join(', ')}
                             plateless={hasSteps ? undefined : 'always'}
-                            aria-expanded={hasSteps ? expanded : undefined}
+                            expanded={hasSteps ? expanded : undefined}
                             icon={<StateIcon state={job.state} />}
                             endAffix={
                                 <span className={styles.end}>
-                                    <Duration value={durationOf(job, now)} />
+                                    <Duration of={job} />
                                     <ChevronDown
                                         className={styles.chevron}
                                         data-expanded={expanded || undefined}
@@ -142,7 +150,9 @@ function JobRows({ jobs, now }: { jobs: readonly CiJob[]; now: number }) {
                             }
                         >
                             <Text slot="label" variant="xs" className={styles.job}>
-                                <span className={styles.jobName}>{job.name}</span>
+                                <span className={styles.jobName} title={job.name}>
+                                    {job.name}
+                                </span>
                                 {note && (
                                     <Text variant="xs" color="secondary" truncate className={styles.note}>
                                         {job.state === 'running' ? <Shimmer duration={1}>{note}</Shimmer> : note}
@@ -161,7 +171,7 @@ function JobRows({ jobs, now }: { jobs: readonly CiJob[]; now: number }) {
                                     icon={<StateIcon state={step.state} />}
                                     endAffix={
                                         <span className={styles.stepEnd}>
-                                            <Duration value={durationOf(step, now)} />
+                                            <Duration of={step} />
                                         </span>
                                     }
                                 >
@@ -226,7 +236,9 @@ function ActionButton({
     );
 }
 
-/** CI the chat follows: open while it works or when it failed, one line once it passed. Without a handler its button is not there. */
+/**
+ * CI the chat follows: open while it works or when it failed, one line once it passed, unless the person opened or closed it or is in it. Without a handler its button is not there.
+ */
 export function CiRunCard({
     run,
     onFix,
@@ -236,16 +248,28 @@ export function CiRunCard({
     onFix?: () => Promise<unknown>;
     onRerun?: () => Promise<unknown>;
 }) {
-    const now = useNow(isCiFinished(run.state) ? STILL_MS : LIVE_MS);
     const jobs = orderedJobs(run.jobs);
     const settled = run.state === 'passed' || run.state === 'cancelled';
+    const [view, setView] = useState(() => cardViewOf(run.id));
+    const change = (next: Partial<typeof view>) => {
+        const changed = { ...view, ...next };
+
+        rememberCardView(run.id, changed);
+        setView(changed);
+    };
+    const toggleJob = (id: string) => {
+        const next = new Set(view.jobs);
+        if (!next.delete(id)) next.add(id);
+
+        change({ jobs: next });
+    };
     const openLabel = m.desktop_ci_open({ title: run.title });
 
     return (
         // Its own box: a banner right after another joins it and loses its top corners.
         <div>
             <ComposerBanner role="group" className={styles.card} aria-label={run.title}>
-                <Collapsible as="Fragment" defaultOpen={!settled} key={String(settled)}>
+                <Collapsible as="Fragment" open={view.open ?? !settled} onOpenChange={open => change({ open })}>
                     {({ state }) => (
                         <>
                             <CollapsibleTrigger asChild>
@@ -275,15 +299,33 @@ export function CiRunCard({
                                 </ComposerBannerHeader>
                             </CollapsibleTrigger>
                             <CollapsibleMotionContent>
-                                <JobBars jobs={jobs} />
-                                <Scrollable className={styles.viewport} containerClass={styles.scroll}>
-                                    <JobRows jobs={jobs} now={now} />
-                                </Scrollable>
+                                {jobs.length > 0 ? (
+                                    // Who reads the jobs is not to lose them when the run ends.
+                                    <div onFocusCapture={() => view.open === undefined && change({ open: true })}>
+                                        <JobBars jobs={jobs} />
+                                        <Scrollable className={styles.viewport}>
+                                            <JobRows jobs={jobs} open={view.jobs} onToggle={toggleJob} />
+                                        </Scrollable>
+                                    </div>
+                                ) : (
+                                    <Text variant="xs" color="secondary" className={styles.empty}>
+                                        {m.desktop_ci_no_jobs()}
+                                    </Text>
+                                )}
                                 {run.state === 'failed' && <Failure jobs={failedJobs(run)} />}
                                 {onFix || onRerun ? (
                                     <div className={styles.actions}>
                                         {onFix && <ActionButton primary label={m.desktop_ci_fix()} onPress={onFix} />}
-                                        {onRerun && <ActionButton label={m.desktop_ci_rerun()} onPress={onRerun} />}
+                                        {onRerun && (
+                                            <ActionButton
+                                                label={
+                                                    run.state === 'cancelled'
+                                                        ? m.desktop_ci_rerun_all()
+                                                        : m.desktop_ci_rerun()
+                                                }
+                                                onPress={onRerun}
+                                            />
+                                        )}
                                     </div>
                                 ) : (
                                     <div className={styles.foot} />

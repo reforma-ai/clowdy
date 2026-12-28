@@ -67,10 +67,6 @@
     max-height: min(50vh, calc(8 * var(--spacing-30) + 9 * var(--spacing-xxs)));
 }
 
-.scroll {
-    overscroll-behavior-y: contain;
-}
-
 /* The marks stand on the header's column, whose button has a border of 1px. The hover plate is 4px inside the card. */
 .jobs {
     --clowdy-listbox-item-padding-inline: calc(var(--spacing-md) + 1px);
@@ -87,11 +83,16 @@
 }
 
 .jobName {
-    flex-shrink: 0;
+    overflow: hidden;
+    min-width: 0;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
+/* A long name leaves it room for a word or two. */
 .note {
-    min-width: 0;
+    flex-shrink: 4;
+    min-width: min(var(--spacing-96), 40%);
     line-height: inherit;
 }
 
@@ -124,6 +125,10 @@
 /* Under the job's words. Padding, since a row is as wide as the list and a margin would push it out. */
 .step {
     padding-inline-start: calc(var(--clowdy-listbox-item-padding-inline) + var(--spacing-14) + var(--spacing-sm));
+}
+
+.empty {
+    padding: 0 calc(var(--spacing-xs) + var(--spacing-md) + 1px);
 }
 
 .failure {

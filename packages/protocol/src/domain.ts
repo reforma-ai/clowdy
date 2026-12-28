@@ -67,7 +67,9 @@ export interface ResolvedAutopilotTriage {
 }
 
 export function resolveAutopilotTriage(triage: AutopilotTriagePolicy): ResolvedAutopilotTriage {
-    const hasGranular = triage.conflicts !== undefined || triage.bots !== undefined || triage.humans !== undefined;
+    // A policy of an older version may name `ci` alone, which is no triage any more: it must not read as one that names nothing and wants it all.
+    const hasGranular =
+        triage.conflicts !== undefined || triage.bots !== undefined || triage.humans !== undefined || 'ci' in triage;
     if (hasGranular) {
         const conflicts = Boolean(triage.conflicts);
         const bots = Boolean(triage.bots);

@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { isCiFinished } from '@clowdy/protocol';
 
 import type { ChatCiRun, CiJob, CiState, CiStep } from '@clowdy/protocol';
@@ -11,9 +12,15 @@ export const finishedJobs = (run: ChatCiRun): number => run.jobs.filter(job => i
 
 export const failedJobs = (run: ChatCiRun): CiJob[] => run.jobs.filter(job => job.state === 'failed');
 
-/** How long it took, or has taken so far; nothing for one that has not started. */
-export function durationOf({ startedAt, finishedAt }: Pick<CiStep, 'startedAt' | 'finishedAt'>, now: number) {
-    return startedAt ? Math.max(0, (finishedAt ?? now) - startedAt) : undefined;
+/** Whether its time still counts. */
+export const isTiming = ({ state, startedAt }: Pick<CiStep, 'state' | 'startedAt'>): boolean =>
+    Boolean(startedAt) && !isCiFinished(state);
+
+/** How long it took, or has taken so far; nothing for one that has not started, or that ended nobody knows when. */
+export function durationOf(item: Pick<CiStep, 'state' | 'startedAt' | 'finishedAt'>, now: number) {
+    const end = item.finishedAt ?? (isTiming(item) ? now : undefined);
+
+    return item.startedAt && end !== undefined ? Math.max(0, end - item.startedAt) : undefined;
 }
 
 /** The step a running job is at, or the one a failed job stopped at. */
@@ -24,9 +31,16 @@ export function orderedJobs(jobs: readonly CiJob[]): readonly CiJob[] {
     return jobs.length > MANY_JOBS ? [...jobs].sort((a, b) => URGENCY[a.state] - URGENCY[b.state]) : jobs;
 }
 
-/** What the person asks the agent to fix, in Markdown: each failed job with its step and what its log said. */
+/** More failed jobs than this tell the agent nothing new. */
+const MAX_TOLD_JOBS = 10;
+
+/** What the person asks the agent to fix, in Markdown: each failed job with its step and what its log said, marked as words of the CI and not of the person. */
 export function failureDetails(run: ChatCiRun): string {
-    return failedJobs(run)
+    const failed = failedJobs(run);
+    if (failed.length === 0) return '';
+
+    const jobs = failed
+        .slice(0, MAX_TOLD_JOBS)
         .map(job => {
             const step = currentStep(job)?.name;
             const title = `- **${job.name}**${step ? `: ${step}` : ''}`;
@@ -40,4 +54,12 @@ export function failureDetails(run: ChatCiRun): string {
                 : title;
         })
         .join('\n');
+    const more = failed.length - MAX_TOLD_JOBS;
+
+    return [
+        m.desktop_ci_fix_source(),
+        '',
+        jobs,
+        ...(more > 0 ? [`- ${m.desktop_ci_fix_more({ count: more })}`] : []),
+    ].join('\n');
 }
