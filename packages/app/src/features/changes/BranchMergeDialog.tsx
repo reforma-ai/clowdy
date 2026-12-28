@@ -10,7 +10,7 @@ import { SplitButton } from '@clowdy/components/SplitButton';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { AiStar, AttentionCircle, Check, ChevronDown } from '@clowdy/icons/14';
+import { AiStar, AttentionCircle, Check, ChevronDown, Merge, MergeBase } from '@clowdy/icons/14';
 import { errorMessage } from '@clowdy/lib';
 import { observer } from 'mobx-react-lite';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -656,7 +656,13 @@ const BranchMergeDialog = observer(function BranchMergeDialog({
         const activeLabel =
             strategy === 'rebase' ? m.desktop_workspace_rebasing_branches() : m.desktop_workspace_merging_branches();
         let phase: string = activeLabel;
-        const progress = toast.progress({ title: phase, total: 1, initialValue: null, format: () => phase });
+        const progress = toast.progress({
+            title: phase,
+            icon: strategy === 'rebase' ? MergeBase : Merge,
+            total: 1,
+            initialValue: null,
+            format: () => phase,
+        });
         const gitFacts = gitFactsOf(transport);
         const release = gitFacts.observe(placeKey);
         const activity = remote.trackActivity(activeLabel);

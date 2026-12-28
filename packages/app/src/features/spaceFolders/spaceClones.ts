@@ -1,5 +1,6 @@
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
+import { GitFolder } from '@clowdy/icons/14';
 import { makeAutoObservable, observable, runInAction } from 'mobx';
 
 import { type CloneFailure, CloneJob } from '../../shell/cloneJob';
@@ -114,6 +115,7 @@ export class SpaceClones {
 
         const progress = toast.progress({
             title: items.length === 1 ? m.desktop_settings_clone_pending() : m.desktop_space_folders_cloning(),
+            icon: GitFolder,
             total: 100,
             initialValue: null,
             format: () => {

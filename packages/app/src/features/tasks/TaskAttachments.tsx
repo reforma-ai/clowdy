@@ -13,7 +13,7 @@ import { Popover } from '@clowdy/components/Popover';
 import { Spinner } from '@clowdy/components/Spinner';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { More, Plus } from '@clowdy/icons/14';
+import { Clip, More, Plus } from '@clowdy/icons/14';
 import { useEffect, useRef, useState } from 'react';
 
 import { useCommands } from '../../hotkeys';
@@ -61,6 +61,7 @@ export function TaskAttachments({
         const timer = setTimeout(() => {
             progress = toast.progress({
                 title: m.desktop_workspace_attaching_files(),
+                icon: Clip,
                 total: files.length,
                 initialValue: null,
             });

@@ -11,6 +11,7 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { EditPen, LinkBroken, More, Plug, Refresh, Trash } from '@clowdy/icons/14';
+import { Download } from '@clowdy/icons/16';
 import { useEffect, useRef, useState } from 'react';
 
 import { openEnvironmentDialog } from '../remote/EnvironmentDialog';
@@ -177,6 +178,7 @@ function RemoveMachineModal({
                 }
                 const progress = toast.progress({
                     title: m.desktop_ssh_uninstalling_server(),
+                    icon: Trash,
                     total: 1,
                     initialValue: null,
                 });
@@ -413,6 +415,7 @@ export function RemoteMachineSshRow({
                 void call('install', async () => {
                     const progress = toast.progress({
                         title: m.desktop_connections_installing_server(),
+                        icon: Download,
                         total: 1,
                         initialValue: null,
                     });
@@ -432,6 +435,7 @@ export function RemoteMachineSshRow({
             void call('update', async () => {
                 const progress = toast.progress({
                     title: m.desktop_connections_updating_server(),
+                    icon: Refresh,
                     total: 1,
                     initialValue: null,
                 });
@@ -451,6 +455,7 @@ export function RemoteMachineSshRow({
         setCheckingUpdate(true);
         const progress = toast.progress({
             title: m.desktop_connections_check_for_server_updates(),
+            icon: Refresh,
             total: 1,
             initialValue: null,
         });
