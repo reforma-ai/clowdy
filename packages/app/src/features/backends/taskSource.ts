@@ -286,6 +286,10 @@ export class BackendTaskSource {
         return SUPPORTED.has(capability);
     }
 
+    get folderCatalog(): BackendFolder[] {
+        return [...this.folders.values()];
+    }
+
     /** Why the capability is off, or `undefined` when it is on. */
     whyNot(capability: TaskCapability): string | undefined {
         return this.supports(capability) ? undefined : unsupportedMessage(capability);

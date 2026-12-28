@@ -1083,6 +1083,9 @@ export const MAX_TASK_REFERENCES = 50;
 /** How long the path of one reference is, at most. */
 export const MAX_TASK_REFERENCE_PATH = 1000;
 
+/** Folder ID stored for a shared task output added as a bare relative path. */
+export const DEFAULT_TASK_REFERENCE_FOLDER_ID = 'default';
+
 /** How long a URL output or its title is, at most. */
 export const MAX_TASK_OUTPUT_URL = 2048;
 export const MAX_TASK_OUTPUT_TITLE = 200;

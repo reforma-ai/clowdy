@@ -7,7 +7,7 @@ import { InlineRetry, RESULT_ICONS, Section } from './DetailSections';
 import { usePullRequestTitles } from './pullRequestTitles';
 import styles from './ReferencesSection.module.css';
 import { referenceView } from './referenceView';
-import { isUrlReference, referenceKey } from './taskReferences';
+import { isUrlReference, referenceKey, relativeOf } from './taskReferences';
 import { outputRows } from './taskView';
 
 import type { Artifact, ProjectFolder, TaskReference } from '@clowdy/protocol';
@@ -16,7 +16,7 @@ import type { ReactNode } from 'react';
 export interface ReferencesSectionProps {
     /** The files, folders and links the task holds, in the order they were added. */
     references: readonly TaskReference[];
-    /** The folders of the space: a reference to a folder it no longer has is shown dimmed and does not open. */
+    /** Folders used to describe the reference. */
     folders: readonly ProjectFolder[];
     /** What the task's runs produced: its documents and builds are listed after the references, and cannot be removed. */
     artifacts?: readonly Artifact[];
@@ -28,8 +28,8 @@ export interface ReferencesSectionProps {
     onOpenDoc: (path: string) => void;
     /** Takes a reference off the task. Absent when the list is only read. */
     onRemove?: (reference: TaskReference) => void;
-    /** Whether files and folders open here. Links always do. */
-    canOpenFiles?: boolean;
+    /** Shared file references are resolved on the current device when pressed. */
+    resolvesSharedFolders?: boolean;
 }
 
 /** What a row draws, whichever kind of output it is. */
@@ -56,7 +56,7 @@ export const ReferencesSection = observer(function ReferencesSection({
     onOpen,
     onOpenDoc,
     onRemove,
-    canOpenFiles = true,
+    resolvesSharedFolders = false,
 }: ReferencesSectionProps) {
     const titleOf = usePullRequestTitles(references);
     const referenceRow = (reference: TaskReference): OutputRow => {
@@ -65,7 +65,9 @@ export const ReferencesSection = observer(function ReferencesSection({
         return {
             ...view,
             id: referenceKey(reference),
-            onOpen: opens && (canOpenFiles || isUrlReference(reference)) ? () => onOpen(reference) : undefined,
+            ...(!opens && resolvesSharedFolders && !isUrlReference(reference) && { hint: relativeOf(reference) }),
+            onOpen:
+                opens || (resolvesSharedFolders && !isUrlReference(reference)) ? () => onOpen(reference) : undefined,
             onRemove: onRemove && (() => onRemove(reference)),
         };
     };

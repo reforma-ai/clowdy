@@ -1,6 +1,12 @@
 import { readFileSync, statSync } from 'node:fs';
 import { basename, isAbsolute } from 'node:path';
-import { MAX_ATTACHMENT_BYTES, MAX_TASK_DEPTH, taskEstimate, taskPriority } from '@clowdy/protocol';
+import {
+    DEFAULT_TASK_REFERENCE_FOLDER_ID,
+    MAX_ATTACHMENT_BYTES,
+    MAX_TASK_DEPTH,
+    taskEstimate,
+    taskPriority,
+} from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { mediaTypeOf, safeFileName } from '../attachments/names';
@@ -25,8 +31,7 @@ import type {
 import type { BackendTaskClient } from '../backend/client';
 import type { ToolDefinition } from '../engine/types';
 
-const REFERENCE =
-    'A path relative to a Space folder, written as <folderId>:<path>; a bare path uses the folder "default"';
+const REFERENCE = `A path relative to a Space folder, written as <folderId>:<path>; a bare path uses the folder "${DEFAULT_TASK_REFERENCE_FOLDER_ID}"`;
 const statusField = z
     .string()
     .optional()
@@ -61,8 +66,10 @@ function reference(text: string | BackendTaskReference): BackendTaskReference {
         if (typeof text === 'string') {
             const url = urlReferenceFromText(text);
             const match = /^([^:/\\]+):(.+)$/.exec(text.trim());
-            value =
-                url ?? (match ? { folderId: match[1], path: match[2] } : { folderId: 'default', path: text.trim() });
+            value = url ?? {
+                folderId: match?.[1] ?? DEFAULT_TASK_REFERENCE_FOLDER_ID,
+                path: match?.[2] ?? text.trim(),
+            };
         }
         return parseReferences([value])[0];
     } catch (error) {

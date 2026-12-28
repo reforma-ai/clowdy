@@ -1,3 +1,4 @@
+import { Button } from '@clowdy/components/Button';
 import { Collapsible } from '@clowdy/components/Collapsible';
 import { Lightbox, type LightboxImage } from '@clowdy/components/Lightbox';
 import { GridListItem, listBoxItemDataShow, RowActionButton, RowControls } from '@clowdy/components/List';
@@ -5,20 +6,19 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { Close, Gallery } from '@clowdy/icons/14';
-import { folderNames, parsePullRequestUrl } from '@clowdy/protocol';
+import { DEFAULT_TASK_REFERENCE_FOLDER_ID, folderNames, parsePullRequestUrl } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
-import { useProjectState, useRootStore } from '../../stores';
+import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { requestPreview } from '../../stream/previewRequests';
 import { chatFolder } from '../agents/agentTree';
-import { resolveBackendFolderId } from '../backends/spaceSync';
 import { useChatPullRequests } from '../changes/chatPullRequests';
 import { chatPlace, isPlaceReady } from '../sidePanel/currentPlace';
 import { usePullRequestTitles } from '../tasks/pullRequestTitles';
 import { referenceView } from '../tasks/referenceView';
-import { openReference } from '../tasks/taskNav';
+import { openReference, sharedReferenceFoldersOnDevice } from '../tasks/taskNav';
 import { isFolderReference, isUrlReference, referenceKey, relativeOf } from '../tasks/taskReferences';
 import { ComposerBannerList } from './ComposerBanner';
 import { infoPanelPreferences } from './infoPanelPreferences';
@@ -28,7 +28,6 @@ import { useCloseSummary } from './summaryContext';
 import { useChatOutputs } from './useChatOutputs';
 
 import type {
-    BackendFolder,
     Chat,
     ChatImageOutput,
     ChatOutput,
@@ -61,8 +60,11 @@ const imageRowKey = (id: string) => `image:${id}`;
 interface OutputEntry {
     key: string;
     reference: TaskReference;
-    /** Where it came from when not from the chat itself: the title of a thread or the key of a task. */
+    /** A reference in the chat's folder catalog, when its checkout is known on this device. */
+    displayReference: TaskReference;
+    /** The title of the thread that added the output. */
     origin?: string;
+    task?: Pick<Task, 'id' | 'key' | 'title'>;
     /** The chat's own entry, which can be taken off here. One of a task is taken off on the task. */
     own?: ChatOutput;
 }
@@ -82,9 +84,10 @@ interface GallerySource {
  */
 export function chatOutputEntries(
     outputs: readonly ChatOutput[],
-    tasks: readonly Pick<Task, 'key' | 'references'>[],
+    tasks: readonly Pick<Task, 'id' | 'key' | 'title' | 'references'>[],
     isListed: (pullRequestUrl: string) => boolean,
-    titleOf: (chatId: string) => string | undefined = () => undefined
+    titleOf: (chatId: string) => string | undefined = () => undefined,
+    displayReferenceOf: (reference: TaskReference) => TaskReference = reference => reference
 ): OutputEntry[] {
     const entries = new Map<string, OutputEntry>();
 
@@ -92,40 +95,35 @@ export function chatOutputEntries(
         const key = referenceKey(own.output);
         const origin = own.sourceChatId && (titleOf(own.sourceChatId) ?? own.sourceTitle);
 
-        entries.set(key, { key, reference: own.output, origin, own });
+        entries.set(key, { key, reference: own.output, displayReference: own.output, origin, own });
     }
 
-    for (const task of tasks) {
-        for (const reference of task.references ?? []) {
-            const key = referenceKey(reference);
+    for (const { id, key: taskKey, title, references } of tasks) {
+        for (const reference of references ?? []) {
+            const displayReference = displayReferenceOf(reference);
+            const key = referenceKey(displayReference);
             const request = reference.kind === 'url' ? parsePullRequestUrl(reference.url)?.url : undefined;
 
             if (!entries.has(key) && !(request && isListed(request)))
-                entries.set(key, { key, reference, origin: task.key });
+                entries.set(key, { key, reference, displayReference, task: { id, key: taskKey, title } });
         }
     }
 
     return [...entries.values()];
 }
 
-/** The files of a backend's tasks name the folders of the backend. This gives them the folder of this device that is the same one, so they open here; one without such a folder stays as it is. */
-export function withLocalFolders<T extends Pick<Task, 'references'>>(
-    tasks: readonly T[],
-    backendFolders: readonly BackendFolder[],
-    folders: readonly ProjectFolder[]
-): T[] {
-    const localIds = new Map(
-        folders.map(folder => [resolveBackendFolderId(backendFolders, folders, folder.id), folder.id] as const)
-    );
-
-    return tasks.map(task => ({
-        ...task,
-        references: task.references?.map(reference =>
-            isUrlReference(reference)
-                ? reference
-                : { ...reference, folderId: localIds.get(reference.folderId) ?? reference.folderId }
-        ),
-    }));
+/** Uses the device's folder IDs to display and coalesce outputs. */
+export function displayReferenceIn(defaultFolderId: string, sharedFolders?: ReadonlyMap<string, ProjectFolder>) {
+    return (reference: TaskReference): TaskReference =>
+        isUrlReference(reference)
+            ? reference
+            : {
+                  ...reference,
+                  folderId:
+                      reference.folderId === DEFAULT_TASK_REFERENCE_FOLDER_ID
+                          ? defaultFolderId
+                          : (sharedFolders?.get(reference.folderId)?.id ?? reference.folderId),
+              };
 }
 
 /** The tooltip path for a generated image that also has a saved copy in a folder of the space. */
@@ -180,13 +178,43 @@ function OutputImageThumb({ src, onVisible }: { src?: string; onVisible: () => v
 export const SummaryOutputs = observer(function SummaryOutputs({ chat }: { chat: Chat }) {
     const root = useRootStore();
     const project = useProjectState();
+    const ui = useProjectUi();
     const transport = usePlaceTransport();
     const closeSummary = useCloseSummary();
     const { outputs, images, remove } = useChatOutputs(chat.id);
     const { items: requests, settled } = useChatPullRequests({ projectId: project.id, chatId: chat.id });
     const { source } = project;
-    const { folders } = project.project;
+    const nativeProject = project.project;
+    const { folders } = nativeProject;
+    const place = chatPlace(folders, chat, chatFolder(project.chats, folders, chat.id)?.folder);
+    const placeReady = isPlaceReady(place);
     const tasks = project.tasksOfChat(chat.id);
+    const catalog = source?.folderCatalog;
+    const hasNamedSharedOutputs = tasks.some(task =>
+        task.references?.some(reference => !isUrlReference(reference) && source?.folders.has(reference.folderId))
+    );
+    const [sharedFolders, setSharedFolders] = useState<{
+        project: typeof nativeProject;
+        transport: typeof transport;
+        catalog: typeof catalog;
+        folders: Map<string, ProjectFolder>;
+    }>();
+    useEffect(() => {
+        if (!source || !catalog?.length || !hasNamedSharedOutputs) return;
+        let active = true;
+        void sharedReferenceFoldersOnDevice(root, source.target, catalog, nativeProject, transport).then(folders => {
+            if (active) setSharedFolders({ project: nativeProject, transport, catalog, folders });
+        });
+        return () => {
+            active = false;
+        };
+    }, [root, source, catalog, nativeProject, transport, hasNamedSharedOutputs]);
+    const deviceFolders =
+        sharedFolders?.project === nativeProject &&
+        sharedFolders.transport === transport &&
+        sharedFolders.catalog === catalog
+            ? sharedFolders.folders
+            : undefined;
     const listed = new Set(requests.map(({ link }) => link.url));
     const isSourceControlShown = infoPanelPreferences.isShown('changes');
     const savedCopyKeys = useMemo(
@@ -195,14 +223,12 @@ export const SummaryOutputs = observer(function SummaryOutputs({ chat }: { chat:
     );
     const entries = chatOutputEntries(
         outputs,
-        source ? withLocalFolders(tasks, [...source.folders.values()], folders) : tasks,
+        tasks,
         // Until the first read ends, a pull request waits, so it does not show here and then move.
         url => isSourceControlShown && (!settled || listed.has(url)),
-        id => project.chats.get(id)?.title
+        id => project.chats.get(id)?.title,
+        source && displayReferenceIn(place.folder.id, deviceFolders)
     ).filter(entry => !savedCopyKeys.has(entry.key));
-
-    const place = chatPlace(folders, chat, chatFolder(project.chats, folders, chat.id)?.folder);
-    const placeReady = isPlaceReady(place);
 
     // Build all previewable gallery sources (generated images + ordinary image file outputs in the chat's place).
     const gallerySources = useMemo(() => {
@@ -232,15 +258,14 @@ export const SummaryOutputs = observer(function SummaryOutputs({ chat }: { chat:
             });
         }
 
-        for (const entry of entries) {
-            const { reference } = entry;
+        for (const { displayReference: reference, key } of entries) {
             if (isUrlReference(reference) || isFolderReference(reference)) continue;
             const relative = relativeOf(reference);
             const mime = imageMimeOfPath(relative);
             if (!mime || reference.folderId !== place.folder.id || !placeReady) continue;
             const view = referenceView(reference, folders);
             items.push({
-                key: entry.key,
+                key,
                 label: view.name,
                 alt: view.name,
                 ...(view.hint !== view.name && { description: view.hint }),
@@ -423,9 +448,9 @@ export const SummaryOutputs = observer(function SummaryOutputs({ chat }: { chat:
                 }
             }
 
-            if (await openReference(root, project, reference)) closeSummary();
+            if (await openReference(root, project, reference, { place, transport })) closeSummary();
         },
-        [loadKey, root, project, closeSummary]
+        [loadKey, root, project, place, transport, closeSummary]
     );
 
     const lightboxGallery = useMemo<LightboxImage[]>(
@@ -450,31 +475,45 @@ export const SummaryOutputs = observer(function SummaryOutputs({ chat }: { chat:
             <Collapsible as="Fragment" defaultOpen>
                 <ComposerBannerList label={m.desktop_workspace_outputs()}>
                     {entries.map(entry => {
-                        const { key, reference, origin, own } = entry;
-                        // A folder of the backend that this device does not have: the row says where the file is and does not open it.
-                        const isElsewhere =
-                            !isUrlReference(reference) &&
-                            !folders.some(folder => folder.id === reference.folderId) &&
-                            project.referenceFolders.some(folder => folder.id === reference.folderId);
+                        const { key, displayReference: reference, origin, own, task } = entry;
+                        const sharedFile = source && task && !isUrlReference(entry.reference) ? entry.reference : null;
+                        const usesSharedFolder =
+                            !isUrlReference(reference) && !folders.some(folder => folder.id === reference.folderId);
                         const view = referenceView(
                             reference,
-                            isElsewhere ? project.referenceFolders : folders,
+                            usesSharedFolder ? project.referenceFolders : folders,
                             titleOf
                         );
                         const { name, icon, hint } = view;
-                        const opens = view.opens && !isElsewhere;
+                        const opens = view.opens || sharedFile !== null;
+                        const sourceName = task?.key ?? origin;
 
                         return (
                             <GridListItem
                                 key={key}
                                 id={key}
-                                textValue={origin ? `${name}, ${origin}` : name}
+                                textValue={sourceName ? `${name}, ${sourceName}` : name}
                                 icon={icon}
                                 onAction={opens ? () => void openEntry(entry) : undefined}
                                 className={styles.row}
                                 endAffix={
-                                    (origin || own) && (
+                                    (task || origin || own) && (
                                         <span className={styles.end}>
+                                            {task && (
+                                                <RowControls>
+                                                    <Button
+                                                        variant="inline"
+                                                        className={styles.task}
+                                                        tooltip={task.title}
+                                                        onPress={() => {
+                                                            ui.openTask(task.id);
+                                                            closeSummary();
+                                                        }}
+                                                    >
+                                                        {task.key}
+                                                    </Button>
+                                                </RowControls>
+                                            )}
                                             {origin && (
                                                 <Text
                                                     variant="xs"
@@ -503,7 +542,7 @@ export const SummaryOutputs = observer(function SummaryOutputs({ chat }: { chat:
                                     slot="label"
                                     variant="xs"
                                     className={styles.name}
-                                    title={hint}
+                                    title={sharedFile && !view.opens ? relativeOf(sharedFile) : hint}
                                     data-muted={opens ? undefined : true}
                                 >
                                     {name}
