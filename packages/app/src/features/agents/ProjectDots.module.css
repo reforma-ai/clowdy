@@ -30,6 +30,10 @@
         opacity 120ms ease-out;
 }
 
+.dot[data-organization-start] {
+    margin-inline-start: var(--spacing-xs);
+}
+
 .dot[aria-current] span {
     opacity: 1;
 }
